@@ -327,6 +327,42 @@ describe('moveSurface (#3547)', () => {
       expect(store.getState().zoomedPaneId).toBeNull();
     });
 
+    it('clears the zoom on a third pane of the workspace on a split move', () => {
+      store.setState((s) => {
+        const root = s.workspaces[0].rootPane as PaneBranch;
+        root.children.push(leaf('Z', 3, [sf('tz')]));
+        root.sizes = [34, 33, 33];
+        s.zoomedPaneId = 'Z';
+      });
+      const r = store.getState().moveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' });
+      expect(r).toEqual({ ok: true });
+      expect(store.getState().zoomedPaneId).toBeNull();
+    });
+
+    it('clears the zoom on a third pane of the workspace on a strip move', () => {
+      store.setState((s) => {
+        const root = s.workspaces[0].rootPane as PaneBranch;
+        root.children.push(leaf('Z', 3, [sf('tz')]));
+        root.sizes = [34, 33, 33];
+        s.zoomedPaneId = 'Z';
+      });
+      store.getState().moveSurface('ws1', 't1', { kind: 'pane', paneId: 'B', strip: 'terminal' });
+      expect(store.getState().zoomedPaneId).toBeNull();
+    });
+
+    it('keeps the zoom on a same-pane reorder (the layout does not change)', () => {
+      store.setState((s) => { s.zoomedPaneId = 'A'; });
+      const r = store.getState().moveSurface('ws1', 't1', { kind: 'pane', paneId: 'A', strip: 'terminal' });
+      expect(r).toEqual({ ok: true });
+      expect(store.getState().zoomedPaneId).toBe('A');
+    });
+
+    it('leaves a zoom outside this workspace alone (background move)', () => {
+      store.setState((s) => { s.activeWorkspaceId = 'ws2'; s.zoomedPaneId = 'C'; });
+      store.getState().moveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' });
+      expect(store.getState().zoomedPaneId).toBe('C');
+    });
+
     it('clears the zoom on a split of the zoomed pane', () => {
       store.setState((s) => { s.zoomedPaneId = 'A'; });
       store.getState().moveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' });
@@ -361,7 +397,7 @@ describe('moveSurface (#3547)', () => {
     const cases: Array<[string, Setup, MoveTarget, string]> = [
       ['read-only', (s) => { s.readOnly = true; }, { kind: 'pane', paneId: 'B', strip: 'terminal' }, 't1'],
       ['not-ready', (s) => { s.paneGate = 'pending'; }, { kind: 'pane', paneId: 'B', strip: 'terminal' }, 't1'],
-      ['not-found', () => {}, { kind: 'pane', paneId: 'B', strip: 'terminal' }, 'nope'],
+      ['not-found', () => undefined, { kind: 'pane', paneId: 'B', strip: 'terminal' }, 'nope'],
       ['surface-type', (s) => {
         (findPane(s.workspaces[0].rootPane, 'A') as PaneLeaf).surfaces.push(sf('e1', 'editor'));
       }, { kind: 'pane', paneId: 'B', strip: 'work' }, 'e1'],
@@ -374,12 +410,12 @@ describe('moveSurface (#3547)', () => {
       }, { kind: 'pane', paneId: 'B', strip: 'terminal' }, 't1'],
       ['stashed', (s) => { s.workspaces[0].stashedPanes = [{ stashedAt: 0, pane: leaf('S', 9, [sf('t9')]) }]; },
         { kind: 'pane', paneId: 'S', strip: 'terminal' }, 't1'],
-      ['strip-mismatch', () => {}, { kind: 'pane', paneId: 'B', strip: 'work' }, 't1'],
-      ['cross-workspace', () => {}, { kind: 'pane', paneId: 'C', strip: 'terminal' }, 't1'],
+      ['strip-mismatch', () => undefined, { kind: 'pane', paneId: 'B', strip: 'work' }, 't1'],
+      ['cross-workspace', () => undefined, { kind: 'pane', paneId: 'C', strip: 'terminal' }, 't1'],
       ['pane-cap', (s) => {
         s.workspaces[0].stashedPanes = Array.from({ length: MAX_PANES_PER_WORKSPACE - 2 }, (_, i) => ({ stashedAt: 0, pane: leaf(`S${i}`, 10 + i, [sf(`s${i}`)]) }));
       }, { kind: 'split', paneId: 'A', edge: 'right' }, 't1'],
-      ['no-op', () => {}, { kind: 'split', paneId: 'B', edge: 'right' }, 't3'],
+      ['no-op', () => undefined, { kind: 'split', paneId: 'B', edge: 'right' }, 't3'],
     ];
 
     it.each(cases)('%s', (reason, setup, target, surfaceId) => {
@@ -399,6 +435,19 @@ describe('moveSurface (#3547)', () => {
       });
       expect(r).toEqual({ ok: false, reason: 'policy-locked' });
       expect(store.getState()).toBe(before);
+    });
+
+    it('not-ready when the tab left the pane whose policy was fetched', () => {
+      // Policies fetched while t1 sat in A; then t1 moved to B before the store ran.
+      const ctx = { policies: { A: null } };
+      expect(store.getState().moveSurface('ws1', 't1', { kind: 'pane', paneId: 'B', strip: 'terminal' })).toEqual({ ok: true });
+      saveSessionNow.mockClear();
+      for (const fn of Object.values(pub)) fn.mockClear();
+      const before = store.getState();
+      const r = store.getState().moveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' }, ctx);
+      expect(r).toEqual({ ok: false, reason: 'not-ready' });
+      expect(store.getState()).toBe(before);
+      expect(saveSessionNow).not.toHaveBeenCalled();
     });
   });
 });

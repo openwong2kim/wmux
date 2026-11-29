@@ -56,8 +56,10 @@ export type MoveResult = { ok: true } | { ok: false; reason: MoveRefusal };
 export interface MoveContext {
   /**
    * Browser policies by pane id, fetched by the caller (they are reachable
-   * only through async IPC). When absent the policy rule is skipped; a key that
-   * is missing or null means "that pane has no policy".
+   * only through async IPC). When absent the policy rule is skipped; a null
+   * value means "that pane has no policy". A pane the move involves that has
+   * NO key was not fetched (the layout changed between the fetch and the
+   * move), so the move is refused as `not-ready`.
    */
   policies?: Record<string, PanePolicy | null | undefined>;
 }
@@ -126,12 +128,12 @@ function isAgentSurface(state: MoveRefusalState, surface: Surface): boolean {
 }
 
 /**
- * Renderer approximation of "chat owns this tab": the tab is in chat view, or
- * the chat-v2 view covers its PTY. The daemon's pane claims (mid-handoff) are
- * checked on the RPC path.
+ * Renderer approximation of "chat-v2 owns the source pane": any tab of the
+ * pane is in chat view, or the chat-v2 view covers its PTY. The daemon's pane
+ * claims (mid-handoff) are checked on the RPC path.
  */
-function isChatSurface(surface: Surface): boolean {
-  return surface.viewMode === 'chat' || isChatV2Covering(surface.ptyId);
+function isChatPane(leaf: PaneLeaf): boolean {
+  return leaf.surfaces.some((s) => s.viewMode === 'chat' || isChatV2Covering(s.ptyId));
 }
 
 const LIVE_OFFER_STATES: ReadonlySet<string> = new Set(['open', 'claimed']);
@@ -162,6 +164,10 @@ function samePolicy(a: PanePolicy, b: PanePolicy | null | undefined): boolean {
     && JSON.stringify(a.hosts) === JSON.stringify(b.hosts);
 }
 
+function hasKey(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 /** Reasons that hold for the tab no matter where it goes (before identity rules). */
 function baseRefusal(state: MoveRefusalState, wsId: string, surfaceId: string): MoveRefusal | Located {
   const ws = state.workspaces.find((w) => w.id === wsId);
@@ -176,9 +182,10 @@ function baseRefusal(state: MoveRefusalState, wsId: string, surfaceId: string): 
 }
 
 /**
- * Rules tied to the PANE's identity (principal, links, browser policy). They do
- * not apply to the whole-pane shortcut, which keeps the pane id.
- * `destPolicy` undefined = the destination is a new pane (no policy).
+ * Rules tied to the PANE's identity (principal, chat-v2, links, browser
+ * policy). They apply neither to the whole-pane shortcut, which keeps the pane
+ * id, nor to a reorder inside the source pane.
+ * `destPaneId` null = the destination is a new pane (no policy).
  */
 function identityRefusal(
   state: MoveRefusalState,
@@ -186,17 +193,22 @@ function identityRefusal(
   ctx: MoveContext | undefined,
   destPaneId: string | null,
 ): MoveRefusal | null {
+  // A reorder inside the source pane keeps the tab in its pane: none of the
+  // pane-identity rules apply.
+  if (destPaneId === loc.leaf.id) return null;
   if (isAgentSurface(state, loc.surface)) return 'agent';
-  if (isChatSurface(loc.surface)) return 'chat';
+  if (isChatPane(loc.leaf)) return 'chat';
   if (isRemoteShared(state, loc.ws.id, loc.leaf.id)) return 'remote-shared';
-  if (ctx?.policies) {
-    const src = ctx.policies[loc.leaf.id];
+  const policies = ctx?.policies;
+  if (policies) {
+    // Fetched for other panes than the ones involved now: the layout moved
+    // under the caller, so refuse rather than skip the policy rule.
+    if (!hasKey(policies, loc.leaf.id)) return 'not-ready';
+    if (destPaneId !== null && !hasKey(policies, destPaneId)) return 'not-ready';
+    const src = policies[loc.leaf.id];
     if (policyActive(src)) {
-      // The tab stays in its own pane only on a same-pane reorder.
-      if (destPaneId !== loc.leaf.id) {
-        const dest = destPaneId === null ? null : ctx.policies[destPaneId];
-        if (!samePolicy(src, dest)) return 'policy-locked';
-      }
+      const dest = destPaneId === null ? null : policies[destPaneId];
+      if (!samePolicy(src, dest)) return 'policy-locked';
     }
   }
   return null;

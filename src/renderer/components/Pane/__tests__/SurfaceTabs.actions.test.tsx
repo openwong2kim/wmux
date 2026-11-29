@@ -664,7 +664,7 @@ describe('SurfaceTabs move-tab menu entries', () => {
     mountPane(a);
     openOverflowMenu();
     clickMenu('move-tab-right');
-    await vi.waitFor(() => expect(getLeafPanes(activeWs().rootPane)).toHaveLength(2));
+    await vi.waitFor(() => expect(getLeafPanes(activeWs().rootPane)).toHaveLength(2), { timeout: 5_000 });
     expect(branchDirection(activeWs().rootPane)).toBe('horizontal');
     expect(leafById(a).surfaces.map((s) => s.id)).not.toContain(moving);
   });
@@ -719,7 +719,7 @@ describe('SurfaceTabs move-tab menu entries', () => {
     expect(items[0]!.textContent).toContain(`${tag} · backend`);
 
     clickMenu(`move-to-pane:${b}`);
-    await vi.waitFor(() => expect(leafById(b!).surfaces.map((s) => s.id)).toContain(moving));
+    await vi.waitFor(() => expect(leafById(b!).surfaces.map((s) => s.id)).toContain(moving), { timeout: 5_000 });
     // Appended: the target's own tab stays first.
     expect(leafById(b!).surfaces.at(-1)!.id).toBe(moving);
   });

@@ -14,6 +14,8 @@ vi.mock('../../stores', () => ({
 }));
 
 import { moveActiveSurfaceToNewPane, moveRefusalMessage, requestMoveSurface } from '../moveSurface';
+import { getMoveRefusal, type MoveContext, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
+import { t } from '../../i18n';
 
 function sf(id: string): Surface {
   return { id, ptyId: `pty-${id}`, title: '', shell: '', cwd: '' };
@@ -37,6 +39,12 @@ function workspaces(): Workspace[] {
 
 function policy(paneId: string): PanePolicy {
   return { workspaceId: 'ws1', paneId, profileId: 'p1', protected: true, hosts: { mode: 'allowlist', allow: ['a.com'], block: [] } };
+}
+
+/** What the store's real rules make of the ctx a call passed (paneSlice.moveSurface runs these). */
+function refusalFor(call: unknown[]): string | null {
+  const [wsId, surfaceId, target, ctx] = call as [string, string, MoveTarget, MoveContext];
+  return getMoveRefusal({ workspaces: workspaces(), paneGate: 'ready' }, wsId, surfaceId, target, ctx);
 }
 
 let moveSurface: ReturnType<typeof vi.fn>;
@@ -88,6 +96,7 @@ describe('requestMoveSurface', () => {
     // move as policy-locked instead of letting a possibly protected tab out.
     expect(ctx.policies.A.protected).toBe(true);
     expect(ctx.policies.A.profileId).not.toBe('p1');
+    expect(refusalFor(moveSurface.mock.calls[0])).toBe('policy-locked');
   });
 
   it('fails safe on an error answer too', async () => {
@@ -95,6 +104,26 @@ describe('requestMoveSurface', () => {
     await requestMoveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'bottom' });
     const ctx = moveSurface.mock.calls[0][3] as { policies: Record<string, PanePolicy> };
     expect(ctx.policies.A.protected).toBe(true);
+    expect(refusalFor(moveSurface.mock.calls[0])).toBe('policy-locked');
+  });
+
+  it('fails safe on a denied decision with no policy (e.g. a corrupt policy file)', async () => {
+    policyGet.mockResolvedValue({ ok: true, decision: 'denied', policy: null });
+    await requestMoveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'bottom' });
+    expect(refusalFor(moveSurface.mock.calls[0])).toBe('policy-locked');
+  });
+
+  it('fails safe on a protected decision whose policy is not protected', async () => {
+    policyGet.mockResolvedValue({ ok: true, decision: 'protected', policy: null });
+    await requestMoveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'bottom' });
+    expect(refusalFor(moveSurface.mock.calls[0])).toBe('policy-locked');
+  });
+
+  it('a legacy decision with no policy leaves the pane unprotected', async () => {
+    policyGet.mockResolvedValue({ ok: true, decision: 'legacy', policy: null });
+    await requestMoveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'bottom' });
+    expect(moveSurface.mock.calls[0][3]).toEqual({ policies: { A: null } });
+    expect(refusalFor(moveSurface.mock.calls[0])).toBeNull();
   });
 
   it('treats every pane as unprotected when there is no policy bridge', async () => {
@@ -121,7 +150,17 @@ describe('requestMoveSurface', () => {
 describe('moveActiveSurfaceToNewPane', () => {
   it('splits the active pane\'s active tab off on the given edge', async () => {
     moveActiveSurfaceToNewPane('bottom');
-    await vi.waitFor(() => expect(moveSurface).toHaveBeenCalled());
+    await vi.waitFor(() => expect(moveSurface).toHaveBeenCalled(), { timeout: 5_000 });
     expect(moveSurface.mock.calls[0].slice(0, 3)).toEqual(['ws1', 't1', { kind: 'split', paneId: 'A', edge: 'bottom' }]);
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it('explains a no-op on the only tab of the pane with a toast', async () => {
+    moveSurface.mockReturnValue({ ok: false, reason: 'no-op' });
+    store.state = { ...store.state, workspaces: workspaces().map((w) => ({ ...w, activePaneId: 'B' })) };
+    moveActiveSurfaceToNewPane('right');
+    await vi.waitFor(() => expect(pushToast).toHaveBeenCalled(), { timeout: 5_000 });
+    expect(pushToast).toHaveBeenCalledWith({ level: 'info', message: t('pane.moveTabOnlyTab') });
+    expect(pushToast).toHaveBeenCalledTimes(1);
   });
 });

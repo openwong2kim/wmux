@@ -1714,9 +1714,15 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
         }
       }
 
-      // #182: either pane zoomed would hide the move (or the new pane).
-      if (state.zoomedPaneId !== null
-        && (state.zoomedPaneId === source.id || state.zoomedPaneId === target.paneId)) {
+      // #182: a zoomed pane would hide the move (or the new pane), so clear
+      // any zoom in this workspace, as splitPane and movePane do. zoomedPaneId
+      // only ever holds a pane of the active workspace; the gate matches
+      // splitPane's, so a background move never touches it. Checked before an
+      // emptied source is detached, while a zoom on it can still be found. A
+      // reorder inside one pane changes no layout and keeps the zoom.
+      const sameLeafReorder = target.kind === 'pane' && dest.id === source.id;
+      if (isActiveWs && !sameLeafReorder
+        && state.zoomedPaneId !== null && findPane(ws.rootPane, state.zoomedPaneId)) {
         state.zoomedPaneId = null;
       }
 

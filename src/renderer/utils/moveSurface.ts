@@ -65,6 +65,11 @@ async function readPolicy(workspaceId: string, paneId: string): Promise<PanePoli
   try {
     const res = await api.get(workspaceId, paneId);
     if (!res?.ok) return unknownPolicy(workspaceId, paneId);
+    // Main denies a once-protected pane whose policy it cannot read (a
+    // corrupt policy file) with no policy at all, and a 'protected' decision
+    // must come with a protected entry: either way the pane counts as locked.
+    if (res.decision === 'denied') return unknownPolicy(workspaceId, paneId);
+    if (res.decision === 'protected' && res.policy?.protected !== true) return unknownPolicy(workspaceId, paneId);
     return res.policy ?? null;
   } catch {
     // Fail safe: a protected pane's tab must not leave it just because the
@@ -112,7 +117,9 @@ export async function requestMoveSurface(
 
 /**
  * The palette's and the keyboard's "Move tab to new pane right/down": the
- * active pane's active tab, split off on that edge.
+ * active pane's active tab, split off on that edge. The menu disables the item
+ * for a pane holding only this tab; these paths have no such cue, so that
+ * no-op is explained with a toast.
  */
 export function moveActiveSurfaceToNewPane(edge: 'right' | 'bottom'): void {
   const state = useStore.getState();
@@ -121,5 +128,9 @@ export function moveActiveSurfaceToNewPane(edge: 'right' | 'bottom'): void {
   const leaf = getLeafPanes(ws.rootPane).find((l) => l.id === ws.activePaneId);
   const surfaceId = leaf?.activeSurfaceId;
   if (!leaf || !surfaceId) return;
-  void requestMoveSurface(ws.id, surfaceId, { kind: 'split', paneId: leaf.id, edge });
+  void requestMoveSurface(ws.id, surfaceId, { kind: 'split', paneId: leaf.id, edge }).then((result) => {
+    if (!result.ok && result.reason === 'no-op') {
+      useStore.getState().pushToast({ level: 'info', message: translate('pane.moveTabOnlyTab') });
+    }
+  });
 }

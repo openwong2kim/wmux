@@ -151,6 +151,37 @@ describe('getMoveRefusal', () => {
     expect(getMoveRefusal(baseState(), 'ws1', 't1', toB)).toBe('chat');
   });
 
+  it('chat: another tab of the source pane in chat view refuses (chat-v2 owns the pane)', () => {
+    const s = baseState();
+    (s.workspaces[0].rootPane as PaneBranch).children[0] = leaf('A', [sf('t1'), sf('t2', undefined, { viewMode: 'chat' })]);
+    expect(getMoveRefusal(s, 'ws1', 't1', toB)).toBe('chat');
+    expect(getMoveRefusal(s, 'ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' })).toBe('chat');
+  });
+
+  it('chat: another tab of the source pane covered by chat-v2 refuses', () => {
+    cleanups.push(markChatV2Covering('pty-t2'));
+    expect(getMoveRefusal(baseState(), 'ws1', 't1', toB)).toBe('chat');
+  });
+
+  it('chat: the whole-pane shortcut stays exempt', () => {
+    const s = baseState();
+    (s.workspaces[0].rootPane as PaneBranch).children[1] = leaf('B', [sf('t3', undefined, { viewMode: 'chat' })]);
+    expect(getMoveRefusal(s, 'ws1', 't3', { kind: 'split', paneId: 'A', edge: 'left' })).toBeNull();
+  });
+
+  it('same-pane reorder: agent, chat, remote-shared and policy rules do not apply', () => {
+    const reorder = { kind: 'pane', paneId: 'A', strip: 'terminal' } as const;
+    const agent = { ...baseState(), surfaceAgent: { 'pty-t1': { name: 'claude' } } };
+    expect(getMoveRefusal(agent, 'ws1', 't1', reorder)).toBeNull();
+    const chat = baseState();
+    (chat.workspaces[0].rootPane as PaneBranch).children[0] = leaf('A', [sf('t1', undefined, { viewMode: 'chat' }), sf('t2')]);
+    expect(getMoveRefusal(chat, 'ws1', 't1', reorder)).toBeNull();
+    const shared = { ...baseState(), a2aRemote: { links: [link('A')], offers: [] } };
+    expect(getMoveRefusal(shared, 'ws1', 't1', reorder)).toBeNull();
+    expect(getMoveRefusal(baseState(), 'ws1', 't1', reorder, { policies: { A: policy('A') } })).toBeNull();
+    expect(getMoveRefusal(baseState(), 'ws1', 't1', reorder, { policies: {} })).toBeNull();
+  });
+
   it('remote-shared: a live remote link on the source pane refuses', () => {
     const s = { ...baseState(), a2aRemote: { links: [link('A')], offers: [] } };
     expect(getMoveRefusal(s, 'ws1', 't1', toB)).toBe('remote-shared');
@@ -174,7 +205,7 @@ describe('getMoveRefusal', () => {
 
   it('policy-locked: a protected source moving to an unprotected pane refuses', () => {
     expect(getMoveRefusal(baseState(), 'ws1', 'b1', { kind: 'pane', paneId: 'B', strip: 'work' }, {
-      policies: { A: policy('A') },
+      policies: { A: policy('A'), B: null },
     })).toBe('policy-locked');
   });
 
@@ -196,7 +227,22 @@ describe('getMoveRefusal', () => {
   it('policy-locked: skipped when no policies are supplied, and an unprotected source passes', () => {
     expect(getMoveRefusal(baseState(), 'ws1', 'b1', { kind: 'pane', paneId: 'B', strip: 'work' })).toBeNull();
     expect(getMoveRefusal(baseState(), 'ws1', 'b1', { kind: 'pane', paneId: 'B', strip: 'work' }, {
-      policies: { A: policy('A', false) },
+      policies: { A: policy('A', false), B: null },
+    })).toBeNull();
+  });
+
+  it('not-ready: policies supplied without the source pane (it changed after the fetch)', () => {
+    expect(getMoveRefusal(baseState(), 'ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' }, {
+      policies: { B: null },
+    })).toBe('not-ready');
+    expect(getSurfaceOwnRefusal(baseState(), 'ws1', 't1', { policies: {} })).toBe('not-ready');
+  });
+
+  it('not-ready: policies supplied without the destination pane', () => {
+    expect(getMoveRefusal(baseState(), 'ws1', 't1', toB, { policies: { A: null } })).toBe('not-ready');
+    // A split has no destination policy to read.
+    expect(getMoveRefusal(baseState(), 'ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' }, {
+      policies: { A: null },
     })).toBeNull();
   });
 
