@@ -19,7 +19,8 @@ const EXEMPT: Record<string, string> = {
 
 /** Public members of a class body: name, and the first statement of the body. */
 function publicMembers(src: string, className: string): Array<{ name: string; first: string }> {
-  const lines = src.slice(src.indexOf(`export class ${className}`)).split('\n');
+  // A CRLF checkout (Windows) leaves a '\r' on every line, which `.` and `$` patterns trip on.
+  const lines = src.slice(src.indexOf(`export class ${className}`)).split(/\r?\n/);
   const out: Array<{ name: string; first: string }> = [];
   const sig = /^ {2}(?:async )?(?:get )?([A-Za-z_][A-Za-z0-9_]*)\(/;
   for (let i = 0; i < lines.length; i++) {
@@ -52,6 +53,12 @@ describe('the pending output analysis is flushed before every outside read or ch
     expect(missing).toEqual([]);
     // Nothing exempt that no longer exists.
     for (const name of Object.keys(EXEMPT)) expect(members.map((m) => m.name)).toContain(name);
+  });
+
+  it('reads a CRLF checkout the same as an LF one', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'DaemonPTYBridge.ts'), 'utf-8').replace(/\r\n/g, '\n');
+    const lf = publicMembers(src, 'DaemonPTYBridge');
+    expect(publicMembers(src.replace(/\n/g, '\r\n'), 'DaemonPTYBridge')).toEqual(lf);
   });
 
   it('the outputModes accessor is among them', () => {
