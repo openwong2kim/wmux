@@ -20,6 +20,7 @@ import { getMoveRefusal, surfaceStrip, type MoveTarget, type SurfaceStrip } from
 import { getTabMoveDrag } from '../../utils/tabMoveDrag';
 import { requestMoveSurface } from '../../utils/moveSurface';
 import { findLeafBySurfaceId } from '../../../shared/paneUtils';
+import { isDragLeavingElement } from './paneDrag';
 
 /** A drawn tab, measured in viewport coordinates. */
 export interface StripTab {
@@ -145,9 +146,9 @@ export function useTabStripDrop(opts: {
 
   const onDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (!getTabMoveDrag()) return;
-    const to = e.relatedTarget;
     // Moving between tabs fires dragleave too; only leaving the strip counts.
-    if (to instanceof Node && listRef.current?.contains(to)) return;
+    const list = listRef.current;
+    if (list && !isDragLeavingElement(list, e.relatedTarget, e.clientX, e.clientY)) return;
     clearOurs();
   }, [clearOurs]);
 

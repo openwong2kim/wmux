@@ -181,4 +181,14 @@ describe('pane body edge bands', () => {
     fire(body, 'dragleave', 401, 150, document.body);
     expect(target()).toBeNull();
   });
+
+  it('a dragleave with no relatedTarget clears only when the pointer left the body', () => {
+    const { body, inner } = mount('B');
+    beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' });
+    fire(inner, 'dragover', 390, 150);
+    fire(inner, 'dragleave', 390, 150, null);
+    expect(target()).not.toBeNull();
+    fire(body, 'dragleave', 401, 150, null);
+    expect(target()).toBeNull();
+  });
 });

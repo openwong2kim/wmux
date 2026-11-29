@@ -223,6 +223,24 @@ describe('terminal strip drop zone', () => {
     expect(target()).toBeNull();
     expect(caret()).toBeNull();
   });
+
+  // Chromium often reports a null relatedTarget on dragleave (e.g. crossing
+  // into a child it does not track), so the pointer position decides.
+  it('a dragleave with no relatedTarget clears only when the pointer left the strip', () => {
+    const ws = seed([sf('t3'), sf('t4')]);
+    mountSurfaceTabs(ws, [sf('t3'), sf('t4')], 'terminal');
+    const list = layoutTabs('data-surface-tab-id');
+    beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' });
+    fire(list, 'dragover', { x: 150 });
+
+    fire(container.querySelector('[data-surface-tab-id="t3"]')!, 'dragleave', { x: 150, relatedTarget: null });
+    expect(target()).not.toBeNull();
+    expect(caret()).not.toBeNull();
+
+    fire(list, 'dragleave', { x: 650, relatedTarget: null });
+    expect(target()).toBeNull();
+    expect(caret()).toBeNull();
+  });
 });
 
 describe('work strip drop zone', () => {

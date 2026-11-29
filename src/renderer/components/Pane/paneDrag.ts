@@ -160,6 +160,25 @@ export function paneBodyEdgeAt(el: Element, x: number, y: number): DropEdge | nu
   return resolveEdgeBand(body.getBoundingClientRect(), x, y);
 }
 
+/**
+ * Whether a dragleave on (or inside) `container` means the drag really left
+ * it. Moving between its children fires dragleave too, so a `relatedTarget`
+ * inside the container is not a leave. Chromium often reports a null
+ * `relatedTarget`, though, and treating that as a leave made the drop target
+ * flicker; then the pointer position decides: still inside the container's
+ * rect is not a leave.
+ */
+export function isDragLeavingElement(
+  container: Element,
+  relatedTarget: EventTarget | null,
+  x: number,
+  y: number,
+): boolean {
+  if (relatedTarget instanceof Node) return !container.contains(relatedTarget);
+  const r = container.getBoundingClientRect();
+  return x < r.left || x >= r.left + r.width || y < r.top || y >= r.top + r.height;
+}
+
 /** Leaf ids of a pane tree, in layout order. Used to validate a drag source. */
 export function isLeafPane(root: Pane, paneId: string): boolean {
   if (root.type === 'leaf') return root.id === paneId;

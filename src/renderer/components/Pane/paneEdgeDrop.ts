@@ -13,7 +13,7 @@ import { useStore } from '../../stores';
 import { getMoveRefusal, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
 import { getTabMoveDrag } from '../../utils/tabMoveDrag';
 import { requestMoveSurface } from '../../utils/moveSurface';
-import { resolveEdgeBand } from './paneDrag';
+import { isDragLeavingElement, resolveEdgeBand } from './paneDrag';
 
 export interface PaneBodyDropProps {
   'data-pane-body': '';
@@ -70,8 +70,7 @@ export function usePaneEdgeDrop(workspaceId: string, paneId: string): PaneBodyDr
 
   const onDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (!getTabMoveDrag()) return;
-    const to = e.relatedTarget;
-    if (to instanceof Node && e.currentTarget.contains(to)) return;
+    if (!isDragLeavingElement(e.currentTarget, e.relatedTarget, e.clientX, e.clientY)) return;
     clearOurs();
   }, [clearOurs]);
 
