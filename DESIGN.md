@@ -38,6 +38,16 @@ shape knobs — never the layout or the grammar.
 Five built-in looks ship (owner decision 2026-10-03). **Tint is the default**
 for a session that never chose a theme; a saved choice is always kept.
 
+**Theme mode** (owner-approved 2026-11-30): Light, Dark or System, with one
+light theme and one dark theme. Light and Dark always show their theme;
+System shows the one that matches the OS appearance and switches live when
+the OS flips, terminal colours included. A session saved before modes keeps
+its theme as the fixed mode of that theme's polarity, so nobody's look
+changes on upgrade; a fresh session is Dark on Tint with Paper as the light
+theme. In System mode the app never forces its appearance (it needs the OS
+one), so the window material follows the OS, which is the shown theme's
+polarity.
+
 | Theme | Polarity | Accent | UI face | Chip radius | Selection | Active tab | Glass |
 |---|---|---|---|---|---|---|---|
 | Tint | dark, faint violet | `#9B8CFF` | Geist | 7px | fill (text 9%) | fill | yes |
@@ -2432,6 +2442,12 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   every other built-in theme and Custom follow under a "More themes"
   heading in the section-heading style, each group in its usual order, all
   in one radio group and never collapsed.
+  Above the cards, a Mode row (segmented Light · Dark · System) leads one
+  rounded group; in System mode a Light theme and a Dark theme row follow
+  it, each a select listing only that polarity's themes. A card fills the
+  slot of its own polarity: in Light or Dark mode the mode moves with it, so
+  picking a card shows it as before; in System mode it shows when the OS
+  matches.
 - **Type scale** (2026-10-15, calmer than the chrome scale). Quietness
   comes from weight and size, not a dimmer colour: descriptions, notes,
   inactive nav labels and every heading below the page title are
@@ -2649,6 +2665,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-25 | Follows from the row above (not a separate owner decision): a failed call rides inside its run and is counted in red on the run's line (amends the 2026-10-05 "failures never fold"); approvals that wait, questions, notices and replies still never fold. The waiting approval is pinned over the composer with its command shown verbatim (a destructive command reads red and defaults to Deny). From the card, the composer or the transcript (not the find box), Esc denies and Cmd/Ctrl+Enter allows, neither while the composer holds a draft, typed text or a staged file (both keys stay the composer's there); a destructive call has no allow key, only a click or Enter on its Allow button, and its hint names Esc alone. The default answer takes focus only in the active pane, and only when focus is already in the chat and not in a text field; an answer hands focus to the composer, so the next card is answered from the keyboard too. It leaves a muted receipt on its row | One run is one line, so a failure inside it has to be visible on that line, not by breaking the run apart. An approval scrolled out of view held the turn with nothing on screen to answer it |
 | 2026-11-25 | Owner-approved after the #3507 review: (1) while an approval or question holds the turn, the live footer's dot takes the attention colour (orange), as the sidebar's needs-you mark; (2) Find floats over the transcript's top right instead of taking a row; (3) a new chat's empty state sits right above the composer; (4) a call that a stop or the turn's early end cut short (or whose approval a stop cancelled) reads "Stopped" with a muted step mark, never the done check, and a denied call is left out of its run's sentence and counted apart ("1 denied"); a denied call on its own reads "Denied". Recorded with them: a decided approval's receipt (Allowed, Denied) is muted text with no green or red; chat prose is 14px (headings 16 and 14, code 13); http(s) links in chat answers are clickable and open in the browser | A waiting turn read like a working one; the find row pushed the transcript down; the empty state left the eye at the top while the cursor sat at the bottom; an interrupted or denied call read as done. The receipt colours, prose size and links were visible changes of the same PR not yet written down |
 | 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
+| 2026-11-30 | Owner-approved: theme mode Light \| Dark \| System with one light and one dark theme; System follows the OS appearance live (terminals included) and leaves the app appearance unforced so it can read it; saved sessions migrate to the fixed mode of their theme's polarity | A hand-picked theme ignored the OS's light and dark schedule; nobody's look may change on upgrade |
 
 ### Desktop conversation view
 

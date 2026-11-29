@@ -868,6 +868,13 @@ export const zh = {
   'settings.close': '关闭',
   'settings.theme': '主题',
   'settings.theme.more': '更多主题',
+  'settings.themeMode': '模式',
+  'settings.themeModeDesc': '“系统”会随操作系统的外观在浅色主题和深色主题之间切换。',
+  'settings.themeModeLight': '浅色',
+  'settings.themeModeDark': '深色',
+  'settings.themeModeSystem': '系统',
+  'settings.lightTheme': '浅色主题',
+  'settings.darkTheme': '深色主题',
   'settings.escToCancel': '按 Esc 取消',
   // Settings — MCP server status (wmux mcp check mirror)
   'settings.mcpServers': 'MCP 服务器',

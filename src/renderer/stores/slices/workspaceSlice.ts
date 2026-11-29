@@ -14,7 +14,8 @@ import { normalizeRoleBindings } from '../../../shared/orchestratorRole';
 import { getPresetById } from '../../../shared/layoutPresets';
 import { companyPresetTree, companySeatsError, type CompanyWorkspaceInput } from '../../../shared/companyPreset';
 import { setLocale as i18nSetLocale, t as i18nT, detectSupportedLocale, type Locale } from '../../i18n';
-import { applyCustomCssVars, migrateThemeId, migrateCustomThemeColors } from '../../themes';
+import { applyCustomCssVars, migrateCustomThemeColors } from '../../themes';
+import { migrateThemePrefs, resolveThemeMode, systemPrefersDark } from '../../themeMode';
 import { resetInspectState, extractLayout, buildPaneFromLayout, siteGuidesAutoEnablePatch } from './uiSlice';
 import { sanitizeFontFamily } from '../../utils/terminalFont';
 import { sanitizeTerminalCursorStyle } from '../../../shared/terminalCursor';
@@ -1614,8 +1615,15 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
         state.customThemeColors = migratedCustomTheme;
       }
       if (data.theme) {
-        const theme = migrateThemeId(data.theme);
+        // Light, Dark or System with a theme for each; a session saved before
+        // modes existed keeps its theme as a fixed mode (themeMode.ts).
+        const prefs = migrateThemePrefs(data, migratedCustomTheme, 'tint');
+        const theme = resolveThemeMode(prefs, systemPrefersDark());
+        state.themeMode = prefs.themeMode;
+        state.lightTheme = prefs.lightTheme;
+        state.darkTheme = prefs.darkTheme;
         state.theme = theme;
+        document.documentElement.setAttribute('data-theme-mode', prefs.themeMode);
         document.documentElement.setAttribute('data-theme', theme);
         if (theme === 'custom' && migratedCustomTheme) {
           applyCustomCssVars(migratedCustomTheme);

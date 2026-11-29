@@ -1860,6 +1860,13 @@ export const pl = {
   'settings.close': 'Zamknij',
   'settings.theme': 'Motyw',
   'settings.theme.more': 'Więcej motywów',
+  'settings.themeMode': 'Tryb',
+  'settings.themeModeDesc': 'Systemowy przełącza motyw jasny i ciemny zgodnie z wyglądem systemu.',
+  'settings.themeModeLight': 'Jasny',
+  'settings.themeModeDark': 'Ciemny',
+  'settings.themeModeSystem': 'Systemowy',
+  'settings.lightTheme': 'Motyw jasny',
+  'settings.darkTheme': 'Motyw ciemny',
   'settings.escToCancel': 'Esc, aby anulować',
   // Settings — MCP server status (wmux mcp check mirror)
   'settings.mcpServers': 'Serwery MCP',

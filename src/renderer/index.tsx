@@ -5,6 +5,7 @@ import App from './App';
 import { useStore } from './stores';
 import { installChromeScrollPin } from './utils/pinChromeScroll';
 import { installWindowGlass } from './utils/windowGlass';
+import { installSystemTheme } from './themeMode';
 import { hasRoundedWindowCorners } from '../shared/windowCorners';
 import { rememberStartPolarity, settleStartTheme, startTheme } from './utils/startTheme';
 import { installDocumentHiddenMotion, installSystemReducedMotion } from './utils/reducedMotion';
@@ -58,6 +59,8 @@ const saveWindowAppearance = (appearance: 'dark' | 'light') => {
 const onSessionSettingsLoaded = () => {
   settleStartTheme(document.documentElement, shownStartTheme, useStore.getState().theme);
   installWindowGlass(document.documentElement, saveWindowAppearance, (level) => useStore.getState().setWindowGlassEffective(level));
+  // System theme mode: an OS appearance flip switches the theme live.
+  installSystemTheme((systemDark) => useStore.getState().followSystemAppearance(systemDark));
 };
 if (useStore.getState().sessionSettingsLoaded) onSessionSettingsLoaded();
 else {
