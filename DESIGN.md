@@ -2726,7 +2726,7 @@ no empty reply row or reserved gap under the latest prompt.
   origin without a surface, to its pane; never by pty id. Tasks with no such
   pane — the requesting tab closed, the GUI or the orchestrator asked, or the
   stamp predates origins — collect in one trailing group under the owner,
-  with the rollup line below. Its name says who asked: `Started from the app`
+  with the rollup line below. Its name says who asked: `From the app`
   (the GUI), `Started by the orchestrator`, `From closed pane` (a pane origin,
   or none recorded), or `Other tasks` for a mix. Folding the roster folds its
   pane groups, so a task that needs you must still show: the roster holds
