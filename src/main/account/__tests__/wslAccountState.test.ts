@@ -111,6 +111,8 @@ describe('wslAccountState', () => {
     expect(s.get('acc-b', PLACE)).toMatchObject({ live: true, signedIn: null, sampleAtMs: null });
     expect(s.get('acc-a', PLACE)).toMatchObject({ live: true, signedIn: false });
     for (const user of ['idle', 'codex', 'gone', 'plain']) expect(s.get('acc-b', { distribution: 'Ubuntu', user })).toBeUndefined();
+    // Settings lists both homes before their next turn: B with no reading yet, A still signed out.
+    expect(s.statuses().map((h) => [h.accountId, h.signedIn])).toEqual([['acc-a', false], ['acc-b', null]]);
     // Read once per run.
     expect(s.liveSessionsPending()).toBe(false);
   });

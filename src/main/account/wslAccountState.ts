@@ -235,7 +235,7 @@ export class WslAccountState {
     return key ? this.entries.get(key) : undefined;
   }
 
-  /** What Settings shows: every home that a sample or a hook has named, per account. */
+  /** What Settings shows: every home that a sample, a hook or a live pane after a restart has named, per account. */
   statuses(): WslAccountStatus[] {
     const out: WslAccountStatus[] = [];
     for (const e of this.entries.values()) {
@@ -347,7 +347,8 @@ export class WslAccountState {
       for (const a of claudeAccounts) {
         const key = canonicalAccountFolder(a.configDir) === folder ? wslStateKey(a.id, place) : null;
         if (!key) continue;
-        this.entry(key).live = true;
+        // Named, so Settings lists the home after a restart before its next turn.
+        this.entry(key, { accountId: a.id, place }).live = true;
         marked = true;
       }
     }
