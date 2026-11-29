@@ -725,15 +725,15 @@ export function AccountsSection(): React.ReactElement | null {
       })),
       ...(from ? [{ id: 'move:none', label: t('accounts.moveToNoGroup'), onSelect: () => requestMove({ ids: [r.id], from, to: '', kind: 'move' }) }] : []),
       { id: 'move:new', label: t('accounts.moveToNewGroup'), onSelect: () => setMove({ ids: [r.id], from, to: null, kind: 'move' }) },
-      // Sign in for WSL: in each distro the account's WSL panes reported, or in
-      // the default distribution; each after a confirm, since it may start it.
-      ...(wslOn && r.vendor === 'claude' ? [
-        ...[...new Set(wslStatuses.filter((s) => s.accountId === r.id).map((s) => s.distribution))].map((d) => ({
-          id: `wsl-sign-in:${d}`, label: t('accounts.wslSignIn', { distro: d }), onSelect: () => setConfirmWslDefault({ row: r, distro: d }),
-        })),
-        { id: 'wsl-sign-in:default', label: t('accounts.wslSignInDefault'), onSelect: () => setConfirmWslDefault({ row: r, distro: null }) },
-      ] : []),
       ...(r.vendor === 'claude' ? [
+        // Sign in for WSL: in each distro the account's WSL panes reported, or in
+        // the default distribution; each after a confirm, since it may start it.
+        ...(wslOn ? [
+          ...[...new Set(wslStatuses.filter((s) => s.accountId === r.id).map((s) => s.distribution))].map((d) => ({
+            id: `wsl-sign-in:${d}`, label: t('accounts.wslSignIn', { distro: d }), onSelect: () => setConfirmWslDefault({ row: r, distro: d }),
+          })),
+          { id: 'wsl-sign-in:default', label: t('accounts.wslSignInDefault'), onSelect: () => setConfirmWslDefault({ row: r, distro: null }) },
+        ] : []),
         // A token account's usage cannot be read, so it has no refresh.
         ...(r.tokenSignIn ? [] : [{ id: 'refresh', label: t('accounts.refreshUsage'), onSelect: () => window.electronAPI?.accounts?.usageRefresh?.(r.id) }]),
         ...(window.electronAPI?.accounts?.vault ? [r.tokenSignIn
