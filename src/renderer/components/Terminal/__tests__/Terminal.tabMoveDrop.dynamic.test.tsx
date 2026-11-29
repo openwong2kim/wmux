@@ -106,4 +106,14 @@ describe('terminal text drop during a tab move (#3547)', () => {
     expect(fire(xtermHost(), 'drop', 10, 150).defaultPrevented).toBe(true);
     expect(pastePtyChunked).toHaveBeenCalledTimes(1);
   });
+
+  // The pane's edge handler claims only drags from its own workspace, so a
+  // tab from another workspace (multiview) types its tag in the band as before.
+  it('a tab from another workspace still types the tag in an edge band', () => {
+    beginTabMoveDrag({ workspaceId: 'ws-other', paneId: 'p7', surfaceId: 's7' });
+    expect(fire(xtermHost(), 'dragover', 10, 150).defaultPrevented).toBe(true);
+    expect(fire(xtermHost(), 'drop', 10, 150).defaultPrevented).toBe(true);
+    expect(pastePtyChunked).toHaveBeenCalledTimes(1);
+    expect((pastePtyChunked.mock.calls[0] as unknown[])[1]).toBe('#w1-2 ');
+  });
 });
