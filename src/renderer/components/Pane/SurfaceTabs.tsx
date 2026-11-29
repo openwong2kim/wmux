@@ -108,6 +108,8 @@ const MOVE_TAB_TO_PANE_KEY = 'move-tab-to-pane';
 
 /** The move refusals the tab menu shows while it is closed: none. */
 const NO_MOVE_REFUSALS: readonly [MoveRefusal | null, MoveRefusal | null, MoveRefusal | null] = [null, null, null];
+/** The move-to-pane submenu's rows while it is closed (a stable reference for useShallow). */
+const NO_MOVE_TO_PANE_ROWS: ReadonlyArray<string | null> = [];
 
 /** Pane menu entries a shadow workspace leaves out: its layout belongs to the
  *  host, so no split, no new pane and (by the `snap-` prefix) no layout snap. */
@@ -762,10 +764,16 @@ export default function SurfaceTabs({
   // Below startPaneRename (not with the other useCallbacks above) because the
   // rename item needs it in scope — a const arrow is TDZ-dead until defined.
   // "Rename tab" target: the right-clicked tab, else the active one. None in
-  // read-only mode, where the double-click rename is off too.
-  const menuTabSurface = readOnly
+  // read-only mode, where the double-click rename is off too. A right-clicked
+  // tab that has gone away is never swapped for the active one: the menu
+  // closes instead (below), so its move and rename items cannot hit another tab.
+  const menuTabGone = menuTabId !== null && !surfaces.some((s) => s.id === menuTabId);
+  const menuTabSurface = readOnly || menuTabGone
     ? undefined
-    : (surfaces.find((s) => s.id === menuTabId) ?? activeSurface);
+    : (menuTabId !== null ? surfaces.find((s) => s.id === menuTabId) : activeSurface);
+  useEffect(() => {
+    if (menuTabGone && menu !== null) setMenu(null);
+  }, [menuTabGone, menu]);
   // Cross-PC pane link: only where the daemon's a2a.remote bridge exists.
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const canLinkRemote = !readOnly && !!window.electronAPI?.a2aRemote?.linksPropose;
@@ -856,6 +864,9 @@ export default function SurfaceTabs({
       getSurfaceOwnRefusal(s, workspace.id, menuTabSurfaceId),
     ] as const;
   }));
+  // useT's `t` is stable, so the memos below key on the locale to relabel an
+  // open menu when the language changes.
+  const locale = useStore((s) => s.locale);
   const moveTabItems: PaneActionItem[] = useMemo(() => {
     if (!menuTabSurfaceId) return [];
     const [rightRefusal, downRefusal, ownRefusal] = moveTabRefusals;
@@ -895,32 +906,47 @@ export default function SurfaceTabs({
         onSelect: openMoveToPaneMenu,
       },
     ];
-  }, [menuTabSurfaceId, moveTabRefusals, t, workspace.id, paneId, openMoveToPaneMenu]);
+  }, [menuTabSurfaceId, moveTabRefusals, t, locale, workspace.id, paneId, openMoveToPaneMenu]);
   // The submenu: every other pane in this workspace's layout (stashed panes
   // are not in it), as `#wN-M · label`. Each one says why it is refused, if
-  // it is; the tab lands at the end of the target's matching strip.
+  // it is; the tab lands at the end of the target's matching strip. The
+  // refusals and labels are subscribed, so a row follows a state change (an
+  // agent detected on the tab, say) while the submenu is open.
+  const menuTabSurfaceType = menuTabSurface?.surfaceType;
+  const moveToPaneOthers = useMemo(
+    () => getLeafPanes(workspace.rootPane).filter((l) => l.id !== paneId),
+    [workspace.rootPane, paneId],
+  );
+  const moveToPaneRows = useStore(useShallow((s) => {
+    if (menu !== 'move-to-pane' || !menuTabSurfaceId) return NO_MOVE_TO_PANE_ROWS;
+    const strip = surfaceStrip(menuTabSurfaceType);
+    // Flat [reason, label, reason, label, ...] so useShallow compares primitives.
+    return moveToPaneOthers.flatMap((l) => [
+      getMoveRefusal(s, workspace.id, menuTabSurfaceId, { kind: 'pane', paneId: l.id, strip }),
+      s.paneLabel[l.id]?.trim() || null,
+    ]);
+  }));
   const moveToPaneItems: PaneActionItem[] = useMemo(() => {
-    if (menu !== 'move-to-pane' || !menuTabSurface) return [];
-    const state = useStore.getState();
-    const strip = surfaceStrip(menuTabSurface.surfaceType);
-    const others = getLeafPanes(workspace.rootPane).filter((l) => l.id !== paneId);
-    if (others.length === 0) {
+    if (menu !== 'move-to-pane' || !menuTabSurfaceId) return [];
+    if (moveToPaneOthers.length === 0) {
       return [{ key: 'move-to-pane-none', label: t('pane.moveTabNoPanes'), disabled: true, onSelect: () => undefined }];
     }
-    return others.map((l) => {
+    const strip = surfaceStrip(menuTabSurfaceType);
+    return moveToPaneOthers.map((l, i) => {
       const target: MoveTarget = { kind: 'pane', paneId: l.id, strip };
-      const reason = getMoveRefusal(state, workspace.id, menuTabSurface.id, target);
+      const reason = (moveToPaneRows[i * 2] ?? null) as MoveRefusal | null;
+      const label = moveToPaneRows[i * 2 + 1] as string | null | undefined;
       const tag = paneTag(workspace, l);
-      const label = state.paneLabel[l.id]?.trim();
       return {
         key: `move-to-pane:${l.id}`,
         label: label ? `${tag} · ${label}` : tag,
         disabled: !!reason,
         title: reason ? moveRefusalMessage(reason, t) : undefined,
-        onSelect: () => { void requestMoveSurface(workspace.id, menuTabSurface.id, target); },
+        // Selection re-validates against the state as it is then.
+        onSelect: () => { void requestMoveSurface(workspace.id, menuTabSurfaceId, target); },
       };
     });
-  }, [menu, menuTabSurface, workspace, paneId, t]);
+  }, [menu, menuTabSurfaceId, menuTabSurfaceType, moveToPaneOthers, moveToPaneRows, workspace, t, locale]);
   const menuItems: PaneActionItem[] = useMemo(() => [
     {
       key: 'split-right',

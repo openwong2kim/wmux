@@ -23,6 +23,9 @@ import { useStore } from '../../../stores';
 import { getLeafPanes } from '../../../../shared/paneUtils';
 import type { Pane, PaneLeaf, Workspace } from '../../../../shared/types';
 import { formatShadowWorkspaceId } from '../../../../shared/pcRail/shadowId';
+import { loadLocale } from '../../../i18n';
+import { en } from '../../../i18n/locales/en';
+import { ko } from '../../../i18n/locales/ko';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -602,10 +605,15 @@ describe('SurfaceTabs move-tab menu entries', () => {
 
   /** Mount pane `paneId` with its real tabs, as Pane.tsx does. */
   function mountPane(paneId: string, workspace: Workspace = activeWs()): void {
-    const leaf = leafById(paneId);
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    renderPane(paneId, workspace);
+  }
+
+  /** (Re-)render pane `paneId` from the store's current leaf. */
+  function renderPane(paneId: string, workspace: Workspace = activeWs()): void {
+    const leaf = leafById(paneId);
     act(() => {
       root.render(
         React.createElement(SurfaceTabs, {
@@ -733,6 +741,62 @@ describe('SurfaceTabs move-tab menu entries', () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.textContent).toContain('No other panes');
     expect(items[0]!.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('closes the menu, rather than retargeting the active tab, when the right-clicked tab goes away', () => {
+    const { a } = setup(3, false);
+    const [first, second] = leafById(a).surfaces.map((s) => s.id);
+    useStore.getState().setActiveSurface(a, first!);
+    mountPane(a);
+    act(() => {
+      container.querySelector(`[data-surface-tab-id="${second}"]`)!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+      );
+    });
+    expect(menuItemEl('move-tab-right')).not.toBeNull();
+    act(() => {
+      useStore.setState((s) => {
+        const ws = s.workspaces.find((w) => w.id === s.activeWorkspaceId)!;
+        const l = getLeafPanes(ws.rootPane).find((p) => p.id === a) as PaneLeaf;
+        l.surfaces = l.surfaces.filter((x) => x.id !== second);
+      });
+    });
+    renderPane(a);
+    expect(menuItemEl('move-tab-right')).toBeNull();
+    expect(menuItemEl('rename-tab')).toBeNull();
+  });
+
+  it('relabels the move entries when the locale changes while the menu is open', async () => {
+    await loadLocale('ko');
+    const { a } = setup(2, false);
+    mountPane(a);
+    openOverflowMenu();
+    expect(menuItemEl('move-tab-right')!.textContent).toContain(en['pane.moveTabRight']);
+    try {
+      act(() => { useStore.getState().setLocale('ko'); });
+      expect(menuItemEl('move-tab-right')!.textContent).toContain(ko['pane.moveTabRight']);
+      clickMenu('move-tab-to-pane');
+      expect(menuItemEl('move-to-pane-none')!.textContent).toContain(ko['pane.moveTabNoPanes']);
+      act(() => { useStore.getState().setLocale('en'); });
+      expect(menuItemEl('move-to-pane-none')!.textContent).toContain(en['pane.moveTabNoPanes']);
+    } finally {
+      act(() => { useStore.getState().setLocale('en'); });
+    }
+  });
+
+  it('disables a destination row when the tab becomes an agent while the submenu is open', () => {
+    const { a, b } = setup(2);
+    mountPane(a);
+    openOverflowMenu();
+    clickMenu('move-tab-to-pane');
+    expect(menuItemEl(`move-to-pane:${b}`)!.getAttribute('aria-disabled')).toBeNull();
+    const agentPty = leafById(a).surfaces.find((s) => s.id === leafById(a).activeSurfaceId)!.ptyId;
+    act(() => {
+      useStore.setState((s) => { s.surfaceAgent[agentPty] = { name: 'claude', status: 'running' } as never; });
+    });
+    const row = menuItemEl(`move-to-pane:${b}`)!;
+    expect(row.getAttribute('aria-disabled')).toBe('true');
+    expect(row.getAttribute('title')).toBe('Move the pane instead, or stop the agent first');
   });
 
   it('Escape in the submenu steps back to the main menu', () => {
