@@ -8,7 +8,7 @@
 //
 // The record lives here, outside the store, because drop handlers read it
 // synchronously; the store mirrors only what components render from
-// (`tabMoveDragActive` for the webview shield, `tabMoveDropTarget` for the
+// (`tabMoveDragActive` for the edge-band shields, `tabMoveDropTarget` for the
 // indicator).
 //
 // Clearing follows handoffDrag.ts: the tab's own dragend cannot be relied on

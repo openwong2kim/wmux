@@ -97,11 +97,6 @@ export function resolveHandoffTarget(
 export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, partition, isActive, visible, isZoomHidden, isWorkspaceVisible, occluded, onClose }: BrowserPanelProps) {
   const t = useT();
   const updateBrowserUrl = useStore((s) => s.updateBrowserUrl);
-  // #3547 — while a tab is being dragged, the webview would swallow dragover
-  // (a guest page is another process), so the pane under it could never be a
-  // drop target. `pointer-events: none` does not work on <webview>
-  // (useResizeGuard.ts), so a transparent shield goes over it instead.
-  const tabMoveDragActive = useStore((s) => s.tabMoveDragActive);
   const webviewRef = useRef<Electron.WebviewTag>(null);
   const [currentUrl, setCurrentUrl] = useState(initialUrl);
   const [isLoading, setIsLoading] = useState(false);
@@ -966,11 +961,6 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
             display: 'flex',
           }}
         />
-        )}
-        {/* No fill, no tint (DESIGN.md: colour carries state only): it only
-            catches the drag so it bubbles to the pane's edge handlers. */}
-        {tabMoveDragActive && (
-          <div data-tab-drag-shield aria-hidden="true" className="absolute inset-0" style={{ zIndex: 10 }} />
         )}
       </div>
     </div>

@@ -42,6 +42,7 @@ import { isPlainTerminalPane } from './paneCorners';
 import { AUTO_RESUME_AGENTS } from '../../stores/selectors/surfaceShown';
 import WorkTabs from './WorkTabs';
 import { usePaneEdgeDrop, type PaneBodyDropProps } from './paneEdgeDrop';
+import { TabDragShields } from './TabDragShields';
 import { TerminalsParkedContext } from './terminalsParked';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -1748,8 +1749,9 @@ export interface PaneSplit {
 }
 
 /** Renders a pane's surfaces: stacked when they are all one kind, split into a
- *  terminal column and a work area when both kinds are present. */
-function SplitSurfaceView({
+ *  terminal column and a work area when both kinds are present. Every body
+ *  variant is `relative` and holds the tab-drag edge shields (#3547). */
+export function SplitSurfaceView({
   pane,
   workspaceId,
   activeSurfaceId,
@@ -1790,6 +1792,7 @@ function SplitSurfaceView({
       // attempt), or clears the refusal so the funnel creates once more.
       return (
         <div {...bodyProps} role="alert" className="flex-1 min-h-0 min-w-0 relative overflow-clip flex flex-col items-center justify-center gap-2 p-4 text-sm text-[var(--text-primary)]">
+          <TabDragShields />
           <p className="text-center break-words">{t('terminal.createFailed')}</p>
           <p className="text-center break-words text-[var(--text-muted)]">{leafCreate.error}</p>
           <button type="button" onClick={() => { ptyLifecycle.retry(pane.id); }}
@@ -1801,6 +1804,7 @@ function SplitSurfaceView({
     }
     return (
       <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip flex items-center justify-center text-[var(--text-muted)] text-sm" {...tokenAttrs('textMuted', 'text')}>
+        <TabDragShields />
         {emptyMessage}
       </div>
     );
@@ -1918,6 +1922,7 @@ function SplitSurfaceView({
     return (
       <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip">
         {pane.surfaces.map((surface) => renderSurface(surface))}
+        <TabDragShields />
       </div>
     );
   }
@@ -1956,6 +1961,7 @@ function SplitSurfaceView({
           </div>
         </Panel>
       </Group>
+      <TabDragShields />
     </div>
   );
 }
