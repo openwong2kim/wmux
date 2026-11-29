@@ -1,13 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WslStatusLines } from '../AccountsSection';
 import type { WslAccountStatus } from '../../../../main/account/wslAccountState';
 
-const base: WslAccountStatus = { accountId: 'a', distribution: 'Ubuntu', user: 'me', signedIn: true, sessionPct: 40, weeklyPct: 12, seenAtMs: Date.now() - 3 * 60_000 };
+// A fixed clock, so the ages and the stale cut-off never depend on how long the run takes.
+const NOW = Date.UTC(2026, 10, 1, 12);
+const base: WslAccountStatus = { accountId: 'a', distribution: 'Ubuntu', user: 'me', signedIn: true, sessionPct: 40, weeklyPct: 12, seenAtMs: NOW - 3 * 60_000 };
 const render = (statuses: WslAccountStatus[]) => renderToStaticMarkup(createElement(WslStatusLines, { statuses }));
 
 describe('WslStatusLines', () => {
+  beforeAll(() => { vi.useFakeTimers({ now: NOW }); });
+  afterAll(() => { vi.useRealTimers(); });
+
   it('shows each WSL home of the account: signed in with its usage and when it was seen', () => {
     const html = render([base]);
     expect(html.replace(/<[^>]+>/g, '')).toBe('WSL Ubuntu: signed in · 5h 40% · 7d 12%');
@@ -27,7 +32,7 @@ describe('WslStatusLines', () => {
   });
 
   it('marks a reading older than ten minutes stale, without the amber', () => {
-    const text = render([{ ...base, sessionPct: 91, seenAtMs: Date.now() - 50 * 60_000 }]);
+    const text = render([{ ...base, sessionPct: 91, seenAtMs: NOW - 50 * 60_000 }]);
     expect(text.replace(/<[^>]+>/g, '')).toBe('WSL Ubuntu: signed in · 5h 91% · 7d 12% (stale)');
     expect(text).not.toContain('accent-yellow');
   });
