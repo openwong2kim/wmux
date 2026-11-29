@@ -236,5 +236,21 @@ describe('startWslSignIn', () => {
     await startWslSignIn({ vendor: 'claude', name: 'Work', configDir: 'C:\\acc\\claude-b' }, null);
     expect((pty.create.mock.calls[0] as unknown[])[0]).not.toHaveProperty('wslDistro');
   });
+
+  it('says once why no tab opened: no local pane, or the spawn\'s own error', async () => {
+    const acc = { vendor: 'claude' as const, name: 'Work', configDir: 'C:\\acc\\claude-b' };
+    const noPane = setup();
+    noPane.state.paneGate = 'loading' as never;
+    expect(await startWslSignIn(acc, 'Ubuntu')).toBeNull();
+    expect(noPane.pty.create).not.toHaveBeenCalled();
+    expect(noPane.state.pushToast).toHaveBeenCalledTimes(1);
+    expect(noPane.state.pushToast).toHaveBeenCalledWith(expect.objectContaining({ level: 'error', message: expect.stringContaining('local workspace') }));
+
+    const refused = setup();
+    refused.pty.create.mockRejectedValueOnce(new Error('refused'));
+    expect(await startWslSignIn(acc, 'Ubuntu')).toBeNull();
+    expect(refused.state.pushToast).toHaveBeenCalledTimes(1);
+    expect(refused.state.pushToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('(refused)') }));
+  });
 });
 

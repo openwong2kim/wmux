@@ -859,10 +859,8 @@ export function AccountsSection(): React.ReactElement | null {
             <Button variant="primary" size="md" onClick={() => {
               const { row, distro } = confirmWslDefault;
               setConfirmWslDefault(null);
-              // No tab (Settings has no local pane to put it in): say so.
-              void startWslSignIn(row, distro).then((tab) => {
-                if (!tab) useStore.getState().pushToast({ level: 'error', message: t('accounts.wslSignInNoTab') });
-              });
+              // Each failure says why itself: no local pane, or the spawn's error.
+              void startWslSignIn(row, distro);
             }}>{t('accounts.wslSignInDefaultGo')}</Button>
           </DialogFooter>
         </Dialog>
