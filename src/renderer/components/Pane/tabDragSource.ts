@@ -50,11 +50,14 @@ export function startTabDrag(
     beginPaneTagDrag(md, paneTag(workspace, leaf));
   }
   state.setTerminalTextDropDragActive(true);
-  beginTabMoveDrag({ workspaceId: workspace.id, paneId, surfaceId });
+  // The window fallbacks run the same full teardown, for a tab the move
+  // unmounted before its own dragend could fire.
+  beginTabMoveDrag({ workspaceId: workspace.id, paneId, surfaceId }, endTabDrag);
   return true;
 }
 
-/** The tab's own dragend: undo everything startTabDrag set. */
+/** Undo everything startTabDrag set: the tab's own dragend, or a window
+ *  fallback in tabMoveDrag.ts when the tab is gone. */
 export function endTabDrag(): void {
   endPaneTagDrag();
   useStore.getState().setTerminalTextDropDragActive(false);

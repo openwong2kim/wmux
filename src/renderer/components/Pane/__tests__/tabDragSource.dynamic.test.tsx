@@ -163,22 +163,72 @@ describe('terminal tab drag source', () => {
     expect(paneTagDropText(dt.data['text/plain']!)).toBeNull();
   });
 
-  it('a window dragend or drop clears the move (drop after a tick)', () => {
+  /** Everything startTabDrag set is undone: move, pane tag and text-drop gate. */
+  function expectFullyCleared(md: string): void {
+    expect(getTabMoveDrag()).toBeNull();
+    expect(useStore.getState().tabMoveDragActive).toBe(false);
+    expect(useStore.getState().tabMoveDropTarget).toBeNull();
+    expect(useStore.getState().terminalTextDropDragActive).toBe(false);
+    expect(paneTagDropText(md)).toBeNull();
+  }
+
+  it('a window dragend or drop runs the full teardown (drop after a tick)', () => {
     const { ws, paneId } = seedWorkspace();
     mountSurfaceTabs(ws, paneId);
     const tab = container.querySelector('[data-surface-tab-id="t1"]')!;
 
-    fireDrag(tab, 'dragstart');
+    const first = fireDrag(tab, 'dragstart');
     act(() => { window.dispatchEvent(new Event('dragend')); });
-    expect(getTabMoveDrag()).toBeNull();
+    expectFullyCleared(first.dt.data['text/plain']!);
 
     vi.useFakeTimers();
-    fireDrag(tab, 'dragstart');
+    const second = fireDrag(tab, 'dragstart');
     act(() => { window.dispatchEvent(new Event('drop')); });
     expect(getTabMoveDrag()?.surfaceId).toBe('t1');
+    expect(useStore.getState().terminalTextDropDragActive).toBe(true);
     act(() => { vi.runAllTimers(); });
-    expect(getTabMoveDrag()).toBeNull();
-    expect(useStore.getState().tabMoveDragActive).toBe(false);
+    expectFullyCleared(second.dt.data['text/plain']!);
+  });
+
+  // The move itself unmounts the dragged tab, so its own dragend never runs.
+  it('a tab removed before its dragend is still fully torn down by a window dragend', () => {
+    const { ws, paneId } = seedWorkspace();
+    mountSurfaceTabs(ws, paneId);
+    const tab = container.querySelector('[data-surface-tab-id="t1"]')!;
+    const { dt } = fireDrag(tab, 'dragstart');
+    expect(paneTagDropText(dt.data['text/plain']!)).not.toBeNull();
+    tab.remove();
+
+    act(() => { window.dispatchEvent(new Event('dragend')); });
+    expectFullyCleared(dt.data['text/plain']!);
+  });
+
+  it('a tab removed before its dragend is still fully torn down by a window drop plus a tick', () => {
+    vi.useFakeTimers();
+    const { ws, paneId } = seedWorkspace();
+    mountSurfaceTabs(ws, paneId);
+    const tab = container.querySelector('[data-surface-tab-id="t1"]')!;
+    const { dt } = fireDrag(tab, 'dragstart');
+    tab.remove();
+
+    act(() => { window.dispatchEvent(new Event('drop')); });
+    act(() => { vi.runAllTimers(); });
+    expectFullyCleared(dt.data['text/plain']!);
+  });
+
+  it("a stale drop timer does not tear down the next tab's drag", () => {
+    vi.useFakeTimers();
+    const { ws, paneId } = seedWorkspace();
+    mountSurfaceTabs(ws, paneId);
+    const t1 = container.querySelector('[data-surface-tab-id="t1"]')!;
+    const t2 = container.querySelector('[data-surface-tab-id="t2"]')!;
+    fireDrag(t1, 'dragstart');
+    act(() => { window.dispatchEvent(new Event('drop')); });
+    const { dt } = fireDrag(t2, 'dragstart');
+    act(() => { vi.runAllTimers(); });
+    expect(getTabMoveDrag()?.surfaceId).toBe('t2');
+    expect(useStore.getState().terminalTextDropDragActive).toBe(true);
+    expect(paneTagDropText(dt.data['text/plain']!)).not.toBeNull();
   });
 });
 

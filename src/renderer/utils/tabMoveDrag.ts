@@ -16,6 +16,12 @@
 // dragend and drop clear it too, and failing both, the next press. On drop
 // the clear waits a tick so the drop target reads the record first. Escape in
 // an HTML5 drag ends in dragend with no drop, so nothing moves.
+//
+// Those window fallbacks run the caller's whole teardown (`onEnd`), not just
+// this record's: when the move unmounts the dragged tab, the tab's own dragend
+// handler never runs, and the drag's other state (the terminal text-drop gate,
+// the pane-tag drag) would otherwise stay set. The callback is passed in
+// rather than imported so this module does not depend on its caller.
 import { useStore } from '../stores';
 
 export interface TabMoveDrag {
@@ -31,14 +37,21 @@ export function getTabMoveDrag(): TabMoveDrag | null {
   return activeDrag;
 }
 
-export function beginTabMoveDrag(drag: TabMoveDrag): void {
+/**
+ * Record a tab drag. `onEnd` is the full teardown for the drag, run when a
+ * window fallback ends it (it must call endTabMoveDrag); without one, the
+ * fallback ends only this record.
+ */
+export function beginTabMoveDrag(drag: TabMoveDrag, onEnd: () => void = endTabMoveDrag): void {
   // A begin without an end (a lost dragend): drop the old listeners first so
   // they never stack, and so a stale drop timer cannot clear this drag.
   detachListeners?.();
   const record: TabMoveDrag = { ...drag };
   activeDrag = record;
   const clear = () => {
-    if (activeDrag === record) endTabMoveDrag();
+    // Only this drag's own fallbacks act: a stale drop timer from an earlier
+    // drag must not tear down a newer one.
+    if (activeDrag === record) onEnd();
   };
   const onDrop = () => { setTimeout(clear, 0); };
   window.addEventListener('dragend', clear, true);
