@@ -95,6 +95,29 @@ async function openLoginTab(req: AccountLoginRequest): Promise<LoginTab | null> 
   });
 }
 
+/**
+ * Sign an account in for WSL: a WSL tab in `distro` (null: the distro a new
+ * WSL pane starts in, the Settings pick or else wsl.exe's default, which
+ * starts it if it is not running; only on the person's explicit choice)
+ * whose agent runs on the account's own home there, the same tab "Sign in
+ * again" opens for a WSL pane (useAgentAuthBridge). With no place for the
+ * tab, a toast says so.
+ */
+export async function startWslSignIn(account: { vendor: LoginVendor; name: string; configDir: string }, distro: string | null): Promise<LoginTab | null> {
+  const envKey = loginEnvKey(account.vendor);
+  return openTerminalTab({
+    plainEnv: true,
+    env: { [envKey]: account.configDir },
+    wslAccountHomeKey: envKey,
+    shell: 'wsl.exe',
+    ...(distro ? { wslDistro: distro } : {}),
+    initialCommand: loginInitialCommand(account.vendor),
+    title: t('accounts.wslSignInTabTitle', { name: account.name }),
+    cwd: null,
+    noTabMessage: t('accounts.wslSignInNoTab'),
+  });
+}
+
 /** Open a terminal tab running `initialCommand` in the active workspace's
  *  active pane (or the pane `target` names), focus it and close Settings.
  *  Also used by agy sign-in, which has no login subcommand: the user signs in
@@ -119,14 +142,21 @@ export async function openTerminalTab(req: {
   plainEnv?: boolean;
   /** This pane of this workspace instead of the active one. */
   target?: { workspaceId: string; paneId: string };
+  /** Shown as an error toast when there is no local pane to put the tab in
+   *  (a failed spawn has its own toast). */
+  noTabMessage?: string;
 }): Promise<LoginTab | null> {
+  const noTab = (): null => {
+    if (req.noTabMessage) useStore.getState().pushToast({ level: 'error', message: req.noTabMessage });
+    return null;
+  };
   const state = useStore.getState();
-  if (state.paneGate !== 'ready') return null;
+  if (state.paneGate !== 'ready') return noTab();
   const ws = state.workspaces.find((w) => w.id === (req.target?.workspaceId ?? state.activeWorkspaceId));
   // Another computer's (shadow) workspace never gets a local shell.
-  if (!ws || isShadowWorkspaceId(ws.id)) return null;
+  if (!ws || isShadowWorkspaceId(ws.id)) return noTab();
   const paneId = req.target?.paneId ?? ws.activePaneId;
-  if (!getWorkspaceLeafPanes(ws).some((p) => p.id === paneId)) return null;
+  if (!getWorkspaceLeafPanes(ws).some((p) => p.id === paneId)) return noTab();
   const cwd = req.cwd !== undefined
     ? (req.cwd ?? undefined)
     : resolveStartupCwd({
