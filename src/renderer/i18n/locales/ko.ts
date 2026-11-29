@@ -5295,7 +5295,7 @@ export const ko = {
   'accounts.wslSignIn': "WSL에서 로그인 ({distro})",
   'accounts.wslSignInDefault': "WSL에서 로그인 (기본 배포판)…",
   'accounts.wslSignInDefaultTitle': "WSL에서 {name} 로그인",
-  'accounts.wslSignInDefaultDesc': "기본 배포판에서 WSL 탭을 열고 이 계정으로 로그인합니다. 그 배포판이 꺼져 있으면 탭을 여는 순간 켜집니다.",
+  'accounts.wslSignInDefaultDesc': "새 WSL 페인이 시작하는 배포판(터미널 › WSL distribution에서 고른 것, 없으면 WSL 기본 배포판)에서 WSL 탭을 열고 이 계정으로 로그인합니다. 그 배포판이 꺼져 있으면 탭을 여는 순간 켜집니다.",
   'accounts.wslSignInDefaultGo': "WSL 탭 열기",
   'accounts.wslSignInTabTitle': "WSL 로그인: {name}",
   'accounts.wslSignInShort': "로그인",

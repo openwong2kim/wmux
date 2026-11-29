@@ -1030,7 +1030,7 @@ export const zh = {
   'accounts.wslSignIn': "在 WSL 中登录（{distro}）",
   'accounts.wslSignInDefault': "在 WSL 中登录（默认发行版）…",
   'accounts.wslSignInDefaultTitle': "在 WSL 中登录 {name}",
-  'accounts.wslSignInDefaultDesc': "这会在默认发行版中打开一个 WSL 标签页，并在那里登录此账户。如果该发行版未在运行，打开标签页会启动它。",
+  'accounts.wslSignInDefaultDesc': "这会在新 WSL 窗格启动所用的发行版（在“终端 › WSL distribution”中选择的，未选择时为 WSL 默认发行版）中打开一个 WSL 标签页，并在那里登录此账户。如果该发行版未在运行，打开标签页会启动它。",
   'accounts.wslSignInDefaultGo': "打开 WSL 标签页",
   'accounts.wslSignInTabTitle': "WSL 登录：{name}",
   'accounts.wslSignInShort': "登录",

@@ -2083,7 +2083,7 @@ export const en = {
   'accounts.wslSignIn': "Sign in for WSL ({distro})",
   'accounts.wslSignInDefault': "Sign in for WSL (default distribution)…",
   'accounts.wslSignInDefaultTitle': "Sign in {name} for WSL",
-  'accounts.wslSignInDefaultDesc': "This opens a WSL tab in your default distribution and signs this account in there. If that distribution is not running, opening the tab starts it.",
+  'accounts.wslSignInDefaultDesc': "This opens a WSL tab in the distribution new WSL panes start in (the one picked under Terminal › WSL distribution, or else WSL's default) and signs this account in there. If that distribution is not running, opening the tab starts it.",
   'accounts.wslSignInDefaultGo': "Open WSL tab",
   'accounts.wslSignInTabTitle': "WSL sign-in: {name}",
   'accounts.wslSignInShort': "Sign in",

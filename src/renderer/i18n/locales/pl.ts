@@ -2030,7 +2030,7 @@ export const pl = {
   'accounts.wslSignIn': "Zaloguj w WSL ({distro})",
   'accounts.wslSignInDefault': "Zaloguj w WSL (domyślna dystrybucja)…",
   'accounts.wslSignInDefaultTitle': "Zaloguj {name} w WSL",
-  'accounts.wslSignInDefaultDesc': "Otwiera kartę WSL w domyślnej dystrybucji i loguje tam to konto. Jeśli ta dystrybucja nie działa, otwarcie karty ją uruchomi.",
+  'accounts.wslSignInDefaultDesc': "Otwiera kartę WSL w dystrybucji, w której startują nowe panele WSL (wybranej w Terminal › Dystrybucja WSL, a jeśli żadnej, w domyślnej dystrybucji WSL), i loguje tam to konto. Jeśli ta dystrybucja nie działa, otwarcie karty ją uruchomi.",
   'accounts.wslSignInDefaultGo': "Otwórz kartę WSL",
   'accounts.wslSignInTabTitle': "Logowanie WSL: {name}",
   'accounts.wslSignInShort': "Zaloguj",
