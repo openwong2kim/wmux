@@ -268,9 +268,14 @@ export function getMoveRefusal(
   if (target.kind === 'pane') {
     if (target.strip !== strip) return 'strip-mismatch';
     if (liveTarget.id === leaf.id) {
-      const rest = leaf.surfaces.filter((s) => s.id !== surface.id);
-      const landing = stripInsertPosition(rest, strip, target.index);
-      if (landing === leaf.surfaces.findIndex((s) => s.id === surface.id)) return 'no-op';
+      // Compare within the strip: the strips draw separately, so a tab that
+      // keeps its strip position has not moved even if a tab of the other
+      // strip sits between it and its neighbours in `leaf.surfaces`.
+      const stripTabs = leaf.surfaces.filter((s) => surfaceStrip(s.surfaceType) === strip);
+      const current = stripTabs.findIndex((s) => s.id === surface.id);
+      const last = stripTabs.length - 1;
+      const requested = target.index === undefined ? last : Math.max(0, Math.min(Math.floor(target.index), last));
+      if (requested === current) return 'no-op';
     }
     return identityRefusal(state, loc, ctx, liveTarget.id);
   }

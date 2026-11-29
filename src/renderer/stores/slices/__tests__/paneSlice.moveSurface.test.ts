@@ -384,6 +384,18 @@ describe('moveSurface (#3547)', () => {
       expect(pub.publishSurfaceMoved).toHaveBeenCalledTimes(1);
     });
 
+    it('a strip move into a destination with no valid active tab makes the moved tab active there', () => {
+      // A stale selection would leave the moved tab in the strip with nothing drawn.
+      store.setState((s) => {
+        const b = findPane(s.workspaces[0].rootPane, 'B') as PaneLeaf;
+        b.activeSurfaceId = 'gone';
+      });
+      store.getState().moveSurface('ws1', 't1', { kind: 'pane', paneId: 'B', strip: 'terminal' });
+      expect(getLeaf(store, 'B').activeSurfaceId).toBe('t1');
+      expect(ws1(store).activePaneId).toBe('A');
+      expect(pub.publishPaneFocused).not.toHaveBeenCalled();
+    });
+
     it('a split does not focus the new pane', () => {
       store.getState().moveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' });
       expect(ws1(store).activePaneId).toBe('A');

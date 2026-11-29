@@ -291,6 +291,19 @@ describe('getMoveRefusal', () => {
     expect(getMoveRefusal(s, 'ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' })).toBeNull();
   });
 
+  it('no-op: compares strip-relative positions, not absolute ones', () => {
+    const s = baseState();
+    // A = [t1, b1, t2]: t1 is terminal #0 even though b1 sits between the terminals.
+    const a = (s.workspaces[0].rootPane as PaneBranch).children[0] as PaneLeaf;
+    a.surfaces = [sf('t1'), sf('b1', 'browser'), sf('t2')];
+    expect(getMoveRefusal(s, 'ws1', 't1', { kind: 'pane', paneId: 'A', strip: 'terminal', index: 0 })).toBe('no-op');
+    expect(getMoveRefusal(s, 'ws1', 't2', { kind: 'pane', paneId: 'A', strip: 'terminal', index: 1 })).toBe('no-op');
+    expect(getMoveRefusal(s, 'ws1', 't2', { kind: 'pane', paneId: 'A', strip: 'terminal', index: 9 })).toBe('no-op');
+    // Actual reorders stay allowed.
+    expect(getMoveRefusal(s, 'ws1', 't1', { kind: 'pane', paneId: 'A', strip: 'terminal', index: 1 })).toBeNull();
+    expect(getMoveRefusal(s, 'ws1', 't2', { kind: 'pane', paneId: 'A', strip: 'terminal', index: 0 })).toBeNull();
+  });
+
   it('split onto B from a multi-tab source is allowed', () => {
     expect(getMoveRefusal(baseState(), 'ws1', 't1', splitB)).toBeNull();
   });

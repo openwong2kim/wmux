@@ -1737,9 +1737,14 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
       if (isActiveWs) {
         ws.activePaneId = dest.id;
         activateSurface(dest, moved.id);
-      } else if (sourcePaneClosed && ws.activePaneId === source.id) {
-        // Never leave a background workspace pointing at a removed leaf.
-        ws.activePaneId = dest.id;
+      } else {
+        if (sourcePaneClosed && ws.activePaneId === source.id) {
+          // Never leave a background workspace pointing at a removed leaf.
+          ws.activePaneId = dest.id;
+        }
+        // A destination with no valid selection would hold the tab without
+        // drawing it. Select it there; a valid selection is left alone.
+        if (!dest.surfaces.some((s) => s.id === dest.activeSurfaceId)) activateSurface(dest, moved.id);
       }
 
       done = {
