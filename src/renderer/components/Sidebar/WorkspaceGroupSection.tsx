@@ -114,8 +114,10 @@ export default function WorkspaceGroupSection({ group, count, forceOpen = false,
           {count > 0 && <span aria-hidden="true" className="tabular-nums wmux-ws-group-count">{count}</span>}
         </button>
       )}
-      {/* Unmounted while folded, like the Snoozed / Settled groups. */}
-      <div id={listId} role="group" aria-label={group.name} className="mt-0.5 space-y-0.5" hidden={!open}>
+      {/* Unmounted while folded, like the Snoozed / Settled groups. The rows sit
+          one step in, on the same --border-soft guide as nested fan-out tasks
+          (#3273), so a grouped row never reads as the ungrouped one below. */}
+      <div id={listId} role="group" aria-label={group.name} className="ml-[9px] mt-0.5 space-y-0.5 border-l border-[var(--border-soft)] [&>div]:ml-1" hidden={!open}>
         {open && children}
       </div>
       {menu && (

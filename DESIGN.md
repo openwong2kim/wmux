@@ -447,7 +447,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the neutral unread count, else nothing (the rows' own badges, summed; the
   mark is in the header's accessible name). Open or collapsed is
   the owner's and is kept; a search opens the folders holding a match and hides
-  the others. Inside a folder the rows are the list's rows, newest first;
+  the others. Inside a folder the rows are the list's rows, newest first,
+  at the list's own depth with no indent or guide (the Sidebar's workspace
+  groups indent, because only there do grouped and ungrouped rows mix);
   folders follow their newest member and an empty folder comes last, by name.
   A bot is in one folder; a group chat and an Archive row are never filed.
   Right-click or Shift+F10 / the Menu key on a bot row opens **Move to
@@ -1664,6 +1666,13 @@ leaves the page.
   selected workspace the filter hides is called out above the list and stays
   selected. Arrow keys move through the popover, Space or Enter toggles,
   Escape closes it. The checks last for the session.
+- **Groups (owner decision 2026-11-29, #3273):** a named group's header is
+  the settled-group header; its open rows sit one step in, on a
+  `--border-soft` guide 9px from the list edge with the rows 4px past it, the
+  same guide the nested fan-out tasks hang on, so a nested task inside a group
+  reads as a second step. Ungrouped rows keep the list's depth, so the last
+  grouped row and the first ungrouped one below never look alike. Bots-page
+  folders stay unindented.
 - **Rows:** a 500-weight title over a 13px meta line. The selected workspace
   is one 10px-radius `--selection` pill inset 8px from the edges; its agent
   rows are indented text with no inner box or guide line. Hover is
@@ -2639,6 +2648,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-25 | Owner-approved chat view revamp (compared with Orca's native chat): (1) a settled turn folds its work into one line under the prompt and only the answer stays open, the running turn stays open; (2) a run of tool calls is one sans sentence, a single call shows its own command, paths are relative to the chat's directory, mono only for commands, paths and patterns (supersedes "flat mono log lines" for the chat view); (3) no green check per finished call, at most one muted check per run, red for failures; (4) the "Chat only" badge moves into the pane header | Owner: the view was "a mess, unusable". Every row of every turn stayed open, so the answer was buried under its own work, read as a block of terminal text, and spent colour on a column of green ticks. The badge's row pushed content under a hard edge. Folding the work behind the receipt makes a settled turn read as prompt, one line, answer; the work is one click away |
 | 2026-11-25 | Follows from the row above (not a separate owner decision): a failed call rides inside its run and is counted in red on the run's line (amends the 2026-10-05 "failures never fold"); approvals that wait, questions, notices and replies still never fold. The waiting approval is pinned over the composer with its command shown verbatim (a destructive command reads red and defaults to Deny). From the card, the composer or the transcript (not the find box), Esc denies and Cmd/Ctrl+Enter allows, neither while the composer holds a draft, typed text or a staged file (both keys stay the composer's there); a destructive call has no allow key, only a click or Enter on its Allow button, and its hint names Esc alone. The default answer takes focus only in the active pane, and only when focus is already in the chat and not in a text field; an answer hands focus to the composer, so the next card is answered from the keyboard too. It leaves a muted receipt on its row | One run is one line, so a failure inside it has to be visible on that line, not by breaking the run apart. An approval scrolled out of view held the turn with nothing on screen to answer it |
 | 2026-11-25 | Owner-approved after the #3507 review: (1) while an approval or question holds the turn, the live footer's dot takes the attention colour (orange), as the sidebar's needs-you mark; (2) Find floats over the transcript's top right instead of taking a row; (3) a new chat's empty state sits right above the composer; (4) a call that a stop or the turn's early end cut short (or whose approval a stop cancelled) reads "Stopped" with a muted step mark, never the done check, and a denied call is left out of its run's sentence and counted apart ("1 denied"); a denied call on its own reads "Denied". Recorded with them: a decided approval's receipt (Allowed, Denied) is muted text with no green or red; chat prose is 14px (headings 16 and 14, code 13); http(s) links in chat answers are clickable and open in the browser | A waiting turn read like a working one; the find row pushed the transcript down; the empty state left the eye at the top while the cursor sat at the bottom; an interrupted or denied call read as done. The receipt colours, prose size and links were visible changes of the same PR not yet written down |
+| 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
 
 ### Desktop conversation view
 
