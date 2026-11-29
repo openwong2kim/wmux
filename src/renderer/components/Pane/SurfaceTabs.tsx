@@ -15,6 +15,7 @@ import PaneFenceChip from './PaneFenceChip';
 import { setTabWorkerFence } from '../../utils/paneFence';
 import { computePaneAutoName, paneDisplayName, paneLabelRejectionKey, paneTag } from '../../utils/paneNaming';
 import { startTabDrag, endTabDrag } from './tabDragSource';
+import { useTabStripDrop } from './tabStripDrop';
 import { findPane, getLeafPanes } from '../../../shared/paneUtils';
 import { getMoveRefusal, getSurfaceOwnRefusal, surfaceStrip, type MoveRefusal, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
 import { moveRefusalMessage, requestMoveSurface } from '../../utils/moveSurface';
@@ -377,6 +378,10 @@ interface SurfaceTabsProps {
   /** False when the strip ends at the work strip's seam rather than the pane
    *  corner, so it reserves no room for the corner zoom control. */
   atPaneCorner?: boolean;
+  /** The one kind of tab this strip draws, when the pane is split into a
+   *  terminal strip and a work strip ('terminal'); undefined when it draws
+   *  every tab of the pane. Decides where a tab dropped here lands (#3547). */
+  ownStrip?: 'terminal';
   // Owning workspace and pane id, used to build the drag-export payload.
   // These are now always provided by the PaneContainer prop chain so the
   // payload always names the correct workspace, even in multiview where
@@ -429,6 +434,7 @@ export default function SurfaceTabs({
   tabAccent = true,
   paneSurfaceCount,
   atPaneCorner = true,
+  ownStrip,
   onSelect,
   onClose,
   onSplitHorizontal,
@@ -1104,6 +1110,16 @@ export default function SurfaceTabs({
     if (startTabDrag(e, { workspace, paneId, surfaceId })) dragStartTimeRef.current = Date.now();
   };
 
+  // #3547 — the strip is a drop zone for a tab dragged from any pane of this
+  // workspace (tabStripDrop.tsx).
+  const stripDrop = useTabStripDrop({
+    workspaceId: workspace.id,
+    paneId,
+    surfaces,
+    ownStrip,
+    tabIdAttr: 'data-surface-tab-id',
+  });
+
   const handleTabClick = (surfaceId: string) => {
     // Suppress click-after-dragend so a drop on an external surface does not
     // also switch the active tab on return. Mirrors WorkspaceItem.handleClick.
@@ -1183,7 +1199,14 @@ export default function SurfaceTabs({
 
       {/* Scroll region: pane label + tabs share the horizontal overflow so the
           action cluster below stays pinned to the right on narrow panes. */}
-      <div className="wmux-surface-tablist flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full">
+      <div
+        ref={stripDrop.listRef}
+        className="wmux-surface-tablist relative flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full"
+        onDragOver={stripDrop.onDragOver}
+        onDragLeave={stripDrop.onDragLeave}
+        onDrop={stripDrop.onDrop}
+      >
+      {stripDrop.caret}
       {/* P2 — pane identity + double-click rename. A distinct element/handler
           from the surface tabs (different store: pane label via MetadataStore vs
           surface.title), so the two renames never collide. */}

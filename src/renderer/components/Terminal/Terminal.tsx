@@ -21,6 +21,8 @@ import BookmarkIndicator from './BookmarkIndicator';
 import ContextMenu from './ContextMenu';
 import ScrollToBottomButton from './ScrollToBottomButton';
 import { paneTagDropText } from '../../utils/paneTagDrag';
+import { getTabMoveDrag } from '../../utils/tabMoveDrag';
+import { paneBodyEdgeAt } from '../Pane/paneDrag';
 import { getPaneLinkNotice, notePaneUserInput, subscribeDaemonLinkNotice } from '../../daemon/daemonLinkNotice';
 import DaemonLinkNotice from './DaemonLinkNotice';
 import { PaneDictationChip } from '../Dictation/PaneDictationChip';
@@ -413,6 +415,10 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     }
     if (!useStore.getState().terminalTextDropDragActive) return;
     if (!e.dataTransfer.types.includes('text/plain')) return;
+    // #3547 — a dragged tab over the pane body's edge band splits the pane
+    // (Pane's capture handler claims it first); this terminal stands down there
+    // even when the split is refused, so the tag is typed only in the centre.
+    if (getTabMoveDrag() && paneBodyEdgeAt(e.currentTarget, e.clientX, e.clientY)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   }, [ptyId]);
@@ -431,6 +437,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
       return;
     }
     if (!useStore.getState().terminalTextDropDragActive) return;
+    if (getTabMoveDrag() && paneBodyEdgeAt(e.currentTarget, e.clientX, e.clientY)) return;
     const text = e.dataTransfer.getData('text/plain');
     if (!text) return;
     e.preventDefault();

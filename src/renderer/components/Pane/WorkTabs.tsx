@@ -9,6 +9,7 @@ import { useStore } from '../../stores';
 import { RENAME_ACTIVE_TAB_EVENT } from '../../utils/commandActions';
 import { BrowserAgentTabMark } from '../Browser/BrowserAgentControls';
 import { startTabDrag, endTabDrag } from './tabDragSource';
+import { useTabStripDrop } from './tabStripDrop';
 
 /**
  * The work area's tab strip (DESIGN.md "Pane: terminals and work area"): the
@@ -136,6 +137,8 @@ export default function WorkTabs({
     if (Date.now() - dragStartTimeRef.current < 200) return;
     onSelect(surfaceId);
   };
+  // #3547 — a drop zone for a dragged tab: only work tabs land here.
+  const stripDrop = useTabStripDrop({ workspaceId, paneId, surfaces, ownStrip: 'work', tabIdAttr: 'data-work-tab-id' });
   const expandLabel = expanded ? t('pane.showTerminal') : t('pane.expandWork');
   return (
     <div
@@ -151,7 +154,15 @@ export default function WorkTabs({
       {/* Tabs shrink (titles truncate) before the list overflows; past that it
           scrolls without a bar, which would otherwise take 6px of the 40px
           line and lift the tabs off the strip's bottom edge. */}
-      <div className="wmux-surface-tablist flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
+      <div
+        ref={stripDrop.listRef}
+        className="wmux-surface-tablist relative flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        onDragOver={stripDrop.onDragOver}
+        onDragLeave={stripDrop.onDragLeave}
+        onDrop={stripDrop.onDrop}
+      >
+        {stripDrop.caret}
         {surfaces.map((s) => {
           const title = workTabTitle(s, s.surfaceType === 'board' ? t('company.board') : t('browser.title'));
           const active = s.id === shownId;
