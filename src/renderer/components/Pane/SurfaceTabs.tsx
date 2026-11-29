@@ -7,10 +7,6 @@ import { useDaemonModeActive } from '../../hooks/useDaemonMode';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
 import { surfaceAttentionStatus } from '../../stores/selectors/fleet';
-import {
-  buildExportPayload,
-  buildPaneMarkdown,
-} from '../../utils/sessionInfoMarkdown';
 import { tokenAttrs } from '../../themes';
 import UsageLimitChip from './UsageLimitChip';
 import AgentStallChip from './AgentStallChip';
@@ -18,7 +14,7 @@ import SiblingCollisionChip from './SiblingCollisionChip';
 import PaneFenceChip from './PaneFenceChip';
 import { setTabWorkerFence } from '../../utils/paneFence';
 import { computePaneAutoName, paneDisplayName, paneLabelRejectionKey, paneTag } from '../../utils/paneNaming';
-import { beginPaneTagDrag, endPaneTagDrag } from '../../utils/paneTagDrag';
+import { startTabDrag, endTabDrag } from './tabDragSource';
 import { findPane, getLeafPanes } from '../../../shared/paneUtils';
 import { getMoveRefusal, getSurfaceOwnRefusal, surfaceStrip, type MoveRefusal, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
 import { moveRefusalMessage, requestMoveSurface } from '../../utils/moveSurface';
@@ -471,7 +467,6 @@ export default function SurfaceTabs({
   // B8 per-surface status dots live in SurfaceTabStatusDot (per-tab
   // subscription) — subscribing to the whole map here re-rendered every tab
   // strip on any pane's status change.
-  const setTerminalTextDropDragActive = useStore((s) => s.setTerminalTextDropDragActive);
   // Opt-in `+` for a second terminal in THIS pane. Off unless the user turned
   // it on — see the note at its render site and the experimental label in
   // Settings.
@@ -1103,30 +1098,10 @@ export default function SurfaceTabs({
   // a split. Hiding it left users unable to close split panes (the keyboard
   // shortcut Ctrl+W now mirrors the same cascade, but the X must exist too).
 
-  const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
-    // Abort early if this pane cannot produce a useful payload (codex P1 #2).
-    const payload = buildExportPayload(workspace, paneId);
-    if (payload.surfaceIds.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    dragStartTimeRef.current = Date.now();
-    // Keep the dataTransfer surface minimal — text/plain only. Adding
-    // non-standard MIMEs (application/x-wmux-export+json) or File items
-    // pushed Claude Desktop's drop handler into "attachment" mode, where
-    // an in-memory File cannot cross the process boundary, so the drop
-    // silently failed. text/plain alone behaves like a paste and is
-    // accepted by every chat client we have tested.
-    const state = useStore.getState();
-    const md = buildPaneMarkdown(workspace, paneId, state.surfaceAgent, state, state.paneLabel);
-    e.dataTransfer.setData('text/plain', md);
-    e.dataTransfer.effectAllowed = 'copy';
-    // Dropped on a wmux terminal, the drag types just `#w1-2 ` (paneTagDrag.ts);
-    // text/plain above stays the full markdown for every other drop target.
-    if (leaf && leaf.type === 'leaf' && typeof workspace.wsOrdinal === 'number' && typeof leaf.ordinal === 'number') {
-      beginPaneTagDrag(md, paneTag(workspace, leaf));
-    }
-    setTerminalTextDropDragActive(true);
+  const handleDragStart = (e: React.DragEvent<HTMLDivElement>, surfaceId: string) => {
+    // Shared with WorkTabs (tabDragSource.ts): exports the pane as text/plain
+    // and records this tab as the one an in-app drop would move.
+    if (startTabDrag(e, { workspace, paneId, surfaceId })) dragStartTimeRef.current = Date.now();
   };
 
   const handleTabClick = (surfaceId: string) => {
@@ -1280,11 +1255,8 @@ export default function SurfaceTabs({
         <div
           key={s.id}
           draggable={!readOnly && editingId !== s.id}
-          onDragStart={handleDragStart}
-          onDragEnd={() => {
-            endPaneTagDrag();
-            setTerminalTextDropDragActive(false);
-          }}
+          onDragStart={(e) => handleDragStart(e, s.id)}
+          onDragEnd={endTabDrag}
           // Tab pill: 30px, 6px radius, centered in the 40px strip. Active =
           // --selection fill + full text; inactive = 50% text, hover fill.
           // pr-3 keeps the 12px right padding the close button's refund uses.
