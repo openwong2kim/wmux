@@ -140,6 +140,33 @@ describe('requestMoveSurface', () => {
     expect(moveRefusalMessage('agent')).toBe('Move the pane instead, or stop the agent first');
   });
 
+  it('says protection could not be checked when a policy read failed', async () => {
+    policyGet.mockRejectedValue(new Error('ipc down'));
+    moveSurface.mockImplementation((...args: unknown[]) => {
+      const reason = refusalFor(args);
+      return reason ? { ok: false, reason } : { ok: true };
+    });
+    const res = await requestMoveSurface('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'bottom' });
+    expect(res).toEqual({ ok: false, reason: 'policy-locked' });
+    expect(pushToast).toHaveBeenCalledWith({ level: 'warn', message: t('pane.moveRefused.policyUnknown') });
+    expect(t('pane.moveRefused.policyUnknown')).toBe("Couldn't check this pane's browser protection. Try again");
+  });
+
+  it('keeps the browser-protection message when protection is confirmed', async () => {
+    policyGet.mockImplementation(async (_ws: string, paneId: string) => ({ ok: true, policy: paneId === 'A' ? policy('A') : null }));
+    moveSurface.mockImplementation((...args: unknown[]) => {
+      const reason = refusalFor(args);
+      return reason ? { ok: false, reason } : { ok: true };
+    });
+    await requestMoveSurface('ws1', 't1', { kind: 'pane', paneId: 'B', strip: 'terminal' });
+    expect(pushToast).toHaveBeenCalledWith({ level: 'warn', message: moveRefusalMessage('policy-locked') });
+    expect(moveRefusalMessage('policy-locked')).toBe('Browser protection keeps this tab in its pane');
+  });
+
+  it('describes the chat refusal as pane-wide', () => {
+    expect(moveRefusalMessage('chat')).toBe('A tab in this pane is in chat view. Move the pane instead');
+  });
+
   it('stays silent on a no-op', async () => {
     moveSurface.mockReturnValue({ ok: false, reason: 'no-op' });
     await requestMoveSurface('ws1', 't3', { kind: 'split', paneId: 'B', edge: 'right' });

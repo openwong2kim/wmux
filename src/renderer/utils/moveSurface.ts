@@ -47,11 +47,13 @@ export function moveRefusalMessage(
  * that cannot be read does not block an unprotected source, whose move never
  * depended on the destination's policy.
  */
+const UNKNOWN_POLICY_PREFIX = '\u0000unknown-policy:';
+
 function unknownPolicy(workspaceId: string, paneId: string): PanePolicy {
   return {
     workspaceId,
     paneId,
-    profileId: `\u0000unknown-policy:${paneId}`,
+    profileId: `${UNKNOWN_POLICY_PREFIX}${paneId}`,
     protected: true,
     hosts: DENY_ALL_HOST_POLICY,
   };
@@ -110,7 +112,12 @@ export async function requestMoveSurface(
   // layout that changed while the policies were read is handled there.
   const result = useStore.getState().moveSurface(workspaceId, surfaceId, target, { policies });
   if (!result.ok && result.reason !== 'no-op') {
-    useStore.getState().pushToast({ level: 'warn', message: moveRefusalMessage(result.reason) });
+    // A policy-locked refusal that rests on a policy we could not read must
+    // not claim protection is on: say it could not be checked.
+    const unknown = result.reason === 'policy-locked'
+      && Object.values(policies).some((p) => p?.profileId.startsWith(UNKNOWN_POLICY_PREFIX));
+    const message = unknown ? translate('pane.moveRefused.policyUnknown') : moveRefusalMessage(result.reason);
+    useStore.getState().pushToast({ level: 'warn', message });
   }
   return result;
 }

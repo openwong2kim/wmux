@@ -27,6 +27,7 @@ vi.mock('../../stores', () => ({
 
 import { createPaneSlice, type PaneSlice } from '../../stores/slices/paneSlice';
 import { requestMoveSurface, moveRefusalMessage } from '../moveSurface';
+import { t } from '../../i18n';
 
 type TestState = PaneSlice & {
   workspaces: Workspace[];
@@ -116,7 +117,9 @@ describe('requestMoveSurface through the real store', () => {
     const before = store.getState().workspaces;
     expect(await requestMoveSurface('ws1', 't1', split)).toEqual({ ok: false, reason: 'policy-locked' });
     expect(store.getState().workspaces).toBe(before);
-    expect(store.getState().pushToast).toHaveBeenCalledWith({ level: 'warn', message: moveRefusalMessage('policy-locked') });
+    // Protection was not confirmed, so the toast does not claim it is on.
+    expect(store.getState().pushToast).toHaveBeenCalledWith({ level: 'warn', message: t('pane.moveRefused.policyUnknown') });
+    expect(store.getState().pushToast).not.toHaveBeenCalledWith({ level: 'warn', message: moveRefusalMessage('policy-locked') });
   });
 
   it('refuses as policy-locked when the policy read throws', async () => {
