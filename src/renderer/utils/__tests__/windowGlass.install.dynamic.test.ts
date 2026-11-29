@@ -37,4 +37,13 @@ describe('installWindowGlass', () => {
     expect(document.documentElement.hasAttribute('data-glass')).toBe(false);
     stop();
   });
+
+  it('never forces the appearance in System theme mode, so the page keeps reading the OS', () => {
+    document.documentElement.setAttribute('data-theme-mode', 'system');
+    const stop = mount('soft', '#FFFFFF');
+    expect(setAppearance).toHaveBeenCalledWith('system');
+    expect(setAppearance).not.toHaveBeenCalledWith('light');
+    stop();
+    document.documentElement.removeAttribute('data-theme-mode');
+  });
 });

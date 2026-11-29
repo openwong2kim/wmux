@@ -38,16 +38,17 @@ function isThemeId(value: unknown): value is ThemeId {
  * The theme preferences a session restores. A session saved before theme
  * modes existed has only `theme`: it gets the fixed mode of that theme's
  * polarity with the theme in that mode's slot, so the look never changes on
- * upgrade. The other slot gets its polarity's default theme. Unknown values
- * fall back the same way.
+ * upgrade. The other slot gets its polarity's default theme. Unknown mode
+ * or slot values fall back the same way.
  */
 export function migrateThemePrefs(
   data: { theme?: unknown; themeMode?: unknown; lightTheme?: unknown; darkTheme?: unknown },
   custom: Pick<CustomThemeColors, 'bgBase'> | null | undefined,
   defaultTheme: ThemeId,
 ): ThemePrefs {
-  const saved = typeof data.theme === 'string' && data.theme ? migrateThemeId(data.theme) : defaultTheme;
-  const theme = isThemeId(saved) ? saved : defaultTheme;
+  // The saved theme is kept as-is even when unknown, as loads always did, so
+  // the upgrade never changes what is on screen.
+  const theme = typeof data.theme === 'string' && data.theme ? migrateThemeId(data.theme) : defaultTheme;
   const polarity = themePolarity(theme, custom);
   const slot = (value: unknown, which: 'light' | 'dark'): ThemeId => {
     const id = typeof value === 'string' ? migrateThemeId(value) : undefined;

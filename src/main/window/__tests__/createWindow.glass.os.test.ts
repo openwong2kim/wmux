@@ -77,6 +77,7 @@ async function optionsFor(
   windowGlass: unknown,
   windowAppearance?: unknown,
   windowGlassEffective?: unknown,
+  themeMode?: unknown,
 ) {
   Object.defineProperty(process, 'platform', { value: platform, configurable: true });
   h.release = release;
@@ -87,7 +88,7 @@ async function optionsFor(
   vi.resetModules();
   const { createWindow } = await import('../createWindow');
   const { isWindowGlassOn } = await import('../windowGlass');
-  const win = createWindow({ deferLoad: true, windowGlass, windowGlassEffective, windowAppearance });
+  const win = createWindow({ deferLoad: true, windowGlass, windowGlassEffective, windowAppearance, themeMode });
   // The appearance as the window was built: what DWM tints the first frames with.
   return { opts: h.options[0], glassOn: isWindowGlassOn(win), themeSource: h.themeAtConstruction[0], win: h.windows[0] };
 }
@@ -201,6 +202,11 @@ describe('createWindow app appearance before a glass window exists', () => {
   it('keeps the system appearance when the window starts opaque', async () => {
     expect((await optionsFor('win32', '10.0.26200', 'off', 'dark')).themeSource).toBe('system');
     expect((await optionsFor('win32', '10.0.19045', 'soft', 'dark')).themeSource).toBe('system');
+  });
+
+  it('keeps the system appearance for a System theme mode session, which reads the OS', async () => {
+    expect((await optionsFor('win32', '10.0.26200', 'soft', 'light', undefined, 'system')).themeSource).toBe('system');
+    expect((await optionsFor('win32', '10.0.26200', 'soft', 'light', undefined, 'light')).themeSource).toBe('light');
   });
 
   it('leaves macOS and Linux to the renderer', async () => {

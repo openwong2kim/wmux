@@ -3964,8 +3964,10 @@ function TabAppearance() {
   const lookOptions = THEME_OPTIONS.filter(({ value }) => value in THEME_STYLES);
   const moreOptions = THEME_OPTIONS.filter(({ value }) => !(value in THEME_STYLES));
   // System mode's two slots each list the themes of their own polarity.
-  const slotOptions = (polarity: 'light' | 'dark') =>
-    THEME_OPTIONS.filter(({ value }) => themePolarity(value, customThemeColors) === polarity);
+  // The slot's own theme always stays listed (a Custom theme can change
+  // polarity after it was picked).
+  const slotOptions = (polarity: 'light' | 'dark', current: string) =>
+    THEME_OPTIONS.filter(({ value }) => value === current || themePolarity(value, customThemeColors) === polarity);
   const renderThemeCard = ({ value, label }: (typeof THEME_OPTIONS)[number]) => {
     const selected = currentTheme === value;
     const palette = value === 'custom'
@@ -4029,10 +4031,10 @@ function TabAppearance() {
           {themeMode === 'system' && (
             <>
               <SettingRow id="lighttheme" label={t('settings.lightTheme')}>
-                <SettingSelect value={lightTheme} onChange={chooseTheme} options={slotOptions('light')} label={t('settings.lightTheme')} />
+                <SettingSelect value={lightTheme} onChange={chooseTheme} options={slotOptions('light', lightTheme)} label={t('settings.lightTheme')} />
               </SettingRow>
               <SettingRow id="darktheme" label={t('settings.darkTheme')}>
-                <SettingSelect value={darkTheme} onChange={chooseTheme} options={slotOptions('dark')} label={t('settings.darkTheme')} />
+                <SettingSelect value={darkTheme} onChange={chooseTheme} options={slotOptions('dark', darkTheme)} label={t('settings.darkTheme')} />
               </SettingRow>
             </>
           )}

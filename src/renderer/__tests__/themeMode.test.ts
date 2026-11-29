@@ -39,6 +39,10 @@ describe('migrateThemePrefs (sessions saved before theme modes)', () => {
     expect(migrateThemePrefs({ theme: 'custom' }, { bgBase: '#101010' }, 'tint')).toEqual({ themeMode: 'dark', lightTheme: 'paper', darkTheme: 'custom' });
   });
 
+  it('an unknown saved theme id is kept, as loads always did', () => {
+    expect(resolveThemeMode(migrateThemePrefs({ theme: 'retired-look' }, null, 'tint'), false)).toBe('retired-look');
+  });
+
   it('a session with modes restores them as saved', () => {
     expect(migrateThemePrefs({ theme: 'graphite', themeMode: 'system', lightTheme: 'mono-light', darkTheme: 'graphite' }, null, 'tint'))
       .toEqual({ themeMode: 'system', lightTheme: 'mono-light', darkTheme: 'graphite' });
