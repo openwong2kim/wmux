@@ -1970,6 +1970,12 @@ A pane is a terminal column plus, when it needs one, a work area.
 - **One accent per pane.** The accent bar marks the active tab on whichever
   strip holds the pane's focus; the other strip's active tab keeps the quiet
   bar.
+- **Terminal scrollbar** (owner-approved 2026-11-30). A terminal shows the
+  thin 6px scrollbar the rest of the UI uses, always visible, in
+  `--bg-surface` (`--bg-overlay` on hover). While a full-screen program
+  (vim, less, htop, Claude Code fullscreen) is on the alternate screen, which
+  has no scrollback, the scrollbar is not drawn at all; it comes back when
+  the program exits.
 - **Preview tab.** An image or PDF opened from the file tree is a read-only
   preview tab, not an editor tab. Its header is the file name, its path and
   three actions (open in the default app, open the folder, copy the path); its

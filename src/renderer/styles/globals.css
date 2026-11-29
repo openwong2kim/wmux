@@ -758,6 +758,12 @@ select option {
 .xterm .xterm-scrollable-element > .scrollbar > .slider:hover {
   background: var(--bg-overlay) !important;
 }
+/* A full-screen program (vim, less, htop, Claude Code fullscreen) is on the
+   alternate buffer, which has no scrollback: hide the forced-visible bar.
+   useTerminal mirrors the active buffer as .wmux-alt-buffer on the pane. */
+.wmux-alt-buffer .xterm .xterm-scrollable-element > .scrollbar {
+  display: none !important;
+}
 
 /* IME composition overflow guard (#678). xterm anchors its hidden IME helper
    textarea at the app's buffer cursor. A TUI that ends its redraw with the
