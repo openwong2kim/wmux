@@ -19,11 +19,13 @@ import PaneFenceChip from './PaneFenceChip';
 import { setTabWorkerFence } from '../../utils/paneFence';
 import { computePaneAutoName, paneDisplayName, paneLabelRejectionKey, paneTag } from '../../utils/paneNaming';
 import { beginPaneTagDrag, endPaneTagDrag } from '../../utils/paneTagDrag';
-import { findPane } from '../../../shared/paneUtils';
+import { findPane, getLeafPanes } from '../../../shared/paneUtils';
+import { getMoveRefusal, getSurfaceOwnRefusal, surfaceStrip, type MoveRefusal, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
+import { moveRefusalMessage, requestMoveSurface } from '../../utils/moveSurface';
 import PaneDragGrip from './PaneDragGrip';
 import { FOCUS_RING } from '../focusRing';
 import { HIT_TARGET_24 } from '../hitArea';
-import { IconSplitRight, IconSplitDown, IconBrowser, IconExternalLink, IconEyeOff, IconPencil, IconGrid, IconComputer, IconLock, IconBellOff, IconBell, IconCornerUpLeft } from '../icons';
+import { IconSplitRight, IconSplitDown, IconBrowser, IconExternalLink, IconEyeOff, IconPencil, IconGrid, IconComputer, IconLock, IconBellOff, IconBell, IconCornerUpLeft, IconHash } from '../icons';
 import { isPrivateBrowserSurface } from '../../../shared/privateBrowser';
 import { BrowserAgentTabMark } from '../Browser/BrowserAgentControls';
 import { LOCAL_PC_ID, isShadowWorkspaceId } from '../../../shared/pcRail';
@@ -101,11 +103,18 @@ export function showsEnforcedModelBadge(opts: {
  *  left, with the tabs. */
 export const PANE_ACTIONS_CLUSTER_WIDTH = 142;
 
+/** Key of the main-menu item that opens the "Move tab to pane" submenu. */
+const MOVE_TAB_TO_PANE_KEY = 'move-tab-to-pane';
+
+/** The move refusals the tab menu shows while it is closed: none. */
+const NO_MOVE_REFUSALS: readonly [MoveRefusal | null, MoveRefusal | null, MoveRefusal | null] = [null, null, null];
+
 /** Pane menu entries a shadow workspace leaves out: its layout belongs to the
  *  host, so no split, no new pane and (by the `snap-` prefix) no layout snap. */
 // 'mute-notifications': a shadow pane's notifications come from the remote
 // host's own path, which never reads this pane's mute flag.
-const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['split-right', 'split-down', 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence']);
+// The move-tab entries (#3547) reshape the layout too, so they go with split.
+const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['split-right', 'split-down', 'move-tab-right', 'move-tab-down', MOVE_TAB_TO_PANE_KEY, 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence']);
 
 /** Rendered width (px) of the COLLAPSED cluster: the ⋮ trigger alone, which
  *  opens the same actions as a vertical menu. Same outer box as the full
@@ -556,7 +565,7 @@ export default function SurfaceTabs({
   >(null);
   // 'main' is the action list; 'browser-profile' its Chrome profile submenu,
   // shown in the same popover (the Moa header menu's Model/Mode idiom).
-  const [menu, setMenu] = useState<null | 'main' | 'browser-profile' | 'browser-profile-new' | 'continue-account'>(null);
+  const [menu, setMenu] = useState<null | 'main' | 'browser-profile' | 'browser-profile-new' | 'continue-account' | 'move-to-pane'>(null);
   const menuOpen = menu !== null;
   // Where focus was when the menu opened. The submenu remounts the popover, so
   // its own "focus on open" is a main-menu item that is gone by close time.
@@ -584,6 +593,12 @@ export default function SurfaceTabs({
   const closeContinueAccountSubmenu = useCallback(() => setMenu((m) => (m === 'continue-account' ? null : m)), []);
   const backFromContinueAccount = useCallback(() => {
     setMenuFocusKey(PANE_CONTINUE_ACCOUNT_KEY);
+    setMenu('main');
+  }, []);
+  const openMoveToPaneMenu = useCallback(() => setMenu('move-to-pane'), []);
+  const closeMoveToPaneSubmenu = useCallback(() => setMenu((m) => (m === 'move-to-pane' ? null : m)), []);
+  const backFromMoveToPane = useCallback(() => {
+    setMenuFocusKey(MOVE_TAB_TO_PANE_KEY);
     setMenu('main');
   }, []);
 
@@ -826,6 +841,86 @@ export default function SurfaceTabs({
   const shadow = isShadowWorkspaceId(workspace.id);
   const otherPcShown = useStore((s) => s.pcRail.activePcId !== LOCAL_PC_ID) || shadow;
   const newBrowserLabel = otherPcShown ? t('pcRail.browserThisComputer') : t('pane.newBrowser');
+  // #3547 — move the menu's tab out of this pane. Why each entry would be
+  // refused, read only while the menu is open: [new pane right, new pane
+  // down, the tab's own reason]. The split answers include the tab's own
+  // reasons, the pane cap, and the no-op of splitting a pane's only tab off
+  // beside itself. Browser protection is async (IPC) and is not read here:
+  // requestMoveSurface reads it on select and explains a refusal in a toast.
+  const menuTabSurfaceId = menuTabSurface?.id;
+  const moveTabRefusals = useStore(useShallow((s) => {
+    if (menu === null || !menuTabSurfaceId) return NO_MOVE_REFUSALS;
+    return [
+      getMoveRefusal(s, workspace.id, menuTabSurfaceId, { kind: 'split', paneId, edge: 'right' }),
+      getMoveRefusal(s, workspace.id, menuTabSurfaceId, { kind: 'split', paneId, edge: 'bottom' }),
+      getSurfaceOwnRefusal(s, workspace.id, menuTabSurfaceId),
+    ] as const;
+  }));
+  const moveTabItems: PaneActionItem[] = useMemo(() => {
+    if (!menuTabSurfaceId) return [];
+    const [rightRefusal, downRefusal, ownRefusal] = moveTabRefusals;
+    // Splitting a pane's only tab off beside itself would move the pane onto
+    // itself: say that, not the generic "already there".
+    const reasonText = (reason: MoveRefusal | null): string | undefined => {
+      if (!reason) return undefined;
+      return reason === 'no-op' ? t('pane.moveTabOnlyTab') : moveRefusalMessage(reason, t);
+    };
+    const splitTo = (edge: 'right' | 'bottom') => () => {
+      void requestMoveSurface(workspace.id, menuTabSurfaceId, { kind: 'split', paneId, edge });
+    };
+    return [
+      {
+        key: 'move-tab-right',
+        label: t('pane.moveTabRight'),
+        icon: <IconSplitRight size={14} />,
+        disabled: !!rightRefusal,
+        title: reasonText(rightRefusal),
+        onSelect: splitTo('right'),
+      },
+      {
+        key: 'move-tab-down',
+        label: t('pane.moveTabDown'),
+        icon: <IconSplitDown size={14} />,
+        disabled: !!downRefusal,
+        title: reasonText(downRefusal),
+        onSelect: splitTo('bottom'),
+      },
+      {
+        key: MOVE_TAB_TO_PANE_KEY,
+        label: t('pane.moveTabToPane'),
+        icon: <IconHash size={14} />,
+        hasPopup: true,
+        disabled: !!ownRefusal,
+        title: reasonText(ownRefusal),
+        onSelect: openMoveToPaneMenu,
+      },
+    ];
+  }, [menuTabSurfaceId, moveTabRefusals, t, workspace.id, paneId, openMoveToPaneMenu]);
+  // The submenu: every other pane in this workspace's layout (stashed panes
+  // are not in it), as `#wN-M · label`. Each one says why it is refused, if
+  // it is; the tab lands at the end of the target's matching strip.
+  const moveToPaneItems: PaneActionItem[] = useMemo(() => {
+    if (menu !== 'move-to-pane' || !menuTabSurface) return [];
+    const state = useStore.getState();
+    const strip = surfaceStrip(menuTabSurface.surfaceType);
+    const others = getLeafPanes(workspace.rootPane).filter((l) => l.id !== paneId);
+    if (others.length === 0) {
+      return [{ key: 'move-to-pane-none', label: t('pane.moveTabNoPanes'), disabled: true, onSelect: () => undefined }];
+    }
+    return others.map((l) => {
+      const target: MoveTarget = { kind: 'pane', paneId: l.id, strip };
+      const reason = getMoveRefusal(state, workspace.id, menuTabSurface.id, target);
+      const tag = paneTag(workspace, l);
+      const label = state.paneLabel[l.id]?.trim();
+      return {
+        key: `move-to-pane:${l.id}`,
+        label: label ? `${tag} · ${label}` : tag,
+        disabled: !!reason,
+        title: reason ? moveRefusalMessage(reason, t) : undefined,
+        onSelect: () => { void requestMoveSurface(workspace.id, menuTabSurface.id, target); },
+      };
+    });
+  }, [menu, menuTabSurface, workspace, paneId, t]);
   const menuItems: PaneActionItem[] = useMemo(() => [
     {
       key: 'split-right',
@@ -841,6 +936,7 @@ export default function SurfaceTabs({
       icon: <IconSplitDown size={14} />,
       onSelect: onSplitVertical,
     },
+    ...moveTabItems,
     {
       key: 'new-browser',
       label: newBrowserLabel,
@@ -942,7 +1038,7 @@ export default function SurfaceTabs({
       onSelect: () => { useStore.getState().snapToLayoutTemplate(tmpl.id); },
     })),
   ].filter((item) => !shadow || !(HIDDEN_ON_SHADOW.has(item.key) || item.key.startsWith('snap-'))), [
-    t, onSplitHorizontal, onSplitVertical, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote,
+    t, onSplitHorizontal, onSplitVertical, moveTabItems, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote,
     onSplitHorizontalRemote, onSplitVerticalRemote, startPaneRename,
     menuTabSurface, startRename, canLinkRemote, canShareRemote, sharePeers, paneMuted, togglePaneMuted, continueAccount.mainItems, continueInAgentItems, claudeRewindItems, fenceItems,
     stashChord, stashDisabled, stashTooltip, stashThisPane, isZoomed, toggleZoom,
@@ -1522,9 +1618,9 @@ export default function SurfaceTabs({
           key={menu}
           anchor={menuAnchor}
           triggerRef={overflowBtnRef}
-          items={menu === 'browser-profile' ? chromeProfile.subItems : menu === 'continue-account' ? continueAccount.subItems : menu === 'browser-profile-new' ? [] : menuItems}
-          onClose={menu === 'main' ? closeMenu : menu === 'browser-profile' ? closeProfileSubmenu : menu === 'continue-account' ? closeContinueAccountSubmenu : closeSubmenu}
-          onEscape={menu === 'main' ? undefined : menu === 'browser-profile-new' ? openBrowserProfileMenu : menu === 'continue-account' ? backFromContinueAccount : backToMainMenu}
+          items={menu === 'browser-profile' ? chromeProfile.subItems : menu === 'continue-account' ? continueAccount.subItems : menu === 'move-to-pane' ? moveToPaneItems : menu === 'browser-profile-new' ? [] : menuItems}
+          onClose={menu === 'main' ? closeMenu : menu === 'browser-profile' ? closeProfileSubmenu : menu === 'continue-account' ? closeContinueAccountSubmenu : menu === 'move-to-pane' ? closeMoveToPaneSubmenu : closeSubmenu}
+          onEscape={menu === 'main' ? undefined : menu === 'browser-profile-new' ? openBrowserProfileMenu : menu === 'continue-account' ? backFromContinueAccount : menu === 'move-to-pane' ? backFromMoveToPane : backToMainMenu}
           initialFocusKey={menu === 'main' ? menuFocusKey : undefined}
           restoreFocusTo={menuOpenerRef}
         >
