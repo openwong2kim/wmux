@@ -296,6 +296,7 @@ const WMUX_EVENTS_POLL_SHAPE = {
       'pane.focused',
       'pane.stashed',
       'pane.unstashed',
+      'surface.moved',
       'pane.metadata.changed',
       'workspace.metadata.changed',
       'process.started',
@@ -305,7 +306,7 @@ const WMUX_EVENTS_POLL_SHAPE = {
       'a2a.task',
     ]))
     .optional()
-    .describe('Event-type filter; omit for all. `notification.received` — a terminal emitted OSC 9/777/99; carries ptyId, source, title, body. `agent.lifecycle` — carries ptyId, kind (agent.stop|agent.subagent_stop|agent.awaiting_input|agent.stop_failure), source (hook|detector|osc133), agent, decision, exitCode (osc133 only); fires when an inner agent ends a turn, hits a y/N prompt mid-turn, or an OSC 133 command completes. `a2a.task` — carries taskId, from, to, kind, state, messagePreview, plus verifiedItemCount on completed/failed (0 = unverified); a POINTER, not the payload (fetch it with a2a_task_query), and DUAL-PARTY: visible to both the sending and receiving workspace, so an unscoped poll receives none.'),
+    .describe('Event-type filter; omit for all. `surface.moved` — a tab moved to another pane with its session intact; carries surfaceId, ptyId (unchanged), fromPaneId, toPaneId, sourcePaneClosed (true when the source pane emptied and closed; a pane.closed follows). `notification.received` — a terminal emitted OSC 9/777/99; carries ptyId, source, title, body. `agent.lifecycle` — carries ptyId, kind (agent.stop|agent.subagent_stop|agent.awaiting_input|agent.stop_failure), source (hook|detector|osc133), agent, decision, exitCode (osc133 only); fires when an inner agent ends a turn, hits a y/N prompt mid-turn, or an OSC 133 command completes. `a2a.task` — carries taskId, from, to, kind, state, messagePreview, plus verifiedItemCount on completed/failed (0 = unverified); a POINTER, not the payload (fetch it with a2a_task_query), and DUAL-PARTY: visible to both the sending and receiving workspace, so an unscoped poll receives none.'),
   max: z.number().int().positive().max(1024).optional().describe('Max events per poll (default 256).'),
   blockMs: z.number().int().nonnegative().max(600_000).optional().describe('Wait up to this long (ms) for a match instead of returning an empty page; 0 (default) = immediate. With ptyId+kinds it replaces a terminal_read loop; add process.exited to types so the wait ends if the pane dies (pane.closed is paneId-keyed, so ptyId drops it). parkedCapReached=true means it did NOT wait — back off. One cursor chain per filter combination; nextCursor passes events your filter skipped.'),
   ptyId: z.string().optional().describe('Only events about this pane (ptyId or #pane name). Events with no ptyId are excluded — that is every pane.* event (paneId-keyed); use process.exited to see the pane go away.'),

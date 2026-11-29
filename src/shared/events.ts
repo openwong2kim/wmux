@@ -49,6 +49,11 @@ export type WmuxEventType =
   // metadata edit is a lie that costs the next reader an afternoon.
   | 'pane.stashed'
   | 'pane.unstashed'
+  // #3547 — a tab (surface) moved to another pane, keeping its PTY / browser
+  // session. Emitted alongside pane.created / pane.closed for a leaf the move
+  // created or emptied, so the pane.list + events.poll recovery path stays
+  // complete: a tab leaving one pane for another is never unexplained.
+  | 'surface.moved'
   | 'pane.metadata.changed'
   | 'workspace.metadata.changed'
   | 'process.started'
@@ -114,6 +119,7 @@ export const WMUX_EVENT_TYPES: readonly WmuxEventType[] = [
   'pane.focused',
   'pane.stashed',
   'pane.unstashed',
+  'surface.moved',
   'pane.metadata.changed',
   'workspace.metadata.changed',
   'process.started',
@@ -164,6 +170,17 @@ export interface PaneStashedEvent extends WmuxEventBase {
 export interface PaneUnstashedEvent extends WmuxEventBase {
   type: 'pane.unstashed';
   paneId: string;
+}
+
+export interface SurfaceMovedEvent extends WmuxEventBase {
+  type: 'surface.moved';
+  surfaceId: string;
+  /** The PTY the tab carries ('' for a browser/board tab). Unchanged by the move. */
+  ptyId: string;
+  fromPaneId: string;
+  toPaneId: string;
+  /** The source pane lost its last tab and was removed (a `pane.closed` follows). */
+  sourcePaneClosed: boolean;
 }
 
 export interface PaneMetadataChangedEvent extends WmuxEventBase {
@@ -575,6 +592,7 @@ export type WmuxEvent =
   | PaneFocusedEvent
   | PaneStashedEvent
   | PaneUnstashedEvent
+  | SurfaceMovedEvent
   | PaneMetadataChangedEvent
   | WorkspaceMetadataChangedEvent
   | ProcessStartedEvent
