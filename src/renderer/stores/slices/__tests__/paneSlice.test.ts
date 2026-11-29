@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
-import { createPaneSlice, type PaneSlice, MAX_PANES_PER_WORKSPACE } from '../paneSlice';
+import { createPaneSlice, type PaneSlice, MAX_PANES_PER_WORKSPACE, teardownPaneScopedState } from '../paneSlice';
+import { paneTaskFoldKey } from '../../../utils/sidebarLayout';
 import { createWorkspace, type Workspace, type Surface, type SessionData } from '../../../../shared/types';
 import { findPane, getLeafPanes } from '../../../../shared/paneUtils';
 import { surfaceAttentionStatus } from '../../selectors/fleet';
@@ -374,6 +375,37 @@ describe('PaneSlice', () => {
         // Parent branch should have been collapsed, leaving the remaining leaf as root
         expect(wsAfterClose.rootPane.type).toBe('leaf');
       }
+    });
+
+    it('clears ring and cwd seed for EVERY leaf of a closed branch subtree, not just the branch id', () => {
+      const ws = getActiveWorkspace(store);
+      const a = ws.rootPane.id;
+      const b = store.getState().splitPane(a, 'horizontal') as string;
+      // Split b the other way so b becomes a nested branch with two leaves.
+      const c = store.getState().splitPane(b, 'vertical') as string;
+      const root = getActiveWorkspace(store).rootPane;
+      if (root.type !== 'branch') throw new Error('expected a branch root');
+      const subtree = root.children.find((ch) => ch.type === 'branch');
+      if (!subtree) throw new Error('expected a nested branch');
+      const subtreeLeafIds = getLeafPanes(subtree).map((l) => l.id);
+      expect(subtreeLeafIds).toEqual(expect.arrayContaining([b, c]));
+
+      store.setState((s) => {
+        for (const id of [a, ...subtreeLeafIds]) {
+          s.paneNotificationRing[id] = 'glow';
+          s.splitCwdSeed[id] = 'D:\\seed';
+        }
+      });
+
+      store.getState().closePane(subtree.id);
+
+      for (const id of subtreeLeafIds) {
+        expect(store.getState().paneNotificationRing[id]).toBeUndefined();
+        expect(store.getState().splitCwdSeed[id]).toBeUndefined();
+      }
+      // The surviving pane's state is untouched.
+      expect(store.getState().paneNotificationRing[a]).toBe('glow');
+      expect(store.getState().splitCwdSeed[a]).toBe('D:\\seed');
     });
 
     it('on root pane does nothing (cannot close root)', () => {
@@ -1125,5 +1157,51 @@ describe('surfaceLastMessage', () => {
     store.getState().closePane(closing.id);
     // A reused ptyId must not inherit a closed pane's text.
     expect(store.getState().surfaceLastMessage['pty-lm']).toBeUndefined();
+  });
+});
+
+describe('teardownPaneScopedState', () => {
+  function makeState() {
+    return {
+      paneLabel: { 'p-1': 'label', 'p-2': 'other' } as Record<string, string>,
+      paneRole: { 'p-1': 'role' } as Record<string, string>,
+      sidebarTaskGroupExpanded: {
+        [paneTaskFoldKey('ws-1', 'p-1')]: true,
+        [paneTaskFoldKey('ws-1', 'p-2')]: true,
+      } as Record<string, boolean>,
+      paneNotificationRing: { 'p-1': 'flash' } as Record<string, 'flash' | 'glow'>,
+      splitCwdSeed: { 'p-1': 'D:\\proj' } as Record<string, string>,
+      zoomedPaneId: 'p-1' as string | null,
+      surfaceAgent: { 'pty-1': { name: 'Claude Code', status: 'running' } } as Record<string, unknown>,
+      surfaceActivity: { 'pty-1': 'reading' } as Record<string, string>,
+    };
+  }
+
+  it('drops per-pane state for the leaf and leaves per-ptyId maps intact', () => {
+    const state = makeState();
+    teardownPaneScopedState(state as never, 'ws-1', 'p-1');
+
+    expect(state.paneLabel).toEqual({ 'p-2': 'other' });
+    expect(state.paneRole).toEqual({});
+    expect(state.sidebarTaskGroupExpanded).toEqual({ [paneTaskFoldKey('ws-1', 'p-2')]: true });
+    expect(state.paneNotificationRing).toEqual({});
+    expect(state.splitCwdSeed).toEqual({});
+    expect(state.zoomedPaneId).toBeNull();
+    // Per-ptyId state belongs to the surface, not the pane — a moved tab keeps it.
+    expect(state.surfaceAgent['pty-1']).toBeTruthy();
+    expect(state.surfaceActivity['pty-1']).toBe('reading');
+  });
+
+  it('keeps the zoom when another pane is zoomed', () => {
+    const state = makeState();
+    state.zoomedPaneId = 'p-2';
+    teardownPaneScopedState(state as never, 'ws-1', 'p-1');
+    expect(state.zoomedPaneId).toBe('p-2');
+  });
+
+  it('tolerates a state with none of the maps (minimal test harnesses)', () => {
+    const state: Record<string, unknown> = {};
+    expect(() => teardownPaneScopedState(state as never, 'ws-1', 'p-1')).not.toThrow();
+    expect(state).toEqual({});
   });
 });

@@ -769,6 +769,29 @@ describe('surfaceSlice.closeSurface — stashed panes', () => {
     expect(state.principalRemoveDaemon).not.toHaveBeenCalled();
   });
 
+  it('clears the dropped pane\'s per-pane state, including splitCwdSeed, but not other panes\'', () => {
+    const { state, slice } = harnessWithStash();
+    const st = state as TestState & {
+      paneLabel: Record<string, string>;
+      paneRole: Record<string, string>;
+      paneNotificationRing: Record<string, 'flash' | 'glow'>;
+      splitCwdSeed: Record<string, string>;
+    };
+    st.paneLabel = { 'p-stashed': 'lbl', other: 'keep' };
+    st.paneRole = { 'p-stashed': 'role' };
+    st.paneNotificationRing = { 'p-stashed': 'glow' };
+    st.splitCwdSeed = { 'p-stashed': 'C:\\seed', other: 'C:\\keep' };
+
+    slice.closeSurface('p-stashed', 'sf-a');
+    slice.closeSurface('p-stashed', 'sf-b');
+
+    expect(st.paneLabel).toEqual({ other: 'keep' });
+    expect(st.paneRole).toEqual({});
+    expect(st.paneNotificationRing).toEqual({});
+    // A pane dropped before its PTY spawned would otherwise leave a dangling seed.
+    expect(st.splitCwdSeed).toEqual({ other: 'C:\\keep' });
+  });
+
   it('leaves an empty VISIBLE pane alone — the funnel backfills those', () => {
     const { state, slice } = createHarness();
     const ws = state.workspaces[0];

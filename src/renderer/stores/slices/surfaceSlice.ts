@@ -18,6 +18,7 @@ import { isShadowWorkspaceId } from '../../../shared/pcRail';
 import { normalizeHostPath } from '../../../shared/terminalFileLink';
 import { findRemoteSurface } from '../shadowWorkspace';
 import { activateSurface } from '../../components/Pane/surfaceKinds';
+import { teardownPaneScopedState } from './paneSlice';
 
 export interface SurfaceSlice {
   setSurfaceViewMode: (surfaceId: string, mode: 'terminal' | 'chat') => void;
@@ -498,9 +499,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       if (stashIdx !== -1) {
         ws.stashedPanes!.splice(stashIdx, 1);
         if (ws.stashedPanes!.length === 0) delete ws.stashedPanes;
-        if (state.paneLabel) delete state.paneLabel[paneId];
-        if (state.paneRole) delete state.paneRole[paneId];
-        if (state.paneNotificationRing) delete state.paneNotificationRing[paneId];
+        teardownPaneScopedState(state, ws.id, paneId);
         console.log(`[wmux:stash] dropped empty stashed pane=${paneId} (last surface closed)`);
         stashDropped = {
           wsId: ws.id,

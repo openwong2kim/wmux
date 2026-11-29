@@ -693,6 +693,31 @@ function captureStashOrigin(ws: Workspace, paneId: string): StashedPane['origin'
   };
 }
 
+/**
+ * Drop the per-PANE mirrors for one leaf that is leaving the workspace: its
+ * label and role mirrors, the sidebar fold key for the tasks it requested, its
+ * notification ring, a cwd seed left by a split whose PTY never spawned, and
+ * the zoom if it pointed here.
+ *
+ * Per-ptyId state (surfaceAgent, surfaceActivity, …) is deliberately NOT
+ * touched: it belongs to the surface, which may outlive the pane (a tab moved
+ * elsewhere keeps its agent identity). Callers that destroy the surfaces too
+ * run that teardown themselves.
+ *
+ * Every map is existence-guarded because several test harnesses compose only
+ * part of the store.
+ */
+export function teardownPaneScopedState(state: StoreState, wsId: string, leafId: string): void {
+  if (state.paneLabel) delete state.paneLabel[leafId];
+  if (state.paneRole) delete state.paneRole[leafId];
+  if (state.sidebarTaskGroupExpanded) delete state.sidebarTaskGroupExpanded[paneTaskFoldKey(wsId, leafId)];
+  if (state.paneNotificationRing) delete state.paneNotificationRing[leafId];
+  if (state.splitCwdSeed) delete state.splitCwdSeed[leafId];
+  // Issue #182: a closed zoomed pane ends the zoom; a stale id would make the
+  // next toggle on another pane read as an un-zoom.
+  if (state.zoomedPaneId === leafId) state.zoomedPaneId = null;
+}
+
 export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]], [], PaneSlice> = (set, get) => ({
   paneNotificationRing: {},
 
@@ -1247,14 +1272,12 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
       // other is closeSurface) — clear it here too so a closed pane's last
       // activity string can't linger on a re-used ptyId.
       for (const leaf of getLeafPanes(closingSubtree)) {
-        // P2: drop the closed pane's label mirror immediately. The main-side
-        // onPaneDeleted relay also clears it, but this keeps the renderer
-        // consistent without waiting for the round-trip.
-        delete state.paneLabel[leaf.id];
-        // Drop the orchestrator-role mirror on the same teardown (mirrors label).
-        delete state.paneRole[leaf.id];
-        // The sidebar's fold state for the tasks this pane requested.
-        if (state.sidebarTaskGroupExpanded) delete state.sidebarTaskGroupExpanded[paneTaskFoldKey(ws.id, leaf.id)];
+        // Per-pane mirrors for EVERY leaf of the closing subtree (label, role,
+        // task fold, ring, cwd seed, zoom). P2: the main-side onPaneDeleted
+        // relay also clears the label, but this keeps the renderer consistent
+        // without waiting for the round-trip. CEO A7: a re-used paneId (or a
+        // stale selector) must not render a phantom ring.
+        teardownPaneScopedState(state, ws.id, leaf.id);
         for (const s of leaf.surfaces) {
           if (s.ptyId) {
             delete state.surfaceAgent[s.ptyId];
@@ -1308,17 +1331,6 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
       const leaves = getLeafPanes(ws.rootPane);
       if (leaves.length > 0 && !leaves.some((l) => l.id === ws.activePaneId)) {
         ws.activePaneId = leaves[0].id;
-      }
-
-      // CEO A7: drop ring state for the deleted pane so a re-used paneId (or stale
-      // selector) can't render a phantom ring on a pane that no longer exists.
-      delete state.paneNotificationRing[paneId];
-      // A pane closed before its PTY spawned would leave a dangling cwd seed.
-      delete state.splitCwdSeed[paneId];
-      // Issue #182: closing the zoomed pane ends the zoom; a stale id would
-      // make the next toggle on another pane read as an un-zoom.
-      if (state.zoomedPaneId === paneId) {
-        state.zoomedPaneId = null;
       }
 
       event = {
