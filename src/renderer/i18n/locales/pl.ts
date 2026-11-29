@@ -691,7 +691,7 @@ export const pl = {
   'sidebar.tasks.groupLabel': 'Rozdzielone zadania przestrzeni {owner}',
   'sidebar.tasks.orphanGroup': 'Z zamkniętej przestrzeni roboczej',
   'sidebar.tasks.closedPaneGroup': 'Z zamkniętego panelu',
-  'sidebar.tasks.guiGroup': 'Uruchomione z aplikacji',
+  'sidebar.tasks.guiGroup': 'Z aplikacji',
   'sidebar.tasks.orchestratorGroup': 'Uruchomione przez orkiestratora',
   'sidebar.tasks.botGroup': 'Uruchomione przez boty',
   'sidebar.tasks.otherGroup': 'Inne zadania',

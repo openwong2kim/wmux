@@ -83,6 +83,19 @@ describe('Sidebar workspace groups', () => {
     expect(head('g1')!.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('indents grouped rows one step on the guide, and leaves ungrouped rows at the list depth (#3273)', () => {
+    seed({ groups: [{ id: 'g1', name: 'Client A' }], members: { b: 'g1', c: 'g1' } });
+    act(() => root.render(<Sidebar />));
+    const list = row('b').closest('[role="group"]') as HTMLElement;
+    expect(list.getAttribute('aria-label')).toBe('Client A');
+    expect(list.className).toContain('ml-[9px]');
+    expect(list.className).toContain('border-l');
+    expect(list.className).toContain('border-[var(--border-soft)]');
+    expect(row('c').closest('[role="group"]')).toBe(list);
+    expect(row('a').closest('.border-l')).toBeNull();
+    expect(row('d').closest('.border-l')).toBeNull();
+  });
+
   it('a settled workspace goes to Settled, not to its group', () => {
     seed({ groups: [{ id: 'g1', name: 'Client A' }], members: { b: 'g1', c: 'g1' }, settle: { b: { settled: { at: 1, reason: 'manual' } } } });
     act(() => root.render(<Sidebar />));

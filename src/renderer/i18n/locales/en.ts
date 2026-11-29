@@ -716,7 +716,7 @@ export const en = {
   'sidebar.tasks.groupLabel': 'Fan-out tasks of {owner}',
   'sidebar.tasks.orphanGroup': 'From closed workspace',
   'sidebar.tasks.closedPaneGroup': 'From closed pane',
-  'sidebar.tasks.guiGroup': 'Started from the app',
+  'sidebar.tasks.guiGroup': 'From the app',
   'sidebar.tasks.orchestratorGroup': 'Started by the orchestrator',
   'sidebar.tasks.botGroup': 'Started by bots',
   'sidebar.tasks.otherGroup': 'Other tasks',
