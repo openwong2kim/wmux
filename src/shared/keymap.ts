@@ -65,6 +65,7 @@ export const SHORTCUT_ACTION_IDS = [
   // Unbound by default (UNBOUND_SHORTCUTS): command-palette commands a user
   // can put on a key of their choosing.
   'stashPane', 'movePaneLeft', 'movePaneRight', 'movePaneUp', 'movePaneDown',
+  'moveSurfaceRight', 'moveSurfaceDown',
   'multiTask', 'toggleToolbarPin', 'openWorktaskCleanup', 'showGitDiff',
   'renameTab', 'togglePluginsView', 'balanceLayout',
 ] as const;
@@ -268,6 +269,9 @@ export const UNBOUND_SHORTCUTS: readonly { action: ShortcutActionId; description
   { action: 'movePaneRight', descriptionKey: 'settings.sc.movePaneRight' },
   { action: 'movePaneUp', descriptionKey: 'settings.sc.movePaneUp' },
   { action: 'movePaneDown', descriptionKey: 'settings.sc.movePaneDown' },
+  // #3547 — split the active tab off into a new pane of its own.
+  { action: 'moveSurfaceRight', descriptionKey: 'settings.sc.moveSurfaceRight' },
+  { action: 'moveSurfaceDown', descriptionKey: 'settings.sc.moveSurfaceDown' },
   { action: 'multiTask', descriptionKey: 'settings.sc.multiTask' },
   { action: 'toggleToolbarPin', descriptionKey: 'settings.sc.toggleToolbarPin' },
   { action: 'openWorktaskCleanup', descriptionKey: 'settings.sc.openWorktaskCleanup' },

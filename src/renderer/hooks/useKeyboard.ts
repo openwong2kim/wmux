@@ -35,6 +35,7 @@ import {
   stashActivePane,
   toggleAgentToolbarPin,
 } from '../utils/commandActions';
+import { moveActiveSurfaceToNewPane } from '../utils/moveSurface';
 import { dictateIntoActivePane } from '../utils/paneDictation';
 import { addAt as addScrollbackBookmark, claimsBookmarkKey } from '../components/Terminal/scrollbackBookmarks';
 
@@ -117,6 +118,7 @@ export const WORKSPACES_ONLY_ACTIONS: ReadonlySet<ShortcutActionId> = new Set<Sh
   'focusUpAlt', 'focusDownAlt', 'focusLeftAlt', 'focusRightAlt',
   'clearMultiview', 'openBrowser', 'openPrivateBrowser', 'addBookmark', 'zoomIn', 'zoomOut', 'zoomReset',
   'stashPane', 'movePaneLeft', 'movePaneRight', 'movePaneUp', 'movePaneDown',
+  'moveSurfaceRight', 'moveSurfaceDown',
   'multiTask', 'showGitDiff', 'renameTab', 'dictatePane', 'balanceLayout',
 ]);
 
@@ -645,6 +647,8 @@ export function useKeyboard() {
       movePaneRight: () => { store.getState().moveActivePaneDirection('right'); },
       movePaneUp: () => { store.getState().moveActivePaneDirection('up'); },
       movePaneDown: () => { store.getState().moveActivePaneDirection('down'); },
+      moveSurfaceRight: () => { moveActiveSurfaceToNewPane('right'); },
+      moveSurfaceDown: () => { moveActiveSurfaceToNewPane('bottom'); },
       multiTask: openMultiTask,
       toggleToolbarPin: toggleAgentToolbarPin,
       openWorktaskCleanup,
