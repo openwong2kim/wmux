@@ -1647,6 +1647,12 @@ a rebindable shortcut with no default key) or the `connectors` route.
   the actions, one muted note for the state ("Installing grants nothing. It
   stays closed until you review its permissions." and so on). A bundle that
   failed to load is listed as a muted line under the list.
+- **Files (commander) layout buttons** (owner-approved 2026-11-30). The
+  one, two and three panel buttons at the foot of its toolbar each draw one
+  small window frame in the text colour (20 × 14px, 1.5px stroke, 3px
+  radius) split by vertical lines into that many panels. Never separate
+  boxes: a lone tall box reads as a missing-glyph box (▯). The pressed
+  layout is the `--selection` fill, never colour.
 - **Settings has no Plugins tab** (2026-10-28): the rail item is the way in.
 - **Narrow sheet** (under 640px): the list stacks over the detail.
 
