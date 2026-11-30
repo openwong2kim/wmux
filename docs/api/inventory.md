@@ -317,6 +317,7 @@ The EventBus (`src/main/events/EventBus.ts`) is an in-memory ring buffer of `RIN
 | `pane.focused` | stable | `paneId`, `previousPaneId?` |
 | `pane.stashed` | stable (#977) | `paneId`. The pane left the LAYOUT; it still belongs to the workspace and its session is still running. Deliberately **not** `pane.closed` — a poller reading it as "gone" would drop a live session. The pane disappears from a default `pane.list` but is still returned with `includeStashed: true`, and stays addressable via `input.send` / `input.readScreen` / A2A. |
 | `pane.unstashed` | stable (#977) | `paneId`. The pane is back in the layout. Paired with `pane.stashed` so the `pane.list` + `events.poll` recovery path never has an unexplained membership change. |
+| `surface.moved` | stable (#3547) | `surfaceId`, `ptyId` (unchanged by the move; `''` for a browser/board tab), `fromPaneId`, `toPaneId`, `sourcePaneClosed`. A tab moved to another pane, or out into a new one, without being respawned. A pane the move created or emptied is also reported as `pane.created` / `pane.closed`, so the `pane.list` + `events.poll` recovery path stays complete. |
 | `pane.metadata.changed` | stable | `paneId`, `metadata: PaneMetadata`, `version?` (monotonic; present from the main-process MetadataStore (v2.9.0+), absent from legacy renderer publishes — ignore events with `version` ≤ a previously seen value for the same `paneId`) |
 | `workspace.metadata.changed` | stable | `metadata: WorkspaceMetadata`, `patch: Partial<WorkspaceMetadata>` |
 | `process.started` | stable | `ptyId`, `pid?`, `shell` |

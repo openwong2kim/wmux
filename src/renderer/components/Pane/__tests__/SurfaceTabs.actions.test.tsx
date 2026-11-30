@@ -14,14 +14,18 @@
 //     to this pane.
 //   • Zoom        → togglePaneZoom → zoomedPaneId toggles this pane on/off.
 //   • The Settings toggle (paneActionsVisible=false) hides the whole cluster.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 import SurfaceTabs from '../SurfaceTabs';
 import { useStore } from '../../../stores';
 import { getLeafPanes } from '../../../../shared/paneUtils';
-import type { Pane, Workspace } from '../../../../shared/types';
+import type { Pane, PaneLeaf, Workspace } from '../../../../shared/types';
+import { formatShadowWorkspaceId } from '../../../../shared/pcRail/shadowId';
+import { loadLocale } from '../../../i18n';
+import { en } from '../../../i18n/locales/en';
+import { ko } from '../../../i18n/locales/ko';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -571,5 +575,239 @@ describe('SurfaceTabs — the ⋮ overflow menu', () => {
       );
     });
     expect(document.querySelector('[data-pane-actions-menu]')).toBeNull();
+  });
+});
+
+// #3547 — moving the menu's tab out of its pane: "Move tab to new pane
+// right/down" and the "Move tab to pane" submenu. Real store, real moveSurface.
+describe('SurfaceTabs move-tab menu entries', () => {
+  let savedGate: 'pending' | 'ready';
+
+  function leafById(id: string): PaneLeaf {
+    return getLeafPanes(activeWs().rootPane).find((l) => l.id === id) as PaneLeaf;
+  }
+
+  /** Pane A holds `tabsInA` terminals; with `withB`, a second pane B with one. */
+  function setup(tabsInA: number, withB = true): { a: string; b: string | null } {
+    const state = useStore.getState();
+    const ws = activeWs();
+    const a = ws.rootPane.id;
+    for (let i = 0; i < tabsInA; i++) state.addSurface(a, `pty-a${i}`, 'bash', '/tmp', ws.id);
+    let b: string | null = null;
+    if (withB) {
+      const made = useStore.getState().splitPane(a, 'horizontal', ws.id);
+      b = typeof made === 'string' ? made : null;
+      if (!b) throw new Error('split failed');
+      if (leafById(b).surfaces.length === 0) useStore.getState().addSurface(b, 'pty-b0', 'bash', '/tmp', ws.id);
+    }
+    return { a, b };
+  }
+
+  /** Mount pane `paneId` with its real tabs, as Pane.tsx does. */
+  function mountPane(paneId: string, workspace: Workspace = activeWs()): void {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    renderPane(paneId, workspace);
+  }
+
+  /** (Re-)render pane `paneId` from the store's current leaf. */
+  function renderPane(paneId: string, workspace: Workspace = activeWs()): void {
+    const leaf = leafById(paneId);
+    act(() => {
+      root.render(
+        React.createElement(SurfaceTabs, {
+          surfaces: leaf.surfaces,
+          activeSurfaceId: leaf.activeSurfaceId,
+          workspace,
+          paneId,
+          paneActive: true,
+          actionsMode: 'overflow',
+          onSelect: () => undefined,
+          onClose: () => undefined,
+          onSplitHorizontal: () => undefined,
+          onSplitVertical: () => undefined,
+          onAddTerminal: () => undefined,
+          onAddBrowser: () => undefined,
+        }),
+      );
+    });
+  }
+
+  function menuItemEl(action: string): HTMLButtonElement | null {
+    return document.querySelector<HTMLButtonElement>(`[data-pane-menu-action="${action}"]`);
+  }
+
+  function menuKeys(): string[] {
+    return Array.from(document.querySelectorAll('[data-pane-menu-action]')).map((el) => el.getAttribute('data-pane-menu-action')!);
+  }
+
+  beforeEach(() => {
+    savedGate = useStore.getState().paneGate;
+    useStore.setState({ paneGate: 'ready' });
+  });
+
+  afterEach(() => {
+    useStore.setState({ paneGate: savedGate });
+    useStore.setState((s) => { s.surfaceAgent = {}; });
+  });
+
+  it('offers the three move entries right after split down', () => {
+    const { a } = setup(2);
+    mountPane(a);
+    openOverflowMenu();
+    const keys = menuKeys();
+    const at = keys.indexOf('split-down');
+    expect(keys.slice(at + 1, at + 4)).toEqual(['move-tab-right', 'move-tab-down', 'move-tab-to-pane']);
+    for (const k of ['move-tab-right', 'move-tab-down', 'move-tab-to-pane']) {
+      expect(menuItemEl(k)!.getAttribute('aria-disabled')).toBeNull();
+    }
+    expect(menuItemEl('move-tab-to-pane')!.getAttribute('aria-haspopup')).toBe('menu');
+  });
+
+  it('moves the tab into a new pane on the right', async () => {
+    const { a } = setup(2, false);
+    // No right-clicked tab: the menu acts on the active one.
+    const moving = leafById(a).activeSurfaceId;
+    mountPane(a);
+    openOverflowMenu();
+    clickMenu('move-tab-right');
+    await vi.waitFor(() => expect(getLeafPanes(activeWs().rootPane)).toHaveLength(2), { timeout: 5_000 });
+    expect(branchDirection(activeWs().rootPane)).toBe('horizontal');
+    expect(leafById(a).surfaces.map((s) => s.id)).not.toContain(moving);
+  });
+
+  it('disables the new-pane entries on a pane\'s only tab, and says why', () => {
+    const { b } = setup(1);
+    mountPane(b!);
+    openOverflowMenu();
+    for (const k of ['move-tab-right', 'move-tab-down']) {
+      const el = menuItemEl(k)!;
+      expect(el.getAttribute('aria-disabled')).toBe('true');
+      expect(el.getAttribute('title')).toBe('This is the only tab in the pane');
+    }
+    // Into ANOTHER pane is still fine: the emptied pane just closes.
+    expect(menuItemEl('move-tab-to-pane')!.getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('disables every move entry on an agent tab, pointing at the pane move', () => {
+    const { a } = setup(2);
+    const agentPty = leafById(a).surfaces.find((s) => s.id === leafById(a).activeSurfaceId)!.ptyId;
+    useStore.setState((s) => { s.surfaceAgent[agentPty] = { name: 'claude', status: 'running' } as never; });
+    mountPane(a);
+    openOverflowMenu();
+    for (const k of ['move-tab-right', 'move-tab-down', 'move-tab-to-pane']) {
+      const el = menuItemEl(k)!;
+      expect(el.getAttribute('aria-disabled')).toBe('true');
+      expect(el.getAttribute('title')).toBe('Move the pane instead, or stop the agent first');
+    }
+  });
+
+  it('leaves the move entries out on a shadow workspace', () => {
+    const { a } = setup(2);
+    mountPane(a, { ...activeWs(), id: formatShadowWorkspaceId('host-1', 'remote-ws')! });
+    openOverflowMenu();
+    const keys = menuKeys();
+    expect(keys).not.toContain('move-tab-right');
+    expect(keys).not.toContain('move-tab-down');
+    expect(keys).not.toContain('move-tab-to-pane');
+  });
+
+  it('lists the other panes by tag and label, and moves the tab into the chosen one', async () => {
+    const { a, b } = setup(2);
+    useStore.getState().setPaneLabel(b!, 'backend');
+    const moving = leafById(a).activeSurfaceId;
+    mountPane(a);
+    openOverflowMenu();
+    clickMenu('move-tab-to-pane');
+
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[data-pane-menu-action]'));
+    expect(items.map((el) => el.getAttribute('data-pane-menu-action'))).toEqual([`move-to-pane:${b}`]);
+    const tag = `#w${activeWs().wsOrdinal ?? 0}-${leafById(b!).ordinal ?? 0}`;
+    expect(items[0]!.textContent).toContain(`${tag} · backend`);
+
+    clickMenu(`move-to-pane:${b}`);
+    await vi.waitFor(() => expect(leafById(b!).surfaces.map((s) => s.id)).toContain(moving), { timeout: 5_000 });
+    // Appended: the target's own tab stays first.
+    expect(leafById(b!).surfaces.at(-1)!.id).toBe(moving);
+  });
+
+  it('shows one disabled "No other panes" row when the workspace has one pane', () => {
+    const { a } = setup(2, false);
+    mountPane(a);
+    openOverflowMenu();
+    clickMenu('move-tab-to-pane');
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[data-pane-menu-action]'));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).toContain('No other panes');
+    expect(items[0]!.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('closes the menu, rather than retargeting the active tab, when the right-clicked tab goes away', () => {
+    const { a } = setup(3, false);
+    const [first, second] = leafById(a).surfaces.map((s) => s.id);
+    useStore.getState().setActiveSurface(a, first!);
+    mountPane(a);
+    act(() => {
+      container.querySelector(`[data-surface-tab-id="${second}"]`)!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+      );
+    });
+    expect(menuItemEl('move-tab-right')).not.toBeNull();
+    act(() => {
+      useStore.setState((s) => {
+        const ws = s.workspaces.find((w) => w.id === s.activeWorkspaceId)!;
+        const l = getLeafPanes(ws.rootPane).find((p) => p.id === a) as PaneLeaf;
+        l.surfaces = l.surfaces.filter((x) => x.id !== second);
+      });
+    });
+    renderPane(a);
+    expect(menuItemEl('move-tab-right')).toBeNull();
+    expect(menuItemEl('rename-tab')).toBeNull();
+  });
+
+  it('relabels the move entries when the locale changes while the menu is open', async () => {
+    await loadLocale('ko');
+    const { a } = setup(2, false);
+    mountPane(a);
+    openOverflowMenu();
+    expect(menuItemEl('move-tab-right')!.textContent).toContain(en['pane.moveTabRight']);
+    try {
+      act(() => { useStore.getState().setLocale('ko'); });
+      expect(menuItemEl('move-tab-right')!.textContent).toContain(ko['pane.moveTabRight']);
+      clickMenu('move-tab-to-pane');
+      expect(menuItemEl('move-to-pane-none')!.textContent).toContain(ko['pane.moveTabNoPanes']);
+      act(() => { useStore.getState().setLocale('en'); });
+      expect(menuItemEl('move-to-pane-none')!.textContent).toContain(en['pane.moveTabNoPanes']);
+    } finally {
+      act(() => { useStore.getState().setLocale('en'); });
+    }
+  });
+
+  it('disables a destination row when the tab becomes an agent while the submenu is open', () => {
+    const { a, b } = setup(2);
+    mountPane(a);
+    openOverflowMenu();
+    clickMenu('move-tab-to-pane');
+    expect(menuItemEl(`move-to-pane:${b}`)!.getAttribute('aria-disabled')).toBeNull();
+    const agentPty = leafById(a).surfaces.find((s) => s.id === leafById(a).activeSurfaceId)!.ptyId;
+    act(() => {
+      useStore.setState((s) => { s.surfaceAgent[agentPty] = { name: 'claude', status: 'running' } as never; });
+    });
+    const row = menuItemEl(`move-to-pane:${b}`)!;
+    expect(row.getAttribute('aria-disabled')).toBe('true');
+    expect(row.getAttribute('title')).toBe('Move the pane instead, or stop the agent first');
+  });
+
+  it('Escape in the submenu steps back to the main menu', () => {
+    const { a } = setup(2);
+    mountPane(a);
+    openOverflowMenu();
+    clickMenu('move-tab-to-pane');
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(menuItemEl('move-tab-to-pane')).not.toBeNull();
+    expect(document.activeElement).toBe(menuItemEl('move-tab-to-pane'));
   });
 });

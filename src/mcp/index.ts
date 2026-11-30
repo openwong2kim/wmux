@@ -296,6 +296,7 @@ const WMUX_EVENTS_POLL_SHAPE = {
       'pane.focused',
       'pane.stashed',
       'pane.unstashed',
+      'surface.moved',
       'pane.metadata.changed',
       'workspace.metadata.changed',
       'process.started',

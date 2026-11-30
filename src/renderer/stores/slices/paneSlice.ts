@@ -1,7 +1,7 @@
 import type { StateCreator } from 'zustand';
 import { paneTaskFoldKey } from '../../utils/sidebarLayout';
 import type { StoreState } from '../index';
-import type { Pane, PaneBranch, StashedPane, Workspace, AgentStatus } from '../../../shared/types';
+import type { Pane, PaneBranch, PaneLeaf, StashedPane, Workspace, AgentStatus } from '../../../shared/types';
 import type { AgentSlug } from '../../../shared/events';
 import {
   createLeafPane,
@@ -27,6 +27,7 @@ import {
   publishPaneFocused,
   publishPaneStashed,
   publishPaneUnstashed,
+  publishSurfaceMoved,
 } from '../../events/publisher';
 import { t } from '../../i18n';
 import { clearNudgesFor } from '../../hooks/channelMentionRateLimit';
@@ -36,13 +37,20 @@ import { saveSessionNow } from '../../utils/sessionSaveBridge';
 import { recomputeWorkspacePorts } from './workspacePorts';
 import { activateSurface } from '../../components/Pane/surfaceKinds';
 import type { ShellPromptSignal } from '../../../shared/shellPrompt';
+import { MAX_PANES_PER_WORKSPACE } from './paneLimits';
+import {
+  getMoveRefusal,
+  isWholePaneMove,
+  stripInsertPosition,
+  surfaceStrip,
+  type MoveContext,
+  type MoveResult,
+  type MoveTarget,
+} from './moveSurfaceRefusal';
 
-// Per-workspace leaf cap. xterm.js + node-pty memory scales linearly with
-// pane count, and the project memory budget targets ~200 MB for 10 panes
-// (TODOS.md "Pane split max depth/count guard"). 20 leaves keeps a runaway
-// shortcut spam (Ctrl+D held, scripted splits, etc.) from exhausting RAM
-// while still being far more than any sane manual layout needs.
-export const MAX_PANES_PER_WORKSPACE = 20;
+// Per-workspace leaf cap; defined in paneLimits.ts so pure rule modules can
+// read it without importing this slice.
+export { MAX_PANES_PER_WORKSPACE };
 
 // M0-d: paneSlice is a read-only mirror for PaneLeaf.metadata. The
 // authoritative writer is MetadataStore in the main process (M0-a + M0-b).
@@ -138,6 +146,22 @@ export interface PaneSlice {
    * Returns false on the same guards as `movePane`.
    */
   swapPanes: (workspaceId: string, aId: string, bId: string) => boolean;
+  /**
+   * Issue #3547 — move one tab (surface) to another pane's tab strip, or out
+   * into a new pane beside `target.paneId`, WITHOUT respawning it: the same
+   * PTY / browser surface object changes leaves inside a single set(), so the
+   * parked xterm is adopted by the next mount.
+   *
+   * Validated first by `getMoveRefusal` (moveSurfaceRefusal.ts); a refusal
+   * returns `{ ok: false, reason }` having touched nothing. A single-tab pane
+   * dropped on another pane's edge is a pane move and delegates to `movePane`
+   * (the pane keeps its id, so its tag, principal and links survive). An
+   * emptied source pane is removed with its per-pane state; per-ptyId state is
+   * kept because the PTY lives on. Focus follows the tab only when the
+   * workspace is the active one (#236). `ctx.policies` carries browser
+   * policies the caller fetched; without it that rule is skipped.
+   */
+  moveSurface: (workspaceId: string, surfaceId: string, target: MoveTarget, ctx?: MoveContext) => MoveResult;
   /**
    * Issue #645 — move the active pane one step in a direction, reusing the
    * spatial traversal that `focusPaneDirection` already uses so navigation and
@@ -691,6 +715,31 @@ function captureStashOrigin(ws: Workspace, paneId: string): StashedPane['origin'
       ? { sizes: [sizes[idx], sizes[siblingIdx]] }
       : {}),
   };
+}
+
+/**
+ * Drop the per-PANE mirrors for one leaf that is leaving the workspace: its
+ * label and role mirrors, the sidebar fold key for the tasks it requested, its
+ * notification ring, a cwd seed left by a split whose PTY never spawned, and
+ * the zoom if it pointed here.
+ *
+ * Per-ptyId state (surfaceAgent, surfaceActivity, …) is deliberately NOT
+ * touched: it belongs to the surface, which may outlive the pane (a tab moved
+ * elsewhere keeps its agent identity). Callers that destroy the surfaces too
+ * run that teardown themselves.
+ *
+ * Every map is existence-guarded because several test harnesses compose only
+ * part of the store.
+ */
+export function teardownPaneScopedState(state: StoreState, wsId: string, leafId: string): void {
+  if (state.paneLabel) delete state.paneLabel[leafId];
+  if (state.paneRole) delete state.paneRole[leafId];
+  if (state.sidebarTaskGroupExpanded) delete state.sidebarTaskGroupExpanded[paneTaskFoldKey(wsId, leafId)];
+  if (state.paneNotificationRing) delete state.paneNotificationRing[leafId];
+  if (state.splitCwdSeed) delete state.splitCwdSeed[leafId];
+  // Issue #182: a closed zoomed pane ends the zoom; a stale id would make the
+  // next toggle on another pane read as an un-zoom.
+  if (state.zoomedPaneId === leafId) state.zoomedPaneId = null;
 }
 
 export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]], [], PaneSlice> = (set, get) => ({
@@ -1247,14 +1296,12 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
       // other is closeSurface) — clear it here too so a closed pane's last
       // activity string can't linger on a re-used ptyId.
       for (const leaf of getLeafPanes(closingSubtree)) {
-        // P2: drop the closed pane's label mirror immediately. The main-side
-        // onPaneDeleted relay also clears it, but this keeps the renderer
-        // consistent without waiting for the round-trip.
-        delete state.paneLabel[leaf.id];
-        // Drop the orchestrator-role mirror on the same teardown (mirrors label).
-        delete state.paneRole[leaf.id];
-        // The sidebar's fold state for the tasks this pane requested.
-        if (state.sidebarTaskGroupExpanded) delete state.sidebarTaskGroupExpanded[paneTaskFoldKey(ws.id, leaf.id)];
+        // Per-pane mirrors for EVERY leaf of the closing subtree (label, role,
+        // task fold, ring, cwd seed, zoom). P2: the main-side onPaneDeleted
+        // relay also clears the label, but this keeps the renderer consistent
+        // without waiting for the round-trip. CEO A7: a re-used paneId (or a
+        // stale selector) must not render a phantom ring.
+        teardownPaneScopedState(state, ws.id, leaf.id);
         for (const s of leaf.surfaces) {
           if (s.ptyId) {
             delete state.surfaceAgent[s.ptyId];
@@ -1308,17 +1355,6 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
       const leaves = getLeafPanes(ws.rootPane);
       if (leaves.length > 0 && !leaves.some((l) => l.id === ws.activePaneId)) {
         ws.activePaneId = leaves[0].id;
-      }
-
-      // CEO A7: drop ring state for the deleted pane so a re-used paneId (or stale
-      // selector) can't render a phantom ring on a pane that no longer exists.
-      delete state.paneNotificationRing[paneId];
-      // A pane closed before its PTY spawned would leave a dangling cwd seed.
-      delete state.splitCwdSeed[paneId];
-      // Issue #182: closing the zoomed pane ends the zoom; a stale id would
-      // make the next toggle on another pane read as an un-zoom.
-      if (state.zoomedPaneId === paneId) {
-        state.zoomedPaneId = null;
       }
 
       event = {
@@ -1599,6 +1635,136 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     // followed by an immediate quit would be lost. Flush outside the producer.
     if (moved) saveSessionNow();
     return moved;
+  },
+
+  moveSurface: (workspaceId, surfaceId, target, ctx) => {
+    const refusal = getMoveRefusal(get(), workspaceId, surfaceId, target, ctx);
+    if (refusal) return { ok: false, reason: refusal };
+
+    // Validation passed, so the surface sits in a live leaf of this workspace.
+    const pre = get();
+    const preWs = pre.workspaces.find((w: Workspace) => w.id === workspaceId)!;
+    const preSource = getLeafPanes(preWs.rootPane).find((l) => l.surfaces.some((s) => s.id === surfaceId))!;
+
+    // Whole-pane shortcut, taken BEFORE any set() so no producer is nested.
+    // Focus is gated like splitPane (#236): a background move never takes it.
+    if (target.kind === 'split' && isWholePaneMove(preSource, target)) {
+      const focusSource = workspaceId === pre.activeWorkspaceId;
+      return get().movePane(workspaceId, preSource.id, target.paneId, target.edge, { focusSource })
+        ? { ok: true }
+        : { ok: false, reason: 'not-found' };
+    }
+
+    type Done = {
+      ptyId: string;
+      fromPaneId: string;
+      toPaneId: string;
+      sourcePaneClosed: boolean;
+      created: { paneId: string; branchId: string } | null;
+      previousActiveId: string;
+      newActiveId: string;
+    };
+    let done: Done | null = null;
+    set((state: StoreState) => {
+      const ws = state.workspaces.find((w: Workspace) => w.id === workspaceId);
+      if (!ws) return;
+      const source = getLeafPanes(ws.rootPane).find((l) => l.surfaces.some((s) => s.id === surfaceId));
+      if (!source) return;
+      const idx = source.surfaces.findIndex((s) => s.id === surfaceId);
+      const isActiveWs = workspaceId === state.activeWorkspaceId;
+      const previousActiveId = ws.activePaneId;
+
+      // Resolve (and for a split, attach) the destination BEFORE splicing: an
+      // early return after a draft mutation would still commit it and lose
+      // the tab. Validation makes these returns unreachable in practice.
+      const moved = source.surfaces[idx];
+      let dest: PaneLeaf;
+      let created: Done['created'] = null;
+      if (target.kind === 'pane') {
+        const found = findPane(ws.rootPane, target.paneId);
+        if (!found || found.type !== 'leaf') return;
+        dest = found;
+        source.surfaces.splice(idx, 1);
+        dest.surfaces.splice(stripInsertPosition(dest.surfaces, surfaceStrip(moved.surfaceType), target.index), 0, moved);
+      } else {
+        // splitPane's ordinal rule, fallback included: a pre-P2 workspace with
+        // no counter derives the high-water from its live leaves.
+        const ordinal =
+          ws.nextPaneOrdinal ??
+          (getWorkspaceLeafPanes(ws).reduce((m, l) => Math.max(m, l.ordinal ?? 0), 0) + 1);
+        // Born holding the tab, inside this producer: an empty leaf would be
+        // filled with a fresh shell by EmptyLeafFunnel.
+        dest = createLeafPane(moved, ordinal);
+        const direction = target.edge === 'left' || target.edge === 'right' ? 'horizontal' : 'vertical';
+        const sourceFirst = target.edge === 'left' || target.edge === 'top';
+        if (!attachBeside(ws, target.paneId, dest, direction, sourceFirst)) return;
+        source.surfaces.splice(idx, 1);
+        ws.nextPaneOrdinal = ordinal + 1;
+        created = { paneId: dest.id, branchId: findParent(ws.rootPane, dest.id)!.id };
+      }
+
+      const stillInSource = source.surfaces.some((s) => s.id === surfaceId);
+      if (!stillInSource) {
+        if (source.splitTerminalId === surfaceId) delete source.splitTerminalId;
+        // Re-pick the neighbour, as closeSurface does. The moved tab is no
+        // longer in `surfaces`, so activateSurface won't remember it as the
+        // split's terminal.
+        if (source.activeSurfaceId === surfaceId && source.surfaces.length > 0) {
+          activateSurface(source, source.surfaces[Math.min(idx, source.surfaces.length - 1)].id);
+        }
+      }
+
+      // #182: a zoomed pane would hide the move (or the new pane), so clear
+      // any zoom in this workspace, as splitPane and movePane do. zoomedPaneId
+      // only ever holds a pane of the active workspace; the gate matches
+      // splitPane's, so a background move never touches it. Checked before an
+      // emptied source is detached, while a zoom on it can still be found. A
+      // reorder inside one pane changes no layout and keeps the zoom.
+      const sameLeafReorder = target.kind === 'pane' && dest.id === source.id;
+      if (isActiveWs && !sameLeafReorder
+        && state.zoomedPaneId !== null && findPane(ws.rootPane, state.zoomedPaneId)) {
+        state.zoomedPaneId = null;
+      }
+
+      const sourcePaneClosed = source.surfaces.length === 0;
+      if (sourcePaneClosed) {
+        detachPane(ws, source.id);
+        // Per-pane half of closePane only: the PTY moved, so surfaceAgent,
+        // surfaceActivity and the rest of the per-ptyId maps stay.
+        teardownPaneScopedState(state, ws.id, source.id);
+      }
+
+      if (isActiveWs) {
+        ws.activePaneId = dest.id;
+        activateSurface(dest, moved.id);
+      } else {
+        if (sourcePaneClosed && ws.activePaneId === source.id) {
+          // Never leave a background workspace pointing at a removed leaf.
+          ws.activePaneId = dest.id;
+        }
+        // A destination with no valid selection would hold the tab without
+        // drawing it. Select it there; a valid selection is left alone.
+        if (!dest.surfaces.some((s) => s.id === dest.activeSurfaceId)) activateSurface(dest, moved.id);
+      }
+
+      done = {
+        ptyId: moved.ptyId ?? '',
+        fromPaneId: source.id,
+        toPaneId: dest.id,
+        sourcePaneClosed,
+        created,
+        previousActiveId,
+        newActiveId: ws.activePaneId,
+      };
+    });
+    if (!done) return { ok: false, reason: 'not-found' };
+    const e = done as Done;
+    saveSessionNow();
+    if (e.created) publishPaneCreated(workspaceId, e.created.paneId, e.created.branchId);
+    publishSurfaceMoved(workspaceId, surfaceId, e.ptyId, e.fromPaneId, e.toPaneId, e.sourcePaneClosed);
+    if (e.sourcePaneClosed) publishPaneClosed(workspaceId, e.fromPaneId);
+    if (e.newActiveId !== e.previousActiveId) publishPaneFocused(workspaceId, e.newActiveId, e.previousActiveId);
+    return { ok: true };
   },
 
   swapPanes: (workspaceId, aId, bId) => {
