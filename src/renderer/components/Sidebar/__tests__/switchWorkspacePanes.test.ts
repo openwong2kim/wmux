@@ -105,5 +105,7 @@ describe('an account\'s sign-in mark in the workspace account menu', () => {
     // With no pane open, the workspace's own shell decides before the default.
     expect(workspaceRunsInWsl({}, 'C:\\Windows\\System32\\wsl.exe', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' })).toBe(false);
     expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Windows\\System32\\wsl.exe', wslDistro: 'Test' })).toBe(true);
+    // A WSL share starting folder opens WSL even with a native workspace shell.
+    expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', startupCwd: '\\\\wsl.localhost\\Test\\home\\me' })).toBe(true);
   });
 });

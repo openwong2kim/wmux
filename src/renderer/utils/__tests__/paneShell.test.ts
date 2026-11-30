@@ -110,18 +110,25 @@ describe('resolvePaneShell: a stale workspace value falls back, never fails the 
     expect(r.stale).toEqual({ shell: WSL, wslDistro: 'Test-Distro', reason: 'shell' });
   });
 
-  it('an empty shell list is unknown, not proof the shell is gone', () => {
+  it('an empty shell list is unknown: not proof the shell is gone, nor a reason to spawn it', () => {
     const r = resolvePaneShell({}, { shell: GIT_BASH }, WINPS, { shells: [], wslDistros: null });
-    expect(r.source).toBe('workspace');
+    expect(r.options.shell).toBe(WINPS);
+    expect(r.unchecked).toBe(true);
     expect(r.stale).toBeUndefined();
   });
 
-  it('an empty or unknown distro list does not judge the distribution', () => {
+  it('an empty or unknown distro list neither confirms the distribution nor calls it gone: the default shell starts', () => {
     for (const wslDistros of [[], null]) {
       const r = resolvePaneShell({}, { shell: WSL, wslDistro: 'Test-Distro' }, PWSH, { shells: [WSL], wslDistros });
-      expect(r.source).toBe('workspace');
+      expect(r.options).toEqual({ shell: PWSH });
+      expect(r.unchecked).toBe(true);
       expect(r.stale).toBeUndefined();
     }
+  });
+
+  it('a WSL choice with no distribution needs no distro list', () => {
+    const r = resolvePaneShell({}, { shell: WSL }, PWSH, { shells: [WSL], wslDistros: null });
+    expect(r.source).toBe('workspace');
   });
 });
 

@@ -159,5 +159,6 @@ export function withPaneShellFrom<T extends PtyCreateOptions>(
   }
   const resolved = resolvePaneShell(options, profile, defaultShell, catalog);
   if (resolved.stale) noticeStaleWorkspaceShell(options.workspaceId, resolved.stale);
+  if (resolved.unchecked) console.warn(`[Terminal] workspace ${options.workspaceId ?? '-'}: could not confirm its shell ${profile?.shell ?? ''}${profile?.wslDistro ? ` (${profile.wslDistro})` : ''}; using the default shell`);
   return resolved.options;
 }

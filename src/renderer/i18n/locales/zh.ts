@@ -14,7 +14,7 @@ export const zh = {
   "workspaceProfile.fenceAgents": "在新终端中约束代理（工作者围栏）",
   "workspaceProfile.fenceAgentsHint": "新终端启动时开启工作者围栏：wmux 在其中启动的代理只能写入终端的文件夹，且无法读取凭据文件。目前仅支持 Claude Code。不会加载用户设置中的 hooks、enabledPlugins 和 statusLine；会带上 env、model 和 apiKeyHelper。",
   "workspaceProfile.shellHeading": "Shell",
-  "workspaceProfile.shellHint": "此工作区中的新终端在此 shell 中启动。已不再安装的 shell 会回退到全局默认值，并给出提示。",
+  "workspaceProfile.shellHint": "此工作区中的新终端在此 shell 中启动；WSL 内的文件夹仍在 WSL 中打开。已不再安装的 shell 会回退到全局默认值，并给出提示。",
   "workspaceProfile.shellDefault": "全局默认",
   "workspaceProfile.shellNotFound": "{shell}（未找到）",
   "workspaceProfile.shellStaleToast": "此工作区的 shell {shell} 已不再安装。新终端将在默认 shell 中打开；可在工作区配置文件中更改。",

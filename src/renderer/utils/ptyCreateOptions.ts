@@ -121,9 +121,8 @@ export function withDefaultShell<T extends PtyCreateOptions>(
 /**
  * What the app detects right now: the shell paths of shell:list and the WSL
  * distributions of shell:wsl-distros. An empty list, or `wslDistros` null,
- * is unknown (not asked, the enumeration failed, or it found none), so a
- * workspace choice is not judged against it, the same rule the Settings
- * picker reconciles its own choice by.
+ * is unknown (not asked, the enumeration failed, or it found none): it
+ * neither confirms a workspace choice nor proves it gone.
  */
 export interface ShellCatalog {
   shells: readonly string[];
@@ -138,6 +137,9 @@ export interface PaneShellResolution<T> {
   /** The workspace's shell choice, no longer detected (`reason`: the shell, or
    *  only its WSL distribution): the create fell back past it. */
   stale?: { shell: string; wslDistro?: string; reason: 'shell' | 'distro' };
+  /** The workspace's shell choice could not be confirmed (an unknown list):
+   *  the create fell back past it without calling it gone. */
+  unchecked?: true;
 }
 
 /** Windows paths compare without case or separator differences; others exactly. */
@@ -154,13 +156,14 @@ export function sameShellPath(a: string, b: string): boolean {
  *   2. a WSL share folder picks its own (main starts WSL in its distro), as
  *      it already did over the global default;
  *   3. the workspace profile's shell (and WSL distribution), when the catalog
- *      still lists it, or when no catalog was read (null: a prediction, or a
- *      caller that checks it another way; main applies its allowlist either
- *      way);
+ *      lists it, or when no catalog was given (null: a prediction only;
+ *      every create passes one, utils/paneShell.ts);
  *   4. the Settings default shell (withDefaultShell);
  *   5. none: main starts the platform default.
- * A workspace choice the catalog no longer lists comes back as `stale` and
- * the create falls through to 4, so a removed shell never fails the spawn.
+ * A workspace choice the catalog no longer lists comes back as `stale`; one
+ * it cannot confirm (an unknown list) comes back `unchecked`. Either way the
+ * create falls through to 4 instead of spawning a shell or distribution that
+ * may be gone.
  * Pure: no IPC. utils/paneShell.ts reads the catalog and shows the notice.
  */
 export function resolvePaneShell<T extends PtyCreateOptions>(
@@ -172,22 +175,30 @@ export function resolvePaneShell<T extends PtyCreateOptions>(
   if (options.shell) return { options, source: 'explicit' };
   if (typeof options.cwd === 'string' && wslShareToLinux(options.cwd)) return { options, source: 'none' };
   let stale: PaneShellResolution<T>['stale'];
+  let unchecked: true | undefined;
   const wanted = profile?.shell;
   if (wanted) {
     const distro = isWslShellPath(wanted) ? profile?.wslDistro : undefined;
-    const shellKnown = catalog === null || catalog.shells.length === 0 || catalog.shells.some((p) => sameShellPath(p, wanted));
-    const distroKnown = !distro || catalog === null || !catalog.wslDistros || catalog.wslDistros.length === 0
-      || catalog.wslDistros.some((d) => d.toLowerCase() === distro.toLowerCase());
-    if (shellKnown && distroKnown) {
+    const distros = catalog?.wslDistros ?? [];
+    // 'yes' listed, 'no' a known list without it, 'unknown' an empty list.
+    const shellSeen = catalog === null ? 'yes'
+      : catalog.shells.length === 0 ? 'unknown'
+      : catalog.shells.some((p) => sameShellPath(p, wanted)) ? 'yes' : 'no';
+    const distroSeen = !distro || catalog === null ? 'yes'
+      : distros.length === 0 ? 'unknown'
+      : distros.some((d) => d.toLowerCase() === distro.toLowerCase()) ? 'yes' : 'no';
+    if (shellSeen === 'yes' && distroSeen === 'yes') {
       return {
         options: { ...options, shell: wanted, ...(distro && options.wslDistro === undefined ? { wslDistro: distro } : {}) },
         source: 'workspace',
       };
     }
-    stale = distro ? { shell: wanted, wslDistro: distro, reason: shellKnown ? 'distro' : 'shell' } : { shell: wanted, reason: 'shell' };
+    if (shellSeen === 'no') stale = distro ? { shell: wanted, wslDistro: distro, reason: 'shell' } : { shell: wanted, reason: 'shell' };
+    else if (shellSeen === 'yes' && distroSeen === 'no') stale = { shell: wanted, wslDistro: distro!, reason: 'distro' };
+    else unchecked = true;
   }
   const withGlobal = withDefaultShell(options, defaultShell);
-  return { options: withGlobal, source: withGlobal.shell ? 'global' : 'none', ...(stale ? { stale } : {}) };
+  return { options: withGlobal, source: withGlobal.shell ? 'global' : 'none', ...(stale ? { stale } : {}), ...(unchecked ? { unchecked } : {}) };
 }
 
 /**

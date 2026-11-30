@@ -14,7 +14,7 @@ export const pl = {
   "workspaceProfile.fenceAgents": "Ogranicz agentów w nowych terminalach (ogrodzenie workera)",
   "workspaceProfile.fenceAgentsHint": "Nowe terminale startują z włączonym ogrodzeniem workera: agenci uruchamiani tam przez wmux zapisują tylko w folderze terminala i nie mogą czytać plików z poświadczeniami. Na razie tylko Claude Code. Hooks, enabledPlugins i statusLine z ustawień użytkownika nie są wczytywane; env, model i apiKeyHelper są.",
   "workspaceProfile.shellHeading": "Powłoka",
-  "workspaceProfile.shellHint": "Nowe terminale w tym obszarze roboczym startują w tej powłoce. Powłoka, która nie jest już zainstalowana, wraca do domyślnej globalnej, z powiadomieniem.",
+  "workspaceProfile.shellHint": "Nowe terminale w tym obszarze roboczym startują w tej powłoce; folder wewnątrz WSL nadal otwiera się w WSL. Powłoka, która nie jest już zainstalowana, wraca do domyślnej globalnej, z powiadomieniem.",
   "workspaceProfile.shellDefault": "Domyślna globalna",
   "workspaceProfile.shellNotFound": "{shell} (nie znaleziono)",
   "workspaceProfile.shellStaleToast": "Powłoka tego obszaru roboczego, {shell}, nie jest już zainstalowana. Nowe terminale otwierają się w domyślnej powłoce; zmień to w profilu obszaru roboczego.",

@@ -1023,7 +1023,7 @@ export const en = {
   'workspaceProfile.startupCwdPlaceholder': 'e.g. C:\\Projects\\my-app',
   'workspaceProfile.startupCwdHint': 'New terminals in this workspace start here. Overrides the global setting; a missing path falls back to your home directory.',
   'workspaceProfile.shellHeading': 'Shell',
-  'workspaceProfile.shellHint': 'New terminals in this workspace start in this shell. A shell that is no longer installed falls back to the global default, with a notice.',
+  'workspaceProfile.shellHint': 'New terminals in this workspace start in this shell; a folder inside WSL still opens in WSL. A shell that is no longer installed falls back to the global default, with a notice.',
   'workspaceProfile.shellDefault': 'Global default',
   'workspaceProfile.shellNotFound': '{shell} (not found)',
   'workspaceProfile.shellStaleToast': "This workspace's shell, {shell}, is no longer installed. New terminals open in the default shell; change it in the workspace profile.",

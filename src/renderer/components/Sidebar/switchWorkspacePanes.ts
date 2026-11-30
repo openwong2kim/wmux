@@ -10,6 +10,7 @@
 import { agentRow } from '../../../shared/agentIdentity';
 import { isWslDistroSpawnArgs, isWslShellPath } from '../../../shared/wslDistro';
 import { validWslTarget } from '../../../shared/wslTarget';
+import { wslShareToLinux } from '../../../shared/wslPaths';
 import type { WorkspacePaneOwner } from '../../../shared/paneUtils';
 import { collectWorkspaceTerminalSurfaces } from '../../utils/paneTraversal';
 import { resolvePaneShell, type ShellCatalog } from '../../utils/ptyCreateOptions';
@@ -123,7 +124,11 @@ export function workspaceRunsInWsl(
   catalog: ShellCatalog | null = null,
 ): boolean {
   const ids = Object.keys(wsl);
-  if (ids.length === 0) return isWslShellPath(resolvePaneShell({}, profile, defaultShell, catalog).options.shell);
+  if (ids.length === 0) {
+    // A workspace started in a WSL share folder opens WSL whatever its shell.
+    if (profile?.startupCwd && wslShareToLinux(profile.startupCwd)) return true;
+    return isWslShellPath(resolvePaneShell({}, profile, defaultShell, catalog).options.shell);
+  }
   return ids.every((id) => wsl[id]);
 }
 

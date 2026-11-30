@@ -14,7 +14,7 @@ export const ko = {
   "workspaceProfile.fenceAgents": "새 터미널의 에이전트 가두기 (워커 펜스)",
   "workspaceProfile.fenceAgentsHint": "새 터미널은 워커 펜스가 켜진 채로 시작해요. wmux가 시작하는 에이전트는 터미널 폴더 안에만 쓰고 자격 증명 파일은 읽지 못해요. 지금은 Claude Code만 지원해요. 사용자 설정의 hooks, enabledPlugins, statusLine은 불러오지 않고 env, model, apiKeyHelper는 가져와요.",
   "workspaceProfile.shellHeading": "셸",
-  "workspaceProfile.shellHint": "이 워크스페이스의 새 터미널은 이 셸로 시작해요. 더 이상 설치되어 있지 않은 셸이면 알림을 띄우고 전역 기본 셸로 시작해요.",
+  "workspaceProfile.shellHint": "이 워크스페이스의 새 터미널은 이 셸로 시작해요. WSL 안의 폴더는 그대로 WSL에서 열려요. 더 이상 설치되어 있지 않은 셸이면 알림을 띄우고 전역 기본 셸로 시작해요.",
   "workspaceProfile.shellDefault": "전역 기본값",
   "workspaceProfile.shellNotFound": "{shell} (찾을 수 없음)",
   "workspaceProfile.shellStaleToast": "이 워크스페이스의 셸({shell})을 더 이상 찾을 수 없어요. 새 터미널은 기본 셸로 열려요. 워크스페이스 프로필에서 바꿀 수 있어요.",
