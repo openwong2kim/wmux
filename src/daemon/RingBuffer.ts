@@ -745,7 +745,7 @@ export class RingBuffer {
     // whole without it, so failing to write one fails nothing.
     if (full || data.length === 0 || this.disposed) return;
     try {
-      await this.writeMeta(filePath, data.length, data);
+      await this.writeMeta(filePath, data.length, data, statSync(filePath, { bigint: true }).ino);
       if (this.dumpFile?.path === filePath && this.dumpFile.end === end) this.dumpFile.meta = true;
     } catch { /* the next append writes it */ }
   }
@@ -769,6 +769,7 @@ export class RingBuffer {
   ): Promise<void> {
     const bytes = data.subarray(data.length - fresh);
     const offset = file.fileBytes;
+    let ino: bigint;
     try {
       // No create: a file deleted meanwhile is not brought back holding only the new bytes.
       const fh = await open(filePath, fsConstants.O_WRONLY);
@@ -779,11 +780,12 @@ export class RingBuffer {
         }
         await fh.truncate(offset + bytes.length);
         await fh.sync();
+        ino = (await fh.stat({ bigint: true })).ino;
       } finally {
         await fh.close();
       }
       if (this.disposed) return;
-      await this.writeMeta(filePath, offset + bytes.length, data);
+      await this.writeMeta(filePath, offset + bytes.length, data, ino);
     } catch (err) {
       this.dumpFile = null;
       throw err;
@@ -792,17 +794,20 @@ export class RingBuffer {
     this.lastDump = { path: filePath, mutations };
   }
 
-  /** Replace the sidecar of `filePath`: its committed bytes end at `length` with `ring`. */
-  private async writeMeta(filePath: string, length: number, ring: Buffer): Promise<void> {
+  /** Replace the sidecar of `filePath` (inode `ino`): its committed bytes end at `length` with `ring`. */
+  private async writeMeta(filePath: string, length: number, ring: Buffer, ino: bigint): Promise<void> {
     const metaPath = bufferMetaPath(filePath);
     const tmpPath = `${metaPath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
-      await writeFile(tmpPath, encodeBufferMeta(length, ring), { mode: 0o600 });
+      await writeFile(tmpPath, encodeBufferMeta(length, ring, ino), { mode: 0o600 });
       await RingBuffer.renameWithRetry(tmpPath, metaPath);
     } catch (err) {
       try { await unlink(tmpPath); } catch { /* tmp may already be gone */ }
       throw err;
     }
+    // Session removal deletes the .buf and its sidecar without waiting for a
+    // dump in flight: a sidecar that lands after that would be an orphan.
+    if (this.disposed) await RingBuffer.removeMeta(filePath);
   }
 
   /** Remove the sidecar of `filePath`; a missing one is fine, any other failure throws. */

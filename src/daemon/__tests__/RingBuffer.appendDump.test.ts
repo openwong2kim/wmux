@@ -155,6 +155,21 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(readBufferDump(file).equals(other)).toBe(true);
   });
 
+  it.skipIf(skip)('a sidecar left behind by a build that does not know it is ignored once that build replaced the file', async () => {
+    const ring = makeRing(64 * 1024);
+    const first = chunk(1, 5_000);
+    ring.write(first);
+    await ring.dumpToFile(file);
+    expect(fs.existsSync(bufferMetaPath(file))).toBe(true);
+    // An older build restores the pane, keeps writing, and dumps tmp + rename:
+    // the same bytes first, so the sidecar's tail checksum still matches.
+    const later = Buffer.concat([first, chunk(2, 2_000)]);
+    const tmp = `${file}.tmp.0123abcd`;
+    fs.writeFileSync(tmp, later);
+    fs.renameSync(tmp, file);
+    expect(readBufferDump(file).equals(later)).toBe(true);
+  });
+
   it.skipIf(skip)('a file deleted between dumps is written whole again', async () => {
     const ring = makeRing(64 * 1024);
     ring.write(chunk(1, 5_000));
@@ -190,7 +205,7 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(fs.existsSync(bufferMetaPath(file))).toBe(false);
   });
 
-  it.skipIf(skip)('the sync exit dump rewrites the file whole and removes the sidecar first', async () => {
+  it.skipIf(skip)('the sync exit dump rewrites the file whole and leaves no sidecar', async () => {
     const ring = makeRing(16 * 1024);
     for (let i = 0; i < 12; i++) {
       ring.write(chunk(i, 1_500));

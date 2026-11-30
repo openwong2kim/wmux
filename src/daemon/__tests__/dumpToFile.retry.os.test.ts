@@ -10,7 +10,7 @@ import { deliberateSleep } from '../../test-utils/waitFor';
 const mocks = vi.hoisted(() => ({
   rename: vi.fn<(from: string, to: string) => Promise<void>>(),
   writeFile: vi.fn(async () => { /* no-op stub */ }),
-  unlink: vi.fn(async (_path: string) => { /* no-op stub */ }),
+  unlink: vi.fn<(path: string) => Promise<void>>(async () => { /* no-op stub */ }),
 }));
 vi.mock('node:fs/promises', () => ({
   rename: mocks.rename,
@@ -103,6 +103,7 @@ describe('RingBuffer.dumpToFile — per-destination serialization (codex #4)', (
     const rb = new RingBuffer(1024);
     rb.write(Buffer.from('a'));
     const p1 = rb.dumpToFile('/tmp/same.buf');
+    rb.write(Buffer.from('b')); // new bytes: the second dump has something to write whatever the real /tmp holds
     const p2 = rb.dumpToFile('/tmp/same.buf');
     await Promise.all([p1, p2]);
 

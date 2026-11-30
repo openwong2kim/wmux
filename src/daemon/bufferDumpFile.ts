@@ -4,8 +4,10 @@
  * since the previous one instead of rewriting the whole ring (RingBuffer
  * doDumpToFile), so the file can start with older output the ring no longer
  * holds. The sidecar `<id>.buf.meta` then names the ring's part: the `window`
- * bytes that end at `length`. A check of the bytes just before `length` ties
- * the sidecar to the file it was written for.
+ * bytes that end at `length`. The file's inode and a checksum of the bytes
+ * just before `length` tie the sidecar to the file it was written for: a
+ * build that does not know the sidecar replaces the `.buf` by rename (a new
+ * inode), and leaves the sidecar behind.
  *
  * A `.buf` with no valid sidecar is read whole, as every build has read it.
  * A full rewrite removes the sidecar before it replaces the file, so a file
@@ -29,16 +31,18 @@ export interface BufferDumpMeta {
   window: number;
   tailLen: number;
   tailCrc: number;
+  /** The `.buf`'s inode (decimal; fstat with bigint). */
+  ino: string;
 }
 
 export function bufferMetaPath(bufPath: string): string {
   return `${bufPath}.meta`;
 }
 
-/** The sidecar for a file whose committed bytes end with `ring` (the whole window). */
-export function encodeBufferMeta(length: number, ring: Buffer): string {
+/** The sidecar for the file `ino` whose committed bytes end with `ring` (the whole window). */
+export function encodeBufferMeta(length: number, ring: Buffer, ino: bigint): string {
   const tail = ring.subarray(Math.max(0, ring.length - TAIL_CHECK_BYTES));
-  const meta: BufferDumpMeta = { v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailCrc: crc32(tail) };
+  const meta: BufferDumpMeta = { v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailCrc: crc32(tail), ino: ino.toString() };
   return JSON.stringify(meta);
 }
 
@@ -55,6 +59,7 @@ function readMeta(bufPath: string): BufferDumpMeta | null {
     const m = JSON.parse(text) as Partial<BufferDumpMeta>;
     const ints = [m.length, m.window, m.tailLen, m.tailCrc];
     if (m.v !== META_VERSION || !ints.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) return null;
+    if (typeof m.ino !== 'string' || !/^\d+$/.test(m.ino)) return null;
     const meta = m as BufferDumpMeta;
     if (meta.window > meta.length || meta.tailLen > meta.window || meta.tailLen > TAIL_CHECK_BYTES) return null;
     return meta;
@@ -76,15 +81,16 @@ function readAt(fd: number, position: number, length: number): Buffer {
 
 /**
  * The scrollback a `.buf` holds: the sidecar's window when the sidecar matches
- * the file, otherwise the whole file. Throws like readFileSync when the `.buf`
- * cannot be read.
+ * the file (same inode, committed bytes present, tail checksum), otherwise the
+ * whole file. Throws like readFileSync when the `.buf` cannot be read.
  */
 export function readBufferDump(bufPath: string): Buffer {
   const meta = readMeta(bufPath);
   const fd = openSync(bufPath, 'r');
   try {
-    const size = fstatSync(fd).size;
-    if (meta && meta.length <= size) {
+    const st = fstatSync(fd, { bigint: true });
+    const size = Number(st.size);
+    if (meta && meta.ino === st.ino.toString() && meta.length <= size) {
       const tail = readAt(fd, meta.length - meta.tailLen, meta.tailLen);
       if (tail.length === meta.tailLen && crc32(tail) === meta.tailCrc) {
         const ring = readAt(fd, meta.length - meta.window, meta.window);
