@@ -16,7 +16,8 @@ import { ptyLifecycle, type PtyEnsureOutcome } from './ptyLifecycle';
 import { useStore } from '../stores';
 import { getLeafPanes, getWorkspaceLeafPanes } from '../../shared/paneUtils';
 import type { DeadPaneRecovery } from '../../shared/ptyRecovery';
-import { resolveRespawnCwd, shouldHealSurfaceCwd, withDefaultShell, withWorkspaceProfile } from '../utils/ptyCreateOptions';
+import { resolveRespawnCwd, shouldHealSurfaceCwd, withWorkspaceProfile } from '../utils/ptyCreateOptions';
+import { withPaneShellThen } from '../utils/paneShell';
 import { isTerminalSurfaceType } from '../components/Pane/surfaceKinds';
 import { attachForWrite } from './useTerminal';
 import { noticeMissingCwd } from './missingCwdNotice';
@@ -104,9 +105,8 @@ export function surfaceCreate(
   const requestedCwd = deadPaneRecovery?.spawnCwd ?? deadPaneRecovery?.cwd ?? respawnCwd;
   return {
     create: () => {
-      console.log(`[Terminal] self-create PTY: shell=${shell}, cwd=${requestedCwd ?? '(home)'} source=${cwdSource} surfaceCwd=${cwd ?? '-'} cols=${cols}, rows=${rows}, ws=${workspaceId}, surface=${surfaceId ?? '-'}`);
       return invoke<SurfacePtyCreated>(() =>
-        window.electronAPI.pty.create(withWorkspaceProfile(withDefaultShell({
+        withPaneShellThen({
           shell,
           ...(deadPaneRecovery
             ? { recoveryCwds: { spawnCwd: deadPaneRecovery.spawnCwd, cwd: deadPaneRecovery.cwd, wslTarget: deadPaneRecovery.wslTarget, args: deadPaneRecovery.args, sourceSessionId: deadPaneRecovery.sourceSessionId } }
@@ -120,7 +120,11 @@ export function surfaceCreate(
           // profile's. An off switch is sent only against a profile that would
           // turn it on, so an unfenced create stays byte-identical.
           ...(fenceSwitch === true || (fenceSwitch === false && profile?.fenceAgents === true) ? { workerFence: fenceSwitch } : {}),
-        }, defaultShell), profile)),
+        }, profile, defaultShell, (shellOptions) => {
+          // Logged with the shell the resolver chose, not the surface's label.
+          console.log(`[Terminal] self-create PTY: shell=${shellOptions.shell ?? '(default)'}${shellOptions.wslDistro ? ` distro=${shellOptions.wslDistro}` : ''}, cwd=${requestedCwd ?? '(home)'} source=${cwdSource} surfaceCwd=${cwd ?? '-'} cols=${cols}, rows=${rows}, ws=${workspaceId}, surface=${surfaceId ?? '-'}`);
+          return window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, profile));
+        }),
       );
     },
     heal: (created) => {

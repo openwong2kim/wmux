@@ -276,6 +276,18 @@ export interface WorkspaceProfile {
   /** New terminals in this workspace start opted into the worker fence
    *  (Surface.workerFence). Off when absent. */
   fenceAgents?: boolean;
+  /**
+   * Shell for new terminals in this workspace: a path the app's shell
+   * detection reports (shell:list). Absent = the global default shell. A
+   * value no longer detected falls back to the global default with a notice
+   * (renderer utils/paneShell.ts); main still applies its shell allowlist.
+   */
+  shell?: string;
+  /**
+   * With a WSL `shell`: the distribution new terminals boot (a name from
+   * shell:wsl-distros). Absent = the Terminal › WSL distribution setting.
+   */
+  wslDistro?: string;
 }
 
 // Validation caps — enforced by shared/workspaceProfile.ts.
@@ -284,6 +296,7 @@ export const WORKSPACE_PROFILE_ENV_KEY_MAX = 128;
 export const WORKSPACE_PROFILE_ENV_VALUE_MAX = 8192;
 export const WORKSPACE_PROFILE_COMMAND_MAX = 4096;
 export const WORKSPACE_PROFILE_STARTUP_CWD_MAX = 1024;
+export const WORKSPACE_PROFILE_SHELL_MAX = 1024;
 
 // === Workspace: a named collection of panes ===
 export interface Workspace {

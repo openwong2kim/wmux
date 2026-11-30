@@ -102,5 +102,8 @@ describe('an account\'s sign-in mark in the workspace account menu', () => {
     expect(workspaceRunsInWsl({}, 'powershell')).toBe(false);
     // The legacy bare value a create drops (it then starts PowerShell) is not WSL.
     expect(workspaceRunsInWsl({}, 'wsl')).toBe(false);
+    // With no pane open, the workspace's own shell decides before the default.
+    expect(workspaceRunsInWsl({}, 'C:\\Windows\\System32\\wsl.exe', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' })).toBe(false);
+    expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Windows\\System32\\wsl.exe', wslDistro: 'Test' })).toBe(true);
   });
 });

@@ -16,7 +16,8 @@ import { useStore } from '../stores';
 import { t } from '../i18n';
 import { getWorkspaceLeafPanes } from '../../shared/paneUtils';
 import { isShadowWorkspaceId } from '../../shared/pcRail';
-import { resolveStartupCwd, withDefaultShell, withWorkspaceProfile } from './ptyCreateOptions';
+import { resolveStartupCwd, withWorkspaceProfile } from './ptyCreateOptions';
+import { withPaneShell } from './paneShell';
 
 export type LoginVendor = 'claude' | 'codex';
 
@@ -167,8 +168,12 @@ export async function openTerminalTab(req: {
   // withWorkspaceProfile merges profile env UNDER this explicit env and keeps
   // this initialCommand, and main applies options.env after any account
   // binding — so the tab always logs into THIS account's dir. No role binding:
-  // it would rewrite the login command as an agent launch.
-  const base = withDefaultShell(
+  // it would rewrite the login command as an agent launch. The workspace's own
+  // shell is not used: a sign-in or setup tab names its shell when it needs
+  // one (a WSL sign-in), and otherwise runs where the account's Windows
+  // folder is read, as before (a workspace set to WSL would sign the account
+  // in on the Linux side instead).
+  const base = await withPaneShell(
       {
         workspaceId: ws.id,
         cwd,
@@ -183,6 +188,7 @@ export async function openTerminalTab(req: {
         // A sign-in or setup tab reads the credentials the fence hides.
         workerFence: false,
       },
+      undefined,
       state.defaultShell,
     );
   const options = req.plainEnv ? base : withWorkspaceProfile(base, ws.profile);

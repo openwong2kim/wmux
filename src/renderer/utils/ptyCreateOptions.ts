@@ -6,6 +6,7 @@ import type { CustomAgent } from '../../shared/customAgents';
 import { commandLauncherStem } from '../../shared/fanoutPreset';
 import { isLinuxCwd } from '../../shared/wslTarget';
 import { wslShareToLinux } from '../../shared/wslPaths';
+import { isWslShellPath } from '../../shared/wslDistro';
 
 export interface PtyCreateOptions {
   /** A role binding's wmux MCP tool level; main splices the flags into
@@ -105,7 +106,8 @@ function isExecutableShellValue(shell: string | undefined): shell is string {
  * Fill in the Settings default shell when the create names none. Not for a
  * WSL share folder: the folder itself picks the shell (main starts WSL in
  * that distro), and the default is a choice made for Windows folders. A shell
- * the create or its profile names is still kept.
+ * the create names is still kept. A create for a workspace goes through
+ * resolvePaneShell, which puts the workspace's own shell before this.
  */
 export function withDefaultShell<T extends PtyCreateOptions>(
   options: T,
@@ -114,6 +116,78 @@ export function withDefaultShell<T extends PtyCreateOptions>(
   if (options.shell || !isExecutableShellValue(defaultShell)) return options;
   if (typeof options.cwd === 'string' && wslShareToLinux(options.cwd)) return options;
   return { ...options, shell: defaultShell };
+}
+
+/**
+ * What the app detects right now: the shell paths of shell:list and the WSL
+ * distributions of shell:wsl-distros. An empty list, or `wslDistros` null,
+ * is unknown (not asked, the enumeration failed, or it found none), so a
+ * workspace choice is not judged against it, the same rule the Settings
+ * picker reconciles its own choice by.
+ */
+export interface ShellCatalog {
+  shells: readonly string[];
+  wslDistros: readonly string[] | null;
+}
+
+export type PaneShellSource = 'explicit' | 'workspace' | 'global' | 'none';
+
+export interface PaneShellResolution<T> {
+  options: T & { shell?: string; wslDistro?: string };
+  source: PaneShellSource;
+  /** The workspace's shell choice, no longer detected (`reason`: the shell, or
+   *  only its WSL distribution): the create fell back past it. */
+  stale?: { shell: string; wslDistro?: string; reason: 'shell' | 'distro' };
+}
+
+/** Windows paths compare without case or separator differences; others exactly. */
+export function sameShellPath(a: string, b: string): boolean {
+  if (a === b) return true;
+  const windowsish = /^[a-z]:[\\/]/i.test(a) || /^[a-z]:[\\/]/i.test(b);
+  return windowsish && a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase();
+}
+
+/**
+ * The shell a NEW pane starts in, one rule for every create:
+ *   1. a shell the create names itself (an MCP surface.new `shell`, a WSL
+ *      session's seed, a sign-in tab) is kept as it is;
+ *   2. a WSL share folder picks its own (main starts WSL in its distro), as
+ *      it already did over the global default;
+ *   3. the workspace profile's shell (and WSL distribution), when the catalog
+ *      still lists it, or when no catalog was read (null: a prediction, or a
+ *      caller that checks it another way; main applies its allowlist either
+ *      way);
+ *   4. the Settings default shell (withDefaultShell);
+ *   5. none: main starts the platform default.
+ * A workspace choice the catalog no longer lists comes back as `stale` and
+ * the create falls through to 4, so a removed shell never fails the spawn.
+ * Pure: no IPC. utils/paneShell.ts reads the catalog and shows the notice.
+ */
+export function resolvePaneShell<T extends PtyCreateOptions>(
+  options: T,
+  profile: WorkspaceProfile | undefined,
+  defaultShell: string | undefined,
+  catalog: ShellCatalog | null,
+): PaneShellResolution<T> {
+  if (options.shell) return { options, source: 'explicit' };
+  if (typeof options.cwd === 'string' && wslShareToLinux(options.cwd)) return { options, source: 'none' };
+  let stale: PaneShellResolution<T>['stale'];
+  const wanted = profile?.shell;
+  if (wanted) {
+    const distro = isWslShellPath(wanted) ? profile?.wslDistro : undefined;
+    const shellKnown = catalog === null || catalog.shells.length === 0 || catalog.shells.some((p) => sameShellPath(p, wanted));
+    const distroKnown = !distro || catalog === null || !catalog.wslDistros || catalog.wslDistros.length === 0
+      || catalog.wslDistros.some((d) => d.toLowerCase() === distro.toLowerCase());
+    if (shellKnown && distroKnown) {
+      return {
+        options: { ...options, shell: wanted, ...(distro && options.wslDistro === undefined ? { wslDistro: distro } : {}) },
+        source: 'workspace',
+      };
+    }
+    stale = distro ? { shell: wanted, wslDistro: distro, reason: shellKnown ? 'distro' : 'shell' } : { shell: wanted, reason: 'shell' };
+  }
+  const withGlobal = withDefaultShell(options, defaultShell);
+  return { options: withGlobal, source: withGlobal.shell ? 'global' : 'none', ...(stale ? { stale } : {}) };
 }
 
 /**

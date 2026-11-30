@@ -23,10 +23,10 @@ import { selectActiveEmptyLeafIdsKey, selectActiveRefusedEmptyLeafIdsKey } from 
 import {
   resolveStartupCwd,
   shellDisplayName,
-  withDefaultShell,
   withWorkspaceProfile,
   withRoleBinding,
 } from '../../utils/ptyCreateOptions';
+import { withPaneShellThen } from '../../utils/paneShell';
 import {
   PROJECT_SUPERVISION_DEFAULT_BURST,
   PROJECT_SUPERVISION_DEFAULT_HEALTHY_UPTIME_SEC,
@@ -204,41 +204,43 @@ export function EmptyLeafFunnel() {
       // A refused create (toast surfaced by useIpc) leaves the leaf refused.
       void ptyLifecycle.ensure<{ id: string; shell?: string; cwd?: string; missingCwd?: string }>(paneId, {
         create: () => ipcInvoke<{ id: string; shell?: string; cwd?: string; missingCwd?: string }>(() =>
-          window.electronAPI.pty.create(
-            withRoleBinding(
-              withWorkspaceProfile(
-                withDefaultShell(
-                  // Only a plain empty leaf (a shell the user opened with a split) is
-                  // stamped 'user-shell' and inherits the env. A project seed
-                  // (seedCommand set: the initialCommand or exec branch) is automation,
-                  // stamped 'exec' so main keeps it gated even with "Withhold
-                  // credentials from agent panes" off (#3050), company seats included.
-                  {
-                    workspaceId: wsId,
-                    cwd: startupCwd,
-                    ...(projectSeed?.launchEnv ? { launchEnv: projectSeed.launchEnv } : {}),
-                    // A WSL session's folder: a WSL shell in its distro.
-                    ...(projectSeed?.wslDistro ? { shell: 'wsl.exe', wslDistro: projectSeed.wslDistro } : {}),
-                    // A conversation continued from a WSL pane: a WSL shell as that pane runs.
-                    ...(projectSeed?.wslFrom ? { shell: 'wsl.exe', wslFrom: projectSeed.wslFrom } : {}),
-                    // A conversation continued on another account: that account's folder and vault.
-                    ...(projectSeed?.accountId ? { accountId: projectSeed.accountId } : {}),
-                    ...bootstrapOptions,
-                    spawnKind: seedCommand === undefined ? 'user-shell' as const : 'exec' as const,
-                  },
-                  useStore.getState().defaultShell,
+          withPaneShellThen(
+            // Only a plain empty leaf (a shell the user opened with a split) is
+            // stamped 'user-shell' and inherits the env. A project seed
+            // (seedCommand set: the initialCommand or exec branch) is automation,
+            // stamped 'exec' so main keeps it gated even with "Withhold
+            // credentials from agent panes" off (#3050), company seats included.
+            {
+              workspaceId: wsId,
+              cwd: startupCwd,
+              ...(projectSeed?.launchEnv ? { launchEnv: projectSeed.launchEnv } : {}),
+              // A WSL session's folder: a WSL shell in its distro.
+              ...(projectSeed?.wslDistro ? { shell: 'wsl.exe', wslDistro: projectSeed.wslDistro } : {}),
+              // A conversation continued from a WSL pane: a WSL shell as that pane runs.
+              ...(projectSeed?.wslFrom ? { shell: 'wsl.exe', wslFrom: projectSeed.wslFrom } : {}),
+              // A conversation continued on another account: that account's folder and vault.
+              ...(projectSeed?.accountId ? { accountId: projectSeed.accountId } : {}),
+              ...bootstrapOptions,
+              spawnKind: seedCommand === undefined ? 'user-shell' as const : 'exec' as const,
+            },
+            activeWorkspace.profile,
+            useStore.getState().defaultShell,
+            (shellOptions) => window.electronAPI.pty.create(
+              withRoleBinding(
+                withWorkspaceProfile(
+                  shellOptions,
+                  // The profile's pane command was written for the workspace's own
+                  // shell; a WSL shell opened for a WSL session does not run it.
+                  (projectSeed?.wslDistro || projectSeed?.wslFrom) && activeWorkspace.profile
+                    ? { ...activeWorkspace.profile, defaultPaneCommand: undefined }
+                    : activeWorkspace.profile,
                 ),
-                // The profile's pane command was written for the workspace's own
-                // shell; a WSL shell opened for a WSL session does not run it.
-                (projectSeed?.wslDistro || projectSeed?.wslFrom) && activeWorkspace.profile
-                  ? { ...activeWorkspace.profile, defaultPaneCommand: undefined }
-                  : activeWorkspace.profile,
+                seedRoleBinding,
+                seedRoleName,
+                undefined,
+                useStore.getState().customAgents,
               ),
-              seedRoleBinding,
-              seedRoleName,
-              undefined,
-              useStore.getState().customAgents,
-            )
+            ),
           )
         ),
         bind: (created) => {

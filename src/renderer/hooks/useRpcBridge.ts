@@ -4,7 +4,8 @@ import { activatePaneTarget } from './useNotificationListener';
 import { isPhoneWorkspaceId, PHONE_WORKSPACE_REQUEST_LIMIT } from '../../shared/phoneWorkspaceRequests';
 import { useEffect } from 'react';
 import { useStore } from '../stores';
-import { resolveStartupCwd, shellDisplayName, withDefaultShell, withRoleBinding, withWorkspaceProfile } from '../utils/ptyCreateOptions';
+import { resolvePaneShell, resolveStartupCwd, shellDisplayName, withDefaultShell, withRoleBinding, withWorkspaceProfile } from '../utils/ptyCreateOptions';
+import { withPaneShell, withPaneShellThen } from '../utils/paneShell';
 import type { Pane, PaneLeaf, Surface, Workspace } from '../../shared/types';
 import { computePaneAutoName, paneDisplayName, paneNameFields } from '../utils/paneNaming';
 import { a2aPartyName } from '../utils/a2aPartyName';
@@ -2015,19 +2016,24 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     // #1481 — lets the sidebar nest this workspace under its owner right away.
     if (fanoutTaskOf || nestUnder) useStore.getState().noteFanoutSpawn?.(newWsId, fanoutTaskOf || nestUnder, fanoutOrigin);
 
-    // Unnested so the FINAL command is readable: withDefaultShell first (there
+    // Unnested so the FINAL command is readable: the shell first (there
     // has to be a command to rewrite), then the role binding, then the marker
     // goes back on, and withWorkspaceProfile stays outermost so the profile's
     // env overlay lands on whatever command survived.
-    const seeded = withDefaultShell(
+    // Resolved without a catalog: no await may sit between addWorkspace and
+    // pty.create (above), and a task workspace made here has no shell of its
+    // own, so this is the global default as before.
+    const seeded = resolvePaneShell(
       {
         workspaceId: newWsId,
         cwd: cwd || undefined,
         ...(swap.command ? { initialCommand: swap.command } : {}),
         ...(Object.keys(taskEnv).length > 0 ? { env: taskEnv } : {}),
       },
+      newWs.profile,
       useStore.getState().defaultShell,
-    );
+      null,
+    ).options;
     const roleBoundRaw = withRoleBinding(seeded, roleBinding, role, extraAgents, customAgents);
     // Per-CLI flags the role rewrite has no notion of: codex's one-session trust
     // of the task folder, and a preset row's unattended flags (non-claude).
@@ -2244,9 +2250,10 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     const created = await window.electronAPI.pty.create(
       withWorkspaceProfile(
         {
-          // The cwd goes through withDefaultShell so a WSL share folder picks
-          // the WSL shell, as Ctrl+T, splits and pane.split do.
-          ...withDefaultShell({ shell: shell || undefined, cwd: cwd || undefined }, store.defaultShell),
+          // The cwd goes through the shell resolver so a WSL share folder picks
+          // the WSL shell, as Ctrl+T, splits and pane.split do. Main's sign-in
+          // tab keeps the default shell, as accountLogin's tabs do.
+          ...await withPaneShell({ shell: shell || undefined, cwd: cwd || undefined, workspaceId: ws.id }, signIn ? undefined : ws.profile, store.defaultShell),
           workspaceId: ws.id,
           ...(initialCommand ? { initialCommand, spawnKind: 'user-shell' as const } : {}),
           // Main's sign-in tab (factory.handler, `signIn`) stays out of the
@@ -2679,18 +2686,20 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     });
     if (afterSplit.splitCwdSeed[newPaneId]) afterSplit.clearSplitCwdSeed(newPaneId);
 
+    // A workspace shell is checked against the detected shells first; the
+    // funnel must not fill this leaf during that read if the workspace is
+    // activated meanwhile (reservedLeaves.ts), as for a fan-out spawn.
+    const releaseLeaf = splitWs.profile?.shell ? reserveLeaf(newPaneId) : () => undefined;
     let created: { id: string; shell?: string; cwd?: string };
     try {
-      created = await window.electronAPI.pty.create(
-        withWorkspaceProfile(
-          withDefaultShell(
-            { workspaceId: splitWs.id, cwd: startupCwd || undefined },
-            useStore.getState().defaultShell,
-          ),
-          splitWs.profile,
-        ),
+      created = await withPaneShellThen(
+        { workspaceId: splitWs.id, cwd: startupCwd || undefined },
+        splitWs.profile,
+        useStore.getState().defaultShell,
+        (shellOptions) => window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, splitWs.profile)),
       );
     } catch (err) {
+      releaseLeaf();
       // The tree split already succeeded and is valid — surface the PTY failure
       // but do NOT roll back (the agent asked for the pane; the funnel will
       // backfill it if the ws is later activated).
@@ -2709,10 +2718,12 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     const livePane = freshWs ? findPaneById(freshWs.rootPane, newPaneId) : null;
     if (!livePane || livePane.type !== 'leaf' || livePane.surfaces.length > 0) {
       try { await window.electronAPI.pty.dispose(created.id); } catch { /* best-effort */ }
+      releaseLeaf();
       return { ok: true, paneId: newPaneId };
     }
     const shellName = created.shell ? shellDisplayName(created.shell) : 'Terminal';
     afterPty.addSurface(newPaneId, created.id, shellName, created.cwd || '', splitWs.id);
+    releaseLeaf();
     return { ok: true, paneId: newPaneId, ptyId: created.id };
   }
 
