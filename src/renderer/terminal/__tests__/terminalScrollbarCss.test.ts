@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { HAS_SCROLLBACK_CLASS } from '../scrollbarVisibility';
 
 const css = fs.readFileSync(path.join(__dirname, '..', '..', 'styles', 'globals.css'), 'utf8');
 const xtermDir = path.dirname(require.resolve('@xterm/xterm/package.json'));
@@ -33,9 +34,14 @@ describe('terminal scrollbar CSS matches the installed xterm', () => {
   const selectors = scrollbarSelectors();
 
   it('has the scrollbar rules', () => {
-    // Always visible, 6px, slider colour, slider hover, hidden on the alternate buffer.
+    // Kept visible with scrollback, 6px (bar and slider), slider colour, slider hover.
     expect(selectors.length).toBeGreaterThanOrEqual(5);
-    expect(selectors.some((s) => s.startsWith('.wmux-alt-buffer '))).toBe(true);
+  });
+
+  it('keeps the bar from auto-hiding only under the class useTerminal sets', () => {
+    const forced = selectors.filter((s) => s.endsWith('.xterm-invisible'));
+    expect(forced.length).toBeGreaterThan(0);
+    for (const selector of forced) expect(selector.startsWith(`.${HAS_SCROLLBACK_CLASS} `)).toBe(true);
   });
 
   it('names only classes that xterm emits', () => {

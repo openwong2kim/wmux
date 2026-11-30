@@ -730,13 +730,17 @@ select option {
 /* xterm 6.1 draws the terminal's scrollbar itself (a Monaco/VS Code bar, 14px
    wide) instead of the old `.xterm-viewport` native bar that the
    `::-webkit-scrollbar` rules above target, and it auto-hides that bar when
-   idle by swapping `.xterm-visible` for `.xterm-invisible` (opacity 0). Keep it
-   always visible, thin it to the 6px the rest of the UI uses and paint the
-   slider in the same theme colours. The class names are the ones xterm 6.1
-   emits (`.xterm-scrollbar`, `.xterm-vertical`, `.xterm-slider`,
-   `.xterm-invisible`); terminalScrollbarCss.test.ts pins them to the installed
-   xterm so a rename cannot silently turn these rules into dead code again. */
-.xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-invisible {
+   idle by swapping `.xterm-visible` for `.xterm-invisible` (opacity 0). Thin it
+   to the 6px the rest of the UI uses and paint the slider in the same theme
+   colours. xterm also uses `.xterm-invisible` for a bar it does not need, so
+   the bar is kept from auto-hiding only while the pane has scrollback:
+   useTerminal mirrors that as .wmux-has-scrollback on the pane (an empty
+   shell and the alternate buffer of vim, less, htop or Claude Code fullscreen
+   have none). The class names are the ones xterm 6.1 emits
+   (`.xterm-scrollbar`, `.xterm-vertical`, `.xterm-slider`, `.xterm-invisible`);
+   terminalScrollbarCss.test.ts pins them to the installed xterm so a rename
+   cannot silently turn these rules into dead code again. */
+.wmux-has-scrollback .xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-invisible {
   opacity: 1 !important;
   pointer-events: auto !important;
 }
@@ -750,12 +754,6 @@ select option {
 }
 .xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider:hover {
   background: var(--bg-overlay) !important;
-}
-/* A full-screen program (vim, less, htop, Claude Code fullscreen) is on the
-   alternate buffer, which has no scrollback: hide the forced-visible bar.
-   useTerminal mirrors the active buffer as .wmux-alt-buffer on the pane. */
-.wmux-alt-buffer .xterm .xterm-scrollable-element > .xterm-scrollbar {
-  display: none !important;
 }
 
 /* IME composition overflow guard (#678). xterm anchors its hidden IME helper
