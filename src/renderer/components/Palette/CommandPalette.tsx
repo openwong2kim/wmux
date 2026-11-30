@@ -41,6 +41,7 @@ import {
   toggleActiveWorkspaceBookmark,
 } from '../../utils/commandActions';
 import { dictateIntoActivePane } from '../../utils/paneDictation';
+import { moveActiveSurfaceToNewPane } from '../../utils/moveSurface';
 
 // ---------------------------------------------------------------------------
 // SVG Icons (inline, no external dependency)
@@ -327,6 +328,18 @@ export default function CommandPalette() {
         shortcut: MOVE_PANE_ACTIONS[dir],
         action: () => { useStore.getState().moveActivePaneDirection(dir); showWorkspaces(useStore.getState()); setVisible(false); },
       })),
+      // #3547 — split the active TAB off into a new pane beside its own. Right
+      // and down only, like the pane header's split buttons.
+      {
+        label: t('palette.cmd.moveTab.right'),
+        shortcut: 'moveSurfaceRight',
+        action: () => { moveActiveSurfaceToNewPane('right'); showWorkspaces(useStore.getState()); setVisible(false); },
+      },
+      {
+        label: t('palette.cmd.moveTab.down'),
+        shortcut: 'moveSurfaceDown',
+        action: () => { moveActiveSurfaceToNewPane('bottom'); showWorkspaces(useStore.getState()); setVisible(false); },
+      },
       {
         label: t('palette.cmd.newWorkspace'),
         shortcut: 'newWorkspace',

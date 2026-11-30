@@ -173,7 +173,10 @@ function sync(
   // With glass off the app goes back to the system appearance: overriding it
   // is app-wide (native menus, the in-app browser's prefers-color-scheme),
   // so it is only worth it while the material shows.
-  const wanted = level === 'off' ? 'system' : appearance;
+  // System theme mode needs the OS appearance itself (themeMode.ts reads it
+  // from prefers-color-scheme), so it never overrides it either: the material
+  // then follows the OS, which is the shown theme's polarity.
+  const wanted = level === 'off' || root.getAttribute('data-theme-mode') === 'system' ? 'system' : appearance;
   if (supported && wanted && wanted !== last.appearance) {
     last.appearance = wanted;
     window.electronAPI?.window?.setAppearance?.(wanted);
@@ -212,7 +215,7 @@ export function installWindowGlass(
   const run = () => sync(root, scheme ? scheme.matches : true, last, onAppearance, onGlassLevel);
   run();
   const observer = new MutationObserver(run);
-  observer.observe(root, { attributes: true, attributeFilter: ['data-theme', 'style', 'data-glass-level'] });
+  observer.observe(root, { attributes: true, attributeFilter: ['data-theme', 'style', 'data-glass-level', 'data-theme-mode'] });
   scheme?.addEventListener?.('change', run);
   return () => {
     observer.disconnect();

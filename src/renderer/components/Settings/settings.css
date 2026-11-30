@@ -188,6 +188,8 @@ button.settings-kbd:hover { color: var(--text-main); background: var(--surface-f
 /* The second theme group's heading: the section-heading style, set apart
  * from the looks above it. */
 .settings-theme-more { margin-top: 12px; }
+/* The theme mode rows sit above the cards, one section gap tighter. */
+.settings-theme-mode { margin-bottom: 16px; }
 
 /* Search jump: rows have no border of their own, so the flash is a tint. */
 .settings-flash { background: color-mix(in srgb, var(--accent-blue) 10%, transparent) !important; }

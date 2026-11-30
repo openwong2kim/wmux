@@ -188,7 +188,7 @@ function attachWindowStatePersistence(win: BrowserWindow): void {
 }
 
 export function createWindow(
-  opts: { deferLoad?: boolean; windowGlass?: unknown; windowGlassEffective?: unknown; windowAppearance?: unknown; locale?: unknown } = {},
+  opts: { deferLoad?: boolean; windowGlass?: unknown; windowGlassEffective?: unknown; windowAppearance?: unknown; themeMode?: unknown; locale?: unknown } = {},
 ): BrowserWindow {
   // Windows window glass (windowGlass.ts): acrylic on Windows 11 22H2+ unless
   // the persisted level is Off or the window was last shown opaque for its
@@ -200,7 +200,11 @@ export function createWindow(
   );
   // The acrylic's tone follows the app appearance; set it before the window
   // exists, not when the renderer loads, so the first frames match the theme.
-  const bootAppearance = process.platform === 'win32' ? initialWindowsAppearance(winGlass, opts.windowAppearance) : null;
+  // System theme mode reads the OS appearance in the renderer, so it is never
+  // forced; the material then follows the OS like the theme does.
+  const bootAppearance = process.platform === 'win32' && opts.themeMode !== 'system'
+    ? initialWindowsAppearance(winGlass, opts.windowAppearance)
+    : null;
   if (bootAppearance) nativeTheme.themeSource = bootAppearance;
   // The saved theme's polarity, for what the window paints before the
   // renderer applies the theme (shared/windowStartPaint.ts).

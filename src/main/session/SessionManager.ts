@@ -341,6 +341,22 @@ export class SessionManager {
   }
 
   /**
+   * The theme mode the renderer last saved ('light' | 'dark' | 'system'),
+   * read before the window exists: a System-mode window must not start with
+   * a forced appearance (see createWindow). Raw value; undefined when absent.
+   */
+  readThemeMode(): unknown {
+    try {
+      const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
+        validate: SessionManager.isSessionData,
+      });
+      return loaded?.themeMode;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * The UI locale the renderer last saved, read before the window exists so
    * its first render is in that language (shared/startLocale.ts). Raw value;
    * the caller whitelists it. Null when none could be read.

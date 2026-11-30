@@ -153,6 +153,7 @@ import {
   type UIThemeTokenKey,
   type TokenRole,
 } from '../../themes';
+import { pickTheme, resolveThemeMode, systemPrefersDark, themePolarity, type ThemeMode, type ThemePrefs } from '../../themeMode';
 import { sanitizeFontFamily } from '../../utils/terminalFont';
 import { DEFAULT_SLEEP_PREVENTION_MODE, type SleepPreventionMode } from '../../../shared/sleepPrevention';
 import {
@@ -647,7 +648,17 @@ export interface UISlice {
 
   // ─── Theme ──────────────────────────────────────────────────────────────
   theme: string;
+  /** Applies a theme to the screen. Users' choices go through chooseTheme, which also records the mode's slot. */
   setTheme: (theme: string) => void;
+  /** Light, Dark, or System (follow the OS); `theme` is the one it resolves to (themeMode.ts). */
+  themeMode: ThemeMode;
+  lightTheme: string;
+  darkTheme: string;
+  /** The user picks a theme: it fills its polarity's slot and shows per the mode. */
+  chooseTheme: (theme: string) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  /** The OS appearance changed (or was read): in System mode, show the matching slot. */
+  followSystemAppearance: (systemDark: boolean) => void;
 
   // ─── Color inspect mode (PR2 foundation) ─────────────────────────────────
   // Top-level exclusive "point-and-style" mode. The InspectOverlay (separate
@@ -1277,6 +1288,25 @@ function handOffBeforeLeavingGrid(state: StoreState, wsId: string): void {
   const next = live[i + 1] ?? live[i - 1];
   // Route through setActiveWorkspace so activation side-effects fire.
   if (next && next !== wsId) state.setActiveWorkspace?.(next);
+}
+
+type UISet = Parameters<StateCreator<StoreState, [['zustand/immer', never]], [], UISlice>>[0];
+type UIGet = () => StoreState;
+
+function themePrefsOf(state: Pick<UISlice, 'themeMode' | 'lightTheme' | 'darkTheme'>): ThemePrefs {
+  return { themeMode: state.themeMode, lightTheme: state.lightTheme as ThemePrefs['lightTheme'], darkTheme: state.darkTheme as ThemePrefs['darkTheme'] };
+}
+
+/** Store the theme preferences and show the theme they resolve to. */
+function applyThemePrefs(set: UISet, get: UIGet, prefs: ThemePrefs, systemDark: boolean): void {
+  document.documentElement.setAttribute('data-theme-mode', prefs.themeMode);
+  set((state) => {
+    state.themeMode = prefs.themeMode;
+    state.lightTheme = prefs.lightTheme;
+    state.darkTheme = prefs.darkTheme;
+  });
+  const theme = resolveThemeMode(prefs, systemDark);
+  if (theme !== get().theme) get().setTheme(theme);
 }
 
 export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]], [], UISlice> = (set, get) => ({
@@ -1932,6 +1962,27 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
     });
   },
 
+  // Fresh sessions keep today's look: Dark mode on the default theme, with
+  // the light default ready (themeMode.ts migrates saved sessions the same way).
+  themeMode: 'dark',
+  lightTheme: 'paper',
+  darkTheme: 'tint',
+
+  chooseTheme: (theme) => {
+    const state = get();
+    const prefs = pickTheme(themePrefsOf(state), theme as ThemePrefs['lightTheme'], themePolarity(theme, state.customThemeColors ?? DEFAULT_CUSTOM_THEME));
+    applyThemePrefs(set, get, prefs, systemPrefersDark());
+  },
+
+  setThemeMode: (mode) => {
+    applyThemePrefs(set, get, { ...themePrefsOf(get()), themeMode: mode }, systemPrefersDark());
+  },
+
+  followSystemAppearance: (systemDark) => {
+    if (get().themeMode !== 'system') return;
+    applyThemePrefs(set, get, themePrefsOf(get()), systemDark);
+  },
+
   // ─── Color inspect mode (PR2 foundation) ─────────────────────────────────
   inspectModeActive: false,
   inspectMinimized: false,
@@ -1951,7 +2002,7 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
         ? (currentTheme as BuiltinThemeId)
         : 'catppuccin-mocha';
       get().setCustomThemeColors(builtinToCustom(seedId));
-      get().setTheme('custom');
+      get().chooseTheme('custom');
     }
     set((state) => {
       state.inspectModeActive = true;

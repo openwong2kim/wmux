@@ -64,6 +64,21 @@ export function publishPaneUnstashed(workspaceId: string, paneId: string): void 
   publish({ type: 'pane.unstashed', workspaceId, paneId });
 }
 
+/**
+ * #3547 — a tab moved to another pane without being respawned. `ptyId` is the
+ * same before and after; only the pane that holds it changed.
+ */
+export function publishSurfaceMoved(
+  workspaceId: string,
+  surfaceId: string,
+  ptyId: string,
+  fromPaneId: string,
+  toPaneId: string,
+  sourcePaneClosed: boolean,
+): void {
+  publish({ type: 'surface.moved', workspaceId, surfaceId, ptyId, fromPaneId, toPaneId, sourcePaneClosed });
+}
+
 export function publishWorkspaceMetadataChanged(
   workspaceId: string,
   metadata: WorkspaceMetadata,

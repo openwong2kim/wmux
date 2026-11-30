@@ -147,6 +147,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'imagepaste', tab: 'terminal', labelKey: 'settings.imagePaste', descKey: 'settings.imagePasteDesc', synonyms: 'image paste screenshot clipboard png inline native wsl 이미지 붙여넣기 스크린샷 클립보드' },
 
   { id: 'theme', tab: 'appearance', labelKey: 'settings.theme', synonyms: 'color colour dark light palette 테마' },
+  { id: 'thememode', tab: 'appearance', labelKey: 'settings.themeMode', descKey: 'settings.themeModeDesc', synonyms: 'system os auto follow appearance dark mode light mode night 시스템 다크 모드 라이트 모드 자동' },
   { id: 'windowglass', tab: 'appearance', labelKey: 'settings.windowGlass', descKey: 'settings.windowGlassDesc', synonyms: 'transparent translucent transparency vibrancy acrylic blur glass opacity 투명 반투명 투명도 유리 블러', platform: ['darwin', 'win32'] },
   { id: 'chrome', tab: 'appearance', labelKey: 'settings.chromePreset', descKey: 'settings.chromePresetDesc', synonyms: 'density compact comfortable' },
   { id: 'sidebarpos', tab: 'appearance', labelKey: 'settings.sidebarPosition', descKey: 'settings.sidebarPositionDesc', synonyms: 'sidebar left right dock' },

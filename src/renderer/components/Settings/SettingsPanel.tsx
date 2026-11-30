@@ -124,6 +124,7 @@ import Select from '../ui/Select';
 import { SIBLING_COLLISION_INTERVAL_CHOICES_MIN } from '../../../shared/siblingCollision';
 import Input from '../ui/Input';
 import SegmentedControl from '../ui/SegmentedControl';
+import { themePolarity } from '../../themeMode';
 import { resolveAttentionRemindMs } from '../Sidebar/attentionBlink';
 import Badge from '../ui/Badge';
 import TokenUsageTab from './tabs/TokenUsageTab';
@@ -3947,7 +3948,11 @@ function TabAppearance() {
   const setUiScale = useStore((s) => s.setUiScale);
 
   const currentTheme = useStore((s) => s.theme);
-  const setTheme = useStore((s) => s.setTheme);
+  const chooseTheme = useStore((s) => s.chooseTheme);
+  const themeMode = useStore((s) => s.themeMode);
+  const setThemeMode = useStore((s) => s.setThemeMode);
+  const lightTheme = useStore((s) => s.lightTheme);
+  const darkTheme = useStore((s) => s.darkTheme);
   // Live custom-theme colors drive the `custom` card's thumbnail so it always
   // reflects the user's real palette (not a frozen snapshot). Null before the
   // user has ever customized → fall back to the default custom theme.
@@ -3958,6 +3963,11 @@ function TabAppearance() {
   // in THEME_OPTIONS order.
   const lookOptions = THEME_OPTIONS.filter(({ value }) => value in THEME_STYLES);
   const moreOptions = THEME_OPTIONS.filter(({ value }) => !(value in THEME_STYLES));
+  // System mode's two slots each list the themes of their own polarity.
+  // The slot's own theme always stays listed (a Custom theme can change
+  // polarity after it was picked).
+  const slotOptions = (polarity: 'light' | 'dark', current: string) =>
+    THEME_OPTIONS.filter(({ value }) => value === current || themePolarity(value, customThemeColors) === polarity);
   const renderThemeCard = ({ value, label }: (typeof THEME_OPTIONS)[number]) => {
     const selected = currentTheme === value;
     const palette = value === 'custom'
@@ -3967,7 +3977,7 @@ function TabAppearance() {
       <button
         key={value}
         type="button"
-        onClick={() => setTheme(value)}
+        onClick={() => chooseTheme(value)}
         role="radio"
         aria-checked={selected}
         aria-label={label}
@@ -4000,6 +4010,34 @@ function TabAppearance() {
       <section data-setting-id="theme" className="settings-section scroll-mt-4">
         <div className="settings-section-head">
           <h3 className="ui-group-label settings-section-title">{t('settings.theme')}</h3>
+        </div>
+        {/* Light, Dark, or System (follow the OS). In System mode the two
+            slots pick what each OS appearance shows; a card fills the slot of
+            its own polarity (themeMode.ts). */}
+        <div className="ui-group settings-theme-mode">
+          <SettingRow id="thememode" label={t('settings.themeMode')} description={t('settings.themeModeDesc')}>
+            <SegmentedControl
+              value={themeMode}
+              onValueChange={setThemeMode}
+              ariaLabel={t('settings.themeMode')}
+              options={[
+                { value: 'light', label: t('settings.themeModeLight') },
+                { value: 'dark', label: t('settings.themeModeDark') },
+                { value: 'system', label: t('settings.themeModeSystem') },
+              ]}
+              data-testid="theme-mode"
+            />
+          </SettingRow>
+          {themeMode === 'system' && (
+            <>
+              <SettingRow id="lighttheme" label={t('settings.lightTheme')}>
+                <SettingSelect value={lightTheme} onChange={chooseTheme} options={slotOptions('light', lightTheme)} label={t('settings.lightTheme')} />
+              </SettingRow>
+              <SettingRow id="darktheme" label={t('settings.darkTheme')}>
+                <SettingSelect value={darkTheme} onChange={chooseTheme} options={slotOptions('dark', darkTheme)} label={t('settings.darkTheme')} />
+              </SettingRow>
+            </>
+          )}
         </div>
         <div className="flex flex-col gap-3" role="radiogroup" aria-label={t('settings.theme')}>
           <div className="grid grid-cols-3 gap-3" data-theme-group="looks">

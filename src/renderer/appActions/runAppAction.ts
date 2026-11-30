@@ -216,7 +216,7 @@ function parseSetting(key: AppSettingKey, raw: string | number): { value: AppSet
 /** Apply a parsed value through the same store action Settings uses. */
 function writeSetting(store: Store, key: AppSettingKey, value: AppSettingValue): void {
   switch (key) {
-    case 'theme': store.setTheme(value as string); return;
+    case 'theme': store.chooseTheme(value as string); return;
     case 'locale': store.setLocale(value as Locale); return;
     case 'terminal.fontSize': store.setTerminalFontSize(value as number); return;
     case 'terminal.fontFamily': store.setTerminalFontFamily(value as string); return;

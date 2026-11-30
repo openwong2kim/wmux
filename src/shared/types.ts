@@ -932,7 +932,14 @@ export interface SessionData {
    *  pre-dock sessions (defaults to false on load). */
   channelDockVisible?: boolean;
   // User preferences (persisted across restarts)
+  /** The theme on screen at save time (what `themeMode` resolved to). */
   theme?: string;
+  /** 'light' | 'dark' | 'system'. Absent on sessions saved before modes: the fixed mode of `theme`'s polarity (renderer/themeMode.ts). */
+  themeMode?: string;
+  /** The theme Light mode (and System on a light OS) shows. */
+  lightTheme?: string;
+  /** The theme Dark mode (and System on a dark OS) shows. */
+  darkTheme?: string;
   locale?: string;
   terminalFontSize?: number;
   /** Whole-interface zoom multiplier (1 = 100%). Absent = no zoom. */
