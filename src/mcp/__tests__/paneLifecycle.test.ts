@@ -76,7 +76,7 @@ beforeEach(() => {
 
 describe('paneLifecycle tools: registration', () => {
   it('registers every lifecycle tool', () => {
-    for (const name of ['pane_split', 'pane_close', 'pane_focus', 'surface_new', 'surface_close', 'pane_stash', 'pane_unstash']) {
+    for (const name of ['pane_split', 'pane_close', 'pane_focus', 'surface_new', 'surface_close', 'pane_stash', 'pane_unstash', 'surface_move']) {
       expect(tools.get(name), `${name} should be registered`).toBeDefined();
     }
   });
@@ -92,6 +92,8 @@ describe('paneLifecycle tools: registration', () => {
       'surface_close',
       'pane_stash',
       'pane_unstash',
+      // #3547 — appended after the layout pair; full + core only.
+      'surface_move',
     ];
     const commanderNames = [...collectTools('commander').keys()];
 
@@ -235,5 +237,79 @@ describe('paneLifecycle tools: pane names', () => {
       ['pane.unstash', { id: 'pane-real' }],
       ['pane.unstash', { id: 'pane-real' }],
     ]);
+  });
+});
+
+describe('surface_move (#3547)', () => {
+  const surfaceMove = tools.get('surface_move');
+  if (!surfaceMove) throw new Error('surface_move failed to register');
+
+  it('maps toPaneId to a pane target in the caller workspace', async () => {
+    await surfaceMove({ surfaceId: 's1', toPaneId: 'p2', strip: 'work', index: 1 });
+    expect(mockCallRpc).toHaveBeenCalledWith('surface.move', {
+      workspaceId: 'ws-caller',
+      surfaceId: 's1',
+      toPaneId: 'p2',
+      strip: 'work',
+      index: 1,
+    });
+  });
+
+  it('maps edge to a split beside toPaneId', async () => {
+    await surfaceMove({ surfaceId: 's1', toPaneId: 'p2', edge: 'right' });
+    expect(mockCallRpc).toHaveBeenCalledWith('surface.move', {
+      workspaceId: 'ws-caller',
+      surfaceId: 's1',
+      split: { paneId: 'p2', edge: 'right' },
+    });
+  });
+
+  it('omits workspaceId on a true identity miss', async () => {
+    callerWs = '';
+    await surfaceMove({ surfaceId: 's1', toPaneId: 'p2' });
+    expect(mockCallRpc).toHaveBeenCalledWith('surface.move', { surfaceId: 's1', toPaneId: 'p2' });
+  });
+
+  it('refuses strip or index with edge, as main does', async () => {
+    const res = await surfaceMove({ surfaceId: 's1', toPaneId: 'p2', edge: 'right', index: 0 }) as { isError?: boolean; content: { text: string }[] };
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toMatch(/^surface\.move: invalid: /);
+    expect(mockCallRpc).not.toHaveBeenCalled();
+  });
+
+  it('resolves a #pane name in toPaneId, for both target shapes', async () => {
+    const named = new Map<string, ToolHandler>();
+    const resolvePaneId = vi.fn(async (ref: string) => (ref === '#w1-2' ? 'pane-real' : ref));
+    registerPaneLifecycleTools(
+      { registerTool: (name: string, _c: unknown, h: ToolHandler) => { named.set(name, h); } } as never,
+      { callRpc: mockCallRpc, resolveCallerWorkspaceId: mockResolveWs, resolvePaneId },
+      { profile: 'full', context: { principal: { kind: 'unattributed' } } },
+    );
+    await named.get('surface_move')?.({ surfaceId: 's1', toPaneId: '#w1-2' });
+    await named.get('surface_move')?.({ surfaceId: 's1', toPaneId: '#w1-2', edge: 'bottom' });
+    expect(mockCallRpc.mock.calls.map((c) => (c as unknown[])[1])).toEqual([
+      { workspaceId: 'ws-caller', surfaceId: 's1', toPaneId: 'pane-real' },
+      { workspaceId: 'ws-caller', surfaceId: 's1', split: { paneId: 'pane-real', edge: 'bottom' } },
+    ]);
+    // A #name is looked up in the caller's own workspace, so the same label in
+    // another workspace is neither ambiguous nor picked.
+    expect(resolvePaneId).toHaveBeenCalledWith('#w1-2', 'ws-caller');
+  });
+
+  it('looks a #name up everywhere only when the caller workspace is unknown', async () => {
+    callerWs = '';
+    const named = new Map<string, ToolHandler>();
+    const resolvePaneId = vi.fn(async (ref: string) => ref);
+    registerPaneLifecycleTools(
+      { registerTool: (name: string, _c: unknown, h: ToolHandler) => { named.set(name, h); } } as never,
+      { callRpc: mockCallRpc, resolveCallerWorkspaceId: mockResolveWs, resolvePaneId },
+      { profile: 'full', context: { principal: { kind: 'unattributed' } } },
+    );
+    await named.get('surface_move')?.({ surfaceId: 's1', toPaneId: '#w1-2' });
+    expect(resolvePaneId).toHaveBeenCalledWith('#w1-2', undefined);
+  });
+
+  it('is not in the commander profile', () => {
+    expect(collectTools('commander').has('surface_move')).toBe(false);
   });
 });

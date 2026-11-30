@@ -2574,7 +2574,8 @@ registerPaneLifecycleTools(
   {
     callRpc,
     resolveCallerWorkspaceId: resolveScopedReadWorkspaceId,
-    resolvePaneId: async (paneId: string) => (await resolvePaneIdRef(paneId, paneNameRpc)) ?? paneId,
+    resolvePaneId: async (paneId: string, workspaceId?: string) =>
+      (await resolvePaneIdRef(paneId, paneNameRpc, workspaceId)) ?? paneId,
   },
   MCP_CATALOG_OPTIONS,
 );

@@ -64,6 +64,13 @@ const packageJson = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8'));
 //   kinds of question its worker shows there. Full stays at 82000: it
 //   measures about 81,572 with it, 428 bytes of headroom, so the next full
 //   tool needs a raise.
+//   core: 51000 -> 52000 (surface_move, #3547, 2026-11-29). Core measured
+//   50,998 bytes before it, 2 bytes of headroom, and 51,587 with it: +589
+//   bytes, some 150 tokens per full or core client, with the schema already
+//   flat and the description one line. surface_move is how an agent moves a
+//   tab to another pane or splits it off, next to the other layout tools.
+//   Full stays at 83000: 82,155 before, 82,744 with it, 256 bytes of
+//   headroom, so the next full tool needs a raise.
 //   full: 82000 -> 83000 (a2a_task_cancel bulk fields, #3068). The full
 //   profile measured 82,139 bytes with them, 139 over, with the field
 //   descriptions already cut to a few words. task_ids, state,

@@ -275,6 +275,9 @@ export const COMMANDER_RPC_METHODS: ReadonlySet<string> = new Set<string>([
 export const COMMANDER_TEARDOWN_DENY: ReadonlySet<string> = new Set<string>([
   'pane.close',
   'surface.close',
+  // #3547 — a brain must not rearrange the human's tabs: moving a tab out of
+  // a pane can empty and close that pane.
+  'surface.move',
   'workspace.close',
   'browser.tabs',
   'browser.close',

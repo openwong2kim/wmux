@@ -26,7 +26,7 @@ describe('commander surface manifest invariants', () => {
 
   it('never contains a teardown or out-of-scope tool family', () => {
     for (const name of COMMANDER_TOOL_SURFACE) {
-      expect(name).not.toMatch(/^(pane_close|surface_close|workspace_close)$/);
+      expect(name).not.toMatch(/^(pane_close|surface_close|surface_move|workspace_close)$/);
       expect(name).not.toMatch(/^browser_/);
       expect(name).not.toMatch(/^company_/);
     }
@@ -58,6 +58,8 @@ describe('commander surface manifest invariants', () => {
     for (const required of [
       'pane.close',
       'surface.close',
+      // #3547: a brain must not rearrange the human's tabs.
+      'surface.move',
       'workspace.close',
       'browser.tabs',
       'browser.close',

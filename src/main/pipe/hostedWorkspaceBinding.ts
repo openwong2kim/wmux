@@ -343,4 +343,5 @@ export const HOSTED_CONFINED_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod
   'pane.close',
   'pane.stash',
   'pane.unstash',
+  'surface.move',
 ]);

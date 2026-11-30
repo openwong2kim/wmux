@@ -502,6 +502,8 @@ export type RpcMethod =
   // shipping pane.unstash is a contract that contradicts itself.
   | 'pane.stash'
   | 'pane.unstash'
+  // #3547 — move a tab (surface) to another pane, or split it off into a new one.
+  | 'surface.move'
   | 'pane.setMetadata'
   | 'pane.getMetadata'
   | 'pane.clearMetadata'
@@ -921,6 +923,7 @@ export const ALL_RPC_METHODS = [
   'pane.close',
   'pane.stash',
   'pane.unstash',
+  'surface.move',
   'pane.setMetadata',
   'pane.getMetadata',
   'pane.clearMetadata',
