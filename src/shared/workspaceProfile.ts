@@ -26,10 +26,12 @@ import {
   WORKSPACE_PROFILE_ENV_KEY_MAX,
   WORKSPACE_PROFILE_ENV_VALUE_MAX,
   WORKSPACE_PROFILE_MAX_ENV_ENTRIES,
+  WORKSPACE_PROFILE_SHELL_MAX,
   WORKSPACE_PROFILE_STARTUP_CWD_MAX,
   type WorkspaceProfile,
 } from './types';
 import { isSensitiveEnvKey } from './envFilter';
+import { isValidWslDistroName, isWslShellPath } from './wslDistro';
 
 /** Reserved env-key prefix that a workspace profile may never set. */
 export const RESERVED_ENV_KEY_PREFIX = 'WMUX_';
@@ -149,6 +151,28 @@ export function normalizeStartupCwd(input: unknown): string | undefined {
 }
 
 /**
+ * Normalize a workspace shell: a trimmed, length-capped path with no control
+ * characters. Whether the shell still exists is not checked here: the
+ * renderer compares it with the detected shells at create time and falls
+ * back to the global default (utils/paneShell.ts), and main applies its
+ * allowlist to whatever reaches pty.create.
+ */
+export function normalizeShell(input: unknown): string | undefined {
+  if (typeof input !== 'string') return undefined;
+  const trimmed = input.trim();
+  if (trimmed.length === 0 || trimmed.length > WORKSPACE_PROFILE_SHELL_MAX) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/** A WSL distribution for a WSL workspace shell: kept only with one, and only a valid name. */
+export function normalizeProfileWslDistro(shell: string | undefined, input: unknown): string | undefined {
+  if (!shell || !isWslShellPath(shell)) return undefined;
+  return isValidWslDistroName(input) ? input : undefined;
+}
+
+/**
  * Build a clean WorkspaceProfile from untrusted input, or `undefined` when the
  * result would be empty. `env` is omitted when it has no valid entries so an
  * empty profile never persists as `{ env: {} }`.
@@ -158,11 +182,13 @@ export function normalizeWorkspaceProfile(
   opts: { dropSecretKeys?: boolean } = {},
 ): WorkspaceProfile | undefined {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
-  const src = input as { env?: unknown; defaultPaneCommand?: unknown; startupCwd?: unknown; fenceAgents?: unknown };
+  const src = input as { env?: unknown; defaultPaneCommand?: unknown; startupCwd?: unknown; fenceAgents?: unknown; shell?: unknown; wslDistro?: unknown };
 
   const env = normalizeEnv(src.env, opts.dropSecretKeys ?? false);
   const command = normalizeCommand(src.defaultPaneCommand);
   const startupCwd = normalizeStartupCwd(src.startupCwd);
+  const shell = normalizeShell(src.shell);
+  const wslDistro = normalizeProfileWslDistro(shell, src.wslDistro);
 
   const profile: WorkspaceProfile = {};
   if (Object.keys(env).length > 0) profile.env = env;
@@ -170,8 +196,10 @@ export function normalizeWorkspaceProfile(
   if (startupCwd !== undefined) profile.startupCwd = startupCwd;
   // Only a literal true opts new panes into the worker fence.
   if (src.fenceAgents === true) profile.fenceAgents = true;
+  if (shell !== undefined) profile.shell = shell;
+  if (wslDistro !== undefined) profile.wslDistro = wslDistro;
 
-  if (profile.env === undefined && profile.defaultPaneCommand === undefined && profile.startupCwd === undefined && profile.fenceAgents === undefined) {
+  if (profile.env === undefined && profile.defaultPaneCommand === undefined && profile.startupCwd === undefined && profile.fenceAgents === undefined && profile.shell === undefined) {
     return undefined;
   }
   return profile;

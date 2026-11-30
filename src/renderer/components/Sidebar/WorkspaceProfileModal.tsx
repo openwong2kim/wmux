@@ -1,12 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Workspace } from '../../../shared/types';
 import { isSecretLikeEnvKey, isValidEnvKey } from '../../../shared/workspaceProfile';
+import { isWslShellPath } from '../../../shared/wslDistro';
+import { sameShellPath } from '../../utils/ptyCreateOptions';
+import { forgetShellCatalog, workspaceShellLabel } from '../../utils/paneShell';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Field from '../ui/Field';
 import Checkbox from '../ui/Checkbox';
+import Select from '../ui/Select';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import { IconWarning, IconX } from '../icons';
 
@@ -19,6 +23,64 @@ interface EnvRow {
   id: number;
   key: string;
   value: string;
+}
+
+/** A shell choice as the select carries it: '' = the global default. */
+function shellKey(shell: string | undefined, wslDistro: string | undefined): string {
+  return shell ? JSON.stringify([shell, wslDistro ?? '']) : '';
+}
+
+function parseShellKey(key: string): { shell?: string; wslDistro?: string } {
+  if (!key) return {};
+  const [shell, wslDistro] = JSON.parse(key) as [string, string];
+  return wslDistro ? { shell, wslDistro } : { shell };
+}
+
+interface ShellOption {
+  key: string;
+  label: string;
+}
+
+/**
+ * The choices the profile offers: the global default, every shell the app
+ * detects (shell:list) and, for WSL, one entry per distribution
+ * (shell:wsl-distros) after the plain WSL entry, which follows the
+ * Terminal › WSL distribution setting. A saved choice the lists no longer
+ * hold stays selectable, marked not found, so opening and saving the dialog
+ * never drops it silently. `savedKey` is the option that shows the saved
+ * choice: a detected entry it matches (spelled as detected), else its own.
+ */
+function buildShellOptions(
+  shells: ReadonlyArray<{ name: string; path: string }> | null,
+  distros: readonly string[],
+  saved: { shell?: string; wslDistro?: string },
+  t: (key: 'workspaceProfile.shellDefault' | 'workspaceProfile.shellNotFound', vars?: Record<string, string>) => string,
+): { options: ShellOption[]; savedKey: string } {
+  const options: ShellOption[] = [{ key: '', label: t('workspaceProfile.shellDefault') }];
+  let savedKey: string | null = saved.shell ? null : '';
+  for (const s of shells ?? []) {
+    const key = shellKey(s.path, undefined);
+    options.push({ key, label: s.name });
+    if (saved.shell && !saved.wslDistro && sameShellPath(s.path, saved.shell)) savedKey = key;
+    if (!isWslShellPath(s.path)) continue;
+    for (const d of distros) {
+      const distroKey = shellKey(s.path, d);
+      options.push({ key: distroKey, label: workspaceShellLabel(s.path, d, s.name) });
+      if (saved.shell && saved.wslDistro && sameShellPath(s.path, saved.shell) && d.toLowerCase() === saved.wslDistro.toLowerCase()) savedKey = distroKey;
+    }
+  }
+  if (savedKey === null && saved.shell) {
+    const own = shellKey(saved.shell, saved.wslDistro);
+    const label = workspaceShellLabel(saved.shell, saved.wslDistro);
+    // Not judged, as a create does not judge it: the lists have not arrived,
+    // the shell list is empty, or the distro list is empty (unknown, not
+    // proof the saved distro is gone) beside a detected WSL.
+    const unjudged = shells === null || shells.length === 0
+      || (!!saved.wslDistro && distros.length === 0 && shells.some((s) => sameShellPath(s.path, saved.shell!)));
+    options.push({ key: own, label: unjudged ? label : t('workspaceProfile.shellNotFound', { shell: label }) });
+    savedKey = own;
+  }
+  return { options, savedKey: savedKey ?? '' };
 }
 
 let rowSeq = 0;
@@ -45,6 +107,41 @@ export default function WorkspaceProfileModal({ workspace, onClose }: WorkspaceP
   const [command, setCommand] = useState<string>(workspace.profile?.defaultPaneCommand ?? '');
   const [startupCwd, setStartupCwd] = useState<string>(workspace.profile?.startupCwd ?? '');
   const [fenceAgents, setFenceAgents] = useState<boolean>(workspace.profile?.fenceAgents === true);
+  const savedShell = useMemo(
+    () => ({ shell: workspace.profile?.shell, wslDistro: workspace.profile?.wslDistro }),
+    [workspace.profile?.shell, workspace.profile?.wslDistro],
+  );
+  const savedShellKey = shellKey(savedShell.shell, savedShell.wslDistro);
+  const [shellChoice, setShellChoice] = useState<string>(savedShellKey);
+  const [detectedShells, setDetectedShells] = useState<ReadonlyArray<{ name: string; path: string }> | null>(null);
+  const [wslDistros, setWslDistros] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const api = window.electronAPI?.shell;
+    // A failed list leaves the shells unknown (null), so a saved choice is
+    // shown as it is, never judged missing; a failed distro list leaves the
+    // shells it came after in place.
+    void (api?.list ? api.list() : Promise.resolve([]))
+      .then((shells) => {
+        if (cancelled) return;
+        setDetectedShells(shells);
+        if (!shells.some((s) => isWslShellPath(s.path)) || !api?.wslDistros) return;
+        void api.wslDistros()
+          .then((d) => { if (!cancelled) setWslDistros(d); })
+          .catch(() => { if (!cancelled) setWslDistros([]); });
+      })
+      .catch(() => { /* shells stay unknown */ });
+    return () => { cancelled = true; };
+  }, []);
+  const { options: shellOptions, savedKey: shownSavedKey } = useMemo(
+    () => buildShellOptions(detectedShells, wslDistros, savedShell, t),
+    [detectedShells, wslDistros, savedShell, t],
+  );
+  // Untouched, the select shows the saved choice by the option that stands
+  // for it, which may spell its path the way detection does.
+  useEffect(() => {
+    setShellChoice((current) => (current === savedShellKey ? shownSavedKey : current));
+  }, [savedShellKey, shownSavedKey]);
   // The fence needs the OS sandbox (macOS, Linux): never offered on Windows.
   const fenceUnavailable = window.electronAPI?.platform === 'win32';
 
@@ -78,9 +175,11 @@ export default function WorkspaceProfileModal({ workspace, onClose }: WorkspaceP
     // setWorkspaceProfile normalizes (drops invalid/reserved AND secret-named
     // keys, collapses an empty profile to undefined) — it is the single
     // enforcing boundary, so we just hand it the raw rows.
-    setWorkspaceProfile(workspace.id, { env, defaultPaneCommand: command, startupCwd, ...(fenceAgents && !fenceUnavailable ? { fenceAgents: true } : {}) });
+    setWorkspaceProfile(workspace.id, { env, defaultPaneCommand: command, startupCwd, ...(fenceAgents && !fenceUnavailable ? { fenceAgents: true } : {}), ...parseShellKey(shellChoice) });
+    // A shell installed since the last create's read is judged afresh.
+    forgetShellCatalog();
     onClose();
-  }, [rows, command, startupCwd, fenceAgents, fenceUnavailable, setWorkspaceProfile, workspace.id, onClose]);
+  }, [rows, command, startupCwd, fenceAgents, fenceUnavailable, shellChoice, setWorkspaceProfile, workspace.id, onClose]);
 
   // A key is flagged invalid (red, dropped on save) when non-empty but not a
   // valid, non-reserved name.
@@ -164,6 +263,24 @@ export default function WorkspaceProfileModal({ workspace, onClose }: WorkspaceP
             ))}
           </div>
         </section>
+
+        {/* The shell new terminals start in (utils/paneShell.ts). */}
+        <Field
+          label={t('workspaceProfile.shellHeading')}
+          description={t('workspaceProfile.shellHint')}
+          layout="stacked"
+        >
+          <Select
+            className="w-full text-[12px]"
+            value={shellChoice}
+            onChange={(e) => setShellChoice(e.target.value)}
+            data-workspace-shell
+          >
+            {shellOptions.map((o) => (
+              <option key={o.key} value={o.key}>{o.label}</option>
+            ))}
+          </Select>
+        </Field>
 
         <Field label={t('workspaceProfile.commandHeading')} layout="stacked">
           <Input

@@ -5,7 +5,8 @@ import { selectWorkspaceIdName } from '../../stores/selectors/workspaceProjectio
 import PaletteItem, { type PaletteItemData, type PaletteCategory } from './PaletteItem';
 import { useT } from '../../hooks/useT';
 import { useIpc } from '../../hooks/useIpc';
-import { resolveStartupCwd, withDefaultShell, withWorkspaceProfile } from '../../utils/ptyCreateOptions';
+import { resolveStartupCwd, withWorkspaceProfile } from '../../utils/ptyCreateOptions';
+import { withPaneShellThen } from '../../utils/paneShell';
 import { pastePtyChunked } from '../../utils/clipboardChunk';
 import { openUrlInBrowserPane } from '../../utils/browserPaneActions';
 import { PRIVATE_BROWSER_PARTITION } from '../../../shared/privateBrowser';
@@ -362,7 +363,8 @@ export default function CommandPalette() {
             // Issue #175: new tabs honor profile.startupCwd > global startupDirectory.
             const cwd = resolveStartupCwd({ splitInheritsCwd: false, profile: ws.profile, startupDirectory: state.startupDirectory });
             void ipcInvoke<{ id: string; cwd?: string }>(() =>
-              window.electronAPI.pty.create(withWorkspaceProfile(withDefaultShell({ workspaceId: ws.id, cwd, spawnKind: 'user-shell' }, state.defaultShell), ws.profile))
+              withPaneShellThen({ workspaceId: ws.id, cwd, spawnKind: 'user-shell' }, ws.profile, state.defaultShell,
+                (shellOptions) => window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, ws.profile)))
             ).then((result) => {
               if (result.ok) {
                 // #515: adopt the cwd main actually spawned in (was '' → later

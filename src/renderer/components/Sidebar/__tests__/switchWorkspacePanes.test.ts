@@ -102,5 +102,16 @@ describe('an account\'s sign-in mark in the workspace account menu', () => {
     expect(workspaceRunsInWsl({}, 'powershell')).toBe(false);
     // The legacy bare value a create drops (it then starts PowerShell) is not WSL.
     expect(workspaceRunsInWsl({}, 'wsl')).toBe(false);
+    // With no pane open, the workspace's own shell decides before the default.
+    expect(workspaceRunsInWsl({}, 'C:\\Windows\\System32\\wsl.exe', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' })).toBe(false);
+    expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Windows\\System32\\wsl.exe', wslDistro: 'Test' })).toBe(true);
+    // A WSL share starting folder opens WSL even with a native workspace shell.
+    expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', startupCwd: '\\\\wsl.localhost\\Test\\home\\me' })).toBe(true);
+    // So does the global starting folder, when the profile names none.
+    expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' }, null, '\\\\wsl.localhost\\Test\\home\\me')).toBe(true);
+    // A profile with its shell taken out (it could not be checked) keeps its starting folder.
+    expect(workspaceRunsInWsl({}, 'powershell', { startupCwd: '\\\\wsl.localhost\\Test\\home\\me' })).toBe(true);
+    // A native starting folder leaves it to the shell.
+    expect(workspaceRunsInWsl({}, 'powershell', { shell: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' }, null, 'C:\\work')).toBe(false);
   });
 });
