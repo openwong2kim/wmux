@@ -1,5 +1,5 @@
 import { terminalCoreSelection } from '../shared/terminalCoreSettings';
-import { writeFile, rename, unlink } from 'node:fs/promises';
+import { open, writeFile, rename, unlink } from 'node:fs/promises';
 import {
   closeSync,
   constants as fsConstants,
@@ -7,7 +7,6 @@ import {
   fsyncSync,
   ftruncateSync,
   openSync,
-  readFileSync,
   readSync,
   statSync,
   writeSync,
@@ -27,6 +26,7 @@ import {
   type NativeRingStorage,
   type NativeOutputChunk,
 } from '../shared/nativeTerminalCore';
+import { bufferMetaPath, encodeBufferMeta, readBufferDump } from './bufferDumpFile';
 
 // Pattern that identifies temporary buffer files produced by
 // dumpToFile / dumpToFileSyncAtomic. Recovery / dump-readers must skip
@@ -155,6 +155,10 @@ export class RingBuffer {
   private mutations = 0; // bumps on every content change, including clear()
   private clears = 0; // bumps on every clear(); see clearGeneration
   private lastDump: { path: string; mutations: number } | null = null;
+  // What the `.buf` this ring last dumped to holds: the stream bytes
+  // [end - fileBytes, end), with a sidecar naming the ring's part when `meta`
+  // (bufferDumpFile.ts). Null when unknown: the next dump rewrites the file.
+  private dumpFile: { path: string; fileBytes: number; end: number; clears: number; meta: boolean } | null = null;
   // `config.session.ringCompression` on the node backend: the stored bytes are
   // closed `chunkSize` chunks, brotli-compressed, oldest first, then an open
   // uncompressed tail in `buffer` [0..writePos). `length` still counts raw
@@ -640,27 +644,32 @@ export class RingBuffer {
   }
 
   /**
-   * Dump the buffer contents to a file atomically (write to tmp + rename).
+   * Save the buffer contents to `filePath`, the session's recovery `.buf`.
    *
-   * Phase A — A4. Writing the .buf directly is not safe across a crash:
-   * a reader that races a half-written buffer would see a truncated file
-   * and either fail to parse or restore a scrollback that abruptly cuts
-   * off mid-frame. tmp + rename keeps readers from ever observing a
-   * partial state — the rename either has happened or has not.
+   * When the file already holds this ring's output up to some byte that is
+   * still in the ring, only the bytes written since are appended (positional
+   * write, truncate, fsync), then the sidecar is replaced to name the new end
+   * (bufferDumpFile.ts). A reader therefore never takes a half-written append
+   * for scrollback: the sidecar moves only after the bytes are on disk.
    *
-   * The tmp file lives in the SAME parent directory as the destination
-   * so rename is always intra-FS (cross-device renames fail with EXDEV).
-   * On failure, the tmp file is best-effort cleaned up; recovery code
-   * also sweeps stale tmps via {@link cleanupStaleTmpFiles}.
+   * Otherwise the file is rewritten whole: the first dump of this ring, after
+   * clear(), once the ring has dropped bytes the file never got, once the
+   * older output before the ring's window is as large as the window (so the
+   * file stays under twice the ring), and when `full` is asked (hibernation:
+   * the file is then the ring, with no sidecar). A rewrite is atomic (Phase A
+   * — A4): tmp in the same directory, then rename, so a reader never observes
+   * a partial file. The sidecar is removed before the rename, since it would
+   * describe the old file. On failure the tmp is best-effort cleaned up;
+   * recovery also sweeps stale tmps via {@link cleanupStaleTmpFiles}.
    */
-  async dumpToFile(filePath: string): Promise<void> {
+  async dumpToFile(filePath: string, options: { full?: boolean } = {}): Promise<void> {
     // Serialize on the destination path so a retry-delayed older dump can never
     // rename after a newer one (codex #4). A prior dump's rejection must NOT
     // skip this dump, so we chain off a swallowed copy of the previous promise.
     const prev = dumpChains.get(filePath) ?? Promise.resolve();
     const run = prev
       .catch(() => { /* a prior dump's failure must not skip this one */ })
-      .then(() => this.doDumpToFile(filePath));
+      .then(() => this.doDumpToFile(filePath, options.full === true));
     dumpChains.set(filePath, run);
     try {
       await run;
@@ -671,8 +680,8 @@ export class RingBuffer {
     }
   }
 
-  /** The actual tmp-write + atomic-rename, run inside the per-path chain. */
-  private async doDumpToFile(filePath: string): Promise<void> {
+  /** The append or the tmp-write + atomic-rename, run inside the per-path chain. */
+  private async doDumpToFile(filePath: string, full: boolean): Promise<void> {
     // A queued dump can outlive explicit session removal. Never replace a
     // valid dump with the now-disposed ring's empty storage.
     if (this.disposed) return;
@@ -684,13 +693,37 @@ export class RingBuffer {
     // fresher snapshot is never wrong for recovery, and the snapshotRunner's
     // dirty-tracking captures totalBytesWritten BEFORE calling us, so a fresher
     // readAll at worst leaves the session marked dirty for one extra tick.
+    // `end` is read in the same synchronous step as the copy below, so it is
+    // the lifetime offset of the copy's last byte.
+    const mutations = this.mutations;
+    const clears = this.clears;
+    const end = this.totalBytesWritten;
+    const file = this.dumpFile?.path === filePath && this.dumpFile.clears === clears ? this.dumpFile : null;
+    // The file is still as the last dump left it (not deleted or cut meanwhile).
+    const intact = file !== null && RingBuffer.fileSize(filePath) === file.fileBytes;
+    const whole = file !== null && file.fileBytes === this.size;
+    if (file && intact && file.end === end && (whole || (!full && file.meta))) {
+      // Nothing was written since: the file already holds every byte (a forced
+      // dump of a clean ring costs a stat). A full dump that finds it holding
+      // exactly the ring drops the sidecar instead of writing it again.
+      if (full && file.meta) {
+        await RingBuffer.removeMeta(filePath);
+        file.meta = false;
+      }
+      this.lastDump = { path: filePath, mutations };
+      return;
+    }
     // A rust ring takes its copy now and decompresses it in a worker: a
     // compressed 256 MB ring would otherwise hold the JS thread ~180 ms.
-    const mutations = this.mutations;
     const data = this.native?.readAllAsync ? await this.native.readAllAsync() : this.readAll();
     // Destroying a session disposes the ring, then deletes its .buf without
     // waiting for a dump in flight: a dump that lands after that is an orphan.
     if (this.disposed) return;
+    const fresh = file ? end - file.end : -1;
+    if (!full && file && intact && fresh > 0 && fresh <= data.length && file.fileBytes + fresh < 2 * data.length) {
+      await this.appendDump(filePath, file, data, fresh, end, mutations);
+      return;
+    }
     const tmpPath = `${filePath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
       // mode is a no-op on Windows; use icacls for NTFS ACLs.
@@ -699,12 +732,83 @@ export class RingBuffer {
         await unlink(tmpPath);
         return;
       }
+      this.dumpFile = null;
+      await RingBuffer.removeMeta(filePath);
       await RingBuffer.renameWithRetry(tmpPath, filePath);
+      this.dumpFile = { path: filePath, fileBytes: data.length, end, clears, meta: false };
       this.lastDump = { path: filePath, mutations };
     } catch (err) {
       try { await unlink(tmpPath); } catch { /* tmp may already be gone */ }
       throw err;
     }
+    // A sidecar now covers the next append's window of exposure; the file is
+    // whole without it, so failing to write one fails nothing.
+    if (full || data.length === 0 || this.disposed) return;
+    try {
+      await this.writeMeta(filePath, data.length, data);
+      if (this.dumpFile?.path === filePath && this.dumpFile.end === end) this.dumpFile.meta = true;
+    } catch { /* the next append writes it */ }
+  }
+
+  /**
+   * Append the `fresh` newest bytes of `data` (the ring, ending at lifetime
+   * offset `end`) after the `file.fileBytes` bytes the file holds. The write
+   * is positional and the file is truncated after it, so a retry after a
+   * partial write overwrites rather than repeats it. The sidecar is replaced
+   * only once the bytes are synced, so until then a reader keeps reading the
+   * previous window. A failure forgets the file's state: the next dump
+   * rewrites it whole.
+   */
+  private async appendDump(
+    filePath: string,
+    file: NonNullable<RingBuffer['dumpFile']>,
+    data: Buffer,
+    fresh: number,
+    end: number,
+    mutations: number,
+  ): Promise<void> {
+    const bytes = data.subarray(data.length - fresh);
+    const offset = file.fileBytes;
+    try {
+      // No create: a file deleted meanwhile is not brought back holding only the new bytes.
+      const fh = await open(filePath, fsConstants.O_WRONLY);
+      try {
+        let done = 0;
+        while (done < bytes.length) {
+          done += (await fh.write(bytes, done, bytes.length - done, offset + done)).bytesWritten;
+        }
+        await fh.truncate(offset + bytes.length);
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+      if (this.disposed) return;
+      await this.writeMeta(filePath, offset + bytes.length, data);
+    } catch (err) {
+      this.dumpFile = null;
+      throw err;
+    }
+    this.dumpFile = { path: filePath, fileBytes: offset + bytes.length, end, clears: file.clears, meta: true };
+    this.lastDump = { path: filePath, mutations };
+  }
+
+  /** Replace the sidecar of `filePath`: its committed bytes end at `length` with `ring`. */
+  private async writeMeta(filePath: string, length: number, ring: Buffer): Promise<void> {
+    const metaPath = bufferMetaPath(filePath);
+    const tmpPath = `${metaPath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
+    try {
+      await writeFile(tmpPath, encodeBufferMeta(length, ring), { mode: 0o600 });
+      await RingBuffer.renameWithRetry(tmpPath, metaPath);
+    } catch (err) {
+      try { await unlink(tmpPath); } catch { /* tmp may already be gone */ }
+      throw err;
+    }
+  }
+
+  /** Remove the sidecar of `filePath`; a missing one is fine, any other failure throws. */
+  private static async removeMeta(filePath: string): Promise<void> {
+    try { await unlink(bufferMetaPath(filePath)); }
+    catch (err) { if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err; }
   }
 
   /**
@@ -736,17 +840,23 @@ export class RingBuffer {
   /**
    * Synchronous atomic dump. Used by the Windows process.on('exit')
    * handler as a last-resort save when the daemon has no time to await
-   * the async path. Same tmp + rename invariants as {@link dumpToFile}.
+   * the async path. Same tmp + rename invariants as a full rewrite in
+   * {@link dumpToFile}: the sidecar goes first, and no fsync is added.
    */
   dumpToFileSyncAtomic(filePath: string): void {
     if (this.disposed) return;
     if (this.hibernatedPath === filePath && this.appendedBytes === this.pendingBytes && !this.fileRewriteDue) return; // see doDumpToFile
     if (!this.wakeForDump()) { this.appendPendingTo(filePath); return; }
+    const end = this.totalBytesWritten;
     const data = this.readAll();
     const tmpPath = `${filePath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
       writeFileSync(tmpPath, data, { mode: 0o600 });
+      this.dumpFile = null;
+      try { unlinkSync(bufferMetaPath(filePath)); }
+      catch (err) { if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err; }
       renameSync(tmpPath, filePath);
+      this.dumpFile = { path: filePath, fileBytes: data.length, end, clears: this.clears, meta: false };
       this.lastDump = { path: filePath, mutations: this.mutations };
     } catch (err) {
       try { unlinkSync(tmpPath); } catch { /* tmp may already be gone */ }
@@ -780,12 +890,11 @@ export class RingBuffer {
   async hibernate(filePath: string, stillIdle: () => boolean): Promise<number> {
     if (this.disposed || this.hibernatedPath !== null || this.size === 0) return 0;
     const mark = this.mutations;
-    // Skip the write when this ring's last dump to the same file is still
-    // current (a periodic snapshot, or the dump of an earlier hibernation that
-    // a read woke from) and the file still holds every byte.
-    if (!(this.lastDump?.path === filePath && this.lastDump.mutations === mark && RingBuffer.fileSize(filePath) === this.size)) {
-      await this.dumpToFile(filePath);
-    }
+    // A full dump: the file must be exactly the ring, with no sidecar, since
+    // wake() and appendPendingTo() address it by the ring's byte count. It
+    // skips the write when the file already is that (a periodic snapshot, or
+    // the dump of an earlier hibernation that a read woke from).
+    await this.dumpToFile(filePath, { full: true });
     if (this.disposed || this.hibernatedPath !== null || this.mutations !== mark || this.size === 0) return 0;
     if (this.lastDump?.path !== filePath || this.lastDump.mutations !== mark) return 0;
     if (!stillIdle()) return 0;
@@ -865,6 +974,7 @@ export class RingBuffer {
     if (fileShort) {
       if (fileBytes > 0) RingBuffer.wakeFailures++;
       this.lastDump = null;
+      this.dumpFile = null;
     }
     this.wakeFailing = false;
     this.wakeRefusal = null;
@@ -996,6 +1106,8 @@ export class RingBuffer {
    */
   private appendPendingTo(filePath: string): void {
     if (this.hibernatedPath !== filePath) throw new Error('hibernated ring buffer could not be read back');
+    // The file no longer matches what the last dump left (the next awake dump rewrites it).
+    this.dumpFile = null;
     if (this.fileRewriteDue) { this.rewritePendingTo(filePath); return; }
     const unwritten = Buffer.concat(this.pending).subarray(this.appendedBytes);
     const offset = this.hibernatedFileBytes + this.appendedBytes;
@@ -1092,7 +1204,7 @@ export class RingBuffer {
 
   /** Create a RingBuffer pre-filled with data loaded from a file. */
   static loadFromFile(filePath: string, capacityBytes: number): RingBuffer {
-    const data = readFileSync(filePath);
+    const data = readBufferDump(filePath);
     const rb = new RingBuffer(capacityBytes);
     if (data.length > 0) {
       rb.write(data);

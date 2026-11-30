@@ -253,6 +253,7 @@ import {
 import { createSnapshotRunner } from './snapshotRunner';
 import { createBufferHibernation } from './BufferHibernation';
 import { RingBuffer } from './RingBuffer';
+import { readBufferDump, removeBufferDump } from './bufferDumpFile';
 import { GitContextWatcher, type Probe, type ProbeAnswer } from '../main/pty/gitContextWatch';
 import { CommitOriginCapture } from './commitOrigin/CommitOriginCapture';
 import { CommitOriginStore } from './commitOrigin/CommitOriginStore';
@@ -2445,7 +2446,7 @@ async function recoverSessions(
       try {
         let scrollbackData: Buffer | undefined;
         if (fs.existsSync(session.bufferDumpPath)) {
-          scrollbackData = fs.readFileSync(session.bufferDumpPath);
+          scrollbackData = readBufferDump(session.bufferDumpPath);
         }
         // Instrumentation for #35 (scrollback-empty-after-restart). The
         // matching `Suspended session X (buffer: N bytes)` line on the
@@ -2544,7 +2545,7 @@ async function recoverSessions(
         });
 
         // Clean up dump file
-        try { fs.unlinkSync(session.bufferDumpPath); } catch { /* ignore */ }
+        removeBufferDump(session.bufferDumpPath);
 
         recoveredIds.add(session.id);
         changed = true;
@@ -2565,7 +2566,7 @@ async function recoverSessions(
       const snapshotPath = stateWriter.getBufferDumpPath(session.id);
       if (fs.existsSync(snapshotPath)) {
         try {
-          const scrollbackData = fs.readFileSync(snapshotPath);
+          const scrollbackData = readBufferDump(snapshotPath);
           const cwd = recoveryCwdLogged(session);
 
           const recovered = await recoverCodexPane(sessionManager, codexPaneRelays, {
@@ -2604,7 +2605,7 @@ async function recoverSessions(
             }
           });
 
-          try { fs.unlinkSync(snapshotPath); } catch { /* ignore */ }
+          removeBufferDump(snapshotPath);
           recoveredIds.add(session.id);
           changed = true;
           log('info', `Recovered session ${session.id} from snapshot in ${cwd}`);
@@ -3098,7 +3099,7 @@ function registerRpcHandlers(
 
     // Clean up buffer dump file if exists
     const bufPath = stateWriter.getBufferDumpPath(p.id);
-    try { if (fs.existsSync(bufPath)) fs.unlinkSync(bufPath); } catch { /* ignore */ }
+    removeBufferDump(bufPath);
 
     const state = buildState(sessionManager);
     stateWriter.saveImmediate(state);
@@ -3906,7 +3907,7 @@ function registerRpcHandlers(
     try {
       let scrollbackData: Buffer | undefined;
       if (session.bufferDumpPath && fs.existsSync(session.bufferDumpPath)) {
-        scrollbackData = fs.readFileSync(session.bufferDumpPath);
+        scrollbackData = readBufferDump(session.bufferDumpPath);
       }
       // '~' rather than a Windows homedir for WSL: the probe resolves it inside
       // the distribution, which is the only side that knows where home is.
@@ -4014,7 +4015,7 @@ function registerRpcHandlers(
       stateWriter.saveImmediate(buildState(sessionManager));
 
       if (session.bufferDumpPath) {
-        try { fs.unlinkSync(session.bufferDumpPath); } catch { /* ignore */ }
+        removeBufferDump(session.bufferDumpPath);
       }
 
       log('info', `[promote] Promoted suspended session ${sessionId} in ${cwd}`);
@@ -8555,7 +8556,7 @@ function wireEvents(
     try {
       const bufPath = stateWriter.getBufferDumpPath(payload.id);
       const awake = sessionManager.getSession(payload.id)?.ringBuffer.wake() !== false;
-      if (awake && fs.existsSync(bufPath)) fs.unlinkSync(bufPath);
+      if (awake) removeBufferDump(bufPath);
     } catch { /* ignore */ }
 
     // Save state. This is the persistence anchor: even if every other step
@@ -12360,7 +12361,7 @@ async function main(): Promise<void> {
       for (const managed of sessionManager.listManagedSessions()) {
         if (managed.meta.state !== 'dead') continue;
         const bufPath = stateWriter.getBufferDumpPath(managed.meta.id);
-        try { if (fs.existsSync(bufPath)) fs.unlinkSync(bufPath); } catch { /* ignore */ }
+        removeBufferDump(bufPath);
         sessionManager.destroySession(managed.meta.id);
         reaped++;
       }
@@ -12444,7 +12445,7 @@ async function main(): Promise<void> {
         const ttlMs = managed.meta.deadTtlHours * 60 * 60 * 1000;
         if (Date.now() - deadSince >= ttlMs) {
           const bufPath = stateWriter.getBufferDumpPath(managed.meta.id);
-          try { if (fs.existsSync(bufPath)) fs.unlinkSync(bufPath); } catch { /* ignore */ }
+          removeBufferDump(bufPath);
           sessionManager.destroySession(managed.meta.id);
           reaped++;
         }
@@ -12468,7 +12469,7 @@ async function main(): Promise<void> {
           // Mirror the dead branch: drop any leftover buffer dump from a prior
           // suspend cycle before destroying, or it leaks until the next boot.
           const bufPath = stateWriter.getBufferDumpPath(managed.meta.id);
-          try { if (fs.existsSync(bufPath)) fs.unlinkSync(bufPath); } catch { /* ignore */ }
+          removeBufferDump(bufPath);
           sessionManager.destroySession(managed.meta.id);
           reaped++;
         }
