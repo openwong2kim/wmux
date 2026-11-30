@@ -1135,10 +1135,12 @@ export interface UISlice {
   // ─── Tab-move drag (#3547) ────────────────────────────────────────
   // Transient, never persisted. tabMoveDrag.ts owns the dragged tab itself
   // (module state); the store mirrors only what components render from:
-  // whether a tab-move drag is live (the webview shield) and the drop
-  // indicator the hovered pane draws.
+  // whether a tab-move drag is live (the webview shield), the workspace the
+  // dragged tab came from (the shields cover only that workspace's panes),
+  // and the drop indicator the hovered pane draws.
   tabMoveDragActive: boolean;
-  setTabMoveDragActive: (active: boolean) => void;
+  tabMoveDragWorkspaceId: string | null;
+  setTabMoveDragActive: (active: boolean, workspaceId?: string | null) => void;
   tabMoveDropTarget: TabMoveDropTarget | null;
   setTabMoveDropTarget: (target: TabMoveDropTarget | null) => void;
 
@@ -2716,8 +2718,10 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   // ─── Tab-move drag (#3547) ────────────────────────────────────────
   tabMoveDragActive: false,
-  setTabMoveDragActive: (active) => set((state) => {
+  tabMoveDragWorkspaceId: null,
+  setTabMoveDragActive: (active, workspaceId = null) => set((state) => {
     state.tabMoveDragActive = active;
+    state.tabMoveDragWorkspaceId = active ? workspaceId : null;
   }),
   tabMoveDropTarget: null,
   setTabMoveDropTarget: (target) => set((state) => {

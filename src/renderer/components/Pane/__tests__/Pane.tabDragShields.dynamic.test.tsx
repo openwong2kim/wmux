@@ -124,6 +124,19 @@ describe('pane body tab-drag shields', () => {
     expect(shields()).toEqual([]);
   });
 
+  it('renders no bands for a tab dragged from another workspace', () => {
+    // A cross-workspace drag keeps the old behaviour: a drop anywhere on a
+    // terminal types its pane tag, so nothing may cover the terminal's edges.
+    mount();
+    act(() => { beginTabMoveDrag({ workspaceId: 'ws-other', paneId: 'X', surfaceId: 'x1' }); });
+    expect(useStore.getState().tabMoveDragActive).toBe(true);
+    expect(shields()).toEqual([]);
+
+    act(() => { endTabMoveDrag(); });
+    act(() => { beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' }); });
+    expect(shields()).toHaveLength(4);
+  });
+
   it('each band is one edge band thick and leaves the centre uncovered', () => {
     mount();
     act(() => { beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' }); });

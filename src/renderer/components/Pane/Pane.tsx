@@ -1792,7 +1792,7 @@ export function SplitSurfaceView({
       // attempt), or clears the refusal so the funnel creates once more.
       return (
         <div {...bodyProps} role="alert" className="flex-1 min-h-0 min-w-0 relative overflow-clip flex flex-col items-center justify-center gap-2 p-4 text-sm text-[var(--text-primary)]">
-          <TabDragShields />
+          <TabDragShields workspaceId={workspaceId} />
           <p className="text-center break-words">{t('terminal.createFailed')}</p>
           <p className="text-center break-words text-[var(--text-muted)]">{leafCreate.error}</p>
           <button type="button" onClick={() => { ptyLifecycle.retry(pane.id); }}
@@ -1804,7 +1804,7 @@ export function SplitSurfaceView({
     }
     return (
       <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip flex items-center justify-center text-[var(--text-muted)] text-sm" {...tokenAttrs('textMuted', 'text')}>
-        <TabDragShields />
+        <TabDragShields workspaceId={workspaceId} />
         {emptyMessage}
       </div>
     );
@@ -1922,7 +1922,7 @@ export function SplitSurfaceView({
     return (
       <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip">
         {pane.surfaces.map((surface) => renderSurface(surface))}
-        <TabDragShields />
+        <TabDragShields workspaceId={workspaceId} />
       </div>
     );
   }
@@ -1961,7 +1961,7 @@ export function SplitSurfaceView({
           </div>
         </Panel>
       </Group>
-      <TabDragShields />
+      <TabDragShields workspaceId={workspaceId} />
     </div>
   );
 }
