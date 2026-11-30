@@ -1934,6 +1934,13 @@ export const en = {
   'settings.close': 'Close',
   'settings.theme': 'Theme',
   'settings.theme.more': 'More themes',
+  'settings.themeMode': 'Mode',
+  'settings.themeModeDesc': 'System switches between your light and dark theme with the OS appearance.',
+  'settings.themeModeLight': 'Light',
+  'settings.themeModeDark': 'Dark',
+  'settings.themeModeSystem': 'System',
+  'settings.lightTheme': 'Light theme',
+  'settings.darkTheme': 'Dark theme',
   'settings.escToCancel': 'Esc to cancel',
   // Settings — MCP server status (wmux mcp check mirror)
   'settings.mcpServers': 'MCP servers',

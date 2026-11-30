@@ -414,11 +414,33 @@ describe('settings persist across tabs', () => {
     expect(more.at(-1)).toBe('Custom');
     expect(more).not.toContain('Tint');
     // One radiogroup still holds every card, so one theme stays selected.
-    expect(row('theme')?.querySelectorAll('[role="radiogroup"] [role="radio"]').length)
+    expect(row('theme')?.querySelectorAll('[role="radiogroup"][aria-label="Theme"] [role="radio"]').length)
       .toBe(names('looks').length + more.length);
     const heading = row('theme')?.querySelector('.settings-theme-more');
     expect(heading?.textContent).toBe('More themes');
     expect(heading?.nextElementSibling?.getAttribute('data-theme-group')).toBe('more');
+  });
+
+  it('appearance › System mode shows a light and a dark theme and follows the OS', async () => {
+    const before = useStore.getState();
+    const restore = { themeMode: before.themeMode, lightTheme: before.lightTheme, darkTheme: before.darkTheme, theme: before.theme };
+    await openTab('appearance');
+    expect(row('thememode')).not.toBeNull();
+    expect(row('lighttheme')).toBeNull();
+    await act(async () => { useStore.getState().setThemeMode('system'); });
+    const light = row('lighttheme')?.querySelector('select');
+    const dark = row('darktheme')?.querySelector('select');
+    // Each slot lists only its own polarity's themes.
+    expect([...(light?.options ?? [])].map((o) => o.value)).toContain('paper');
+    expect([...(light?.options ?? [])].map((o) => o.value)).not.toContain('tint');
+    expect([...(dark?.options ?? [])].map((o) => o.value)).toContain('graphite');
+    expect([...(dark?.options ?? [])].map((o) => o.value)).not.toContain('paper');
+    act(() => useStore.getState().chooseTheme('graphite'));
+    act(() => useStore.getState().followSystemAppearance(false));
+    expect(useStore.getState().theme).toBe(useStore.getState().lightTheme);
+    act(() => useStore.getState().followSystemAppearance(true));
+    expect(useStore.getState().theme).toBe('graphite');
+    act(() => useStore.setState(restore));
   });
 
   it('keeps the language picked on General', async () => {
