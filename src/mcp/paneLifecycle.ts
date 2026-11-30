@@ -118,6 +118,15 @@ const PANE_UNSTASH_SHAPE = {
     .describe('Stashed pane id — pane_list({includeStashed:true}), or a PANE_STASHED recovery payload.'),
 };
 
+// #3547 — kept flat and short: the core profile's byte budget is nearly full.
+const SURFACE_MOVE_SHAPE = {
+  surfaceId: z.string().describe('Tab id (surface_list).'),
+  toPaneId: z.string().describe('Target pane id or #pane name.'),
+  strip: z.enum(['terminal', 'work']).optional(),
+  index: z.number().int().min(0).optional(),
+  edge: z.enum(['left', 'right', 'top', 'bottom']).optional().describe('Split into a new pane on this side of toPaneId.'),
+};
+
 /**
  * Build the first typed-catalog domain. The ordering is the public MCP ordering
  * and must remain stable: the raw protocol probe pins it for both profiles.
@@ -214,6 +223,32 @@ export function createPaneLifecycleToolCatalog(
       inputSchema: PANE_UNSTASH_SHAPE,
       profiles: ['full', 'core', 'commander'],
       invoke: async ({ paneId }) => callRpc('pane.unstash', { id: await paneRef(paneId) }),
+    }),
+
+    // ── surface_move (LAYOUT family, #3547) ──────────────────────────
+    // Not in the commander profile: surface.move is in COMMANDER_TEARDOWN_DENY
+    // (moving a pane's last tab out closes that pane). Confined to the
+    // caller's own workspace, like the CREATE family.
+    defineWmuxTool({
+      name: 'surface_move',
+      description: 'Move a tab into another pane of your workspace, or split it off with edge.',
+      inputSchema: SURFACE_MOVE_SHAPE,
+      profiles: ['full', 'core'],
+      invoke: async ({ surfaceId, toPaneId, strip, index, edge }) => {
+        const workspaceId = await resolveCallerWorkspaceId();
+        const paneId = await paneRef(toPaneId);
+        const params: Record<string, unknown> = {};
+        if (workspaceId) params['workspaceId'] = workspaceId;
+        params['surfaceId'] = surfaceId;
+        if (edge) {
+          params['split'] = { paneId, edge };
+        } else {
+          params['toPaneId'] = paneId;
+          if (strip !== undefined) params['strip'] = strip;
+          if (index !== undefined) params['index'] = index;
+        }
+        return callRpc('surface.move', params);
+      },
     }),
   ]);
 }

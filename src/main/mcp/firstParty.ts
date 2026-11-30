@@ -192,6 +192,8 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   // the caller is not allowed to invoke is not a remedy.
   'pane.stash',
   'pane.unstash',
+  // #3547 — move a tab to another pane, or split it off (surface_move).
+  'surface.move',
   // terminal IO
   'input.send',
   'input.sendKey',

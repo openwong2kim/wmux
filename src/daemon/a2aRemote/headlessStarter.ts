@@ -23,6 +23,7 @@ export const HEADLESS_EXTRA_DISALLOWED_TOOLS: readonly string[] = [
   'mcp__wmux__a2a_broadcast',
   'mcp__wmux__pane_close',
   'mcp__wmux__pane_stash',
+  'mcp__wmux__surface_move',
   'mcp__wmux__surface_close',
   'mcp__wmux__automation_propose',
   'mcp__wmux__computer',

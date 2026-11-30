@@ -92,6 +92,7 @@ export const CORE_TOOL_SURFACE: readonly string[] = [
   'surface_close',
   'pane_stash',
   'pane_unstash',
+  'surface_move',
   'repl_run',
   'repl_reset',
   'repl_sessions',
