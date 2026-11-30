@@ -101,12 +101,12 @@ describe('collectDropRects', () => {
 });
 
 // #3547 — a tab dragged onto a pane body splits it only within a fixed band
-// along each edge; the rest of the body (the centre) keeps its own drop
-// behaviour (a terminal types the pane tag).
+// along each edge; the rest of the body (the center) keeps its own drop
+// behavior (a terminal types the pane tag).
 describe('resolveEdgeBand', () => {
   const rect = { left: 100, top: 100, width: 400, height: 300 };
 
-  it('returns null outside the rect and in the centre', () => {
+  it('returns null outside the rect and in the center', () => {
     expect(resolveEdgeBand(rect, 50, 200)).toBeNull();
     expect(resolveEdgeBand(rect, 300, 250)).toBeNull();
     // Just past the band on the left.

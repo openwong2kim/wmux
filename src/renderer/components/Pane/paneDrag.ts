@@ -120,13 +120,13 @@ export function resolveDropTarget(
  * Width of the band along each edge of a pane body where a dragged TAB splits
  * the pane (#3547). Fixed in pixels, not a fraction like the pane drag's
  * CENTRE_FRACTION: on a terminal the rest of the body keeps typing the pane
- * tag, and a third of each side would leave that centre about 11% of the pane.
+ * tag, and a third of each side would leave that center about 11% of the pane.
  */
 export const TAB_MOVE_EDGE_BAND_PX = 48;
 
 /**
  * The edge of `rect` the pointer is within `band` pixels of, or null outside
- * the rect or in its centre. In a corner the nearer edge (in pixels) wins;
+ * the rect or in its center. In a corner the nearer edge (in pixels) wins;
  * an exact tie goes left, right, top, bottom in that order.
  */
 export function resolveEdgeBand(

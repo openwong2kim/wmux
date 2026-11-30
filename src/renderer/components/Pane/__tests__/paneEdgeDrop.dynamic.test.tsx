@@ -2,7 +2,7 @@
 //
 // #3547 PR 2 — a pane body's 48px edge bands take a dragged tab and split the
 // pane. The band claims the event in the capture phase (so the terminal under
-// it never types the pane tag); the centre, and a refused split, fall through.
+// it never types the pane tag); the center, and a refused split, fall through.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -114,7 +114,7 @@ describe('pane body edge bands', () => {
     expect(target()).toEqual({ paneId: 'B', kind: 'edge', edge: 'right' });
   });
 
-  it('the centre falls through to the surface and clears our target', () => {
+  it('the center falls through to the surface and clears our target', () => {
     const { inner } = mount('B');
     beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' });
     fire(inner, 'dragover', 390, 150);
@@ -137,7 +137,7 @@ describe('pane body edge bands', () => {
     expect(target()).toBeNull();
   });
 
-  it('a drop in the centre is left to the surface', () => {
+  it('a drop in the center is left to the surface', () => {
     const { inner } = mount('B');
     beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' });
     fire(inner, 'drop', 200, 150);

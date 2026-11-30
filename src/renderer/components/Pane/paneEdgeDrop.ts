@@ -6,7 +6,7 @@
 // reaches the surface underneath: a terminal accepts any wmux text drop and
 // would otherwise type the pane tag (Terminal.tsx stands down in the bands as a
 // backstop). Outside the bands, or where the store would refuse the split, the
-// event is left alone, so the centre of a terminal behaves as it always has.
+// event is left alone, so the center of a terminal behaves as it always has.
 import { useCallback } from 'react';
 import type React from 'react';
 import { useStore } from '../../stores';
@@ -30,7 +30,7 @@ export function usePaneEdgeDrop(workspaceId: string, paneId: string): PaneBodyDr
     if (t && t.kind === 'edge' && t.paneId === paneId) st.setTabMoveDropTarget(null);
   }, [paneId]);
 
-  /** The split a drop here would make, or null (not ours, centre, or refused). */
+  /** The split a drop here would make, or null (not ours, center, or refused). */
   const resolve = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     const drag = getTabMoveDrag();
     if (!drag || drag.workspaceId !== workspaceId) return null;

@@ -427,7 +427,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     if (!e.dataTransfer.types.includes('text/plain')) return;
     // #3547 — a dragged tab over the pane body's edge band splits the pane
     // (Pane's capture handler claims it first); this terminal stands down there
-    // even when the split is refused, so the tag is typed only in the centre.
+    // even when the split is refused, so the tag is typed only in the center.
     // Only for a drag from this terminal's workspace: the edge handler claims
     // no other, so a tab from another workspace types its tag here as before.
     if (isOwnTabMoveInEdgeBand(e)) return;

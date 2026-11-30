@@ -2,7 +2,7 @@
 //
 // #3547 PR 2 — a tab dragged onto a terminal. The pane body's 48px edge bands
 // split the pane (Pane's capture handler); the terminal's own text drop stands
-// down there as a backstop, so the pane tag is typed only in the centre.
+// down there as a backstop, so the pane tag is typed only in the center.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -94,7 +94,7 @@ describe('terminal text drop during a tab move (#3547)', () => {
     expect(pastePtyChunked).not.toHaveBeenCalled();
   });
 
-  it('types the pane tag in the centre', () => {
+  it('types the pane tag in the center', () => {
     expect(fire(xtermHost(), 'dragover', 200, 150).defaultPrevented).toBe(true);
     expect(fire(xtermHost(), 'drop', 200, 150).defaultPrevented).toBe(true);
     expect(pastePtyChunked).toHaveBeenCalledTimes(1);

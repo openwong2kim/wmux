@@ -5,7 +5,7 @@
 // While a tab drag is active the pane body lays four transparent strips, one
 // per edge band, over its surfaces; a drag over a strip is a renderer event,
 // so the body's capture handlers (paneEdgeDrop.ts) resolve the edge. The
-// centre stays uncovered, so a text drop into a page still works.
+// center stays uncovered, so a text drop into a page still works.
 //
 // These tests mount the real SplitSurfaceView with a browser surface; jsdom
 // has no layout, so the band geometry is checked through the inline styles
@@ -125,7 +125,7 @@ describe('pane body tab-drag shields', () => {
   });
 
   it('renders no bands for a tab dragged from another workspace', () => {
-    // A cross-workspace drag keeps the old behaviour: a drop anywhere on a
+    // A cross-workspace drag keeps the old behavior: a drop anywhere on a
     // terminal types its pane tag, so nothing may cover the terminal's edges.
     mount();
     act(() => { beginTabMoveDrag({ workspaceId: 'ws-other', paneId: 'X', surfaceId: 'x1' }); });
@@ -137,7 +137,7 @@ describe('pane body tab-drag shields', () => {
     expect(shields()).toHaveLength(4);
   });
 
-  it('each band is one edge band thick and leaves the centre uncovered', () => {
+  it('each band is one edge band thick and leaves the center uncovered', () => {
     mount();
     act(() => { beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' }); });
     const px = `${TAB_MOVE_EDGE_BAND_PX}px`;
@@ -171,7 +171,7 @@ describe('pane body tab-drag shields', () => {
     expect(useStore.getState().tabMoveDropTarget).toEqual({ paneId: 'B', kind: 'edge', edge: 'top' });
   });
 
-  it('the centre is the webview\'s own: a dragover there is not claimed', () => {
+  it('the center is the webview\'s own: a dragover there is not claimed', () => {
     mount();
     act(() => { beginTabMoveDrag({ workspaceId: 'ws1', paneId: 'A', surfaceId: 't1' }); });
     const webview = container.querySelector('webview[data-surface-id="b1"]')!;

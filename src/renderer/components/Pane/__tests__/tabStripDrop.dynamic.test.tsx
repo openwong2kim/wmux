@@ -142,7 +142,7 @@ describe('terminal strip drop zone', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(dt.dropEffect).toBe('copy');
     expect(target()).toEqual({ paneId: 'B', kind: 'strip', strip: 'terminal', index: 1 });
-    // Centred on the boundary at x = 102 (2px wide).
+    // Centered on the boundary at x = 102 (2px wide).
     expect(caret()?.style.left).toBe('101px');
     expect(caret()?.style.backgroundColor).toBe('var(--accent-blue)');
   });

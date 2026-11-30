@@ -8,10 +8,10 @@
 // a strip is an ordinary renderer event, and the body's capture handlers
 // (paneEdgeDrop.ts) resolve the edge from its coordinates.
 //
-// Only the bands are covered: the centre stays the surface's own, so a text
+// Only the bands are covered: the center stays the surface's own, so a text
 // drop into a page keeps working. Nothing renders outside a tab drag, and
 // nothing for a tab dragged from another workspace: that drag keeps the old
-// behaviour, where a drop anywhere on a terminal types its pane tag, and
+// behavior, where a drop anywhere on a terminal types its pane tag, and
 // paneEdgeDrop.ts does not handle it, so a strip would only swallow it.
 import type React from 'react';
 import { useStore } from '../../stores';
@@ -34,7 +34,7 @@ const BANDS: ReadonlyArray<readonly ['left' | 'right' | 'top' | 'bottom', React.
 export function TabDragShields({ workspaceId }: { workspaceId: string }): React.ReactElement | null {
   const active = useStore((s) => s.tabMoveDragActive && s.tabMoveDragWorkspaceId === workspaceId);
   if (!active) return null;
-  // No fill, no tint (DESIGN.md: colour carries state only): the strips only
+  // No fill, no tint (DESIGN.md: color carries state only): the strips only
   // catch the drag; the pane's drop indicator shows where it would land.
   return (
     <>
