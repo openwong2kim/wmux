@@ -41,6 +41,8 @@ import { isTerminalKindSurfaceType, isTerminalSurfaceType, isWorkSurfaceType, pi
 import { isPlainTerminalPane } from './paneCorners';
 import { AUTO_RESUME_AGENTS } from '../../stores/selectors/surfaceShown';
 import WorkTabs from './WorkTabs';
+import { usePaneEdgeDrop, type PaneBodyDropProps } from './paneEdgeDrop';
+import { TabDragShields } from './TabDragShields';
 import { TerminalsParkedContext } from './terminalsParked';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -599,9 +601,17 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // a fresh reference on every store read, so zustand's Object.is comparison
   // always reports a change and the pane re-renders forever ("Maximum update
   // depth exceeded"). A primitive compares by value and settles.
-  const dropIndicator = useStore((s) =>
+  const paneDragIndicator = useStore((s) =>
     s.paneDropTarget?.paneId === pane.id ? (s.paneDropTarget.edge ?? 'swap') : null,
   );
+  // #3547 — a dragged TAB over one of this pane's edge bands (paneEdgeDrop.ts)
+  // draws the same edge line. Also a string, for the same reason.
+  const tabMoveEdge = useStore((s) => {
+    const t = s.tabMoveDropTarget;
+    return t && t.kind === 'edge' && t.paneId === pane.id ? t.edge : null;
+  });
+  const dropIndicator = paneDragIndicator ?? tabMoveEdge;
+  const bodyDropProps = usePaneEdgeDrop(workspace.id, pane.id);
 
   const handleClick = useCallback(() => {
     setActivePane(pane.id);
@@ -1254,6 +1264,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         tabAccent={!split || !workFocused}
         paneSurfaceCount={pane.surfaces.length}
         atPaneCorner={!split}
+        ownStrip={split ? 'terminal' : undefined}
         workspace={workspace}
         paneId={pane.id}
         paneActive={isActive}
@@ -1660,6 +1671,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         }}
         emptyMessage={t('pane.empty')}
         split={split}
+        bodyProps={bodyDropProps}
       />
       </ErrorBoundary>
     </div>
@@ -1737,8 +1749,9 @@ export interface PaneSplit {
 }
 
 /** Renders a pane's surfaces: stacked when they are all one kind, split into a
- *  terminal column and a work area when both kinds are present. */
-function SplitSurfaceView({
+ *  terminal column and a work area when both kinds are present. Every body
+ *  variant is `relative` and holds the tab-drag edge shields (#3547). */
+export function SplitSurfaceView({
   pane,
   workspaceId,
   activeSurfaceId,
@@ -1748,6 +1761,7 @@ function SplitSurfaceView({
   onPtyCreated,
   emptyMessage,
   split,
+  bodyProps,
 }: {
   pane: PaneLeaf;
   /** Owning workspace id — threaded through to TerminalComponent so PTY
@@ -1760,6 +1774,9 @@ function SplitSurfaceView({
   onPtyCreated: (surfaceId: string, ptyId: string) => void;
   emptyMessage: string;
   split: PaneSplit | null;
+  /** Spread on the body's outer element, whichever one renders: it marks the
+   *  body and takes a dragged tab on its edge bands (#3547). */
+  bodyProps?: PaneBodyDropProps;
 }) {
   const chatViewEnabled = useStore((s) => s.chatViewEnabled);
   const updateRemoteSurfaceTitle = useStore((s) => s.updateRemoteSurfaceTitle);
@@ -1774,7 +1791,8 @@ function SplitSurfaceView({
       // which runs the same request again (its seeds were used up by the first
       // attempt), or clears the refusal so the funnel creates once more.
       return (
-        <div role="alert" className="flex-1 min-h-0 min-w-0 relative overflow-clip flex flex-col items-center justify-center gap-2 p-4 text-sm text-[var(--text-primary)]">
+        <div {...bodyProps} role="alert" className="flex-1 min-h-0 min-w-0 relative overflow-clip flex flex-col items-center justify-center gap-2 p-4 text-sm text-[var(--text-primary)]">
+          <TabDragShields workspaceId={workspaceId} />
           <p className="text-center break-words">{t('terminal.createFailed')}</p>
           <p className="text-center break-words text-[var(--text-muted)]">{leafCreate.error}</p>
           <button type="button" onClick={() => { ptyLifecycle.retry(pane.id); }}
@@ -1785,7 +1803,8 @@ function SplitSurfaceView({
       );
     }
     return (
-      <div className="flex-1 min-h-0 min-w-0 relative overflow-clip flex items-center justify-center text-[var(--text-muted)] text-sm" {...tokenAttrs('textMuted', 'text')}>
+      <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip flex items-center justify-center text-[var(--text-muted)] text-sm" {...tokenAttrs('textMuted', 'text')}>
+        <TabDragShields workspaceId={workspaceId} />
         {emptyMessage}
       </div>
     );
@@ -1901,8 +1920,9 @@ function SplitSurfaceView({
 
   if (!split) {
     return (
-      <div className="flex-1 min-h-0 min-w-0 relative overflow-clip">
+      <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip">
         {pane.surfaces.map((surface) => renderSurface(surface))}
+        <TabDragShields workspaceId={workspaceId} />
       </div>
     );
   }
@@ -1915,7 +1935,7 @@ function SplitSurfaceView({
   // keeps its size), and the widths come back unchanged.
   const { expanded } = split;
   return (
-    <div className="flex-1 min-h-0 min-w-0 relative overflow-clip">
+    <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip">
       <Group
         orientation="horizontal"
         className={`h-full w-full${expanded ? ' [&>[data-split-terminal]]:!hidden' : ''}`}
@@ -1941,6 +1961,7 @@ function SplitSurfaceView({
           </div>
         </Panel>
       </Group>
+      <TabDragShields workspaceId={workspaceId} />
     </div>
   );
 }

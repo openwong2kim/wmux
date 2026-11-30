@@ -19,6 +19,7 @@ import { publishPaneStashed, publishPaneFocused } from '../../events/publisher';
 import { saveSessionNow } from '../../utils/sessionSaveBridge';
 import { markRetentionMigrationDone } from '../retentionMigration';
 import type { CloseTabTarget } from '../closeTabConfirm';
+import type { DropEdge } from '../../components/Pane/paneDrag';
 import { DEFAULT_BROWSER_BACKEND, isBrowserBackend, type BrowserBackend } from '../../../shared/browserBackend';
 import { CHROME_PRESET_VALUES } from '../../../shared/chromePresets';
 import { sanitizeShortcutOverrides, type ShortcutActionId, type ShortcutOverrides } from '../../../shared/keymap';
@@ -175,6 +176,12 @@ type XtermColorKey = keyof XtermThemeColors;
 // S-C2 — Fleet View cockpit tab. 'fleet' = the S-C1 agent grid; 'approvals' =
 // the S-C2 unified approval inbox; 'remote' = LanLink PR-5 read-only remote-peer
 // inbox (off-machine messages, rendered as text — never PTY-pasted).
+/** Where a dragged tab would land (#3547): the edge band of a pane (split
+ *  it, the tab in the new pane) or a position in one of a pane's strips. */
+export type TabMoveDropTarget =
+  | { paneId: string; kind: 'edge'; edge: DropEdge }
+  | { paneId: string; kind: 'strip'; strip: 'terminal' | 'work'; index: number };
+
 export type FleetTab = 'fleet' | 'approvals' | 'remote';
 
 /**
@@ -1124,6 +1131,18 @@ export interface UISlice {
   paneDropTarget: { paneId: string; edge: 'left' | 'right' | 'top' | 'bottom' | null } | null;
   setPaneDragSource: (paneId: string | null) => void;
   setPaneDropTarget: (target: { paneId: string; edge: 'left' | 'right' | 'top' | 'bottom' | null } | null) => void;
+
+  // ─── Tab-move drag (#3547) ────────────────────────────────────────
+  // Transient, never persisted. tabMoveDrag.ts owns the dragged tab itself
+  // (module state); the store mirrors only what components render from:
+  // whether a tab-move drag is live (the webview shield), the workspace the
+  // dragged tab came from (the shields cover only that workspace's panes),
+  // and the drop indicator the hovered pane draws.
+  tabMoveDragActive: boolean;
+  tabMoveDragWorkspaceId: string | null;
+  setTabMoveDragActive: (active: boolean, workspaceId?: string | null) => void;
+  tabMoveDropTarget: TabMoveDropTarget | null;
+  setTabMoveDropTarget: (target: TabMoveDropTarget | null) => void;
 
   // ─── Plugin pane decorations (B-1 ui.pane-decoration) ─────────────
   // paneId → plugin → decoration. Written by the ui.decoratePane RPC push
@@ -2695,6 +2714,18 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   setPaneDropTarget: (target) => set((state) => {
     state.paneDropTarget = target;
+  }),
+
+  // ─── Tab-move drag (#3547) ────────────────────────────────────────
+  tabMoveDragActive: false,
+  tabMoveDragWorkspaceId: null,
+  setTabMoveDragActive: (active, workspaceId = null) => set((state) => {
+    state.tabMoveDragActive = active;
+    state.tabMoveDragWorkspaceId = active ? workspaceId : null;
+  }),
+  tabMoveDropTarget: null,
+  setTabMoveDropTarget: (target) => set((state) => {
+    state.tabMoveDropTarget = target;
   }),
 
   // ─── Plugin pane decorations (B-1 ui.pane-decoration) ─────────────
