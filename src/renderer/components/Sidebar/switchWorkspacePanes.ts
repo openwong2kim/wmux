@@ -13,7 +13,7 @@ import { validWslTarget } from '../../../shared/wslTarget';
 import { wslShareToLinux } from '../../../shared/wslPaths';
 import type { WorkspacePaneOwner } from '../../../shared/paneUtils';
 import { collectWorkspaceTerminalSurfaces } from '../../utils/paneTraversal';
-import { resolvePaneShell, type ShellCatalog } from '../../utils/ptyCreateOptions';
+import { resolvePaneShell, resolveStartupCwd, type ShellCatalog } from '../../utils/ptyCreateOptions';
 import type { WorkspaceProfile } from '../../../shared/types';
 import type { ContinueOutcome } from '../Pane/usePaneContinueOnAccount';
 
@@ -122,12 +122,15 @@ export function workspaceRunsInWsl(
   defaultShell: string | undefined,
   profile?: WorkspaceProfile,
   catalog: ShellCatalog | null = null,
+  startupDirectory?: string,
 ): boolean {
   const ids = Object.keys(wsl);
   if (ids.length === 0) {
-    // A workspace started in a WSL share folder opens WSL whatever its shell.
-    if (profile?.startupCwd && wslShareToLinux(profile.startupCwd)) return true;
-    return isWslShellPath(resolvePaneShell({}, profile, defaultShell, catalog).options.shell);
+    // The folder a new terminal starts in, as a create resolves it: a WSL
+    // share there opens WSL whatever the shell.
+    const cwd = resolveStartupCwd({ splitInheritsCwd: false, profile, startupDirectory });
+    if (cwd && wslShareToLinux(cwd)) return true;
+    return isWslShellPath(resolvePaneShell({ cwd }, profile, defaultShell, catalog).options.shell);
   }
   return ids.every((id) => wsl[id]);
 }

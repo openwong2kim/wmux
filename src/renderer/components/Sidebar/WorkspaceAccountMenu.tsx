@@ -80,7 +80,10 @@ export default function WorkspaceAccountMenu({
     void Promise.all([readWslPanes(workspaceId), readWorkspaceShellCatalog(profile)]).then(([wsl, catalog]) => {
       setWslPanes(wsl);
       // A shell that could not be checked is not what a create starts (withPaneShellFrom).
-      setInWsl(workspaceRunsInWsl(wsl, useStore.getState().defaultShell, catalog === null && profile?.shell ? undefined : profile, catalog));
+      // (Its starting folder still counts.)
+      const st = useStore.getState();
+      const checked = catalog === null && profile?.shell ? { ...profile, shell: undefined, wslDistro: undefined } : profile;
+      setInWsl(workspaceRunsInWsl(wsl, st.defaultShell, checked, catalog, st.startupDirectory));
     }).catch(() => { setWslPanes({}); setInWsl(false); });
   }, [workspaceId]);
 
