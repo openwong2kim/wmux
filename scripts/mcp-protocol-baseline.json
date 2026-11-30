@@ -3,7 +3,7 @@
   "profiles": {
     "full": {
       "maxListBytes": 83000,
-      "wireResultSha256": "65efdf4856b26619ac5d3762b15931440c2226b45492b87489425ec459f7afbb",
+      "wireResultSha256": "29769bba5599a914d455ae9e9367a5d7f6a4e6ed8d673b843e1bd54a5dba6e44",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -96,7 +96,7 @@
     },
     "core": {
       "maxListBytes": 52000,
-      "wireResultSha256": "9ab10299887ebfab6067e915c923828a9d83dc441e17c3ac84ee4af0963b846e",
+      "wireResultSha256": "6ddee32420322ad1c13aedb13d92b72dd179a053e7a0930d0bf90d1d243bc99c",
       "instructionSha256": "4a87aa8208502b84c23fd41c6c2594b91c7e368ad187f14d4905164448548f4a",
       "toolNames": [
         "terminal_read",

@@ -2116,10 +2116,15 @@ describe('pane.rpc — surface.move', () => {
     ['a split without paneId', { surfaceId: 's1', split: { edge: 'left' } }],
     ['strip with split', { surfaceId: 's1', strip: 'work', split: { paneId: 'p2', edge: 'left' } }],
     ['a non-string workspaceId', { workspaceId: 1, surfaceId: 's1', toPaneId: 'p2' }],
+    ['split: null', { surfaceId: 's1', split: null }],
+    ['index with split', { surfaceId: 's1', index: 0, split: { paneId: 'p2', edge: 'left' } }],
+    ['a float index', { surfaceId: 's1', toPaneId: 'p2', index: 0.25 }],
+    ['a string index', { surfaceId: 's1', toPaneId: 'p2', index: '1' }],
+    ['a split edge of the wrong type', { surfaceId: 's1', split: { paneId: 'p2', edge: 3 } }],
   ])('rejects %s before any renderer call', async (_label, params) => {
     const res = await move(params as Record<string, unknown>);
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toMatch(/^surface\.move: /);
+    if (!res.ok) expect(res.error).toMatch(/^surface\.move: invalid: /);
     expect(sendToRendererMock).not.toHaveBeenCalled();
   });
 
@@ -2141,6 +2146,7 @@ describe('pane.rpc — surface.move', () => {
       { firstParty: true, hostedWorkspace: 'ws-plugin' },
     );
     expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/^surface\.move: cross-workspace: /);
     expect(sendToRendererMock).not.toHaveBeenCalled();
   });
 

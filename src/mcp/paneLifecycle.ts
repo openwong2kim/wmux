@@ -65,7 +65,7 @@ export interface PaneLifecycleDeps {
   /** A paneId that may be a pane name (`#w1-2`) → the paneId (paneTarget.ts).
    *  Runs before the RPC, so the renderer still checks the id it receives.
    *  Omitted ⇒ ids only. */
-  resolvePaneId?: (paneId: string) => Promise<string>;
+  resolvePaneId?: (paneId: string, workspaceId?: string) => Promise<string>;
 }
 
 // Module-scope parameter shapes: hoisted out of the per-registration path so
@@ -227,16 +227,21 @@ export function createPaneLifecycleToolCatalog(
 
     // ── surface_move (LAYOUT family, #3547) ──────────────────────────
     // Not in the commander profile: surface.move is in COMMANDER_TEARDOWN_DENY
-    // (moving a pane's last tab out closes that pane). Confined to the
-    // caller's own workspace, like the CREATE family.
+    // (moving a pane's last tab out closes that pane). Pinned to the caller's
+    // own workspace when that resolves; otherwise the tab's own workspace
+    // applies (the store refuses a cross-workspace move either way).
     defineWmuxTool({
       name: 'surface_move',
-      description: 'Move a tab into another pane of your workspace, or split it off with edge.',
+      description: 'Move a tab to another pane in its workspace, or split it off with edge.',
       inputSchema: SURFACE_MOVE_SHAPE,
       profiles: ['full', 'core'],
       invoke: async ({ surfaceId, toPaneId, strip, index, edge }) => {
+        if (edge && (strip !== undefined || index !== undefined)) {
+          return { content: [{ type: 'text' as const, text: 'surface.move: invalid: strip and index apply without edge only' }], isError: true as const };
+        }
         const workspaceId = await resolveCallerWorkspaceId();
-        const paneId = await paneRef(toPaneId);
+        // A #name is looked up in the caller's workspace when that is known.
+        const paneId = await paneRef(toPaneId, workspaceId || undefined);
         const params: Record<string, unknown> = {};
         if (workspaceId) params['workspaceId'] = workspaceId;
         params['surfaceId'] = surfaceId;

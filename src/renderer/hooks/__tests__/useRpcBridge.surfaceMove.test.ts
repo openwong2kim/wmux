@@ -66,7 +66,7 @@ describe('surface.move bridge', () => {
     const res = await handleRpcMethod('surface.move', {
       surfaceId: 't1', target: { kind: 'pane', paneId: 'B' },
     });
-    expect(res).toEqual({ ok: true });
+    expect(res).toEqual({ ok: true, paneId: 'B' });
     expect(leafOf('ws1', 'B')?.surfaces.map((s) => s.id)).toEqual(['t3', 't1']);
     expect(policyGet).toHaveBeenCalledWith('ws1', 'A');
     expect(policyGet).toHaveBeenCalledWith('ws1', 'B');
@@ -76,10 +76,12 @@ describe('surface.move bridge', () => {
     const res = await handleRpcMethod('surface.move', {
       workspaceId: 'ws1', surfaceId: 't1', target: { kind: 'split', paneId: 'A', edge: 'right' },
     });
-    expect(res).toEqual({ ok: true });
     const leaves = getLeafPanes(useStore.getState().workspaces[0].rootPane);
     expect(leaves).toHaveLength(3);
-    expect(leaves.some((l) => l.id !== 'A' && l.id !== 'B' && l.surfaces[0]?.id === 't1')).toBe(true);
+    const created = leaves.find((l) => l.id !== 'A' && l.id !== 'B');
+    expect(created?.surfaces.map((s) => s.id)).toEqual(['t1']);
+    // The new pane's id comes back, so the agent can address it (as pane_split does).
+    expect(res).toEqual({ ok: true, paneId: created?.id });
   });
 
   it('answers a store refusal as surface.move: <reason>: <message>', async () => {
@@ -93,7 +95,7 @@ describe('surface.move bridge', () => {
     const res = await handleRpcMethod('surface.move', {
       surfaceId: 't4', target: { kind: 'pane', paneId: 'B' }, confineWorkspaceId: 'ws1',
     });
-    expect(res).toEqual({ error: 'surface.move: surface t4 is outside the calling workspace' });
+    expect(res).toEqual({ error: 'surface.move: cross-workspace: surface t4 is outside the calling workspace' });
     expect(leafOf('ws2', 'C')?.surfaces.map((s) => s.id)).toEqual(['t4']);
     expect(policyGet).not.toHaveBeenCalled();
   });
@@ -102,7 +104,7 @@ describe('surface.move bridge', () => {
     const res = await handleRpcMethod('surface.move', {
       workspaceId: 'ws2', surfaceId: 't1', target: { kind: 'pane', paneId: 'B' },
     });
-    expect(res).toEqual({ error: 'surface.move: surface t1 is not in workspace ws2' });
+    expect(res).toEqual({ error: 'surface.move: cross-workspace: surface t1 is not in workspace ws2' });
     expect(leafOf('ws1', 'A')?.surfaces.map((s) => s.id)).toEqual(['t1', 't2']);
   });
 
@@ -112,6 +114,11 @@ describe('surface.move bridge', () => {
     }) as { error?: string };
     expect(res.error).toMatch(/^surface\.move: (cross-workspace|not-found): /);
     expect(leafOf('ws2', 'C')?.surfaces.map((s) => s.id)).toEqual(['t4']);
+  });
+
+  it('answers missing params as invalid', async () => {
+    const res = await handleRpcMethod('surface.move', { surfaceId: 't1' });
+    expect(res).toEqual({ error: 'surface.move: invalid: missing required params "surfaceId" and "target"' });
   });
 
   it('reports an unknown tab as not found', async () => {

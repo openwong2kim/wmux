@@ -2741,16 +2741,16 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
       | { kind?: MoveTarget['kind']; paneId?: unknown; strip?: SurfaceStrip; index?: number; edge?: DropEdge }
       | undefined;
     if (!surfaceId || !raw || typeof raw.paneId !== 'string') {
-      return { error: 'surface.move: missing required params "surfaceId" and "target"' };
+      return { error: 'surface.move: invalid: missing required params "surfaceId" and "target"' };
     }
     const owned = findOwnedSurface(store.workspaces, surfaceId);
     if (!owned) return { error: `surface.move: not-found: surface ${surfaceId} not found` };
     const moveConfine = readConfineWorkspaceId(params);
     if (moveConfine && owned.ws.id !== moveConfine) {
-      return { error: `surface.move: surface ${surfaceId} is outside the calling workspace` };
+      return { error: `surface.move: cross-workspace: surface ${surfaceId} is outside the calling workspace` };
     }
     if (typeof params.workspaceId === 'string' && params.workspaceId !== owned.ws.id) {
-      return { error: `surface.move: surface ${surfaceId} is not in workspace ${params.workspaceId}` };
+      return { error: `surface.move: cross-workspace: surface ${surfaceId} is not in workspace ${params.workspaceId}` };
     }
     let target: MoveTarget;
     if (raw.kind === 'split' && raw.edge) {
@@ -2768,7 +2768,11 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     if (!result.ok) {
       return { error: `surface.move: ${result.reason}: ${moveRefusalText(result.reason, ctx, (k) => en[k])}` };
     }
-    return result;
+    // The pane now holding the tab (a split's new pane included), so the agent
+    // can address it, as pane.split returns its new paneId.
+    const movedWs = useStore.getState().workspaces.find((w) => w.id === owned.ws.id);
+    const holder = movedWs ? findLeafBySurfaceId(movedWs.rootPane, surfaceId) : null;
+    return { ok: true, ...(holder && { paneId: holder.id }) };
   }
 
   if (method === 'pane.resolveActiveLeaf') {

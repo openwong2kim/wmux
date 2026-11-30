@@ -561,13 +561,15 @@ export function registerPaneRpc(
    *
    * Main checks the shape and maps it to the store's MoveTarget; the renderer
    * runs the move rules (paneSlice.moveSurface) and answers a refusal with
-   * `{ error: "surface.move: <reason>: <message>" }`. Omitting `strip` lets the
+   * `{ error: "surface.move: <reason>: <message>" }`; main's own refusals use
+   * the same form (`invalid`, `cross-workspace`, `HOSTED_SCOPE_REFUSED`,
+   * `BROWSER_USER_IN_CONTROL`). Omitting `strip` lets the
    * renderer use the tab's own strip. A commander never gets here (the method
    * is in COMMANDER_TEARDOWN_DENY); a hosted plugin is confined to its
    * workspace like the stash verbs.
    */
   router.register('surface.move', (params, ctx) => {
-    const fail = (msg: string) => Promise.reject(new Error(`surface.move: ${msg}`));
+    const fail = (msg: string) => Promise.reject(new Error(`surface.move: invalid: ${msg}`));
     const surfaceId = params['surfaceId'];
     if (typeof surfaceId !== 'string' || surfaceId.length === 0) {
       return fail('missing required param "surfaceId"');
@@ -614,7 +616,7 @@ export function registerPaneRpc(
     const confinement = paneConfinement('surface.move', ctx);
     if ('reject' in confinement) return Promise.reject(confinement.reject);
     if (confinement.confine && workspaceId !== undefined && workspaceId !== confinement.confine) {
-      return fail('workspace is outside the calling workspace');
+      return Promise.reject(new Error('surface.move: cross-workspace: workspace is outside the calling workspace'));
     }
     // A browser tab the user paused or took over stays where it is: that state
     // lives in main only, so the renderer's rules cannot see it.

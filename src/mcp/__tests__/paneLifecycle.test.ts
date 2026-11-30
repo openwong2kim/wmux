@@ -270,6 +270,13 @@ describe('surface_move (#3547)', () => {
     expect(mockCallRpc).toHaveBeenCalledWith('surface.move', { surfaceId: 's1', toPaneId: 'p2' });
   });
 
+  it('refuses strip or index with edge, as main does', async () => {
+    const res = await surfaceMove({ surfaceId: 's1', toPaneId: 'p2', edge: 'right', index: 0 }) as { isError?: boolean; content: { text: string }[] };
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toMatch(/^surface\.move: invalid: /);
+    expect(mockCallRpc).not.toHaveBeenCalled();
+  });
+
   it('resolves a #pane name in toPaneId, for both target shapes', async () => {
     const named = new Map<string, ToolHandler>();
     const resolvePaneId = vi.fn(async (ref: string) => (ref === '#w1-2' ? 'pane-real' : ref));
@@ -284,6 +291,22 @@ describe('surface_move (#3547)', () => {
       { workspaceId: 'ws-caller', surfaceId: 's1', toPaneId: 'pane-real' },
       { workspaceId: 'ws-caller', surfaceId: 's1', split: { paneId: 'pane-real', edge: 'bottom' } },
     ]);
+    // A #name is looked up in the caller's own workspace, so the same label in
+    // another workspace is neither ambiguous nor picked.
+    expect(resolvePaneId).toHaveBeenCalledWith('#w1-2', 'ws-caller');
+  });
+
+  it('looks a #name up everywhere only when the caller workspace is unknown', async () => {
+    callerWs = '';
+    const named = new Map<string, ToolHandler>();
+    const resolvePaneId = vi.fn(async (ref: string) => ref);
+    registerPaneLifecycleTools(
+      { registerTool: (name: string, _c: unknown, h: ToolHandler) => { named.set(name, h); } } as never,
+      { callRpc: mockCallRpc, resolveCallerWorkspaceId: mockResolveWs, resolvePaneId },
+      { profile: 'full', context: { principal: { kind: 'unattributed' } } },
+    );
+    await named.get('surface_move')?.({ surfaceId: 's1', toPaneId: '#w1-2' });
+    expect(resolvePaneId).toHaveBeenCalledWith('#w1-2', undefined);
   });
 
   it('is not in the commander profile', () => {
