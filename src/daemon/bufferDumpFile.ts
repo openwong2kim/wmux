@@ -47,8 +47,15 @@ function hashTail(tail: Buffer): string {
   return createHash('sha256').update(tail).digest('hex').slice(0, 16);
 }
 
-function sameFile(meta: BufferDumpMeta, st: BufferFileId): boolean {
-  return meta.ino === st.ino.toString() && meta.birth === st.birthtimeNs.toString();
+/**
+ * Without a creation time (birth 0), the inode alone cannot tell a reused
+ * inode number from the file the sidecar was written for, so the file must
+ * also end exactly at the sidecar's length: a file another writer replaced
+ * with more output is then read whole.
+ */
+function sameFile(meta: BufferDumpMeta, st: BufferFileId & Pick<BigIntStats, 'size'>): boolean {
+  if (meta.ino !== st.ino.toString() || meta.birth !== st.birthtimeNs.toString()) return false;
+  return st.birthtimeNs !== 0n || st.size === BigInt(meta.length);
 }
 
 export function bufferMetaPath(bufPath: string): string {
