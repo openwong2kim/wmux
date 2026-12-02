@@ -13,16 +13,79 @@
 use std::io;
 use std::os::fd::RawFd;
 
-/// Asks the kernel for a send buffer of `bytes` on `fd` and returns the size it
-/// reports afterwards. The kernel may round or cap the request (macOS at
-/// kern.ipc.maxsockbuf; Linux at net.core.wmem_max and reports twice what it
-/// keeps), so the returned size is what holds, not the request. A buffer
-/// already at least `bytes` is left alone, so the call never shrinks one.
+/// Asks the kernel for a send buffer of at least `bytes` on `fd` and returns
+/// the size it reports afterwards. The kernel may cap the request (macOS at
+/// kern.ipc.maxsockbuf, refusing a larger one; Linux at net.core.wmem_max,
+/// reporting twice what it keeps), so the returned size is what holds, not the
+/// request.
+///
+/// It never lowers a buffer:
+/// - a buffer already at least `bytes` is left alone;
+/// - on Linux a set always replaces the buffer with twice the capped request,
+///   even when that is less than the socket had (a wmem_max lowered below
+///   wmem_default), so the set is skipped when that grant would not be larger,
+///   or when wmem_max cannot be read;
+/// - should a kernel still report less after the set, the old size is asked
+///   for again.
 pub fn raise_send_buffer(fd: RawFd, bytes: usize) -> io::Result<usize> {
     let current = send_buffer(fd)?;
     if current >= bytes {
         return Ok(current);
     }
+    if !cap_lets_it_grow(current, bytes) {
+        return Ok(current);
+    }
+    set_send_buffer(fd, bytes)?;
+    let after = send_buffer(fd)?;
+    if after < current {
+        set_send_buffer(fd, request_for_reported(current))?;
+        return send_buffer(fd);
+    }
+    Ok(after)
+}
+
+/// What Linux grants for a request of `bytes` under `wmem_max`, as getsockopt
+/// reports it: the request capped at wmem_max, doubled (net/core/sock.c,
+/// SO_SNDBUF). Whether that is larger than the `current` report.
+#[cfg(any(test, target_os = "linux"))]
+fn linux_grant_grows(current: usize, bytes: usize, wmem_max: usize) -> bool {
+    bytes.min(wmem_max).saturating_mul(2) > current
+}
+
+/// Whether the kernel's cap lets a set of `bytes` grow a `current` buffer.
+/// Only Linux is known to replace a buffer with less; elsewhere a set either
+/// takes the request or fails without a change. A Linux whose wmem_max cannot
+/// be read is left alone: its stock buffer is already about 208 KiB.
+#[cfg(target_os = "linux")]
+fn cap_lets_it_grow(current: usize, bytes: usize) -> bool {
+    linux_wmem_max().is_some_and(|cap| linux_grant_grows(current, bytes, cap))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cap_lets_it_grow(_current: usize, _bytes: usize) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn linux_wmem_max() -> Option<usize> {
+    std::fs::read_to_string("/proc/sys/net/core/wmem_max")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The request that asks again for a size getsockopt reported: Linux doubles
+/// what it is given, other kernels keep it as given.
+fn request_for_reported(reported: usize) -> usize {
+    if cfg!(target_os = "linux") {
+        reported / 2
+    } else {
+        reported
+    }
+}
+
+fn set_send_buffer(fd: RawFd, bytes: usize) -> io::Result<()> {
     let want = libc::c_int::try_from(bytes).map_err(|_| {
         io::Error::new(io::ErrorKind::InvalidInput, "send buffer size out of range")
     })?;
@@ -40,7 +103,7 @@ pub fn raise_send_buffer(fd: RawFd, bytes: usize) -> io::Result<usize> {
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
-    send_buffer(fd)
+    Ok(())
 }
 
 fn send_buffer(fd: RawFd) -> io::Result<usize> {
@@ -109,6 +172,21 @@ mod tests {
         let (sender, _receiver) = UnixStream::pair().unwrap();
         let stock = send_buffer(sender.as_raw_fd()).unwrap();
         assert_eq!(raise_send_buffer(sender.as_raw_fd(), 1).unwrap(), stock);
+    }
+
+    /// The clamp itself needs a lowered net.core.wmem_max, a root-only sysctl
+    /// no CI runner may change, so the decision is checked here instead.
+    #[test]
+    fn linux_skips_a_set_its_cap_would_turn_into_a_shrink() {
+        let stock = 212_992;
+        // A wmem_max lowered to 64 KiB: a 1 MiB request would leave 128 KiB.
+        assert!(!linux_grant_grows(stock, 1 << 20, 65_536));
+        // The stock cap equals the stock buffer: no growth either.
+        assert!(!linux_grant_grows(stock, 1 << 20, 212_992 / 2));
+        // A raised cap lets the request through.
+        assert!(linux_grant_grows(stock, 1 << 20, 4 << 20));
+        // A cap between half and all of the request still grows past stock.
+        assert!(linux_grant_grows(stock, 1 << 20, 200_000));
     }
 
     #[test]
