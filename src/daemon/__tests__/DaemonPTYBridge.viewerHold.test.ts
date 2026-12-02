@@ -11,7 +11,11 @@ import { DaemonPTYBridge } from '../DaemonPTYBridge';
 import { RingBuffer } from '../RingBuffer';
 import { PromptEventLog } from '../PromptEventLog';
 import { PIPE_HOLD_MAX_MS } from '../SessionPipe';
+import { ActivityMonitor } from '../../main/pty/ActivityMonitor';
 import { CODEX_0163_SESSION } from './fixtures/codexProgramStatus';
+
+/** The byte silence the bridge reads as idle (ActivityMonitor's own constant). */
+const IDLE_DELAY_MS = (ActivityMonitor as unknown as { IDLE_DELAY_MS: number }).IDLE_DELAY_MS;
 
 const BANNER = '\x1b[9;1H│ >_ OpenAI Codex (v0.163.0)            │\r\n';
 const CODEX_MODES = '\x1b[?2004h\x1b[?1049h';
@@ -59,8 +63,8 @@ describe('DaemonPTYBridge and a held gap', () => {
   it('output let through between deadline-long holds keeps the turn open past the idle window', () => {
     bridge.noteInput('\r');
     feed('\x1b[20;1H› ');
-    // Hold, let go at the deadline, a chunk reaches the pane, hold again: for 8 s.
-    for (let i = 0; i < Math.ceil(8_000 / PIPE_HOLD_MAX_MS); i++) {
+    // Hold, let go at the deadline, a chunk reaches the pane, hold again: past the idle window.
+    for (let i = 0; i < Math.ceil((IDLE_DELAY_MS + 3_000) / PIPE_HOLD_MAX_MS); i++) {
       vi.advanceTimersByTime(PIPE_HOLD_MAX_MS);
       feed(`\x1b[21;1Hworking ${i}`);
     }
@@ -68,7 +72,7 @@ describe('DaemonPTYBridge and a held gap', () => {
   });
 
   it('the deadline is well inside the idle window', () => {
-    // The byte silence the bridge reads as idle (ActivityMonitor) is 5 s.
-    expect(PIPE_HOLD_MAX_MS * 4).toBeLessThanOrEqual(5_000);
+    expect(typeof IDLE_DELAY_MS).toBe('number');
+    expect(PIPE_HOLD_MAX_MS * 4).toBeLessThanOrEqual(IDLE_DELAY_MS);
   });
 });

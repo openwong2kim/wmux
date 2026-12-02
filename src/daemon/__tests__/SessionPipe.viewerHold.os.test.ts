@@ -48,7 +48,7 @@ async function holdingPipe(tag: string, ringBytes = 32 * 1024 * 1024) {
   const ring = new RingBuffer(ringBytes, 'node');
   const pipe = new SessionPipe(`hold-${tag}-${crypto.randomUUID().slice(0, 8)}`, ring, TOKEN);
   const changes: Array<{ held: boolean; queued: number }> = [];
-  pipe.onHoldChange = (held) => changes.push({ held, queued: pipe.getMemoryDiagnostics().socketQueuedBytes });
+  pipe.onHoldChange = (held) => { changes.push({ held, queued: pipe.getMemoryDiagnostics().socketQueuedBytes }); return held; };
   cleanups.push(() => pipe.stop());
   await pipe.start();
   const pane = (data: Buffer): void => {
@@ -121,7 +121,7 @@ describe('SessionPipe viewer hold', () => {
     client.socket.resume();
   }, 30_000);
 
-  it('counts a hold let go by a late timer (the machine slept) apart from the deadline', async () => {
+  it('counts a hold that spanned a sleep (the wall clock ran ahead) apart from the deadline', async () => {
     const { pipe, pane } = await holdingPipe('wake');
     await stalledClient(pipe);
     await fillUntilHeld(pipe, pane);
@@ -129,6 +129,43 @@ describe('SessionPipe viewer hold', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + PIPE_HOLD_MAX_MS + 60_000);
     await waitFor(() => !pipe.isHolding, PIPE_HOLD_MAX_MS + 2000);
     expect(pipe.getMemoryDiagnostics()).toMatchObject({ deadlineReleases: 0, wakeReleases: 1, lastReleaseReason: 'wake' });
+  }, 30_000);
+
+  it('counts a hold the event loop overran (no sleep) as a deadline release', async () => {
+    const { pipe, pane } = await holdingPipe('stall');
+    await stalledClient(pipe);
+    await fillUntilHeld(pipe, pane);
+    const end = Date.now() + PIPE_HOLD_MAX_MS + 1_200;
+    while (Date.now() < end) { /* the daemon's loop blocked past the deadline: both clocks move */ }
+    await waitFor(() => !pipe.isHolding, 2000);
+    expect(pipe.getMemoryDiagnostics()).toMatchObject({ deadlineReleases: 1, wakeReleases: 0 });
+  }, 30_000);
+
+  it('a re-flush on a socket that has not drained since a deadline takes no new hold', async () => {
+    const { pipe, changes, pane } = await holdingPipe('reflush-suppressed');
+    const client = await stalledClient(pipe);
+    const n = await fillUntilHeld(pipe, pane);
+    await waitFor(() => !pipe.isHolding, PIPE_HOLD_MAX_MS + 2000);
+    const bridge = new EventEmitter();
+    await pipe.reflush({ bridge, cols: 80, rows: 24, generate: generateSnapshot });
+    for (let i = 0; i < 32; i++) { pane(line(n + i)); await tick(); }
+    expect(pipe.isHolding).toBe(false);
+    expect(changes.map((c) => c.held)).toEqual([true, false]);
+    // Once it drains, a backlog holds again.
+    client.socket.resume();
+    await waitFor(() => pipe.getMemoryDiagnostics().socketQueuedBytes === 0, 10_000);
+    client.socket.pause();
+    await fillUntilHeld(pipe, pane, n + 100);
+    expect(pipe.getMemoryDiagnostics().holds).toBe(2);
+  }, 30_000);
+
+  it('does not count a hold the holder declined (a replaced pipe, an ended PTY)', async () => {
+    const { pipe, pane } = await holdingPipe('declined');
+    pipe.onHoldChange = () => false;
+    await stalledClient(pipe);
+    for (let i = 0; i < (2 * PIPE_HOLD_BYTES) / CHUNK + 8; i++) { pane(line(i)); await tick(); }
+    expect(pipe.isHolding).toBe(false);
+    expect(pipe.getMemoryDiagnostics()).toMatchObject({ held: false, holds: 0, heldMs: 0 });
   }, 30_000);
 
   it('does not count a replay still queued: a cold attach with a large replay during a flood holds only on live output', async () => {
@@ -173,16 +210,20 @@ describe('SessionPipe viewer hold', () => {
     await waitFor(() => !pipe.isHolding, 10_000);
   }, 30_000);
 
-  it('lets go when the client types, and takes no new hold until a drain', async () => {
+  it('lets go when the client types Ctrl+C, and takes no new hold until a drain; other input leaves it', async () => {
     const { pipe, changes, pane } = await holdingPipe('input');
     const typed: Buffer[] = [];
     pipe.onInput((data) => { typed.push(data); });
     const client = await stalledClient(pipe);
     const n = await fillUntilHeld(pipe, pane);
+    // A key and a terminal reply (a cursor position report) do not let go.
+    client.socket.write('a\x1b[12;40R');
+    await waitFor(() => Buffer.concat(typed).length === 9, 5000);
+    expect(pipe.isHolding).toBe(true);
     client.socket.write('\x03');
     await waitFor(() => !pipe.isHolding, 5000);
     expect(pipe.getMemoryDiagnostics().lastReleaseReason).toBe('input');
-    expect(Buffer.concat(typed).toString()).toBe('\x03');
+    expect(Buffer.concat(typed).toString()).toBe('a\x1b[12;40R\x03');
     for (let i = 0; i < 4; i++) pane(line(n + i));
     expect(pipe.isHolding).toBe(false);
     expect(changes.map((c) => c.held)).toEqual([true, false]);
