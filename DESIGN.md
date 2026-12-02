@@ -2876,7 +2876,11 @@ Fleet is a rail page, not an overlay: it fills the sheet while the Workspaces
 page stays mounted, full size and inert underneath. It is an attention list
 (andon), not a map: one row per agent, in sections read from the sidebar's
 own classification (`fleetAttentionClass`), so a pane cannot read
-differently in the two places, and in the order `fleet_triage` returns.
+differently in the two places, and in the order `fleet_triage` returns,
+with one exception. In Needs you, rows whose prompt cache is still warm
+come first, the one that goes cold soonest on top; the row tooltip says
+until when. Cold rows, rows with no known cache lifetime and every other
+section keep the `fleet_triage` order.
 
 - **Sections:** Needs you (decisions only: input requests first, then
   errors, stopped supervision and unconfirmed panes, plus tickets waiting on
