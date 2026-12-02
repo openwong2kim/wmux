@@ -26,7 +26,7 @@ import {
   type NativeRingStorage,
   type NativeOutputChunk,
 } from '../shared/nativeTerminalCore';
-import { bufferMetaPath, encodeBufferMeta, readBufferDump, type BufferFileId } from './bufferDumpFile';
+import { bufferMetaPath, encodeBufferMeta, readBufferDump, TAIL_CHECK_BYTES, type BufferFileId } from './bufferDumpFile';
 
 // Pattern that identifies temporary buffer files produced by
 // dumpToFile / dumpToFileSyncAtomic. Recovery / dump-readers must skip
@@ -102,6 +102,12 @@ const MAX_GEOMETRY_MARKS = 256;
 /** Raw size of one closed chunk of a compressed ring (see `compress`). Terminal
  *  output shrinks ~11× at this size; smaller chunks compress worse. */
 const RING_CHUNK_BYTES = 256 * 1024;
+/**
+ * The most bytes a `.buf` append reads with readTail, on the JS thread (a
+ * compressed rust ring decompresses them there, about 1 ms for 2 MiB). A
+ * bigger delta is read whole with readAllAsync, decompressed in a worker.
+ */
+export const SYNC_TAIL_MAX_BYTES = 2 * 1024 * 1024;
 // Quality 1: ~900 MB/s to compress and ~1.2 GB/s to read back, so a write
 // pays well under a millisecond per chunk and an 8 MB readAll() a few.
 const RING_CHUNK_BROTLI = {
@@ -557,6 +563,30 @@ export class RingBuffer {
   }
 
   /**
+   * The stored bytes from lifetime offset `fromTotal` (as totalBytesWritten
+   * counts) to the newest, and the offset after the last of them, read at one
+   * instant: a dump takes only what its file lacks instead of a copy of the
+   * whole ring. Null when some of those bytes are no longer stored (evicted,
+   * or before a clear()) or the `.buf` cannot be read back right now. An
+   * offset past the newest byte throws.
+   */
+  readTail(fromTotal: number): { data: Buffer; end: number } | null {
+    if (!this.wakeForRead()) return null;
+    const end = this.totalBytesWritten;
+    if (!Number.isSafeInteger(fromTotal) || fromTotal > end) {
+      throw new RangeError(`readTail: ${fromTotal} is not an offset this ring has written`);
+    }
+    if (fromTotal < end - this.size) return null;
+    if (this.native?.readTail) {
+      // The native ring counts from its own creation (see nativeBase).
+      const tail = this.native.readTail(fromTotal - this.nativeBase);
+      return tail && { data: tail.data, end: this.nativeBase + tail.end };
+    }
+    const all = this.readAll();
+    return { data: all.subarray(all.length - (end - fromTotal)), end };
+  }
+
+  /**
    * Read all stored data in order (oldest first, newest last).
    * Returns a new Buffer copy; the internal buffer is not modified.
    */
@@ -699,9 +729,9 @@ export class RingBuffer {
     // readAll at worst leaves the session marked dirty for one extra tick.
     // `end` is read in the same synchronous step as the copy below, so it is
     // the lifetime offset of the copy's last byte.
-    const mutations = this.mutations;
-    const clears = this.clears;
-    const end = this.totalBytesWritten;
+    let mutations = this.mutations;
+    let clears = this.clears;
+    let end = this.totalBytesWritten;
     const file = this.dumpFile?.path === filePath && this.dumpFile.clears === clears ? this.dumpFile : null;
     // The file is still as the last dump left it (not deleted or cut meanwhile).
     const intact = file !== null && RingBuffer.fileSize(filePath) === file.fileBytes;
@@ -717,19 +747,40 @@ export class RingBuffer {
       this.lastDump = { path: filePath, mutations };
       return;
     }
+    const fresh = file ? end - file.end : -1;
+    const window = this.size;
+    if (!full && file && intact && fresh > 0 && fresh <= window && file.fileBytes + fresh < 2 * window) {
+      // Only the bytes the file lacks, and enough of the newest for the
+      // sidecar's checksum, read with `end` (same synchronous step). A big
+      // delta, or a core without readTail, is read whole off the JS thread.
+      const from = Math.min(file.end, end - Math.min(window, TAIL_CHECK_BYTES));
+      let newest: Buffer | null;
+      if (this.native?.readAllAsync && (!this.native.readTail || end - from > SYNC_TAIL_MAX_BYTES)) {
+        const all = await this.native.readAllAsync();
+        if (this.disposed) return;
+        newest = all.subarray(all.length - (end - from));
+      } else {
+        // Null while the `.buf` cannot be read back (readTail).
+        newest = this.readTail(from)?.data ?? null;
+      }
+      if (newest) {
+        try {
+          await this.appendDump(filePath, file, newest, fresh, window, end, mutations);
+          return;
+        } catch {
+          // appendDump forgot the file's state: rewrite it whole, as of now.
+          mutations = this.mutations;
+          clears = this.clears;
+          end = this.totalBytesWritten;
+        }
+      }
+    }
     // A rust ring takes its copy now and decompresses it in a worker: a
     // compressed 256 MB ring would otherwise hold the JS thread ~180 ms.
     const data = this.native?.readAllAsync ? await this.native.readAllAsync() : this.readAll();
     // Destroying a session disposes the ring, then deletes its .buf without
     // waiting for a dump in flight: a dump that lands after that is an orphan.
     if (this.disposed) return;
-    const fresh = file ? end - file.end : -1;
-    if (!full && file && intact && fresh > 0 && fresh <= data.length && file.fileBytes + fresh < 2 * data.length) {
-      try {
-        await this.appendDump(filePath, file, data, fresh, end, mutations);
-        return;
-      } catch { /* appendDump forgot the file's state: the full rewrite below replaces it */ }
-    }
     const tmpPath = `${filePath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
       // mode is a no-op on Windows; use icacls for NTFS ACLs.
@@ -752,14 +803,15 @@ export class RingBuffer {
     // whole without it, so failing to write one fails nothing.
     if (full || data.length === 0 || this.disposed) return;
     try {
-      await this.writeMeta(filePath, data.length, data, statSync(filePath, { bigint: true }));
+      await this.writeMeta(filePath, data.length, data.length, data, statSync(filePath, { bigint: true }));
       if (this.dumpFile?.path === filePath && this.dumpFile.end === end) this.dumpFile.meta = true;
     } catch { /* the next append writes it */ }
   }
 
   /**
-   * Append the `fresh` newest bytes of `data` (the ring, ending at lifetime
-   * offset `end`) after the `file.fileBytes` bytes the file holds. The write
+   * Append the `fresh` newest bytes of `newest` (the ring's newest bytes,
+   * ending at lifetime offset `end`; the ring holds `window`) after the
+   * `file.fileBytes` bytes the file holds. The write
    * is positional and the file is truncated after it, so a retry after a
    * partial write overwrites rather than repeats it. The sidecar is replaced
    * only once the bytes are written, so until then a reader keeps reading the
@@ -769,12 +821,13 @@ export class RingBuffer {
   private async appendDump(
     filePath: string,
     file: NonNullable<RingBuffer['dumpFile']>,
-    data: Buffer,
+    newest: Buffer,
     fresh: number,
+    window: number,
     end: number,
     mutations: number,
   ): Promise<void> {
-    const bytes = data.subarray(data.length - fresh);
+    const bytes = newest.subarray(newest.length - fresh);
     const offset = file.fileBytes;
     let id: BufferFileId;
     try {
@@ -801,7 +854,7 @@ export class RingBuffer {
         this.appendingTo = null;
       }
       if (this.disposed) return;
-      await this.writeMeta(filePath, offset + bytes.length, data, id);
+      await this.writeMeta(filePath, offset + bytes.length, window, newest, id);
     } catch (err) {
       this.dumpFile = null;
       throw err;
@@ -810,12 +863,15 @@ export class RingBuffer {
     this.lastDump = { path: filePath, mutations };
   }
 
-  /** Replace the sidecar of `filePath` (the file `id`): its committed bytes end at `length` with `ring`. */
-  private async writeMeta(filePath: string, length: number, ring: Buffer, id: BufferFileId): Promise<void> {
+  /**
+   * Replace the sidecar of `filePath` (the file `id`): its committed bytes end
+   * at `length` with the ring's `window` bytes, the newest of which `newest` holds.
+   */
+  private async writeMeta(filePath: string, length: number, window: number, newest: Buffer, id: BufferFileId): Promise<void> {
     const metaPath = bufferMetaPath(filePath);
     const tmpPath = `${metaPath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
-      await writeFile(tmpPath, encodeBufferMeta(length, ring, id), { mode: 0o600 });
+      await writeFile(tmpPath, encodeBufferMeta(length, window, newest, id), { mode: 0o600 });
       await RingBuffer.renameWithRetry(tmpPath, metaPath);
     } catch (err) {
       try { await unlink(tmpPath); } catch { /* tmp may already be gone */ }

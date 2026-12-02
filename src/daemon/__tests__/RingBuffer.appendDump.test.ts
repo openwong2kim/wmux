@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { RingBuffer } from '../RingBuffer';
+import { RingBuffer, SYNC_TAIL_MAX_BYTES } from '../RingBuffer';
 import { StateWriter } from '../StateWriter';
 import { bufferMetaPath, readBufferDump, removeBufferDump } from '../bufferDumpFile';
 import { loadNativeTerminalCore } from '../../shared/nativeTerminalCore';
@@ -56,6 +56,36 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(fs.readFileSync(file).equals(stream)).toBe(true);
     expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
     expect(JSON.parse(fs.readFileSync(bufferMetaPath(file), 'utf8'))).toMatchObject({ v: 1, length: 13_000, window: 13_000 });
+  });
+
+  it.skipIf(skip || engine !== 'rust')('an append reads only the new bytes from the native ring up to the bound, and a bigger delta whole off the JS thread', async () => {
+    const ring = new RingBuffer(8 * 1024 * 1024, 'rust', { compress: true });
+    ring.write(chunk(1, 3 * 1024 * 1024));
+    await ring.dumpToFile(file);
+    const native = (ring as unknown as { native: { readAll(): Buffer; readAllAsync(): Promise<Buffer>; readTail(from: number): unknown } }).native;
+    const readAll = vi.spyOn(native, 'readAll');
+    const readAllAsync = vi.spyOn(native, 'readAllAsync');
+    const readTail = vi.spyOn(native, 'readTail');
+    const ino = fs.statSync(file).ino;
+
+    ring.write(chunk(2, SYNC_TAIL_MAX_BYTES)); // at the bound: readTail
+    await ring.dumpToFile(file);
+    expect(readTail).toHaveBeenCalledTimes(1);
+    expect(readAllAsync).not.toHaveBeenCalled();
+    expect(readAll).not.toHaveBeenCalled();
+    expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
+
+    readTail.mockClear();
+    readAll.mockClear();
+    ring.write(chunk(3, SYNC_TAIL_MAX_BYTES + 1)); // past it: readAllAsync, still an append
+    await ring.dumpToFile(file);
+    expect(readAllAsync).toHaveBeenCalledTimes(1);
+    expect(readTail).not.toHaveBeenCalled();
+    expect(readAll).not.toHaveBeenCalled();
+    expect(fs.statSync(file).ino).toBe(ino);
+    expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
+    vi.restoreAllMocks();
+    ring.dispose();
   });
 
   it.skipIf(skip)('keeps the file under twice the ring and rewrites it once the older bytes fill a window', async () => {
