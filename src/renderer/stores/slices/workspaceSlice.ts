@@ -1285,6 +1285,18 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // the StatusBar send the default "on" for someone who turned it off.
       if (typeof data.taskbarBadgeEnabled === 'boolean') state.taskbarBadgeEnabled = data.taskbarBadgeEnabled;
 
+      // Prompt-cache lifetimes, ahead of the empty-workspace return: a skipped
+      // restore would let the next save write the defaults over them.
+      if (data.promptCacheTtlMinutes && typeof data.promptCacheTtlMinutes === 'object') {
+        const ttl: PromptCacheTtlMinutes = {};
+        for (const [slug, minutes] of Object.entries(data.promptCacheTtlMinutes)) {
+          if (typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 0 && minutes <= PROMPT_CACHE_TTL_MAX_MINUTES) {
+            ttl[slug as keyof PromptCacheTtlMinutes] = minutes;
+          }
+        }
+        state.promptCacheTtlMinutes = ttl;
+      }
+
       if (!data.workspaces || data.workspaces.length === 0) return;
 
       // Cold-park is renderer-only and non-persisted. loadSession replaces the
@@ -1953,15 +1965,6 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       }
       if (data.fleetGroupBy === 'status' || data.fleetGroupBy === 'device') {
         state.fleetGroupBy = data.fleetGroupBy;
-      }
-      if (data.promptCacheTtlMinutes && typeof data.promptCacheTtlMinutes === 'object') {
-        const ttl: PromptCacheTtlMinutes = {};
-        for (const [slug, minutes] of Object.entries(data.promptCacheTtlMinutes)) {
-          if (typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 0 && minutes <= PROMPT_CACHE_TTL_MAX_MINUTES) {
-            ttl[slug as keyof PromptCacheTtlMinutes] = minutes;
-          }
-        }
-        state.promptCacheTtlMinutes = ttl;
       }
       // Whitelisted like everything else a hand-editable, cross-version
       // session file carries: only configurable actions (they have a Settings

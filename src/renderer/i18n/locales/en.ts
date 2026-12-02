@@ -4003,7 +4003,7 @@ export const en = {
   'settings.fleetLayout': 'Fleet layout',
   'settings.fleetLayoutDesc': 'Show Fleet as one attention list, or as a board with Running, Needs you, Finished and Idle columns. The same switch sits in the Fleet header.',
   'settings.promptCacheTtl': 'Prompt cache lifetime',
-  'settings.promptCacheTtlDesc': "Minutes an agent's prompt cache stays warm while it waits on you. Fleet puts the waiting agent whose cache goes cold soonest at the top of Needs you, and its tooltip says until when. Leave it empty when unknown: that agent's rows follow the warm ones in the usual order. Claude Code defaults to 5: per code.claude.com/docs/en/prompt-caching it keeps one hour on a Claude subscription within plan usage, and five minutes on usage credits, an API key or a cloud provider. Set 60 if your Claude Code runs on a subscription. Codex and Gemini publish no lifetime for their CLIs, so they are unset.",
+  'settings.promptCacheTtlDesc': "Minutes an agent's prompt cache stays warm while it waits on you. Fleet puts the waiting agent whose cache goes cold soonest at the top of Needs you, and its tooltip says until when. Leave it empty when unknown: that agent's rows follow the warm ones in the usual order. Claude Code defaults to 5: per code.claude.com/docs/en/prompt-caching it keeps one hour on a Claude subscription within plan usage, and five minutes on usage credits, an API key or a cloud provider. Set 60 if your Claude Code runs on a subscription and stays within plan usage. Codex and Gemini publish no lifetime for their CLIs, so they are unset.",
   'settings.promptCacheTtlAgent': '{agent} prompt cache lifetime in minutes',
   'settings.promptCacheTtlNotSet': 'Not set',
   'settings.promptCacheTtlUnit': 'min',
