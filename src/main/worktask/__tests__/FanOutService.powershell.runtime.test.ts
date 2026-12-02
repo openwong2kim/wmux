@@ -8,6 +8,10 @@
  * ANSI code page. The line built by buildInitialCommand is run as-is, with a
  * node stand-in for the agent that records its argv, and the prompt must come
  * through byte-for-byte as one argument with the appended worker flags intact.
+ * The stand-in also splits its raw command line with shell32's
+ * CommandLineToArgvW, the parser Go programs and other native agents use
+ * (agy): it reads a `""` inside quotes differently from the C runtime node
+ * follows, so a line only the C runtime reads intact still fails there.
  *
  * Runs under powershell.exe (5.1), and under pwsh (7.x) in each
  * `$PSNativeCommandArgumentPassing` mode when pwsh is on PATH (the
@@ -61,7 +65,35 @@ const PROMPTS: Record<string, string> = {
   'no whitespace at all': 'a"b\\"c\\',
 };
 
-const RECORDER = `require('node:fs').writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)), 'utf8');\n`;
+/** Whitespace only after an odd count of quotes: 5.1 gets a `""` escape there,
+ *  which CommandLineToArgvW does not read intact (see PS_LEGACY_ARGV_QUOTE). */
+const KNOWN_COMMANDLINETOARGVW_GAP_51 = new Set(['an unbalanced leading quote']);
+
+// Records the C runtime's argv (node's own) and the CommandLineToArgvW split of
+// the same raw command line, read back by a PowerShell child from the process
+// table. Both drop the program, the recorder path and the output path.
+const SPLIT_PS = String.raw`Add-Type -Namespace WmuxTest -Name Argv -MemberDefinition @'
+[DllImport("shell32.dll")] static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string cmd, out int n);
+[DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+public static string[] Split(string cmd) {
+  int n; IntPtr p = CommandLineToArgvW(cmd, out n); var r = new string[n];
+  for (int i = 0; i < n; i++) r[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, i * IntPtr.Size));
+  LocalFree(p); return r;
+}
+'@
+$line = (Get-CimInstance Win32_Process -Filter "ProcessId=$env:WMUX_TEST_PID").CommandLine
+[IO.File]::WriteAllText($env:WMUX_TEST_OUT, (ConvertTo-Json -Compress -InputObject ([WmuxTest.Argv]::Split($line))), (New-Object Text.UTF8Encoding $false))`;
+
+const RECORDER = `const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const out = process.argv[2];
+execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', ${JSON.stringify(Buffer.from(SPLIT_PS, 'utf16le').toString('base64'))}], {
+  env: { ...process.env, WMUX_TEST_PID: String(process.pid), WMUX_TEST_OUT: out + '.win32' },
+  stdio: 'ignore',
+});
+const win32 = JSON.parse(fs.readFileSync(out + '.win32', 'utf8')).slice(3);
+fs.writeFileSync(out, JSON.stringify({ argv: process.argv.slice(3), win32 }), 'utf8');
+`;
 
 describe.skipIf(!onWindows)('fan-out launch line in a real PowerShell (#1490)', { timeout: SHELL_TIMEOUT_MS }, () => {
   let dir: string;
@@ -78,8 +110,8 @@ describe.skipIf(!onWindows)('fan-out launch line in a real PowerShell (#1490)', 
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  /** Run the built line in `shell` with `prelude` in front, return the recorded argv. */
-  function launch(shell: string, prelude: string, prompt: string): string[] {
+  /** Run the built line in `shell` with `prelude` in front, return both recorded splits. */
+  function launch(shell: string, prelude: string, prompt: string): { argv: string[]; win32: string[] } {
     const promptPath = path.join(dir, 'prompt.md');
     const outPath = path.join(dir, 'argv.json');
     // Written exactly as FanOutService writes it: UTF-8, no BOM.
@@ -95,7 +127,7 @@ describe.skipIf(!onWindows)('fan-out launch line in a real PowerShell (#1490)', 
     execFileSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return JSON.parse(fs.readFileSync(outPath, 'utf8')) as string[];
+    return JSON.parse(fs.readFileSync(outPath, 'utf8')) as { argv: string[]; win32: string[] };
   }
 
   const expectedFlags = (workerLaunchFlags('auto').match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"|"$/g, ''));
@@ -115,7 +147,10 @@ describe.skipIf(!onWindows)('fan-out launch line in a real PowerShell (#1490)', 
   for (const [shellName, shell, prelude] of shells) {
     for (const [promptName, prompt] of Object.entries(PROMPTS)) {
       it(`${shellName}: ${promptName} arrives as one exact argument`, () => {
-        expect(launch(shell, prelude, prompt)).toEqual([prompt, ...expectedFlags]);
+        const { argv, win32 } = launch(shell, prelude, prompt);
+        expect(argv).toEqual([prompt, ...expectedFlags]);
+        const knownGap = shell === 'powershell.exe' && KNOWN_COMMANDLINETOARGVW_GAP_51.has(promptName);
+        if (!knownGap) expect(win32, 'CommandLineToArgvW split').toEqual([prompt, ...expectedFlags]);
       });
     }
   }

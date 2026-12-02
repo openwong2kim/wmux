@@ -24,12 +24,22 @@ import { isWslShellPath } from './wslDistro';
  *
  * The two legacy binders count quotes differently, so each gets its own escape
  * (both verified against powershell.exe 5.1 and pwsh 7.6 in Legacy mode):
- *  - 5.1 counts every `"`, escaped or not, so a `\"` escape flips the parity and
- *    the value goes out unwrapped. The stage quotes the value itself: `"…"`
- *    around it, each `"` inside written as `""` (the C runtime's in-quotes
- *    escape — two quote characters, so the parity never changes and 5.1 never
- *    adds a second pair). Backslashes in front of a quote, and at the end of
- *    the value, are doubled.
+ *  - 5.1 counts every `"`, escaped or not, and wraps the value only when some
+ *    whitespace sits at an even count. A prose prompt always has such
+ *    whitespace, so there the stage writes each `"` as `\"`, doubles the
+ *    backslashes in front of it and at the end, and lets 5.1 add the outer
+ *    quotes. `\"` is the escape every argv parser agrees on: the C runtime,
+ *    and shell32's CommandLineToArgvW, which Go programs and other native
+ *    agents (agy among them) parse with. CommandLineToArgvW reads `""` inside
+ *    quotes as a quote that also ends the quoted run, so a `""` escape split
+ *    the prompt at the next space for those agents.
+ *    A value with no whitespace needs no wrap and no doubled trailing
+ *    backslashes, only the `\"` escape. When all its whitespace sits after an
+ *    odd count of `"` (one unbalanced leading quote, say), 5.1 would pass a
+ *    `\"`-escaped value unwrapped and split it; only there the stage quotes the
+ *    value itself, `"…"` with each `"` inside as `""` (two quote characters, so
+ *    5.1 adds no second pair). The C runtime reads that intact,
+ *    CommandLineToArgvW does not: the one shape still unsafe for those agents.
  *  - 6+ skips a `"` that follows a backslash, which breaks `""` after a
  *    backslash but makes the usual `\"` escape safe: no escaped quote is
  *    counted, so the binder wraps the value itself — and doubles its trailing
@@ -51,6 +61,8 @@ import { isWslShellPath } from './wslDistro';
 export const PS_LEGACY_ARGV_QUOTE =
   "ForEach-Object { if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore) -in 'Standard', 'Windows') { $_ } " +
   "elseif ($PSVersionTable.PSVersion.Major -ge 6) { $_ -replace '(\\\\*)\\x22', ('$1$1\\{0}' -f [char]34) } " +
+  "elseif ($_ -match '^(?:[^\\x22]*\\x22[^\\x22]*\\x22)*[^\\x22\\s]*\\s') { $_ -replace '(\\\\*)\\x22', ('$1$1\\{0}' -f [char]34) -replace '(\\\\+)\\z', '$1$1' } " +
+  "elseif ($_ -notmatch '\\s') { $_ -replace '(\\\\*)\\x22', ('$1$1\\{0}' -f [char]34) } " +
   "else { '{0}{1}{0}' -f [char]34, ($_ -replace '(\\\\*)\\x22', ('$1$1{0}{0}' -f [char]34) -replace '(\\\\+)\\z', '$1$1') } }";
 
 /**
