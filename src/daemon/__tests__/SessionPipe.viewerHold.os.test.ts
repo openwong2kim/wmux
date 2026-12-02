@@ -210,6 +210,16 @@ describe('SessionPipe viewer hold', () => {
     await waitFor(() => !pipe.isHolding, 10_000);
   }, 30_000);
 
+  it('lets go on a Ctrl+C in the kitty keyboard encoding too', async () => {
+    const { pipe, pane } = await holdingPipe('kitty');
+    pipe.onInput(() => undefined);
+    const client = await stalledClient(pipe);
+    await fillUntilHeld(pipe, pane);
+    client.socket.write('\x1b[99;5u');
+    await waitFor(() => !pipe.isHolding, 5000);
+    expect(pipe.getMemoryDiagnostics().lastReleaseReason).toBe('input');
+  }, 30_000);
+
   it('lets go when the client types Ctrl+C, and takes no new hold until a drain; other input leaves it', async () => {
     const { pipe, changes, pane } = await holdingPipe('input');
     const typed: Buffer[] = [];
@@ -239,7 +249,12 @@ describe('SessionPipe viewer hold', () => {
       if (end === 'release') void pipe.releaseClient(50);
       await waitFor(() => !pipe.isHolding, 5000);
       expect(changes.map((c) => c.held)).toEqual([true, false]);
-      expect(pipe.getMemoryDiagnostics().lastReleaseReason).toBe(end === 'release' ? 'release' : 'teardown');
+      const reason = pipe.getMemoryDiagnostics().lastReleaseReason;
+      const expected = end === 'release' ? 'release' : 'teardown';
+      // A Windows named pipe can complete its queued writes ('drain') as the
+      // client goes, before the pipe sees the end: either way the hold is gone.
+      if (process.platform === 'win32') expect([expected, 'drain']).toContain(reason);
+      else expect(reason).toBe(expected);
     }
   }, 60_000);
 

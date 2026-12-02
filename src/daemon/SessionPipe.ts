@@ -77,6 +77,10 @@ export const PIPE_HOLD_MAX_MS = 500;
  *  release is counted apart from the deadline. An event-loop stall moves both. */
 const PIPE_HOLD_SLEEP_MS = 1_000;
 
+/** Ctrl+C in the kitty keyboard protocol (CSI 99 ; 5 u, with optional event and text fields). */
+// eslint-disable-next-line no-control-regex -- the sequence starts with ESC
+const KITTY_CTRL_C = /\x1b\[99(?::\d+)*;5(?::\d+)?(?:;[\d:]*)?u/;
+
 /** Deadline releases between two daemon log lines, per pipe: the first, then one per this many. */
 const PIPE_HOLD_LOG_EVERY = 60;
 
@@ -272,6 +276,8 @@ export class SessionPipe {
   private holdIfBacklogged(socket: net.Socket, replayQueued: number): void {
     if (this.holding || this.holdSuppressedFor === socket || !this.onHoldChange) return;
     if (socket.writableLength - replayQueued <= PIPE_HOLD_BYTES) return;
+    // Past the resync bound a hold is not the answer (writeToClient falls behind there).
+    if (socket.writableLength > SESSION_PIPE_RESYNC_BYTES + replayQueued) return;
     let held = false;
     try {
       held = this.onHoldChange(true);
@@ -809,7 +815,7 @@ export class SessionPipe {
     // A Ctrl+C typed in the viewer: the program's output is read again, as on
     // Windows the console host acts on it only while it can write that output.
     // Other input (keys, terminal replies) leaves the hold.
-    if (data.includes(0x03)) this.releaseHold('input');
+    if (data.includes(0x03) || KITTY_CTRL_C.test(data.toString('latin1'))) this.releaseHold('input');
     try {
       if (this.inputCallback?.(data) === false) {
         // A paused socket has at most one unread callback in flight. Keep its
