@@ -137,6 +137,7 @@ import {
   type AgentStatus,
   type FleetLayout,
   type FleetGroupBy,
+  type PromptCacheTtlMinutes,
   type ChatViewAskAgent,
   type ChatViewFirstAsk,
   BUILTIN_TEMPLATES,
@@ -301,6 +302,12 @@ export interface UISlice {
   // device. The board always groups by status. Saved with the session.
   fleetGroupBy: FleetGroupBy;
   setFleetGroupBy: (groupBy: FleetGroupBy) => void;
+  // Per-agent prompt-cache lifetime overrides (minutes, 0 = unknown). Fleet
+  // orders Needs you by when each waiting agent's cache goes cold. Only the
+  // overrides are kept, so a default that changes later still applies.
+  // Saved with the session.
+  promptCacheTtlMinutes: PromptCacheTtlMinutes;
+  setPromptCacheTtlMinutes: (ttl: PromptCacheTtlMinutes) => void;
 
 
   // Fleet attention board — whether the Idle section shows its rows or stays
@@ -1482,6 +1489,12 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   setFleetGroupBy: (groupBy) => set((state) => {
     state.fleetGroupBy = groupBy;
+  }),
+
+  promptCacheTtlMinutes: {},
+
+  setPromptCacheTtlMinutes: (ttl) => set((state) => {
+    state.promptCacheTtlMinutes = ttl;
   }),
 
   fleetIdleExpanded: false,

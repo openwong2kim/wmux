@@ -1174,6 +1174,8 @@ export const ko = {
   'fleet.empty': '실행 중인 에이전트 없음',
   'fleet.needsAttention': '{count}개 대기 중',
   'fleet.needsYourInput': '입력 대기 중',
+  'fleet.cacheWarmUntil': '캐시 유지: {time}까지',
+  'fleet.cacheLikelyCold': '캐시가 식었을 가능성이 큼',
   'fleet.jumpHint': '에이전트로 이동',
 
   // Fleet View — 원격 탭 (LanLink PR-5 읽기 전용 원격 피어 인박스)
@@ -3422,6 +3424,11 @@ export const ko = {
   'settings.attentionBlinkFinishedDesc': '아직 보지 않은 끝난 턴은 응답 필요 테두리 대신 작은 점으로 표시됩니다. 1회 깜빡임을 고르면 끝날 때 행도 한 번 깜빡입니다.',
   'settings.fleetLayout': 'Fleet 레이아웃',
   'settings.fleetLayoutDesc': 'Fleet을 하나의 목록으로 볼지, 실행 중·확인 필요·완료·유휴 열로 나뉜 보드로 볼지 고릅니다. Fleet 상단에서도 바꿀 수 있습니다.',
+  'settings.promptCacheTtl': '프롬프트 캐시 유지 시간',
+  'settings.promptCacheTtlDesc': '에이전트가 내 응답을 기다리는 동안 프롬프트 캐시가 유지되는 시간(분)입니다. Fleet은 확인 필요 목록에서 캐시가 가장 먼저 식는 에이전트를 맨 위에 두고, 언제까지 유지되는지 툴팁으로 알려 줍니다. 모르면 비워 두세요. 그 에이전트의 행은 캐시가 유지 중인 행 뒤에 평소 순서대로 놓입니다. Claude Code 기본값은 5분입니다. code.claude.com/docs/en/prompt-caching에 따르면 플랜 포함 사용량 안의 Claude 구독에서는 1시간, 사용량 크레딧·API 키·클라우드 공급자에서는 5분입니다. Claude Code를 구독으로 쓰고 플랜 포함 사용량 안에 있다면 60으로 바꾸세요. Codex와 Gemini는 CLI의 유지 시간을 공개하지 않아 비워 둡니다.',
+  'settings.promptCacheTtlAgent': '{agent} 프롬프트 캐시 유지 시간(분)',
+  'settings.promptCacheTtlNotSet': '설정 안 됨',
+  'settings.promptCacheTtlUnit': '분',
   'settings.attentionBlinkFinishedDot': '점만',
   'settings.attentionBlinkFinishedPulse': '1회 깜빡임',
   'settings.windowGlass': '창 유리',

@@ -159,6 +159,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'attentionblink', tab: 'appearance', labelKey: 'settings.attentionBlink', descKey: 'settings.attentionBlinkDesc', synonyms: 'blink pulse flash animate needs you waiting question approval remind 깜빡임 알림' },
   { id: 'attentionblinkfinished', tab: 'appearance', labelKey: 'settings.attentionBlinkFinished', descKey: 'settings.attentionBlinkFinishedDesc', synonyms: 'finished done dot turn complete pulse 완료 점' },
   { id: 'fleetlayout', tab: 'appearance', labelKey: 'settings.fleetLayout', descKey: 'settings.fleetLayoutDesc', synonyms: 'fleet board kanban columns list layout view 보드 칸반 목록 레이아웃' },
+  { id: 'promptcachettl', tab: 'appearance', labelKey: 'settings.promptCacheTtl', descKey: 'settings.promptCacheTtlDesc', synonyms: 'prompt cache ttl lifetime warm cold expire minutes claude codex gemini fleet needs you order 프롬프트 캐시 유지 시간 식음 순서' },
   { id: 'workspacesettleidle', tab: 'appearance', labelKey: 'settings.workspaceSettleIdleDays', descKey: 'settings.workspaceSettleIdleDaysDesc', synonyms: 'settle settled idle days finished snooze hide quiet sidebar 마무리 미뤄두기 유휴' },
   { id: 'multiview', tab: 'appearance', labelKey: 'settings.multiviewArrangement', descKey: 'settings.multiviewArrangementDesc', synonyms: 'grid split stack columns rows' },
   { id: 'uiscale', tab: 'appearance', labelKey: 'settings.uiScale', descKey: 'settings.uiScaleDesc', synonyms: 'zoom dpi accessibility scale 배율' },
