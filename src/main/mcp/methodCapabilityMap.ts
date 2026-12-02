@@ -227,6 +227,9 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // stronger grant than the split that created the pane.
   'pane.stash':   { capability: 'pane.create', riskClass: 'pane-lifecycle' },
   'pane.unstash': { capability: 'pane.create', riskClass: 'pane-lifecycle' },
+  // #3547 — moving a tab rearranges the layout like stash does, and a split
+  // target creates a pane like pane.split does: same grant as both.
+  'surface.move': { capability: 'pane.create', riskClass: 'pane-lifecycle' },
   'pane.search': { capability: 'pane.search', riskClass: 'terminal-content' },
 
   // --- Metadata (spec §3.4) ---

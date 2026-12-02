@@ -116,6 +116,69 @@ export function resolveDropTarget(
   return { paneId: hit.paneId, edge: candidates[0].edge };
 }
 
+/**
+ * Width of the band along each edge of a pane body where a dragged TAB splits
+ * the pane (#3547). Fixed in pixels, not a fraction like the pane drag's
+ * CENTRE_FRACTION: on a terminal the rest of the body keeps typing the pane
+ * tag, and a third of each side would leave that center about 11% of the pane.
+ */
+export const TAB_MOVE_EDGE_BAND_PX = 48;
+
+/**
+ * The edge of `rect` the pointer is within `band` pixels of, or null outside
+ * the rect or in its center. In a corner the nearer edge (in pixels) wins;
+ * an exact tie goes left, right, top, bottom in that order.
+ */
+export function resolveEdgeBand(
+  rect: { left: number; top: number; width: number; height: number },
+  x: number,
+  y: number,
+  band: number = TAB_MOVE_EDGE_BAND_PX,
+): DropEdge | null {
+  const right = rect.left + rect.width;
+  const bottom = rect.top + rect.height;
+  if (x < rect.left || x > right || y < rect.top || y > bottom) return null;
+  const candidates: Array<{ edge: DropEdge; d: number }> = [
+    { edge: 'left', d: x - rect.left },
+    { edge: 'right', d: right - x },
+    { edge: 'top', d: y - rect.top },
+    { edge: 'bottom', d: bottom - y },
+  ];
+  let best = candidates[0];
+  for (const c of candidates) if (c.d < best.d) best = c;
+  return best.d <= band ? best.edge : null;
+}
+
+/**
+ * The edge band of the pane body holding `el` that the pointer is in. The
+ * body is the closest `[data-pane-body]` (the header strip excluded); a
+ * surface outside one measures its `[data-pane-root]` instead.
+ */
+export function paneBodyEdgeAt(el: Element, x: number, y: number): DropEdge | null {
+  const body = el.closest('[data-pane-body]') ?? el.closest('[data-pane-root]');
+  if (!body) return null;
+  return resolveEdgeBand(body.getBoundingClientRect(), x, y);
+}
+
+/**
+ * Whether a dragleave on (or inside) `container` means the drag really left
+ * it. Moving between its children fires dragleave too, so a `relatedTarget`
+ * inside the container is not a leave. Chromium often reports a null
+ * `relatedTarget`, though, and treating that as a leave made the drop target
+ * flicker; then the pointer position decides: still inside the container's
+ * rect is not a leave.
+ */
+export function isDragLeavingElement(
+  container: Element,
+  relatedTarget: EventTarget | null,
+  x: number,
+  y: number,
+): boolean {
+  if (relatedTarget instanceof Node) return !container.contains(relatedTarget);
+  const r = container.getBoundingClientRect();
+  return x < r.left || x >= r.left + r.width || y < r.top || y >= r.top + r.height;
+}
+
 /** Leaf ids of a pane tree, in layout order. Used to validate a drag source. */
 export function isLeafPane(root: Pane, paneId: string): boolean {
   if (root.type === 'leaf') return root.id === paneId;

@@ -10,9 +10,11 @@
 import { agentRow } from '../../../shared/agentIdentity';
 import { isWslDistroSpawnArgs, isWslShellPath } from '../../../shared/wslDistro';
 import { validWslTarget } from '../../../shared/wslTarget';
+import { wslShareToLinux } from '../../../shared/wslPaths';
 import type { WorkspacePaneOwner } from '../../../shared/paneUtils';
 import { collectWorkspaceTerminalSurfaces } from '../../utils/paneTraversal';
-import { withDefaultShell } from '../../utils/ptyCreateOptions';
+import { resolvePaneShell, resolveStartupCwd, type ShellCatalog } from '../../utils/ptyCreateOptions';
+import type { WorkspaceProfile } from '../../../shared/types';
 import type { ContinueOutcome } from '../Pane/usePaneContinueOnAccount';
 
 export interface SwitchPane { ptyId: string; title: string }
@@ -110,14 +112,26 @@ export function paneWslMap(
 
 /**
  * Whether the workspace's panes all run in WSL: every open pane does, or,
- * with none open, a new pane would: the Settings default shell as a create
- * applies it (a legacy value it drops starts PowerShell; a workspace profile
- * names no shell). One native pane needs the Windows sign-in, so a mixed
- * workspace is not.
+ * with none open, a new pane would: the workspace's own shell, else the
+ * Settings default shell, as a create applies them (resolvePaneShell; a
+ * legacy default it drops starts PowerShell). One native pane needs the
+ * Windows sign-in, so a mixed workspace is not.
  */
-export function workspaceRunsInWsl(wsl: Record<string, boolean>, defaultShell: string | undefined): boolean {
+export function workspaceRunsInWsl(
+  wsl: Record<string, boolean>,
+  defaultShell: string | undefined,
+  profile?: WorkspaceProfile,
+  catalog: ShellCatalog | null = null,
+  startupDirectory?: string,
+): boolean {
   const ids = Object.keys(wsl);
-  if (ids.length === 0) return isWslShellPath(withDefaultShell({}, defaultShell).shell);
+  if (ids.length === 0) {
+    // The folder a new terminal starts in, as a create resolves it: a WSL
+    // share there opens WSL whatever the shell.
+    const cwd = resolveStartupCwd({ splitInheritsCwd: false, profile, startupDirectory });
+    if (cwd && wslShareToLinux(cwd)) return true;
+    return isWslShellPath(resolvePaneShell({ cwd }, profile, defaultShell, catalog).options.shell);
+  }
   return ids.every((id) => wsl[id]);
 }
 

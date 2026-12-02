@@ -67,6 +67,9 @@ export interface NativeTerminalCore {
     processes: Array<{ pid: number; ppid: number; name: string }>;
     sockets: Array<{ pid: number; port: number; address: string; family: number }>;
   }>;
+  /** Unix (`socket-send-buffer-v1`): raises the socket `fd`'s SO_SNDBUF to at least `bytes`, never lowering it,
+   *  and returns the size the kernel then reports. Throws when `fd` is not a socket. */
+  setSocketSendBuffer?(fd: number, bytes: number): number;
 }
 export interface NativeOscBatch { codes: Float64Array; data: string[] }
 export interface NativeOutputInterpreter {

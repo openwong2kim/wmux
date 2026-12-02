@@ -6,7 +6,7 @@
 // pane the user cannot see, and picking the wrong edge near a corner. Both are
 // pure given a set of rects, so they are tested without a drag gesture.
 import { describe, it, expect, beforeEach } from 'vitest';
-import { collectDropRects, resolveDropTarget, type PaneRect } from '../paneDrag';
+import { collectDropRects, paneBodyEdgeAt, resolveDropTarget, resolveEdgeBand, type PaneRect } from '../paneDrag';
 
 describe('resolveDropTarget', () => {
   const pane: PaneRect = { paneId: 'p1', left: 100, top: 100, width: 300, height: 200 };
@@ -97,5 +97,68 @@ describe('collectDropRects', () => {
     addPane('collapsed', { size: [0, 0] });
     const ids = collectDropRects({ root, sourcePaneId: 'src', workspaceId: 'ws1' }).map((r) => r.paneId);
     expect(ids).toEqual(['real']);
+  });
+});
+
+// #3547 — a tab dragged onto a pane body splits it only within a fixed band
+// along each edge; the rest of the body (the center) keeps its own drop
+// behavior (a terminal types the pane tag).
+describe('resolveEdgeBand', () => {
+  const rect = { left: 100, top: 100, width: 400, height: 300 };
+
+  it('returns null outside the rect and in the center', () => {
+    expect(resolveEdgeBand(rect, 50, 200)).toBeNull();
+    expect(resolveEdgeBand(rect, 300, 250)).toBeNull();
+    // Just past the band on the left.
+    expect(resolveEdgeBand(rect, 100 + 49, 250)).toBeNull();
+  });
+
+  it.each([
+    ['left', 110, 250],
+    ['right', 490, 250],
+    ['top', 300, 110],
+    ['bottom', 300, 390],
+  ] as const)('resolves the %s band', (edge, x, y) => {
+    expect(resolveEdgeBand(rect, x, y)).toBe(edge);
+  });
+
+  it('includes the band boundary (48px)', () => {
+    expect(resolveEdgeBand(rect, 148, 250)).toBe('left');
+  });
+
+  it('picks the nearest edge in a corner, in pixels', () => {
+    expect(resolveEdgeBand(rect, 130, 105)).toBe('top');
+    expect(resolveEdgeBand(rect, 104, 120)).toBe('left');
+  });
+
+  it('takes a custom band width', () => {
+    expect(resolveEdgeBand(rect, 100 + 60, 250, 64)).toBe('left');
+    expect(resolveEdgeBand(rect, 100 + 60, 250)).toBeNull();
+  });
+});
+
+describe('paneBodyEdgeAt', () => {
+  it('measures the closest pane body, falling back to the pane root', () => {
+    document.body.innerHTML = '';
+    const paneRoot = document.createElement('div');
+    paneRoot.setAttribute('data-pane-root', 'p1');
+    paneRoot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 1000 }) as DOMRect;
+    const body = document.createElement('div');
+    body.setAttribute('data-pane-body', '');
+    body.getBoundingClientRect = () => ({ left: 0, top: 40, width: 400, height: 300 }) as DOMRect;
+    const inner = document.createElement('div');
+    body.appendChild(inner);
+    paneRoot.appendChild(body);
+    document.body.appendChild(paneRoot);
+
+    expect(paneBodyEdgeAt(inner, 200, 50)).toBe('top');
+    expect(paneBodyEdgeAt(inner, 200, 200)).toBeNull();
+
+    const bare = document.createElement('div');
+    paneRoot.appendChild(bare);
+    expect(paneBodyEdgeAt(bare, 990, 500)).toBe('right');
+
+    const orphan = document.createElement('div');
+    expect(paneBodyEdgeAt(orphan, 0, 0)).toBeNull();
   });
 });

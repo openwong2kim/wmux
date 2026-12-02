@@ -727,35 +727,32 @@ select option {
   background: transparent;
 }
 
-/* xterm 6 moved the terminal to a Monaco/VS Code scrollbar that AUTO-HIDES when
-   idle via an INLINE `visibility: hidden` on `.scrollbar` (NOT opacity — that was
-   a red herring), and xterm no longer paints the old `.xterm-viewport` native bar
-   that the `::-webkit-scrollbar` rules above target. Net effect: the terminal had
-   NO visible scrollbar while every other panel showed a persistent one (scrollback
-   itself worked fine). Force the scrollbar always-visible and paint the slider to
-   match the theme so it's consistent with the rest of the UI. */
-.xterm .xterm-scrollable-element > .scrollbar {
-  /* Monaco sets an INLINE `visibility: hidden` on the scrollbar when idle (the
-     real auto-hide mechanism — opacity alone was a red herring). Force it. */
-  visibility: visible !important;
-}
-/* Thin the Monaco bar (default 14px) down to the 6px the rest of the UI uses. */
-.xterm .xterm-scrollable-element > .scrollbar.vertical,
-.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
-  width: 6px !important;
-}
-.xterm .xterm-scrollable-element > .scrollbar.invisible {
+/* xterm 6.1 draws the terminal's scrollbar itself (a Monaco/VS Code bar, 14px
+   wide) instead of the old `.xterm-viewport` native bar that the
+   `::-webkit-scrollbar` rules above target, and it auto-hides that bar when
+   idle by swapping `.xterm-visible` for `.xterm-invisible` (opacity 0). Thin it
+   to the 6px the rest of the UI uses and paint the slider in the same theme
+   colours. xterm also uses `.xterm-invisible` for a bar it does not need, so
+   the bar is kept from auto-hiding only while the pane has scrollback:
+   useTerminal mirrors that as .wmux-has-scrollback on the pane (an empty
+   shell and the alternate buffer of vim, less, htop or Claude Code fullscreen
+   have none). The class names are the ones xterm 6.1 emits
+   (`.xterm-scrollbar`, `.xterm-vertical`, `.xterm-slider`, `.xterm-invisible`);
+   terminalScrollbarCss.test.ts pins them to the installed xterm so a rename
+   cannot silently turn these rules into dead code again. */
+.wmux-has-scrollback .xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-invisible {
   opacity: 1 !important;
   pointer-events: auto !important;
 }
-.xterm .xterm-scrollable-element > .scrollbar > .slider {
-  /* Same colour as the rest of the UI's scrollbar (the ::-webkit-scrollbar above).
-     The real bug was the inline visibility:hidden, NOT the colour. */
-  visibility: visible !important;
+.xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-vertical,
+.xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-vertical > .xterm-slider {
+  width: 6px !important;
+}
+.xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider {
   background: var(--bg-surface) !important;
   border-radius: 3px;
 }
-.xterm .xterm-scrollable-element > .scrollbar > .slider:hover {
+.xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider:hover {
   background: var(--bg-overlay) !important;
 }
 

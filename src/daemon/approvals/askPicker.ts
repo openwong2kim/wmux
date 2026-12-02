@@ -156,7 +156,12 @@ const QUESTION_GUTTER = /^│ ?/;
 const REVIEW_GUTTER = /^│\s*/;
 const SUBMIT_ROW = /^(❯| ) {4}(Submit|Next)$/;
 const FREE_TEXT_PLACEHOLDER = /^Type something\.?$/;
-const ANSWERED_HEADER = "User answered Claude's questions:";
+/**
+ * The header of Claude's answered report, after its reply marker: `User
+ * answered Claude's questions:` (2.1.296) and `Answered Claude's questions:`
+ * (read from the 2.1.333 binary).
+ */
+const ANSWERED_HEADER = /^(?:User a|A)nswered Claude's questions:$/;
 const ANSWERED_ENTRY = /^(?:⎿\s+)?·\s+(.*)$/;
 const CHAT_ROW_LABEL = 'Chat about this';
 /** The preview box's top edge, from its `┌` (drawn on option 1's row). */
@@ -176,7 +181,14 @@ const SEVERAL_QUESTIONS_HINT = /· Tab to switch questions ·/;
 const HINT_MAX_ROWS = 4;
 /** The review screen's own rows: a picker is up even with no hint drawn. */
 const REVIEW_ROWS: ReadonlySet<string> = new Set(['Review your answers', 'Ready to submit your answers?']);
-const DECLINED_HEADER = 'User declined to answer questions';
+/**
+ * The header of Claude's declined report, after its reply marker and
+ * whitespace normalized: `User declined to answer questions` (2.1.296),
+ * `Declined to answer Claude's questions:` (2.1.332, #3564). Up to three
+ * words may sit between "answer" and "questions" so the next rewording
+ * still retires the record; the row must start with the phrase.
+ */
+const DECLINED_HEADER = /^(?:user )?declined to answer(?: \S+){0,3} questions:?$/i;
 /** A rule row carrying the session's name (`/rename`): `────… <name> ─`. */
 const LABELED_RULE = /^─+ \S(?:.*\S)? ─$/;
 
@@ -581,19 +593,26 @@ export function askScreenShape(rawRows: readonly string[], count: number): strin
   return shapes.join(' ');
 }
 
+/** A row's text with Claude's reply marker and surrounding whitespace removed. */
+const replyText = (row: string): string => normalize(row).replace(/^[⏺●]\s*/, '');
+
 /**
  * The grid shows Claude's own report that the question was declined (Esc at
- * the picker: `⏺ User declined to answer questions`, measured on 2.1.296).
+ * the picker: `⏺ User declined to answer questions` on 2.1.296,
+ * `● Declined to answer Claude's questions:` on 2.1.332).
  * Claude draws that reply marker as `⏺` on macOS only and as `●` on Windows
  * and Linux (#3001).
  */
 export function askDeclinedOnScreen(rawRows: readonly string[]): boolean {
-  return rawRows.some((row) => normalize(row.replace(/^[⏺●]\s*/, '')) === DECLINED_HEADER);
+  return rawRows.some((row) => DECLINED_HEADER.test(replyText(row)));
 }
 
-/** How many "User answered Claude's questions:" blocks the grid shows. */
+/** Whether a row is the header of Claude's answered report. */
+const isAnsweredHeader = (row: string): boolean => ANSWERED_HEADER.test(replyText(row));
+
+/** How many answered blocks ("Answered Claude's questions:") the grid shows. */
 export function countAnsweredBlocks(rows: readonly string[]): number {
-  return rows.filter((row) => row.trim().endsWith(ANSWERED_HEADER)).length;
+  return rows.filter(isAnsweredHeader).length;
 }
 
 /**
@@ -634,7 +653,7 @@ function afterAnchor(rows: readonly string[], anchor: readonly string[]): number
 export function lastAnsweredBlock(rows: readonly string[]): string[] | null {
   let at = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i]!.trim().endsWith(ANSWERED_HEADER)) { at = i; break; }
+    if (isAnsweredHeader(rows[i]!)) { at = i; break; }
   }
   if (at < 0) return null;
   const entries: string[][] = [];

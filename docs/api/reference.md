@@ -7,7 +7,7 @@
 
 # wmux API Reference (generated)
 
-> **Generated from wmux v4.17.0 sources.** This file is produced by
+> **Generated from wmux v4.18.0 sources.** This file is produced by
 > `scripts/gen-api-reference.mjs` directly from the code — it lists every
 > RPC method, event type, required capability, and the key event-bus
 > constants exactly as the running daemon sees them. For the hand-curated
@@ -26,7 +26,7 @@ returns `EPERM`. Wire framing: newline-delimited JSON, one object per line.
 
 ## RPC methods
 
-Total: **335** methods (`ALL_RPC_METHODS` in
+Total: **336** methods (`ALL_RPC_METHODS` in
 `src/shared/rpc.ts`). Capability and risk class are read from
 `src/main/mcp/methodCapabilityMap.ts`:
 
@@ -56,6 +56,7 @@ Total: **335** methods (`ALL_RPC_METHODS` in
 | `surface.new` | `wmux.internal` |  |
 | `surface.focus` | `wmux.internal` |  |
 | `surface.close` | `wmux.internal` |  |
+| `surface.move` | `pane.create` | `pane-lifecycle` |
 
 ### `pane`
 

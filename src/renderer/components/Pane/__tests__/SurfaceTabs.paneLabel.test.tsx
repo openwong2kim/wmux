@@ -111,3 +111,46 @@ describe('SurfaceTabs — single-surface pane label fold (#1021)', () => {
     expect(container.querySelector('[data-pane-label-input]')).not.toBeNull();
   });
 });
+
+describe('SurfaceTabs — pane rename error placement', () => {
+  let savedApi: unknown;
+
+  beforeEach(() => {
+    useStore.getState().setPaneLabel(activeWs().rootPane.id, '');
+    const w = window as unknown as { electronAPI?: Record<string, unknown> };
+    savedApi = w.electronAPI;
+    w.electronAPI = {
+      ...(w.electronAPI ?? {}),
+      metadata: { setLabel: () => Promise.reject(new Error('refused')) },
+    };
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    (window as unknown as { electronAPI?: unknown }).electronAPI = savedApi;
+    useStore.getState().setPaneLabel(activeWs().rootPane.id, '');
+  });
+
+  it('renders the error outside the scrolling tab strip, so the strip cannot clip it', async () => {
+    mount([surface('s1', 'WMUX'), surface('s2', 'logs')]);
+    act(() => {
+      paneLabelEl()!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    const input = container.querySelector<HTMLInputElement>('[data-pane-label-input]')!;
+    expect(input).not.toBeNull();
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const error = container.querySelector<HTMLElement>('[data-pane-rename-error]');
+    expect(error).not.toBeNull();
+    // The strip is `relative` (the drop caret's containing block) and scrolls
+    // with overflow-x: auto, so the absolute error must sit outside it, where
+    // its containing block is the pane root, as before #3557.
+    expect(error!.closest('.wmux-surface-tablist')).toBeNull();
+    expect(error!.closest('[role="tablist"]')).toBeNull();
+    expect(input.getAttribute('aria-describedby')).toBe(error!.id);
+  });
+});

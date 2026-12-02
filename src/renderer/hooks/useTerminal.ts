@@ -83,6 +83,7 @@ import { markUserInput, type UserInputTerminal } from '../../shared/terminal/use
 import { ATTACH_SNAPSHOT_MIN_BYTES } from '../../shared/terminal/attachSnapshot';
 import { paneForegroundProbe } from '../terminal/paneForegroundProbe';
 import { attachAltScreenWheel, PAGE_SCROLL_AGENTS } from '../terminal/altScreenWheel';
+import { attachScrollbarVisibility } from '../terminal/scrollbarVisibility';
 import { RestingCursorGuard } from '../terminal/restingCursor';
 import { IncompleteEscapeSplitter, splitIncompleteEscape } from '../../shared/incompleteEscape';
 import { restoreSeam } from '../../shared/restoreSeam';
@@ -2202,6 +2203,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         return slug !== undefined && PAGE_SCROLL_AGENTS.has(slug);
       },
     );
+    // The scrollbar is forced visible only while there is scrollback (globals.css).
+    const detachScrollbarVisibility = attachScrollbarVisibility(terminal, container);
 
     // xterm 자체 네이티브 'paste' 리스너(terminal.element/textarea에 직접 붙어있음)가
     // 아래 Cmd+V/Ctrl+V/Ctrl+Shift+V 핸들러와 겹칠 때만 캡처 단계에서 차단한다. wmux는
@@ -4643,6 +4646,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       detachPlainDragSelect();
       detachWheelSelectionHint();
       detachAltScreenWheel();
+      detachScrollbarVisibility();
       terminal.textarea?.removeEventListener('focus', onTextareaFocus);
       terminal.textarea?.removeEventListener('keydown', onWatchdogKeyDown);
       terminal.element?.removeEventListener('contextmenu', onTerminalContextMenu);

@@ -8,6 +8,8 @@ import { isPrivateBrowserSurface } from '../../../shared/privateBrowser';
 import { useStore } from '../../stores';
 import { RENAME_ACTIVE_TAB_EVENT } from '../../utils/commandActions';
 import { BrowserAgentTabMark } from '../Browser/BrowserAgentControls';
+import { startTabDrag, endTabDrag } from './tabDragSource';
+import { useTabStripDrop } from './tabStripDrop';
 
 /**
  * The work area's tab strip (DESIGN.md "Pane: terminals and work area"): the
@@ -116,6 +118,27 @@ export default function WorkTabs({
     document.addEventListener(RENAME_ACTIVE_TAB_EVENT, onRenameActiveTab);
     return () => document.removeEventListener(RENAME_ACTIVE_TAB_EVENT, onRenameActiveTab);
   }, [readOnly, focused, workspaceId, paneId, surfaces, shownId]);
+  // Work tabs drag the same way terminal tabs do (tabDragSource.ts): the pane
+  // exports as text/plain, and an in-app drop moves this tab (#3547). The
+  // workspace is read at drag time rather than subscribed to, so the strip
+  // does not re-render on every workspace change.
+  const dragStartTimeRef = useRef(0);
+  const handleDragStart = (e: React.DragEvent<HTMLDivElement>, surfaceId: string) => {
+    const workspace = useStore.getState().workspaces.find((w) => w.id === workspaceId);
+    if (!workspace) {
+      e.preventDefault();
+      return;
+    }
+    if (startTabDrag(e, { workspace, paneId, surfaceId })) dragStartTimeRef.current = Date.now();
+  };
+  // Suppress click-after-dragend so a drop elsewhere does not also switch the
+  // shown tab on return (SurfaceTabs.handleTabClick does the same).
+  const handleTabClick = (surfaceId: string) => {
+    if (Date.now() - dragStartTimeRef.current < 200) return;
+    onSelect(surfaceId);
+  };
+  // #3547 — a drop zone for a dragged tab: only work tabs land here.
+  const stripDrop = useTabStripDrop({ workspaceId, paneId, surfaces, ownStrip: 'work', tabIdAttr: 'data-work-tab-id' });
   const expandLabel = expanded ? t('pane.showTerminal') : t('pane.expandWork');
   return (
     <div
@@ -131,7 +154,15 @@ export default function WorkTabs({
       {/* Tabs shrink (titles truncate) before the list overflows; past that it
           scrolls without a bar, which would otherwise take 6px of the 40px
           line and lift the tabs off the strip's bottom edge. */}
-      <div className="wmux-surface-tablist flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
+      <div
+        ref={stripDrop.listRef}
+        className="wmux-surface-tablist relative flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        onDragOver={stripDrop.onDragOver}
+        onDragLeave={stripDrop.onDragLeave}
+        onDrop={stripDrop.onDrop}
+      >
+        {stripDrop.caret}
         {surfaces.map((s) => {
           const title = workTabTitle(s, s.surfaceType === 'board' ? t('company.board') : t('browser.title'));
           const active = s.id === shownId;
@@ -148,7 +179,10 @@ export default function WorkTabs({
                   : 'text-[color-mix(in_srgb,var(--text-main)_50%,transparent)] hover:text-[var(--text-main)] hover:bg-[var(--hover-fill)]'
               }`}
               title={s.surfaceType === 'browser' ? (s.browserUrl || title) : (s.editorFilePath || s.previewFilePath || title)}
-              onClick={() => onSelect(s.id)}
+              draggable={!readOnly && editingId !== s.id}
+              onDragStart={(e) => handleDragStart(e, s.id)}
+              onDragEnd={endTabDrag}
+              onClick={() => handleTabClick(s.id)}
               onDoubleClick={readOnly ? undefined : () => startRename(s)}
             >
               {s.surfaceType === 'browser' && <BrowserAgentTabMark surfaceId={s.id} />}

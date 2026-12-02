@@ -80,6 +80,7 @@ import {
 import KeyConflictConfirm from '../shared/KeyConflictConfirm';
 import { CLAUDE_EFFORT_LEVELS } from '../../../shared/claudeModels';
 import { agentRow, type AgentSlug } from '../../../shared/agentIdentity';
+import { PROMPT_CACHE_TTL_AGENTS, PROMPT_CACHE_TTL_DEFAULT_MINUTES, PROMPT_CACHE_TTL_MAX_MINUTES } from '../FleetView/promptCacheWarmth';
 import {
   agyEffortOf,
   agyFamilyOf,
@@ -3921,6 +3922,8 @@ function TabAppearance() {
   const workspaceSettleIdleDays = useStore((s) => s.workspaceSettle.idleDays);
   const fleetLayout = useStore((s) => s.fleetLayout);
   const setFleetLayout = useStore((s) => s.setFleetLayout);
+  const promptCacheTtl = useStore((s) => s.promptCacheTtlMinutes);
+  const setPromptCacheTtl = useStore((s) => s.setPromptCacheTtlMinutes);
   const setSidebarPosition = useStore((s) => s.setSidebarPosition);
   const multiviewArrangement = useStore((s) => s.multiviewArrangement);
   const setMultiviewArrangement = useStore((s) => s.setMultiviewArrangement);
@@ -4215,6 +4218,27 @@ function TabAppearance() {
               { value: 'board', label: t('fleet.layout.board') },
             ]}
           />
+        </SettingRow>
+        {/* Orders Fleet's Needs you by prompt-cache cool-down. Empty = unknown (stored as 0). */}
+        <SettingRow id="promptcachettl" label={t('settings.promptCacheTtl')} description={t('settings.promptCacheTtlDesc')}>
+          <div className="flex flex-col items-end gap-1.5">
+            {PROMPT_CACHE_TTL_AGENTS.map((slug) => {
+              const name = agentRow(slug)?.display ?? slug;
+              return (
+                <label key={slug} className="flex items-center gap-2 text-[12px] text-[var(--text-sub)]">
+                  <span>{name}</span>
+                  <SettingLimitInput
+                    value={(promptCacheTtl[slug] ?? PROMPT_CACHE_TTL_DEFAULT_MINUTES[slug]) || null}
+                    max={PROMPT_CACHE_TTL_MAX_MINUTES}
+                    label={t('settings.promptCacheTtlAgent', { agent: name })}
+                    noLimitLabel={t('settings.promptCacheTtlNotSet')}
+                    onCommit={(minutes) => setPromptCacheTtl({ ...promptCacheTtl, [slug]: minutes ?? 0 })}
+                  />
+                  <span className="w-7">{t('settings.promptCacheTtlUnit')}</span>
+                </label>
+              );
+            })}
+          </div>
         </SettingRow>
         {/* Main owns the value (it runs the idle rule while the window is
             closed). The field shows it at once and main's reply confirms it. */}

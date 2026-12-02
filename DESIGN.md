@@ -1647,6 +1647,12 @@ a rebindable shortcut with no default key) or the `connectors` route.
   the actions, one muted note for the state ("Installing grants nothing. It
   stays closed until you review its permissions." and so on). A bundle that
   failed to load is listed as a muted line under the list.
+- **Files (commander) layout buttons** (owner-approved 2026-11-30). The
+  one, two and three panel buttons at the foot of its toolbar each draw one
+  small window frame in the text colour (20 × 14px, 1.5px stroke, 3px
+  radius) split by vertical lines into that many panels. Never separate
+  boxes: a lone tall box reads as a missing-glyph box (▯). The pressed
+  layout is the `--selection` fill, never colour.
 - **Settings has no Plugins tab** (2026-10-28): the rail item is the way in.
 - **Narrow sheet** (under 640px): the list stacks over the detail.
 
@@ -1970,6 +1976,13 @@ A pane is a terminal column plus, when it needs one, a work area.
 - **One accent per pane.** The accent bar marks the active tab on whichever
   strip holds the pane's focus; the other strip's active tab keeps the quiet
   bar.
+- **Terminal scrollbar** (owner-approved 2026-11-30). A terminal shows the
+  thin 6px scrollbar the rest of the UI uses, in `--bg-surface`
+  (`--bg-overlay` on hover). While the pane has scrollback it does not
+  auto-hide. It is not drawn when there is nothing to scroll: an empty or
+  cleared shell, or a full-screen program (vim, less, htop, Claude Code
+  fullscreen) on the alternate screen, which has no scrollback. It comes
+  back when the program exits.
 - **Preview tab.** An image or PDF opened from the file tree is a read-only
   preview tab, not an editor tab. Its header is the file name, its path and
   three actions (open in the default app, open the folder, copy the path); its
@@ -2666,6 +2679,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-25 | Owner-approved after the #3507 review: (1) while an approval or question holds the turn, the live footer's dot takes the attention colour (orange), as the sidebar's needs-you mark; (2) Find floats over the transcript's top right instead of taking a row; (3) a new chat's empty state sits right above the composer; (4) a call that a stop or the turn's early end cut short (or whose approval a stop cancelled) reads "Stopped" with a muted step mark, never the done check, and a denied call is left out of its run's sentence and counted apart ("1 denied"); a denied call on its own reads "Denied". Recorded with them: a decided approval's receipt (Allowed, Denied) is muted text with no green or red; chat prose is 14px (headings 16 and 14, code 13); http(s) links in chat answers are clickable and open in the browser | A waiting turn read like a working one; the find row pushed the transcript down; the empty state left the eye at the top while the cursor sat at the bottom; an interrupted or denied call read as done. The receipt colours, prose size and links were visible changes of the same PR not yet written down |
 | 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
 | 2026-11-30 | Owner-approved: theme mode Light \| Dark \| System with one light and one dark theme; System follows the OS appearance live (terminals included) and leaves the app appearance unforced so it can read it; saved sessions migrate to the fixed mode of their theme's polarity | A hand-picked theme ignored the OS's light and dark schedule; nobody's look may change on upgrade |
+| 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 
 ### Desktop conversation view
 

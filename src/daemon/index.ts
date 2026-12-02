@@ -379,6 +379,7 @@ import { selfCheckPeerPid } from '../shared/peerPid';
 import { PANE_INPUT_HIGH_WATER, PANE_LOCK_DAEMON_WAIT_MS, PANE_LOCK_MAX_WAIT_MS, PaneDeliveryLocks, admitPaneInput, writeUnderLock } from './paneDeliveryLock';
 import { UnsentPasteHolds, deliverUnderHold } from './unsentPasteHold';
 import { paneFenceOnInRecord } from './web/paneFenceRecord';
+import { socketSendBufferDiagnostics } from './socketSendBuffer';
 
 // A delivery asks whether the agent the tracker attributes still runs there,
 // not where its binary lives: the image rule (isAgentImage) would refuse a live
@@ -7399,6 +7400,7 @@ function registerRpcHandlers(
       // Explicitly requested diagnostics only: routine health probes stay cheap.
       ...(params?.includeMemory === true ? {
         memory: collectDaemonMemoryDiagnostics(sessionManager.listManagedSessions(), sessionPipes),
+        socketSendBuffers: socketSendBufferDiagnostics(),
       } : {}),
     };
   });
