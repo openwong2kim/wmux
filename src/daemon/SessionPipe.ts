@@ -9,6 +9,7 @@ import type { OutputModeTracker } from './util/outputModeTracker';
 import { readRingTailWithModesAndGeometry, readRingWithModesAndGeometry } from './sessionTextReplay';
 import { enqueueSnapshotJob, generateSnapshotUnqueued, runSmallSnapshotJob, MAX_SCROLLBACK } from './HeadlessSnapshot';
 import { createNativeAllocReporter, isNativeAllocFailure } from '../shared/nativeTerminalCore';
+import { raiseSendBuffer } from './socketSendBuffer';
 import {
   createSessionPipeMarkers,
   type SessionPipeMarkers,
@@ -1034,6 +1035,8 @@ export class SessionPipe {
       // Auth succeeded
       authenticated = true;
       socket.removeListener('data', onAuthData);
+      // Only now: an unauthenticated socket keeps the system's buffer.
+      raiseSendBuffer(socket, 'session');
 
       // Any data after the newline is leftover input — process after setup
       const leftover = authBuffer.subarray(newlineIndex + 1);

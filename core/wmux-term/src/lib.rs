@@ -134,3 +134,6 @@ mod process_table;
 
 #[cfg(all(windows, any(test, all(feature = "native-core", feature = "bindings"))))]
 mod native_pipe_listener;
+
+#[cfg(all(unix, feature = "native-core"))]
+mod socket_buffer;

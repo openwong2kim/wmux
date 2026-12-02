@@ -65,6 +65,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         "process-table-linux-v1".into(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "listen-sockets-v1".into(),
+        // `setSocketSendBuffer(fd, bytes)`: a unix socket's SO_SNDBUF.
+        #[cfg(unix)]
+        "socket-send-buffer-v1".into(),
         #[cfg(windows)]
         "pipe-listener-v1".into(),
         // v1 plus the client token read and the pipe owner check.
@@ -256,6 +259,18 @@ pub fn port_snapshot(env: Env) -> AsyncTask<PortSnapshotTask> {
         refused: None,
         ready: fallible::ready_rejection(env),
     })
+}
+
+/// Raises the kernel send buffer of the unix socket `fd` to at least `bytes`
+/// and returns the size the kernel then reports
+/// (`socket_buffer::raise_send_buffer`). The daemon calls it on the sockets
+/// it accepts.
+#[cfg(unix)]
+#[napi(catch_unwind)]
+pub fn set_socket_send_buffer(fd: i32, bytes: u32) -> Result<u32> {
+    crate::socket_buffer::raise_send_buffer(fd, bytes as usize)
+        .map(|size| u32::try_from(size).unwrap_or(u32::MAX))
+        .map_err(|error| Error::from_reason(format!("SO_SNDBUF: {error}")))
 }
 
 struct Size {
