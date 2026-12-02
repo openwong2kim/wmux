@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 
 const META_VERSION = 1;
 /** Bytes before `length` that the sidecar's checksum covers. */
-const TAIL_CHECK_BYTES = 4096;
+export const TAIL_CHECK_BYTES = 4096;
 /** A sidecar is a few dozen bytes; anything larger is not one. */
 const META_MAX_BYTES = 1024;
 
@@ -55,11 +55,17 @@ export function bufferMetaPath(bufPath: string): string {
   return `${bufPath}.meta`;
 }
 
-/** The sidecar for the file `file` whose committed bytes end with `ring` (the whole window). */
-export function encodeBufferMeta(length: number, ring: Buffer, file: BufferFileId): string {
-  const tail = ring.subarray(Math.max(0, ring.length - TAIL_CHECK_BYTES));
+/**
+ * The sidecar for the file `file` whose committed bytes end at `length` with
+ * the ring's `window` bytes; `newest` holds at least the last
+ * min(window, TAIL_CHECK_BYTES) of them.
+ */
+export function encodeBufferMeta(length: number, window: number, newest: Buffer, file: BufferFileId): string {
+  const tailLen = Math.min(window, TAIL_CHECK_BYTES);
+  if (newest.length < tailLen) throw new RangeError('encodeBufferMeta: fewer newest bytes than the checksum covers');
+  const tail = newest.subarray(newest.length - tailLen);
   const meta: BufferDumpMeta = {
-    v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailHash: hashTail(tail),
+    v: META_VERSION, length, window, tailLen, tailHash: hashTail(tail),
     ino: file.ino.toString(), birth: file.birthtimeNs.toString(),
   };
   return JSON.stringify(meta);

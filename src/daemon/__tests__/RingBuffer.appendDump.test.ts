@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +56,22 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(fs.readFileSync(file).equals(stream)).toBe(true);
     expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
     expect(JSON.parse(fs.readFileSync(bufferMetaPath(file), 'utf8'))).toMatchObject({ v: 1, length: 13_000, window: 13_000 });
+  });
+
+  it.skipIf(skip || engine !== 'rust')('an append reads only the new bytes from the native ring, never a copy of the whole ring', async () => {
+    const ring = new RingBuffer(1024 * 1024, 'rust', { compress: true });
+    ring.write(chunk(1, 900_000));
+    await ring.dumpToFile(file);
+    const native = (ring as unknown as { native: { readAll(): Buffer; readAllAsync(): Promise<Buffer>; readTail(from: number): unknown } }).native;
+    const whole = [vi.spyOn(native, 'readAll'), vi.spyOn(native, 'readAllAsync')];
+    const tail = vi.spyOn(native, 'readTail');
+    ring.write(chunk(2, 30_000));
+    await ring.dumpToFile(file);
+    expect(tail).toHaveBeenCalledTimes(1);
+    for (const spy of whole) expect(spy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
+    ring.dispose();
   });
 
   it.skipIf(skip)('keeps the file under twice the ring and rewrites it once the older bytes fill a window', async () => {
