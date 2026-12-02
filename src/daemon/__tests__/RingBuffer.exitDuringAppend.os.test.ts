@@ -5,9 +5,10 @@ import path from 'node:path';
 
 // An exit (shutdown timeout, uncaughtException) can run the sync exit dump
 // while an async append still holds the `.buf` open. Windows refuses to rename
-// over an open file; that refusal is reproduced here: renameSync onto a `.buf`
-// an append holds open fails with EPERM. The append can be paused right after
-// it opened the file. Everything else is the real filesystem.
+// over an open file; that refusal is reproduced here when the platform is
+// win32: renameSync onto a `.buf` an append holds open fails with EPERM. The
+// append can be paused right after it opened the file. Everything else is the
+// real filesystem.
 const held = vi.hoisted(() => ({ paths: new Set<string>(), gate: null as Promise<void> | null }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
@@ -25,7 +26,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>();
   const renameSync = ((from: string, to: string) => {
-    if (held.paths.has(String(to))) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
+    if (process.platform === 'win32' && held.paths.has(String(to))) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
     real.renameSync(from, to);
   }) as typeof real.renameSync;
   return { ...real, default: { ...real, renameSync }, renameSync };
@@ -46,7 +47,12 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-exit-append-'));
   file = path.join(dir, 'p1.buf');
 });
+const realPlatform = process.platform;
+function setPlatform(p: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: p, configurable: true });
+}
 afterEach(() => {
+  setPlatform(realPlatform);
   held.gate = null;
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -57,9 +63,16 @@ function chunk(tag: number, n: number): Buffer {
   return b;
 }
 
-describe.each(['node', 'rust'] as const)('sync exit dump during an async append (%s ring)', (engine) => {
-  it.skipIf(engine === 'rust' && !rustRingAvailable && !RUST_PROMISED)('appends in place instead of renaming over the open file', async () => {
+const CASES = (['node', 'rust'] as const).flatMap((engine) => (['win32', 'linux'] as const).map((platform) => ({ engine, platform })));
+
+describe.each(CASES)('sync exit dump during an async append ($engine ring, $platform)', ({ engine, platform }) => {
+  // The linux case renames over a file a handle holds, which only POSIX allows.
+  it.skipIf((engine === 'rust' && !rustRingAvailable && !RUST_PROMISED) || (platform === 'linux' && realPlatform === 'win32'))(platform === 'win32'
+    ? 'appends in place instead of renaming over the open file'
+    : 'rewrites the file, which the append keeps open', async () => {
+    setPlatform(platform);
     const ring = new RingBuffer(64 * 1024, engine);
+    expect(ring.backend).toBe(engine);
     ring.write(chunk(1, 5_000));
     await ring.dumpToFile(file);
     const ino = fs.statSync(file).ino;
@@ -72,7 +85,8 @@ describe.each(['node', 'rust'] as const)('sync exit dump during an async append 
 
     ring.write(chunk(3, 300));
     ring.dumpToFileSyncAtomic(file);
-    expect(fs.statSync(file).ino).toBe(ino);
+    if (platform === 'win32') expect(fs.statSync(file).ino).toBe(ino);
+    else expect(fs.statSync(file).ino).not.toBe(ino);
     expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
 
     // Had the process lived on, the paused append finishes and the next dump

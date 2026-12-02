@@ -872,8 +872,11 @@ export class RingBuffer {
     const data = this.readAll();
     // An exit during an async append (shutdown timeout, uncaughtException):
     // that append still holds the `.buf` open, and Windows cannot rename over
-    // an open file. Append after the same committed bytes instead.
-    if (this.appendingTo === filePath && this.appendSync(filePath, data, end)) return;
+    // an open file. Append after the same committed bytes instead. Elsewhere
+    // the rename is safe (the append keeps the replaced file), while an append
+    // here could still meet the async append's truncate if it is already
+    // queued on the thread pool.
+    if (process.platform === 'win32' && this.appendingTo === filePath && this.appendSync(filePath, data, end)) return;
     const tmpPath = `${filePath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
       writeFileSync(tmpPath, data, { mode: 0o600 });
