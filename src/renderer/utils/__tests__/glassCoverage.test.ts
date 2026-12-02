@@ -13,6 +13,7 @@ import {
   GLASS_MAX_COVERAGE,
   GLASS_MIN_CONTRAST,
   GLASS_FLOOR,
+  MACOS_WORST_BACKDROP,
   glassContrast,
   glassCoverage,
   glassFloor,
@@ -50,8 +51,8 @@ function appearanceOf(id: BuiltinThemeId): 'dark' | 'light' {
 
 // Invariants, not per-look outcomes: a token edit may move a look in or out of
 // glass, and these still hold.
-function meets(tokens: GlassTokens, appearance: 'dark' | 'light', coverage: GlassCoverage): boolean {
-  const c = glassContrast(tokens, worstBackdrop(appearance), coverage);
+function meets(tokens: GlassTokens, appearance: 'dark' | 'light', coverage: GlassCoverage, platform: GlassPlatform): boolean {
+  const c = glassContrast(tokens, worstBackdrop(appearance, platform), coverage);
   return (Object.keys(GLASS_MIN_CONTRAST) as Array<keyof typeof GLASS_MIN_CONTRAST>).every((tier) => c[tier] >= GLASS_MIN_CONTRAST[tier]);
 }
 
@@ -70,17 +71,17 @@ describe('glassCoverage over every built-in look', () => {
           expect(coverage.frame).toBeGreaterThanOrEqual(floor.frame);
           expect(coverage.frame).toBeLessThanOrEqual(GLASS_MAX_COVERAGE);
           // Every target, in the frame and the sidebar.
-          const c = glassContrast(tokens, worstBackdrop(appearance), coverage);
+          const c = glassContrast(tokens, worstBackdrop(appearance, platform), coverage);
           for (const [tier, floor] of Object.entries(GLASS_MIN_CONTRAST) as Array<[keyof typeof GLASS_MIN_CONTRAST, number]>) {
             expect(c[tier], `${id} ${level} ${tier}`).toBeGreaterThanOrEqual(floor);
           }
           // The smallest such frame: one step less misses a target.
           if (coverage.frame > floor.frame) {
-            expect(meets(tokens, appearance, { ...coverage, frame: coverage.frame - 1 })).toBe(false);
+            expect(meets(tokens, appearance, { ...coverage, frame: coverage.frame - 1 }, platform)).toBe(false);
           }
         } else {
           for (let frame = floor.frame; frame <= GLASS_MAX_COVERAGE; frame++) {
-            expect(meets(tokens, appearance, { frame, sheet: floor.sheet }), `${frame}%`).toBe(false);
+            expect(meets(tokens, appearance, { frame, sheet: floor.sheet }, platform), `${frame}%`).toBe(false);
           }
         }
       });
@@ -134,16 +135,51 @@ describe('glassCoverage over every built-in look', () => {
     }
   });
 
-  it('on macOS, keeps a look opaque exactly where Windows does', () => {
-    // Same backdrop model and cap, and the macOS floors sit at or under the
-    // Windows ones except the hued sheet, which the frame decides nothing on.
+  // The same on macOS, where a look is judged over the measured materials'
+  // bound: every dark look shows glass, and the light ones need less frame.
+  const EXPECTED_MACOS: Record<BuiltinThemeId, [number, number, number] | null> = {
+    tint: [61, 6, 5],
+    zinc: [68, 6, 5],
+    graphite: [69, 6, 5],
+    paper: null,
+    'amber-line': [62, 6, 5],
+    mono: [77, 6, 5],
+    'mono-light': null,
+    amber: [75, 6, 5],
+    'catppuccin-mocha': [77, 20, 12],
+    monochrome: [80, 6, 5],
+    'stars-and-stripes': [80, 20, 12],
+    'red-dynasty': [80, 20, 12],
+    nightowl: [81, 6, 5],
+    'gruvbox-dark-hard': [76, 6, 5],
+    void: [85, 6, 5],
+    hinomaru: [57, 4, 3],
+    taegeuk: [59, 4, 3],
+  };
+
+  it('pins each look on macOS: only Paper and Mono Light are opaque', () => {
+    expect(Object.keys(EXPECTED_MACOS).sort()).toEqual([...THEMES].sort());
     for (const id of THEMES) {
-      for (const level of ['soft', 'clear'] as const) {
-        const win = glassCoverage(tokensOf(id), appearanceOf(id), level, 'win32', id);
-        const mac = glassCoverage(tokensOf(id), appearanceOf(id), level, 'darwin', id);
-        expect(mac === null, `${id} ${level}`).toBe(win === null);
+      const want = EXPECTED_MACOS[id];
+      for (const [level, sheet] of [['soft', want?.[1]], ['clear', want?.[2]]] as const) {
+        const got = glassCoverage(tokensOf(id), appearanceOf(id), level, 'darwin', id);
+        expect(got, `${id} ${level}`).toEqual(want ? { frame: want[0], sheet } : null);
       }
     }
+  });
+
+  it('judges a macOS look over the measured bound, a Windows one over white or black', () => {
+    expect(worstBackdrop('dark', 'darwin')).toBe(MACOS_WORST_BACKDROP);
+    expect(worstBackdrop('light', 'darwin')).toBe(MACOS_WORST_BACKDROP);
+    expect(worstBackdrop('dark', 'win32')).toBe('#FFFFFF');
+    expect(worstBackdrop('dark')).toBe('#FFFFFF');
+    expect(worstBackdrop('light', 'win32')).toBe('#000000');
+    // The bound sits past both measured materials in every channel: above the
+    // dark one at its brightest (#59575A) and below the light one at its darkest (#C2CACB).
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const bound = rgb(MACOS_WORST_BACKDROP);
+    rgb('#59575A').forEach((v, i) => expect(bound[i]).toBeGreaterThan(v));
+    rgb('#C2CACB').forEach((v, i) => expect(bound[i]).toBeLessThan(v));
   });
 });
 

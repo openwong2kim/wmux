@@ -15,6 +15,17 @@
 // never lets that much through; the bound is conservative on purpose. With a
 // white window behind the dark Tint look, the old fixed 30%/6% measured
 // #666668 under the sidebar and secondary text at about 2.3:1.
+//
+// Both macOS materials were measured (#3283, macOS 26.4, built-in display,
+// Reduce Transparency off) with a solid window right behind the bare
+// `sidebar` material: the dark one shows #525657 over white and #26292A over
+// black (about 17.5% of the backdrop through), the light one #E2E4E5 and
+// #C9CBCD (about 10%). Over any colour the dark material stays at or under
+// #59575A in every channel and the light one at or over #C2CACB. A look on
+// macOS is judged over mid-grey #808080 instead of white or black: well past
+// both, a margin for other displays, versions and settings, not a guarantee.
+// The glass gate (shouldUseGlass) only shows glass once the app's appearance
+// matches the look, so a look never sits on the other material.
 
 import { getContrastRatio, mixHex } from '../tailwindPalette';
 import type { WindowGlassLevel } from '../../shared/windowGlass';
@@ -99,8 +110,15 @@ export function glassFloor(
   return GLASS_FLOOR[platform][appearance][level];
 }
 
-/** The backdrop that costs a look the most contrast: white behind dark, black behind light. */
-export function worstBackdrop(appearance: 'dark' | 'light'): string {
+/** What the measured macOS materials show at worst, with a margin (header comment). */
+export const MACOS_WORST_BACKDROP = '#808080';
+
+/**
+ * The backdrop that costs a look the most contrast: on Windows, white behind
+ * dark and black behind light; on macOS, the measured materials' bound.
+ */
+export function worstBackdrop(appearance: 'dark' | 'light', platform: GlassPlatform = 'win32'): string {
+  if (platform === 'darwin') return MACOS_WORST_BACKDROP;
   return appearance === 'dark' ? '#FFFFFF' : '#000000';
 }
 
@@ -154,7 +172,7 @@ export function glassCoverage(
   theme?: string | null,
 ): GlassCoverage | null {
   const floor = glassFloor(platform, appearance, level, theme);
-  const backdrop = worstBackdrop(appearance);
+  const backdrop = worstBackdrop(appearance, platform);
   for (let frame = floor.frame; frame <= GLASS_MAX_COVERAGE; frame++) {
     const coverage = { frame, sheet: floor.sheet };
     if (legible(tokens, backdrop, coverage)) return coverage;
