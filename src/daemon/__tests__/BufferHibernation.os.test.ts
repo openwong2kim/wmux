@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { RingBuffer } from '../RingBuffer';
+import { readBufferDump } from '../bufferDumpFile';
 import { loadNativeTerminalCore } from '../../shared/nativeTerminalCore';
 import { StateWriter } from '../StateWriter';
 import { createBufferHibernation, hibernationBlocker, type BufferHibernationDeps } from '../BufferHibernation';
@@ -395,7 +396,8 @@ describe.each(ENGINES)('buffer hibernation (%s ring)', (engine) => {
       fs.chmodSync(bufPath, 0o600);
       expect(ring.readAll().equals(stream)).toBe(true);
       await ring.dumpToFile(bufPath);
-      expect(fs.statSync(bufPath).size).toBe(capacity);
+      expect(readBufferDump(bufPath).equals(stream)).toBe(true);
+      expect(fs.statSync(bufPath).size).toBeLessThan(2 * capacity);
     },
   );
 

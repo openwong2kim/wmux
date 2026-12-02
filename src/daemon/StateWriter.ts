@@ -650,14 +650,15 @@ export class StateWriter {
     }
   }
 
-  /** Remove orphaned .buf files not referenced by any session. */
+  /** Remove orphaned .buf files (and their .buf.meta sidecars) not referenced by any session. */
   cleanOrphanedBuffers(activeIds: Set<string>): void {
     const dir = path.join(path.dirname(this.filePath), 'buffers');
     if (!fs.existsSync(dir)) return;
     try {
       for (const file of fs.readdirSync(dir)) {
-        if (!file.endsWith('.buf')) continue;
-        const id = file.replace(/\.buf$/, '');
+        const match = /^(.*)\.buf(?:\.meta)?$/.exec(file);
+        if (!match) continue;
+        const id = match[1];
         if (!activeIds.has(id)) {
           try { fs.unlinkSync(path.join(dir, file)); } catch { /* ignore */ }
         }
