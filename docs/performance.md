@@ -19,6 +19,13 @@ are reported as unavailable rather than as using zero memory.
   (`daemon.memory`). Closed/replaced pipes do not retain their historical peak.
   Tee bytes cover chunks waiting to enter the snapshot parser; chunks already
   being parsed and socket/kernel/renderer queues are separate.
+  Each session also reports its viewer hold: past 1 MiB of live output queued
+  to a viewer that lags, the daemon stops reading that pane's output until the
+  viewer catches up (at most 500 ms per hold), so the program waits in its own
+  write. The counters are holds taken and their total time, holds let go at
+  that limit, holds let go by a timer that fired late after the machine slept,
+  and why the last hold ended. Doctor prints one "viewer holds" line when any
+  were taken.
 - **Process trees (macOS/Linux):** one bounded `ps` sample groups the app,
   daemon, daemon descendants (shells, agents and MCP servers), Chrome descendants
   of the app, and other app children (`performance.processMemory`). Each PID

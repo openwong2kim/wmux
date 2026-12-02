@@ -113,6 +113,11 @@ export function renderMemoryDiagnostics(
       daemon.sessions.reduce((total, session) => total + session[key], 0);
     lines.push(`  rings: ${mib(sum('ringStoredBytes'))} stored / ${mib(sum('ringAllocatedBytes'))} allocated / ${mib(sum('ringCapacityBytes'))} ceiling`);
     lines.push(`  output queues: ${mib(sum('socketQueuedBytes'))} socket / ${mib(sum('resyncQueuedBytes'))} resync tee`);
+    const holding = daemon.sessions.filter((session) => (session.holds ?? 0) > 0);
+    if (holding.length) {
+      const total = (key: 'holds' | 'heldMs' | 'deadlineReleases' | 'wakeReleases') => holding.reduce((n, session) => n + (session[key] ?? 0), 0);
+      lines.push(`  viewer holds: ${total('holds')} in ${holding.length} pane(s), ${total('heldMs')} ms held; ${total('deadlineReleases')} let go at the deadline, ${total('wakeReleases')} after a sleep`);
+    }
     if (daemon.hibernation) {
       const failures = daemon.hibernation.wakeFailures ? `; ${daemon.hibernation.wakeFailures} wake(s) could not read the .buf` : '';
       lines.push(`  hibernated idle panes: ${daemon.hibernation.sessions} (${mib(daemon.hibernation.freedBytes)} ring memory freed${failures})`);

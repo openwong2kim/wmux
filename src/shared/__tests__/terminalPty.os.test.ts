@@ -471,3 +471,84 @@ describe('RustPty console window owner (Windows sign-in pickers)', () => {
     expect(setParentWindow).not.toHaveBeenCalled();
   });
 });
+
+describe('RustPty output holds', () => {
+  /** The `paused` argument of each read since the last call. */
+  const reads = () => transport.read.mock.calls.splice(0).map(([paused]) => paused as boolean);
+  const spawnHeldWith = (...reasons: string[]) => {
+    const pty = spawnTerminalPty('sh', [], { handleFlowControl: true }) as TerminalPty;
+    for (const reason of reasons) pty.hold?.(reason);
+    return pty;
+  };
+
+  it('reads nothing while any reason holds, and reads again once the last one is released', async () => {
+    const pty = spawnHeldWith('viewer:a');
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+    pty.release?.('viewer:a');
+    await tick();
+    expect(pty.outputHeld).toBe(false);
+    expect(reads()).toEqual([false]);
+  });
+
+  it('keeps XON/XOFF and a viewer hold apart: neither releases the other', async () => {
+    const pty = spawnHeldWith('viewer:a');
+    pty.write('\x13'); // XOFF: the flow reason
+    pty.write('\x11'); // XON drops only the flow reason
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+    pty.write('\x13');
+    pty.release?.('viewer:a'); // the viewer lets go; XOFF still holds
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+    pty.write('\x11');
+    await tick();
+    expect(reads()).toEqual([false]);
+  });
+
+  it('a release names its own reason: another pipe\'s late release leaves this hold', async () => {
+    const pty = spawnHeldWith('viewer:new');
+    pty.release?.('viewer:old');
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+  });
+
+  it('does not spin while held: a wake reads once and schedules nothing', async () => {
+    spawnHeldWith('viewer:a');
+    wake(); await tick(); await tick(); await tick();
+    expect(reads()).toEqual([true]);
+  });
+
+  it('clears every reason when the child exits, and delivers the last output and the exit', async () => {
+    const pty = spawnHeldWith('viewer:a', 'flow');
+    const exit = vi.fn(); pty.onExit(exit);
+    transport.read.mockReturnValueOnce({ ...idle, childExited: true })
+      .mockReturnValueOnce({ ...idle, data: Buffer.from('last'), childExited: true })
+      .mockReturnValue({ ...idle, eof: true, childExited: true, exitCode: 0 });
+    const data: string[] = []; pty.onData((text) => data.push(text));
+    wake(); await tick(); await tick(); await tick();
+    expect(reads().slice(0, 2)).toEqual([true, false]);
+    expect(data.join('')).toBe('last');
+    expect(exit).toHaveBeenCalledOnce();
+  });
+
+  it('still writes input while held', async () => {
+    const pty = spawnHeldWith('viewer:a');
+    pty.write('\x03');
+    wake(); await tick();
+    expect(transport.write).toHaveBeenCalled();
+    expect(Buffer.from(transport.write.mock.calls[0][0] as Uint8Array).toString()).toBe('\x03');
+  });
+
+  it('takes no hold after it ended', async () => {
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    transport.read.mockReturnValue({ ...idle, eof: true, childExited: true, exitCode: 0 });
+    wake(); await tick();
+    pty.hold?.('viewer:a');
+    expect(pty.outputHeld).toBe(false);
+  });
+});

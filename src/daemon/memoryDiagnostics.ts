@@ -39,6 +39,7 @@ export function collectDaemonMemoryDiagnostics(
       ringLifetimeBytes: ringBuffer.totalBytesWritten,
       ...(pipes.get(meta.id)?.getMemoryDiagnostics() ?? {
         socketQueuedBytes: 0, socketPeakQueuedBytes: 0, resyncQueuedBytes: 0,
+        held: false, holds: 0, heldMs: 0, deadlineReleases: 0, wakeReleases: 0, lastReleaseReason: null,
       }),
       ...(ringBuffer.isHibernated ? { ringHibernated: true } : {}),
     })),

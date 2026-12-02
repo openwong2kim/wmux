@@ -153,6 +153,20 @@ describe('memory diagnostics', () => {
     expect(text).toContain('event loop: 4.2% busy since the daemon started');
   });
 
+  it('shows the viewer holds, and accepts a session without them (an older daemon) but not malformed ones', () => {
+    const base = { pid: 2, rssBytes: 0, heapUsedBytes: 0, heapTotalBytes: 0, externalBytes: 0, arrayBuffersBytes: 0 };
+    const session = { id: 's', state: 'attached', ringStoredBytes: 0, ringAllocatedBytes: 0, ringCapacityBytes: 0, socketQueuedBytes: 0, socketPeakQueuedBytes: 0, resyncQueuedBytes: 0 };
+    const holds = { held: false, holds: 19, heldMs: 8844, deadlineReleases: 1, wakeReleases: 2, lastReleaseReason: 'drain' };
+    const daemon = { ...base, sessions: [{ ...session, ...holds }, { ...session, id: 't', ...holds, holds: 0, heldMs: 0, deadlineReleases: 0, wakeReleases: 0 }, session] };
+    expect(isDaemonMemoryDiagnostics(daemon)).toBe(true);
+    const text = renderMemoryDiagnostics(undefined, daemon, { available: false, reason: 'n/a' });
+    expect(text).toContain('viewer holds: 19 in 1 pane(s), 8844 ms held; 1 let go at the deadline, 2 after a sleep');
+    expect(renderMemoryDiagnostics(undefined, { ...base, sessions: [session] }, { available: false, reason: 'n/a' })).not.toContain('viewer holds');
+    for (const bad of [{ holds: -1 }, { held: 'yes' }, { heldMs: 'x' }]) {
+      expect(isDaemonMemoryDiagnostics({ ...base, sessions: [{ ...session, ...holds, ...bad }] })).toBe(false);
+    }
+  });
+
   it('rejects malformed read counters from a mixed-version daemon', () => {
     const base = { pid: 2, rssBytes: 0, heapUsedBytes: 0, heapTotalBytes: 0, externalBytes: 0, arrayBuffersBytes: 0, sessions: [] };
     for (const bad of [{ screenReads: { screen: null } }, { screenParses: { pane: { parses: 1 } } },
