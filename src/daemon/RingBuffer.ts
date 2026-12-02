@@ -102,6 +102,12 @@ const MAX_GEOMETRY_MARKS = 256;
 /** Raw size of one closed chunk of a compressed ring (see `compress`). Terminal
  *  output shrinks ~11× at this size; smaller chunks compress worse. */
 const RING_CHUNK_BYTES = 256 * 1024;
+/**
+ * The most bytes a `.buf` append reads with readTail, on the JS thread (a
+ * compressed rust ring decompresses them there, about 1 ms for 2 MiB). A
+ * bigger delta is read whole with readAllAsync, decompressed in a worker.
+ */
+export const SYNC_TAIL_MAX_BYTES = 2 * 1024 * 1024;
 // Quality 1: ~900 MB/s to compress and ~1.2 GB/s to read back, so a write
 // pays well under a millisecond per chunk and an 8 MB readAll() a few.
 const RING_CHUNK_BROTLI = {
@@ -740,14 +746,23 @@ export class RingBuffer {
     }
     const fresh = file ? end - file.end : -1;
     const window = this.size;
-    if (!full && file && intact && fresh > 0 && file.fileBytes + fresh < 2 * window) {
+    if (!full && file && intact && fresh > 0 && fresh <= window && file.fileBytes + fresh < 2 * window) {
       // Only the bytes the file lacks, and enough of the newest for the
-      // sidecar's checksum, read with `end` (same synchronous step). Null:
-      // some were dropped from the ring before reaching the file.
-      const tail = this.readTail(Math.min(file.end, end - Math.min(window, TAIL_CHECK_BYTES)));
-      if (tail) {
+      // sidecar's checksum, read with `end` (same synchronous step). A big
+      // delta, or a core without readTail, is read whole off the JS thread.
+      const from = Math.min(file.end, end - Math.min(window, TAIL_CHECK_BYTES));
+      let newest: Buffer | null;
+      if (this.native?.readAllAsync && (!this.native.readTail || end - from > SYNC_TAIL_MAX_BYTES)) {
+        const all = await this.native.readAllAsync();
+        if (this.disposed) return;
+        newest = all.subarray(all.length - (end - from));
+      } else {
+        // Null while the `.buf` cannot be read back (readTail).
+        newest = this.readTail(from)?.data ?? null;
+      }
+      if (newest) {
         try {
-          await this.appendDump(filePath, file, tail.data, fresh, window, end, mutations);
+          await this.appendDump(filePath, file, newest, fresh, window, end, mutations);
           return;
         } catch {
           // appendDump forgot the file's state: rewrite it whole, as of now.
