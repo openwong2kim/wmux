@@ -1397,6 +1397,8 @@ export const pl = {
   'fleet.empty': 'Brak działających agentów',
   'fleet.needsAttention': '{count} potrzebuje Cię',
   'fleet.needsYourInput': 'Potrzebuje Twojej odpowiedzi',
+  'fleet.cacheWarmUntil': 'Pamięć podręczna aktywna do {time}',
+  'fleet.cacheLikelyCold': 'Pamięć podręczna prawdopodobnie wygasła',
   'fleet.jumpHint': 'przejdź do agenta',
   'fleet.close': 'Zamknij panel floty',
 
@@ -3941,6 +3943,9 @@ export const pl = {
   'settings.attentionBlinkFinishedDesc': 'Zakończona tura, której jeszcze nie oglądano, pokazuje małą kropkę zamiast ramki „potrzebuje cię”. Mrugnij raz sprawia też, że wiersz mignie po zakończeniu.',
   'settings.fleetLayout': 'Układ Floty',
   'settings.fleetLayoutDesc': 'Pokazuj Flotę jako jedną listę wymagających uwagi albo jako tablicę z kolumnami Pracuje, Czeka na Ciebie, Zakończone i Bezczynny. Ten sam przełącznik jest w nagłówku Floty.',
+  'settings.promptCacheTtl': 'Czas życia pamięci podręcznej promptu',
+  'settings.promptCacheTtlDesc': 'Ile minut pamięć podręczna promptu agenta pozostaje aktywna, gdy czeka na Ciebie. Flota stawia na górze listy Czeka na Ciebie agenta, którego pamięć wygaśnie najwcześniej, a podpowiedź mówi do kiedy. 0 oznacza nieznane: ten agent zachowuje zwykłą kolejność. Claude Code domyślnie 5: według code.claude.com/docs/en/prompt-caching to godzina w subskrypcji Claude w ramach limitu planu i pięć minut przy kredytach, kluczu API lub dostawcy chmury. Ustaw 60, jeśli Claude Code działa w subskrypcji. Codex i Gemini nie publikują tej wartości dla swoich CLI, więc są nieustawione.',
+  'settings.promptCacheTtlAgent': '{agent}: czas życia pamięci podręcznej promptu w minutach',
   'settings.attentionBlinkFinishedDot': 'Tylko kropka',
   'settings.attentionBlinkFinishedPulse': 'Mrugnij raz',
   'settings.windowGlass': 'Szkło okna',

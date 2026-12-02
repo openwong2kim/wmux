@@ -901,6 +901,10 @@ export type FleetLayout = 'list' | 'board';
 /** How the Fleet list groups the rows below Needs you: by status (default) or by device. */
 export type FleetGroupBy = 'status' | 'device';
 
+/** Per-agent prompt-cache lifetime overrides in minutes (0 = unknown). An
+ *  agent missing here uses Fleet's documented default, if it has one. */
+export type PromptCacheTtlMinutes = Partial<Record<AgentSlug, number>>;
+
 /** One app window's slice of the session. A workspace belongs to exactly one
  *  window. Bounds live in window-state.json, not here. */
 export interface SessionWindow {
@@ -1174,6 +1178,8 @@ export interface SessionData {
   fleetLayout?: FleetLayout;
   /** How the Fleet list groups its rows: by status (default) or by device. */
   fleetGroupBy?: FleetGroupBy;
+  /** Prompt-cache lifetime overrides that order Fleet's Needs you rows. */
+  promptCacheTtlMinutes?: PromptCacheTtlMinutes;
   /** Categories whose surface actions are suppressed (#516). */
   mutedNotificationCategories?: NotificationCategory[];
   customKeybindings?: CustomKeybinding[];

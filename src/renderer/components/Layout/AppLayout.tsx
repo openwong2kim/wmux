@@ -517,6 +517,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     claudeResumeOnStart: state.claudeResumeOnStart,
     fleetLayout: state.fleetLayout,
     fleetGroupBy: state.fleetGroupBy,
+    promptCacheTtlMinutes: state.promptCacheTtlMinutes,
     mutedNotificationCategories: state.mutedNotificationCategories,
     customKeybindings: state.customKeybindings,
     shortcutOverrides: state.shortcutOverrides,

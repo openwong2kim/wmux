@@ -49,6 +49,11 @@ interface FleetCardProps {
   device?: string;
   /** The row sits under its own device's head: no "@host" origin glyph. */
   hideHost?: boolean;
+  /** When this waiting agent's prompt cache is expected to go cold
+   *  (promptCacheWarmth); absent → no cache tooltip. */
+  cacheWarmUntil?: number;
+  /** Fleet's minute clock, read against `cacheWarmUntil`. */
+  now?: number;
 }
 
 // TASK-6 — a bare process image ("claude.exe", "node.exe") shortened to a human
@@ -174,7 +179,7 @@ export function FleetCardEvidenceBadge({ task, id }: { task: Task | undefined; i
 }
 
 /** One agent's row. Terminal output belongs in the detail area, never here. */
-function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onFocus, ticketTitle, ticketLine, errorLine, onInspect, device, hideHost }: FleetCardProps) {
+function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onFocus, ticketTitle, ticketLine, errorLine, onInspect, device, hideHost, cacheWarmUntil, now }: FleetCardProps) {
   const t = useT();
   const evidenceId = useId();
   const icon = AGENT_STATUS_ICON[card.agentStatus];
@@ -235,6 +240,11 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
   // Name, status, place, and what it asks (or the error it printed), clipped:
   // the verb and the rest of the row are one arrow key away in the detail.
   const said = !usageLimit && (line.kind === 'question' || line.kind === 'error') ? clipForLabel(detail) : '';
+  // Hover only: when the waiting agent's prompt cache is expected to go cold.
+  const cacheHint = cacheWarmUntil === undefined ? undefined
+    : cacheWarmUntil > (now ?? Date.now())
+      ? t('fleet.cacheWarmUntil', { time: new Date(cacheWarmUntil).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' }) })
+      : t('fleet.cacheLikelyCold');
 
   return (
     <button
@@ -244,6 +254,8 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
       aria-describedby={card.agentStatus === 'complete' && evidenceTask ? evidenceId : undefined}
       aria-label={[displayName, statusLabel, card.workspaceName, device ?? card.remote?.hostLabel,
         changed ? t('fleet.changedSinceSeen') : '', said].filter(Boolean).join(', ')}
+      title={cacheHint}
+      data-fleet-cache={cacheWarmUntil === undefined ? undefined : cacheWarmUntil > (now ?? Date.now()) ? 'warm' : 'cold'}
       tabIndex={focused ? 0 : -1}
       onFocus={onFocus}
       onClick={() => (checks && onInspect ? onInspect(card) : onJump(card))}

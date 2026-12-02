@@ -33,6 +33,7 @@ import { fleetChangedSinceSeen, type FleetSeenEntry } from '../../stores/slices/
 import { pollTail, tailForPtyOrDaemon } from '../../utils/terminalTail';
 import { onTerminalRegistered } from '../../hooks/useTerminal';
 import FleetCard from './FleetCard';
+import { orderByCacheWarmth, promptCacheTtlMs, promptCacheWarmUntil } from './promptCacheWarmth';
 import PresetPicker from '../Sidebar/PresetPicker';
 import {
   BOARD_COLUMNS, boardGrid, buildBoardColumns, fleetAgentCount, moveInList, moveOnBoard, rowApprovalIndex, visibleChips, visibleFilterChips,
@@ -252,7 +253,7 @@ export default function FleetView() {
   // fleet.triage RPC also calls, so what an agent is told matches this screen.
   // The output stamp moves on every chunk, so it is read on the minute tick
   // (`now`) rather than subscribed; elapsed time is minute-granular anyway.
-  const { panes, groups } = useMemo(() => selectFleetBoard({
+  const { panes, groups: boardGroups } = useMemo(() => selectFleetBoard({
       workspaces, surfaceAgentStatus, surfaceActivity, paneLabel, supervisionByPtyId,
       surfaceAgent, surfacePendingQuestion, surfaceShellPrompt, surfaceActivityAt, surfaceTurnOpenAt,
       commandRunningByPtyId, agentAliveByPtyId, hookRunningByPtyId, remoteWorkspaces, downHostIds, outdatedRemoteKeys,
@@ -262,6 +263,25 @@ export default function FleetView() {
     surfaceAgent, surfacePendingQuestion, surfaceShellPrompt, surfaceActivityAt, surfaceTurnOpenAt,
     commandRunningByPtyId, agentAliveByPtyId, hookRunningByPtyId, remoteWorkspaces, downHostIds, outdatedRemoteKeys, unverifiableMinutes,
     surfaceLastMessage, now, fleetSortMode]);
+  // Needs you by prompt-cache cool-down: a waiting agent whose cache goes cold
+  // soonest comes first (promptCacheWarmth). Only this screen reorders; the
+  // shared selector (fleet_triage, the sidebar) keeps its order, and so does
+  // the workspace sort.
+  const promptCacheTtl = useStore((s) => s.promptCacheTtlMinutes);
+  const cacheWarmUntil = useMemo(() => {
+    const until = new Map<FleetRow, number>();
+    for (const row of boardGroups.needsYou) {
+      const pty = fleetTargetPtyId(row.pane);
+      const ttlMs = promptCacheTtlMs(surfaceAgent[pty]?.slug, promptCacheTtl);
+      const at = promptCacheWarmUntil(row, { turnEndAt: surfaceTurnEndAt[pty], activityAt: surfaceActivityAt[pty] }, ttlMs);
+      if (at !== undefined) until.set(row, at);
+    }
+    return until;
+  }, [boardGroups, surfaceAgent, surfaceTurnEndAt, surfaceActivityAt, promptCacheTtl]);
+  const groups = useMemo(() => (fleetSortMode === 'workspace' || cacheWarmUntil.size === 0 ? boardGroups : {
+    ...boardGroups,
+    needsYou: orderByCacheWarmth(boardGroups.needsYou, (row) => cacheWarmUntil.get(row), now),
+  }), [boardGroups, cacheWarmUntil, fleetSortMode, now]);
   // What each PC the rail calls down last had, for its device head's note
   // (only the list grouped by device draws one). Its rows are already off the
   // board, as they are for fleet_triage.
@@ -1426,6 +1446,8 @@ export default function FleetView() {
           resource={card.ptyId ? resources[card.ptyId] : undefined}
           device={place.device}
           hideHost={place.hideHost}
+          cacheWarmUntil={cacheWarmUntil.get(row)}
+          now={cacheWarmUntil.has(row) ? now : undefined}
         />
         {/* Pointer twin of Space: out of the listbox's tree. */}
         <button type="button" className="wmux-fleet-row-detail" tabIndex={-1} aria-hidden="true" data-fleet-detail-toggle
