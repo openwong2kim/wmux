@@ -25,6 +25,12 @@ export interface NativeRingStorage {
   freeze(): NativeFrozenRing;
   /** readAll() as of the call, put together off the JS thread (`ring-read-async-v1`). Absent on an older core. */
   readAllAsync?(): Promise<Buffer>;
+  /**
+   * The bytes from lifetime offset `from` to the newest and the offset after
+   * them, or null when some are no longer held (`ring-read-tail-v1`). Absent
+   * on an older core.
+   */
+  readTail?(from: number): { data: Buffer; end: number } | null;
 }
 /** Synchronous delivery only; the owner disposes the chunk after listeners return. */
 export interface NativeOutputChunk {

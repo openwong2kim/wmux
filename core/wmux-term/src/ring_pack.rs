@@ -351,6 +351,29 @@ impl PackedRing {
         )
     }
 
+    /// The retained raw bytes from `from` (0 = the oldest, at most `len()`)
+    /// to the newest: only the chunks that hold them are decompressed.
+    pub(crate) fn copy_from(
+        &self,
+        from: usize,
+        what: &'static str,
+    ) -> Result<Vec<u8>, AllocFailed> {
+        debug_assert!(from <= self.len());
+        let at = self.skip + from;
+        let first = at / self.chunk;
+        if first >= self.chunks.len() {
+            return fallible::try_copy(&self.tail[at - self.chunks.len() * self.chunk..], what);
+        }
+        copy_out(
+            self.chunk,
+            self.chunks.iter().skip(first),
+            self.chunks.len() - first,
+            at % self.chunk,
+            &self.tail,
+            what,
+        )
+    }
+
     /// This instant's bytes, sharing the closed chunks: a list of pointers
     /// and a copy of the tail (under one chunk), no decompression.
     pub(crate) fn share(&self) -> Result<PackedView, AllocFailed> {
