@@ -36,7 +36,7 @@ function chunk(tag: number, n: number): Buffer {
 /** The sidecar this build writes for `file`, on a filesystem without creation times. */
 function writeMeta(length: number, ring: Buffer): void {
   const { ino } = fs.statSync(file, { bigint: true });
-  fs.writeFileSync(bufferMetaPath(file), encodeBufferMeta(length, ring, { ino, birthtimeNs: 0n }));
+  fs.writeFileSync(bufferMetaPath(file), encodeBufferMeta(length, ring.length, ring, { ino, birthtimeNs: 0n }));
 }
 
 describe('.buf sidecar without a creation time', () => {

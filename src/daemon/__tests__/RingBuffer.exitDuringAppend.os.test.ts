@@ -88,6 +88,16 @@ describe.each(CASES)('sync exit dump during an async append ($engine ring, $plat
     if (platform === 'win32') expect(fs.statSync(file).ino).toBe(ino);
     else expect(fs.statSync(file).ino).not.toBe(ino);
     expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
+    if (platform === 'win32') {
+      // The append's sidecar names the file and the whole ring, so the next
+      // dump can append (readBufferDump would also accept a file read whole).
+      const meta = JSON.parse(fs.readFileSync(`${file}.meta`, 'utf8'));
+      const st = fs.statSync(file, { bigint: true });
+      expect(meta).toMatchObject({ length: Number(st.size), window: ring.readAll().length, ino: st.ino.toString() });
+    } else {
+      // The rewrite drops the sidecar; the next dump rewrites again.
+      expect(fs.existsSync(`${file}.meta`)).toBe(false);
+    }
 
     // Had the process lived on, the paused append finishes and the next dump
     // still leaves the file holding the ring.

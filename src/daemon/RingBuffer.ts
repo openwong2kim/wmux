@@ -975,7 +975,7 @@ export class RingBuffer {
       } finally {
         closeSync(fd);
       }
-      writeFileSync(tmpPath, encodeBufferMeta(length, data, id), { mode: 0o600 });
+      writeFileSync(tmpPath, encodeBufferMeta(length, data.length, data, id), { mode: 0o600 });
       renameSync(tmpPath, metaPath);
     } catch {
       try { unlinkSync(tmpPath); } catch { /* never written, or renamed */ }
