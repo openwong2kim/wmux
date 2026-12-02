@@ -26,7 +26,7 @@ import {
   type NativeRingStorage,
   type NativeOutputChunk,
 } from '../shared/nativeTerminalCore';
-import { bufferMetaPath, encodeBufferMeta, readBufferDump } from './bufferDumpFile';
+import { bufferMetaPath, encodeBufferMeta, readBufferDump, type BufferFileId } from './bufferDumpFile';
 
 // Pattern that identifies temporary buffer files produced by
 // dumpToFile / dumpToFileSyncAtomic. Recovery / dump-readers must skip
@@ -733,7 +733,8 @@ export class RingBuffer {
         return;
       }
       this.dumpFile = null;
-      await RingBuffer.removeMeta(filePath);
+      // Best effort: the renamed file is a new inode, so a sidecar left behind no longer matches it.
+      try { await RingBuffer.removeMeta(filePath); } catch { /* see above */ }
       await RingBuffer.renameWithRetry(tmpPath, filePath);
       this.dumpFile = { path: filePath, fileBytes: data.length, end, clears, meta: false };
       this.lastDump = { path: filePath, mutations };
@@ -745,7 +746,7 @@ export class RingBuffer {
     // whole without it, so failing to write one fails nothing.
     if (full || data.length === 0 || this.disposed) return;
     try {
-      await this.writeMeta(filePath, data.length, data, statSync(filePath, { bigint: true }).ino);
+      await this.writeMeta(filePath, data.length, data, statSync(filePath, { bigint: true }));
       if (this.dumpFile?.path === filePath && this.dumpFile.end === end) this.dumpFile.meta = true;
     } catch { /* the next append writes it */ }
   }
@@ -769,7 +770,7 @@ export class RingBuffer {
   ): Promise<void> {
     const bytes = data.subarray(data.length - fresh);
     const offset = file.fileBytes;
-    let ino: bigint;
+    let id: BufferFileId;
     try {
       // No create: a file deleted meanwhile is not brought back holding only the new bytes.
       const fh = await open(filePath, fsConstants.O_WRONLY);
@@ -784,12 +785,12 @@ export class RingBuffer {
         // sidecar but not an appended block, that block can come back as NUL
         // bytes. The rewrite path (tmp + rename, no fsync) has the same
         // durability.
-        ino = (await fh.stat({ bigint: true })).ino;
+        id = await fh.stat({ bigint: true });
       } finally {
         await fh.close();
       }
       if (this.disposed) return;
-      await this.writeMeta(filePath, offset + bytes.length, data, ino);
+      await this.writeMeta(filePath, offset + bytes.length, data, id);
     } catch (err) {
       this.dumpFile = null;
       throw err;
@@ -798,12 +799,12 @@ export class RingBuffer {
     this.lastDump = { path: filePath, mutations };
   }
 
-  /** Replace the sidecar of `filePath` (inode `ino`): its committed bytes end at `length` with `ring`. */
-  private async writeMeta(filePath: string, length: number, ring: Buffer, ino: bigint): Promise<void> {
+  /** Replace the sidecar of `filePath` (the file `id`): its committed bytes end at `length` with `ring`. */
+  private async writeMeta(filePath: string, length: number, ring: Buffer, id: BufferFileId): Promise<void> {
     const metaPath = bufferMetaPath(filePath);
     const tmpPath = `${metaPath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
-      await writeFile(tmpPath, encodeBufferMeta(length, ring, ino), { mode: 0o600 });
+      await writeFile(tmpPath, encodeBufferMeta(length, ring, id), { mode: 0o600 });
       await RingBuffer.renameWithRetry(tmpPath, metaPath);
     } catch (err) {
       try { await unlink(tmpPath); } catch { /* tmp may already be gone */ }
@@ -862,8 +863,8 @@ export class RingBuffer {
     try {
       writeFileSync(tmpPath, data, { mode: 0o600 });
       this.dumpFile = null;
-      try { unlinkSync(bufferMetaPath(filePath)); }
-      catch (err) { if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err; }
+      // Best effort, as in doDumpToFile: a failure must not cost the exit save.
+      try { unlinkSync(bufferMetaPath(filePath)); } catch { /* none, or the renamed file no longer matches it */ }
       renameSync(tmpPath, filePath);
       this.dumpFile = { path: filePath, fileBytes: data.length, end, clears: this.clears, meta: false };
       this.lastDump = { path: filePath, mutations: this.mutations };

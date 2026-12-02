@@ -4,17 +4,18 @@
  * since the previous one instead of rewriting the whole ring (RingBuffer
  * doDumpToFile), so the file can start with older output the ring no longer
  * holds. The sidecar `<id>.buf.meta` then names the ring's part: the `window`
- * bytes that end at `length`. The file's inode and a checksum of the bytes
- * just before `length` tie the sidecar to the file it was written for: a
- * build that does not know the sidecar replaces the `.buf` by rename (a new
- * inode), and leaves the sidecar behind.
+ * bytes that end at `length`. The file's inode and creation time and a
+ * checksum of the bytes just before `length` tie the sidecar to the file it
+ * was written for: a build that does not know the sidecar replaces or deletes
+ * the `.buf` and leaves the sidecar behind, and a filesystem may hand the
+ * freed inode number to the next file.
  *
  * A `.buf` with no valid sidecar is read whole, as every build has read it.
  * A full rewrite removes the sidecar before it replaces the file, so a file
  * read whole is always contiguous output: at most older scrollback than the
  * ring held.
  */
-import { closeSync, fstatSync, openSync, readFileSync, readSync, unlinkSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { crc32 } from 'node:zlib';
 
 const META_VERSION = 1;
@@ -33,16 +34,28 @@ export interface BufferDumpMeta {
   tailCrc: number;
   /** The `.buf`'s inode (decimal; fstat with bigint). */
   ino: string;
+  /** The `.buf`'s creation time in ns (decimal; 0 where the filesystem has none). */
+  birth: string;
+}
+
+/** What ties a sidecar to one `.buf`: its inode and creation time. */
+export type BufferFileId = Pick<BigIntStats, 'ino' | 'birthtimeNs'>;
+
+function sameFile(meta: BufferDumpMeta, st: BufferFileId): boolean {
+  return meta.ino === st.ino.toString() && meta.birth === st.birthtimeNs.toString();
 }
 
 export function bufferMetaPath(bufPath: string): string {
   return `${bufPath}.meta`;
 }
 
-/** The sidecar for the file `ino` whose committed bytes end with `ring` (the whole window). */
-export function encodeBufferMeta(length: number, ring: Buffer, ino: bigint): string {
+/** The sidecar for the file `file` whose committed bytes end with `ring` (the whole window). */
+export function encodeBufferMeta(length: number, ring: Buffer, file: BufferFileId): string {
   const tail = ring.subarray(Math.max(0, ring.length - TAIL_CHECK_BYTES));
-  const meta: BufferDumpMeta = { v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailCrc: crc32(tail), ino: ino.toString() };
+  const meta: BufferDumpMeta = {
+    v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailCrc: crc32(tail),
+    ino: file.ino.toString(), birth: file.birthtimeNs.toString(),
+  };
   return JSON.stringify(meta);
 }
 
@@ -59,7 +72,7 @@ function readMeta(bufPath: string): BufferDumpMeta | null {
     const m = JSON.parse(text) as Partial<BufferDumpMeta>;
     const ints = [m.length, m.window, m.tailLen, m.tailCrc];
     if (m.v !== META_VERSION || !ints.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) return null;
-    if (typeof m.ino !== 'string' || !/^\d+$/.test(m.ino)) return null;
+    if ([m.ino, m.birth].some((s) => typeof s !== 'string' || !/^\d+$/.test(s))) return null;
     const meta = m as BufferDumpMeta;
     if (meta.window > meta.length || meta.tailLen > meta.window || meta.tailLen > TAIL_CHECK_BYTES) return null;
     return meta;
@@ -81,7 +94,7 @@ function readAt(fd: number, position: number, length: number): Buffer {
 
 /**
  * The scrollback a `.buf` holds: the sidecar's window when the sidecar matches
- * the file (same inode, committed bytes present, tail checksum), otherwise the
+ * the file (same inode and creation time, committed bytes present, tail checksum), otherwise the
  * whole file. Throws like readFileSync when the `.buf` cannot be read.
  */
 export function readBufferDump(bufPath: string): Buffer {
@@ -90,7 +103,7 @@ export function readBufferDump(bufPath: string): Buffer {
   try {
     const st = fstatSync(fd, { bigint: true });
     const size = Number(st.size);
-    if (meta && meta.ino === st.ino.toString() && meta.length <= size) {
+    if (meta && sameFile(meta, st) && meta.length <= size) {
       const tail = readAt(fd, meta.length - meta.tailLen, meta.tailLen);
       if (tail.length === meta.tailLen && crc32(tail) === meta.tailCrc) {
         const ring = readAt(fd, meta.length - meta.window, meta.window);

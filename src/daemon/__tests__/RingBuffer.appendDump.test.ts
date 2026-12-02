@@ -170,6 +170,37 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(readBufferDump(file).equals(later)).toBe(true);
   });
 
+  it.skipIf(skip)('a sidecar that cannot be removed does not stop a full rewrite or the exit save', async () => {
+    fs.mkdirSync(bufferMetaPath(file)); // unlink fails on it, as on a locked file
+    const ring = makeRing(64 * 1024);
+    ring.write(chunk(1, 5_000));
+    await ring.dumpToFile(file);
+    expect(fs.readFileSync(file).equals(ring.readAll())).toBe(true);
+    ring.write(chunk(2, 1_000));
+    ring.dumpToFileSyncAtomic(file);
+    expect(fs.readFileSync(file).equals(ring.readAll())).toBe(true);
+    expect(readBufferDump(file).equals(ring.readAll())).toBe(true);
+  });
+
+  it.skipIf(skip)('a left-behind sidecar is ignored even when the new file reuses the old inode number', async (ctx) => {
+    const ring = makeRing(64 * 1024);
+    const first = chunk(1, 5_000);
+    ring.write(first);
+    await ring.dumpToFile(file);
+    const old = fs.statSync(file, { bigint: true });
+    // An older build deletes the .buf after restoring it, then dumps a new
+    // file that starts with the same bytes; the filesystem hands it the freed
+    // inode number (stood in for by rewriting the sidecar's inode).
+    fs.unlinkSync(file);
+    const later = Buffer.concat([first, chunk(2, 2_000)]);
+    fs.writeFileSync(file, later);
+    const now = fs.statSync(file, { bigint: true });
+    if (now.birthtimeNs === old.birthtimeNs) ctx.skip(); // no creation time on this filesystem
+    const meta = JSON.parse(fs.readFileSync(bufferMetaPath(file), 'utf8'));
+    fs.writeFileSync(bufferMetaPath(file), JSON.stringify({ ...meta, ino: now.ino.toString() }));
+    expect(readBufferDump(file).equals(later)).toBe(true);
+  });
+
   it.skipIf(skip)('a file deleted between dumps is written whole again', async () => {
     const ring = makeRing(64 * 1024);
     ring.write(chunk(1, 5_000));
