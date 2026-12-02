@@ -47,15 +47,8 @@ function hashTail(tail: Buffer): string {
   return createHash('sha256').update(tail).digest('hex').slice(0, 16);
 }
 
-/**
- * Without a creation time (birth 0), the inode alone cannot tell a reused
- * inode number from the file the sidecar was written for, so the file must
- * also end exactly at the sidecar's length: a file another writer replaced
- * with more output is then read whole.
- */
-function sameFile(meta: BufferDumpMeta, st: BufferFileId & Pick<BigIntStats, 'size'>): boolean {
-  if (meta.ino !== st.ino.toString() || meta.birth !== st.birthtimeNs.toString()) return false;
-  return st.birthtimeNs !== 0n || st.size === BigInt(meta.length);
+function sameFile(meta: BufferDumpMeta, st: BufferFileId): boolean {
+  return meta.ino === st.ino.toString() && meta.birth === st.birthtimeNs.toString();
 }
 
 export function bufferMetaPath(bufPath: string): string {
@@ -109,7 +102,8 @@ function readAt(fd: number, position: number, length: number): Buffer {
 /**
  * The scrollback a `.buf` holds: the sidecar's window when the sidecar matches
  * the file (same inode and creation time, committed bytes present, tail checksum), otherwise the
- * whole file. Throws like readFileSync when the `.buf` cannot be read.
+ * whole file. Without a creation time, the window runs on to the end of the
+ * file. Throws like readFileSync when the `.buf` cannot be read.
  */
 export function readBufferDump(bufPath: string): Buffer {
   const meta = readMeta(bufPath);
@@ -120,8 +114,14 @@ export function readBufferDump(bufPath: string): Buffer {
     if (meta && sameFile(meta, st) && meta.length <= size) {
       const tail = readAt(fd, meta.length - meta.tailLen, meta.tailLen);
       if (tail.length === meta.tailLen && hashTail(tail) === meta.tailHash) {
-        const ring = readAt(fd, meta.length - meta.window, meta.window);
-        if (ring.length === meta.window) return ring;
+        // Without a creation time (birth 0) the inode number alone ties the
+        // sidecar to the file, and a reused one can pair it with a newer file
+        // another build wrote: read on to the end, so that file's newer output
+        // is kept. A half-written append is then read back too.
+        const from = meta.length - meta.window;
+        const to = st.birthtimeNs === 0n ? size : meta.length;
+        const ring = readAt(fd, from, to - from);
+        if (ring.length === to - from) return ring;
       }
     }
     return readAt(fd, 0, size);

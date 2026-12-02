@@ -652,7 +652,8 @@ export class RingBuffer {
    * still in the ring, only the bytes written since are appended (positional
    * write, truncate), then the sidecar is replaced to name the new end
    * (bufferDumpFile.ts). A reader therefore never takes a half-written append
-   * for scrollback: the sidecar moves only after the bytes are written.
+   * for scrollback: the sidecar moves only after the bytes are written. (On a
+   * filesystem without creation times it does; see readBufferDump.)
    *
    * Otherwise the file is rewritten whole: the first dump of this ring, after
    * clear(), once the ring has dropped bytes the file never got, once the

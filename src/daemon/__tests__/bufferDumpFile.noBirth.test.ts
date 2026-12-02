@@ -48,12 +48,13 @@ describe('.buf sidecar without a creation time', () => {
     expect(readBufferDump(file).equals(ring)).toBe(true);
   });
 
-  it('is ignored once the file holds more than its length', () => {
+  it('reads on from the window to the end of the file', () => {
+    const older = chunk(1, 3_000);
     const ring = chunk(2, 5_000);
-    fs.writeFileSync(file, ring);
-    writeMeta(5_000, ring);
-    fs.appendFileSync(file, chunk(3, 100));
-    expect(readBufferDump(file).equals(fs.readFileSync(file))).toBe(true);
+    const after = chunk(3, 100);
+    fs.writeFileSync(file, Buffer.concat([older, ring, after]));
+    writeMeta(8_000, ring);
+    expect(readBufferDump(file).equals(Buffer.concat([ring, after]))).toBe(true);
   });
 
   it('a left-behind sidecar is ignored when the new file reuses the old inode number', () => {
