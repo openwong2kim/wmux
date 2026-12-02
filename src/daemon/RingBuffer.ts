@@ -648,9 +648,9 @@ export class RingBuffer {
    *
    * When the file already holds this ring's output up to some byte that is
    * still in the ring, only the bytes written since are appended (positional
-   * write, truncate, fsync), then the sidecar is replaced to name the new end
+   * write, truncate), then the sidecar is replaced to name the new end
    * (bufferDumpFile.ts). A reader therefore never takes a half-written append
-   * for scrollback: the sidecar moves only after the bytes are on disk.
+   * for scrollback: the sidecar moves only after the bytes are written.
    *
    * Otherwise the file is rewritten whole: the first dump of this ring, after
    * clear(), once the ring has dropped bytes the file never got, once the
@@ -755,7 +755,7 @@ export class RingBuffer {
    * offset `end`) after the `file.fileBytes` bytes the file holds. The write
    * is positional and the file is truncated after it, so a retry after a
    * partial write overwrites rather than repeats it. The sidecar is replaced
-   * only once the bytes are synced, so until then a reader keeps reading the
+   * only once the bytes are written, so until then a reader keeps reading the
    * previous window. A failure forgets the file's state: the next dump
    * rewrites it whole.
    */
@@ -779,7 +779,11 @@ export class RingBuffer {
           done += (await fh.write(bytes, done, bytes.length - done, offset + done)).bytesWritten;
         }
         await fh.truncate(offset + bytes.length);
-        await fh.sync();
+        // No fsync before the sidecar moves. The sidecar's checksum covers only
+        // the last 4 KiB of the window, so after a power loss that kept the
+        // sidecar but not an appended block, that block can come back as NUL
+        // bytes. The rewrite path (tmp + rename, no fsync) has the same
+        // durability.
         ino = (await fh.stat({ bigint: true })).ino;
       } finally {
         await fh.close();
