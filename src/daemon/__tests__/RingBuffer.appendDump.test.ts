@@ -151,7 +151,7 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(readBufferDump(file).equals(other)).toBe(true);
     fs.writeFileSync(bufferMetaPath(file), '{not json');
     expect(readBufferDump(file).equals(other)).toBe(true);
-    fs.writeFileSync(bufferMetaPath(file), JSON.stringify({ v: 1, length: other.length + 10, window: 5, tailLen: 5, tailCrc: 0 }));
+    fs.writeFileSync(bufferMetaPath(file), JSON.stringify({ v: 1, length: other.length + 10, window: 5, tailLen: 5, tailHash: '0000000000000000' }));
     expect(readBufferDump(file).equals(other)).toBe(true);
   });
 
@@ -170,10 +170,14 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(readBufferDump(file).equals(later)).toBe(true);
   });
 
-  it.skipIf(skip)('a sidecar that cannot be removed does not stop a full rewrite or the exit save', async () => {
-    fs.mkdirSync(bufferMetaPath(file)); // unlink fails on it, as on a locked file
+  it.skipIf(skip)('a sidecar that cannot be written or removed does not stop a save', async () => {
+    fs.mkdirSync(bufferMetaPath(file)); // unlink and rename fail on it, as on a locked file
     const ring = makeRing(64 * 1024);
     ring.write(chunk(1, 5_000));
+    await ring.dumpToFile(file);
+    expect(fs.readFileSync(file).equals(ring.readAll())).toBe(true);
+    // The append lands, its sidecar cannot: the dump falls back to a full rewrite.
+    ring.write(chunk(3, 300));
     await ring.dumpToFile(file);
     expect(fs.readFileSync(file).equals(ring.readAll())).toBe(true);
     ring.write(chunk(2, 1_000));

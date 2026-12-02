@@ -655,7 +655,8 @@ export class RingBuffer {
    * Otherwise the file is rewritten whole: the first dump of this ring, after
    * clear(), once the ring has dropped bytes the file never got, once the
    * older output before the ring's window is as large as the window (so the
-   * file stays under twice the ring), and when `full` is asked (hibernation:
+   * file stays under twice the ring), when an append fails (its sidecar could
+   * not be written, say), and when `full` is asked (hibernation:
    * the file is then the ring, with no sidecar). A rewrite is atomic (Phase A
    * — A4): tmp in the same directory, then rename, so a reader never observes
    * a partial file. The sidecar is removed before the rename, since it would
@@ -721,8 +722,10 @@ export class RingBuffer {
     if (this.disposed) return;
     const fresh = file ? end - file.end : -1;
     if (!full && file && intact && fresh > 0 && fresh <= data.length && file.fileBytes + fresh < 2 * data.length) {
-      await this.appendDump(filePath, file, data, fresh, end, mutations);
-      return;
+      try {
+        await this.appendDump(filePath, file, data, fresh, end, mutations);
+        return;
+      } catch { /* appendDump forgot the file's state: the full rewrite below replaces it */ }
     }
     const tmpPath = `${filePath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {

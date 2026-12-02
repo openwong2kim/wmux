@@ -16,7 +16,7 @@
  * ring held.
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync, unlinkSync, type BigIntStats } from 'node:fs';
-import { crc32 } from 'node:zlib';
+import { createHash } from 'node:crypto';
 
 const META_VERSION = 1;
 /** Bytes before `length` that the sidecar's checksum covers. */
@@ -31,7 +31,8 @@ export interface BufferDumpMeta {
   /** The ring's bytes: the last `window` of the committed ones. */
   window: number;
   tailLen: number;
-  tailCrc: number;
+  /** First 16 hex digits of the SHA-256 of those bytes. */
+  tailHash: string;
   /** The `.buf`'s inode (decimal; fstat with bigint). */
   ino: string;
   /** The `.buf`'s creation time in ns (decimal; 0 where the filesystem has none). */
@@ -40,6 +41,11 @@ export interface BufferDumpMeta {
 
 /** What ties a sidecar to one `.buf`: its inode and creation time. */
 export type BufferFileId = Pick<BigIntStats, 'ino' | 'birthtimeNs'>;
+
+/** node:zlib crc32 needs Node 20.15 / 22.2; a headless daemon may run on an older Node. */
+function hashTail(tail: Buffer): string {
+  return createHash('sha256').update(tail).digest('hex').slice(0, 16);
+}
 
 function sameFile(meta: BufferDumpMeta, st: BufferFileId): boolean {
   return meta.ino === st.ino.toString() && meta.birth === st.birthtimeNs.toString();
@@ -53,7 +59,7 @@ export function bufferMetaPath(bufPath: string): string {
 export function encodeBufferMeta(length: number, ring: Buffer, file: BufferFileId): string {
   const tail = ring.subarray(Math.max(0, ring.length - TAIL_CHECK_BYTES));
   const meta: BufferDumpMeta = {
-    v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailCrc: crc32(tail),
+    v: META_VERSION, length, window: ring.length, tailLen: tail.length, tailHash: hashTail(tail),
     ino: file.ino.toString(), birth: file.birthtimeNs.toString(),
   };
   return JSON.stringify(meta);
@@ -70,9 +76,10 @@ function readMeta(bufPath: string): BufferDumpMeta | null {
   }
   try {
     const m = JSON.parse(text) as Partial<BufferDumpMeta>;
-    const ints = [m.length, m.window, m.tailLen, m.tailCrc];
+    const ints = [m.length, m.window, m.tailLen];
     if (m.v !== META_VERSION || !ints.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) return null;
     if ([m.ino, m.birth].some((s) => typeof s !== 'string' || !/^\d+$/.test(s))) return null;
+    if (typeof m.tailHash !== 'string' || !/^[0-9a-f]{16}$/.test(m.tailHash)) return null;
     const meta = m as BufferDumpMeta;
     if (meta.window > meta.length || meta.tailLen > meta.window || meta.tailLen > TAIL_CHECK_BYTES) return null;
     return meta;
@@ -105,7 +112,7 @@ export function readBufferDump(bufPath: string): Buffer {
     const size = Number(st.size);
     if (meta && sameFile(meta, st) && meta.length <= size) {
       const tail = readAt(fd, meta.length - meta.tailLen, meta.tailLen);
-      if (tail.length === meta.tailLen && crc32(tail) === meta.tailCrc) {
+      if (tail.length === meta.tailLen && hashTail(tail) === meta.tailHash) {
         const ring = readAt(fd, meta.length - meta.window, meta.window);
         if (ring.length === meta.window) return ring;
       }
