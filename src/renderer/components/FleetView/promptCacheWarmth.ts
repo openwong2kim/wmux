@@ -1,6 +1,6 @@
 import type { FleetRow } from '../../stores/selectors/fleet';
 import type { AgentSlug } from '../../../shared/agentIdentity';
-import type { PromptCacheTtlMinutes } from '../../../shared/types';
+import { PROMPT_CACHE_TTL_MAX_MINUTES, type PromptCacheTtlMinutes } from '../../../shared/types';
 
 /**
  * How long an agent's prompt cache survives idle, in minutes, when the user
@@ -19,8 +19,7 @@ export const PROMPT_CACHE_TTL_DEFAULT_MINUTES: PromptCacheTtlMinutes = { claude:
 /** The agents the setting lists, in its order. */
 export const PROMPT_CACHE_TTL_AGENTS: readonly AgentSlug[] = ['claude', 'codex', 'gemini'];
 
-/** Upper bound of the setting (a day); 0 means "unknown, no ordering effect". */
-export const PROMPT_CACHE_TTL_MAX_MINUTES = 1440;
+export { PROMPT_CACHE_TTL_MAX_MINUTES };
 
 /** Effective lifetime in ms for an agent, or undefined when unknown or 0. */
 export function promptCacheTtlMs(slug: AgentSlug | undefined, overrides: PromptCacheTtlMinutes): number | undefined {
@@ -33,9 +32,10 @@ export function promptCacheTtlMs(slug: AgentSlug | undefined, overrides: PromptC
  * When a waiting row's prompt cache is expected to go cold, or undefined when
  * that cannot be told. Only rows waiting on a person (a question or a pending
  * request) qualify; errors, stopped supervisors, unconfirmed and remote rows
- * do not. The start is the turn-end stamp, else the last activity stamp: a
- * question pauses a turn without stamping its end, and the activity stamp is
- * older than the last request, so the estimate errs toward cold.
+ * do not. The start is the newer of the turn-end and last-activity stamps: a
+ * question pauses a turn without stamping its end, and a turn-end stamp can
+ * outlive the turn it belongs to when no 'running' withdraws it. Either stamp
+ * is close to, not exactly, the start of the last request.
  */
 export function promptCacheWarmUntil(
   row: FleetRow,
@@ -46,8 +46,9 @@ export function promptCacheWarmUntil(
   if (ttlMs === undefined || row.section !== 'needsYou' || pane.remote) return undefined;
   if (pane.unverifiable || pane.supervision?.status === 'stopped') return undefined;
   if (pane.agentStatus !== 'awaiting_input' && pane.agentStatus !== 'waiting') return undefined;
-  const from = stamps.turnEndAt ?? stamps.activityAt;
-  return typeof from === 'number' && Number.isFinite(from) && from > 0 ? from + ttlMs : undefined;
+  const valid = [stamps.turnEndAt, stamps.activityAt]
+    .filter((at): at is number => typeof at === 'number' && Number.isFinite(at) && at > 0);
+  return valid.length === 0 ? undefined : Math.max(...valid) + ttlMs;
 }
 
 /**

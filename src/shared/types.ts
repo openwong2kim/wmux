@@ -905,6 +905,9 @@ export type FleetGroupBy = 'status' | 'device';
  *  agent missing here uses Fleet's documented default, if it has one. */
 export type PromptCacheTtlMinutes = Partial<Record<AgentSlug, number>>;
 
+/** Upper bound of a prompt-cache lifetime setting, in minutes (a day). */
+export const PROMPT_CACHE_TTL_MAX_MINUTES = 1440;
+
 /** One app window's slice of the session. A workspace belongs to exactly one
  *  window. Bounds live in window-state.json, not here. */
 export interface SessionWindow {

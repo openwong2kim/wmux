@@ -4219,7 +4219,7 @@ function TabAppearance() {
             ]}
           />
         </SettingRow>
-        {/* Orders Fleet's Needs you by prompt-cache cool-down. 0 = unknown. */}
+        {/* Orders Fleet's Needs you by prompt-cache cool-down. Empty = unknown (stored as 0). */}
         <SettingRow id="promptcachettl" label={t('settings.promptCacheTtl')} description={t('settings.promptCacheTtlDesc')}>
           <div className="flex flex-col items-end gap-1.5">
             {PROMPT_CACHE_TTL_AGENTS.map((slug) => {
@@ -4227,13 +4227,14 @@ function TabAppearance() {
               return (
                 <label key={slug} className="flex items-center gap-2 text-[12px] text-[var(--text-sub)]">
                   <span>{name}</span>
-                  <SettingNumberInput
-                    value={promptCacheTtl[slug] ?? PROMPT_CACHE_TTL_DEFAULT_MINUTES[slug] ?? 0}
-                    min={0}
+                  <SettingLimitInput
+                    value={(promptCacheTtl[slug] ?? PROMPT_CACHE_TTL_DEFAULT_MINUTES[slug]) || null}
                     max={PROMPT_CACHE_TTL_MAX_MINUTES}
                     label={t('settings.promptCacheTtlAgent', { agent: name })}
-                    onChange={(minutes) => setPromptCacheTtl({ ...promptCacheTtl, [slug]: minutes })}
+                    noLimitLabel={t('settings.promptCacheTtlNotSet')}
+                    onCommit={(minutes) => setPromptCacheTtl({ ...promptCacheTtl, [slug]: minutes ?? 0 })}
                   />
+                  <span className="w-7">{t('settings.promptCacheTtlUnit')}</span>
                 </label>
               );
             })}

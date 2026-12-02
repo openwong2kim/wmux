@@ -33,9 +33,11 @@ describe('orderByCacheWarmth', () => {
 describe('promptCacheWarmUntil', () => {
   const claude = promptCacheTtlMs('claude', {});
 
-  it('starts at the turn end, else the last activity, for a row waiting on a person', () => {
+  it('starts at the newer of the turn end and the last activity, for a row waiting on a person', () => {
     expect(claude).toBe(5 * MIN);
     expect(promptCacheWarmUntil(row('a', 'waiting'), { turnEndAt: NOW, activityAt: NOW - MIN }, claude)).toBe(NOW + 5 * MIN);
+    // A turn-end stamp left over from an earlier turn does not make a fresh question cold.
+    expect(promptCacheWarmUntil(row('c', 'awaiting_input'), { turnEndAt: NOW - 20 * MIN, activityAt: NOW }, claude)).toBe(NOW + 5 * MIN);
     expect(promptCacheWarmUntil(row('b', 'awaiting_input'), { activityAt: NOW - MIN }, claude)).toBe(NOW + 4 * MIN);
   });
 

@@ -2,7 +2,7 @@ import { isPhoneWorkspaceId, PHONE_WORKSPACE_REQUEST_LIMIT } from '../../../shar
 import type { StateCreator } from 'zustand';
 import { sanitizeClaudeEffort } from '../../../shared/claudeModels';
 import type { StoreState } from '../index';
-import { createWorkspace, clonePaneTreeFresh, assignPaneOrdinals, generateId, BUILTIN_TEMPLATES, DEFAULT_PREFIX_CONFIG, buildDefaultCustomKeybindings, upgradeDefaultKeybindingsForPlatform, TERMINAL_STATES, NOTIFICATION_CATEGORIES, type ArchivedWorkspace, type Pane, type PaneLeaf, type PromptCacheTtlMinutes, type SessionData, type StashedPane, type SurfaceHandoff, type Workspace, type WorkspaceMetadata, type WorkspaceProfile } from '../../../shared/types';
+import { createWorkspace, clonePaneTreeFresh, assignPaneOrdinals, generateId, BUILTIN_TEMPLATES, DEFAULT_PREFIX_CONFIG, buildDefaultCustomKeybindings, upgradeDefaultKeybindingsForPlatform, TERMINAL_STATES, NOTIFICATION_CATEGORIES, type ArchivedWorkspace, type Pane, type PaneLeaf, PROMPT_CACHE_TTL_MAX_MINUTES, type PromptCacheTtlMinutes, type SessionData, type StashedPane, type SurfaceHandoff, type Workspace, type WorkspaceMetadata, type WorkspaceProfile } from '../../../shared/types';
 import { normalizeStarPromptState } from '../../../shared/starPrompt';
 import { normalizeWorkspaceProfile } from '../../../shared/workspaceProfile';
 import { builtinOwning, effectiveBindings, overridesFromDisabledCombos, sanitizeShortcutOverrides } from '../../../shared/keymap';
@@ -1957,7 +1957,7 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       if (data.promptCacheTtlMinutes && typeof data.promptCacheTtlMinutes === 'object') {
         const ttl: PromptCacheTtlMinutes = {};
         for (const [slug, minutes] of Object.entries(data.promptCacheTtlMinutes)) {
-          if (typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440) {
+          if (typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 0 && minutes <= PROMPT_CACHE_TTL_MAX_MINUTES) {
             ttl[slug as keyof PromptCacheTtlMinutes] = minutes;
           }
         }
