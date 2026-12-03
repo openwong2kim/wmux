@@ -50,4 +50,16 @@ describe('daemon memory diagnostics', () => {
     expect(result.snapshots!.ansi).toEqual({ ...counters, reasonsSeen: expect.any(Object) });
     expect(result.snapshots!.text).toEqual(counters);
   });
+
+  it('reports each PTY reader\'s wait on output nobody took, and their total; a PTY without the counter adds nothing', () => {
+    const session = (id: string, readerBlockedMs?: number) =>
+      ({ meta: { id, state: 'attached' }, ringBuffer: new RingBuffer(1024), ptyProcess: { readerBlockedMs } });
+    const result = collectDaemonMemoryDiagnostics([session('a', 120.5), session('b', 30), session('old')] as unknown as ManagedSession[], new Map());
+    expect(isDaemonMemoryDiagnostics(result)).toBe(true);
+    expect(result.sessions.map(s => s.readerBlockedMs)).toEqual([120.5, 30, undefined]);
+    expect(result.sessions[2]).not.toHaveProperty('readerBlockedMs');
+    expect(result.readerBlockedMs).toBe(150.5);
+    expect(isDaemonMemoryDiagnostics({ ...result, readerBlockedMs: -1 })).toBe(false);
+    expect(isDaemonMemoryDiagnostics({ ...result, sessions: [{ ...result.sessions[0], readerBlockedMs: 'x' }] })).toBe(false);
+  });
 });

@@ -31,7 +31,17 @@ export interface DaemonMemoryDiagnostics {
     deadlineReleases?: number;
     wakeReleases?: number;
     lastReleaseReason?: string | null;
+    /**
+     * How long this PTY's native reader has waited on output nobody took
+     * (held, or not read yet), in ms since the spawn. Under a lasting hold
+     * or a saturated daemon this tracks the time its program spends blocked
+     * in write(); a short wait the PTY's buffer absorbs counts only here.
+     * Absent from older daemons and cores.
+     */
+    readerBlockedMs?: number;
   }>;
+  /** The sessions' `readerBlockedMs`, summed over the live ones. Absent from older daemons. */
+  readerBlockedMs?: number;
   /** Idle panes whose ring sits in its `.buf`, and the ring memory that freed. Absent from older daemons. */
   hibernation?: { sessions: number; freedBytes: number; wakeFailures?: number };
   /**
@@ -176,7 +186,9 @@ export function isDaemonMemoryDiagnostics(value: unknown): value is DaemonMemory
       counters(session, ['ringStoredBytes', 'ringAllocatedBytes', 'ringCapacityBytes', 'socketQueuedBytes', 'socketPeakQueuedBytes', 'resyncQueuedBytes']) &&
       (session.ringLifetimeBytes === undefined || counters(session, ['ringLifetimeBytes'])) &&
       (session.holds === undefined || (typeof session.held === 'boolean' &&
-        counters(session, ['holds', 'heldMs', 'deadlineReleases', 'wakeReleases'])))) &&
+        counters(session, ['holds', 'heldMs', 'deadlineReleases', 'wakeReleases']))) &&
+      (session.readerBlockedMs === undefined || counters(session, ['readerBlockedMs']))) &&
+    (value.readerBlockedMs === undefined || counters(value, ['readerBlockedMs'])) &&
     (value.hibernation === undefined || (record(value.hibernation) && counters(value.hibernation, ['sessions', 'freedBytes']) &&
       (value.hibernation.wakeFailures === undefined || counters(value.hibernation, ['wakeFailures'])))) &&
     (value.snapshots === undefined || (record(value.snapshots) &&

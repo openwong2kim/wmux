@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import type { DaemonMemoryDiagnostics, SnapshotBackendCounters } from '../shared/memoryDiagnostics';
 import type { ManagedSession } from './DaemonSessionManager';
 import type { SessionPipe } from './SessionPipe';
+import type { TerminalPty } from '../shared/terminalPty';
 import { RingBuffer } from './RingBuffer';
 import { screenParseCounters, screenReadCounters, snapshotQueueCounters } from './screenReadCache';
 import { getAnsiSnapshotBackendDiagnostics } from './AnsiSnapshotBackend';
@@ -23,6 +24,7 @@ export function collectDaemonMemoryDiagnostics(
   const memory = process.memoryUsage();
   const loop = performance.eventLoopUtilization();
   const hibernated = sessions.filter(({ ringBuffer }) => ringBuffer.isHibernated);
+  const readerBlockedMs = sessions.map(({ ptyProcess }) => (ptyProcess as TerminalPty | undefined)?.readerBlockedMs);
   return {
     pid: process.pid,
     rssBytes: memory.rss,
@@ -30,7 +32,7 @@ export function collectDaemonMemoryDiagnostics(
     heapTotalBytes: memory.heapTotal,
     externalBytes: memory.external,
     arrayBuffersBytes: memory.arrayBuffers,
-    sessions: sessions.map(({ meta, ringBuffer }) => ({
+    sessions: sessions.map(({ meta, ringBuffer }, index) => ({
       id: meta.id,
       state: meta.state,
       ringStoredBytes: ringBuffer.size,
@@ -42,7 +44,9 @@ export function collectDaemonMemoryDiagnostics(
         held: false, holds: 0, heldMs: 0, deadlineReleases: 0, wakeReleases: 0, lastReleaseReason: null,
       }),
       ...(ringBuffer.isHibernated ? { ringHibernated: true } : {}),
+      ...(readerBlockedMs[index] === undefined ? {} : { readerBlockedMs: readerBlockedMs[index] }),
     })),
+    readerBlockedMs: readerBlockedMs.reduce<number>((total, ms) => total + (ms ?? 0), 0),
     hibernation: {
       sessions: hibernated.length,
       freedBytes: hibernated.reduce((total, { ringBuffer }) => total + ringBuffer.hibernatedBytes, 0),

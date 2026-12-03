@@ -23,6 +23,8 @@ export interface TerminalPty extends IPty {
   release?(reason: string): void;
   /** Whether any reason holds the output now. */
   readonly outputHeld?: boolean;
+  /** How long the native reader has waited on output nobody took (held or not yet read), in ms. */
+  readonly readerBlockedMs?: number;
 }
 const backends = new WeakMap<IPty, 'node' | 'rust'>();
 export const ptyBackend = (pty: IPty): 'node' | 'rust' => backends.get(pty) ?? 'node';
@@ -226,9 +228,18 @@ class RustPty implements TerminalPty {
   }
   pause(): void { this.hold('flow'); }
   resume(): void { this.release('flow'); }
-  hold(reason: string): void { if (!this.ended) this.holds.add(reason); }
-  release(reason: string): void { if (this.holds.delete(reason) && this.holds.size === 0) this.wake(); }
-  get outputHeld(): boolean { return this.holds.size > 0; }
+  // A core with `transport-holds-v1` keeps the reasons itself; `holds` stays empty then.
+  hold(reason: string): void {
+    if (this.ended) return;
+    if (this.transport.hold) this.transport.hold(reason);
+    else this.holds.add(reason);
+  }
+  release(reason: string): void {
+    const last = this.transport.release ? this.transport.release(reason) : this.holds.delete(reason) && this.holds.size === 0;
+    if (last) this.wake();
+  }
+  get outputHeld(): boolean { return this.transport.held ?? this.holds.size > 0; }
+  get readerBlockedMs(): number | undefined { return this.transport.readerBlockedMs; }
   kill(signal?: string): void {
     if (this.ended) return;
     const number = signal === undefined ? undefined : os.constants.signals[signal as keyof typeof os.constants.signals];

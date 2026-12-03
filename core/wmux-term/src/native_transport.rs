@@ -19,7 +19,7 @@ use std::os::{
 };
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
-    mpsc::{sync_channel, Receiver, SyncSender, TryRecvError},
+    mpsc::{sync_channel, Receiver, SyncSender, TryRecvError, TrySendError},
     Arc, Condvar, Mutex,
 };
 use std::time::{Duration, Instant};
@@ -114,6 +114,20 @@ struct State {
     stop_reading: AtomicBool,
     #[cfg(unix)]
     reader_done: AtomicBool,
+    /// The named reasons holding the output: reads take nothing while any is
+    /// here. The child's exit clears them all, so its last output and the
+    /// exit are always read.
+    holds: Mutex<Vec<String>>,
+    /// Time the reader spent waiting on a full channel: output nobody took,
+    /// held or not yet drained. Meanwhile the PTY's own buffer fills, then
+    /// its program waits in write(): under a lasting hold the two match, but
+    /// a short wait that buffer absorbs never reaches the program.
+    blocked: Mutex<Blocked>,
+}
+#[derive(Default)]
+struct Blocked {
+    total: Duration,
+    since: Option<Instant>,
 }
 impl State {
     fn new() -> Self {
@@ -131,6 +145,8 @@ impl State {
             stop_reading: AtomicBool::new(false),
             #[cfg(unix)]
             reader_done: AtomicBool::new(false),
+            holds: Mutex::new(Vec::new()),
+            blocked: Mutex::new(Blocked::default()),
         };
         // A std mutex on macOS allocates its pthread mutex at its first lock,
         // and that allocation cannot fail softly. Taking `error` once here,
@@ -138,6 +154,8 @@ impl State {
         // which runs once memory is refused) from asking the allocator for
         // anything.
         drop(state.error.lock());
+        // The same for the reader's wait accounting (`send`).
+        drop(state.blocked.lock());
         state
     }
     /// The error the next read reports.
@@ -147,6 +165,44 @@ impl State {
     fn fail(&self, message: String, wake: &Wake) {
         self.record(message);
         wake.notify();
+    }
+    /// Whether reads take nothing now. Once the child has exited, no reason
+    /// holds: they are cleared here, before the read that follows the exit.
+    fn output_held(&self) -> bool {
+        let mut holds = self.holds.lock().unwrap_or_else(|p| p.into_inner());
+        if !holds.is_empty()
+            && self
+                .exited
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some()
+        {
+            holds.clear();
+        }
+        !holds.is_empty()
+    }
+    /// Sends a read, counting the time a full channel keeps the reader waiting.
+    fn send(&self, tx: &SyncSender<Vec<u8>>, chunk: Vec<u8>) -> bool {
+        let chunk = match tx.try_send(chunk) {
+            Ok(()) => return true,
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(chunk)) => chunk,
+        };
+        self.blocked.lock().unwrap_or_else(|p| p.into_inner()).since = Some(Instant::now());
+        let sent = tx.send(chunk).is_ok();
+        let mut blocked = self.blocked.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(since) = blocked.since.take() {
+            blocked.total += since.elapsed();
+        }
+        sent
+    }
+    /// The reader's waiting time so far, a wait still under way included.
+    fn blocked_for(&self) -> Duration {
+        let blocked = self.blocked.lock().unwrap_or_else(|p| p.into_inner());
+        blocked.total
+            + blocked
+                .since
+                .map_or(Duration::ZERO, |since| since.elapsed())
     }
 }
 
@@ -552,6 +608,57 @@ impl NativeTransport {
             .bytes as u32
     }
 
+    /// Holds the output under `reason` (capability `transport-holds-v1`):
+    /// reads take nothing while any reason holds, so the reader stops at a
+    /// full channel and the program waits in its own write() once the PTY's
+    /// buffer fills too. Holding a reason twice holds it once. False, and
+    /// nothing held, once the transport closed, the output ended or the
+    /// child exited.
+    #[napi(catch_unwind)]
+    pub fn hold(&self, reason: String) -> bool {
+        if self.state.closed.load(Ordering::Acquire)
+            || self.ended()
+            || self
+                .state
+                .exited
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some()
+        {
+            return false;
+        }
+        let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
+        if !holds.contains(&reason) {
+            holds.push(reason);
+        }
+        true
+    }
+
+    /// Lets go of `reason` only; other reasons keep holding. True when that
+    /// left no reason, so the caller reads again.
+    #[napi(catch_unwind)]
+    pub fn release(&self, reason: String) -> bool {
+        let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(at) = holds.iter().position(|held| *held == reason) else {
+            return false;
+        };
+        holds.remove(at);
+        holds.is_empty()
+    }
+
+    /// Whether any reason holds the output now.
+    #[napi(getter, catch_unwind)]
+    pub fn held(&self) -> bool {
+        self.state.output_held()
+    }
+
+    /// Milliseconds the reader has waited on a full channel since the spawn,
+    /// a wait under way included.
+    #[napi(getter, catch_unwind)]
+    pub fn reader_blocked_ms(&self) -> f64 {
+        self.state.blocked_for().as_secs_f64() * 1000.0
+    }
+
     #[napi(catch_unwind)]
     pub fn write(&self, data: Uint8Array) -> Result<(), ErrorCode> {
         let mut input = self.state.input.lock().map_err(|e| napi_error(error(e)))?;
@@ -761,7 +868,7 @@ impl NativeTransport {
     /// alone. No byte is ever dropped, and none is reordered.
     fn take_output(&mut self, paused: Option<bool>) -> Vec<u8> {
         let mut bytes = Vec::new();
-        if paused.unwrap_or(false) {
+        if paused.unwrap_or(false) || self.state.output_held() {
             return bytes;
         }
         let mut taken = 0;
@@ -994,7 +1101,7 @@ fn read_loop(
                 let Some(chunk) = copy_read(&buffer[..n], state, clock) else {
                     return true;
                 };
-                if tx.send(chunk).is_err() {
+                if !state.send(tx, chunk) {
                     #[cfg(windows)]
                     continue;
                     #[cfg(unix)]
@@ -1423,6 +1530,74 @@ mod tests {
     /// `run_reader` with nothing to notify or wait for.
     fn read_all(reader: &mut dyn Read, tx: SyncSender<Vec<u8>>, state: &State, clock: &FakeClock) {
         run_reader(reader, tx, state, &|| {}, &|| Ok(()), clock);
+    }
+
+    #[test]
+    fn a_hold_takes_nothing_until_its_last_reason_is_released() {
+        let (tx, rx) = sync_channel(DRAIN_READS);
+        let mut t = transport(rx, Arc::new(State::new()));
+        tx.send(b"out".to_vec()).unwrap();
+        assert!(t.hold("flow".into()));
+        assert!(t.hold("viewer:a".into()));
+        assert!(t.hold("viewer:a".into()));
+        assert!(t.held());
+        assert!(t.drain(None).data.is_empty());
+        // Another pipe's late release names a reason this one never held.
+        assert!(!t.release("viewer:old".into()));
+        assert!(!t.release("flow".into()));
+        assert!(t.drain(None).data.is_empty());
+        assert!(t.release("viewer:a".into()));
+        assert!(!t.held());
+        assert_eq!(t.drain(None).data, b"out");
+    }
+
+    #[test]
+    fn the_childs_exit_clears_every_hold_and_takes_no_new_one() {
+        let (tx, rx) = sync_channel(DRAIN_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        assert!(t.hold("flow".into()));
+        assert!(t.hold("viewer:a".into()));
+        tx.send(b"last".to_vec()).unwrap();
+        *state.exited.lock().unwrap() = Some(Exit {
+            code: 0,
+            signal: None,
+        });
+        assert!(!t.held());
+        assert_eq!(t.drain(None).data, b"last");
+        assert!(!t.hold("viewer:b".into()));
+        assert!(!t.held());
+    }
+
+    #[test]
+    fn a_closed_transport_takes_no_hold() {
+        let (_tx, rx) = sync_channel(DRAIN_READS);
+        let state = Arc::new(State::new());
+        let t = transport(rx, state.clone());
+        state.closed.store(true, Ordering::Release);
+        assert!(!t.hold("viewer:a".into()));
+        assert!(!t.held());
+    }
+
+    #[test]
+    fn the_reader_counts_its_waits_on_a_full_channel_a_wait_under_way_included() {
+        let (tx, rx) = sync_channel(1);
+        let state = Arc::new(State::new());
+        assert!(state.send(&tx, b"fits".to_vec()));
+        assert_eq!(state.blocked_for(), Duration::ZERO);
+        let reader = {
+            let state = state.clone();
+            std::thread::spawn(move || state.send(&tx, b"waits".to_vec()))
+        };
+        std::thread::sleep(Duration::from_millis(60));
+        let under_way = state.blocked_for();
+        assert!(under_way >= Duration::from_millis(40), "{under_way:?}");
+        assert_eq!(rx.recv().unwrap(), b"fits");
+        assert!(reader.join().unwrap());
+        let total = state.blocked_for();
+        assert!(total >= under_way, "{total:?} < {under_way:?}");
+        assert_eq!(state.blocked_for(), total, "no wait is under way");
+        drop(rx);
     }
 
     #[test]
