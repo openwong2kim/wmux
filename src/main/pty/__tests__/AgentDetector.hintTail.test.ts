@@ -87,6 +87,21 @@ describe('the approval hint tail', () => {
   });
 });
 
+describe('an escape left open', () => {
+  it('is held to the last 4 KB however long it runs (an inline image streamed over many reads)', () => {
+    const det = new AgentDetector();
+    det.feed('\u001b]1337;File=inline=1:');
+    const chunk = 'QUJD'.repeat(1024);
+    for (let i = 0; i < 200; i++) det.feed(chunk);
+    const held = (det as unknown as { approvalHintOpen: string }).approvalHintOpen;
+    expect(held.length).toBeLessThanOrEqual(4096);
+    // Its end still closes it, and a question after it is newly drawn.
+    det.seedTrustedIdentity('claude', det.getIdentityEpoch());
+    det.feed('\u0007 Is this a project you created or one you trust?\r\nEnter to confirm · Esc to cancel\r\n');
+    expect(det.takeApprovalRecheckRequest()).toBe(true);
+  });
+});
+
 describe('lastRowBreakEnd', () => {
   it("starts the last row where scanDialog's split does", () => {
     // eslint-disable-next-line no-control-regex

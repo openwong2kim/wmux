@@ -76,10 +76,12 @@ describe.skipIf(!nativeLineScanCritical())('the native row scan and a throwing c
         if (e.status === 'waiting') throw new Error('listener failed');
       });
       expect(() => d.feed(READ)).toThrow('listener failed');
-      // The next read goes on (the native one through its fallback, if it took one).
+      // The next read reads the unfinished one again, as the TS split does.
       d.feed('\r\n│ Allow tool use for Edit? │\r\n');
-      return log;
+      return { log, scanning: (d as unknown as { lineScan: unknown }).lineScan !== null };
     });
-    expect(outcomes[0]).toEqual(outcomes[1]);
+    expect(outcomes[0].log).toEqual(outcomes[1].log);
+    // A listener's error is no fault of the scan: it stays on.
+    expect(outcomes[0].scanning).toBe(true);
   });
 });

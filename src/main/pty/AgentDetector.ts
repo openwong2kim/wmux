@@ -1716,8 +1716,10 @@ export class AgentDetector {
     // before that escape strips the same whatever follows (openEscapeStart).
     const raw = this.approvalHintOpen + data;
     let openAt = openEscapeStart(raw);
-    // An OSC left open this long is no title: read it as the text it strips to.
-    if (raw.length - openAt > APPROVAL_HINT_TAIL) openAt = raw.length - unfinishedEscapeLength(raw);
+    // An escape left open this long (an inline image, a clipboard write) is no
+    // title: what is before its last APPROVAL_HINT_TAIL characters is read as
+    // the text it strips to, so a read never strips more than that again.
+    if (raw.length - openAt > APPROVAL_HINT_TAIL) openAt = raw.length - APPROVAL_HINT_TAIL;
     const settled = this.approvalHintTail + stripAnsi(raw.slice(0, openAt));
     const open = raw.slice(openAt);
     const openText = stripAnsi(open);
@@ -1797,7 +1799,12 @@ export class AgentDetector {
     // Only the scanner's own errors are caught: a callback's goes out of
     // feed as before.
     const scan = this.lineScan && !this.inScanLoop ? this.lineScan.scanner : null;
-    if (scan && this.scanCall(() => scan.push(data, dropped, prior)) !== null) {
+    // A buffer out of step (a gate callback in the cut above reset it) is
+    // given the detector's whole buffer again rather than taken for a fault.
+    const pushed = scan && (scan.pendingUnits === prior
+      ? this.scanCall(() => scan.push(data, dropped, prior))
+      : this.scanCall(() => { scan.reset(); scan.push(buffer, 0, 0); }));
+    if (scan && pushed !== null) {
       this.inScanLoop = true;
       try {
         for (;;) {

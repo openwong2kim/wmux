@@ -90,6 +90,15 @@ function record(d: RealDetector): string[] {
 
 let parityChecks = 0;
 
+/**
+ * A usage-limit report as logged. Its reset time is the usage scanner's
+ * reading of its own clock (it keeps the Date.now it was made with, out of
+ * reach of atOneTime): whether it has one is compared, not its value.
+ */
+function usage(e: { resetsAt?: number }): string {
+  return `usage ${JSON.stringify({ ...e, resetsAt: e.resetsAt === undefined ? undefined : 'set' })}`;
+}
+
 /** `call` with the clock stopped, so the four detectors of one call read the same time. */
 function atOneTime<T>(call: () => T): T {
   const now = Date.now;
@@ -176,8 +185,8 @@ vi.mock('../AgentDetector', async (importOriginal) => {
       const off = super.onUsageLimit(callback);
       if (this.usageSubscribers++ === 0) {
         this.mirrorUnsubscribe.usage = [this.ts, this.cutNative, this.cutTs].map((d, i) =>
-          d.onUsageLimit((e) => this.logs[i + 1].push(`usage ${JSON.stringify(e)}`)));
-        this.mirrorUnsubscribe.usage.push(super.onUsageLimit((e) => this.logs[0].push(`usage ${JSON.stringify(e)}`)));
+          d.onUsageLimit((e) => this.logs[i + 1].push(usage(e))));
+        this.mirrorUnsubscribe.usage.push(super.onUsageLimit((e) => this.logs[0].push(usage(e))));
       }
       return () => {
         off();

@@ -125,7 +125,13 @@ impl LineScan {
     /// detector's buffer length before the read: a mismatch means the two
     /// buffers went apart, and the call fails rather than misplace a row.
     pub(crate) fn push(&mut self, data: &str, dropped: usize, prior: usize) -> CallResult<()> {
-        if prior != self.pending_units || self.cursor != 0 {
+        // A read the detector left unfinished (a callback threw in its row
+        // loop) keeps its whole buffer, and the detector reads it again from
+        // the start: so does the scan.
+        self.cursor = 0;
+        self.cursor_units = 0;
+        self.skipped_nonblank = false;
+        if prior != self.pending_units {
             return Err(CallError::reason("The line scan lost step with the detector's buffer"));
         }
         fallible::try_push_str(&mut self.pending, data, PENDING)?;
@@ -785,6 +791,17 @@ mod tests {
         assert_eq!(s.pending_units(), 3);
         assert_eq!(s.pending, "\u{FFFD}xy");
         assert!(s.push("z", 0, 7).is_err(), "a wrong prior length is refused");
+    }
+
+    #[test]
+    fn a_read_left_unfinished_is_read_again_from_the_start() {
+        let mut s = scan(&[], &[]);
+        s.push("a\nb\n", 0, 0).unwrap();
+        assert_eq!(s.next(false, 0, true).unwrap().kind, KIND_ROW);
+        // The detector's loop stopped there (a callback threw); its buffer is the whole read.
+        s.push("c\n", 0, 4).unwrap();
+        let first = s.next(false, 0, true).unwrap();
+        assert_eq!((first.kind, first.start, first.end), (KIND_ROW, 0, 1));
     }
 
     #[test]
