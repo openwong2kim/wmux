@@ -54,9 +54,11 @@ import { isWslShellPath } from './wslDistro';
  * the launch-line tokenizers (workerLaunch.spans, agentResume.tokenize). `\z`,
  * not `$`: `$` also matches before a final newline.
  *
- * Known gap: 7.3+ `Windows` mode still uses the legacy rules for `.cmd`/`.bat`
- * launchers (an npm shim without its `.ps1`), and the text passes through
- * unescaped there.
+ * None of this reaches a batch-file launcher (`codex.cmd`, a user's
+ * `mywrap.bat`): PowerShell runs it through cmd.exe, which toggles its quoted
+ * state at every `"` and ignores `\`, so no escape here (nor pwsh's own)
+ * keeps the prompt's `& | < >` inside quotes for it. promptFileArgumentForShell
+ * gives such a launcher the prompt file's path instead (isBatchLauncher).
  */
 export const PS_LEGACY_ARGV_QUOTE =
   "ForEach-Object { if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore) -in 'Standard', 'Windows') { $_ } " +
@@ -189,18 +191,63 @@ const WIN_PROMPT_ARGUMENT_PATH = new RegExp(
  * POSIX one, `"$(cat '/mnt/<drive>/…')"`, on the same file as WSL mounts it.
  * A path WSL cannot name that way (a UNC share) is left alone, as is every
  * other line and every other shell: PowerShell reads the shape it was built
- * for. Pure.
+ * for, unless the launcher is a batch file (isBatchLauncher), which takes the
+ * cmd shape too and throws when the path cannot take it. Pure over
+ * `resolvesToBatch`.
  */
-export function promptFileArgumentForShell(line: string, opts: { wsl: boolean; cmd?: boolean }): string {
-  if (!opts.wsl && !opts.cmd) return line;
+export function promptFileArgumentForShell(line: string, opts: PromptShellOptions): string {
+  const batch = !opts.wsl && !opts.cmd && WIN_PROMPT_ARGUMENT_PATH_ANYWHERE.test(line) && isBatchLauncher(line, opts.resolvesToBatch);
+  if (!opts.wsl && !opts.cmd && !batch) return line;
   return replaceWords(line, (word) => {
     const m = WIN_PROMPT_ARGUMENT_PATH.exec(word);
     if (!m) return null;
     const file = m[1].replace(/''/g, "'");
+    if (batch) return batchPromptFileArgument(file);
     if (opts.cmd) return cmdPromptFileArgument(file);
     const mounted = toWslPath(file);
     return mounted === null ? null : promptFileArgument(mounted, 'linux');
   });
+}
+
+export interface PromptShellOptions {
+  wsl: boolean;
+  cmd?: boolean;
+  /** Does a launcher word with no `.cmd`/`.bat` suffix (`mywrap`) resolve to
+   *  a batch file in the pane's shell? Main-side PATH lookup
+   *  (main/pty/batchLauncher); without it only the suffix counts. */
+  resolvesToBatch?: (launcher: string) => boolean;
+}
+
+const WIN_PROMPT_ARGUMENT_PATH_ANYWHERE = new RegExp(WIN_PROMPT_ARGUMENT_PATH.source.slice(1, -1));
+
+/**
+ * #3574 — is the line's launcher a batch file (`codex.cmd`, a user's
+ * `mywrap.bat`)? PowerShell hands a batch file's command line to cmd.exe,
+ * which reads it raw: it toggles its quoted state at every `"` and takes no
+ * `\` as an escape, so a prompt passed inline (PS_LEGACY_ARGV_QUOTE's `\"`
+ * escape, or pwsh's own in Standard mode) leaves its `& | < >` outside quotes,
+ * where cmd runs them as commands. Such a launcher gets the prompt file's path
+ * instead (batchPromptFileArgument). Pure over `resolvesToBatch`.
+ */
+export function isBatchLauncher(line: string, resolvesToBatch?: (launcher: string) => boolean): boolean {
+  const words = shellWords(line).map((w) => line.slice(w.start, w.end));
+  // PowerShell's call operator: a quoted launcher path runs only behind it.
+  const first = words[0] === '&' ? words[1] : words[0];
+  if (!first) return false;
+  const launcher = first.replace(/^(["'])(.*)\1$/, '$2');
+  if (/\.(cmd|bat)$/i.test(launcher)) return true;
+  return resolvesToBatch?.(launcher) === true;
+}
+
+/** The cmd-shape argument for a batch launcher in a PowerShell pane. A path
+ *  that shape cannot carry is refused rather than passed inline: every inline
+ *  form leaves the prompt's text open to cmd.exe in some PowerShell (pwsh's
+ *  Standard mode escapes `"` as `\"`, and its Windows mode passes the text to
+ *  a batch file unescaped), and the prompt may come from a bot. */
+function batchPromptFileArgument(file: string): string {
+  const argument = cmdPromptFileArgument(file);
+  if (argument !== null) return argument;
+  throw new Error(`A batch-file agent cannot be passed the prompt file (its path ${cmdPathFlaw(file, CMD_PROMPT_UNSAFE)}); launch the agent's .exe or .ps1, or move the wmux data folder`);
 }
 
 /** What makes a path one a cmd launch line cannot carry, in plain words
@@ -281,9 +328,14 @@ export function cmdLaunchPathRefusal(line: string, dataDir: string, guardsDataDi
 
 /** The launch line as the pane running `shell` takes it (a WSL or cmd pane
  *  gets its own prompt argument). Pure over `platform`. */
-export function launchLineForShell(line: string, shell: string | undefined, platform: NodeJS.Platform = process.platform): string {
+export function launchLineForShell(
+  line: string,
+  shell: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  resolvesToBatch?: (launcher: string) => boolean,
+): string {
   if (platform !== 'win32') return line;
-  return promptFileArgumentForShell(line, { wsl: isWslShellPath(shell), cmd: isCmdShellPath(shell) });
+  return promptFileArgumentForShell(line, { wsl: isWslShellPath(shell), cmd: isCmdShellPath(shell), resolvesToBatch });
 }
 
 /** A cmd.exe shell path (`cmd`, `cmd.exe`, `C:\\Windows\\System32\\cmd.exe`). Pure. */

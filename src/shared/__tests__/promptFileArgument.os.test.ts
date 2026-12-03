@@ -198,6 +198,53 @@ describe('launchLineForShell', () => {
   });
 });
 
+describe('a batch-file launcher in a PowerShell pane (#3574)', () => {
+  const arg = promptFileArgument('C:\\w\\.meta\\t-1\\prompt.md', 'win32');
+  const cmdArg = '"Read your task from this file and follow it: C:/w/.meta/t-1/prompt.md"';
+
+  it('gets the prompt file\'s path: cmd.exe reads no escape in an inline prompt', async () => {
+    const { launchLineForShell } = await import('../promptFileArgument');
+    for (const launcher of ['codex.cmd', 'MYWRAP.BAT', 'C:\\Users\\me\\AppData\\Roaming\\npm\\codex.cmd', "& 'C:\\Program Files\\w\\wrap.bat'", '"C:/tools/wrap.cmd" --x']) {
+      expect(promptFileArgumentForShell(`${launcher} ${arg}`, { wsl: false }), launcher).toBe(`${launcher} ${cmdArg}`);
+      expect(launchLineForShell(`${launcher} ${arg}`, 'powershell.exe', 'win32'), launcher).toBe(`${launcher} ${cmdArg}`);
+    }
+  });
+
+  it('a bare name counts when the pane\'s shell would resolve it to a batch file', () => {
+    const asked: string[] = [];
+    const resolvesToBatch = (w: string): boolean => (asked.push(w), w === 'mywrap');
+    expect(promptFileArgumentForShell(`mywrap ${arg}`, { wsl: false, resolvesToBatch })).toBe(`mywrap ${cmdArg}`);
+    expect(promptFileArgumentForShell(`codex ${arg}`, { wsl: false, resolvesToBatch })).toBe(`codex ${arg}`);
+    // A line with no prompt argument never asks.
+    expect(promptFileArgumentForShell('mywrap --help', { wsl: false, resolvesToBatch })).toBe('mywrap --help');
+    expect(asked).toEqual(['mywrap', 'codex']);
+  });
+
+  it('every other executable keeps the inline prompt (the CommandLineToArgvW fix)', () => {
+    for (const launcher of ['claude', 'agy -i', 'codex.exe', 'C:\\tools\\codex.ps1', 'wrap.cmd.exe', "& 'C:\\a b\\agy.exe'"]) {
+      expect(promptFileArgumentForShell(`${launcher} ${arg}`, { wsl: false }), launcher).toBe(`${launcher} ${arg}`);
+    }
+    // A WSL pane still takes the POSIX shape, a cmd pane its own.
+    expect(promptFileArgumentForShell(`codex.cmd ${arg}`, { wsl: true })).toBe(`codex.cmd "$(cat '/mnt/c/w/.meta/t-1/prompt.md')"`);
+    expect(promptFileArgumentForShell(`codex.cmd ${arg}`, { wsl: false, cmd: true })).toBe(`codex.cmd ${cmdArg}`);
+  });
+
+  it('a path the cmd shape cannot carry is refused, never passed inline', () => {
+    for (const [file, flaw] of [['C:\\a%b\\prompt.md', 'contains "%"'], ['C:\\a$b\\prompt.md', 'contains "$"'], ['\\\\srv\\share\\prompt.md', 'is a UNC path']]) {
+      expect(() => promptFileArgumentForShell(`codex.cmd ${promptFileArgument(file, 'win32')}`, { wsl: false }), file)
+        .toThrow(`A batch-file agent cannot be passed the prompt file (its path ${flaw})`);
+    }
+  });
+
+  it('the guards read the reshaped line as wmux\'s own argument', async () => {
+    const { spliceSettingsFlag } = await import('../botWorkerGuard');
+    const line = promptFileArgumentForShell(`claude.cmd --dangerously-skip-permissions ${arg}`, { wsl: false });
+    expect(stripPromptFileArgument(line).trim()).toBe('claude.cmd --dangerously-skip-permissions');
+    expect(spliceSettingsFlag(line, 'C:\\d\\s.json')).toBe(`claude.cmd --settings="C:\\d\\s.json" --dangerously-skip-permissions ${cmdArg}`);
+    expect(spliceWorkerLaunch(line, 'C:\\d\\s.json', 'C:\\d\\m.json')).not.toBeNull();
+  });
+});
+
 describe('a Command Prompt launch line', () => {
   const arg = '"Read your task from this file and follow it: C:/p/prompt.md"';
   it('passes as wmux builds it, and with any cmd metacharacter outside the argument is refused', async () => {

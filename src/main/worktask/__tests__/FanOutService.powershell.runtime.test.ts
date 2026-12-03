@@ -13,6 +13,10 @@
  * (agy): it reads a `""` inside quotes differently from the C runtime node
  * follows, so a line only the C runtime reads intact still fails there.
  *
+ * A batch-file agent (#3574) runs through cmd.exe, which reads no escape in
+ * the prompt: it gets the prompt file's path instead, as its pane's line
+ * comes out of launchLineForShell, and nothing in the prompt may run.
+ *
  * Runs under powershell.exe (5.1), and under pwsh (7.x) in each
  * `$PSNativeCommandArgumentPassing` mode when pwsh is on PATH (the
  * windows-latest runner has it). Skipped everywhere but Windows.
@@ -25,6 +29,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildInitialCommand, WORKER_DELIVERY_PREAMBLE } from '../FanOutService';
 import { workerLaunchFlags } from '../../../shared/workerLaunch';
+import { launchLineForShell } from '../../../shared/promptFileArgument';
 
 const onWindows = process.platform === 'win32';
 
@@ -63,6 +68,15 @@ const PROMPTS: Record<string, string> = {
   'a single backslash before a quote': 'x" y ""z\\"w 한글 — end\\',
   // No whitespace: no binder wraps it, so nothing may be doubled for a wrap.
   'no whitespace at all': 'a"b\\"c\\',
+};
+
+/** Prompts whose `&`, `|` and `>` cmd.exe would run if the text reached it
+ *  inline; each would leave a marker.txt. The first is the maintainer's repro. */
+const BATCH_PROMPTS: Record<string, string> = {
+  'quoted text with &': 'Fix "x & echo PROBE>marker.txt & rem x" bug',
+  'quoted text with |': 'Fix "x | echo PROBE>marker.txt | rem x" bug',
+  'an unbalanced quote before &': 'Fix "x & echo PROBE>marker.txt',
+  'every character PowerShell or the C runtime treats specially': PROMPTS['every character PowerShell or the C runtime treats specially'],
 };
 
 /** Whitespace only after an odd count of quotes: 5.1 gets a `""` escape there,
@@ -130,6 +144,23 @@ describe.skipIf(!onWindows)('fan-out launch line in a real PowerShell (#1490)', 
     return JSON.parse(fs.readFileSync(outPath, 'utf8')) as { argv: string[]; win32: string[] };
   }
 
+  /** The same, with a `.cmd` agent that forwards `%*` to the recorder; the
+   *  line as a PowerShell pane takes it. Returns the recorded C-runtime argv. */
+  function launchBatch(shell: string, prelude: string, prompt: string): string[] {
+    const promptPath = path.join(dir, 'prompt.md');
+    const outPath = path.join(dir, 'argv.json');
+    fs.writeFileSync(promptPath, prompt, 'utf8');
+    fs.rmSync(outPath, { force: true });
+    const agent = path.join(dir, 'agent.cmd');
+    fs.writeFileSync(agent, `@"${process.execPath}" "${recorder}" "${outPath}" %*\r\n`, 'utf8');
+    const q = (s: string): string => `'${s.replace(/'/g, "''")}'`;
+    const built = `${buildInitialCommand(`& ${q(agent)}`, promptPath, 'win32')} ${workerLaunchFlags('auto')}`;
+    const line = launchLineForShell(built, shell, 'win32');
+    const encoded = Buffer.from(prelude + line, 'utf16le').toString('base64');
+    execFileSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    return (JSON.parse(fs.readFileSync(outPath, 'utf8')) as { argv: string[] }).argv;
+  }
+
   const expectedFlags = (workerLaunchFlags('auto').match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"|"$/g, ''));
 
   const shells: Array<[string, string, string]> = [
@@ -151,6 +182,18 @@ describe.skipIf(!onWindows)('fan-out launch line in a real PowerShell (#1490)', 
         expect(argv).toEqual([prompt, ...expectedFlags]);
         const knownGap = shell === 'powershell.exe' && KNOWN_COMMANDLINETOARGVW_GAP_51.has(promptName);
         if (!knownGap) expect(win32, 'CommandLineToArgvW split').toEqual([prompt, ...expectedFlags]);
+      });
+    }
+    for (const [promptName, prompt] of Object.entries(BATCH_PROMPTS)) {
+      it(`${shellName}: a .cmd agent gets the prompt file for ${promptName}, and nothing in it runs`, () => {
+        const markers = [path.join(dir, 'marker.txt'), path.join(os.tmpdir(), 'marker.txt')];
+        for (const m of markers) fs.rmSync(m, { force: true });
+        const argv = launchBatch(shell, prelude, prompt);
+        for (const m of markers) expect(fs.existsSync(m), m).toBe(false);
+        expect(argv.slice(1)).toEqual(expectedFlags);
+        const lead = 'Read your task from this file and follow it: ';
+        expect(argv[0].startsWith(lead), argv[0]).toBe(true);
+        expect(fs.readFileSync(argv[0].slice(lead.length)).equals(Buffer.from(prompt, 'utf8'))).toBe(true);
       });
     }
   }
