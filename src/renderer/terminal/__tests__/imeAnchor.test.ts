@@ -523,7 +523,8 @@ describe('only the focused terminal is anchored per frame', () => {
     expect(translateOf(dom.textarea)?.dy).toBeCloseTo(8 * 17.6, 6);
 
     dom.textarea.blur();
-    t.state.viewportY = 10;
+    // Scrolled 4 rows down: a sync would now correct by 4 rows, not 8.
+    t.state.viewportY = 18;
     t.onRender.fire(undefined);
     expect(translateOf(dom.textarea)?.dy).toBeCloseTo(8 * 17.6, 6);
     handle.dispose();
