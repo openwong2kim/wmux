@@ -13,7 +13,10 @@ import { CodexUsageLimitLineScanner } from '../../shared/usageLimit';
 import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { ApprovalScreenSnapshot } from '../../shared/approvalScreen';
-import { openLineScanner, SCAN_DONE, SCAN_FRAME_END, SCAN_SKIPPED_NONBLANK, SCAN_TAIL_GATE, type LineScanHandle } from './agentDetectorNative';
+import {
+  openLineScanner, SCAN_DONE, SCAN_FRAME_END, SCAN_HINT, SCAN_PUSH_HINTS, SCAN_PUSH_ROWS, SCAN_ROWS_OUT_OF_STEP, SCAN_SKIPPED_NONBLANK,
+  SCAN_TAIL_GATE, type LineScanHandle,
+} from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
@@ -723,6 +726,56 @@ export function openEscapeStart(raw: string): number {
   const osc = raw.indexOf('\u001b]', raw.lastIndexOf('\u0007') + 1);
   return osc >= 0 && osc < unfinished ? osc : unfinished;
 }
+
+/**
+ * The output the approval hints read: stripped text (at most
+ * APPROVAL_HINT_TAIL), then the raw escape later output may still change
+ * (openEscapeStart), and that escape's length as text, its unfinished end
+ * left out. The native scan keeps the same (line_scan.rs, `line-scan-v2`).
+ */
+export interface HintTail { tail: string; open: string; openLength: number }
+export const EMPTY_HINT_TAIL: HintTail = { tail: '', open: '', openLength: 0 };
+
+/**
+ * A read added to the hint tail: the text the hints read (`probe`), where
+ * the newly drawn part of it starts (`previousLength`), and the tail after
+ * the read. Only the new output and the escape left open are stripped: the
+ * text before that escape strips the same whatever follows.
+ */
+export function advanceHintTail(state: HintTail, data: string): { probe: string; previousLength: number; next: HintTail } {
+  // An escape the last read cut short is not text yet: measured as text it
+  // would push the boundary of newly drawn text past the row that finishes it.
+  const previousLength = state.tail.length + state.openLength;
+  const raw = state.open + data;
+  let openAt = openEscapeStart(raw);
+  // An escape left open this long (an inline image, a clipboard write) is no
+  // title: what is before its last APPROVAL_HINT_TAIL characters is read as
+  // the text it strips to, so a read never strips more than that again.
+  if (raw.length - openAt > APPROVAL_HINT_TAIL) {
+    openAt = raw.length - APPROVAL_HINT_TAIL;
+    // Not through an escape that runs past the cut, which neither side would
+    // strip. It can only be a CSI or charset (the open escape has no BEL
+    // after it, so no OSC ends past it): one with no ESC but its first.
+    const esc = raw.lastIndexOf('\u001b', openAt - 1);
+    if (esc >= 0 && openAt - esc <= APPROVAL_HINT_TAIL) {
+      ANSI_STRIP_AT.lastIndex = esc;
+      const escape = ANSI_STRIP_AT.exec(raw);
+      if (escape && esc + escape[0].length > openAt) openAt = esc;
+    }
+  }
+  const settled = state.tail + stripAnsi(raw.slice(0, openAt));
+  const open = raw.slice(openAt);
+  const openText = stripAnsi(open);
+  return {
+    probe: settled + openText,
+    previousLength,
+    next: {
+      tail: settled.length > APPROVAL_HINT_TAIL ? settled.slice(-APPROVAL_HINT_TAIL) : settled,
+      open,
+      openLength: openText.length - unfinishedEscapeLength(open),
+    },
+  };
+}
 /** The profiles with an approvalReady question, its patterns compiled global once. */
 const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
   ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
@@ -730,6 +783,23 @@ const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
     key: i === 0 ? ap.slug : `${ap.slug}:${i}`, slug: ap.slug, question: globalRegExp(question), end: globalRegExp(end),
   }))
   : []));
+
+/**
+ * For the native scan's hint tail: a suffix of each match of readHints' hint
+ * pattern, and of every READY_PROFILES question and end, read without its
+ * white space or `│` (ASCII case ignored). Each of those is words with only
+ * such gaps between them, so without the gaps each match is a fixed string.
+ * A match that ends in a read's new text has its suffix ending there, so a
+ * read without one draws no hint, and readHints is not run for it. A new or
+ * changed hint, question or end needs its suffix here.
+ */
+const HINT_FINALS: readonly string[] = [
+  // The hint pattern's alternatives (Escape… and Enter y/n: end either way).
+  'Doyouwant', 'Doyoutrust', 'Wouldyoulike', 'Allowtooluse', 'Permissionrequired', 'Trustprojectfolder', 'Trustthisfolder',
+  'Allowexecutionof:', 'Applythischange?', 'Isthisaprojectyoucreated', 'Selectwithnumbers', 'Escapetocancel:', 'Esctocancel', 'Entery/n:',
+  // The approvalReady questions and ends not ended by one of those.
+  'youtrust?', 'Codexcan', 'escback', 'confirmation...', 'folder?', '3.Don', 'ctrl+ccancel',
+];
 
 function globalRegExp(re: RegExp): RegExp {
   return re.global ? re : new RegExp(re.source, `${re.flags}g`);
@@ -1031,6 +1101,9 @@ interface DialogQuestion {
   reported: boolean;
 }
 
+/** ANSI_STRIP, matched at one position. */
+const ANSI_STRIP_AT = new RegExp(ANSI_STRIP.source, 'y');
+
 function stripAnsi(line: string): string {
   return line.includes('\u001b') ? line.replace(ANSI_STRIP, '') : line;
 }
@@ -1328,12 +1401,9 @@ export class AgentDetector {
   private feedAt: number | null = null;
   private approvalOutputRevision = 0;
   private approvalScreenGeneration = 0;
-  // The output the approval hints read, stripped (at most APPROVAL_HINT_TAIL),
-  // then the raw escape that later output may still change (openEscapeStart),
-  // and that escape's length as text, its unfinished end left out.
-  private approvalHintTail = '';
-  private approvalHintOpen = '';
-  private approvalHintOpenLength = 0;
+  // The output the approval hints read (advanceHintTail). While the native
+  // scan runs it keeps this instead, and this stays empty.
+  private hintTail: HintTail = EMPTY_HINT_TAIL;
   private approvalHintAt: number | null = null;
   private approvalRecheckEpoch: number | null = null;
   // The owner's approvalReady question's own recheck (see `shared`).
@@ -1363,7 +1433,7 @@ export class AgentDetector {
   // A `frameTail` match waiting for its frame to end with nothing drawn after it.
   private frameTail: AgentEvent & { value: string } | null = null;
   // The native row scan, while it works (agentDetectorNative.ts).
-  private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS);
+  private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS, [...HINT_FINALS]);
   // Inside feedOutput's native row loop. A callback that resets the launch
   // evidence there empties lineBuffer, but the loop goes on over the read it
   // took and stores what is left after it, as the TS loop does; so the
@@ -1508,9 +1578,10 @@ export class AgentDetector {
   /** Input/resize makes the previous unanswered-looking grid unsafe to recover. */
   invalidateApprovalScreen(): void {
     this.approvalScreenGeneration++;
-    this.approvalHintTail = '';
-    this.approvalHintOpen = '';
-    this.approvalHintOpenLength = 0;
+    this.hintTail = EMPTY_HINT_TAIL;
+    if (this.lineScan) {
+      try { this.lineScan.scanner.resetHints(); } catch { this.dropLineScan(); }
+    }
     this.approvalHintAt = null;
     this.approvalRecheckEpoch = null;
     this.approvalReadyRecheckEpoch = null;
@@ -1641,9 +1712,11 @@ export class AgentDetector {
     // the old agent's last frame and the new agent's banner. OSC may itself
     // span reads; neither a chunk boundary nor an unterminated marker is a
     // shell return. Support both OSC terminators.
-    const boundary = new RegExp(this.launchBoundaries ? LAUNCH_BOUNDARY_RE : SHELL_RETURN_RE);
     let start = 0;
-    for (let match = boundary.exec(text); match; match = boundary.exec(text)) {
+    // Every boundary holds this literal; a read without one (nearly all of
+    // them) builds and runs no pattern.
+    const boundary = text.includes('\u001b]133;') ? new RegExp(this.launchBoundaries ? LAUNCH_BOUNDARY_RE : SHELL_RETURN_RE) : null;
+    for (let match = boundary?.exec(text); match; match = boundary?.exec(text)) {
       this.feedOutput(text.slice(start, match.index));
       const kind = match[1];
       if (kind !== 'C') this.noteShellReturn();
@@ -1709,66 +1782,36 @@ export class AgentDetector {
 
   private feedOutput(data: string): void {
     if (!data) return;
-    // An escape the last read cut short is not text yet: measured as text it
-    // would push the boundary of newly drawn text past the row that finishes it.
-    const previousLength = this.approvalHintTail.length + this.approvalHintOpenLength;
-    // Only the new output and the escape left open are stripped: the text
-    // before that escape strips the same whatever follows (openEscapeStart).
-    const raw = this.approvalHintOpen + data;
-    let openAt = openEscapeStart(raw);
-    // An escape left open this long (an inline image, a clipboard write) is no
-    // title: what is before its last APPROVAL_HINT_TAIL characters is read as
-    // the text it strips to, so a read never strips more than that again.
-    if (raw.length - openAt > APPROVAL_HINT_TAIL) openAt = raw.length - APPROVAL_HINT_TAIL;
-    const settled = this.approvalHintTail + stripAnsi(raw.slice(0, openAt));
-    const open = raw.slice(openAt);
-    const openText = stripAnsi(open);
-    const cleanProbe = settled + openText;
-    // Keep in step with the approvalReady questions (READY_PROFILES). The key
-    // row ends every dialog of Claude Code's screen-reader layout, whose
-    // AskUserQuestion asks in its own words; it is matched at both ends, so a
-    // row split across reads, or drawn around a skipped cell, still asks. Its
-    // end takes the key hint drawn under it, so a hint finished after a read
-    // asks again.
-    const hint = /Do[\s│]*you[\s│]*(?:want|trust)|Would\s*you\s*like|Allow\s*tool\s*use|Permission\s*required|Trust\s*project\s*folder|Allow\s*execution\s*of:|Apply\s*this\s*change\?|Trust\s*this\s*folder|Is\s*this\s*a\s*project\s*you\s*created|Select\s*with\s*numbers|Escape\s*to\s*cancel:(?:[\s\d,]*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?|Enter\s*y\/n:(?:\s*\S?\s*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?/g;
-    let keyRowDrawn = false;
-    for (const match of cleanProbe.matchAll(hint)) {
-      // Only newly drawn text refreshes freshness. Retaining an old question
-      // in the tail across a title update must not make it recent again.
-      if (match.index + match[0].length > previousLength) {
-        this.approvalHintAt = this.now();
-        // A question drawn after an identity change belongs to whoever owns
-        // the pane next: the next seed keeps it, as before the change.
-        this.approvalEvidenceRetired = false;
-        if (/^(?:Select|Escape|Enter)/.test(match[0])) keyRowDrawn = true;
-      }
-    }
-    // Readiness reads only the newly drawn text, with room for a match that
-    // began just before it; positions below are relative to `recentAt`.
-    let readyForOwner = false;
-    const recentAt = Math.max(0, previousLength - READY_MATCH_REACH);
-    const recent = cleanProbe.slice(recentAt);
-    const drawnAfter = previousLength - recentAt;
-    for (const { key, slug, question, end } of READY_PROFILES) {
-      // An end counts only after its question: from 0 once that one is armed.
-      let from = this.approvalArmed.has(key) ? 0 : -1;
-      for (const match of recent.matchAll(question)) {
-        if (match.index + match[0].length <= drawnAfter) continue;
-        from = match.index + match[0].length;
-        this.approvalArmed.add(key);
-        this.approvalReadySlugs.delete(slug);
-      }
-      if (from < 0) continue;
-      for (const match of recent.matchAll(end)) {
-        if (match.index < from || match.index + match[0].length <= drawnAfter) continue;
-        this.approvalReadySlugs.add(slug);
-        if (slug === this.trustedAgent && this.approvalReadyRecheckEpoch !== this.identityEpoch) readyForOwner = true;
-      }
-    }
-    this.approvalHintTail = settled.length > APPROVAL_HINT_TAIL ? settled.slice(-APPROVAL_HINT_TAIL) : settled;
-    this.approvalHintOpen = open;
-    this.approvalHintOpenLength = openText.length - unfinishedEscapeLength(open);
+    // The read reaches the native scan once, for its hint tail and for its
+    // rows (unless this read is fed from inside the scan's own row loop, by
+    // a callback: the TS split reads that one). Only the scanner's own errors
+    // are caught; a callback's goes out of feed as before.
     const prior = this.lineBuffer.length;
+    const scanAtStart = this.lineScan?.scanner ?? null;
+    const pushRows = scanAtStart !== null && !this.inScanLoop;
+    const pushed = scanAtStart
+      ? this.scanCall(() => scanAtStart.push(data, prior, pushRows ? SCAN_PUSH_HINTS | SCAN_PUSH_ROWS : SCAN_PUSH_HINTS))
+      : null;
+    let hints: { readyForOwner: boolean; keyRowDrawn: boolean } = { readyForOwner: false, keyRowDrawn: false };
+    if (pushed === null) {
+      const step = advanceHintTail(this.hintTail, data);
+      this.hintTail = step.next;
+      hints = this.readHints(step.probe, step.previousLength);
+    } else if (pushed & SCAN_HINT && this.lineScan) {
+      // Only a read whose new text may end a hint: the scan's tail, read here.
+      const { scanner } = this.lineScan;
+      const probe = this.scanCall(() => scanner.hintProbe());
+      if (probe) {
+        hints = this.readHints(probe.probe, probe.previousLength);
+      } else {
+        // The scan broke with this read's hint in it: the TS tail, empty
+        // until now, still reads this read.
+        const step = advanceHintTail(this.hintTail, data);
+        this.hintTail = step.next;
+        hints = this.readHints(step.probe, step.previousLength);
+      }
+    }
+    const { readyForOwner, keyRowDrawn } = hints;
     let dropped = 0;
     this.lineBuffer += data;
     if (this.lineBuffer.length > MAX_BUFFER) {
@@ -1785,6 +1828,25 @@ export class AgentDetector {
       this.lineBuffer = this.lineBuffer.slice(cut);
       dropped = cut;
     }
+    // The scan's rows: the cut made here too, or, out of step (a gate
+    // callback in the cut, or before this read, reset them), the detector's
+    // whole buffer again rather than taken for a fault.
+    const scan = this.lineScan && !this.inScanLoop ? this.lineScan.scanner : null;
+    let rowsReady = false;
+    if (scan && pushed !== null && pushRows) {
+      rowsReady = this.scanCall(() => {
+        // The cut is made on the rows this read's push left, and only while
+        // the scan still holds them: a gate callback in the cut may have
+        // reset it, and then it is given the buffer again below.
+        const taken = (pushed & SCAN_ROWS_OUT_OF_STEP) === 0 && scan.pendingUnits === prior + data.length;
+        if (taken && dropped > 0) scan.drop(dropped);
+        if (!taken || scan.pendingUnits !== this.lineBuffer.length) {
+          scan.reset();
+          scan.push(this.lineBuffer, 0, SCAN_PUSH_ROWS);
+        }
+        return true;
+      }) === true;
+    }
     // Split on both LF and lone CR. TUI footers (Claude, Codex) redraw the
     // same line using CR without a following LF; without this split the
     // entire redraw collapses into one buffered string and patterns fail to
@@ -1796,15 +1858,7 @@ export class AgentDetector {
     // frame end); the rows it skips are ones processLine would read and do
     // nothing with. On any error the TS split below goes on from `start`.
     let scanned: { consumed: number; tailGate: boolean } | null = null;
-    // Only the scanner's own errors are caught: a callback's goes out of
-    // feed as before.
-    const scan = this.lineScan && !this.inScanLoop ? this.lineScan.scanner : null;
-    // A buffer out of step (a gate callback in the cut above reset it) is
-    // given the detector's whole buffer again rather than taken for a fault.
-    const pushed = scan && (scan.pendingUnits === prior
-      ? this.scanCall(() => scan.push(data, dropped, prior))
-      : this.scanCall(() => { scan.reset(); scan.push(buffer, 0, 0); }));
-    if (scan && pushed !== null) {
+    if (scan && rowsReady) {
       this.inScanLoop = true;
       try {
         for (;;) {
@@ -1858,6 +1912,55 @@ export class AgentDetector {
       this.requestScreenReaderRead();
     }
     this.scanDialog(data);
+  }
+
+  /**
+   * The approval hints a read drew: `probe` is the hint text with the read
+   * at its end, the read's own part starting at `previousLength`.
+   */
+  private readHints(cleanProbe: string, previousLength: number): { readyForOwner: boolean; keyRowDrawn: boolean } {
+    // Keep in step with the approvalReady questions (READY_PROFILES). The key
+    // row ends every dialog of Claude Code's screen-reader layout, whose
+    // AskUserQuestion asks in its own words; it is matched at both ends, so a
+    // row split across reads, or drawn around a skipped cell, still asks. Its
+    // end takes the key hint drawn under it, so a hint finished after a read
+    // asks again.
+    const hint = /Do[\s│]*you[\s│]*(?:want|trust)|Would\s*you\s*like|Allow\s*tool\s*use|Permission\s*required|Trust\s*project\s*folder|Allow\s*execution\s*of:|Apply\s*this\s*change\?|Trust\s*this\s*folder|Is\s*this\s*a\s*project\s*you\s*created|Select\s*with\s*numbers|Escape\s*to\s*cancel:(?:[\s\d,]*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?|Enter\s*y\/n:(?:\s*\S?\s*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?/g;
+    let keyRowDrawn = false;
+    for (const match of cleanProbe.matchAll(hint)) {
+      // Only newly drawn text refreshes freshness. Retaining an old question
+      // in the tail across a title update must not make it recent again.
+      if (match.index + match[0].length > previousLength) {
+        this.approvalHintAt = this.now();
+        // A question drawn after an identity change belongs to whoever owns
+        // the pane next: the next seed keeps it, as before the change.
+        this.approvalEvidenceRetired = false;
+        if (/^(?:Select|Escape|Enter)/.test(match[0])) keyRowDrawn = true;
+      }
+    }
+    // Readiness reads only the newly drawn text, with room for a match that
+    // began just before it; positions below are relative to `recentAt`.
+    let readyForOwner = false;
+    const recentAt = Math.max(0, previousLength - READY_MATCH_REACH);
+    const recent = cleanProbe.slice(recentAt);
+    const drawnAfter = previousLength - recentAt;
+    for (const { key, slug, question, end } of READY_PROFILES) {
+      // An end counts only after its question: from 0 once that one is armed.
+      let from = this.approvalArmed.has(key) ? 0 : -1;
+      for (const match of recent.matchAll(question)) {
+        if (match.index + match[0].length <= drawnAfter) continue;
+        from = match.index + match[0].length;
+        this.approvalArmed.add(key);
+        this.approvalReadySlugs.delete(slug);
+      }
+      if (from < 0) continue;
+      for (const match of recent.matchAll(end)) {
+        if (match.index < from || match.index + match[0].length <= drawnAfter) continue;
+        this.approvalReadySlugs.add(slug);
+        if (slug === this.trustedAgent && this.approvalReadyRecheckEpoch !== this.identityEpoch) readyForOwner = true;
+      }
+    }
+    return { readyForOwner, keyRowDrawn };
   }
 
   /** Whether a frame end also ends a row: the pane's owner draws frames that way (`frameEndsRow`). */
