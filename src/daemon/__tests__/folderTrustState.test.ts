@@ -262,6 +262,9 @@ describe('folderTrustState', () => {
       expect(await folderTrustState(deps(m.session), 'pty-1')).toBe('trust');
     });
 
+    // Its own timeout: it feeds 9 MB through the bridge (past the 2 MB held
+    // tail, three times), ~1.3 s idle, and a loaded runner took over the 5 s
+    // default. Each read in it still answers inside its own 250 ms budget.
     it('once the hold dropped output, reads its newest output alone, and a cell it never drew stays unknown', async () => {
       const m = mutedSession('');
       transcript(m, 3 * 1024 * 1024);
@@ -292,7 +295,7 @@ describe('folderTrustState', () => {
       addressed.feed(`${frame(CLAUDE).toString()}\x1b[1;1H\n`);
       expect(await folderTrustState(deps(addressed.session), 'pty-1')).toBe('trust');
       await enqueueSnapshotJob(async () => undefined);
-    });
+    }, 20_000);
 
     it("is 'unknown' after a resize while muted dropped the held output", async () => {
       const m = mutedSession('');
