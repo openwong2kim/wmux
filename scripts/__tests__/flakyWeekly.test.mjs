@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  closeSupersededIssues,
   collectReports,
   issueTitle,
   listRuns,
@@ -50,7 +51,7 @@ function run(id, createdAt, extra = {}) {
  * id to { artifact name: [report, ...] }; `downloadErrors` maps a run id to
  * the stderr of a failed download; `issues` is the open issue list.
  */
-function fakeGh({ runs = {}, artifacts = {}, downloadErrors = {}, issues = [], failLabel = false } = {}) {
+function fakeGh({ runs = {}, artifacts = {}, downloadErrors = {}, issues = [], failLabel = false, failClose = [] } = {}) {
   const calls = [];
   const gh = (args) => {
     calls.push(args);
@@ -88,6 +89,10 @@ function fakeGh({ runs = {}, artifacts = {}, downloadErrors = {}, issues = [], f
     }
     if (cmd === 'issue' && sub === 'list') return { status: 0, stdout: JSON.stringify(issues), stderr: '' };
     if (cmd === 'issue' && sub === 'edit') return { status: 0, stdout: '', stderr: '' };
+    if (cmd === 'issue' && sub === 'close') {
+      if (failClose.includes(Number(args[2]))) return { status: 1, stdout: '', stderr: 'HTTP 403' };
+      return { status: 0, stdout: '', stderr: '' };
+    }
     if (cmd === 'issue' && sub === 'create') {
       if (failLabel && args.includes('--label')) return { status: 1, stdout: '', stderr: 'label not found' };
       return { status: 0, stdout: 'https://github.com/o/r/issues/9\n', stderr: '' };
@@ -329,7 +334,7 @@ describe('publishIssue', () => {
   it('opens a labelled issue when none is open, whatever `gh label create` says', () => {
     const fake = fakeGh({ issues: [] });
     const result = publishIssue(fake.gh, { title, body: 'body', bodyDir: root });
-    expect(result).toEqual({ action: 'created', url: 'https://github.com/o/r/issues/9' });
+    expect(result).toEqual({ action: 'created', url: 'https://github.com/o/r/issues/9', number: 9 });
     const create = fake.calls.find((a) => a[0] === 'issue' && a[1] === 'create');
     expect(create).toEqual(expect.arrayContaining(['--title', title, '--label', 'flaky']));
   });
@@ -340,6 +345,53 @@ describe('publishIssue', () => {
     const creates = fake.calls.filter((a) => a[0] === 'issue' && a[1] === 'create');
     expect(creates).toHaveLength(2);
     expect(creates[1]).not.toContain('--label');
+  });
+});
+
+describe('closeSupersededIssues', () => {
+  const title = issueTitle('2026-10-12');
+  const bot = { login: 'app/github-actions', is_bot: true };
+  const person = { login: 'someone', is_bot: false };
+  const weekly = (number, monday, extra = {}) => ({ number, title: issueTitle(monday), author: bot, comments: [], ...extra });
+  const closes = (fake) => fake.calls.filter((a) => a[0] === 'issue' && a[1] === 'close');
+
+  it('closes the bot\'s weekly issues of earlier weeks, pointing at the new one', () => {
+    const fake = fakeGh({ issues: [weekly(4, '2026-09-28'), weekly(5, '2026-10-05'), weekly(9, '2026-10-12')] });
+    const closed = closeSupersededIssues(fake.gh, { title, published: { action: 'created', number: 9 } });
+    expect(closed).toEqual([4, 5]);
+    expect(closes(fake).map((a) => a[2])).toEqual(['4', '5']);
+    const close = closes(fake)[0];
+    expect(close).toEqual(expect.arrayContaining(['--reason', 'not planned']));
+    expect(close[close.indexOf('--comment') + 1]).toContain('Superseded by #9');
+    const list = fake.calls.find((a) => a[0] === 'issue' && a[1] === 'list');
+    expect(list).toEqual(expect.arrayContaining(['--state', 'open', '--search', '"Flaky tests: week of" in:title']));
+    expect(list).not.toContain('--label');
+  });
+
+  it('leaves a later week, another title, a person\'s issue and a commented issue open', () => {
+    const fake = fakeGh({
+      issues: [
+        weekly(3, '2026-10-19'),
+        { number: 6, title: 'Flaky tests seen outside their PRs\' diffs', author: bot, comments: [] },
+        { number: 9, title: `${issueTitle('2026-10-05')} follow-up`, author: bot, comments: [] },
+        { number: 10, title: issueTitle('2026-10-07'), author: bot, comments: [] },
+        weekly(7, '2026-10-05', { author: person }),
+        weekly(8, '2026-09-28', { comments: [{ author: person }] }),
+        weekly(2, '2026-09-21', { comments: [{ author: bot }] }),
+      ],
+    });
+    const warnings = [];
+    const closed = closeSupersededIssues(fake.gh, { title, published: { action: 'edited', number: 11 }, warn: (m) => warnings.push(m) });
+    expect(closed).toEqual([2]);
+    expect(warnings).toEqual([expect.stringContaining('#8')]);
+  });
+
+  it('warns and goes on when a close fails', () => {
+    const fake = fakeGh({ issues: [weekly(4, '2026-09-28'), weekly(5, '2026-10-05')], failClose: [4] });
+    const warnings = [];
+    const closed = closeSupersededIssues(fake.gh, { title, published: { action: 'created', number: 9 }, warn: (m) => warnings.push(m) });
+    expect(closed).toEqual([5]);
+    expect(warnings).toEqual([expect.stringContaining('closing #4 failed')]);
   });
 });
 
@@ -365,6 +417,7 @@ describe('runWeekly', () => {
     const result = runWeekly(fake.gh, { now: NOW, issue: true, root });
     expect(result.published).toEqual({ action: 'edited', number: 11 });
     expect(fake.calls.some((a) => a[0] === 'issue' && a[1] === 'create')).toBe(false);
+    expect(fake.calls.some((a) => a[0] === 'issue' && a[1] === 'close')).toBe(false);
   });
 
   it('publishes nothing without --issue', () => {
