@@ -46,7 +46,8 @@ export function collectDaemonMemoryDiagnostics(
       ...(ringBuffer.isHibernated ? { ringHibernated: true } : {}),
       ...(readerBlockedMs[index] === undefined ? {} : { readerBlockedMs: readerBlockedMs[index] }),
     })),
-    readerBlockedMs: readerBlockedMs.reduce<number>((total, ms) => total + (ms ?? 0), 0),
+    // A dead session's PTY keeps its counter; the total is the live sessions'.
+    readerBlockedMs: readerBlockedMs.reduce<number>((total, ms, index) => total + (sessions[index].meta.state === 'dead' ? 0 : ms ?? 0), 0),
     hibernation: {
       sessions: hibernated.length,
       freedBytes: hibernated.reduce((total, { ringBuffer }) => total + ringBuffer.hibernatedBytes, 0),

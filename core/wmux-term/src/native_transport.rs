@@ -1589,6 +1589,12 @@ mod tests {
             let state = state.clone();
             std::thread::spawn(move || state.send(&tx, b"waits".to_vec()))
         };
+        // The reader's wait starts when its thread gets to run, which a busy machine can delay
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.blocked.lock().unwrap().since.is_none() {
+            assert!(Instant::now() < deadline, "the reader never blocked");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         std::thread::sleep(Duration::from_millis(60));
         let under_way = state.blocked_for();
         assert!(under_way >= Duration::from_millis(40), "{under_way:?}");
