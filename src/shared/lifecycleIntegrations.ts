@@ -1,6 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomBytes } from 'crypto';
+import { spawnSync } from 'child_process';
+import { createHash, randomBytes } from 'crypto';
+import { NATIVE_HOOKS_MARKER } from './hooks/hookFlavours';
+import { findNativeHooksSource } from './hooks/compatHookInstall';
 import { CODEX_NOTIFY_BASENAME, CODEX_HOOKS_BRIDGE_BASENAME } from './configIO';
 import {
   readCodexNotifyStatus,
@@ -190,6 +193,53 @@ export interface LifecycleIntegrationPaths {
   codex: LifecycleAssetSpec;
   opencode: LifecycleAssetSpec;
   codexHooksBridge: LifecycleAssetSpec;
+  /** The native bridge's copy for the Codex entries (core/wmux-native), or
+   *  null when this build ships none. */
+  codexNative: LifecycleAssetSpec | null;
+}
+
+/** The Codex entries' own copy of wmux-native. Not ~/.wmux/hooks/wmux-native,
+ *  which older wmux builds refresh with a binary that has no Codex bridge: a
+ *  Codex entry naming it would then lose every event. No older build writes
+ *  this name. */
+export function codexNativeBasename(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'wmux-codex-native.exe' : 'wmux-codex-native';
+}
+
+/** What `wmux-native codex --self-test` prints: the SHA-256 (CRLF read as LF)
+ *  of each bridge the binary was ported from. */
+const CODEX_SELF_TEST = /^wmux-codex protocol 1 hooks ([0-9a-f]{64}) notify ([0-9a-f]{64}) thread ([0-9a-f]{64})$/;
+const CODEX_SELF_TEST_TIMEOUT_MS = 5000;
+
+function lfSha256(file: string): string | null {
+  try {
+    const text = fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n');
+    return createHash('sha256').update(Buffer.from(text, 'latin1')).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Which Codex entries may run `binary`: each one whose bridge, and the
+ *  thread module beside it, are the files the binary was ported from. Runs
+ *  the binary's self-test once; anything else (it does not start, times out,
+ *  prints something else) passes nothing. */
+export function checkCodexNativePins(
+  binary: string,
+  bridges: { hooks: string; notify: string; thread: string },
+): { hooks: boolean; notify: boolean; reason: string | null } {
+  const none = (reason: string) => ({ hooks: false, notify: false, reason });
+  if (!fs.existsSync(binary)) return none('not installed');
+  const run = spawnSync(binary, ['codex', '--self-test'], {
+    encoding: 'utf8', timeout: CODEX_SELF_TEST_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (run.error || run.status !== 0) return none(`self-test did not run (${run.error?.message ?? `exit ${run.status}`})`);
+  const pins = CODEX_SELF_TEST.exec(run.stdout.trim());
+  if (!pins) return none('self-test answered something else');
+  const thread = lfSha256(bridges.thread) === pins[3];
+  const hooks = thread && lfSha256(bridges.hooks) === pins[1];
+  const notify = thread && lfSha256(bridges.notify) === pins[2];
+  return { hooks, notify, reason: hooks && notify ? null : 'ported from other bridges than the ones installed' };
 }
 
 function resolveOpenCodeConfigHome(home: string): string {
@@ -227,6 +277,12 @@ export function resolveLifecycleIntegrationPaths(home: string, startDir: string)
       destinationPath: path.join(home, '.wmux', 'hooks', CODEX_HOOKS_BRIDGE_BASENAME),
       ownershipMarkers: [CODEX_HOOKS_MANAGED_MARKER],
       dependencies: [codexThread],
+    },
+    codexNative: {
+      sourcePath: findNativeHooksSource(startDir),
+      destinationPath: path.join(home, '.wmux', 'hooks', codexNativeBasename()),
+      ownershipMarkers: [NATIVE_HOOKS_MARKER],
+      mode: 0o755,
     },
     opencode: {
       sourcePath: findLifecycleAssetSourceFrom(
@@ -274,7 +330,9 @@ export function statusLifecycleIntegrations(paths: LifecycleIntegrationPaths): L
     const pathMatches = !!configuredPath
       && normalizePath(configuredPath) === normalizePath(paths.codex.destinationPath);
     const scriptExists = !!configuredPath && fs.existsSync(configuredPath);
-    if (!pathMatches || !scriptExists) codexNotify = { ...rawNotify, state: 'stale' };
+    // A native bridge that is gone fails every notification.
+    const nativeExists = !rawNotify.native || fs.existsSync(rawNotify.native);
+    if (!pathMatches || !scriptExists || !nativeExists) codexNotify = { ...rawNotify, state: 'stale' };
   }
   return {
     codexBridge: inspectLifecycleAsset(paths.codex),
@@ -287,6 +345,9 @@ export function statusLifecycleIntegrations(paths: LifecycleIntegrationPaths): L
 
 export interface LifecycleIntegrationsInstallOutcome {
   ok: boolean;
+  /** The Codex entries' native bridge: its copy, and the binary the entries
+   *  were given (null: node), with why not when they run node. */
+  codexNative: { copy: LifecycleAssetInstallOutcome | null; hooks: string | null; notify: string | null; reason: string | null };
   codexBridge: LifecycleAssetInstallOutcome;
   codexNotify: RegisterNotifyResult | null;
   opencodePlugin: LifecycleAssetInstallOutcome;
@@ -321,14 +382,15 @@ export function installLifecycleIntegrations(
   options: InstallLifecycleIntegrationsOptions = {},
 ): LifecycleIntegrationsInstallOutcome {
   const codexBridge = installLifecycleAsset(paths.codex);
-  const codexNotify = codexBridge.state === 'current'
-    ? registerCodexNotify(paths.home, paths.codex.destinationPath)
-    : null;
   const opencodePlugin = installLifecycleAsset(paths.opencode);
   const codexHooksBridge = installLifecycleAsset(paths.codexHooksBridge);
+  const codexNative = prepareCodexNative(paths);
+  const codexNotify = codexBridge.state === 'current'
+    ? registerCodexNotify(paths.home, paths.codex.destinationPath, codexNative.notify)
+    : null;
   const codexHooks = codexHooksBridge.state === 'current'
     && options.codexVersionOutput !== undefined
-    ? registerCodexHooks(paths.home, paths.codexHooksBridge.destinationPath, options.codexVersionOutput)
+    ? registerCodexHooks(paths.home, paths.codexHooksBridge.destinationPath, options.codexVersionOutput, codexNative.hooks)
     : null;
   const fatalStates = new Set<LifecycleAssetState>(['source-missing', 'error']);
   // `ok` deliberately tolerates source-missing for codexHooksBridge: the hooks
@@ -338,10 +400,36 @@ export function installLifecycleIntegrations(
   return {
     ok: !fatalStates.has(codexBridge.state) && !fatalStates.has(opencodePlugin.state)
       && codexHooksBridge.state !== 'error',
+    codexNative,
     codexBridge,
     codexNotify,
     opencodePlugin,
     codexHooksBridge,
     codexHooks,
+  };
+}
+
+/**
+ * Install or refresh the Codex entries' copy of wmux-native, then decide, per
+ * entry, whether it runs that copy: only when the copy is in place and its
+ * self-test names the bridges just installed. Otherwise the entry runs node,
+ * in the form it always had. A copy that could not be refreshed (a running
+ * exe on Windows) is still used when the copy in place passes.
+ */
+function prepareCodexNative(paths: LifecycleIntegrationPaths): LifecycleIntegrationsInstallOutcome['codexNative'] {
+  const spec = paths.codexNative;
+  if (!spec) return { copy: null, hooks: null, notify: null, reason: 'not shipped with this build' };
+  const copy = installLifecycleAsset(spec);
+  const thread = path.join(path.dirname(paths.codex.destinationPath), 'wmux-codex-thread.mjs');
+  const pins = checkCodexNativePins(spec.destinationPath, {
+    hooks: paths.codexHooksBridge.destinationPath,
+    notify: paths.codex.destinationPath,
+    thread,
+  });
+  return {
+    copy,
+    hooks: pins.hooks ? spec.destinationPath : null,
+    notify: pins.notify ? spec.destinationPath : null,
+    reason: copy.state === 'source-missing' && pins.reason === 'not installed' ? 'not shipped with this build' : pins.reason,
   };
 }

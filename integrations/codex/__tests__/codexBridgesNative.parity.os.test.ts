@@ -25,7 +25,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const BIN = path.join(REPO_ROOT, 'integrations', 'codex', 'bin');
 const HOOKS = path.join(BIN, 'wmux-codex-hooks-bridge.mjs');
 const NOTIFY = path.join(BIN, 'wmux-codex-notify.mjs');

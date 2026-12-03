@@ -1,0 +1,214 @@
+// The Codex entries' native form, end to end through the installer: which
+// binary the notify line and the hooks block name, how an existing node
+// install is upgraded, and how a downgrade or a missing binary goes back to
+// node. Every path is under a throwaway HOME/USERPROFILE.
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { createHash } from 'crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  checkCodexNativePins,
+  codexNativeBasename,
+  installLifecycleIntegrations,
+  resolveLifecycleIntegrationPaths,
+  statusLifecycleIntegrations,
+  type LifecycleIntegrationPaths,
+} from '../lifecycleIntegrations';
+import { findCodexHooksBlock, getNotify, parseConfig, renderCodexHooksBlockToml } from '../configIO';
+import { registerCodexNotify } from '../mcpRegistration';
+import { getMcpTarget } from '../mcpTargets';
+import { getWmuxHomeDir } from '../constants';
+
+const REPO = path.resolve(__dirname, '..', '..', '..');
+const BIN = path.join(REPO, 'integrations', 'codex', 'bin');
+const VERSION_OK = 'codex-cli 0.151.0';
+const isWin = process.platform === 'win32';
+const codexTarget = getMcpTarget('codex')!;
+
+let home = '';
+let saved: Record<string, string | undefined> = {};
+
+function lfSha(file: string): string {
+  const text = fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n');
+  return createHash('sha256').update(Buffer.from(text, 'latin1')).digest('hex');
+}
+
+/** A stand-in for wmux-native: a script that answers the Codex self-test with
+ *  the given pins (the shipped bridges' unless told otherwise), carrying the
+ *  native-hooks ownership marker as the real binary does. */
+function fakeNative(dir: string, pins?: { hooks?: string; notify?: string; thread?: string }): string {
+  const p = {
+    hooks: pins?.hooks ?? lfSha(path.join(BIN, 'wmux-codex-hooks-bridge.mjs')),
+    notify: pins?.notify ?? lfSha(path.join(BIN, 'wmux-codex-notify.mjs')),
+    thread: pins?.thread ?? lfSha(path.join(BIN, 'wmux-codex-thread.mjs')),
+  };
+  const file = path.join(dir, `fake-${Math.random().toString(36).slice(2)}`);
+  fs.writeFileSync(file, `#!/bin/sh\n# wmux-managed: native-hooks\necho "wmux-codex protocol 1 hooks ${p.hooks} notify ${p.notify} thread ${p.thread}"\n`, { mode: 0o755 });
+  return file;
+}
+
+function writeCodexConfig(text: string): string {
+  const p = codexTarget.configPath(home);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, text, 'utf8');
+  return p;
+}
+
+const readConfig = (): string => fs.readFileSync(codexTarget.configPath(home), 'utf8');
+
+function pathsWith(nativeSource: string | null): LifecycleIntegrationPaths {
+  const paths = resolveLifecycleIntegrationPaths(home, REPO);
+  return {
+    ...paths,
+    codexNative: paths.codexNative && { ...paths.codexNative, sourcePath: nativeSource },
+  };
+}
+
+function hookBlock(): { path: string | null; native: string | null } {
+  const block = findCodexHooksBlock(readConfig());
+  if (!block || 'unterminated' in block) throw new Error('no hooks block');
+  return { path: block.commandPath, native: block.commandNative };
+}
+
+function logFiring(): void {
+  const dir = getWmuxHomeDir();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, 'codex-hooks.log'), `${JSON.stringify({ ts: new Date(Date.now() + 60_000).toISOString(), outcome: 'ok' })}\n`);
+}
+
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-codex-native-'));
+  saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, WMUX_DATA_SUFFIX: process.env.WMUX_DATA_SUFFIX };
+  process.env.USERPROFILE = home;
+  process.env.HOME = home;
+  delete process.env.WMUX_DATA_SUFFIX;
+});
+
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form', () => {
+  it('names its own copy of the binary in both entries when it passes the pin check', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    const copy = path.join(home, '.wmux', 'hooks', codexNativeBasename());
+    expect(out.codexNative).toMatchObject({ hooks: copy, notify: copy, reason: null });
+    expect(fs.statSync(copy).mode & 0o111).not.toBe(0);
+    expect(getNotify(parseConfig(readConfig(), 'toml'))).toEqual([copy, paths.codex.destinationPath]);
+    expect(hookBlock()).toEqual({ path: paths.codexHooksBridge.destinationPath, native: copy });
+    expect(statusLifecycleIntegrations(paths).codexNotify).toMatchObject({ state: 'wmux', native: copy });
+    expect(statusLifecycleIntegrations(paths).codexHooks.state).toBe('written');
+  });
+
+  it('writes the node form, byte-identical to before, without a shipped binary', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(null);
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ hooks: null, notify: null, reason: 'not shipped with this build' });
+    const notify = JSON.stringify(paths.codex.destinationPath);
+    expect(readConfig()).toBe(`model = "o3"\nnotify = ["node", ${notify}]\n\n${renderCodexHooksBlockToml(paths.codexHooksBridge.destinationPath)}`);
+  });
+
+  it('writes the node form for a binary ported from other bridges', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home, { thread: '0'.repeat(64) }));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ hooks: null, notify: null, reason: 'ported from other bridges than the ones installed' });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    expect(hookBlock().native).toBeNull();
+  });
+
+  it('upgrades an existing node install in place, and is idempotent after', () => {
+    writeCodexConfig('# mine\nmodel = "o3"\n');
+    installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    const nodeText = readConfig();
+    const paths = pathsWith(fakeNative(home));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(out.codexNotify?.wrote).toBe(true);
+    expect(out.codexHooks?.wrote).toBe(true);
+    const nativeText = readConfig();
+    expect(nativeText.startsWith('# mine\nmodel = "o3"\n')).toBe(true);
+    expect(hookBlock().native).toBe(out.codexNative.hooks);
+    const again = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect([again.codexNotify?.wrote, again.codexHooks?.wrote]).toEqual([false, false]);
+    expect(readConfig()).toBe(nativeText);
+    // A build that ships no binary still uses a copy in place that passes.
+    installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    expect(readConfig()).toBe(nativeText);
+    // With no copy either, the exact node text comes back.
+    fs.unlinkSync(out.codexNative.hooks!);
+    installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    expect(readConfig()).toBe(nodeText);
+  });
+
+  it('keeps a hooks block Codex already runs on its runtime: a new command would need approving again', () => {
+    writeCodexConfig('model = "o3"\n');
+    installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    logFiring();
+    const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
+    expect(out.codexHooks?.wrote).toBe(false);
+    expect(hookBlock().native).toBeNull();
+    // notify has no trust gate: it moves.
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(out.codexNative.notify);
+  });
+
+  it('a downgrade never leaves an entry naming a binary that is gone', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    logFiring();
+    fs.unlinkSync(out.codexNative.notify!);
+    expect(statusLifecycleIntegrations(paths).codexNotify.state).toBe('stale');
+    expect(statusLifecycleIntegrations(paths).codexHooks.state).toBe('stale');
+    // An older caller that knows nothing of the native form (the app's boot
+    // registration) puts node back rather than keep a dead entry.
+    expect(registerCodexNotify(home, paths.codex.destinationPath).wrote).toBe(true);
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    const again = installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    expect(again.codexHooks?.wrote).toBe(true);
+    expect(hookBlock().native).toBeNull();
+  });
+
+  it('a caller that does not check keeps a working native entry as it is', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    const text = readConfig();
+    expect(registerCodexNotify(home, paths.codex.destinationPath).wrote).toBe(false);
+    expect(readConfig()).toBe(text);
+  });
+});
+
+describe('checkCodexNativePins', () => {
+  it('passes nothing for a binary that is missing or answers something else', () => {
+    const bridges = {
+      hooks: path.join(BIN, 'wmux-codex-hooks-bridge.mjs'),
+      notify: path.join(BIN, 'wmux-codex-notify.mjs'),
+      thread: path.join(BIN, 'wmux-codex-thread.mjs'),
+    };
+    expect(checkCodexNativePins(path.join(home, 'nope'), bridges)).toEqual({ hooks: false, notify: false, reason: 'not installed' });
+    expect(checkCodexNativePins(process.execPath, bridges).hooks).toBe(false);
+  });
+
+  // The real binary, when one is built: its pins are the shipped bridges'.
+  const built = [
+    path.join(REPO, 'core', 'wmux-native', 'target', 'debug', isWin ? 'wmux-native.exe' : 'wmux-native'),
+    path.join(REPO, 'core', 'wmux-native', 'target', 'release', isWin ? 'wmux-native.exe' : 'wmux-native'),
+  ].find((p) => fs.existsSync(p));
+  it.skipIf(!built)('the built wmux-native passes for the bridges in this checkout', () => {
+    const result = checkCodexNativePins(built!, {
+      hooks: path.join(BIN, 'wmux-codex-hooks-bridge.mjs'),
+      notify: path.join(BIN, 'wmux-codex-notify.mjs'),
+      thread: path.join(BIN, 'wmux-codex-thread.mjs'),
+    });
+    expect(result).toEqual({ hooks: true, notify: true, reason: null });
+  });
+});

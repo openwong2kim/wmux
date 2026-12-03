@@ -38,6 +38,7 @@ import {
   type WmuxLauncher,
   type WmuxLauncherInput,
   isWmuxOwnedNotify,
+  codexNotifyNativeBinary,
   upsertNotifyToml,
   removeNotifyToml,
   codexVersionSupportsHooks,
@@ -440,6 +441,20 @@ export interface RegisterNotifyResult {
 
 const norm = (p: string): string => p.replace(/\\/g, '/');
 
+/**
+ * Which program a wmux Codex entry should run. `native` is the native bridge
+ * to name (it passed its pin check), null is node. Undefined means the caller
+ * has not checked: whatever form is in place stays, unless it names a native
+ * binary that is gone, which would fail every event; that entry goes back to
+ * node.
+ */
+function desiredRuntime(current: string | null, native: string | null | undefined): string | null {
+  if (native !== undefined) return native;
+  return current && !fs.existsSync(current) ? null : current;
+}
+
+const sameProgram = (a: string | null, b: string | null): boolean => norm(a ?? '') === norm(b ?? '');
+
 /** Preserve any present root notify value we cannot prove is wmux-owned. */
 function inspectNotifySlot(parsed: Record<string, unknown>): {
   present: boolean;
@@ -460,7 +475,7 @@ function inspectNotifySlot(parsed: Record<string, unknown>): {
   return { present: true, validStringArray: true, notify: raw as string[] };
 }
 
-export function registerCodexNotify(home: string, notifyScript: string): RegisterNotifyResult {
+export function registerCodexNotify(home: string, notifyScript: string, native?: string | null): RegisterNotifyResult {
   const target = getMcpTarget('codex');
   if (!target) return { configPath: '', skipped: 'absent', wrote: false };
   const configPath = target.configPath(home);
@@ -487,13 +502,15 @@ export function registerCodexNotify(home: string, notifyScript: string): Registe
     return { configPath, skipped: 'foreign', wrote: false };
   }
   const notify = slot.notify;
-  if (isWmuxOwnedNotify(notify) && norm(notify?.[1] ?? '') === norm(notifyScript)) {
+  const current = codexNotifyNativeBinary(notify);
+  const runtime = desiredRuntime(current, native);
+  if (isWmuxOwnedNotify(notify) && norm(notify?.[1] ?? '') === norm(notifyScript) && sameProgram(current, runtime)) {
     return { configPath, skipped: null, wrote: false }; // already current — idempotent
   }
 
   let newText: string;
   try {
-    newText = upsertNotifyToml(text, notifyScript);
+    newText = upsertNotifyToml(text, notifyScript, runtime);
   } catch {
     return { configPath, skipped: 'malformed', wrote: false };
   }
@@ -533,6 +550,8 @@ export interface CodexNotifyStatus {
   state: 'wmux' | 'foreign' | 'malformed' | 'none';
   /** Our script path when state === 'wmux'. */
   path: string | null;
+  /** The native bridge the entry runs the script with; null or absent for node. */
+  native?: string | null;
 }
 
 /** Read-only snapshot of Codex notify registration. Never creates / throws. */
@@ -545,17 +564,17 @@ export function readCodexNotifyStatus(home: string): CodexNotifyStatus {
   } catch {
     configExists = false;
   }
-  if (!configExists) return { configPath, configExists, state: 'none', path: null };
+  if (!configExists) return { configPath, configExists, state: 'none', path: null, native: null };
   try {
     const parsed = parseConfig(fs.readFileSync(configPath, 'utf8'), 'toml');
     const slot = inspectNotifySlot(parsed);
-    if (!slot.present) return { configPath, configExists, state: 'none', path: null };
+    if (!slot.present) return { configPath, configExists, state: 'none', path: null, native: null };
     if (!slot.validStringArray || !isWmuxOwnedNotify(slot.notify)) {
-      return { configPath, configExists, state: 'foreign', path: null };
+      return { configPath, configExists, state: 'foreign', path: null, native: null };
     }
-    return { configPath, configExists, state: 'wmux', path: slot.notify?.[1] ?? null };
+    return { configPath, configExists, state: 'wmux', path: slot.notify?.[1] ?? null, native: codexNotifyNativeBinary(slot.notify) };
   } catch {
-    return { configPath, configExists, state: 'malformed', path: null };
+    return { configPath, configExists, state: 'malformed', path: null, native: null };
   }
 }
 
@@ -614,6 +633,14 @@ function writeInstallStamp(): void {
   writeFileAtomic(codexHooksInstallStatePath(), `${JSON.stringify({ installedAt: new Date().toISOString() }, null, 2)}\n`);
 }
 
+/** True when the hooks bridge logged after the block was last written: the
+ *  operator approved it and Codex runs it (readCodexHooksStatus's 'active'). */
+function hooksFiredSinceInstall(): boolean {
+  const lastFiredAt = readLastFiredAt();
+  const stamp = readInstallStamp();
+  return !!lastFiredAt && (!stamp || lastFiredAt > stamp);
+}
+
 /** Newest bridge log timestamp, or null when the bridge has never logged.
  *  Never throws: an unreadable log is "no evidence", which renders as
  *  'written' — the honest side of the dichotomy. */
@@ -660,6 +687,7 @@ export function registerCodexHooks(
   home: string,
   bridgeScript: string,
   codexVersionOutput: string | null,
+  native?: string | null,
 ): CodexHooksRegisterResult {
   const target = getMcpTarget('codex');
   if (!target) return { configPath: '', skipped: 'absent', wrote: false };
@@ -692,10 +720,22 @@ export function registerCodexHooks(
   if (!block && hasForeignCodexHooks(parsed)) {
     return { configPath, skipped: 'foreign', wrote: false };
   }
-  if (block && block.commandPath
+  const current = block ? block.commandNative : null;
+  let runtime = desiredRuntime(current, native);
+  const structureCurrent = !!block && !!block.commandPath
     && block.commandPath.replace(/\\/g, '/') === bridgeScript.replace(/\\/g, '/')
     && CODEX_HOOK_EVENTS.every((event) =>
-      block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`))) {
+      block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`));
+  // Codex trusts a hook by a hash of its definition, so a new command line is
+  // untrusted until the operator approves it again, and until then it runs
+  // nothing, silently. A block that has fired since it was written is trusted
+  // and working: it keeps its runtime, as long as that runtime still exists.
+  // Only a block not yet approved (or one whose binary is gone) switches.
+  if (structureCurrent && !sameProgram(current, runtime)
+    && (!current || fs.existsSync(current)) && hooksFiredSinceInstall()) {
+    runtime = current;
+  }
+  if (structureCurrent && sameProgram(current, runtime)) {
     // Already ours and structurally current (same bridge path, every event
     // section present — Codex's own trust annotations inside the region are
     // none of our business and are preserved by NOT rewriting). Re-stamp ONLY
@@ -707,7 +747,7 @@ export function registerCodexHooks(
 
   let newText: string;
   try {
-    newText = upsertCodexHooksToml(text, bridgeScript);
+    newText = upsertCodexHooksToml(text, bridgeScript, runtime);
   } catch {
     return { configPath, skipped: 'malformed', wrote: false };
   }
@@ -792,8 +832,10 @@ export function readCodexHooksStatus(home: string, managedBridgeScript: string):
   }
   const pathMatches = !!block.commandPath
     && block.commandPath.replace(/\\/g, '/') === managedBridgeScript.replace(/\\/g, '/');
+  // A block naming a native bridge that is gone fails every event: stale.
   const structureCurrent = pathMatches && CODEX_HOOK_EVENTS.every((event) =>
-    block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`));
+    block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`))
+    && (!block.commandNative || fs.existsSync(block.commandNative));
   const lastFiredAt = readLastFiredAt();
   const stamp = readInstallStamp();
   if (!structureCurrent) {

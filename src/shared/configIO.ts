@@ -592,9 +592,10 @@ export function getNotify(parsed: Record<string, unknown>): string[] | null {
 }
 
 /** True for the path of the native bridge (core/wmux-native): its basename
- *  is `wmux-native`, or `wmux-native.exe` on Windows. */
+ *  is `wmux-codex-native` (the Codex entries' own copy) or `wmux-native`, with
+ *  `.exe` on Windows. */
 export function isCodexNativeBinary(program: string): boolean {
-  return /(?:^|[\\/])wmux-native(?:\.exe)?$/i.test(program);
+  return /(?:^|[\\/])wmux(?:-codex)?-native(?:\.exe)?$/i.test(program);
 }
 
 /** True when the notify entry is wmux-owned: `["node", "<…/wmux-codex-notify.mjs>"]`,
