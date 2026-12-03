@@ -676,7 +676,31 @@ const PROFILE_BY_SLUG = new Map(AGENT_PATTERNS.map((ap) => [ap.slug, ap]));
 const READY_MATCH_REACH = 512;
 /** A CSI, OSC or charset escape at the very end of a read, not yet finished. */
 // eslint-disable-next-line no-control-regex
-const UNFINISHED_ESCAPE = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*|\][^\x07\x1b]*|\()?$/;
+const UNFINISHED_ESCAPE = /^\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*|\][^\x07\x1b]*|\()?$/;
+/**
+ * The length of the unfinished escape that ends `s`, or 0. No ESC can follow
+ * the one that starts it, so it starts at the last ESC: only that suffix is
+ * tested, instead of trying the pattern at every ESC of a 4 KB tail on every read.
+ */
+export function unfinishedEscapeLength(s: string): number {
+  const at = s.lastIndexOf('\u001b');
+  return at >= 0 && UNFINISHED_ESCAPE.test(s.slice(at)) ? s.length - at : 0;
+}
+/** Stripped text the approval hints keep from earlier reads. */
+const APPROVAL_HINT_TAIL = 4096;
+/**
+ * Where the escape that later output may still change starts in `raw`, or
+ * raw.length. Either the unfinished escape at its end, or an OSC no BEL has
+ * closed yet (ANSI_STRIP ends one only at a BEL, so it reads as text until
+ * then, and the BEL that comes later strips all of it, escapes inside
+ * included). No ANSI_STRIP match crosses this point, so the text before it
+ * strips the same whatever follows: it is stripped once and kept stripped.
+ */
+export function openEscapeStart(raw: string): number {
+  const unfinished = raw.length - unfinishedEscapeLength(raw);
+  const osc = raw.indexOf('\u001b]', raw.lastIndexOf('\u0007') + 1);
+  return osc >= 0 && osc < unfinished ? osc : unfinished;
+}
 /** The profiles with an approvalReady question, its patterns compiled global once. */
 const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
   ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
@@ -1242,7 +1266,12 @@ export class AgentDetector {
   private feedAt: number | null = null;
   private approvalOutputRevision = 0;
   private approvalScreenGeneration = 0;
+  // The output the approval hints read, stripped (at most APPROVAL_HINT_TAIL),
+  // then the raw escape that later output may still change (openEscapeStart),
+  // and that escape's length as text, its unfinished end left out.
   private approvalHintTail = '';
+  private approvalHintOpen = '';
+  private approvalHintOpenLength = 0;
   private approvalHintAt: number | null = null;
   private approvalRecheckEpoch: number | null = null;
   // The owner's approvalReady question's own recheck (see `shared`).
@@ -1411,6 +1440,8 @@ export class AgentDetector {
   invalidateApprovalScreen(): void {
     this.approvalScreenGeneration++;
     this.approvalHintTail = '';
+    this.approvalHintOpen = '';
+    this.approvalHintOpenLength = 0;
     this.approvalHintAt = null;
     this.approvalRecheckEpoch = null;
     this.approvalReadyRecheckEpoch = null;
@@ -1608,9 +1639,17 @@ export class AgentDetector {
     if (!data) return;
     // An escape the last read cut short is not text yet: measured as text it
     // would push the boundary of newly drawn text past the row that finishes it.
-    const previousLength = stripAnsi(this.approvalHintTail.replace(UNFINISHED_ESCAPE, '')).length;
-    const probe = this.approvalHintTail + data;
-    const cleanProbe = stripAnsi(probe);
+    const previousLength = this.approvalHintTail.length + this.approvalHintOpenLength;
+    // Only the new output and the escape left open are stripped: the text
+    // before that escape strips the same whatever follows (openEscapeStart).
+    const raw = this.approvalHintOpen + data;
+    let openAt = openEscapeStart(raw);
+    // An OSC left open this long is no title: read it as the text it strips to.
+    if (raw.length - openAt > APPROVAL_HINT_TAIL) openAt = raw.length - unfinishedEscapeLength(raw);
+    const settled = this.approvalHintTail + stripAnsi(raw.slice(0, openAt));
+    const open = raw.slice(openAt);
+    const openText = stripAnsi(open);
+    const cleanProbe = settled + openText;
     // Keep in step with the approvalReady questions (READY_PROFILES). The key
     // row ends every dialog of Claude Code's screen-reader layout, whose
     // AskUserQuestion asks in its own words; it is matched at both ends, so a
@@ -1652,7 +1691,9 @@ export class AgentDetector {
         if (slug === this.trustedAgent && this.approvalReadyRecheckEpoch !== this.identityEpoch) readyForOwner = true;
       }
     }
-    this.approvalHintTail = probe.slice(-4096);
+    this.approvalHintTail = settled.length > APPROVAL_HINT_TAIL ? settled.slice(-APPROVAL_HINT_TAIL) : settled;
+    this.approvalHintOpen = open;
+    this.approvalHintOpenLength = openText.length - unfinishedEscapeLength(open);
     this.lineBuffer += data;
     if (this.lineBuffer.length > MAX_BUFFER) {
       // A CUP-only screen never shortens the buffer, so one read can bury a
