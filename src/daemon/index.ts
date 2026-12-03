@@ -380,6 +380,7 @@ import { PANE_INPUT_HIGH_WATER, PANE_LOCK_DAEMON_WAIT_MS, PANE_LOCK_MAX_WAIT_MS,
 import { UnsentPasteHolds, deliverUnderHold } from './unsentPasteHold';
 import { paneFenceOnInRecord } from './web/paneFenceRecord';
 import { socketSendBufferDiagnostics } from './socketSendBuffer';
+import { bindViewerHold } from './viewerHold';
 
 // A delivery asks whether the agent the tracker attributes still runs there,
 // not where its binary lives: the image rule (isAgentImage) would refuse a live
@@ -3439,6 +3440,11 @@ function registerRpcHandlers(
         const event: DaemonEvent = { type: 'session.resyncNeeded', sessionId: p.id, data: null };
         pipeServer.broadcast(event);
       };
+
+      // A viewer that lags holds the PTY's reads (PIPE_HOLD_BYTES) under this
+      // pipe's own reason; the PTY is looked up at each change (a respawn
+      // replaces it).
+      bindViewerHold(pipe, () => (sessionManager.getSession(p.id)?.ptyProcess ?? managed.ptyProcess) as TerminalPty, () => sessionPipes.get(p.id) === pipe);
 
       // Forward PTY output to session pipe
       const onData = (data: Buffer) => {

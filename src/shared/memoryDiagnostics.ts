@@ -19,6 +19,18 @@ export interface DaemonMemoryDiagnostics {
     ringHibernated?: boolean;
     /** Output this pane has produced since it started; absent from older daemons. */
     ringLifetimeBytes?: number;
+    /**
+     * The session pipe's hold on its PTY's reads while its viewer lags: held
+     * now, holds taken and their total time, holds let go at the deadline or
+     * by a timer that fired late (the machine slept), and why the last one
+     * ended. Absent from older daemons.
+     */
+    held?: boolean;
+    holds?: number;
+    heldMs?: number;
+    deadlineReleases?: number;
+    wakeReleases?: number;
+    lastReleaseReason?: string | null;
   }>;
   /** Idle panes whose ring sits in its `.buf`, and the ring memory that freed. Absent from older daemons. */
   hibernation?: { sessions: number; freedBytes: number; wakeFailures?: number };
@@ -162,7 +174,9 @@ export function isDaemonMemoryDiagnostics(value: unknown): value is DaemonMemory
     Array.isArray(value.sessions) && value.sessions.every((session: unknown) =>
       record(session) && typeof session.id === 'string' && typeof session.state === 'string' &&
       counters(session, ['ringStoredBytes', 'ringAllocatedBytes', 'ringCapacityBytes', 'socketQueuedBytes', 'socketPeakQueuedBytes', 'resyncQueuedBytes']) &&
-      (session.ringLifetimeBytes === undefined || counters(session, ['ringLifetimeBytes']))) &&
+      (session.ringLifetimeBytes === undefined || counters(session, ['ringLifetimeBytes'])) &&
+      (session.holds === undefined || (typeof session.held === 'boolean' &&
+        counters(session, ['holds', 'heldMs', 'deadlineReleases', 'wakeReleases'])))) &&
     (value.hibernation === undefined || (record(value.hibernation) && counters(value.hibernation, ['sessions', 'freedBytes']) &&
       (value.hibernation.wakeFailures === undefined || counters(value.hibernation, ['wakeFailures'])))) &&
     (value.snapshots === undefined || (record(value.snapshots) &&
