@@ -1001,6 +1001,24 @@ export function isInterruptedRow(row: string): boolean {
   return states.has(INTERRUPTED_TOKENS.length);
 }
 const ROW_BREAK_G = new RegExp(ROW_BREAK_RE.source, 'g');
+/** ROW_BREAK_RE's CUP, tried at one position. */
+// eslint-disable-next-line no-control-regex
+const CUP_AT = /\u001b\[[0-9]{0,4}(?:;[0-9]{0,4})?[Hf]/y;
+/**
+ * Where the last row of `text` starts: `text.split(ROW_BREAK_G).pop()` is
+ * text.slice(lastRowBreakEnd(text)). The last CR or LF, or a CUP after it:
+ * a CUP holds neither, and no break starts inside another, so the rightmost
+ * one is the split's last.
+ */
+export function lastRowBreakEnd(text: string): number {
+  const end = Math.max(text.lastIndexOf('\r'), text.lastIndexOf('\n')) + 1;
+  for (let at = text.lastIndexOf('\u001b'); at >= end; at = at > 0 ? text.lastIndexOf('\u001b', at - 1) : -1) {
+    CUP_AT.lastIndex = at;
+    const m = CUP_AT.exec(text);
+    if (m) return at + m[0].length;
+  }
+  return end;
+}
 /** Longest incomplete row the dialog scan carries between chunks. */
 const MAX_DIALOG_ROW = 4096;
 interface DialogQuestion {
@@ -1346,6 +1364,11 @@ export class AgentDetector {
   private frameTail: AgentEvent & { value: string } | null = null;
   // The native row scan, while it works (agentDetectorNative.ts).
   private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS);
+  // Inside feedOutput's native row loop. A callback that resets the launch
+  // evidence there empties lineBuffer, but the loop goes on over the read it
+  // took and stores what is left after it, as the TS loop does; so the
+  // scanner, which holds that read too, is not reset either.
+  private inScanLoop = false;
 
   /**
    * Register a callback for agent status events.
@@ -1674,7 +1697,7 @@ export class AgentDetector {
     this.kiroPromptSeen = false;
     this.kiroPromptEvidence = null;
     this.lineBuffer = '';
-    if (this.lineScan) {
+    if (this.lineScan && !this.inScanLoop) {
       try { this.lineScan.scanner.reset(); } catch { this.dropLineScan(); }
     }
     this.dialogRow = '';
@@ -1771,12 +1794,15 @@ export class AgentDetector {
     // frame end); the rows it skips are ones processLine would read and do
     // nothing with. On any error the TS split below goes on from `start`.
     let scanned: { consumed: number; tailGate: boolean } | null = null;
-    if (this.lineScan) {
+    // Only the scanner's own errors are caught: a callback's goes out of
+    // feed as before.
+    const scan = this.lineScan && !this.inScanLoop ? this.lineScan.scanner : null;
+    if (scan && this.scanCall(() => scan.push(data, dropped, prior)) !== null) {
+      this.inScanLoop = true;
       try {
-        const { scanner } = this.lineScan;
-        scanner.push(data, dropped, prior);
         for (;;) {
-          const kind = scanner.next(SCAN_OUT, this.frameEndsRow(), this.scanPatternMask(), this.scanAllRows());
+          const kind = this.scanCall(() => scan.next(SCAN_OUT, this.frameEndsRow(), this.scanPatternMask(), this.scanAllRows()));
+          if (kind === null) break;
           const flags = SCAN_OUT[3];
           if (flags & SCAN_SKIPPED_NONBLANK) this.frameTail = null;
           if (kind === SCAN_DONE) {
@@ -1788,8 +1814,8 @@ export class AgentDetector {
           start = sepEnd;
           if (flags & SCAN_FRAME_END) this.flushFrameTail();
         }
-      } catch {
-        this.dropLineScan();
+      } finally {
+        this.inScanLoop = false;
       }
     }
     if (scanned) start = scanned.consumed;
@@ -1830,6 +1856,16 @@ export class AgentDetector {
   /** Whether a frame end also ends a row: the pane's owner draws frames that way (`frameEndsRow`). */
   private frameEndsRow(): boolean {
     return this.lastAgent !== null && !this.shellPromptSinceOwner && FRAME_END_ROW_AGENTS.has(this.lastAgent);
+  }
+
+  /** A scanner call's result, or null when it threw: the detector then goes on with the TS split. */
+  private scanCall<T>(call: () => T): T | null {
+    try {
+      return call();
+    } catch {
+      this.dropLineScan();
+      return null;
+    }
   }
 
   /** The native scan broke: this detector goes on with the TS split. */
@@ -1884,7 +1920,17 @@ export class AgentDetector {
       this.dialogQuestion = null;
       return;
     }
-    const rows = (this.dialogRow + data).split(ROW_BREAK_G);
+    const text = this.dialogRow + data;
+    // No question pending, and no row can start one (each needs `want` or
+    // `proceed` whole, raw) or be the interrupted row someone listens for:
+    // the rows would all be passed over, so only the unfinished one is kept.
+    if (!this.dialogQuestion && !mayHoldDialogQuestion(text)
+      && !(this.interruptedCallbacks.length > 0 && (text.includes('Interrupted') || text.includes('instead')))) {
+      const rest = text.slice(lastRowBreakEnd(text));
+      this.dialogRow = rest.length > MAX_DIALOG_ROW ? rest.slice(-MAX_DIALOG_ROW) : rest;
+      return;
+    }
+    const rows = text.split(ROW_BREAK_G);
     const tail = rows.pop() ?? '';
     this.dialogRow = tail.length > MAX_DIALOG_ROW ? tail.slice(-MAX_DIALOG_ROW) : tail;
     for (const row of rows) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentDetector, openEscapeStart, unfinishedEscapeLength } from '../AgentDetector';
+import { AgentDetector, lastRowBreakEnd, openEscapeStart, unfinishedEscapeLength } from '../AgentDetector';
 
 // The pattern feedOutput used to run over the whole 4 KB hint tail on every read.
 // eslint-disable-next-line no-control-regex
@@ -84,5 +84,20 @@ describe('the approval hint tail', () => {
     // Drawn again later, after other output, it is new again; the same output repeated is not news.
     det.feed('other output\r\n'.repeat(400));
     expect(det.takeApprovalRecheckRequest()).toBe(false);
+  });
+});
+
+describe('lastRowBreakEnd', () => {
+  it("starts the last row where scanDialog's split does", () => {
+    // eslint-disable-next-line no-control-regex
+    const ROW_BREAK_G = /\r\n|\n|\r|\u001b\[[0-9]{0,4}(?:;[0-9]{0,4})?[Hf]/g;
+    const parts = ['\r', '\n', '\u001b', '[', '1', '2', ';', 'H', 'f', '12345', 'a', ' ', 'want', '\u001b[3;4H', '\u001b[H'];
+    const next = rng(0xd1a1);
+    for (let i = 0; i < 20000; i++) {
+      let text = '';
+      const n = Math.floor(next() * 16);
+      for (let j = 0; j < n; j++) text += parts[Math.floor(next() * parts.length)];
+      expect(text.slice(lastRowBreakEnd(text)), JSON.stringify(text)).toBe(text.split(ROW_BREAK_G).pop());
+    }
   });
 });

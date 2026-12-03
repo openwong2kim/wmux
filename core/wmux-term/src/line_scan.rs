@@ -42,6 +42,10 @@ const FRAME_END_SEQ: &[u8] = b"\x1b[?2026l";
 /// detector reads them): it keeps the check's allocations small.
 const CRITICAL_SCAN_MAX: usize = 16 * 1024;
 
+/// A buffer this much larger than it needs to be is given back: one large
+/// read must not stay allocated for the life of the pane.
+const SHRINK_ABOVE: usize = 64 * 1024;
+
 pub(crate) struct LineScan {
     gate: Option<AhoCorasick>,
     /// One matcher per pattern-mask bit; None for a bit with no hints.
@@ -159,6 +163,8 @@ impl LineScan {
                 self.pending_units -= self.cursor_units;
                 self.cursor = 0;
                 self.cursor_units = 0;
+                shrink(&mut self.pending);
+                shrink(&mut self.clean);
                 return Ok(Next { kind: KIND_DONE, start: consumed, end: consumed, sep_end: consumed, flags });
             };
             let start = self.cursor;
@@ -220,6 +226,13 @@ impl LineScan {
         }
         strip_into(rest, &mut self.clean)?;
         Ok(gate.is_match(self.clean.as_str()))
+    }
+}
+
+/// Gives back most of a buffer far larger than what it holds (SHRINK_ABOVE).
+fn shrink(s: &mut String) {
+    if s.capacity() > SHRINK_ABOVE && s.len() < s.capacity() / 4 {
+        s.shrink_to(s.len().max(SHRINK_ABOVE / 4));
     }
 }
 
@@ -772,6 +785,16 @@ mod tests {
         assert_eq!(s.pending_units(), 3);
         assert_eq!(s.pending, "\u{FFFD}xy");
         assert!(s.push("z", 0, 7).is_err(), "a wrong prior length is refused");
+    }
+
+    #[test]
+    fn gives_back_the_room_of_a_large_read() {
+        let mut s = scan(&[], &[]);
+        let big = "x".repeat(1 << 20);
+        s.push(&big, (1 << 20) - 100, 0).unwrap();
+        assert_eq!(s.next(false, 0, false).unwrap().kind, KIND_DONE);
+        assert!(s.pending.capacity() <= SHRINK_ABOVE, "{}", s.pending.capacity());
+        assert_eq!(s.pending_units(), 100);
     }
 
     #[test]
