@@ -21,10 +21,13 @@
  * grow is therefore built at its tallest size and shrunk to its first before a
  * byte is fed: the rows it later grows into are already there.
  *
- * Once a ring drops its oldest bytes, a whole-ring read starts from the new
- * oldest byte, while a live screen still holds what the dropped bytes drew.
- * Its cells are then known where a replay reads them as unknown (see
- * withUnknownCells); every other cell is the same.
+ * Once a ring drops bytes a live screen already read, the two part ways. The
+ * live screen is the terminal every byte written has reached; a whole-ring
+ * read replays from the new oldest byte, without what the dropped bytes set:
+ * the cells they drew (read as unknown, see withUnknownCells), and also the
+ * cursor position, scroll region or modes they left. A live screen answers
+ * what the pane's terminal shows; the replay, what can be rebuilt from the
+ * ring alone.
  *
  * Screens are made on a ring's first read and dropped after LIVE_IDLE_MS
  * without one.
@@ -218,6 +221,10 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
     const started = performance.now();
     const seed = req.seed();
     if (!seed) return null;
+    // What the replay describes, taken in the same step as its copy: the parse
+    // below yields, and a clear or a size call meanwhile must still make the
+    // next read seed again.
+    const at = { clears: ring.clearGeneration, geometry: ring.geometryGeneration, wokeAt: ring.lastWakeAt };
     const request = { cols: req.cols, rows: req.rows, scrollback: 0, initial: seed.replay, geometry: seed.geometry };
     if (!nativeSnapshotEligible(request)) { noteScreenParse(`${kind}-live-skip-limits`, 0, 0); return null; }
     const sizes = [seed.geometry?.start ?? { cols: req.cols, rows: req.rows }, ...(seed.geometry?.changes ?? []), { cols: req.cols, rows: req.rows }];
@@ -267,7 +274,7 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
       drop(slot, 'replaced', kind);
       slot.live = {
         term, fedTo: seed.writtenAt, carry, cols: req.cols, rows: req.rows,
-        clears: ring.clearGeneration, geometry: ring.geometryGeneration, wokeAt: ring.lastWakeAt,
+        clears: at.clears, geometry: at.geometry, wokeAt: at.wokeAt,
         modes: req.modes, marked: seed.marked, idle: null,
       };
       open++;

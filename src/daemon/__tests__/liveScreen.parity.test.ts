@@ -224,6 +224,24 @@ run('live screen fallback edges', () => {
     expect(screenParseCounters()['pane-live-seed-first']?.parses).toBe(1);
   });
 
+  it('a clear or a size call while a seed parses: the next read seeds again', async () => {
+    for (const change of ['clear', 'size'] as const) {
+      const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
+      ring.noteGeometry(118, 44);
+      for (let k = 0; ring.size < 3 * 1024 * 1024; k++) ring.write(fixture.chunks[k % fixture.chunks.length].bytes);
+      const p = panes(ring, 118, 44);
+      const read = renderPaneScreen(() => p.live, generateTextSnapshot);
+      // Runs while the seed yields (see the test above).
+      setImmediate(() => {
+        if (change === 'clear') ring.clear();
+        else { ring.noteGeometry(100, 44); ring.write(Buffer.from('at 100 columns\r\n')); ring.noteGeometry(118, 44); }
+      });
+      await read;
+      ring.write(Buffer.from('after\r\n'));
+      expectSameFrame(await frames(p), `after a ${change} during the seed`);
+    }
+  });
+
   it('a cleared ring is seeded again', async () => {
     const ring = new RingBuffer(1024 * 1024, 'rust');
     ring.noteGeometry(80, 24);
