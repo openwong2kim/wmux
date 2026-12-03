@@ -18,9 +18,10 @@ release line is supported; older versions do not receive backported fixes.
 | Pre-releases (`-beta`, `-rc`)     | No        |
 
 Installed builds update themselves to the latest release, so staying on the
-current version is usually a matter of accepting the update. If you report an
-issue against an older version, please check whether it still reproduces on the
-latest release.
+current version is usually a matter of accepting the update. One exception: from
+4.14 on, a Mac on macOS 12 is not offered updates, so it needs macOS 13 or later
+before it can reach a supported release. If you report an issue against an older
+version, please check whether it still reproduces on the latest release.
 
 ## Reporting a vulnerability
 
