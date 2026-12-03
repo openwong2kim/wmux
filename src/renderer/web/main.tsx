@@ -17,6 +17,7 @@ import { installViewerParser } from './viewerParser';
 import { setPendingCopyHint } from './pendingCopyHint';
 import { WEB_PTY_BRIDGE_KEY, type PendingCopyState } from './webElectronApi';
 import { createLeave, type WebSession } from './webCredential';
+import { installStatusBlinkClock } from '../utils/statusBlink';
 import '../styles/globals.css';
 import '../styles/ui.css';
 
@@ -35,6 +36,8 @@ void w.__wmuxWebSession?.then(start);
 function start(session: WebSession): void {
   const { credential } = session;
   const onUnauthorized = createLeave(session, window);
+  // The sidebar's status dots and the panes' rings blink on one shared clock.
+  installStatusBlinkClock();
 
   const hub = createWebPty({
     credential,
