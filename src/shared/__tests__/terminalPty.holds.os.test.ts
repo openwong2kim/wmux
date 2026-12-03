@@ -102,7 +102,9 @@ describe.skipIf(!core)('output holds in the native transport', () => {
     await waitForReaderWaiting(pty);
     const heldAt = bytes;
     const exited = new Promise<void>(resolve => pty.onExit(() => resolve()));
-    pty.kill('SIGKILL');
+    // Windows takes no signal: kill() there ends the process outright.
+    if (process.platform === 'win32') pty.kill();
+    else pty.kill('SIGKILL');
     await exited;
     // The exit cleared both reasons: what the reader held was read before the exit.
     expect(pty.outputHeld).toBe(false);
