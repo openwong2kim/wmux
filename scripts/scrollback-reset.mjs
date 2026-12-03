@@ -11,7 +11,8 @@
  *   1. Kills any running wmux + Electron processes (so daemon releases
  *      its singleton state and stops writing to sessions.json mid-move).
  *   2. Backs up + removes ~/.wmux/sessions.json and its .bak* siblings.
- *   3. Backs up + removes ~/.wmux/buffers/*.buf (the daemon ringBuffer dumps).
+ *   3. Backs up + removes ~/.wmux/buffers/*.buf and their *.buf.meta sidecars
+ *      (the daemon ringBuffer dumps).
  *   4. Backs up + removes %APPDATA%/wmux/session.json and its .bak* siblings
  *      (the renderer-side workspace snapshot, which holds the stale ptyIds).
  *
@@ -152,7 +153,7 @@ function main() {
 
   console.log('[3/4] backing up daemon buffer dumps…');
   const buffersBackup = path.join(BACKUP_DIR, 'buffers');
-  moveGlob(path.join(WMUX_DIR, 'buffers'), /\.buf$/, buffersBackup, 'buffers/*.buf');
+  moveGlob(path.join(WMUX_DIR, 'buffers'), /\.buf(\.meta)?$/, buffersBackup, 'buffers/*.buf*');
 
   console.log('[4/4] backing up renderer session.json + .bak siblings…');
   const appdataBackup = path.join(BACKUP_DIR, 'appdata');
@@ -167,11 +168,11 @@ function main() {
   console.log('To restore everything (undo this reset):');
   if (process.platform === 'win32') {
     console.log(`  Move-Item "${BACKUP_DIR}\\sessions.json*" "${WMUX_DIR}\\"`);
-    console.log(`  Move-Item "${BACKUP_DIR}\\buffers\\*.buf" "${WMUX_DIR}\\buffers\\"`);
+    console.log(`  Move-Item "${BACKUP_DIR}\\buffers\\*.buf*" "${WMUX_DIR}\\buffers\\"`);
     console.log(`  Move-Item "${BACKUP_DIR}\\appdata\\session.json*" "${APPDATA_WMUX_DIR}\\"`);
   } else {
     console.log(`  mv "${BACKUP_DIR}/sessions.json"* "${WMUX_DIR}/"`);
-    console.log(`  mv "${BACKUP_DIR}/buffers"/*.buf "${WMUX_DIR}/buffers/"`);
+    console.log(`  mv "${BACKUP_DIR}/buffers"/*.buf* "${WMUX_DIR}/buffers/"`);
     console.log(`  mv "${BACKUP_DIR}/appdata/session.json"* "${APPDATA_WMUX_DIR}/"`);
   }
   console.log('');

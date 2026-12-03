@@ -1,8 +1,10 @@
-// Windows window glass coverage (DESIGN.md "Window glass"), derived from the
-// theme's own tokens so the frame and the sidebar stay legible whatever is
-// behind the window (owner decision 2026-10-21: legibility wins).
+// Window glass coverage (DESIGN.md "Window glass"), derived from the theme's
+// own tokens so the frame and the sidebar stay legible whatever is behind the
+// window: on Windows since the owner decision of 2026-10-21 (legibility wins),
+// on macOS since #3283, where the fixed numbers left the dark Tint sidebar
+// unreadable over a white window.
 //
-// The page paints `--glass-frame` of the frame colour over the acrylic, and
+// The page paints `--glass-frame` of the frame colour over the material, and
 // the sheet adds `--glass-sheet` of the mantle under the sidebar (globals.css),
 // so on screen:
 //   frame   = f·frameBg + (1 − f)·B
@@ -13,6 +15,17 @@
 // never lets that much through; the bound is conservative on purpose. With a
 // white window behind the dark Tint look, the old fixed 30%/6% measured
 // #666668 under the sidebar and secondary text at about 2.3:1.
+//
+// Both macOS materials were measured (#3283, macOS 26.4, built-in display,
+// Reduce Transparency off) with a solid window right behind the bare
+// `sidebar` material: the dark one shows #525657 over white and #26292A over
+// black (about 17.5% of the backdrop through), the light one #E2E4E5 and
+// #C9CBCD (about 10%). Over any colour the dark material stays at or under
+// #59575A in every channel and the light one at or over #C2CACB. A look on
+// macOS is judged over mid-grey #808080 instead of white or black: well past
+// both, a margin for other displays, versions and settings, not a guarantee.
+// The glass gate (shouldUseGlass) only shows glass once the app's appearance
+// matches the look, so a look never sits on the other material.
 
 import { getContrastRatio, mixHex } from '../tailwindPalette';
 import type { WindowGlassLevel } from '../../shared/windowGlass';
@@ -51,20 +64,61 @@ const TIER_TOKEN: Record<GlassTier, keyof GlassTokens> = {
   main: 'textMain', sub2: 'textSub2', sub: 'textSub', subtle: 'textSubtle', muted: 'textMuted',
 };
 
+/** The platforms that show window glass (shared/windowGlass.ts). */
+export type GlassPlatform = 'win32' | 'darwin';
+
+type GlassFloor = Record<'dark' | 'light', Record<'soft' | 'clear', GlassCoverage>>;
+
 /**
- * Each level's floor: the fixed numbers Windows glass shipped with before the
+ * Each level's floor: the fixed numbers each platform shipped with before its
  * coverage was derived. The search only ever raises them, so Soft stays at or
- * above Clear. (The strongly hued looks had a higher floor so their colour
- * survived the grey material; a legible frame paints far more than that
- * anyway.)
+ * above Clear and no look shows more of the desktop than it used to.
  */
-export const WINDOWS_GLASS_FLOOR: Record<'dark' | 'light', Record<'soft' | 'clear', GlassCoverage>> = {
-  dark: { soft: { frame: 30, sheet: 6 }, clear: { frame: 12, sheet: 5 } },
-  light: { soft: { frame: 55, sheet: 10 }, clear: { frame: 35, sheet: 8 } },
+export const GLASS_FLOOR: Record<GlassPlatform, GlassFloor> = {
+  win32: {
+    dark: { soft: { frame: 30, sheet: 6 }, clear: { frame: 12, sheet: 5 } },
+    light: { soft: { frame: 55, sheet: 10 }, clear: { frame: 35, sheet: 8 } },
+  },
+  // The light material is milkier than the dark one, so a light look painted
+  // less over it to read as see-through as a dark look does.
+  darwin: {
+    dark: { soft: { frame: 25, sheet: 6 }, clear: { frame: 10, sheet: 5 } },
+    light: { soft: { frame: 10, sheet: 4 }, clear: { frame: 0, sheet: 3 } },
+  },
 };
 
-/** The backdrop that costs a look the most contrast: white behind dark, black behind light. */
-export function worstBackdrop(appearance: 'dark' | 'light'): string {
+/**
+ * The strongly hued looks (navy, red, violet) kept more of their own colour
+ * over the grey macOS material, or their frame turned a neutral grey beside a
+ * hued sheet; their old numbers stay their floor there.
+ */
+export const MACOS_HUED_GLASS_FLOOR: { themes: readonly string[]; floor: Record<'soft' | 'clear', GlassCoverage> } = {
+  themes: ['stars-and-stripes', 'red-dynasty', 'catppuccin-mocha'],
+  floor: { soft: { frame: 55, sheet: 20 }, clear: { frame: 35, sheet: 12 } },
+};
+
+/** The floor for a look on a platform; `theme` is the `data-theme` id. */
+export function glassFloor(
+  platform: GlassPlatform,
+  appearance: 'dark' | 'light',
+  level: Exclude<WindowGlassLevel, 'off'>,
+  theme?: string | null,
+): GlassCoverage {
+  if (platform === 'darwin' && theme && MACOS_HUED_GLASS_FLOOR.themes.includes(theme)) {
+    return MACOS_HUED_GLASS_FLOOR.floor[level];
+  }
+  return GLASS_FLOOR[platform][appearance][level];
+}
+
+/** What the measured macOS materials show at worst, with a margin (header comment). */
+export const MACOS_WORST_BACKDROP = '#808080';
+
+/**
+ * The backdrop that costs a look the most contrast: on Windows, white behind
+ * dark and black behind light; on macOS, the measured materials' bound.
+ */
+export function worstBackdrop(appearance: 'dark' | 'light', platform: GlassPlatform = 'win32'): string {
+  if (platform === 'darwin') return MACOS_WORST_BACKDROP;
   return appearance === 'dark' ? '#FFFFFF' : '#000000';
 }
 
@@ -98,11 +152,11 @@ function legible(tokens: GlassTokens, backdrop: string, coverage: GlassCoverage)
 }
 
 /**
- * The Windows coverage for a look and a level: the smallest frame, in 1%
- * steps from the level's floor up to GLASS_MAX_COVERAGE, that keeps every
+ * The coverage for a look and a level on a platform: the smallest frame, in
+ * 1% steps from the level's floor up to GLASS_MAX_COVERAGE, that keeps every
  * text level legible over the worst backdrop in both the frame and the
- * sidebar. Null when none is: that look is opaque on Windows, as if glass
- * were Off.
+ * sidebar. Null when none is: that look is opaque there, as if glass were
+ * Off.
  *
  * The sheet stays at its floor. The sidebar's colour lies between the
  * frame's and the mantle's, so a larger sheet step only moves it towards the
@@ -110,13 +164,15 @@ function legible(tokens: GlassTokens, backdrop: string, coverage: GlassCoverage)
  * then the sidebar already passes whenever the frame does. Only the frame
  * can make a look legible.
  */
-export function windowsGlassCoverage(
+export function glassCoverage(
   tokens: GlassTokens,
   appearance: 'dark' | 'light',
   level: Exclude<WindowGlassLevel, 'off'>,
+  platform: GlassPlatform = 'win32',
+  theme?: string | null,
 ): GlassCoverage | null {
-  const floor = WINDOWS_GLASS_FLOOR[appearance][level];
-  const backdrop = worstBackdrop(appearance);
+  const floor = glassFloor(platform, appearance, level, theme);
+  const backdrop = worstBackdrop(appearance, platform);
   for (let frame = floor.frame; frame <= GLASS_MAX_COVERAGE; frame++) {
     const coverage = { frame, sheet: floor.sheet };
     if (legible(tokens, backdrop, coverage)) return coverage;

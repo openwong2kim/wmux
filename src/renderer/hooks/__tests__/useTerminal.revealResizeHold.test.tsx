@@ -207,6 +207,10 @@ describe('useTerminal reveal holds the PTY size until the WebGL build', { timeou
     const queued = jobs.length;
     await act(async () => { root!.render(<Harness visible />); });
     await act(async () => { await waitFor(() => jobs.length > queued, 4000, 'the second reveal queued a build'); });
+    // The real queue runs a build only after the reveal's frame. Run it before
+    // that frame and the frame refits (and sends) once the release already
+    // has: a second 57x30 that a slow runner lands before setDomCols(54).
+    await quiet(FRAMES_MS, 'the second reveal frame runs while held, as it does before a real build');
     await act(async () => { jobs.at(-1)!(); });
     await sendsReach('p-hold-cache', 3);
     expect(sends('p-hold-cache').at(-1)).toBe('57x30');

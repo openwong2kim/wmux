@@ -53,7 +53,7 @@ describe('RingBuffer (rust) .buf paths: a refused native allocation', () => {
     refuseNext('readAll');
     expect(() => ring.dumpToFileSyncAtomic(file)).toThrow(/^ALLOC_FAILED: /);
     expect(fs.readFileSync(file, 'utf8')).toBe('history');
-    expect(fs.readdirSync(dir)).toEqual(['session.buf']);
+    expect(fs.readdirSync(dir).sort()).toEqual(['session.buf', 'session.buf.meta']);
   });
 
   it('a hibernation whose release read is refused keeps the ring in memory', async () => {

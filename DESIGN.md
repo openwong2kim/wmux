@@ -159,7 +159,7 @@ reads as a second, differently tinted panel.
 - **Terminal geometry is untouched** by the frame: margin changes, a sidebar
   collapse, maximize and fullscreen each refit the terminals once, never per
   frame.
-- **Window glass (macOS on every theme, Windows 11 on every theme that stays legible, `--theme-glass: 1`):**
+- **Window glass (macOS and Windows 11, on every theme that stays legible, `--theme-glass: 1`):**
   on macOS the window gets the `sidebar` vibrancy material behind a
   transparent background; on Windows 11 22H2 and later (build 22621+) it gets
   the acrylic backdrop the same way. The
@@ -175,30 +175,43 @@ reads as a second, differently tinted panel.
   than the frame on a dark or tinted backdrop and vanishes on a light one,
   while the ink keeps the same step over any backdrop. The
   user picks Off, Soft (default) or Clear in Settings › Appearance ›
-  Interface. Coverage of the sidebar, frame and sheet stacked: dark themes
-  about 29% Soft / 14% Clear; strongly hued themes (Stars & Stripes, Red
-  Dynasty, Catppuccin) about 64% / 43% so their colour survives the grey
-  material; light themes, whose material is milkier, about 14% / 3%.
-  Windows derives its numbers at runtime from each theme's tokens
-  (`utils/glassCoverage.ts`), because there the text must stay legible over
-  whatever is behind the window. The frame and the sidebar are composited
+  Interface. Both platforms derive the numbers at runtime from each theme's
+  tokens (`utils/glassCoverage.ts`), because the text must stay legible over
+  whatever is behind the window; `globals.css` holds no fixed coverage. The
+  frame and the sidebar are composited
   over the worst backdrop (pure white behind a dark theme, pure black behind
-  a light one), modelling the acrylic as fully see-through: real acrylic
-  blurs and tints, so this is a conservative bound, not a measurement. The
-  frame coverage rises in 1% steps from the level's floor (dark 30% Soft /
-  12% Clear, light 55% / 35%; the sheet stays at 6% / 5% dark, 10% / 8%
-  light) to the smallest value where `--text-main`, `--text-sub2` and
+  a light one), modelling the material as fully see-through: real acrylic
+  and vibrancy blur and tint, so this is a conservative bound, not a
+  measurement. macOS is the exception: both `sidebar` materials were
+  measured (#3283, macOS 26.4, built-in display, Reduce Transparency off)
+  with a solid window right behind them. The dark one shows #525657 over
+  white and #26292A over black (about 17.5% of the backdrop through), the
+  light one #E2E4E5 and #C9CBCD (about 10%), and over any colour the dark
+  material stays at or under #59575A in every channel and the light one at
+  or over #C2CACB. A theme on macOS is judged over mid-grey #808080 instead,
+  well past both, a margin for other displays and versions rather than a
+  guarantee. Glass only shows once the app's appearance matches the theme,
+  so a theme never sits on the other material. The
+  frame coverage rises in 1% steps from the level's floor, the fixed
+  numbers each platform shipped with before (Windows: dark 30% Soft / 12%
+  Clear, light 55% / 35%, the sheet 6% / 5% dark, 10% / 8% light; macOS:
+  dark 25% / 10%, light 10% / 0%, the sheet 6% / 5% dark, 4% / 3% light,
+  and Stars & Stripes, Red Dynasty and Catppuccin 55% / 35% with a 20% /
+  12% sheet so their colour survives the grey material) to the smallest
+  value where `--text-main`, `--text-sub2` and
   `--text-sub` keep 4.5:1 and `--text-subtle` and `--text-muted` 3:1 against
   both the frame and the sidebar. The
   range stops at 90% (`GLASS_MAX_COVERAGE`), above which the glass no longer
   reads as glass: a theme where any of the five tiers still misses its floor
-  at 90% is opaque on Windows as if glass were Off (material none, a
-  solid caption strip), while the setting keeps the user's level, stays
+  at 90% is opaque as if glass were Off (on Windows also material none and a
+  solid caption strip; macOS keeps its vibrancy under the opaque page, and
+  the app's appearance goes back to the system's), while the setting keeps
+  the user's level, stays
   changeable and says in its description why the theme is opaque. Glass
   draws a theme's own text tiers and row fills on both platforms, exactly as
   macOS does: no platform rule restates a text colour, and Windows has no
-  glass-only lift. Nothing is pinned per theme, so a token change moves a
-  theme in or out of glass on its own. Where the legibility minimum sits above both floors, Soft and Clear
+  glass-only lift. Nothing is pinned per theme beyond the macOS hued floor,
+  so a token change moves a theme in or out of glass on its own. Where the legibility minimum sits above both floors, Soft and Clear
   get the same frame coverage. The level the window last showed is saved
   (`windowGlassEffective`, beside the user's level), so main starts a theme
   that blocks glass opaque instead of showing acrylic until the renderer
@@ -2508,6 +2521,11 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   state, never a per-row timer. A row whose workspace is active or on screen
   never pulses, the row's own status mark does not breathe while the row can
   pulse (Off means still), and `prefers-reduced-motion` forces Off.
+- **Status marks** (the running and waiting sidebar dots, the unread ring,
+  the done-pane blink, a background tab's done dot) step between bright and
+  dim on one shared clock (a flip every 600ms; the slow pulses take 2.4s),
+  never an infinite CSS animation, which redraws every frame. They hold steady
+  and bright while the window is hidden or unfocused and under reduced motion.
 - Tokens: feedback 120ms (`--motion-feedback`), ease-out
   `cubic-bezier(0.22, 1, 0.36, 1)`; transitions only for state changes
   (hover, expand, open). Theme swaps are not animated. Reduced motion
@@ -2673,6 +2691,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-03 | Owner-approved (agent marker mockup): agent identity colours, the second exception to "colour carries state only". While agents drive other apps, each one's halo, name pill and pointer on screen wear its own colour from a ten-fill palette (slot 0 the attention orange, red left out, dark ink ≥ 4.5:1 on every fill), and that pane carries the same colour as an 8px filled dot before its tab title and before its workspace's name on the sidebar row (at most three, then "+N"), once it has used computer use. The palette is used for nothing else | With several agents on one desktop, a marker on screen has to say which pane it belongs to at a glance; a name pill alone needs reading. One colour per agent, kept until wmux quits, makes the marker and the pane one thing. Red stays the error colour, and confining the palette to markers and their dots keeps every other colour a state |
 | 2026-11-04 | Owner-approved: Hangul renders in a bundled Pretendard subset after each look's Latin face | Windows' Malgun Gothic fallback was taller and had no 500 weight |
 | 2026-11-07 | Owner decision: the Fleet list can be grouped by device (Group by Status \| Device, list only, saved with the session; Status stays the default). Needs you stays one section on top with each row naming its device; the rest sits under a sentence-case device head (this computer first, then the PC rail's order) with its running rows and its own Finished and Idle folds; a disconnected PC keeps a row-less head with how long ago it answered. No map, lines, per-device colours or boxes | With agents on several PCs, the status list mixed them, so "what is running on the office PC" meant scanning every row's host glyph. The one Needs you section keeps decisions in one place and its count single |
+| 2026-11-12 | Owner decision (#3283): macOS glass keeps text legible over any backdrop, as Windows has since 2026-10-21. The coverage is derived from each theme's tokens on both platforms with the same contrast floors and 90% cap, and the same backdrop model except on macOS, where a theme is judged over #808080 from the measured materials (so every dark theme keeps glass on macOS, and only Paper and Mono Light are opaque there); macOS's old fixed numbers become its floors, the hued themes' included. A theme that cannot is opaque on macOS too (the setting says why), and with it the app's appearance goes back to the system's. Amends Window glass and supersedes "macOS keeps its fixed numbers" in the 2026-10-21 row | The dark Tint sidebar over a white window on macOS composited to a light grey at the fixed 25% / 6%, with the secondary text near 1:1: the same failure the 2026-10-21 decision fixed on Windows. With the white backdrop seen fully through, five dark themes would have gone opaque on macOS although the measured materials let only about 17.5% (dark) and 10% (light) through |
 | 2026-11-18 | Owner-approved (phone-only pairing mockup, a–c): pairing a phone is one modal, the Pair a phone dialog — readiness, name, View only / Can type with its shared-access notice in place, then the QR, then connected — mounted once and opened from the Remote page header, the Phones heading, the empty state and the sidebar's Remote menu. The Remote popover becomes Other computers plus two buttons, Pair a phone… and ⚙ Phone access settings… (settings only, no pairing; the Remote page's line button is the same settings view). The four-step wizard, the popover's phone card and its Connect another computer card are retired; a computer is connected from Connect a PC… | Pairing lived in three places (the popover's phone card, its computer card and a four-step wizard inside a 288px popover), and the popover mixed one-time pairing with standing settings. One focused dialog per pairing and one settings surface make each question one place |
 | 2026-11-25 | Owner-approved chat view revamp (compared with Orca's native chat): (1) a settled turn folds its work into one line under the prompt and only the answer stays open, the running turn stays open; (2) a run of tool calls is one sans sentence, a single call shows its own command, paths are relative to the chat's directory, mono only for commands, paths and patterns (supersedes "flat mono log lines" for the chat view); (3) no green check per finished call, at most one muted check per run, red for failures; (4) the "Chat only" badge moves into the pane header | Owner: the view was "a mess, unusable". Every row of every turn stayed open, so the answer was buried under its own work, read as a block of terminal text, and spent colour on a column of green ticks. The badge's row pushed content under a hard edge. Folding the work behind the receipt makes a settled turn read as prompt, one line, answer; the work is one click away |
 | 2026-11-25 | Follows from the row above (not a separate owner decision): a failed call rides inside its run and is counted in red on the run's line (amends the 2026-10-05 "failures never fold"); approvals that wait, questions, notices and replies still never fold. The waiting approval is pinned over the composer with its command shown verbatim (a destructive command reads red and defaults to Deny). From the card, the composer or the transcript (not the find box), Esc denies and Cmd/Ctrl+Enter allows, neither while the composer holds a draft, typed text or a staged file (both keys stay the composer's there); a destructive call has no allow key, only a click or Enter on its Allow button, and its hint names Esc alone. The default answer takes focus only in the active pane, and only when focus is already in the chat and not in a text field; an answer hands focus to the composer, so the next card is answered from the keyboard too. It leaves a muted receipt on its row | One run is one line, so a failure inside it has to be visible on that line, not by breaking the run apart. An approval scrolled out of view held the turn with nothing on screen to answer it |
@@ -2876,7 +2895,14 @@ Fleet is a rail page, not an overlay: it fills the sheet while the Workspaces
 page stays mounted, full size and inert underneath. It is an attention list
 (andon), not a map: one row per agent, in sections read from the sidebar's
 own classification (`fleetAttentionClass`), so a pane cannot read
-differently in the two places, and in the order `fleet_triage` returns.
+differently in the two places, and in the order `fleet_triage` returns,
+with one exception in the attention sort. In Needs you, rows waiting on a
+person (a question or a permission prompt) whose prompt cache is still
+estimated warm come first, the one that goes cold soonest on top; the row
+tooltip gives that estimated time. Cold rows, rows with no known cache
+lifetime, error, stopped and unconfirmed rows, and every other section keep
+the `fleet_triage` order. The workspace sort keeps sidebar order in every
+section, with no warm-first step.
 
 - **Sections:** Needs you (decisions only: input requests first, then
   errors, stopped supervision and unconfirmed panes, plus tickets waiting on

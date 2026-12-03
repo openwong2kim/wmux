@@ -13,6 +13,7 @@ import { CodexUsageLimitLineScanner } from '../../shared/usageLimit';
 import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { ApprovalScreenSnapshot } from '../../shared/approvalScreen';
+import { openLineScanner, SCAN_DONE, SCAN_FRAME_END, SCAN_SKIPPED_NONBLANK, SCAN_TAIL_GATE, type LineScanHandle } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
@@ -113,6 +114,15 @@ interface AgentPattern {
   agent: string;
   /** Canonical slug. Stable, lowercase, no whitespace. Matches hook signals. */
   slug: AgentSlug;
+  /**
+   * For the native row scan (agentDetectorNative.ts): pieces of text, ASCII
+   * case ignored, of which every match of `patterns` holds one whole, in the
+   * stripped row it reads. A row with none is one these patterns cannot
+   * read, and the scan skips it. A new or changed pattern needs one here.
+   * The question patterns a Claude pane leaves to scanDialog are
+   * DIALOG_QUESTION_HINTS.
+   */
+  hints: readonly string[];
   // An optional "gate" regex: patterns are only checked if the gate has
   // previously matched in this session, confirming the agent is active.
   gate?: RegExp;
@@ -263,6 +273,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Claude Code',
     slug: 'claude',
+    hints: ['bypass', 'shift+tab', 'allow'],
     approvalScreen: claudeScreenApproval,
     // The folder-trust screen (2.1.310 live capture, __tests__/fixtures/
     // claude-code-2.1.310-trust-120x40.json) comes before any banner or
@@ -377,6 +388,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'OpenClaude',
     slug: 'openclaude',
+    hints: ['>', 'do', 'allow'],
     gate: /Open\s*Claude|openclaude|╭.*OpenClaude/,
     patterns: [
       // Waiting — the bare ">" prompt after trim, optionally followed by a
@@ -393,6 +405,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Aider',
     slug: 'aider',
+    hints: ['aider', 'applied'],
     gate: /aider v/i,
     chrome: isAiderChrome,
     completeChromeRow: true,
@@ -406,6 +419,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Codex CLI',
     slug: 'codex',
+    hints: ['codex', 'would', 'trust'],
     approvalScreen: codexScreenApproval,
     // codex-cli 0.162.1 (live capture, __tests__/fixtures/
     // codex-0.162.1-trust-120x40.json) draws the trust screen in the alternate
@@ -492,6 +506,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Qwen Code',
     slug: 'qwen',
+    hints: ['waiting', 'esc', 'shift'],
     // The dialog read off the grid once a process or hook identity arrives
     // after it was drawn, when no line pattern was reading for Qwen yet; the
     // folder-trust dialog (security.folderTrust.enabled) is read the same way.
@@ -526,6 +541,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Gemini CLI',
     slug: 'gemini',
+    hints: ['gemini'],
     // Cheap hint only — checkGates opens this gate through isGeminiChrome, a
     // line-level check. The old substring gate (`gemini ` / `Gemini CLI`)
     // opened on any row that merely named Gemini — a Claude reply comparing
@@ -569,6 +585,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Antigravity CLI',
     slug: 'agy',
+    hints: ['trust', 'esc', '?', 'quota', 'exhausted'],
     approvalScreen: agyScreenApproval,
     gate: /Antigravity\s*CLI/,
     chrome: isAntigravityChrome,
@@ -590,6 +607,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Kiro CLI',
     slug: 'kiro',
+    hints: ['ask'],
     gate: KIRO_CHROME_LINE,
     patterns: [
       { regex: KIRO_PROMPT_LINE, status: 'waiting', message: 'Ready for input' },
@@ -600,6 +618,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'OpenCode',
     slug: 'opencode',
+    hints: ['opencode'],
     approvalScreen: openCodeScreenApproval,
     gate: /OpenCode|OC \|/,
     chrome: isOpenCodeChrome,
@@ -623,6 +642,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Pi',
     slug: 'pi',
+    hints: [],
     approvalScreen: piScreenApproval,
     // The question, then the key footer that is the selector's last row (a
     // narrow pane wraps `cancel`).
@@ -636,6 +656,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'GitHub Copilot CLI',
     slug: 'copilot',
+    hints: ['copilot'],
     gate: /GitHub\s*Copilot/,
     chrome: isCopilotChrome,
     completeChromeRow: true,
@@ -651,6 +672,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Grok',
     slug: 'grok',
+    hints: ['grok'],
     // Line-level chrome only — see isGrokChrome. The regex here is the
     // cheap hint checkGates uses before walking lines; the slug === 'grok'
     // branch is what actually opens the gate.
@@ -676,7 +698,31 @@ const PROFILE_BY_SLUG = new Map(AGENT_PATTERNS.map((ap) => [ap.slug, ap]));
 const READY_MATCH_REACH = 512;
 /** A CSI, OSC or charset escape at the very end of a read, not yet finished. */
 // eslint-disable-next-line no-control-regex
-const UNFINISHED_ESCAPE = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*|\][^\x07\x1b]*|\()?$/;
+const UNFINISHED_ESCAPE = /^\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*|\][^\x07\x1b]*|\()?$/;
+/**
+ * The length of the unfinished escape that ends `s`, or 0. No ESC can follow
+ * the one that starts it, so it starts at the last ESC: only that suffix is
+ * tested, instead of trying the pattern at every ESC of a 4 KB tail on every read.
+ */
+export function unfinishedEscapeLength(s: string): number {
+  const at = s.lastIndexOf('\u001b');
+  return at >= 0 && UNFINISHED_ESCAPE.test(s.slice(at)) ? s.length - at : 0;
+}
+/** Stripped text the approval hints keep from earlier reads. */
+const APPROVAL_HINT_TAIL = 4096;
+/**
+ * Where the escape that later output may still change starts in `raw`, or
+ * raw.length. Either the unfinished escape at its end, or an OSC no BEL has
+ * closed yet (ANSI_STRIP ends one only at a BEL, so it reads as text until
+ * then, and the BEL that comes later strips all of it, escapes inside
+ * included). No ANSI_STRIP match crosses this point, so the text before it
+ * strips the same whatever follows: it is stripped once and kept stripped.
+ */
+export function openEscapeStart(raw: string): number {
+  const unfinished = raw.length - unfinishedEscapeLength(raw);
+  const osc = raw.indexOf('\u001b]', raw.lastIndexOf('\u0007') + 1);
+  return osc >= 0 && osc < unfinished ? osc : unfinished;
+}
 /** The profiles with an approvalReady question, its patterns compiled global once. */
 const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
   ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
@@ -706,6 +752,28 @@ const ROW_END_G = /\r?\n|\r(?!\n)/g;
 // eslint-disable-next-line no-control-regex
 const ROW_OR_FRAME_END_G = /\r?\n|\r(?!\n)|\x1b\[\?2026l/g;
 const FRAME_END_ROW_AGENTS: ReadonlySet<string> = new Set(AGENT_PATTERNS.filter((ap) => ap.frameEndsRow).map((ap) => ap.agent));
+
+/**
+ * For the native row scan: pieces of text, ASCII case ignored, of which
+ * checkGates needs one whole in the raw or the stripped text before it can
+ * do anything. Kiro's and Claude's evidence prefilters, verbatim or folded,
+ * then one piece each gate regex, or Grok's chrome, cannot match without.
+ * A row with none is one checkGates reads and does nothing with, unless a
+ * compound gate is open on evidence alone (gateOpensWithoutText).
+ */
+const GATE_HINTS: readonly string[] = [
+  'kiro', 'trust all tools', 'ask',
+  'claude', 'bypass', 'shift+tab', '⏸',
+  'aider', 'codex', 'trust', 'qwen', 'message', 'gemini', 'antigravity',
+  'opencode', 'oc |', 'π - ', 'copilot', 'grok',
+];
+/** Claude's `Do you want to …` patterns, which a Claude-owned pane leaves to scanDialog. */
+const DIALOG_QUESTION_HINTS: readonly string[] = ['do'];
+/** Bit i of a scan mask stands for AGENT_PATTERNS[i]'s patterns; this one for DIALOG_QUESTION_HINTS. */
+const DIALOG_QUESTION_BIT = 1 << AGENT_PATTERNS.length;
+const SCAN_PATTERN_HINTS: string[][] = [...AGENT_PATTERNS.map((ap) => [...ap.hints]), [...DIALOG_QUESTION_HINTS]];
+/** The row a native `next` call describes: start, end, separator end, flags. */
+const SCAN_OUT = new Float64Array(4);
 
 // ANSI escape strip regex. Covers:
 //   CSI    \x1b[ <params> <intermediates> <final>   params are 0x30-0x3F
@@ -933,6 +1001,24 @@ export function isInterruptedRow(row: string): boolean {
   return states.has(INTERRUPTED_TOKENS.length);
 }
 const ROW_BREAK_G = new RegExp(ROW_BREAK_RE.source, 'g');
+/** ROW_BREAK_RE's CUP, tried at one position. */
+// eslint-disable-next-line no-control-regex
+const CUP_AT = /\u001b\[[0-9]{0,4}(?:;[0-9]{0,4})?[Hf]/y;
+/**
+ * Where the last row of `text` starts: `text.split(ROW_BREAK_G).pop()` is
+ * text.slice(lastRowBreakEnd(text)). The last CR or LF, or a CUP after it:
+ * a CUP holds neither, and no break starts inside another, so the rightmost
+ * one is the split's last.
+ */
+export function lastRowBreakEnd(text: string): number {
+  const end = Math.max(text.lastIndexOf('\r'), text.lastIndexOf('\n')) + 1;
+  for (let at = text.lastIndexOf('\u001b'); at >= end; at = at > 0 ? text.lastIndexOf('\u001b', at - 1) : -1) {
+    CUP_AT.lastIndex = at;
+    const m = CUP_AT.exec(text);
+    if (m) return at + m[0].length;
+  }
+  return end;
+}
 /** Longest incomplete row the dialog scan carries between chunks. */
 const MAX_DIALOG_ROW = 4096;
 interface DialogQuestion {
@@ -1242,7 +1328,12 @@ export class AgentDetector {
   private feedAt: number | null = null;
   private approvalOutputRevision = 0;
   private approvalScreenGeneration = 0;
+  // The output the approval hints read, stripped (at most APPROVAL_HINT_TAIL),
+  // then the raw escape that later output may still change (openEscapeStart),
+  // and that escape's length as text, its unfinished end left out.
   private approvalHintTail = '';
+  private approvalHintOpen = '';
+  private approvalHintOpenLength = 0;
   private approvalHintAt: number | null = null;
   private approvalRecheckEpoch: number | null = null;
   // The owner's approvalReady question's own recheck (see `shared`).
@@ -1271,6 +1362,13 @@ export class AgentDetector {
   private approvalEmittedInFeed = false;
   // A `frameTail` match waiting for its frame to end with nothing drawn after it.
   private frameTail: AgentEvent & { value: string } | null = null;
+  // The native row scan, while it works (agentDetectorNative.ts).
+  private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS);
+  // Inside feedOutput's native row loop. A callback that resets the launch
+  // evidence there empties lineBuffer, but the loop goes on over the read it
+  // took and stores what is left after it, as the TS loop does; so the
+  // scanner, which holds that read too, is not reset either.
+  private inScanLoop = false;
 
   /**
    * Register a callback for agent status events.
@@ -1411,6 +1509,8 @@ export class AgentDetector {
   invalidateApprovalScreen(): void {
     this.approvalScreenGeneration++;
     this.approvalHintTail = '';
+    this.approvalHintOpen = '';
+    this.approvalHintOpenLength = 0;
     this.approvalHintAt = null;
     this.approvalRecheckEpoch = null;
     this.approvalReadyRecheckEpoch = null;
@@ -1597,6 +1697,9 @@ export class AgentDetector {
     this.kiroPromptSeen = false;
     this.kiroPromptEvidence = null;
     this.lineBuffer = '';
+    if (this.lineScan && !this.inScanLoop) {
+      try { this.lineScan.scanner.reset(); } catch { this.dropLineScan(); }
+    }
     this.dialogRow = '';
     this.dialogQuestion = null;
     this.approvalEmittedInFeed = false;
@@ -1608,9 +1711,19 @@ export class AgentDetector {
     if (!data) return;
     // An escape the last read cut short is not text yet: measured as text it
     // would push the boundary of newly drawn text past the row that finishes it.
-    const previousLength = stripAnsi(this.approvalHintTail.replace(UNFINISHED_ESCAPE, '')).length;
-    const probe = this.approvalHintTail + data;
-    const cleanProbe = stripAnsi(probe);
+    const previousLength = this.approvalHintTail.length + this.approvalHintOpenLength;
+    // Only the new output and the escape left open are stripped: the text
+    // before that escape strips the same whatever follows (openEscapeStart).
+    const raw = this.approvalHintOpen + data;
+    let openAt = openEscapeStart(raw);
+    // An escape left open this long (an inline image, a clipboard write) is no
+    // title: what is before its last APPROVAL_HINT_TAIL characters is read as
+    // the text it strips to, so a read never strips more than that again.
+    if (raw.length - openAt > APPROVAL_HINT_TAIL) openAt = raw.length - APPROVAL_HINT_TAIL;
+    const settled = this.approvalHintTail + stripAnsi(raw.slice(0, openAt));
+    const open = raw.slice(openAt);
+    const openText = stripAnsi(open);
+    const cleanProbe = settled + openText;
     // Keep in step with the approvalReady questions (READY_PROFILES). The key
     // row ends every dialog of Claude Code's screen-reader layout, whose
     // AskUserQuestion asks in its own words; it is matched at both ends, so a
@@ -1652,7 +1765,11 @@ export class AgentDetector {
         if (slug === this.trustedAgent && this.approvalReadyRecheckEpoch !== this.identityEpoch) readyForOwner = true;
       }
     }
-    this.approvalHintTail = probe.slice(-4096);
+    this.approvalHintTail = settled.length > APPROVAL_HINT_TAIL ? settled.slice(-APPROVAL_HINT_TAIL) : settled;
+    this.approvalHintOpen = open;
+    this.approvalHintOpenLength = openText.length - unfinishedEscapeLength(open);
+    const prior = this.lineBuffer.length;
+    let dropped = 0;
     this.lineBuffer += data;
     if (this.lineBuffer.length > MAX_BUFFER) {
       // A CUP-only screen never shortens the buffer, so one read can bury a
@@ -1666,6 +1783,7 @@ export class AgentDetector {
       if (osc >= 0 && osc >= cut - MAX_OSC_KEPT && !split.includes('\u0007') && !split.includes('\u001b\\')) cut = osc;
       if (cut > 0) this.checkGates(this.lineBuffer.slice(0, cut));
       this.lineBuffer = this.lineBuffer.slice(cut);
+      dropped = cut;
     }
     // Split on both LF and lone CR. TUI footers (Claude, Codex) redraw the
     // same line using CR without a following LF; without this split the
@@ -1674,9 +1792,42 @@ export class AgentDetector {
     // opened by one line decides how the next one ends.
     const buffer = this.lineBuffer;
     let start = 0;
-    for (;;) {
-      const rowEnd = this.lastAgent !== null && !this.shellPromptSinceOwner && FRAME_END_ROW_AGENTS.has(this.lastAgent)
-        ? ROW_OR_FRAME_END_G : ROW_END_G;
+    // The native scan hands back only the rows that can matter (and every
+    // frame end); the rows it skips are ones processLine would read and do
+    // nothing with. On any error the TS split below goes on from `start`.
+    let scanned: { consumed: number; tailGate: boolean } | null = null;
+    // Only the scanner's own errors are caught: a callback's goes out of
+    // feed as before.
+    const scan = this.lineScan && !this.inScanLoop ? this.lineScan.scanner : null;
+    // A buffer out of step (a gate callback in the cut above reset it) is
+    // given the detector's whole buffer again rather than taken for a fault.
+    const pushed = scan && (scan.pendingUnits === prior
+      ? this.scanCall(() => scan.push(data, dropped, prior))
+      : this.scanCall(() => { scan.reset(); scan.push(buffer, 0, 0); }));
+    if (scan && pushed !== null) {
+      this.inScanLoop = true;
+      try {
+        for (;;) {
+          const kind = this.scanCall(() => scan.next(SCAN_OUT, this.frameEndsRow(), this.scanPatternMask(), this.scanAllRows()));
+          if (kind === null) break;
+          const flags = SCAN_OUT[3];
+          if (flags & SCAN_SKIPPED_NONBLANK) this.frameTail = null;
+          if (kind === SCAN_DONE) {
+            scanned = { consumed: SCAN_OUT[0], tailGate: (flags & SCAN_TAIL_GATE) !== 0 };
+            break;
+          }
+          const [rowStart, rowEnd, sepEnd] = SCAN_OUT;
+          this.processLine(buffer.slice(rowStart, rowEnd));
+          start = sepEnd;
+          if (flags & SCAN_FRAME_END) this.flushFrameTail();
+        }
+      } finally {
+        this.inScanLoop = false;
+      }
+    }
+    if (scanned) start = scanned.consumed;
+    else for (;;) {
+      const rowEnd = this.frameEndsRow() ? ROW_OR_FRAME_END_G : ROW_END_G;
       rowEnd.lastIndex = start;
       const m = rowEnd.exec(buffer);
       if (!m) break;
@@ -1692,11 +1843,14 @@ export class AgentDetector {
     // 타이밍에 따라 가끔만 매칭돼 agentName 감지가 불안정해진다.
     // Visible-row chrome profiles still require a completed visual row:
     // a chunk ending at a banner-shaped prefix is not an identity signal.
-    const tail = this.lineBuffer.replace(ANSI_STRIP, '').trim();
-    if (tail) this.checkGates(tail);
-    // Raw-tail gate check — see processLine: current Claude Code only carries
-    // its name inside the OSC window-title escape, which the strip removes.
-    if (this.lineBuffer) this.checkGates(this.lineBuffer);
+    // The native scan read the same text for gate hints.
+    if (!scanned || scanned.tailGate || this.gateOpensWithoutText()) {
+      const tail = this.lineBuffer.replace(ANSI_STRIP, '').trim();
+      if (tail) this.checkGates(tail);
+      // Raw-tail gate check — see processLine: current Claude Code only carries
+      // its name inside the OSC window-title escape, which the strip removes.
+      if (this.lineBuffer) this.checkGates(this.lineBuffer);
+    }
 
     // Asked only when no line pattern reported the dialog in this read.
     if (readyForOwner && !this.approvalEmittedInFeed) this.approvalRecheckRequested = true;
@@ -1704,6 +1858,58 @@ export class AgentDetector {
       this.requestScreenReaderRead();
     }
     this.scanDialog(data);
+  }
+
+  /** Whether a frame end also ends a row: the pane's owner draws frames that way (`frameEndsRow`). */
+  private frameEndsRow(): boolean {
+    return this.lastAgent !== null && !this.shellPromptSinceOwner && FRAME_END_ROW_AGENTS.has(this.lastAgent);
+  }
+
+  /** A scanner call's result, or null when it threw: the detector then goes on with the TS split. */
+  private scanCall<T>(call: () => T): T | null {
+    try {
+      return call();
+    } catch {
+      this.dropLineScan();
+      return null;
+    }
+  }
+
+  /** The native scan broke: this detector goes on with the TS split. */
+  private dropLineScan(): void {
+    this.lineScan?.failed();
+    this.lineScan = null;
+  }
+
+  /** The pattern hint sets processLine's pattern pass would read now (SCAN_PATTERN_HINTS). */
+  private scanPatternMask(): number {
+    if (this.shellPromptSinceOwner) return 0;
+    let mask = 0;
+    AGENT_PATTERNS.forEach((ap, i) => {
+      if ((!ap.gate || this.activeAgents.has(ap.agent)) && (!this.lastAgent || ap.agent === this.lastAgent)) mask |= 1 << i;
+    });
+    // processLine leaves these to scanDialog only on a pane Claude owns.
+    if (this.activeAgents.has('Claude Code') && this.lastAgent !== 'Claude Code') mask |= DIALOG_QUESTION_BIT;
+    return mask;
+  }
+
+  /** Every row must be read: one the text-free checks below can act on. */
+  private scanAllRows(): boolean {
+    const codexLimit = !this.shellPromptSinceOwner && this.usageLimitCallbacks.length > 0
+      && (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')));
+    return codexLimit || this.gateOpensWithoutText();
+  }
+
+  /**
+   * A compound gate (Claude, Kiro) holds both pieces of evidence and is not
+   * yet open for this pane: checkGates opens it on any text at all, as its
+   * loop would.
+   */
+  private gateOpensWithoutText(): boolean {
+    const pending = (agent: string, slug: AgentSlug): boolean => (this.trustedAgent === null || this.trustedAgent === slug)
+      && !(this.activeAgents.has(agent) && !this.shellPromptSinceOwner && (this.trustedAgent !== slug || this.lastScreenAgent === agent));
+    return (this.claudeBannerSeen && this.claudePromptSeen && pending('Claude Code', 'claude'))
+      || (this.kiroChromeSeen && this.kiroPromptSeen && pending('Kiro CLI', 'kiro'));
   }
 
   /**
@@ -1721,7 +1927,17 @@ export class AgentDetector {
       this.dialogQuestion = null;
       return;
     }
-    const rows = (this.dialogRow + data).split(ROW_BREAK_G);
+    const text = this.dialogRow + data;
+    // No question pending, and no row can start one (each needs `want` or
+    // `proceed` whole, raw) or be the interrupted row someone listens for:
+    // the rows would all be passed over, so only the unfinished one is kept.
+    if (!this.dialogQuestion && !mayHoldDialogQuestion(text)
+      && !(this.interruptedCallbacks.length > 0 && (text.includes('Interrupted') || text.includes('instead')))) {
+      const rest = text.slice(lastRowBreakEnd(text));
+      this.dialogRow = rest.length > MAX_DIALOG_ROW ? rest.slice(-MAX_DIALOG_ROW) : rest;
+      return;
+    }
+    const rows = text.split(ROW_BREAK_G);
     const tail = rows.pop() ?? '';
     this.dialogRow = tail.length > MAX_DIALOG_ROW ? tail.slice(-MAX_DIALOG_ROW) : tail;
     for (const row of rows) {

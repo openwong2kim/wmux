@@ -53,8 +53,12 @@ pub fn native_core_capabilities() -> Vec<String> {
         "ring-compress-v1".into(),
         // `ring.readAllAsync()`: readAll() decompressed off the JS thread.
         "ring-read-async-v1".into(),
+        // `ring.readTail(from)`: only the bytes written since a lifetime offset.
+        "ring-read-tail-v1".into(),
         "output-chunk-v1".into(),
         "output-interpreter-v1".into(),
+        // `NativeLineScanner`: the AgentDetector's row split, strip and prefilter.
+        "line-scan-v1".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
         "console-owner-v1".into(),
@@ -3139,6 +3143,14 @@ pub struct NativeReplayGeometry {
     pub start: NativeGeometrySize,
     pub changes: Vec<NativeGeometryChange>,
 }
+/// `NativeRing.readTail`: the bytes from the asked offset to the newest, and
+/// the lifetime offset after the last of them (`totalBytesWritten`).
+#[napi(object)]
+pub struct NativeRingTail {
+    pub data: Buffer,
+    pub end: f64,
+}
+
 #[napi(object)]
 pub struct NativeRingSnapshot {
     pub data: Buffer,
@@ -3321,6 +3333,23 @@ impl NativeRing {
             ready: fallible::ready_rejection(env),
         }))
     }
+    /// The retained bytes from lifetime offset `from` (as totalBytesWritten
+    /// counts) to the newest, and that newest offset, read at one instant: a
+    /// dump takes only what was written since its last one instead of a copy
+    /// of the whole ring. Null when some of those bytes are no longer held
+    /// (evicted, or before a clear()). `from` past the newest byte throws.
+    #[napi(catch_unwind)]
+    pub fn read_tail(&self, from: f64) -> Result<Option<NativeRingTail>, ErrorCode> {
+        let end = self.total_written;
+        let Some(keep) = self.tail_len(from)? else {
+            return Ok(None);
+        };
+        Ok(Some(NativeRingTail {
+            data: self.copy_tail(keep)?.into(),
+            end: end as f64,
+        }))
+    }
+
     #[napi(getter, catch_unwind)]
     pub fn size(&self) -> u32 {
         self.length as u32
@@ -3560,6 +3589,44 @@ impl NativeRing {
         self.length = needed;
         self.total_written = next_total;
         Ok(())
+    }
+
+    /// How many of the newest bytes start at lifetime offset `from`; None
+    /// when the oldest of them is no longer held.
+    fn tail_len(&self, from: f64) -> CallResult<Option<usize>> {
+        let end = self.total_written;
+        if !from.is_finite() || from.fract() != 0.0 || from > end as f64 {
+            return Err(CallError::reason(
+                "Ring offset is not a byte the ring has written",
+            ));
+        }
+        let start = end - self.length as u64;
+        if from < start as f64 {
+            return Ok(None);
+        }
+        Ok(Some((end - from as u64) as usize))
+    }
+
+    /// The newest `keep` retained bytes (at most `length`), oldest first.
+    fn copy_tail(&self, keep: usize) -> std::result::Result<Vec<u8>, AllocFailed> {
+        debug_assert!(keep <= self.length);
+        if keep == 0 {
+            return Ok(Vec::new());
+        }
+        if let Some(packed) = &self.packed {
+            return packed.copy_from(self.length - keep, RING_COPY);
+        }
+        let oldest = if self.length < self.bytes.len() {
+            0
+        } else {
+            self.write_pos
+        };
+        let start = (oldest + self.length - keep) % self.bytes.len();
+        let first = keep.min(self.bytes.len() - start);
+        let mut result = fallible::try_with_capacity(keep, RING_COPY)?;
+        result.extend_from_slice(&self.bytes[start..start + first]);
+        result.extend_from_slice(&self.bytes[..keep - first]);
+        Ok(result)
     }
 
     /// The retained bytes, oldest first: at most the capacity (256 MiB).
@@ -6289,6 +6356,69 @@ mod ring_compression_tests {
         }
         assert_eq!(packed.size() as usize, capacity);
         assert!(packed.compressed() && !plain.compressed());
+    }
+
+    #[test]
+    fn a_tail_read_equals_the_end_of_the_whole_copy() {
+        // Not a whole number of chunks, so the window starts inside one.
+        let capacity = 3 * CHUNK + 12_345;
+        let (mut plain, mut packed) = rings(capacity as u32);
+        let check = |ring: &NativeRing| {
+            let all = ring.copy_bytes().unwrap();
+            let end = ring.total_written;
+            let start = end - all.len() as u64;
+            // Inside the tail, on a chunk edge, inside a chunk, the whole window, none.
+            for back in [
+                0usize,
+                1,
+                4096,
+                30_000,
+                CHUNK,
+                CHUNK + 1,
+                2 * CHUNK + 7,
+                all.len(),
+            ] {
+                let back = back.min(all.len());
+                let from = end - back as u64;
+                let keep = ring.tail_len(from as f64).ok().unwrap().unwrap();
+                assert!(
+                    ring.copy_tail(keep).unwrap() == all[all.len() - back..],
+                    "{back} back of {} (compressed {})",
+                    all.len(),
+                    ring.compressed()
+                );
+            }
+            if start > 0 {
+                assert!(
+                    ring.tail_len((start - 1) as f64).ok().unwrap().is_none(),
+                    "an evicted byte"
+                );
+            }
+            assert!(
+                ring.tail_len((end + 1) as f64).is_err(),
+                "past the newest byte"
+            );
+            assert!(ring.tail_len(0.5).is_err());
+        };
+        for (i, &n) in [
+            1usize,
+            CHUNK - 2,
+            70_000,
+            CHUNK + 1,
+            3 * CHUNK + 7,
+            capacity + 5_000,
+            5,
+            2 * CHUNK,
+        ]
+        .iter()
+        .enumerate()
+        {
+            let data = output(n, i as u32);
+            plain.write_bytes(&data).unwrap();
+            packed.write_bytes(&data).unwrap();
+            check(&plain);
+            check(&packed);
+        }
     }
 
     #[test]

@@ -434,8 +434,21 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
   useEffect(() => {
     if (!menuOpen) return;
     const away = (event: PointerEvent) => { if (!menuRoot.current?.contains(event.target as Node)) setMenuOpen(false); };
+    // Esc closes it wherever focus is (its button keeps focus after the click), and goes no
+    // further: not to the composer's own Esc (Stop), an approval card, or the pane behind.
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMenuOpen(false);
+      input.current?.focus();
+    };
     document.addEventListener('pointerdown', away);
-    return () => document.removeEventListener('pointerdown', away);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', escape, true);
+    };
   }, [menuOpen]);
   // Chips that do not fit the row move into the ⋯ menu, all together, before
   // anything else gives way (Send/Stop never does). `fullWidth` is what the row
@@ -471,6 +484,8 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
     openPicker(action);
   });
   const showMenu = menu.length > 0 || !!chips.cwd || folded;
+  // A ⋯ button that goes away (the chips unfolded) takes its menu and Esc listener with it.
+  useEffect(() => { if (!showMenu) setMenuOpen(false); }, [showMenu]);
 
   const modelKnown = CLAUDE_MODEL_OPTIONS.some((option) => option.value === chips.model);
   const effortKnown = !chips.effort || caps.efforts.includes(chips.effort);
@@ -587,7 +602,7 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
               <button type="button" className="wmux-chatv2-icon" aria-label={S.moreActions} title={S.moreActions} aria-haspopup="menu" aria-expanded={menuOpen}
                 data-chatv2-more onClick={() => setMenuOpen((open) => !open)}><IconMoreHorizontal size={14} /></button>
               {menuOpen && (
-                <Popover role="menu" className="wmux-chatv2-more-menu" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setMenuOpen(false); } }}>
+                <Popover role="menu" className="wmux-chatv2-more-menu">
                   {folded && <div className="wmux-chatv2-more-chips" role="group" aria-label={S.chatSettings} data-chatv2-folded-chips>{chipEls}</div>}
                   {chips.cwd && <p className="wmux-chatv2-more-cwd" title={chips.cwd} data-chatv2-cwd>{S.runsIn(shortDir(chips.cwd))}</p>}
                   {menu.map((item) => (
