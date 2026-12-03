@@ -371,9 +371,11 @@ describe('FleetCard — who stopped an interrupted turn', () => {
     ['user', 'Stopped by you'],
     ['session', 'Stopped by another session'],
     ['system', 'Stopped by system'],
-  ] as const)('an idle row stopped by %s says so in its status word, on the idle colour', (by, word) => {
+  ] as const)('an idle row stopped by %s reads Stopped on the idle colour and says who in its line', (by, word) => {
     const html = renderStopped(by);
-    expect(html).toContain(`<span>${word}</span>`);
+    expect(html).toContain('<span>Stopped</span>');
+    expect(html).toMatch(new RegExp(`data-fleet-now="status"[^>]*>${word}<`));
+    expect(html).toContain(`aria-label="alpha, ${word}, alpha"`);
     expect(html).toContain(`data-stopped-by="${by}"`);
     expect(html).toContain('color:var(--text-sub)');
     expect(html).not.toContain('Finished');
@@ -383,7 +385,9 @@ describe('FleetCard — who stopped an interrupted turn', () => {
     const previous = getLocale();
     setLocale('ko');
     try {
-      expect(renderStopped('session')).toContain('<span>다른 세션이 중지함</span>');
+      const html = renderStopped('session');
+      expect(html).toContain('<span>중지됨</span>');
+      expect(html).toContain('>다른 세션이 중지함<');
     } finally {
       setLocale(previous);
     }

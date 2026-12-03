@@ -813,6 +813,16 @@ describe('HookIngest', () => {
         expect(fixture.emitted).toHaveLength(before);
       });
 
+      it('a prompt that landed while the Interrupt\'s hook was still starting owns the pane', () => {
+        // The bridge run started 200 ms after the prompt reached the daemon:
+        // within the hook's spawn time, so the prompt came after the interrupt.
+        startTurn();
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.user_prompt_submit' }));
+        const before = fixture.emitted.length;
+        ingest.handle(interrupt('user', 11_200));
+        expect(fixture.emitted).toHaveLength(before);
+      });
+
       it('the claude-mod\'s replay a second later changes nothing', () => {
         startTurn();
         ingest.handle(interrupt('session', 11_000));

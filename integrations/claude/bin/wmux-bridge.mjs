@@ -1151,6 +1151,9 @@ const GATE_PERMISSION_TIMEOUT_MS = 130_000;
 // ----- Main ---------------------------------------------------------------
 
 async function main() {
+  // The run's first moment: an Interrupt's envelope carries it as the
+  // interrupt's time (see `ts` below).
+  const startedAt = Date.now();
   const hookName = process.argv[2];
   // Second argv token. `--gate` is the orchestrator Stop hook (exit-2-on-block);
   // `--permission-gate` is the PreToolUse permission gate (JSON permissionDecision).
@@ -1474,7 +1477,10 @@ async function main() {
       // The daemon reads the envelope's `ts` as the interrupt time.
       ...(hookName === 'Interrupt' ? { wmux_turn_reason: 'aborted' } : {}),
     },
-    ts: Date.now(),
+    // An Interrupt's time is when this run started, not after its stdin and
+    // transcript reads: a prompt sent right after the interrupt must still
+    // land later than it (isStaleInterruptedStop).
+    ts: hookName === 'Interrupt' ? startedAt : Date.now(),
   };
 
   // Diagnostic dump for verification harnesses (scripts/verify-bridge-env-capture.mjs).

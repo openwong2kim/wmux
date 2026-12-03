@@ -22,7 +22,7 @@ import {
   type ClaudeHookRuntime,
   type ClaudeNativePlan,
 } from '../../shared/hooks/claudeNativeHook';
-import { liveResolveEnv, resolveClaudeExecutableWith } from '../../main/claude/resolveClaudeExecutable';
+import { claudeInstalls } from '../../main/claude/resolveClaudeExecutable';
 import { probeClaudeExecutable } from '../../main/factory/claudeProbe';
 
 /**
@@ -255,12 +255,14 @@ export function claudeHasInterruptHook(versionLine: string | null | undefined): 
   return true;
 }
 
-/** `claude --version` of the Claude Code a pane would launch, or null. */
-async function installedClaudeVersion(): Promise<string | null> {
-  const exe = resolveClaudeExecutableWith(liveResolveEnv());
-  if (!exe) return null;
-  const probe = await probeClaudeExecutable(exe);
-  return probe.ok ? probe.version : null;
+/** `claude --version` of every Claude Code a shell could launch (null where
+ *  one does not answer): the entry must suit whichever one runs. */
+async function installedClaudeVersions(): Promise<Array<string | null>> {
+  const exes = await claudeInstalls();
+  return Promise.all(exes.map(async (exe) => {
+    const probe = await probeClaudeExecutable(exe);
+    return probe.ok ? probe.version : null;
+  }));
 }
 
 /** One wmux-owned hook entry in settings.json. */
@@ -927,21 +929,25 @@ export interface ClaudeNativeOptions {
   reprobe?: boolean;
   suffixed?: boolean;
   platform?: NodeJS.Platform;
-  /** `claude --version` of the Claude Code the entries are for (tests inject
-   *  it); null when unknown. Default: the one on PATH. */
-  claudeVersion?: () => Promise<string | null>;
+  /** `claude --version` of each Claude Code the entries are for (tests inject
+   *  them); null where unknown. Default: every install a shell could run. */
+  claudeVersions?: () => Promise<Array<string | null>>;
 }
 
 /** Whether the entries get Claude Code's `Interrupt` hook (see INTERRUPT_SPEC). */
 async function interruptOption(opts: ClaudeNativeOptions): Promise<InterruptOption> {
-  let version: string | null;
+  let versions: Array<string | null>;
   try {
-    version = await (opts.claudeVersion ?? installedClaudeVersion)();
+    versions = await (opts.claudeVersions ?? installedClaudeVersions)();
   } catch {
-    version = null;
+    return {};
   }
-  const has = claudeHasInterruptHook(version);
-  return has === null ? {} : { interrupt: has };
+  const has = versions.map(claudeHasInterruptHook);
+  // One install without the event would warn at every start: no entry. Any
+  // version unknown (or no install found): leave the entry as it is.
+  if (has.includes(false)) return { interrupt: false };
+  if (has.length === 0 || has.includes(null)) return {};
+  return { interrupt: true };
 }
 
 /** Install or refresh the copy, then say which form the entries take. */
@@ -1216,7 +1222,9 @@ export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | n
   }
   const { profile, hooks: rows } = hookSetStatus(settings, form);
   const stale = rows.filter((r) => r.state !== 'ok');
-  if (opts.interrupt === true) {
+  // Written for a Claude Code with the event, or already there while the
+  // version is unknown: either way kept in the entries' current form.
+  if (opts.interrupt === true || (opts.interrupt === undefined && hasWmuxInterrupt(settings))) {
     const current = settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks)
       ? (settings.hooks as Record<string, unknown>)[INTERRUPT_SPEC.event]
       : undefined;

@@ -401,9 +401,18 @@ export function isStaleInterruptedStop(signal: AgentSignal, promptAt: number | u
   if (signal.kind !== 'agent.stop' || signal.payload?.['wmux_turn_reason'] !== 'aborted') return false;
   const stamped = signal.payload['wmux_turn_ended_at'];
   const endedAt = typeof stamped === 'number' ? stamped
-    : signal.payload['hook_event_name'] === 'Interrupt' ? signal.ts : undefined;
+    : signal.payload['hook_event_name'] === 'Interrupt' ? signal.ts - INTERRUPT_HOOK_START_SLACK_MS : undefined;
   return typeof endedAt === 'number' && promptAt !== undefined && promptAt > endedAt;
 }
+
+/**
+ * How long before its bridge run started an `Interrupt` hook may have fired:
+ * the time Claude Code takes to spawn the hook and node takes to boot (a cold
+ * start on Windows is ~300 ms). A prompt landing in that span came after the
+ * interrupt. The cost: an interrupt within this span of its own prompt is
+ * dropped, and the pane is settled by the interrupt keystroke edge instead.
+ */
+export const INTERRUPT_HOOK_START_SLACK_MS = 500;
 
 export function normalizeHookCue(signal: AgentSignal): AlarmCue {
   switch (signal.kind) {

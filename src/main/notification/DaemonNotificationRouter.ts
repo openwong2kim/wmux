@@ -11,7 +11,6 @@ import {
   clearEscapeKey,
   clearPty as clearSuppression,
   ESC_INTERRUPT_CONFIRM_MS,
-  markSettled,
   noteByteActivity,
   recentlyEscaped,
   recentlySettled,
@@ -23,7 +22,7 @@ import {
   clearLastBroadcastAgentStatus,
 } from '../ipc/handlers/metadata.handler';
 import { noteBootSettled } from './turnEvidence';
-import { settleHookTurnToIdle, settleConfirmedInterrupt, broadcastSettledIdle, broadcastTurnRunning, holdsUnreadResult, holdsUnsettledRunningClaim, settleEndedDaemonTurn } from './turnSettle';
+import { interruptedStopSettle, settleHookTurnToIdle, settleConfirmedInterrupt, broadcastSettledIdle, broadcastTurnRunning, holdsUnreadResult, holdsUnsettledRunningClaim, settleEndedDaemonTurn } from './turnSettle';
 import { eventBus } from '../events/EventBus';
 import { starPromptSessions } from './starPromptSessions';
 import {
@@ -37,7 +36,7 @@ import {
   VETO_TRACE_THROTTLE_MS,
   readStopMessage,
 } from '../pipe/handlers/hooks.rpc';
-import { interruptStopper, isFreshSessionSource, type AgentSignal } from '../../shared/hooks/signal-types';
+import { isFreshSessionSource, type AgentSignal } from '../../shared/hooks/signal-types';
 import type { AgentLastMessage } from '../../shared/events';
 import { getWorkspaceMirror, type WorkspaceMirror } from '../workspace/WorkspaceMirror';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
@@ -936,15 +935,11 @@ export class DaemonNotificationRouter {
         // hook, or the claude-mod's replay) ended the turn without finishing
         // it: a settle to idle, as main's own interrupt edge does, not a
         // completed turn. The Interrupt hook also says who stopped it.
-        const interrupted = arbitratedSource(ev) === 'hook' && ev.hookKind === 'agent.stop'
-          && ev.status === 'complete' && ev.signal?.payload?.['wmux_turn_reason'] === 'aborted';
-        const stoppedBy = interrupted ? interruptStopper(ev.signal) : undefined;
-        if (interrupted && !withholdStatus) markSettled(payload.sessionId);
+        const interrupted = !withholdStatus && arbitratedSource(ev) === 'hook' && ev.hookKind === 'agent.stop'
+          && ev.status === 'complete' ? interruptedStopSettle(payload.sessionId, ev.signal) : null;
         broadcastMetadataUpdate(win, {
           ptyId: payload.sessionId,
-          ...(withholdStatus ? {}
-            : interrupted ? { agentStatus: 'idle' as const, settled: true, ...(stoppedBy ? { stoppedBy } : {}) }
-            : { agentStatus: ev.status }),
+          ...(withholdStatus ? {} : interrupted ?? { agentStatus: ev.status }),
           agentName: ev.agent,
           // P2: carry the slug (daemon-mode path — the packaged production path)
           // so the renderer builds the pane auto-name `(<agent>)` suffix. ev.agent

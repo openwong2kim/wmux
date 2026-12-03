@@ -978,6 +978,7 @@ export const ko = {
   'fleet.evidence.item.verified': '검증됨',
   'fleet.evidence.item.unverified': '미확인',
   'fleet.status.unconfirmed': '확인 불가',
+  'fleet.status.stopped': '중지됨',
   'fleet.status.stoppedBy.user': '직접 중지함',
   'fleet.status.stoppedBy.session': '다른 세션이 중지함',
   'fleet.status.stoppedBy.system': '시스템이 중지함',

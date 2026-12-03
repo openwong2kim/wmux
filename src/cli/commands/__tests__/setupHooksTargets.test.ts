@@ -14,7 +14,7 @@ vi.mock('child_process', async (importOriginal) => ({
   spawnSync: () => ({ error: new Error('no codex in this test'), status: null, stdout: '', stderr: '' }),
 }));
 // No real `claude --version`: the Interrupt entry is setupHooks.interrupt.test.ts's.
-vi.mock('../../../main/factory/claudeProbe', () => ({ probeClaudeExecutable: async () => ({ ok: false, detail: 'no claude in tests' }) }));
+vi.mock('../../../main/claude/resolveClaudeExecutable', async (importOriginal) => ({ ...(await importOriginal<object>()), claudeInstalls: async () => [] }));
 vi.mock('../../../shared/lifecycleIntegrations', () => ({
   resolveLifecycleIntegrationPaths: (home: string) => ({ opencode: { destinationPath: path.join(home, '.config', 'opencode', 'plugin', 'wmux.js') } }),
   statusLifecycleIntegrations: () => ({ ok: true }),

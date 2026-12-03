@@ -5,11 +5,14 @@ gap the classic hook bridge cannot: an **interrupted turn**.
 
 > **Only needed below Claude Code 2.1.335.** From 2.1.335 on, Claude Code
 > fires its own `Interrupt` hook when a turn is interrupted, and
-> `wmux setup-hooks` registers it whenever the installed Claude Code has it.
-> The pane then settles at once, with no 1 s wait, and Fleet says who stopped
-> the turn. On those versions you can uninstall this mod
-> (`/plugin uninstall wmux-turn-signals@wmux`). If you keep it, its Stop
-> arrives after the `Interrupt` one and changes nothing.
+> `wmux setup-hooks` registers it in `~/.claude/settings.json` when every
+> Claude Code installed has it. The pane then settles at once, with no 1 s
+> wait, and Fleet says who stopped the turn. With hooks from `wmux
+> setup-hooks` on those versions you can uninstall this mod
+> (`/plugin uninstall wmux-turn-signals@wmux`); keep it if the hooks come from
+> the `wmux-claude-integration` plugin, which does not register `Interrupt`.
+> If you keep it, its Stop arrives after the `Interrupt` one and changes
+> nothing.
 
 When you press Esc (or Ctrl+C) mid-turn, Claude Code fires no `Stop` hook. A
 pane wmux tracks through hooks then stays `running` until the next prompt.

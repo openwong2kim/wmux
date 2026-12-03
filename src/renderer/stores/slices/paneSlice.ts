@@ -375,8 +375,9 @@ export interface PaneSlice {
   // finished tasks by it; output stamps move with every TUI redraw.
   surfaceTurnEndAt: Record<string, number>;
   // Who stopped each pty's interrupted turn (Claude Code's Interrupt hook):
-  // the Fleet row says it in place of the idle label. Withdrawn when the
-  // agent reports anything but idle or waiting.
+  // the Fleet row says it while the pane is at rest. Withdrawn by the next
+  // turn's start or another turn end, never by byte-rate 'running' (typing
+  // the next prompt echoes bytes).
   surfaceStoppedBy: Record<string, TurnStopper>;
   setSurfaceStoppedBy: (ptyId: string, by: TurnStopper) => void;
   markSurfaceTurnOpen: (ptyId: string) => void;
@@ -782,9 +783,9 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     } else if (status === 'running') {
       delete state.surfaceTurnEndAt[ptyId];
     }
-    // An interrupted turn's "stopped by" stands until the pane does something
-    // else; the focus clear (null) is not that.
-    if (status && status !== 'idle' && status !== 'waiting') delete state.surfaceStoppedBy[ptyId];
+    // An interrupted turn's "stopped by" stands until another turn end; a turn
+    // start withdraws it in markSurfaceTurnOpen / openDaemonTurn.
+    if (status === 'complete' || status === 'error' || status === 'awaiting_input') delete state.surfaceStoppedBy[ptyId];
     if (status && ATTENTION_STATUSES.has(status)) {
       state.surfaceAgentStatus[ptyId] = status;
     } else {
@@ -1047,6 +1048,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     state.surfaceTurnOpenAt[ptyId] = Date.now();
     if (state.surfaceTurnOpenByDaemon) delete state.surfaceTurnOpenByDaemon[ptyId];
     delete state.surfaceTurnEndAt[ptyId];
+    delete state.surfaceStoppedBy[ptyId];
     // A dismissal covers one turn's question. A new prompt starts a new turn,
     // so the same text asked at its end is a new question and must show. Only
     // this hook-tagged turn start clears it: byte-rate 'running' and activity
@@ -1069,6 +1071,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     state.surfaceTurnOpenAt[ptyId] = Date.now();
     (state.surfaceTurnOpenByDaemon ??= {})[ptyId] = true;
     delete state.surfaceTurnEndAt[ptyId];
+    delete state.surfaceStoppedBy[ptyId];
   }),
 
   closeDaemonTurn: (ptyId) => set((state: StoreState) => {

@@ -645,15 +645,17 @@ describe('PaneSlice', () => {
   });
 
   describe('surfaceStoppedBy (an interrupted turn\'s "stopped by")', () => {
-    it('stands through idle, waiting and the focus clear, and goes when the pane does anything else', () => {
+    it('stands through idle, waiting, byte-rate running and the focus clear, and goes with the next turn', () => {
       const st = () => store.getState();
       st().setSurfaceAgentStatus('pty-1', 'idle');
       st().setSurfaceStoppedBy('pty-1', 'session');
       st().setSurfaceAgentStatus('pty-1', 'waiting');
       st().setSurfaceAgentStatus('pty-1', null);
+      // Typing the next prompt echoes bytes: a byte-rate running, no turn.
+      st().setSurfaceAgentStatus('pty-1', 'running');
       st().setSurfaceAgentStatus('pty-1', 'idle');
       expect(st().surfaceStoppedBy['pty-1']).toBe('session');
-      st().setSurfaceAgentStatus('pty-1', 'running');
+      st().markSurfaceTurnOpen('pty-1');
       expect(st().surfaceStoppedBy['pty-1']).toBeUndefined();
 
       st().setSurfaceStoppedBy('pty-1', 'user');

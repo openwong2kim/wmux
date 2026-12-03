@@ -21,7 +21,7 @@ let root = '';
 let paths: SetupHooksPaths;
 const read = (): Settings => JSON.parse(fs.readFileSync(paths.settingsPath, 'utf8')) as Settings;
 const interruptCommands = (): string[] => (read().hooks?.Interrupt ?? []).flatMap((g) => g.hooks.map((h) => h.command));
-const version = (v: string | null) => ({ claudeVersion: async () => v, suffixed: false });
+const version = (...v: Array<string | null>) => ({ claudeVersions: async () => v, suffixed: false });
 
 beforeEach(() => {
   vi.stubEnv('WMUX_DATA_SUFFIX', '');
@@ -87,6 +87,17 @@ describe('the Interrupt entry', () => {
 
     await installHooksWithNative(paths, undefined, version('2.1.334'));
     expect(read().hooks?.Interrupt).toBeUndefined();
+  });
+
+  it('is written only when every Claude Code a shell could run has the event', async () => {
+    await installHooksWithNative(paths, undefined, version('2.1.340', '2.1.300'));
+    expect(read().hooks?.Interrupt).toBeUndefined();
+    await installHooksWithNative(paths, undefined, version('2.1.340', '2.1.335'));
+    expect(interruptCommands()).toHaveLength(1);
+    // No install found, or one that does not answer: unknown, kept as it is.
+    await installHooksWithNative(paths, undefined, version());
+    await installHooksWithNative(paths, undefined, version('2.1.340', null));
+    expect(interruptCommands()).toHaveLength(1);
   });
 
   it('changes neither the profile nor the status rows', async () => {

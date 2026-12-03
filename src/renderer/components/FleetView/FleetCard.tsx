@@ -212,12 +212,14 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
   // Waiting out a usage limit: a clock, muted — not an error, not a request.
   const usageWaiting = !!card.usageLimitWaiting && !card.unverifiable
     && card.agentStatus !== 'running' && card.agentStatus !== 'awaiting_input';
-  // An interrupted turn says who stopped it; the dot keeps the idle colour.
+  // An interrupted turn reads Stopped, on the idle colour; its line says who
+  // stopped it (the status column is one short word wide).
   const stopped = isAwaitingInput ? undefined : stoppedByLabel(stoppedBy, card.agentStatus, t);
   const statusLabel = card.unverifiable ? t('fleet.status.unconfirmed')
     : usageWaiting ? t('usageLimit.waiting')
     : card.agentStatus === 'complete' ? t('fleet.status.turnComplete')
-    : stopped ?? (quietWaiting ? t('workspace.agentIdle') : t(icon.labelKey));
+    : stopped ? t('fleet.status.stopped')
+    : quietWaiting ? t('workspace.agentIdle') : t(icon.labelKey);
   // Unconfirmed reuses the sidebar's hollow accent ring (.sidebar-dot-unverifiable):
   // the pane still claims to be working, nothing backs the claim.
   const statusColor = card.unverifiable ? 'var(--accent)'
@@ -228,7 +230,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
   const limitNow = useUsageLimitNow(!!usageLimit);
   // Kept past the turn's end, so a finished row can say what it did last.
   const lastActivity = useStore((s) => s.surfaceLastActivity[fleetTargetPtyId(card)]);
-  const line = nowDoingLine(row, lastActivity, t, errorLine);
+  const line = stopped ? { text: stopped, kind: 'status' as const } : nowDoingLine(row, lastActivity, t, errorLine);
   const detail = usageLimit
     ? usageLimitFleetDetail(usageLimitView(usageLimit, limitNow, getLocale()), t)
     : line.text;
@@ -257,7 +259,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
       role="option"
       aria-selected={focused}
       aria-describedby={card.agentStatus === 'complete' && evidenceTask ? evidenceId : undefined}
-      aria-label={[displayName, statusLabel, card.workspaceName, device ?? card.remote?.hostLabel,
+      aria-label={[displayName, stopped ?? statusLabel, card.workspaceName, device ?? card.remote?.hostLabel,
         changed ? t('fleet.changedSinceSeen') : '', said].filter(Boolean).join(', ')}
       title={cacheHint}
       data-fleet-cache={cacheWarmUntil === undefined ? undefined : cacheWarmUntil > (now ?? Date.now()) ? 'warm' : 'cold'}

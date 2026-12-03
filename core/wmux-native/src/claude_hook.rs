@@ -438,6 +438,9 @@ fn hand_over(
 }
 
 fn run(start: Start, log: Log) {
+    // The run's first moment: an Interrupt's envelope carries it as the
+    // interrupt's time.
+    let started_at = now_ms();
     let Start { hook, kind, modes } = start;
     let hook_field = || s(&hook);
 
@@ -621,7 +624,7 @@ fn run(start: Start, log: Log) {
         js::assign(&mut body, js("wmux_turn_reason"), Json::Str(js("aborted")));
     }
     let envelope_cwd = payload_cwd.cloned().unwrap_or_else(cwd);
-    let ts = now_ms();
+    let ts = if hook == "Interrupt" { started_at } else { now_ms() };
     let meta: Vec<(&str, Option<Json>)> = vec![
         ("kind", s(kind)),
         ("agent", s("claude")),

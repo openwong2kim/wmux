@@ -1204,6 +1204,7 @@ export const pl = {
   'fleet.evidence.item.verified': 'Zweryfikowane',
   'fleet.evidence.item.unverified': 'Niezweryfikowane',
   'fleet.status.unconfirmed': 'Niepotwierdzone',
+  'fleet.status.stopped': 'Zatrzymane',
   'fleet.status.stoppedBy.user': 'Zatrzymane przez Ciebie',
   'fleet.status.stoppedBy.session': 'Zatrzymane przez inną sesję',
   'fleet.status.stoppedBy.system': 'Zatrzymane przez system',

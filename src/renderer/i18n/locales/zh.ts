@@ -1784,6 +1784,7 @@ export const zh = {
   'fleet.resetFilters': '显示全部窗格',
   'fleet.status.turnComplete': '已完成',
   'fleet.status.unconfirmed': '无法确认',
+  'fleet.status.stopped': '已停止',
   'fleet.status.stoppedBy.user': '已由你停止',
   'fleet.status.stoppedBy.session': '已由其他会话停止',
   'fleet.status.stoppedBy.system': '已由系统停止',
