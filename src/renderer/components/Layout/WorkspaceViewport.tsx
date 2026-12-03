@@ -41,17 +41,20 @@ export const WorkspaceSlot = memo(function WorkspaceSlot({
   workspace,
   isActive,
   parked,
+  railCovered,
 }: {
   workspace: Workspace;
   isActive: boolean;
   parked?: boolean;
+  /** A rail page covers this (active) slot. See `selectRailCovered`. */
+  railCovered?: boolean;
 }) {
   return (
     <div
       style={{
         position: 'absolute',
         inset: 0,
-        display: isActive ? 'flex' : 'none',
+        display: isActive && !railCovered ? 'flex' : 'none',
         flexDirection: 'column',
       }}
     >
@@ -75,9 +78,12 @@ export const MultiviewWorkspaceSlot = memo(function MultiviewWorkspaceSlot({
   onActivate,
   onRemove,
   hostedElsewhere,
+  railCovered,
 }: {
   workspace: Workspace;
   isActive: boolean;
+  /** A rail page covers the grid. See `selectRailCovered`. */
+  railCovered?: boolean;
   /** The Bots page shows this workspace's panes in its worker panel: the
    *  tile keeps its header and leaves the panes to that one mount. */
   hostedElsewhere?: boolean;
@@ -160,13 +166,25 @@ export const MultiviewWorkspaceSlot = memo(function MultiviewWorkspaceSlot({
         </button>
       </div>
       <div className="flex-1 min-h-0 relative">
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ position: 'absolute', inset: 0, display: railCovered ? 'none' : 'flex', flexDirection: 'column' }}>
           {hostedElsewhere ? null : <PaneContainer pane={workspace.rootPane} workspace={workspace} isWorkspaceVisible={true} />}
         </div>
       </div>
     </div>
   );
 });
+
+/** A rail page (Fleet, Bots, Schedules, Remote, Git, Settings) is an opaque
+ *  overlay above a still-mounted Workspaces page. Covered terminals still
+ *  intersect the viewport, so xterm's own IntersectionObserver never pauses
+ *  them: they painted every frame of output (and the GPU composited it) for a
+ *  screen nobody sees. display:none on the covered slot lets xterm pause its
+ *  renderer, while `isWorkspaceVisible` stays true, so output keeps parsing on
+ *  the live path (no hidden retention, no resync on return) and xterm repaints
+ *  the current buffer on the first frame the slot is shown again. Settings in
+ *  inspect mode shrinks to a floating bar over live panes, so it does not count. */
+export const selectRailCovered = (s: { appRoute: string; inspectModeActive: boolean }): boolean =>
+  s.appRoute !== 'workspaces' && !s.inspectModeActive;
 
 export function WorkspaceViewport() {
   // The ONE workspaces subscription. Confined here so the chrome (AppLayout)
@@ -185,6 +203,7 @@ export function WorkspaceViewport() {
   // as parked while that page shows it, and remounts (replaying from the
   // daemon) when the page goes.
   const hostedId = useStore(selectWorkerPanelHost);
+  const railCovered = useStore(selectRailCovered);
   const paneGate = useStore((s) => s.paneGate);
   const setActiveWorkspace = useStore((s) => s.setActiveWorkspace);
   const removeMultiviewWorkspace = useStore((s) => s.removeMultiviewWorkspace);
@@ -236,6 +255,7 @@ export function WorkspaceViewport() {
             onActivate={setActiveWorkspace}
             onRemove={removeMultiviewWorkspace}
             hostedElsewhere={ws.id === hostedId}
+            railCovered={railCovered}
           />
         ))}
       </div>
@@ -249,6 +269,9 @@ export function WorkspaceViewport() {
           key={ws.id}
           workspace={ws}
           isActive={ws.id === activeWorkspaceId}
+          // Only the active slot shows, so only it takes the flag: a rail
+          // toggle then re-renders one memoized slot, not all of them.
+          railCovered={railCovered && ws.id === activeWorkspaceId}
           // Visible ⇒ never rendered as parked, regardless of the parked set.
           // activeWorkspaceId is assigned directly by several handoff paths
           // (removeWorkspace, loadSession) that
