@@ -755,9 +755,17 @@ fn hand_over(bridge: Bridge, named: Option<&Path>, args: &[OsString]) {
     }
     #[cfg(windows)]
     {
-        if let Ok(mut child) = cmd.spawn() {
-            let _ = child.wait();
-            std::process::exit(0);
+        // `node` finds node.exe only; a shell line also found a node.cmd shim
+        // (a version manager's). Rust escapes a .cmd's arguments for cmd.exe
+        // and refuses one it cannot escape safely (InvalidInput), so a
+        // payload never reaches cmd.exe as syntax.
+        let mut shim = std::process::Command::new("node.cmd");
+        shim.arg(file).args(args);
+        for mut candidate in [cmd, shim] {
+            if let Ok(mut child) = candidate.spawn() {
+                let _ = child.wait();
+                std::process::exit(0);
+            }
         }
     }
     log_event(bridge, "impl-fallback", vec![("reason", s("node-missing"))]);

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import { NATIVE_HOOKS_MARKER } from './hooks/hookFlavours';
 import { findNativeHooksSource } from './hooks/compatHookInstall';
@@ -7,7 +8,10 @@ import { CODEX_NOTIFY_BASENAME, CODEX_HOOKS_BRIDGE_BASENAME } from './configIO';
 import { dataSuffix } from './constants';
 import { getMcpTarget } from './mcpTargets';
 import {
+  cacheCodexSelfTest,
+  cachedCodexSelfTest,
   checkCodexNativePins,
+  codexPinsFromSelfTest,
   readCodexNotifyStatus,
   registerCodexNotify,
   type CodexNotifyStatus,
@@ -419,4 +423,59 @@ function prepareCodexNative(paths: LifecycleIntegrationPaths): LifecycleIntegrat
       : copy.state === 'error' ? `could not refresh the copy: ${copy.error}`
         : copy.state === 'source-missing' && pins.reason === 'not installed' ? 'not shipped with this build' : pins.reason,
   };
+}
+
+/** What a boot-time refresh of the Codex entries' native copy did. */
+export type CodexNativeBootOutcome =
+  | { state: 'isolated' | 'no-source' | 'not-in-use'; notify: RegisterNotifyResult }
+  | { state: 'checked'; copy: LifecycleAssetInstallOutcome; notify: RegisterNotifyResult; reason: string | null };
+
+const execFileAsync = (file: string, args: readonly string[], timeout: number): Promise<string | null> =>
+  new Promise((resolve) => {
+    execFile(file, args, { encoding: 'utf8', timeout, windowsHide: true }, (error, stdout) => {
+      resolve(error ? null : String(stdout).trim());
+    });
+  });
+
+/** True when the Codex notify entry runs `copy` (and this is not an isolated
+ *  instance): a boot refresh touches only a copy an install put in use, and
+ *  never installs one. */
+export function codexNativeCopyInUse(home: string, copy: string): boolean {
+  if (dataSuffix() !== '') return false;
+  const notify = readCodexNotifyStatus(home);
+  return notify.state === 'wmux' && !!notify.native && normalizePath(notify.native) === normalizePath(copy);
+}
+
+/**
+ * Bring the Codex entries' native copy up to the shipped build at boot, after
+ * the bridges beside it were refreshed, then re-register notify against it.
+ * Without this an upgrade that changes a bridge would leave the older copy
+ * failing its pins, and the entry would go back to node for good. Only a copy
+ * the notify entry names is refreshed (an install chose native); an isolated
+ * instance leaves it to the installed wmux. The self-test runs off the
+ * caller's thread, and its answer is cached by size and mtime.
+ */
+export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths): Promise<CodexNativeBootOutcome> {
+  // Anything else registers as a caller that does not check.
+  const plain = (state: 'isolated' | 'no-source' | 'not-in-use') =>
+    ({ state, notify: registerCodexNotify(paths.home, paths.codex.destinationPath) });
+  if (dataSuffix() !== '') return plain('isolated');
+  const spec = paths.codexNative;
+  if (!spec?.sourcePath || !fs.existsSync(spec.sourcePath)) return plain('no-source');
+  if (!codexNativeCopyInUse(paths.home, spec.destinationPath)) return plain('not-in-use');
+  const copy = installLifecycleAsset(spec);
+  const binary = spec.destinationPath;
+  let line = copy.state === 'foreign' ? null : cachedCodexSelfTest(binary);
+  if (line === null && copy.state !== 'foreign' && fs.existsSync(binary)) {
+    line = await execFileAsync(binary, ['codex', '--self-test'], 5000);
+    if (line !== null) cacheCodexSelfTest(binary, line);
+  }
+  const pins = line === null
+    ? { notify: false, reason: copy.state === 'foreign' ? `${binary} is not wmux's` : 'self-test did not run' }
+    : codexPinsFromSelfTest(line, {
+      notify: paths.codex.destinationPath,
+      thread: path.join(path.dirname(paths.codex.destinationPath), 'wmux-codex-thread.mjs'),
+    });
+  const notify = registerCodexNotify(paths.home, paths.codex.destinationPath, pins.notify ? binary : null);
+  return { state: 'checked', copy, notify, reason: pins.notify ? null : pins.reason };
 }

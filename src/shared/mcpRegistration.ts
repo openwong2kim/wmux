@@ -458,26 +458,86 @@ function lfSha256(file: string): string | null {
   }
 }
 
-/** Which Codex entries may run `binary`: each one whose bridge, and the
- *  thread module beside it, are the files the binary was ported from. Runs
- *  the binary's self-test once; anything else (it does not start, times out,
- *  prints something else) passes nothing. */
-export function checkCodexNativePins(
-  binary: string,
+/** Where self-test answers are kept, beside the binary: one per binary path,
+ *  valid while the file keeps its size and mtime. A boot then judges a copy
+ *  without running it. */
+const SELF_TEST_CACHE = '.wmux-codex-native-selftest.json';
+
+type SelfTestCache = Record<string, { size: number; mtimeMs: number; line: string }>;
+
+function selfTestCachePath(binary: string): string {
+  return path.join(path.dirname(binary), SELF_TEST_CACHE);
+}
+
+/** The cached self-test answer of the bytes now at `binary`, or null. */
+export function cachedCodexSelfTest(binary: string): string | null {
+  try {
+    const st = fs.statSync(binary);
+    const cache = JSON.parse(fs.readFileSync(selfTestCachePath(binary), 'utf8')) as SelfTestCache;
+    const hit = cache[binary];
+    return hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && typeof hit.line === 'string' ? hit.line : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remember what the bytes now at `binary` answered. Best effort. */
+export function cacheCodexSelfTest(binary: string, line: string): void {
+  try {
+    const st = fs.statSync(binary);
+    let cache: SelfTestCache = {};
+    try { cache = JSON.parse(fs.readFileSync(selfTestCachePath(binary), 'utf8')) as SelfTestCache; } catch { /* first entry */ }
+    cache[binary] = { size: st.size, mtimeMs: st.mtimeMs, line };
+    writeFileAtomic(selfTestCachePath(binary), `${JSON.stringify(cache)}\n`);
+  } catch { /* the next check runs the binary again */ }
+}
+
+export interface CodexNativePins { hooks: boolean; notify: boolean; reason: string | null }
+
+/** Judge a self-test answer against the installed bridges: an entry passes
+ *  when its bridge, and the thread module beside it, are the files the
+ *  binary was ported from. */
+export function codexPinsFromSelfTest(
+  line: string,
   bridges: { hooks?: string; notify?: string; thread: string },
-): { hooks: boolean; notify: boolean; reason: string | null } {
-  const none = (reason: string) => ({ hooks: false, notify: false, reason });
-  if (!fs.existsSync(binary)) return none('not installed');
-  const run = spawnSync(binary, ['codex', '--self-test'], {
-    encoding: 'utf8', timeout: CODEX_SELF_TEST_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  if (run.error || run.status !== 0) return none(`self-test did not run (${run.error?.message ?? `exit ${run.status}`})`);
-  const pins = CODEX_SELF_TEST.exec(run.stdout.trim());
-  if (!pins) return none('self-test answered something else');
+): CodexNativePins {
+  const pins = CODEX_SELF_TEST.exec(line.trim());
+  if (!pins) return { hooks: false, notify: false, reason: 'self-test answered something else' };
   const thread = lfSha256(bridges.thread) === pins[3];
   const hooks = thread && !!bridges.hooks && lfSha256(bridges.hooks) === pins[1];
   const notify = thread && !!bridges.notify && lfSha256(bridges.notify) === pins[2];
   return { hooks, notify, reason: hooks && notify ? null : 'ported from other bridges than the ones installed' };
+}
+
+/** Which Codex entries may run `binary`. Runs its self-test once (cached by
+ *  the binary's size and mtime); anything else (it does not start, times
+ *  out, prints something else) passes nothing. For the CLI: it blocks. */
+export function checkCodexNativePins(
+  binary: string,
+  bridges: { hooks?: string; notify?: string; thread: string },
+): CodexNativePins {
+  const none = (reason: string) => ({ hooks: false, notify: false, reason });
+  if (!fs.existsSync(binary)) return none('not installed');
+  let line = cachedCodexSelfTest(binary);
+  if (line === null) {
+    const run = spawnSync(binary, ['codex', '--self-test'], {
+      encoding: 'utf8', timeout: CODEX_SELF_TEST_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (run.error || run.status !== 0) return none(`self-test did not run (${run.error?.message ?? `exit ${run.status}`})`);
+    line = run.stdout.trim();
+    if (CODEX_SELF_TEST.test(line)) cacheCodexSelfTest(binary, line);
+  }
+  return codexPinsFromSelfTest(line, bridges);
+}
+
+/** checkCodexNativePins without running anything: from the cached answer
+ *  alone, or undefined when none is cached. Safe on the app's main thread. */
+function cachedCodexNativePins(
+  binary: string,
+  bridges: { hooks?: string; notify?: string; thread: string },
+): CodexNativePins | undefined {
+  const line = cachedCodexSelfTest(binary);
+  return line === null ? undefined : codexPinsFromSelfTest(line, bridges);
 }
 
 const threadBeside = (script: string): string => path.join(path.dirname(script), 'wmux-codex-thread.mjs');
@@ -486,17 +546,18 @@ const threadBeside = (script: string): string => path.join(path.dirname(script),
  * Which program a wmux Codex entry should run. `native` is the native bridge
  * to name (it passed its pin check), null is node. Undefined means the caller
  * has not checked (the app's boot registration): the form in place stays,
- * unless it names a native binary that is gone, or one that was not ported
- * from the bridge the entry runs (the bridge was just refreshed, the binary
- * was not). Such an entry goes back to node.
+ * unless it names a native binary that is gone, or one whose cached
+ * self-test says it was not ported from the bridge the entry runs (the bridge
+ * was refreshed, the binary was not). Such an entry goes back to node.
+ * Nothing is run to decide: an uncached binary keeps its entry.
  */
 function desiredRuntime(
   current: string | null,
   native: string | null | undefined,
-  passes: (binary: string) => boolean,
+  passes: (binary: string) => boolean | undefined,
 ): string | null {
   if (native !== undefined) return native;
-  return current && (!fs.existsSync(current) || !passes(current)) ? null : current;
+  return current && (!fs.existsSync(current) || passes(current) === false) ? null : current;
 }
 
 /** The Codex entries' own copy (lifecycleIntegrations' codexNativeBasename),
@@ -554,7 +615,7 @@ export function registerCodexNotify(home: string, notifyScript: string, native?:
   const notify = slot.notify;
   const current = codexNotifyNativeBinary(notify);
   const runtime = desiredRuntime(current, native,
-    (binary) => checkCodexNativePins(binary, { notify: notifyScript, thread: threadBeside(notifyScript) }).notify);
+    (binary) => cachedCodexNativePins(binary, { notify: notifyScript, thread: threadBeside(notifyScript) })?.notify);
   if (isWmuxOwnedNotify(notify) && norm(notify?.[1] ?? '') === norm(notifyScript) && sameProgram(current, runtime)) {
     return { configPath, skipped: null, wrote: false }; // already current — idempotent
   }
@@ -775,7 +836,7 @@ export function registerCodexHooks(
   // What a render for that binary would actually run here: on Windows a path
   // with a space keeps node in `commandWindows`.
   let runtime = codexHookRunsNative(bridgeScript, desiredRuntime(current, native,
-    (binary) => checkCodexNativePins(binary, { hooks: bridgeScript, thread: threadBeside(bridgeScript) }).hooks));
+    (binary) => cachedCodexNativePins(binary, { hooks: bridgeScript, thread: threadBeside(bridgeScript) })?.hooks));
   const structureCurrent = !!block && !!block.commandPath
     && block.commandPath.replace(/\\/g, '/') === bridgeScript.replace(/\\/g, '/')
     && CODEX_HOOK_EVENTS.every((event) =>

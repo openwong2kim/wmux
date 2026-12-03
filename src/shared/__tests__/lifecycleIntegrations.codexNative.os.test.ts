@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   checkCodexNativePins,
   codexNativeBasename,
+  codexNativeCopyInUse,
   installLifecycleIntegrations,
+  refreshCodexNativeAtBoot,
   resolveLifecycleIntegrationPaths,
   statusLifecycleIntegrations,
   type LifecycleIntegrationPaths,
@@ -223,6 +225,56 @@ describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form',
     const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
     expect(out.codexNative).toMatchObject({ copy: null, reason: 'Codex is not set up' });
     expect(fs.existsSync(path.join(home, '.wmux', 'hooks', codexNativeBasename()))).toBe(false);
+  });
+
+  it('boot refreshes the copy after an upgrade changed a bridge, so notify stays native', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const first = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    const copy = first.codexNative.notify!;
+    // The upgrade: boot refreshed the notify bridge; the new build's binary
+    // was ported from it.
+    fs.appendFileSync(paths.codex.destinationPath, '\n// the next release\n');
+    const shipped = fakeNative(home, { notify: lfSha(paths.codex.destinationPath) });
+    expect(codexNativeCopyInUse(home, copy)).toBe(true);
+    const out = await refreshCodexNativeAtBoot(pathsWith(shipped));
+    expect(out).toMatchObject({ state: 'checked', reason: null, notify: { wrote: false } });
+    expect(fs.readFileSync(copy)).toEqual(fs.readFileSync(shipped));
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
+  });
+
+  it('boot moves notify to node when the shipped binary does not match the refreshed bridge', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    fs.appendFileSync(paths.codex.destinationPath, '\n// the next release\n');
+    const out = await refreshCodexNativeAtBoot(pathsWith(fakeNative(home)));
+    expect(out).toMatchObject({ state: 'checked', notify: { wrote: true } });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+  });
+
+  it('boot installs no copy where no entry runs one, and registers as before', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const out = await refreshCodexNativeAtBoot(paths);
+    expect(out.state).toBe('not-in-use');
+    expect(out.notify.wrote).toBe(true);
+    expect(fs.existsSync(paths.codexNative!.destinationPath)).toBe(false);
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+  });
+
+  it('a caller that does not check never runs the binary: it reads the cached self-test or keeps the entry', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    const copy = out.codexNative.notify!;
+    // Replace the copy with one that records being run, keep its bytes'
+    // size and mtime out of the cache, and change the bridge.
+    const ran = path.join(home, 'ran');
+    fs.writeFileSync(copy, `#!/bin/sh\n# wmux-managed: native-hooks\ntouch "${ran}"\n`, { mode: 0o755 });
+    fs.appendFileSync(paths.codex.destinationPath, '\n// changed\n');
+    expect(registerCodexNotify(home, paths.codex.destinationPath).wrote).toBe(false);
+    expect(fs.existsSync(ran)).toBe(false);
   });
 
   it('a caller that does not check keeps a working native entry as it is', () => {
