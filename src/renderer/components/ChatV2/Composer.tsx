@@ -484,6 +484,8 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
     openPicker(action);
   });
   const showMenu = menu.length > 0 || !!chips.cwd || folded;
+  // A ⋯ button that goes away (the chips unfolded) takes its menu and Esc listener with it.
+  useEffect(() => { if (!showMenu) setMenuOpen(false); }, [showMenu]);
 
   const modelKnown = CLAUDE_MODEL_OPTIONS.some((option) => option.value === chips.model);
   const effortKnown = !chips.effort || caps.efforts.includes(chips.effort);

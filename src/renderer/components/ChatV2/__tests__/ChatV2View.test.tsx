@@ -475,6 +475,44 @@ describe('ChatV2View', () => {
     }
   });
 
+  it('closes the ⋯ menu when its button goes away with the folded chips, so Esc is the composer\'s again', async () => {
+    const row = { client: 400, scroll: 300 };
+    const isRow = (el: Element) => el.classList.contains('wmux-chatv2-chips');
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? row.client : 0; });
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? Math.max(row.scroll, row.client) : 0; });
+    const observers: Array<() => void> = [];
+    const resized = () => { for (const cb of observers) cb(); };
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observers.push(cb); } observe() { /* the test calls resized() itself */ } disconnect() { /* nothing to release */ } });
+    const behind = vi.fn();
+    window.addEventListener('keydown', behind);
+    try {
+      // A new chat: no menu rows and no directory, so ⋯ shows only for the folded chips.
+      await mock.call('subscribe', { paneId: 'daemon-fold-esc' });
+      await act(async () => root.render(<ChatV2View paneId="daemon-fold-esc" active onTerminal={() => undefined} />));
+      await flush();
+      expect(host.querySelector('[data-chatv2-more]')).toBeNull();
+      row.client = 150;
+      await act(async () => { resized(); });
+      await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
+      expect(host.querySelector('.wmux-chatv2-more-menu')).not.toBeNull();
+      row.client = 320;
+      await act(async () => { resized(); });
+      expect(host.querySelector('[data-chatv2-more]')).toBeNull();
+      const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+      await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+      expect(behind).toHaveBeenCalledTimes(1);
+      // Folding again shows the button, not the menu it had open.
+      row.client = 150;
+      await act(async () => { resized(); });
+      expect(host.querySelector('[data-chatv2-more]')).not.toBeNull();
+      expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
+    } finally {
+      window.removeEventListener('keydown', behind);
+      client.mockRestore();
+      scroll.mockRestore();
+    }
+  });
+
   it('keeps an unterminated code fence as code while it streams', async () => {
     await mock.call('subscribe', { paneId: 'daemon-fence' });
     await mock.call('create', { paneId: 'daemon-fence', agent: 'claude', mode: 'default' });
