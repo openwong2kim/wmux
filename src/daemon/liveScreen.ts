@@ -16,9 +16,10 @@
  * - the ring was cleared, woke from hibernation, or dropped bytes the screen
  *   has not read yet (readTail answers null);
  * - the pane's mode tracker is another one (its preamble leads the replay).
- * A 'pane' screen (sizes as recorded) is not kept when its seed grows the
- * grid (a taller size after a shorter one): a grown grid keeps rows for
- * history it never shows, megabytes per screen.
+ * A terminal that grows taller allocates rows by the thousand (the vendored
+ * grid's cache), megabytes per screen that it never shows. A seed whose sizes
+ * grow is therefore built at its tallest size and shrunk to its first before a
+ * byte is fed: the rows it later grows into are already there.
  *
  * Once a ring drops its oldest bytes, a whole-ring read starts from the new
  * oldest byte, while a live screen still holds what the dropped bytes drew.
@@ -179,12 +180,6 @@ function feedSlices(term: LiveTerminal, carry: Buffer, bytes: Buffer): Buffer {
   return rest;
 }
 
-/** A 'pane' seed's sizes in order grow the grid when one has more rows than the one before. */
-function grows(sizes: Array<{ cols: number; rows: number }>): boolean {
-  for (let i = 1; i < sizes.length; i++) if (sizes[i].rows > sizes[i - 1].rows) return true;
-  return false;
-}
-
 function answer(term: LiveTerminal, undimmed: boolean, bytesIn: number, started: number, mark: number, marked: boolean): LiveAnswer {
   return { ok: true, ...term.textSnapshot(undimmed), bytesIn, durationMs: performance.now() - started, mark, marked };
 }
@@ -192,8 +187,7 @@ function answer(term: LiveTerminal, undimmed: boolean, bytesIn: number, started:
 /**
  * Parse `seed` into a new terminal on the snapshot queue's turn, exactly as
  * the text snapshot does (RustSnapshot: slices, sizes at their offsets, the
- * read's size last). Kept as the slot's screen unless it is a 'pane' seed
- * that grows the grid. Null when the native path cannot answer (no module,
+ * read's size last), and kept as the slot's screen. Null when the native path cannot answer (no module,
  * input past its limits, budget, a refusal): the caller reads the replay.
  */
 async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveRequest, Ctor: TerminalCtor, reason: string): Promise<LiveAnswer | null> {
@@ -204,17 +198,18 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
     const request = { cols: req.cols, rows: req.rows, scrollback: 0, initial: seed.replay, geometry: seed.geometry };
     if (!nativeSnapshotEligible(request)) { noteScreenParse(`${kind}-live-skip-limits`, 0, 0); return null; }
     const sizes = [seed.geometry?.start ?? { cols: req.cols, rows: req.rows }, ...(seed.geometry?.changes ?? []), { cols: req.cols, rows: req.rows }];
-    const keep = kind === 'screen' || !grows(sizes);
     let term: LiveTerminal | null = null;
     try {
       let cols = sizes[0].cols;
-      let rows = sizes[0].rows;
+      // Built at the tallest size, then shrunk before any byte: see the top of this file.
+      let rows = Math.max(...sizes.map((size) => Math.max(1, Math.floor(size.rows))));
       const created = new Ctor(cols, rows, 0);
       term = created;
       const resize = (c: number, r: number) => {
         c = Math.max(1, Math.floor(c)); r = Math.max(1, Math.floor(r));
         if (c !== cols || r !== rows) { created.resize(c, r); cols = c; rows = r; }
       };
+      resize(sizes[0].cols, sizes[0].rows);
       const budget = req.budgetMs ?? 4000;
       let carry: Buffer = Buffer.alloc(0);
       let offset = 0;
@@ -231,11 +226,6 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
       if (!(out.bufferType === 'normal' || out.bufferType === 'alternate') || !Array.isArray(out.rows)) { term.dispose(); return null; }
       // The whole-ring parse it stands for, counted as one.
       noteScreenParse(kind, out.durationMs, seed.replay.length);
-      if (!keep) {
-        term.dispose();
-        noteScreenParse(`${kind}-live-skip-grows`, 0, 0);
-        return out;
-      }
       drop(slot, 'replaced', kind);
       slot.live = {
         term, fedTo: seed.writtenAt, carry, cols: req.cols, rows: req.rows,

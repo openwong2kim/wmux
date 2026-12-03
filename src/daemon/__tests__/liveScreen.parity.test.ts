@@ -106,7 +106,7 @@ run('live screen fallback edges', () => {
   const fixture = loadPtyChunkFixture('rustpty-claude-permission.jsonl.gz');
   const half = Math.floor(fixture.chunks.length / 2);
 
-  it('a taller size inside the window: the pane screen gives way to the replay, and both still agree', async () => {
+  it('a taller size inside the window: the pane screen, built at its tallest size, still agrees', async () => {
     const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
     ring.noteGeometry(118, 44);
     const p = panes(ring, 118, 44);
@@ -121,9 +121,30 @@ run('live screen fallback edges', () => {
     p.resize(118, 44);
     for (const chunk of fixture.chunks.slice(half + 20)) ring.write(chunk.bytes);
     expectSameFrame(await frames(p), 'taller');
-    expect(screenParseCounters()['pane-live-skip-grows']?.parses).toBe(1);
+    // Kept this time, and fed from there.
+    for (const chunk of fixture.chunks.slice(-5)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'after the taller size');
+    expect(screenParseCounters()['pane-live-seed-size']?.parses).toBe(2);
+    expect(screenParseCounters()['pane-live']?.parses).toBe(2);
     const composer = await screens(p, true, true);
     expect(composer.live).toEqual(composer.oracle);
+  });
+
+  it('a pane born small and grown before the agent drew (every real pane): live at every chunk, from one seed', async () => {
+    const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
+    ring.noteGeometry(80, 24);
+    // More lines than 24 rows hold: what scrolled away depends on the first size.
+    ring.write(Buffer.from(Array.from({ length: 30 }, (_, i) => `line ${i}\r\n`).join('') + '% claude\r\n'));
+    const p = panes(ring, 80, 24);
+    expectSameFrame(await frames(p), 'born small');
+    p.resize(118, 44);
+    for (const [i, chunk] of fixture.chunks.entries()) {
+      ring.write(chunk.bytes);
+      expectSameFrame(await frames(p), `chunk ${i}`);
+    }
+    expect(screenParseCounters()['pane-live-seed-first']?.parses).toBe(1);
+    expect(screenParseCounters()['pane-live-seed-size']?.parses).toBe(1);
+    expect(screenParseCounters()['pane-live']?.parses).toBe(fixture.chunks.length - 1);
   });
 
   it('a size and back between two reads: the bytes written at the other size are replayed at it', async () => {
