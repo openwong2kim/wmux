@@ -681,6 +681,44 @@ describe('ChatV2View', () => {
     expect(textarea.value).toBe('a draft');
   });
 
+  it('closes the ⋯ menu on Esc from its button or the composer, puts focus back in the composer and keeps Esc from going further', async () => {
+    await mock.call('subscribe', { paneId: 'daemon-menu-esc' });
+    await mock.call('create', { paneId: 'daemon-menu-esc', agent: 'claude', mode: 'default' });
+    await act(async () => root.render(<ChatV2View paneId="daemon-menu-esc" active onTerminal={() => undefined} />));
+    await flush();
+    await type('first');
+    await clickSend();
+    expect(host.querySelector('.wmux-chatv2-send[data-stop]')).not.toBeNull();
+    const more = host.querySelector('[data-chatv2-more]') as HTMLButtonElement;
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+    const esc = async (el: Element) => { await act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }); };
+    const interrupted = () => mock.calls.some((call) => call.method === 'interrupt');
+    // Stands in for the pane behind the chat.
+    const behind = vi.fn();
+    window.addEventListener('keydown', behind);
+    try {
+      // The button keeps focus after the click that opened the menu.
+      await act(async () => { more.focus(); more.click(); });
+      expect(host.querySelector('.wmux-chatv2-more-menu')).not.toBeNull();
+      await esc(more);
+      expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
+      expect(document.activeElement).toBe(textarea);
+      // In the empty composer mid-turn, Esc would stop the turn: with the menu open it only closes the menu.
+      await act(async () => { more.click(); });
+      await esc(textarea);
+      expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
+      expect(interrupted()).toBe(false);
+      expect(behind).not.toHaveBeenCalled();
+      // With the menu closed, Esc is the composer's again.
+      await esc(textarea);
+      await flush();
+      expect(interrupted()).toBe(true);
+      expect(behind).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', behind);
+    }
+  });
+
   // Holds or fails the host's answers to one method, for the review cases below.
   const intercept = (method: string, answer: (forward: () => Promise<unknown>) => Promise<unknown>) => {
     const call = mock.call.bind(mock);
@@ -1146,7 +1184,6 @@ describe('ChatV2View', () => {
     expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
     await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
     await esc(host.querySelector('[data-chatv2-more]') as Element);
-    await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
     expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
     // A chip in the row keeps its Esc too.
     const chip = host.querySelector('.wmux-chatv2-chips select');
