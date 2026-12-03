@@ -248,6 +248,8 @@ function hookFixtures(): Fixture[] {
     { name: 'odd strings', bridge: 'hooks', stdin: '﻿ {"hook_event_name":"Stop","session_id":"a b","cwd":"/w/\\u00e9\\ud83d\\ude00\\ud800\\"q\\"\\\\","turn_id":"","hook_event_name":"Stop"} ' },
     { name: 'oversized payload', bridge: 'hooks', stdin: JSON.stringify({ hook_event_name: 'Stop', blob: 'x'.repeat(400 * 1024) }) },
     // A shared app-server's thread goes to the pane recorded as its owner.
+    // `--listen` with no value is not a listening server: Node reads it as undefined.
+    { name: 'app-server ending at --listen', bridge: 'hooks', stdin: JSON.stringify({ hook_event_name: 'Stop', session_id: TOP }), env: { WMUX_CODEX_NOTIFIER_ARGV: 'codex\x1fapp-server\x1f--listen\x1f' } },
     { name: 'shared server, no owner: dropped', bridge: 'hooks', stdin: JSON.stringify({ hook_event_name: 'Stop', session_id: TOP }), env: { WMUX_CODEX_NOTIFIER_ARGV: SHARED_ORIGIN } },
   );
   return out;

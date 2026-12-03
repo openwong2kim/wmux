@@ -8,7 +8,9 @@
 //! Same contract, rule for rule, as integrations/codex/bin/: the same
 //! envelope byte for byte, the same target walk (each bridge has its own), the
 //! same resume spool and thread-owner records, the same log lines plus
-//! `"runtime":"native"`. Never writes stdout; always exits 0.
+//! `"runtime":"native"`, except the text of an `error` value (an OS error
+//! message where Node prints its errno code and path). Never writes stdout;
+//! always exits 0.
 //!
 //! Before stdin is touched, the run is handed to `node <bridge> …` when
 //!   1. the kill switch is on: WMUX_HOOK_RUNTIME=node, or a `native-disabled`

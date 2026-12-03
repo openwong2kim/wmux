@@ -605,6 +605,7 @@ export function isWmuxOwnedNotify(notify: string[] | null): boolean {
     !!notify &&
     notify.length >= 2 &&
     (notify[0] === 'node' || isCodexNativeBinary(notify[0])) &&
+    typeof notify[1] === 'string' &&
     notify[1].replace(/\\/g, '/').endsWith(CODEX_NOTIFY_BASENAME)
   );
 }

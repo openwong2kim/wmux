@@ -185,10 +185,6 @@ pub fn is_shared_server_argv(argv: &[String]) -> bool {
         } else {
             arg.strip_prefix("--listen=")
         };
-        // `argv[i + 1]` past the end is undefined, which is not 'stdio://'.
-        if arg == "--listen" && listen.is_none() {
-            return true;
-        }
         if listen.is_some_and(|l| l != "stdio://") {
             return true;
         }
@@ -339,7 +335,9 @@ fn origin_lookup_budget_ms() -> u64 {
     let raw = paths::env(ORIGIN_LOOKUP_BUDGET_ENV).unwrap_or_default();
     let t = raw.trim();
     match t.parse::<f64>() {
-        Ok(n) if !t.is_empty() && n.fract() == 0.0 && n > 0.0 && n.is_finite() => n as u64,
+        // Past a day the walk is unbounded in practice; the clamp keeps
+        // `Instant + budget` from overflowing where Node takes any integer.
+        Ok(n) if !t.is_empty() && n.fract() == 0.0 && n > 0.0 && n.is_finite() => n.min(86_400_000.0) as u64,
         _ => ORIGIN_LOOKUP_BUDGET_MS,
     }
 }
@@ -1193,7 +1191,7 @@ mod tests {
         );
         assert_eq!(
             classify_notifier_origin(&[argv(&["codex", "app-server", "--listen"])]),
-            Origin::SharedServer
+            Origin::Process
         );
         assert_eq!(
             classify_notifier_origin(&[argv(&["codex", "-i", "a.png", "app-server", "--managed-daemonx"])]),

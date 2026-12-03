@@ -165,5 +165,7 @@ describe('the native notify line', () => {
     expect(isWmuxOwnedNotify(['/usr/bin/notify-send', script])).toBe(false);
     expect(isWmuxOwnedNotify([POSIX_NATIVE, '/x/other.mjs'])).toBe(false);
     expect(codexNotifyNativeBinary([POSIX_NATIVE, '/x/other.mjs'])).toBeNull();
+    // A hand-written array with a non-string script is the user's, not a crash.
+    expect(isWmuxOwnedNotify([POSIX_NATIVE, 1] as unknown as string[])).toBe(false);
   });
 });
