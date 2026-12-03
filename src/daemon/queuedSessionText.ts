@@ -171,6 +171,10 @@ async function liveScreenText(managed: TextReadSession, undimmed: boolean, keepU
     },
   });
   if (!out) return null;
+  // Read at the size and modes of the call; the pane may have moved on while
+  // the read waited for its turn (the slot, the snapshot queue), and the
+  // replay parses at the ones in force when it runs: read that instead.
+  if ((managed.meta.cols ?? 80) !== size.cols || (managed.meta.rows ?? 24) !== size.rows || identityTag(managed.bridge.outputModes) !== modes) return null;
   const outcome: TextSnapshotOutcome = { ok: true, rows: out.rows, bufferType: out.bufferType, rowsBelowCursor: out.rowsBelowCursor, bytesIn: out.bytesIn, durationMs: out.durationMs };
   return { outcome, fence: `${out.mark}:${size.cols}x${size.rows}:${modes}` };
 }

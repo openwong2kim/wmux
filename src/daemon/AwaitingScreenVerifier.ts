@@ -429,6 +429,9 @@ async function renderLiveFrame(
     // The replay renderFrame parses below, taken on the snapshot queue's turn.
     seed: () => {
       const whole = readRingWithModesAndGeometry(pane.ringBuffer, outputModes);
+      // A ring that failed to wake read only its pending bytes: no screen to
+      // keep, and the replay below answers it as not whole.
+      if (pane.ringBuffer.isHibernated === true) return null;
       const read = withUnknownCells(whole, geometry);
       return { replay: read.replay, geometry: read.geometry, writtenAt: whole.writtenAt, marked: read.marked };
     },
@@ -437,11 +440,13 @@ async function renderLiveFrame(
   if (getPane() !== pane) return { frame: null, whole: false };
   const after = liveGeometry(pane);
   if (!after || after.cols !== geometry.cols || after.rows !== geometry.rows) return { frame: null, whole: false };
+  // As renderFrame's wokeFully: a ring asleep again by now is not cached as whole.
+  const whole = pane.ringBuffer.isHibernated !== true;
   const texts = out.rows.map((r) => r.text);
   const wrapped = out.rows.some((r) => r.wrapped !== undefined) ? { wrapped: out.rows.map((r) => r.wrapped === true) } : {};
-  if (!out.marked || !texts.some((t) => t.includes(UNKNOWN_CELL))) return { frame: { rows: texts, mark: out.mark, cols: geometry.cols, ...wrapped }, whole: true };
+  if (!out.marked || !texts.some((t) => t.includes(UNKNOWN_CELL))) return { frame: { rows: texts, mark: out.mark, cols: geometry.cols, ...wrapped }, whole };
   const rows = texts.map((t) => t.split(UNKNOWN_CELL).join(' ').replace(/ +$/, ''));
-  return { frame: { rows, mark: out.mark, cols: geometry.cols, unknown: texts, ...wrapped }, whole: true };
+  return { frame: { rows, mark: out.mark, cols: geometry.cols, unknown: texts, ...wrapped }, whole };
 }
 
 const snapshotIds = new WeakMap<TextSnapshot, number>();

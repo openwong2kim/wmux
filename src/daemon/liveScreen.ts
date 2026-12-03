@@ -29,15 +29,23 @@
  * what the pane's terminal shows; the replay, what can be rebuilt from the
  * ring alone.
  *
+ * A read right after a lone ESC: the native text read hands an ESC it holds
+ * to the parser, and the replay's next parse would read it with the byte after
+ * it (IND or NEL as xterm runs them). So a feed's trailing ESC, and any DEL
+ * after it, waits with the unfinished UTF-8 suffix instead (heldSuffixLength).
+ * An ESC followed by another C0 control at a read is not held: the native
+ * feed runs that control at once, so holding it back would differ too; its
+ * IND or NEL may then end with another `wrapped` flag than the replay's.
+ *
  * Screens are made on a ring's first read and dropped after LIVE_IDLE_MS
- * without one.
+ * without one, or when their session ends (dropLiveScreens).
  */
 import type { ReplayGeometry } from './RingBuffer';
 import type { TextSnapshotOutcome } from './HeadlessSnapshot';
 import { enqueueSnapshotJob } from './HeadlessSnapshot';
 import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { incompleteUtf8SuffixLength } from './util/ansiStreamScan';
-import { nativeSnapshotEligible } from './TextSnapshotBackend';
+import { nativeSnapshotEligible, nativeTextSnapshotSelected } from './TextSnapshotBackend';
 import { noteScreenParse } from './screenReadCache';
 import { SNAPSHOT_YIELD_AFTER_MS } from './RustSnapshot';
 
@@ -102,7 +110,13 @@ export const LIVE_IDLE_MS = 10 * 60_000;
 /** Newer bytes past this are parsed as a new seed instead: a slice this size already costs what a replay does. */
 export const LIVE_FEED_MAX_BYTES = 1024 * 1024;
 
+/** After a seed ran out of budget, reads of that screen use the replay for this long instead of paying a seed's budget first. */
+export const LIVE_SEED_RETRY_MS = 60_000;
+
 const SLICE_BYTES = 256 * 1024;
+
+/** As the native feed holds an ESC still waiting for its final byte (MAX_HELD in native_core.rs). */
+const MAX_HELD_ESC = 256;
 
 interface Live {
   term: LiveTerminal;
@@ -122,6 +136,8 @@ interface Slot {
   live: Live | null;
   /** Reads of one screen run one at a time. */
   turn: Promise<unknown>;
+  /** No seed before this (performance.now()): the last one ran out of budget. */
+  seedAfter: number;
 }
 
 const slots = new WeakMap<object, Map<LiveKind, Slot>>();
@@ -169,13 +185,26 @@ function staleReason(live: Live, ring: LiveRing, kind: LiveKind, req: LiveReques
   return null;
 }
 
-/** Feed `bytes` after `carry`, holding back an unfinished UTF-8 character as the replay does. */
+/**
+ * The bytes at the end of `slice` a feed holds for the next one: an unfinished
+ * UTF-8 character, as the replay does, or a trailing ESC with only DEL after
+ * it (see the top of this file).
+ */
+function heldSuffixLength(slice: Buffer): number {
+  const utf8 = incompleteUtf8SuffixLength(slice);
+  if (utf8) return utf8;
+  let at = slice.length;
+  while (at > 0 && slice[at - 1] === 0x7f) at--;
+  return at > 0 && slice[at - 1] === 0x1b && slice.length - (at - 1) <= MAX_HELD_ESC ? slice.length - (at - 1) : 0;
+}
+
+/** Feed `bytes` after `carry`, holding back what heldSuffixLength names. */
 function feedSlices(term: LiveTerminal, carry: Buffer, bytes: Buffer): Buffer {
   const data = carry.length ? Buffer.concat([carry, bytes]) : bytes;
   let rest: Buffer = Buffer.alloc(0);
   for (let offset = 0; offset < data.length;) {
     const end = Math.min(offset + SLICE_BYTES, data.length);
-    const pending = incompleteUtf8SuffixLength(data.subarray(offset, end));
+    const pending = heldSuffixLength(data.subarray(offset, end));
     const slice = data.subarray(offset, end - pending);
     if (end === data.length) { rest = Buffer.from(data.subarray(end - pending)); offset = end; }
     else offset = end - pending;
@@ -194,7 +223,7 @@ async function feedSeed(term: LiveTerminal, carry: Buffer, bytes: Buffer, pace: 
   let rest: Buffer = Buffer.alloc(0);
   for (let offset = 0; offset < data.length;) {
     const end = Math.min(offset + SLICE_BYTES, data.length);
-    const pending = incompleteUtf8SuffixLength(data.subarray(offset, end));
+    const pending = heldSuffixLength(data.subarray(offset, end));
     const slice = data.subarray(offset, end - pending);
     if (end === data.length) { rest = Buffer.from(data.subarray(end - pending)); offset = end; }
     else offset = end - pending;
@@ -252,6 +281,9 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
       };
       const overBudget = (): null => {
         created.dispose();
+        // The replay the caller reads next has a budget of its own: later reads
+        // go straight to it for a while instead of paying both each time.
+        slot.seedAfter = performance.now() + LIVE_SEED_RETRY_MS;
         noteScreenParse(`${kind}-live-skip-budget`, 0, 0);
         return null;
       };
@@ -296,12 +328,14 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
  * caller reads the replay as before.
  */
 export function readLiveScreen(owner: object, ring: LiveRing, kind: LiveKind, req: LiveRequest): Promise<LiveAnswer | null> {
+  // Only where the replay reads natively too (WMUX_RUST_SNAPSHOT, the module's circuit).
+  if (!nativeTextSnapshotSelected()) return Promise.resolve(null);
   const Ctor = terminalCtor();
   if (!Ctor) return Promise.resolve(null);
   let byKind = slots.get(owner);
   if (!byKind) slots.set(owner, (byKind = new Map()));
   let slot = byKind.get(kind);
-  if (!slot) byKind.set(kind, (slot = { live: null, turn: Promise.resolve() }));
+  if (!slot) byKind.set(kind, (slot = { live: null, turn: Promise.resolve(), seedAfter: 0 }));
   const s = slot;
   const run = s.turn.then(async (): Promise<LiveAnswer | null> => {
     const live = s.live;
@@ -340,6 +374,10 @@ export function readLiveScreen(owner: object, ring: LiveRing, kind: LiveKind, re
       }
     }
     if (req.unmarkedOnly) return null;
+    if (performance.now() < s.seedAfter) {
+      noteScreenParse(`${kind}-live-skip-budget-held`, 0, 0);
+      return null;
+    }
     return seedScreen(s, ring, kind, req, Ctor, reason);
   });
   s.turn = run.catch(() => undefined);
