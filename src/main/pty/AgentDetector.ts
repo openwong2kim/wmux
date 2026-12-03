@@ -13,6 +13,7 @@ import { CodexUsageLimitLineScanner } from '../../shared/usageLimit';
 import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { ApprovalScreenSnapshot } from '../../shared/approvalScreen';
+import { openLineScanner, SCAN_DONE, SCAN_FRAME_END, SCAN_SKIPPED_NONBLANK, SCAN_TAIL_GATE, type LineScanHandle } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
@@ -113,6 +114,15 @@ interface AgentPattern {
   agent: string;
   /** Canonical slug. Stable, lowercase, no whitespace. Matches hook signals. */
   slug: AgentSlug;
+  /**
+   * For the native row scan (agentDetectorNative.ts): pieces of text, ASCII
+   * case ignored, of which every match of `patterns` holds one whole, in the
+   * stripped row it reads. A row with none is one these patterns cannot
+   * read, and the scan skips it. A new or changed pattern needs one here.
+   * The question patterns a Claude pane leaves to scanDialog are
+   * DIALOG_QUESTION_HINTS.
+   */
+  hints: readonly string[];
   // An optional "gate" regex: patterns are only checked if the gate has
   // previously matched in this session, confirming the agent is active.
   gate?: RegExp;
@@ -263,6 +273,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Claude Code',
     slug: 'claude',
+    hints: ['bypass', 'shift+tab', 'allow'],
     approvalScreen: claudeScreenApproval,
     // The folder-trust screen (2.1.310 live capture, __tests__/fixtures/
     // claude-code-2.1.310-trust-120x40.json) comes before any banner or
@@ -377,6 +388,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'OpenClaude',
     slug: 'openclaude',
+    hints: ['>', 'do', 'allow'],
     gate: /Open\s*Claude|openclaude|╭.*OpenClaude/,
     patterns: [
       // Waiting — the bare ">" prompt after trim, optionally followed by a
@@ -393,6 +405,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Aider',
     slug: 'aider',
+    hints: ['aider', 'applied'],
     gate: /aider v/i,
     chrome: isAiderChrome,
     completeChromeRow: true,
@@ -406,6 +419,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Codex CLI',
     slug: 'codex',
+    hints: ['codex', 'would', 'trust'],
     approvalScreen: codexScreenApproval,
     // codex-cli 0.162.1 (live capture, __tests__/fixtures/
     // codex-0.162.1-trust-120x40.json) draws the trust screen in the alternate
@@ -492,6 +506,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Qwen Code',
     slug: 'qwen',
+    hints: ['waiting', 'esc', 'shift'],
     // The dialog read off the grid once a process or hook identity arrives
     // after it was drawn, when no line pattern was reading for Qwen yet; the
     // folder-trust dialog (security.folderTrust.enabled) is read the same way.
@@ -526,6 +541,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Gemini CLI',
     slug: 'gemini',
+    hints: ['gemini'],
     // Cheap hint only — checkGates opens this gate through isGeminiChrome, a
     // line-level check. The old substring gate (`gemini ` / `Gemini CLI`)
     // opened on any row that merely named Gemini — a Claude reply comparing
@@ -569,6 +585,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Antigravity CLI',
     slug: 'agy',
+    hints: ['trust', 'esc', '?', 'quota', 'exhausted'],
     approvalScreen: agyScreenApproval,
     gate: /Antigravity\s*CLI/,
     chrome: isAntigravityChrome,
@@ -590,6 +607,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Kiro CLI',
     slug: 'kiro',
+    hints: ['ask'],
     gate: KIRO_CHROME_LINE,
     patterns: [
       { regex: KIRO_PROMPT_LINE, status: 'waiting', message: 'Ready for input' },
@@ -600,6 +618,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'OpenCode',
     slug: 'opencode',
+    hints: ['opencode'],
     approvalScreen: openCodeScreenApproval,
     gate: /OpenCode|OC \|/,
     chrome: isOpenCodeChrome,
@@ -623,6 +642,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Pi',
     slug: 'pi',
+    hints: [],
     approvalScreen: piScreenApproval,
     // The question, then the key footer that is the selector's last row (a
     // narrow pane wraps `cancel`).
@@ -636,6 +656,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'GitHub Copilot CLI',
     slug: 'copilot',
+    hints: ['copilot'],
     gate: /GitHub\s*Copilot/,
     chrome: isCopilotChrome,
     completeChromeRow: true,
@@ -651,6 +672,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
   {
     agent: 'Grok',
     slug: 'grok',
+    hints: ['grok'],
     // Line-level chrome only — see isGrokChrome. The regex here is the
     // cheap hint checkGates uses before walking lines; the slug === 'grok'
     // branch is what actually opens the gate.
@@ -730,6 +752,28 @@ const ROW_END_G = /\r?\n|\r(?!\n)/g;
 // eslint-disable-next-line no-control-regex
 const ROW_OR_FRAME_END_G = /\r?\n|\r(?!\n)|\x1b\[\?2026l/g;
 const FRAME_END_ROW_AGENTS: ReadonlySet<string> = new Set(AGENT_PATTERNS.filter((ap) => ap.frameEndsRow).map((ap) => ap.agent));
+
+/**
+ * For the native row scan: pieces of text, ASCII case ignored, of which
+ * checkGates needs one whole in the raw or the stripped text before it can
+ * do anything. Kiro's and Claude's evidence prefilters, verbatim or folded,
+ * then one piece each gate regex, or Grok's chrome, cannot match without.
+ * A row with none is one checkGates reads and does nothing with, unless a
+ * compound gate is open on evidence alone (gateOpensWithoutText).
+ */
+const GATE_HINTS: readonly string[] = [
+  'kiro', 'trust all tools', 'ask',
+  'claude', 'bypass', 'shift+tab', '⏸',
+  'aider', 'codex', 'trust', 'qwen', 'message', 'gemini', 'antigravity',
+  'opencode', 'oc |', 'π - ', 'copilot', 'grok',
+];
+/** Claude's `Do you want to …` patterns, which a Claude-owned pane leaves to scanDialog. */
+const DIALOG_QUESTION_HINTS: readonly string[] = ['do'];
+/** Bit i of a scan mask stands for AGENT_PATTERNS[i]'s patterns; this one for DIALOG_QUESTION_HINTS. */
+const DIALOG_QUESTION_BIT = 1 << AGENT_PATTERNS.length;
+const SCAN_PATTERN_HINTS: string[][] = [...AGENT_PATTERNS.map((ap) => [...ap.hints]), [...DIALOG_QUESTION_HINTS]];
+/** The row a native `next` call describes: start, end, separator end, flags. */
+const SCAN_OUT = new Float64Array(4);
 
 // ANSI escape strip regex. Covers:
 //   CSI    \x1b[ <params> <intermediates> <final>   params are 0x30-0x3F
@@ -1300,6 +1344,8 @@ export class AgentDetector {
   private approvalEmittedInFeed = false;
   // A `frameTail` match waiting for its frame to end with nothing drawn after it.
   private frameTail: AgentEvent & { value: string } | null = null;
+  // The native row scan, while it works (agentDetectorNative.ts).
+  private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS);
 
   /**
    * Register a callback for agent status events.
@@ -1628,6 +1674,9 @@ export class AgentDetector {
     this.kiroPromptSeen = false;
     this.kiroPromptEvidence = null;
     this.lineBuffer = '';
+    if (this.lineScan) {
+      try { this.lineScan.scanner.reset(); } catch { this.dropLineScan(); }
+    }
     this.dialogRow = '';
     this.dialogQuestion = null;
     this.approvalEmittedInFeed = false;
@@ -1694,6 +1743,8 @@ export class AgentDetector {
     this.approvalHintTail = settled.length > APPROVAL_HINT_TAIL ? settled.slice(-APPROVAL_HINT_TAIL) : settled;
     this.approvalHintOpen = open;
     this.approvalHintOpenLength = openText.length - unfinishedEscapeLength(open);
+    const prior = this.lineBuffer.length;
+    let dropped = 0;
     this.lineBuffer += data;
     if (this.lineBuffer.length > MAX_BUFFER) {
       // A CUP-only screen never shortens the buffer, so one read can bury a
@@ -1707,6 +1758,7 @@ export class AgentDetector {
       if (osc >= 0 && osc >= cut - MAX_OSC_KEPT && !split.includes('\u0007') && !split.includes('\u001b\\')) cut = osc;
       if (cut > 0) this.checkGates(this.lineBuffer.slice(0, cut));
       this.lineBuffer = this.lineBuffer.slice(cut);
+      dropped = cut;
     }
     // Split on both LF and lone CR. TUI footers (Claude, Codex) redraw the
     // same line using CR without a following LF; without this split the
@@ -1715,9 +1767,34 @@ export class AgentDetector {
     // opened by one line decides how the next one ends.
     const buffer = this.lineBuffer;
     let start = 0;
-    for (;;) {
-      const rowEnd = this.lastAgent !== null && !this.shellPromptSinceOwner && FRAME_END_ROW_AGENTS.has(this.lastAgent)
-        ? ROW_OR_FRAME_END_G : ROW_END_G;
+    // The native scan hands back only the rows that can matter (and every
+    // frame end); the rows it skips are ones processLine would read and do
+    // nothing with. On any error the TS split below goes on from `start`.
+    let scanned: { consumed: number; tailGate: boolean } | null = null;
+    if (this.lineScan) {
+      try {
+        const { scanner } = this.lineScan;
+        scanner.push(data, dropped, prior);
+        for (;;) {
+          const kind = scanner.next(SCAN_OUT, this.frameEndsRow(), this.scanPatternMask(), this.scanAllRows());
+          const flags = SCAN_OUT[3];
+          if (flags & SCAN_SKIPPED_NONBLANK) this.frameTail = null;
+          if (kind === SCAN_DONE) {
+            scanned = { consumed: SCAN_OUT[0], tailGate: (flags & SCAN_TAIL_GATE) !== 0 };
+            break;
+          }
+          const [rowStart, rowEnd, sepEnd] = SCAN_OUT;
+          this.processLine(buffer.slice(rowStart, rowEnd));
+          start = sepEnd;
+          if (flags & SCAN_FRAME_END) this.flushFrameTail();
+        }
+      } catch {
+        this.dropLineScan();
+      }
+    }
+    if (scanned) start = scanned.consumed;
+    else for (;;) {
+      const rowEnd = this.frameEndsRow() ? ROW_OR_FRAME_END_G : ROW_END_G;
       rowEnd.lastIndex = start;
       const m = rowEnd.exec(buffer);
       if (!m) break;
@@ -1733,11 +1810,14 @@ export class AgentDetector {
     // 타이밍에 따라 가끔만 매칭돼 agentName 감지가 불안정해진다.
     // Visible-row chrome profiles still require a completed visual row:
     // a chunk ending at a banner-shaped prefix is not an identity signal.
-    const tail = this.lineBuffer.replace(ANSI_STRIP, '').trim();
-    if (tail) this.checkGates(tail);
-    // Raw-tail gate check — see processLine: current Claude Code only carries
-    // its name inside the OSC window-title escape, which the strip removes.
-    if (this.lineBuffer) this.checkGates(this.lineBuffer);
+    // The native scan read the same text for gate hints.
+    if (!scanned || scanned.tailGate || this.gateOpensWithoutText()) {
+      const tail = this.lineBuffer.replace(ANSI_STRIP, '').trim();
+      if (tail) this.checkGates(tail);
+      // Raw-tail gate check — see processLine: current Claude Code only carries
+      // its name inside the OSC window-title escape, which the strip removes.
+      if (this.lineBuffer) this.checkGates(this.lineBuffer);
+    }
 
     // Asked only when no line pattern reported the dialog in this read.
     if (readyForOwner && !this.approvalEmittedInFeed) this.approvalRecheckRequested = true;
@@ -1745,6 +1825,48 @@ export class AgentDetector {
       this.requestScreenReaderRead();
     }
     this.scanDialog(data);
+  }
+
+  /** Whether a frame end also ends a row: the pane's owner draws frames that way (`frameEndsRow`). */
+  private frameEndsRow(): boolean {
+    return this.lastAgent !== null && !this.shellPromptSinceOwner && FRAME_END_ROW_AGENTS.has(this.lastAgent);
+  }
+
+  /** The native scan broke: this detector goes on with the TS split. */
+  private dropLineScan(): void {
+    this.lineScan?.failed();
+    this.lineScan = null;
+  }
+
+  /** The pattern hint sets processLine's pattern pass would read now (SCAN_PATTERN_HINTS). */
+  private scanPatternMask(): number {
+    if (this.shellPromptSinceOwner) return 0;
+    let mask = 0;
+    AGENT_PATTERNS.forEach((ap, i) => {
+      if ((!ap.gate || this.activeAgents.has(ap.agent)) && (!this.lastAgent || ap.agent === this.lastAgent)) mask |= 1 << i;
+    });
+    // processLine leaves these to scanDialog only on a pane Claude owns.
+    if (this.activeAgents.has('Claude Code') && this.lastAgent !== 'Claude Code') mask |= DIALOG_QUESTION_BIT;
+    return mask;
+  }
+
+  /** Every row must be read: one the text-free checks below can act on. */
+  private scanAllRows(): boolean {
+    const codexLimit = !this.shellPromptSinceOwner && this.usageLimitCallbacks.length > 0
+      && (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')));
+    return codexLimit || this.gateOpensWithoutText();
+  }
+
+  /**
+   * A compound gate (Claude, Kiro) holds both pieces of evidence and is not
+   * yet open for this pane: checkGates opens it on any text at all, as its
+   * loop would.
+   */
+  private gateOpensWithoutText(): boolean {
+    const pending = (agent: string, slug: AgentSlug): boolean => (this.trustedAgent === null || this.trustedAgent === slug)
+      && !(this.activeAgents.has(agent) && !this.shellPromptSinceOwner && (this.trustedAgent !== slug || this.lastScreenAgent === agent));
+    return (this.claudeBannerSeen && this.claudePromptSeen && pending('Claude Code', 'claude'))
+      || (this.kiroChromeSeen && this.kiroPromptSeen && pending('Kiro CLI', 'kiro'));
   }
 
   /**
