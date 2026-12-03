@@ -2,6 +2,23 @@ import { describe, it, expect } from 'vitest';
 import { RingBuffer } from '../RingBuffer';
 
 describe('RingBuffer geometry log', () => {
+  it('geometryGeneration moves on every size call and on nothing else', () => {
+    const ring = new RingBuffer(64);
+    const at = ring.geometryGeneration;
+    ring.write(Buffer.from('a'));
+    expect(ring.geometryGeneration).toBe(at);
+    ring.noteGeometry(80, 24);
+    expect(ring.geometryGeneration).toBe(at + 1);
+    // A repeat records nothing but still counts: a reader only rebuilds.
+    ring.noteGeometry(80, 24);
+    expect(ring.geometryGeneration).toBe(at + 2);
+    ring.settleGeometry();
+    expect(ring.geometryGeneration).toBe(at + 3);
+    ring.write(Buffer.from('b'));
+    ring.clear();
+    expect(ring.geometryGeneration).toBe(at + 3);
+  });
+
   it('has no geometry until a size is recorded', () => {
     const ring = new RingBuffer(64);
     ring.write(Buffer.from('abc'));
