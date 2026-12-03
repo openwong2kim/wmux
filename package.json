@@ -19,7 +19,7 @@
     "typecheck:quiet": "node scripts/typecheck.mjs --quiet",
     "build:daemon": "tsc -p tsconfig.daemon.build.json && esbuild dist/daemon/daemon/index.js --bundle --platform=node --outfile=dist/daemon-bundle/index.js --external:node-pty --external:koffi && node scripts/ascii-only-files.mjs dist/daemon-bundle/index.js && npm run build:daemon-web",
     "build:daemon-web": "node scripts/build-daemon-web.mjs",
-    "build:cli": "tsc -p tsconfig.cli.json && esbuild dist/cli/cli/index.js --bundle --platform=node --outfile=dist/cli-bundle/index.js --external:koffi && node scripts/ascii-only-files.mjs dist/cli-bundle/index.js && node scripts/copy-bridge.mjs",
+    "build:cli": "tsc -p tsconfig.cli.json && esbuild dist/cli/cli/index.js --bundle --platform=node --outfile=dist/cli-bundle/wmux-cli.js --external:koffi && esbuild dist/cli/cli/compileCacheEntry.js --bundle --platform=node --outfile=dist/cli-bundle/index.js --external:./wmux-cli.js && node scripts/ascii-only-files.mjs dist/cli-bundle/index.js dist/cli-bundle/wmux-cli.js && node scripts/copy-bridge.mjs",
     "build:mcp": "tsc -p tsconfig.mcp.json && node scripts/build-mcp.js",
     "build:computer-use-macos": "bash native/computer-use-macos/build.sh",
     "test:computer-use-macos": "swift test --package-path native/computer-use-macos",
