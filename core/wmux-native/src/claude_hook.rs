@@ -95,7 +95,7 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_ERROR: &str = "RangeError: Maximum call stack size exceeded";
 
 /// HOOK_TO_KIND.
-const HOOK_TO_KIND: [(&str, &str); 10] = [
+const HOOK_TO_KIND: [(&str, &str); 11] = [
     ("PreToolUse", "agent.awaiting_input"),
     ("PostToolUse", "agent.activity"),
     ("Stop", "agent.stop"),
@@ -104,6 +104,7 @@ const HOOK_TO_KIND: [(&str, &str); 10] = [
     ("SessionEnd", "agent.session_end"),
     ("UserPromptSubmit", "agent.user_prompt_submit"),
     ("StopFailure", "agent.stop_failure"),
+    ("Interrupt", "agent.stop"),
     ("PermissionRequest", "agent.awaiting_input"),
     ("Notification", "agent.awaiting_input"),
 ];
@@ -615,6 +616,9 @@ fn run(start: Start, log: Log) {
     }
     if leftover_work > 0 {
         js::assign(&mut body, js("wmux_leftover_work"), Json::Num(leftover_work as f64));
+    }
+    if hook == "Interrupt" {
+        js::assign(&mut body, js("wmux_turn_reason"), Json::Str(js("aborted")));
     }
     let envelope_cwd = payload_cwd.cloned().unwrap_or_else(cwd);
     let ts = now_ms();
@@ -1275,6 +1279,7 @@ mod tests {
         }
         assert_eq!(kind_of("PermissionRequest"), Some("agent.awaiting_input"));
         assert_eq!(kind_of("StopFailure"), Some("agent.stop_failure"));
+        assert_eq!(kind_of("Interrupt"), Some("agent.stop"));
     }
 
     #[test]

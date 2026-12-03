@@ -22,6 +22,8 @@ import {
   type ClaudeHookRuntime,
   type ClaudeNativePlan,
 } from '../../shared/hooks/claudeNativeHook';
+import { liveResolveEnv, resolveClaudeExecutableWith } from '../../main/claude/resolveClaudeExecutable';
+import { probeClaudeExecutable } from '../../main/factory/claudeProbe';
 
 /**
  * `wmux setup-hooks` — install the wmux ↔ Claude Code hook bridge directly into
@@ -175,7 +177,8 @@ type HookEvent =
   | (typeof ASK_QUESTION_HOOKS)[number]['event']
   | 'PreToolUse' // #783 — permission gate adds a wide PreToolUse
   | 'PermissionRequest'
-  | 'Notification';
+  | 'Notification'
+  | 'Interrupt';
 
 /**
  * #783 — the permission-gate hook. A WIDE PreToolUse matcher (every tool) that
@@ -222,6 +225,43 @@ const PERMISSION_NOTIFICATION_SPEC = {
   event: 'Notification' as const,
   matcher: 'permission_prompt',
 };
+
+/**
+ * Claude Code's `Interrupt` (2.1.335+): a turn ended by an interrupt (Esc,
+ * Ctrl+C, a client's stop, a denied permission, a rewind), which fires no
+ * Stop. The bridge sends it as an interrupted Stop, so the pane settles at
+ * once with no "work finished" alarm, and its `source` says who stopped it.
+ *
+ * Written only when the Claude Code on PATH knows the event: an older one
+ * skips an unknown hook event but warns about it at every start (measured on
+ * 2.1.334). Below that version the claude-mod and the keystroke edge cover an
+ * interrupt as before. Outside SIGNAL_SPECS for the PERMISSION_REQUEST_SPEC
+ * reason: `detectProfile` and the status rows read an install the same with
+ * or without it.
+ */
+const INTERRUPT_SPEC: HookSpec = { event: 'Interrupt', matcher: '' };
+
+/** The first Claude Code version with the `Interrupt` hook event. */
+export const INTERRUPT_HOOK_SINCE = '2.1.335';
+
+/** Whether a `claude --version` answer is a Claude Code with the Interrupt
+ *  hook event; null when the answer holds no version. */
+export function claudeHasInterruptHook(versionLine: string | null | undefined): boolean | null {
+  const parse = (v: string): number[] | undefined => /(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1, 4).map(Number);
+  const got = versionLine ? parse(versionLine) : undefined;
+  const since = parse(INTERRUPT_HOOK_SINCE);
+  if (!got || !since) return null;
+  for (let i = 0; i < 3; i++) if (got[i] !== since[i]) return got[i] > since[i];
+  return true;
+}
+
+/** `claude --version` of the Claude Code a pane would launch, or null. */
+async function installedClaudeVersion(): Promise<string | null> {
+  const exe = resolveClaudeExecutableWith(liveResolveEnv());
+  if (!exe) return null;
+  const probe = await probeClaudeExecutable(exe);
+  return probe.ok ? probe.version : null;
+}
 
 /** One wmux-owned hook entry in settings.json. */
 export interface HookSpec {
@@ -457,6 +497,36 @@ function nativeLeafCopy(leaf: unknown): string | null {
   const command = (leaf as HookLeaf | null)?.command;
   if (typeof command !== 'string' || !NATIVE_LEAF.test(command.trim())) return null;
   return /^"([^"]*)"/.exec(command.trim())?.[1] ?? null;
+}
+
+/** What an install does with the Interrupt entry: true writes it, false
+ *  removes ours, undefined (the Claude Code version is unknown) keeps what
+ *  settings.json has. */
+export interface InterruptOption {
+  interrupt?: boolean;
+}
+
+/** A wmux leaf under the `Interrupt` event. */
+function hasWmuxInterrupt(settings: Record<string, unknown>): boolean {
+  const hooks = settings.hooks;
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
+  const groups = (hooks as Record<string, unknown>)[INTERRUPT_SPEC.event];
+  return Array.isArray(groups) && groups.some(isWmuxGroup);
+}
+
+/** Remove wmux's leaves under one event; a hand-mixed group keeps the rest. */
+function dropWmuxLeaves(hooks: Record<string, unknown>, event: string): void {
+  const groups = hooks[event];
+  if (!Array.isArray(groups)) return;
+  const kept = groups.flatMap((group) => {
+    if (!isWmuxGroup(group)) return [group];
+    const rest = ((group as HookGroup).hooks as unknown[]).filter((leaf) => !isWmuxLeaf(leaf));
+    if (rest.length === 0) return [];
+    (group as HookGroup).hooks = rest as HookLeaf[];
+    return [group];
+  });
+  if (kept.length > 0) hooks[event] = kept;
+  else delete hooks[event];
 }
 
 /** A single hook command leaf, e.g. { type: 'command', command: '…' }. */
@@ -857,6 +927,21 @@ export interface ClaudeNativeOptions {
   reprobe?: boolean;
   suffixed?: boolean;
   platform?: NodeJS.Platform;
+  /** `claude --version` of the Claude Code the entries are for (tests inject
+   *  it); null when unknown. Default: the one on PATH. */
+  claudeVersion?: () => Promise<string | null>;
+}
+
+/** Whether the entries get Claude Code's `Interrupt` hook (see INTERRUPT_SPEC). */
+async function interruptOption(opts: ClaudeNativeOptions): Promise<InterruptOption> {
+  let version: string | null;
+  try {
+    version = await (opts.claudeVersion ?? installedClaudeVersion)();
+  } catch {
+    version = null;
+  }
+  const has = claudeHasInterruptHook(version);
+  return has === null ? {} : { interrupt: has };
 }
 
 /** Install or refresh the copy, then say which form the entries take. */
@@ -902,8 +987,9 @@ export async function installHooksWithNative(
   requestedProfile?: HookProfile,
   opts: ClaudeNativeOptions = {},
 ): Promise<InstallOutcome> {
-  const plan = writesEntries(paths) ? await preparedNativePlan(paths, opts) : null;
-  return installHooks(paths, requestedProfile, plan);
+  const writes = writesEntries(paths);
+  const plan = writes ? await preparedNativePlan(paths, opts) : null;
+  return installHooks(paths, requestedProfile, plan, writes ? await interruptOption(opts) : {});
 }
 
 /** willWriteEntries, where a settings file that cannot be read counts as one that will not. */
@@ -939,14 +1025,16 @@ export async function installHookTargetsWithNative(
 ): Promise<Array<{ target: HookTarget; outcome: InstallOutcome }>> {
   const writing = targets.map((t) => writesEntries(t.paths));
   const plan = writing.some(Boolean) ? await preparedNativePlan(targets[0].paths, opts) : null;
+  const interrupt = writing.some(Boolean) ? await interruptOption(opts) : {};
   // A folder that writes no entries (plugin-owned, corrupt) reports no copy.
-  return targets.map((t, i) => contained(t, (p) => installHooks(p, requestedProfile, writing[i] ? plan : null), (error) => failedInstall(t.paths, error, requestedProfile)));
+  return targets.map((t, i) => contained(t, (p) => installHooks(p, requestedProfile, writing[i] ? plan : null, interrupt), (error) => failedInstall(t.paths, error, requestedProfile)));
 }
 
 /** `updateHooks` with the native form decided first, as installHooksWithNative. */
 export async function updateHooksWithNative(paths: SetupHooksPaths, opts: ClaudeNativeOptions = {}): Promise<UpdateOutcome> {
-  const plan = writesEntries(paths) ? await preparedNativePlan(paths, opts) : null;
-  return updateHooks(paths, plan);
+  const writes = writesEntries(paths);
+  const plan = writes ? await preparedNativePlan(paths, opts) : null;
+  return updateHooks(paths, plan, writes ? await interruptOption(opts) : {});
 }
 
 /** True when the marketplace plugin is installed and not disabled: it
@@ -974,6 +1062,7 @@ export function installHooks(
   paths: SetupHooksPaths,
   requestedProfile?: HookProfile,
   native: ClaudeNativePlan | null = null,
+  opts: InterruptOption = {},
 ): InstallOutcome {
   const binary = native?.binary ?? null;
   const base: InstallOutcome = {
@@ -1008,7 +1097,8 @@ export function installHooks(
   // Resolved BEFORE any mutation — `stripWmuxHooks` below erases the very
   // entries the derivation reads.
   const profile: HookProfile = requestedProfile ?? detectProfile(settings);
-  const specs = specsFor(profile);
+  const withInterrupt = opts.interrupt ?? hasWmuxInterrupt(settings);
+  const specs = withInterrupt ? [...specsFor(profile), INTERRUPT_SPEC] : specsFor(profile);
 
   // 2. Plugin-aware short-circuit: when the wmux-claude-integration marketplace
   //    plugin is installed AND enabled it already registers these hooks.
@@ -1103,7 +1193,7 @@ export interface UpdateOutcome {
  * a signals-only install stays signals-only. Run only from an explicit click
  * (owner decision 2026-07-17): nothing calls this on its own.
  */
-export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | null = null): UpdateOutcome {
+export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | null = null, opts: InterruptOption = {}): UpdateOutcome {
   const binary = native?.binary ?? null;
   const form: HookCommandForm = binary ? 'native' : 'node';
   const base: UpdateOutcome = {
@@ -1126,7 +1216,15 @@ export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | n
   }
   const { profile, hooks: rows } = hookSetStatus(settings, form);
   const stale = rows.filter((r) => r.state !== 'ok');
-  if (stale.length === 0) return { ...base, ok: true, profile };
+  if (opts.interrupt === true) {
+    const current = settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks)
+      ? (settings.hooks as Record<string, unknown>)[INTERRUPT_SPEC.event]
+      : undefined;
+    const state = specState(current, INTERRUPT_SPEC, form);
+    if (state !== 'ok') stale.push({ ...INTERRUPT_SPEC, label: specLabel(INTERRUPT_SPEC), state });
+  }
+  const dropInterrupt = opts.interrupt === false && hasWmuxInterrupt(settings);
+  if (stale.length === 0 && !dropInterrupt) return { ...base, ok: true, profile };
 
   const copy = copyBridge(paths);
   if (!copy.copied) return { ...base, profile, error: copy.warning };
@@ -1157,9 +1255,10 @@ export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | n
     });
     hooks[spec.event] = kept;
   }
+  if (dropInterrupt) dropWmuxLeaves(hooks, INTERRUPT_SPEC.event);
   settings.hooks = hooks;
   writeJsonAtomic(paths.settingsPath, settings, { keepBom: true });
-  return { ...base, ok: true, profile, updated: stale.map((r) => r.label) };
+  return { ...base, ok: true, profile, updated: [...stale.map((r) => r.label), ...(dropInterrupt ? [specLabel(INTERRUPT_SPEC)] : [])] };
 }
 
 // ----- Fan-out worker allow-list (Settings button) ------------------------

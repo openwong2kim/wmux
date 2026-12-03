@@ -23,6 +23,8 @@ vi.mock('electron', () => ({
 // unset, so the default folder is the one defaultPaths() names; a test can
 // queue what the Install's read of the shell returns.
 const probe = vi.hoisted(() => ({ reads: [] as Array<{ value: string | undefined; read: boolean }> }));
+// No real `claude --version`: whether it has the Interrupt hook is not this file's question.
+vi.mock('../../../factory/claudeProbe', () => ({ probeClaudeExecutable: async () => ({ ok: false, detail: 'no claude in tests' }) }));
 vi.mock('../../../hooks/claudeConfigDirProbe', () => ({
   INSTALL_PROBE_TIMEOUT_MS: 5000,
   claudeConfigDirEnv: async () => undefined,

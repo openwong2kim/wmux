@@ -105,6 +105,13 @@ const HOOK_TO_KIND = {
   // turn dies that way, so without it a hook-governed pane keeps the amber dot
   // its UserPromptSubmit lit until the agent process exits.
   StopFailure: 'agent.stop_failure',
+  // Turn END by an interrupt (Esc, Ctrl+C, a client's stop, a denied
+  // permission, a rewind), Claude Code 2.1.335+. Claude fires no Stop then.
+  // Sent as an interrupted Stop (`wmux_turn_reason: 'aborted'`, see main()),
+  // the same shape the claude-mod replays: it settles the pane with no "work
+  // finished" alarm. The payload's `source` (user / session / system) says
+  // who stopped the turn.
+  Interrupt: 'agent.stop',
   // Claude Code's own permission dialog ("Do you want to proceed?"). Fires once
   // per dialog, measured on 2.1.281 at +54 ms after the prompt row is drawn —
   // so the pane reads "needs you" even when the screen detector misses the
@@ -1464,6 +1471,8 @@ async function main() {
       ...(usage ? { usage } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(leftoverWork > 0 ? { wmux_leftover_work: leftoverWork } : {}),
+      // The daemon reads the envelope's `ts` as the interrupt time.
+      ...(hookName === 'Interrupt' ? { wmux_turn_reason: 'aborted' } : {}),
     },
     ts: Date.now(),
   };

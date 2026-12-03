@@ -3,6 +3,7 @@ import { paneTaskFoldKey } from '../../utils/sidebarLayout';
 import type { StoreState } from '../index';
 import type { Pane, PaneBranch, PaneLeaf, StashedPane, Workspace, AgentStatus } from '../../../shared/types';
 import type { AgentSlug } from '../../../shared/events';
+import type { TurnStopper } from '../../../shared/hooks/signal-types';
 import {
   createLeafPane,
   generateId,
@@ -373,6 +374,11 @@ export interface PaneSlice {
   // the first turn-ending status, not on repeats). Fleet's Ready to review ages and orders
   // finished tasks by it; output stamps move with every TUI redraw.
   surfaceTurnEndAt: Record<string, number>;
+  // Who stopped each pty's interrupted turn (Claude Code's Interrupt hook):
+  // the Fleet row says it in place of the idle label. Withdrawn when the
+  // agent reports anything but idle or waiting.
+  surfaceStoppedBy: Record<string, TurnStopper>;
+  setSurfaceStoppedBy: (ptyId: string, by: TurnStopper) => void;
   markSurfaceTurnOpen: (ptyId: string) => void;
   clearSurfaceTurnOpen: (ptyId: string) => void;
   /**
@@ -776,6 +782,9 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     } else if (status === 'running') {
       delete state.surfaceTurnEndAt[ptyId];
     }
+    // An interrupted turn's "stopped by" stands until the pane does something
+    // else; the focus clear (null) is not that.
+    if (status && status !== 'idle' && status !== 'waiting') delete state.surfaceStoppedBy[ptyId];
     if (status && ATTENTION_STATUSES.has(status)) {
       state.surfaceAgentStatus[ptyId] = status;
     } else {
@@ -896,6 +905,11 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
   surfaceTurnOpenAt: {},
   surfaceTurnOpenByDaemon: {},
   surfaceTurnEndAt: {},
+  surfaceStoppedBy: {},
+  setSurfaceStoppedBy: (ptyId, by) => set((state: StoreState) => {
+    if (!ptyId) return;
+    state.surfaceStoppedBy[ptyId] = by;
+  }),
   surfacePendingQuestion: {},
   surfaceLastMessage: {},
   surfaceSubagents: {},
@@ -1322,6 +1336,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
             delete state.surfaceTurnOpenAt[s.ptyId];
             if (state.surfaceTurnOpenByDaemon) delete state.surfaceTurnOpenByDaemon[s.ptyId];
             delete state.surfaceTurnEndAt[s.ptyId];
+            delete state.surfaceStoppedBy[s.ptyId];
             delete state.surfaceOutputAt[s.ptyId];
             delete state.surfaceStalledAt[s.ptyId];
             delete state.surfaceStallCompactions[s.ptyId];

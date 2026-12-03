@@ -360,3 +360,39 @@ describe('FleetCard — NB3 completion-evidence badge', () => {
     expect(render({ card: card() })).not.toContain('data-fleet-evidence');
   });
 });
+
+describe('FleetCard — who stopped an interrupted turn', () => {
+  const renderStopped = (by: 'user' | 'session' | 'system' | undefined, overrides: Partial<FleetPane> = {}) => {
+    const c = card({ agentStatus: 'idle', ...overrides });
+    return renderToStaticMarkup(createElement(FleetCard, { card: c, row: fleetRow(c), focused: false, onJump: noop, stoppedBy: by }));
+  };
+
+  it.each([
+    ['user', 'Stopped by you'],
+    ['session', 'Stopped by another session'],
+    ['system', 'Stopped by system'],
+  ] as const)('an idle row stopped by %s says so in its status word, on the idle colour', (by, word) => {
+    const html = renderStopped(by);
+    expect(html).toContain(`<span>${word}</span>`);
+    expect(html).toContain(`data-stopped-by="${by}"`);
+    expect(html).toContain('color:var(--text-sub)');
+    expect(html).not.toContain('Finished');
+  });
+
+  it('says it in the locale', () => {
+    const previous = getLocale();
+    setLocale('ko');
+    try {
+      expect(renderStopped('session')).toContain('<span>다른 세션이 중지함</span>');
+    } finally {
+      setLocale(previous);
+    }
+  });
+
+  it('gives way to anything newer the pane reports', () => {
+    expect(renderStopped('user', { agentStatus: 'running' })).not.toContain('Stopped by');
+    expect(renderStopped('user', { agentStatus: 'complete' })).toContain('Finished');
+    expect(renderStopped('user', { agentStatus: 'awaiting_input' })).not.toContain('Stopped by');
+    expect(renderStopped(undefined)).toContain('<span>Idle</span>');
+  });
+});

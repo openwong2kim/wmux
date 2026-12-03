@@ -148,6 +148,7 @@ export default function FleetView() {
   // id list is the shared selector the sidebar rollup counts with (#1508).
   const reviewIds = useStore(useShallow(selectReviewQueueIds));
   const surfaceTurnEndAt = useStore((s) => s.surfaceTurnEndAt);
+  const surfaceStoppedBy = useStore((s) => s.surfaceStoppedBy);
   const setFleetFocusReview = useStore((s) => s.setFleetFocusReview);
   const fleetFocusReview = useStore((s) => s.fleetFocusReview);
   const surfaceLastMessage = useStore((s) => s.surfaceLastMessage);
@@ -1448,6 +1449,7 @@ export default function FleetView() {
           hideHost={place.hideHost}
           cacheWarmUntil={cacheWarmUntil.get(row)}
           now={cacheWarmUntil.has(row) ? now : undefined}
+          stoppedBy={surfaceStoppedBy[fleetTargetPtyId(card)]}
         />
         {/* Pointer twin of Space: out of the listbox's tree. */}
         <button type="button" className="wmux-fleet-row-detail" tabIndex={-1} aria-hidden="true" data-fleet-detail-toggle

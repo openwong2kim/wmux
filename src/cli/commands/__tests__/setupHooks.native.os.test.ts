@@ -20,6 +20,8 @@ import {
   type SetupHooksPaths,
 } from '../setupHooks';
 import { probeKey, recordProbe, sha256Of } from '../../../shared/probedNative';
+// No real `claude --version`: the Interrupt entry is setupHooks.interrupt.test.ts's.
+vi.mock('../../../main/factory/claudeProbe', () => ({ probeClaudeExecutable: async () => ({ ok: false, detail: 'no claude in tests' }) }));
 import { CLAUDE_RUNTIME_FILE, claudeHookCopyPath, claudeSelfTestLine, writeClaudeRuntime } from '../../../shared/hooks/claudeNativeHook';
 
 let root = '';

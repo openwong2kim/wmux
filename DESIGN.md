@@ -2918,6 +2918,13 @@ section, with no warm-first step.
   accessible name is its title, status, workspace and (for a question or an
   error) that text clipped. Rows never show terminal text, except an error
   row's last error line.
+- **Stopped by:** a row whose turn an interrupt ended (Claude Code's
+  `Interrupt` hook, 2.1.335+) says who stopped it in its status word —
+  "Stopped by you", "Stopped by another session" or "Stopped by system" —
+  in place of Idle, while the pane stays at rest. The dot keeps idle's
+  `--text-sub`: who stopped a turn is a fact, not a state, and an interrupt
+  is never a finished turn. Another session is not named, because the hook
+  does not say which one.
 - **Now doing:** the agent's tool, as a sentence in the activity mono. A
   running agent says what it is doing in the present tense (`Editing
   foo.ts`, `Running npm test`); a finished or idle one says `Last: …` in the

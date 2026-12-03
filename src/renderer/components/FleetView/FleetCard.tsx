@@ -10,7 +10,7 @@ import { useT } from '../../hooks/useT';
 import { getLocale, t } from '../../i18n';
 import { useStore } from '../../stores';
 import { IconCheck, IconChevronDir, IconExternalLink, IconReview, IconX } from '../icons';
-import { fleetTitle } from './fleetPresentation';
+import { fleetTitle, stoppedByLabel } from './fleetPresentation';
 import { nowDoingLine } from './nowDoing';
 import { fleetRequesterText } from '../../utils/fanoutProvenance';
 import { useShallow } from 'zustand/react/shallow';
@@ -18,6 +18,7 @@ import { formatIdle, IDLE_SHOW_AFTER_MS } from '../../utils/idleTime';
 import { useUsageLimitNow } from '../Pane/UsageLimitChip';
 import { usageLimitFleetDetail, usageLimitView } from '../Pane/usageLimitPresentation';
 import { AGENT_IDENTITIES } from '../../../shared/agentIdentity';
+import type { TurnStopper } from '../../../shared/hooks/signal-types';
 
 interface FleetCardProps {
   card: FleetPane;
@@ -54,6 +55,8 @@ interface FleetCardProps {
   cacheWarmUntil?: number;
   /** Fleet's minute clock, read against `cacheWarmUntil`. */
   now?: number;
+  /** Who stopped this pane's interrupted turn (Claude Code's Interrupt hook). */
+  stoppedBy?: TurnStopper;
 }
 
 // TASK-6 — a bare process image ("claude.exe", "node.exe") shortened to a human
@@ -179,7 +182,7 @@ export function FleetCardEvidenceBadge({ task, id }: { task: Task | undefined; i
 }
 
 /** One agent's row. Terminal output belongs in the detail area, never here. */
-function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onFocus, ticketTitle, ticketLine, errorLine, onInspect, device, hideHost, cacheWarmUntil, now }: FleetCardProps) {
+function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onFocus, ticketTitle, ticketLine, errorLine, onInspect, device, hideHost, cacheWarmUntil, now, stoppedBy }: FleetCardProps) {
   const t = useT();
   const evidenceId = useId();
   const icon = AGENT_STATUS_ICON[card.agentStatus];
@@ -209,10 +212,12 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
   // Waiting out a usage limit: a clock, muted — not an error, not a request.
   const usageWaiting = !!card.usageLimitWaiting && !card.unverifiable
     && card.agentStatus !== 'running' && card.agentStatus !== 'awaiting_input';
+  // An interrupted turn says who stopped it; the dot keeps the idle colour.
+  const stopped = isAwaitingInput ? undefined : stoppedByLabel(stoppedBy, card.agentStatus, t);
   const statusLabel = card.unverifiable ? t('fleet.status.unconfirmed')
     : usageWaiting ? t('usageLimit.waiting')
     : card.agentStatus === 'complete' ? t('fleet.status.turnComplete')
-    : quietWaiting ? t('workspace.agentIdle') : t(icon.labelKey);
+    : stopped ?? (quietWaiting ? t('workspace.agentIdle') : t(icon.labelKey));
   // Unconfirmed reuses the sidebar's hollow accent ring (.sidebar-dot-unverifiable):
   // the pane still claims to be working, nothing backs the claim.
   const statusColor = card.unverifiable ? 'var(--accent)'
@@ -262,6 +267,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
       data-fleet-card
       data-status={card.agentStatus}
       data-unverifiable={card.unverifiable || undefined}
+      data-stopped-by={stopped ? stoppedBy : undefined}
       data-pty-id={card.ptyId}
       data-fleet-key={card.paneId}
       data-workspace-id={card.workspaceId}

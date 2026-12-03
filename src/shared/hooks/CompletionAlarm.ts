@@ -390,15 +390,18 @@ export class CompletionAlarm {
  * below for why it rides `attention` rather than `stop`.
  */
 /**
- * An interrupted-turn Stop (sent by the Claude Code mod a second or more after
- * the interrupt, stamped `wmux_turn_ended_at`) that lost the race to the next
- * prompt: `promptAt`, when the pane's latest UserPromptSubmit landed, is
- * after the interrupt, so that prompt's turn owns the pane and the Stop must
- * have no effect.
+ * An interrupted-turn Stop that lost the race to the next prompt: `promptAt`,
+ * when the pane's latest UserPromptSubmit landed, is after the interrupt, so
+ * that prompt's turn owns the pane and the Stop must have no effect. The
+ * Claude Code mod sends one a second or more after the interrupt, stamped
+ * `wmux_turn_ended_at`; Claude Code's own `Interrupt` hook (2.1.335+) fires at
+ * the interrupt, so the bridge's envelope time is the interrupt's.
  */
 export function isStaleInterruptedStop(signal: AgentSignal, promptAt: number | undefined): boolean {
   if (signal.kind !== 'agent.stop' || signal.payload?.['wmux_turn_reason'] !== 'aborted') return false;
-  const endedAt = signal.payload['wmux_turn_ended_at'];
+  const stamped = signal.payload['wmux_turn_ended_at'];
+  const endedAt = typeof stamped === 'number' ? stamped
+    : signal.payload['hook_event_name'] === 'Interrupt' ? signal.ts : undefined;
   return typeof endedAt === 'number' && promptAt !== undefined && promptAt > endedAt;
 }
 

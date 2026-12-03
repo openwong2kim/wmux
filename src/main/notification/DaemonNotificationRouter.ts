@@ -11,6 +11,7 @@ import {
   clearEscapeKey,
   clearPty as clearSuppression,
   ESC_INTERRUPT_CONFIRM_MS,
+  markSettled,
   noteByteActivity,
   recentlyEscaped,
   recentlySettled,
@@ -36,7 +37,7 @@ import {
   VETO_TRACE_THROTTLE_MS,
   readStopMessage,
 } from '../pipe/handlers/hooks.rpc';
-import { isFreshSessionSource, type AgentSignal } from '../../shared/hooks/signal-types';
+import { interruptStopper, isFreshSessionSource, type AgentSignal } from '../../shared/hooks/signal-types';
 import type { AgentLastMessage } from '../../shared/events';
 import { getWorkspaceMirror, type WorkspaceMirror } from '../workspace/WorkspaceMirror';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
@@ -931,9 +932,19 @@ export class DaemonNotificationRouter {
             ? arbitratedDecision(ev) === 'veto'
             : statusRouter?.governsDetectorStatus(payload.sessionId, statusSlug, ev.status) === true
         );
+        // A hook Stop for an interrupted turn (Claude Code's `Interrupt`
+        // hook, or the claude-mod's replay) ended the turn without finishing
+        // it: a settle to idle, as main's own interrupt edge does, not a
+        // completed turn. The Interrupt hook also says who stopped it.
+        const interrupted = arbitratedSource(ev) === 'hook' && ev.hookKind === 'agent.stop'
+          && ev.status === 'complete' && ev.signal?.payload?.['wmux_turn_reason'] === 'aborted';
+        const stoppedBy = interrupted ? interruptStopper(ev.signal) : undefined;
+        if (interrupted && !withholdStatus) markSettled(payload.sessionId);
         broadcastMetadataUpdate(win, {
           ptyId: payload.sessionId,
-          ...(withholdStatus ? {} : { agentStatus: ev.status }),
+          ...(withholdStatus ? {}
+            : interrupted ? { agentStatus: 'idle' as const, settled: true, ...(stoppedBy ? { stoppedBy } : {}) }
+            : { agentStatus: ev.status }),
           agentName: ev.agent,
           // P2: carry the slug (daemon-mode path — the packaged production path)
           // so the renderer builds the pane auto-name `(<agent>)` suffix. ev.agent
