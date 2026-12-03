@@ -2521,6 +2521,11 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   state, never a per-row timer. A row whose workspace is active or on screen
   never pulses, the row's own status mark does not breathe while the row can
   pulse (Off means still), and `prefers-reduced-motion` forces Off.
+- **Status marks** (the running and waiting sidebar dots, the unread ring,
+  the done-pane blink, a background tab's done dot) step between bright and
+  dim on one shared clock (a flip every 600ms; the slow pulses take 2.4s),
+  never an infinite CSS animation, which redraws every frame. They hold steady
+  and bright while the window is hidden or unfocused and under reduced motion.
 - Tokens: feedback 120ms (`--motion-feedback`), ease-out
   `cubic-bezier(0.22, 1, 0.36, 1)`; transitions only for state changes
   (hover, expand, open). Theme swaps are not animated. Reduced motion
