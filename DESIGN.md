@@ -2242,7 +2242,7 @@ always neutral (the fill ladder).
   radius, at most 80% wide, no border. Code blocks are 12.5px mono on a 20px
   line, 14px side and 12px bottom padding, a 30px header row, 10px radius,
   4px more than the blank line around it, no border; inline code 12.5px with 1px 5px
-  padding and a 5px radius; tables 13px with 6px 10px cells. Work lines (13px)
+  padding and a 6px radius; tables 13px on a 1.5 line with 6px 10px cells. Work lines (13px)
   and the turn line keep their sizes. The composer's own type is unchanged.
 - **Icons** cap at 16px in chrome (19px on the rail); wmux's own icon set
   (`icons.tsx`), never emoji.

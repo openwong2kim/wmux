@@ -750,9 +750,12 @@
   --cv2-code-radius: 10px;
   --cv2-block-gap: 4px;
   --cv2-inline-code: 12.5px;
+  --cv2-inline-pad: 1px 5px;
+  --cv2-inline-radius: 6px;
   /* Tables: one step under the prose. */
   --cv2-table-text: 13px;
   --cv2-table-pad: 6px 10px;
+  --cv2-table-leading: 1.5;
   display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg-base); color: var(--text-main); font-family: var(--font-ui); font-size: var(--cv2-text); container-type: inline-size; }
 .wmux-chatv2-state { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin: auto; max-width: 28rem; padding: 16px; color: var(--text-sub); line-height: 1.6; }
 /* The one-time "Show this as a chat?" card: floats in the terminal's corner and takes no layout row. */
@@ -807,16 +810,16 @@ button.wmux-chatv2-turn-toggle:hover, .wmux-chatv2-turn[data-open] button.wmux-c
 .wmux-chatv2 :is(.wmux-chatv2-assistant, .wmux-chatv2-plan) .h-1\.5 { height: var(--cv2-gap-para); }
 .wmux-chatv2 :is(.wmux-chatv2-assistant, .wmux-chatv2-plan) :is([data-brain-md-p], [data-brain-md-li], [data-brain-md-task]) { line-height: var(--cv2-leading); }
 .wmux-chatv2 :is([data-brain-md-li], [data-brain-md-task]) + :is([data-brain-md-li], [data-brain-md-task]) { margin-top: var(--cv2-gap-item); }
-.wmux-chatv2 [data-brain-md-heading] { margin-top: var(--cv2-heading-gap); margin-bottom: 0; font-weight: 600; line-height: var(--cv2-heading-leading); letter-spacing: -.005em; }
+.wmux-chatv2 [data-brain-md-heading] { margin-top: var(--cv2-heading-gap); margin-bottom: 0; font-weight: 600; line-height: var(--cv2-heading-leading); }
 .wmux-chatv2 [data-brain-md-heading].text-\[14px\] { font-size: var(--cv2-h1); }
 .wmux-chatv2 [data-brain-md-heading].text-\[13\.5px\] { font-size: var(--cv2-h2); }
 .wmux-chatv2 [data-brain-md-heading].text-\[13px\] { font-size: var(--cv2-h3); }
-.wmux-chatv2 [data-brain-md-code-inline] { padding: 1px 5px; border-radius: 5px; font-size: var(--cv2-inline-code); }
+.wmux-chatv2 [data-brain-md-code-inline] { padding: var(--cv2-inline-pad); border-radius: var(--cv2-inline-radius); font-size: var(--cv2-inline-code); }
 .wmux-chatv2 [data-brain-md-code-chat] { margin: var(--cv2-block-gap) 0; border-radius: var(--cv2-code-radius); }
 .wmux-chatv2 [data-brain-md-code-chat] > :first-child { min-height: var(--cv2-code-head); padding-left: var(--cv2-code-pad-x); }
 .wmux-chatv2 [data-brain-md-code-chat] > pre { padding: 2px var(--cv2-code-pad-x) var(--cv2-code-pad-y); font-size: var(--cv2-code); line-height: var(--cv2-code-leading); }
 .wmux-chatv2 [data-brain-md-table] { margin: var(--cv2-block-gap) 0; }
-.wmux-chatv2 [data-brain-md-table] table { font-size: var(--cv2-table-text); line-height: 1.5; }
+.wmux-chatv2 [data-brain-md-table] table { font-size: var(--cv2-table-text); line-height: var(--cv2-table-leading); }
 .wmux-chatv2 [data-brain-md-table] :is(th, td) { padding: var(--cv2-table-pad); }
 .wmux-chatv2 [data-brain-md-quote] { margin: var(--cv2-block-gap) 0; line-height: var(--cv2-leading); }
 .wmux-chatv2 a[data-brain-md-link] { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: .25em; }
