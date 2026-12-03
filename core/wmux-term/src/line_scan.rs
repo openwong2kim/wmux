@@ -1,4 +1,4 @@
-//! The AgentDetector's row scan (`line-scan-v1`).
+//! The AgentDetector's row scan and approval hint tail (`line-scan-v2`).
 //!
 //! The detector (src/main/pty/AgentDetector.ts) keeps every piece of its
 //! state, its line buffer included; this scanner mirrors the part of that
@@ -47,9 +47,7 @@ pub(crate) const ROWS_OUT_OF_STEP: u32 = 2;
 
 /// The stripped text the hint tail keeps (the detector's APPROVAL_HINT_TAIL).
 const HINT_TAIL: usize = 4096;
-/// How far before the new text a final piece of a hint is looked for: more
-/// than the longest one, so one that ends in the new text is found whole.
-const HINT_REACH: usize = 16;
+const HINT_COMPACT: &str = "a read's hint text without its white space";
 
 /// The frame end (`ESC[?2026l`) that also ends a row in frame mode.
 const FRAME_END_SEQ: &[u8] = b"\x1b[?2026l";
@@ -81,6 +79,10 @@ pub(crate) struct LineScan {
     /// stripped text kept, the raw escape left open, and its length as text
     /// (UTF-16 units, its unfinished end left out).
     hint_finals: Option<AhoCorasick>,
+    /// The longest final, in characters: how much text before a read a final
+    /// that ends in it can begin with.
+    hint_reach: usize,
+    compact: String,
     hint_tail: String,
     hint_tail_units: usize,
     hint_open: String,
@@ -133,6 +135,8 @@ impl LineScan {
             skipped_nonblank: false,
             clean: String::new(),
             hint_finals: matcher(hint_finals)?,
+            hint_reach: hint_finals.iter().map(|f| f.chars().count()).max().unwrap_or(0),
+            compact: String::new(),
             hint_tail: String::new(),
             hint_tail_units: 0,
             hint_open: String::new(),
@@ -156,8 +160,8 @@ impl LineScan {
     }
 
     /// advanceHintTail: adds a read to the hint tail, keeps the text the hints
-    /// read in `probe`, and says whether its new part may end one: one of the
-    /// final pieces (`hint_finals`) in it or just before it.
+    /// read in `probe`, and says whether its new part may end one
+    /// (`hint_ends_in`).
     fn advance_hints(&mut self, data: &str) -> CallResult<bool> {
         let previous = self.hint_tail_units + self.hint_open_len;
         let tail_bytes = self.hint_tail.len();
@@ -179,6 +183,7 @@ impl LineScan {
             }
         }
         self.probe.clear();
+        shrink(&mut self.probe);
         fallible::try_reserve_str(&mut self.probe, self.hint_tail.len() + raw.len() + 3, HINT_TEXT)?;
         self.probe.push_str(&self.hint_tail);
         strip_into(&raw[..open_at], &mut self.clean)?;
@@ -205,10 +210,9 @@ impl LineScan {
         self.probe.push_str(&self.clean);
         // Where the new text starts: past the kept tail and the old open
         // escape's text (counted from the end of the tail, not walked from the
-        // start), then HINT_REACH units back.
+        // start of the probe).
         let (into, _) = byte_at_unit(&self.probe.as_bytes()[tail_bytes..], old_open_len);
-        let from = back_units(self.probe.as_bytes(), tail_bytes + into, HINT_REACH);
-        let hint = self.hint_finals.as_ref().is_some_and(|f| f.is_match(&self.probe[from..]));
+        let hint = self.hint_ends_in(tail_bytes + into)?;
         // The tail: the settled text's last HINT_TAIL units.
         self.hint_tail.clear();
         fallible::try_reserve_str(&mut self.hint_tail, settled.min(4 * HINT_TAIL), HINT_TEXT)?;
@@ -246,6 +250,35 @@ impl LineScan {
         self.skipped_nonblank = false;
     }
 
+    /// Whether a final (`hint_finals`) ends in the probe past byte `new`, the
+    /// probe read without white space or `│`. Each hint, question and end is
+    /// words with only such gaps between them, so without them each match is
+    /// a fixed string, and a final is a suffix of it: a match that ends in
+    /// the new text has its final ending there. Only the new text and the
+    /// `hint_reach - 1` characters before it (not counting gaps) are read.
+    fn hint_ends_in(&mut self, new: usize) -> CallResult<bool> {
+        let Some(finals) = self.hint_finals.as_ref() else { return Ok(false) };
+        let mut start = new;
+        let mut kept = 0;
+        for (at, c) in self.probe[..new].char_indices().rev() {
+            if !is_gap(c) {
+                if kept + 1 >= self.hint_reach {
+                    break;
+                }
+                kept += 1;
+            }
+            start = at;
+        }
+        self.compact.clear();
+        fallible::try_reserve_str(&mut self.compact, self.probe.len() - start, HINT_COMPACT)?;
+        self.compact.extend(self.probe[start..new].chars().filter(|&c| !is_gap(c)));
+        let before = self.compact.len();
+        self.compact.extend(self.probe[new..].chars().filter(|&c| !is_gap(c)));
+        let hint = finals.find_overlapping_iter(self.compact.as_str()).any(|m| m.end() > before);
+        shrink(&mut self.compact);
+        Ok(hint)
+    }
+
     /// Takes a read: into the hint tail (PUSH_HINTS), and onto the rows
     /// (PUSH_ROWS). `prior` is the detector's buffer length before the read;
     /// a mismatch means the two buffers went apart, and the rows are left
@@ -276,7 +309,10 @@ impl LineScan {
     /// MAX_BUFFER cut).
     pub(crate) fn drop_front(&mut self, dropped: usize) -> CallResult<()> {
         if dropped > 0 {
-            if dropped > self.pending_units || self.cursor != 0 {
+            if self.cursor != 0 {
+                return Err(CallError::reason("The line scan was asked to drop while a read is half scanned"));
+            }
+            if dropped > self.pending_units {
                 return Err(CallError::reason("The line scan was asked to drop more than it holds"));
             }
             let (at, units) = byte_at_unit(self.pending.as_bytes(), dropped);
@@ -449,21 +485,6 @@ fn utf16_len(bytes: &[u8]) -> usize {
     bytes.iter().map(|&b| usize::from(b & 0xC0 != 0x80) + usize::from(b >= 0xF0)).sum()
 }
 
-/// The byte offset `units` UTF-16 units before byte `at` of `bytes` (a
-/// character boundary), or 0.
-fn back_units(bytes: &[u8], at: usize, units: usize) -> usize {
-    let mut at = at;
-    let mut left = units;
-    while at > 0 && left > 0 {
-        at -= 1;
-        // A character's first byte: count it, two units for one outside the BMP.
-        if bytes[at] & 0xC0 != 0x80 {
-            left = left.saturating_sub(1 + usize::from(bytes[at] >= 0xF0));
-        }
-    }
-    at
-}
-
 /// The byte offset of UTF-16 unit `units` in `bytes`, or of the character
 /// it falls inside, with the units before that offset.
 fn byte_at_unit(bytes: &[u8], units: usize) -> (usize, usize) {
@@ -534,6 +555,11 @@ fn escape_end(bytes: &[u8], esc: usize) -> Option<usize> {
 fn is_js_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
         | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
+}
+
+/// What a hint's word gaps may hold (`\\s` and `[\\s│]`).
+fn is_gap(c: char) -> bool {
+    is_js_space(c) || c == '│'
 }
 
 fn js_trim(s: &str) -> &str {
@@ -1047,11 +1073,10 @@ mod tests {
         assert_eq!(s.hint_probe(), ("ab\x1b]0;title", 2));
         assert_eq!(s.push("\x07Do you want to proceed?", 0, PUSH_HINTS).unwrap(), HINT);
         assert_eq!(s.hint_probe(), ("abDo you want to proceed?", 2 + 9));
-        // An unfinished CSI is held and not counted. (The question is still
-        // within reach of the new text: a yes the detector checks.)
-        assert_eq!(s.push("x\x1b[?2", 0, PUSH_HINTS).unwrap(), HINT);
+        // An unfinished CSI is held and not counted.
+        assert_eq!(s.push("x\x1b[?2", 0, PUSH_HINTS).unwrap(), 0);
         assert_eq!(s.hint_probe().1, 25);
-        assert_eq!(s.push("5hy", 0, PUSH_HINTS).unwrap(), HINT);
+        assert_eq!(s.push("5hy", 0, PUSH_HINTS).unwrap(), 0);
         assert_eq!(s.hint_probe(), ("abDo you want to proceed?xy", 26));
         s.reset_hints();
         assert_eq!(s.push("z", 0, PUSH_HINTS).unwrap(), 0);
@@ -1066,6 +1091,19 @@ mod tests {
         // Far behind the new text, it is old news.
         s.push(&"x".repeat(40), 0, PUSH_HINTS).unwrap();
         assert_eq!(s.push("y", 0, PUSH_HINTS).unwrap(), 0);
+    }
+
+    #[test]
+    fn reads_a_final_through_the_gaps_a_hint_may_hold() {
+        let mut s = hints(&["Allowtooluse", "3.Don"]);
+        // Cursor moves strip to nothing, spaces and a frame rule are gaps.
+        assert_eq!(s.push("Allow \u{2502} tool\x1b[5Gus", 0, PUSH_HINTS).unwrap(), 0);
+        assert_eq!(s.push("e", 0, PUSH_HINTS).unwrap(), HINT);
+        // Prose with the same last word is no hint.
+        assert_eq!(s.push(" because we use it", 0, PUSH_HINTS).unwrap(), 0);
+        // A long run of gaps before the new text is passed over, not counted.
+        assert_eq!(s.push(&format!("3.{}", " ".repeat(500)), 0, PUSH_HINTS).unwrap(), 0);
+        assert_eq!(s.push("Don", 0, PUSH_HINTS).unwrap(), HINT);
     }
 
     #[test]

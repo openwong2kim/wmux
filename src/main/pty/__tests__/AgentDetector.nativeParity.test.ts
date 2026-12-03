@@ -1,4 +1,4 @@
-// The native row scan (line_scan.rs, `line-scan-v1`) against the TS split it
+// The native row scan (line_scan.rs, `line-scan-v2`) against the TS split it
 // stands in for. Every detector the AgentDetector test files make here is four:
 // the native scan and the TS split fed what the test feeds, and the two again
 // fed each read cut at seeded random points. After every call the pairs must

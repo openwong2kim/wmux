@@ -14,7 +14,8 @@ import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { ApprovalScreenSnapshot } from '../../shared/approvalScreen';
 import {
-  openLineScanner, SCAN_DONE, SCAN_FRAME_END, SCAN_HINT, SCAN_PUSH_HINTS, SCAN_PUSH_ROWS, SCAN_SKIPPED_NONBLANK, SCAN_TAIL_GATE, type LineScanHandle,
+  openLineScanner, SCAN_DONE, SCAN_FRAME_END, SCAN_HINT, SCAN_PUSH_HINTS, SCAN_PUSH_ROWS, SCAN_ROWS_OUT_OF_STEP, SCAN_SKIPPED_NONBLANK,
+  SCAN_TAIL_GATE, type LineScanHandle,
 } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 export type { AgentSlug };
@@ -773,17 +774,20 @@ const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
   : []));
 
 /**
- * For the native scan's hint tail: the piece each match of readHints' hint
- * pattern, and of every READY_PROFILES question and end, ends with (ASCII case
- * ignored). A match that ends in a read's new text has its last piece there,
- * so a read without one draws no hint, and readHints is not run for it. A new
- * or changed hint, question or end needs its last piece here.
+ * For the native scan's hint tail: a suffix of each match of readHints' hint
+ * pattern, and of every READY_PROFILES question and end, read without its
+ * white space or `│` (ASCII case ignored). Each of those is words with only
+ * such gaps between them, so without the gaps each match is a fixed string.
+ * A match that ends in a read's new text has its suffix ending there, so a
+ * read without one draws no hint, and readHints is not run for it. A new or
+ * changed hint, question or end needs its suffix here.
  */
 const HINT_FINALS: readonly string[] = [
-  // The hint pattern's alternatives.
-  'want', 'trust', 'like', 'use', 'required', 'folder', 'of:', 'change?', 'created', 'numbers', 'cancel', 'y/n:',
+  // The hint pattern's alternatives (Escape… and Enter y/n: end either way).
+  'Doyouwant', 'Doyoutrust', 'Wouldyoulike', 'Allowtooluse', 'Permissionrequired', 'Trustprojectfolder', 'Trustthisfolder',
+  'Allowexecutionof:', 'Applythischange?', 'Isthisaprojectyoucreated', 'Selectwithnumbers', 'Escapetocancel:', 'Esctocancel', 'Entery/n:',
   // The approvalReady questions and ends not ended by one of those.
-  'can', 'back', '...', 'Don',
+  'youtrust?', 'Codexcan', 'escback', 'confirmation...', 'folder?', '3.Don', 'ctrl+ccancel',
 ];
 
 function globalRegExp(re: RegExp): RegExp {
@@ -1783,7 +1787,15 @@ export class AgentDetector {
       // Only a read whose new text may end a hint: the scan's tail, read here.
       const { scanner } = this.lineScan;
       const probe = this.scanCall(() => scanner.hintProbe());
-      if (probe) hints = this.readHints(probe.probe, probe.previousLength);
+      if (probe) {
+        hints = this.readHints(probe.probe, probe.previousLength);
+      } else {
+        // The scan broke with this read's hint in it: the TS tail, empty
+        // until now, still reads this read.
+        const step = advanceHintTail(this.hintTail, data);
+        this.hintTail = step.next;
+        hints = this.readHints(step.probe, step.previousLength);
+      }
     }
     const { readyForOwner, keyRowDrawn } = hints;
     let dropped = 0;
@@ -1809,8 +1821,9 @@ export class AgentDetector {
     let rowsReady = false;
     if (scan && pushed !== null && pushRows) {
       rowsReady = this.scanCall(() => {
-        if (dropped > 0 && scan.pendingUnits === prior + data.length) scan.drop(dropped);
-        if (scan.pendingUnits !== this.lineBuffer.length) {
+        const taken = (pushed & SCAN_ROWS_OUT_OF_STEP) === 0;
+        if (taken && dropped > 0) scan.drop(dropped);
+        if (!taken || scan.pendingUnits !== this.lineBuffer.length) {
           scan.reset();
           scan.push(this.lineBuffer, 0, SCAN_PUSH_ROWS);
         }

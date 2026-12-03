@@ -15,6 +15,7 @@ export const SCAN_TAIL_GATE = 4;
 export const SCAN_PUSH_HINTS = 1;
 export const SCAN_PUSH_ROWS = 2;
 export const SCAN_HINT = 1;
+export const SCAN_ROWS_OUT_OF_STEP = 2;
 
 export interface NativeLineScanner {
   /**
@@ -54,7 +55,7 @@ function modulePath(): string | undefined {
 
 /**
  * A native scanner for one detector, or null: WMUX_DETECTOR_SCAN=ts, a core
- * without `line-scan-v1`, or a circuit open after a recent error.
+ * without `line-scan-v2`, or a circuit open after a recent error.
  */
 export function openLineScanner(gateHints: string[], patternHints: string[][], hintFinals: string[]): LineScanHandle | null {
   if (process.env.WMUX_DETECTOR_SCAN === 'ts') return null;
