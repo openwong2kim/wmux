@@ -591,22 +591,37 @@ export function getNotify(parsed: Record<string, unknown>): string[] | null {
   return n.filter((x): x is string => typeof x === 'string');
 }
 
-/** True when the notify entry is wmux-owned: `["node", "<…/wmux-codex-notify.mjs>"]`.
+/** True for the path of the native bridge (core/wmux-native): its basename
+ *  is `wmux-native`, or `wmux-native.exe` on Windows. */
+export function isCodexNativeBinary(program: string): boolean {
+  return /(?:^|[\\/])wmux-native(?:\.exe)?$/i.test(program);
+}
+
+/** True when the notify entry is wmux-owned: `["node", "<…/wmux-codex-notify.mjs>"]`,
+ *  or the native form `["<…/wmux-native>", "<…/wmux-codex-notify.mjs>"]`.
  *  A foreign notify (user's own program) returns false so we leave it untouched. */
 export function isWmuxOwnedNotify(notify: string[] | null): boolean {
   return (
     !!notify &&
     notify.length >= 2 &&
-    notify[0] === 'node' &&
+    (notify[0] === 'node' || isCodexNativeBinary(notify[0])) &&
     notify[1].replace(/\\/g, '/').endsWith(CODEX_NOTIFY_BASENAME)
   );
 }
 
-/** The canonical wmux notify line for a script path. JSON.stringify yields a
- *  valid TOML basic string (escapes \ and " like TOML), so Windows backslash
- *  paths round-trip. */
-function notifyLineText(scriptPath: string): string {
-  return `notify = ["node", ${JSON.stringify(scriptPath)}]`;
+/** The native binary a wmux-owned notify entry runs, or null for the node
+ *  form (and for any entry that is not wmux's). */
+export function codexNotifyNativeBinary(notify: string[] | null): string | null {
+  return notify && isWmuxOwnedNotify(notify) && notify[0] !== 'node' ? notify[0] : null;
+}
+
+/** The canonical wmux notify line for a script path: `node` runs it, or the
+ *  native bridge when `native` names one (the script stays in argv, so the
+ *  entry is still recognised by its basename). JSON.stringify yields a valid
+ *  TOML basic string (escapes \ and " like TOML), so Windows backslash paths
+ *  round-trip. The entry is an argv, never a shell line: no quoting rule. */
+function notifyLineText(scriptPath: string, native: string | null): string {
+  return `notify = [${JSON.stringify(native ?? 'node')}, ${JSON.stringify(scriptPath)}]`;
 }
 
 /**
@@ -616,15 +631,15 @@ function notifyLineText(scriptPath: string): string {
  * comments, ordering, quoted project keys — is preserved. Caller has already
  * decided the slot is ours-or-absent (skip-if-foreign lives in registerCodexNotify).
  */
-export function upsertNotifyToml(text: string, scriptPath: string): string {
-  return keepingBom(text, (bare) => upsertNotifyBare(bare, scriptPath));
+export function upsertNotifyToml(text: string, scriptPath: string, native: string | null = null): string {
+  return keepingBom(text, (bare) => upsertNotifyBare(bare, scriptPath, native));
 }
 
-function upsertNotifyBare(text: string, scriptPath: string): string {
+function upsertNotifyBare(text: string, scriptPath: string, native: string | null): string {
   parseConfig(text, 'toml'); // abort on malformed rather than append to garbage
   const eol = detectEol(text);
   const lines = text.split(/\r?\n/);
-  const line = notifyLineText(scriptPath);
+  const line = notifyLineText(scriptPath, native);
 
   let firstTable = lines.length;
   for (let i = 0; i < lines.length; i++) {
@@ -718,12 +733,43 @@ export const CODEX_HOOK_EVENTS: readonly string[] = [
 export const CODEX_HOOK_TIMEOUT_MS = 2500;
 
 /**
- * Render the wmux-owned `[[hooks.*]]` block. Byte-identical to
- * `renderCodexHooksToml` in integrations/codex/hooks/wmuxHooks.mjs — the
+ * A path a host shell takes as one word when it LEADS the command line, with
+ * no quotes: PowerShell reads a line that starts with a quoted token as a
+ * string expression and does not run it (#1882), and cmd and POSIX shells
+ * split an unquoted path on spaces. So the native binary leads the Windows
+ * command only when its path is plain: letters, digits and `_.:\/-`.
+ */
+const PLAIN_COMMAND_PATH = /^[A-Za-z0-9_.:\\/-]+$/;
+
+/** `"` ends a quote; `$` and the backtick expand in POSIX shells and
+ *  PowerShell, `%` in cmd: a double-quoted path holding one is not literal. */
+const SHELL_UNSAFE_QUOTED = /["$`%\r\n]/;
+
+/**
+ * The two hook command lines: `command` (run by Codex's POSIX shell) and
+ * `commandWindows`. The node form, `node "<bridge>"`, unless `native` names
+ * the native bridge; then `"<native>" "<bridge>"` on POSIX and
+ * `<native> "<bridge>"` on Windows, each only where that quoting is literal in
+ * every shell that may run it, else that line keeps the node form. The bridge
+ * stays in argv either way: the entry is recognised by it, and the native
+ * binary hands the run to it when it is newer than the binary.
+ */
+export function codexHookCommands(bridgeScript: string, native: string | null = null): { command: string; commandWindows: string } {
+  const node = `node "${bridgeScript}"`;
+  if (!native || SHELL_UNSAFE_QUOTED.test(native)) return { command: node, commandWindows: node };
+  return {
+    command: `"${native}" "${bridgeScript}"`,
+    commandWindows: PLAIN_COMMAND_PATH.test(native) ? `${native} "${bridgeScript}"` : node,
+  };
+}
+
+/**
+ * Render the wmux-owned `[[hooks.*]]` block. Without `native`, byte-identical
+ * to `renderCodexHooksToml` in integrations/codex/hooks/wmuxHooks.mjs — the
  * lockstep test in __tests__/configIO.test.ts is what keeps them together.
  */
-export function renderCodexHooksBlockToml(bridgeScript: string): string {
-  const command = `node "${bridgeScript}"`;
+export function renderCodexHooksBlockToml(bridgeScript: string, native: string | null = null): string {
+  const { command, commandWindows } = codexHookCommands(bridgeScript, native);
   const lines = [`# ${CODEX_HOOKS_MANAGED_MARKER}`];
   for (const event of CODEX_HOOK_EVENTS) {
     lines.push(
@@ -733,7 +779,7 @@ export function renderCodexHooksBlockToml(bridgeScript: string): string {
       `[[hooks.${event}.hooks]]`,
       'type = "command"',
       `command = ${JSON.stringify(command)}`,
-      `commandWindows = ${JSON.stringify(command)}`,
+      `commandWindows = ${JSON.stringify(commandWindows)}`,
       `timeout = ${CODEX_HOOK_TIMEOUT_MS}`,
       'async = false',
     );
@@ -757,8 +803,21 @@ export interface CodexHooksBlockRegion {
   orphanEndMarker: number | null;
   /** The region's text verbatim. */
   text: string;
-  /** The first `command` value inside the region (the bridge path), or null. */
+  /** The bridge path the first `command` value inside the region runs, or null. */
   commandPath: string | null;
+  /** The native binary that `command` runs the bridge with, or null for the
+   *  node form (and when there is no command). */
+  commandNative: string | null;
+}
+
+/** The bridge path and native binary of one hook command line, as
+ *  codexHookCommands writes it; null for any other line. */
+export function parseCodexHookCommand(command: string): { bridge: string; native: string | null } | null {
+  const node = /^node "(.*)"$/s.exec(command);
+  if (node) return { bridge: node[1], native: null };
+  const native = /^(?:"([^"]+)"|(\S+)) "(.*)"$/s.exec(command);
+  const binary = native ? native[1] ?? native[2] : null;
+  return native && binary && isCodexNativeBinary(binary) ? { bridge: native[3], native: binary } : null;
 }
 
 /** True for a table header the wmux block renders — the only ones it owns. */
@@ -819,14 +878,14 @@ export function findCodexHooksBlock(text: string):
       // exactly (incl. Windows backslash escapes).
       try {
         const command = JSON.parse(`"${m[1]}"`) as string;
-        const path = /^node "(.*)"$/s.exec(command)?.[1] ?? null;
-        return { ...found, commandPath: path };
+        const parsed = parseCodexHookCommand(command);
+        return { ...found, commandPath: parsed?.bridge ?? null, commandNative: parsed?.native ?? null };
       } catch {
-        return { ...found, commandPath: null };
+        return { ...found, commandPath: null, commandNative: null };
       }
     }
   }
-  return { ...found, commandPath: null };
+  return { ...found, commandPath: null, commandNative: null };
 }
 
 /**
@@ -836,18 +895,18 @@ export function findCodexHooksBlock(text: string):
  * malformed input, and on an unterminated marker pair — a block we cannot
  * bound is a block we must not rewrite.
  */
-export function upsertCodexHooksToml(text: string, bridgeScript: string): string {
-  return keepingBom(text, (bare) => upsertCodexHooksBare(bare, bridgeScript));
+export function upsertCodexHooksToml(text: string, bridgeScript: string, native: string | null = null): string {
+  return keepingBom(text, (bare) => upsertCodexHooksBare(bare, bridgeScript, native));
 }
 
-function upsertCodexHooksBare(text: string, bridgeScript: string): string {
+function upsertCodexHooksBare(text: string, bridgeScript: string, native: string | null): string {
   parseConfig(text, 'toml'); // abort on malformed rather than append to garbage
   const eol = detectEol(text);
   const block = findCodexHooksBlock(text);
   if (block && 'unterminated' in block) {
     throw new ConfigParseError('wmux hooks block is missing its end marker; remove it manually and re-run');
   }
-  const renderLines = renderCodexHooksBlockToml(bridgeScript).trimEnd().split('\n');
+  const renderLines = renderCodexHooksBlockToml(bridgeScript, native).trimEnd().split('\n');
   const original = text.split(/\r?\n/);
   let lines: string[];
   if (block) {
