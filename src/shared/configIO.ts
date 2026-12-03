@@ -766,6 +766,16 @@ export function codexHookCommands(bridgeScript: string, native: string | null = 
 }
 
 /**
+ * The native binary a block rendered for `native` actually runs on
+ * `platform`: Codex on Windows runs `commandWindows`, which keeps the node
+ * form for a binary path PowerShell would not run bare.
+ */
+export function codexHookRunsNative(bridgeScript: string, native: string | null, platform: NodeJS.Platform = process.platform): string | null {
+  const { command, commandWindows } = codexHookCommands(bridgeScript, native);
+  return parseCodexHookCommand(platform === 'win32' ? commandWindows : command)?.native ?? null;
+}
+
+/**
  * Render the wmux-owned `[[hooks.*]]` block. Without `native`, byte-identical
  * to `renderCodexHooksToml` in integrations/codex/hooks/wmuxHooks.mjs — the
  * lockstep test in __tests__/configIO.test.ts is what keeps them together.
@@ -807,8 +817,9 @@ export interface CodexHooksBlockRegion {
   text: string;
   /** The bridge path the first `command` value inside the region runs, or null. */
   commandPath: string | null;
-  /** The native binary that `command` runs the bridge with, or null for the
-   *  node form (and when there is no command). */
+  /** The native binary the block runs the bridge with on this platform
+   *  (`commandWindows` on Windows, `command` elsewhere), or null for the node
+   *  form (and when there is no such line). */
   commandNative: string | null;
 }
 
@@ -835,7 +846,7 @@ function isOwnCodexHooksHeader(line: string): boolean {
  * `{ unterminated: true }` so callers can refuse to touch it rather than
  * guess at a boundary.
  */
-export function findCodexHooksBlock(text: string):
+export function findCodexHooksBlock(text: string, platform: NodeJS.Platform = process.platform):
   | CodexHooksBlockRegion
   | { unterminated: true }
   | null {
@@ -873,21 +884,29 @@ export function findCodexHooksBlock(text: string):
   }
   const region = lines.slice(start, ownedEnd + 1);
   const found = { start, end: ownedEnd, orphanEndMarker, text: region.join('\n') };
-  for (const line of region) {
-    const m = line.match(/^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"\s*$/);
-    if (m) {
-      // Our own render JSON.stringify's the value, so JSON.parse reverses it
-      // exactly (incl. Windows backslash escapes).
+  // Our own render JSON.stringify's each value, so JSON.parse reverses it
+  // exactly (incl. Windows backslash escapes). The first of each key counts.
+  const firstValue = (key: string): { found: boolean; value: string | null } => {
+    const re = new RegExp(`^\\s*${key}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"\\s*$`);
+    for (const line of region) {
+      const m = line.match(re);
+      if (!m) continue;
       try {
-        const command = JSON.parse(`"${m[1]}"`) as string;
-        const parsed = parseCodexHookCommand(command);
-        return { ...found, commandPath: parsed?.bridge ?? null, commandNative: parsed?.native ?? null };
+        return { found: true, value: JSON.parse(`"${m[1]}"`) as string };
       } catch {
-        return { ...found, commandPath: null, commandNative: null };
+        return { found: true, value: null };
       }
     }
-  }
-  return { ...found, commandPath: null, commandNative: null };
+    return { found: false, value: null };
+  };
+  const command = firstValue('command');
+  if (!command.found) return { ...found, commandPath: null, commandNative: null };
+  const parsed = command.value === null ? null : parseCodexHookCommand(command.value);
+  const windows = firstValue('commandWindows');
+  const runs = platform === 'win32' && windows.found
+    ? (windows.value === null ? null : parseCodexHookCommand(windows.value)?.native ?? null)
+    : parsed?.native ?? null;
+  return { ...found, commandPath: parsed?.bridge ?? null, commandNative: runs };
 }
 
 /**

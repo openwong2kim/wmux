@@ -8,6 +8,7 @@ import * as path from 'path';
 import {
   parseConfig,
   codexHookCommands,
+  codexHookRunsNative,
   parseCodexHookCommand,
   renderCodexHooksBlockToml,
   upsertCodexHooksToml,
@@ -142,6 +143,24 @@ describe('the native hooks block in config.toml', () => {
     const block = findCodexHooksBlock(nativeForm);
     expect(block && !('unterminated' in block) && block.commandNative).toBe(POSIX_NATIVE);
     expect(upsertCodexHooksToml(nativeForm, POSIX_BRIDGE)).toBe(nodeForm);
+  });
+});
+
+describe('what a block runs on each platform', () => {
+  it('reads commandWindows on Windows, where a spaced path keeps node', () => {
+    const spaced = upsertCodexHooksToml('', SPACED_BRIDGE, SPACED_NATIVE);
+    const on = (text: string, platform: NodeJS.Platform) => {
+      const block = findCodexHooksBlock(text, platform);
+      return block && !('unterminated' in block) ? block.commandNative : 'none';
+    };
+    expect(on(spaced, 'win32')).toBeNull();
+    expect(on(spaced, 'darwin')).toBe(SPACED_NATIVE);
+    const plain = upsertCodexHooksToml('', WIN_BRIDGE, WIN_NATIVE);
+    expect(on(plain, 'win32')).toBe(WIN_NATIVE);
+    expect(codexHookRunsNative(SPACED_BRIDGE, SPACED_NATIVE, 'win32')).toBeNull();
+    expect(codexHookRunsNative(SPACED_BRIDGE, SPACED_NATIVE, 'linux')).toBe(SPACED_NATIVE);
+    expect(codexHookRunsNative(WIN_BRIDGE, WIN_NATIVE, 'win32')).toBe(WIN_NATIVE);
+    expect(codexHookRunsNative(WIN_BRIDGE, null, 'win32')).toBeNull();
   });
 });
 

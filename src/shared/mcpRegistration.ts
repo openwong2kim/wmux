@@ -14,6 +14,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import {
   MCP_TARGETS,
   WMUX_SERVER_KEY,
@@ -42,6 +44,7 @@ import {
   upsertNotifyToml,
   removeNotifyToml,
   codexVersionSupportsHooks,
+  codexHookRunsNative,
   findCodexHooksBlock,
   removeCodexHooksToml,
   upsertCodexHooksToml,
@@ -441,17 +444,64 @@ export interface RegisterNotifyResult {
 
 const norm = (p: string): string => p.replace(/\\/g, '/');
 
+/** What `wmux-native codex --self-test` prints: the SHA-256 (CRLF read as LF)
+ *  of each bridge the binary was ported from. */
+const CODEX_SELF_TEST = /^wmux-codex protocol 1 hooks ([0-9a-f]{64}) notify ([0-9a-f]{64}) thread ([0-9a-f]{64})$/;
+const CODEX_SELF_TEST_TIMEOUT_MS = 5000;
+
+function lfSha256(file: string): string | null {
+  try {
+    const text = fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n');
+    return createHash('sha256').update(Buffer.from(text, 'latin1')).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Which Codex entries may run `binary`: each one whose bridge, and the
+ *  thread module beside it, are the files the binary was ported from. Runs
+ *  the binary's self-test once; anything else (it does not start, times out,
+ *  prints something else) passes nothing. */
+export function checkCodexNativePins(
+  binary: string,
+  bridges: { hooks?: string; notify?: string; thread: string },
+): { hooks: boolean; notify: boolean; reason: string | null } {
+  const none = (reason: string) => ({ hooks: false, notify: false, reason });
+  if (!fs.existsSync(binary)) return none('not installed');
+  const run = spawnSync(binary, ['codex', '--self-test'], {
+    encoding: 'utf8', timeout: CODEX_SELF_TEST_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (run.error || run.status !== 0) return none(`self-test did not run (${run.error?.message ?? `exit ${run.status}`})`);
+  const pins = CODEX_SELF_TEST.exec(run.stdout.trim());
+  if (!pins) return none('self-test answered something else');
+  const thread = lfSha256(bridges.thread) === pins[3];
+  const hooks = thread && !!bridges.hooks && lfSha256(bridges.hooks) === pins[1];
+  const notify = thread && !!bridges.notify && lfSha256(bridges.notify) === pins[2];
+  return { hooks, notify, reason: hooks && notify ? null : 'ported from other bridges than the ones installed' };
+}
+
+const threadBeside = (script: string): string => path.join(path.dirname(script), 'wmux-codex-thread.mjs');
+
 /**
  * Which program a wmux Codex entry should run. `native` is the native bridge
  * to name (it passed its pin check), null is node. Undefined means the caller
- * has not checked: whatever form is in place stays, unless it names a native
- * binary that is gone, which would fail every event; that entry goes back to
- * node.
+ * has not checked (the app's boot registration): the form in place stays,
+ * unless it names a native binary that is gone, or one that was not ported
+ * from the bridge the entry runs (the bridge was just refreshed, the binary
+ * was not). Such an entry goes back to node.
  */
-function desiredRuntime(current: string | null, native: string | null | undefined): string | null {
+function desiredRuntime(
+  current: string | null,
+  native: string | null | undefined,
+  passes: (binary: string) => boolean,
+): string | null {
   if (native !== undefined) return native;
-  return current && !fs.existsSync(current) ? null : current;
+  return current && (!fs.existsSync(current) || !passes(current)) ? null : current;
 }
+
+/** The Codex entries' own copy (lifecycleIntegrations' codexNativeBasename),
+ *  which no older wmux refreshes, unlike the shared `wmux-native`. */
+const isCodexNativeCopy = (binary: string): boolean => /(?:^|[\\/])wmux-codex-native(?:\.exe)?$/i.test(binary);
 
 const sameProgram = (a: string | null, b: string | null): boolean => norm(a ?? '') === norm(b ?? '');
 
@@ -503,7 +553,8 @@ export function registerCodexNotify(home: string, notifyScript: string, native?:
   }
   const notify = slot.notify;
   const current = codexNotifyNativeBinary(notify);
-  const runtime = desiredRuntime(current, native);
+  const runtime = desiredRuntime(current, native,
+    (binary) => checkCodexNativePins(binary, { notify: notifyScript, thread: threadBeside(notifyScript) }).notify);
   if (isWmuxOwnedNotify(notify) && norm(notify?.[1] ?? '') === norm(notifyScript) && sameProgram(current, runtime)) {
     return { configPath, skipped: null, wrote: false }; // already current — idempotent
   }
@@ -721,7 +772,10 @@ export function registerCodexHooks(
     return { configPath, skipped: 'foreign', wrote: false };
   }
   const current = block ? block.commandNative : null;
-  let runtime = desiredRuntime(current, native);
+  // What a render for that binary would actually run here: on Windows a path
+  // with a space keeps node in `commandWindows`.
+  let runtime = codexHookRunsNative(bridgeScript, desiredRuntime(current, native,
+    (binary) => checkCodexNativePins(binary, { hooks: bridgeScript, thread: threadBeside(bridgeScript) }).hooks));
   const structureCurrent = !!block && !!block.commandPath
     && block.commandPath.replace(/\\/g, '/') === bridgeScript.replace(/\\/g, '/')
     && CODEX_HOOK_EVENTS.every((event) =>
@@ -729,10 +783,13 @@ export function registerCodexHooks(
   // Codex trusts a hook by a hash of its definition, so a new command line is
   // untrusted until the operator approves it again, and until then it runs
   // nothing, silently. A block that has fired since it was written is trusted
-  // and working: it keeps its runtime, as long as that runtime still exists.
-  // Only a block not yet approved (or one whose binary is gone) switches.
-  if (structureCurrent && !sameProgram(current, runtime)
-    && (!current || fs.existsSync(current)) && hooksFiredSinceInstall()) {
+  // and working, so it keeps its runtime when that runtime still works on its
+  // own: node, or the Codex entries' own native copy, which hands every run
+  // to node when its pins no longer match. A block naming any other binary
+  // (the shared wmux-native an older wmux may replace), or one that is gone,
+  // switches anyway.
+  const keepsWorking = !current || (isCodexNativeCopy(current) && fs.existsSync(current));
+  if (structureCurrent && !sameProgram(current, runtime) && keepsWorking && hooksFiredSinceInstall()) {
     runtime = current;
   }
   if (structureCurrent && sameProgram(current, runtime)) {

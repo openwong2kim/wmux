@@ -177,6 +177,54 @@ describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form',
     expect(hookBlock().native).toBeNull();
   });
 
+  it('a caller that does not check drops a native entry its refreshed bridge no longer matches', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    // The app's boot registration refreshed the bridge; the copy is older.
+    fs.appendFileSync(paths.codex.destinationPath, '\n// a newer wmux\n');
+    expect(registerCodexNotify(home, paths.codex.destinationPath).wrote).toBe(true);
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+  });
+
+  it('a hooks block Codex runs on the native copy stays on it when the pins stop matching: the copy hands runs to node', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    logFiring();
+    const again = installLifecycleIntegrations(pathsWith(fakeNative(home, { hooks: '1'.repeat(64) })), { codexVersionOutput: VERSION_OK });
+    expect(again.codexNative.hooks).toBeNull();
+    expect(again.codexHooks?.wrote).toBe(false);
+    expect(hookBlock().native).toBe(out.codexNative.hooks);
+  });
+
+  it('never runs a destination wmux does not own', () => {
+    writeCodexConfig('model = "o3"\n');
+    const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const marker = path.join(home, 'ran');
+    fs.writeFileSync(dest, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ hooks: null, notify: null });
+    expect(out.codexNative.copy?.state).toBe('foreign');
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('an isolated instance leaves the entries\' runtime as it is and copies nothing', () => {
+    writeCodexConfig('model = "o3"\n');
+    process.env.WMUX_DATA_SUFFIX = '-iso';
+    const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ copy: null, hooks: undefined, notify: undefined });
+    expect(fs.existsSync(path.join(home, '.wmux', 'hooks', codexNativeBasename()))).toBe(false);
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+  });
+
+  it('copies nothing when Codex is not set up', () => {
+    const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ copy: null, reason: 'Codex is not set up' });
+    expect(fs.existsSync(path.join(home, '.wmux', 'hooks', codexNativeBasename()))).toBe(false);
+  });
+
   it('a caller that does not check keeps a working native entry as it is', () => {
     writeCodexConfig('model = "o3"\n');
     const paths = pathsWith(fakeNative(home));
