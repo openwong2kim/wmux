@@ -1,7 +1,8 @@
 // The native row scan AgentDetector uses when the terminal core offers it
-// (`line-scan-v1`, core/wmux-term/src/line_scan.rs). The detector keeps all
-// of its state and its TS row split: the scan only tells it which rows can
-// matter, and any error puts that detector back on the TS split for good.
+// (`line-scan-v2`, core/wmux-term/src/line_scan.rs). The detector keeps its
+// state and its TS row split; the scan tells it which rows can matter, and
+// keeps the approval hint tail, telling it which reads may draw a hint. Any
+// error puts that detector back on the TS split for good.
 import { createNativeCircuit, type CircuitTicket } from '../../daemon/nativeCircuit';
 import { loadNativeTerminalCore, nativeCorePath, reportNativeFallback } from '../../shared/nativeTerminalCore';
 
@@ -10,10 +11,23 @@ export const SCAN_DONE = 0;
 export const SCAN_SKIPPED_NONBLANK = 1;
 export const SCAN_FRAME_END = 2;
 export const SCAN_TAIL_GATE = 4;
+/** `push` modes and results. */
+export const SCAN_PUSH_HINTS = 1;
+export const SCAN_PUSH_ROWS = 2;
+export const SCAN_HINT = 1;
 
 export interface NativeLineScanner {
-  /** Appends a read after the detector appended it and cut `dropped` units off the front; `prior` is its buffer length before. */
-  push(data: string, dropped: number, prior: number): void;
+  /**
+   * A read, into the hint tail (SCAN_PUSH_HINTS) and onto the rows
+   * (SCAN_PUSH_ROWS; `prior` is the detector's buffer length before it, and
+   * rows out of step are not taken). SCAN_HINT: its new text may end a hint.
+   */
+  push(data: string, prior: number, mode: number): number;
+  /** The detector's MAX_BUFFER cut. */
+  drop(units: number): void;
+  /** The last pushed read's hint text, and where its new part starts. */
+  hintProbe(): { probe: string; previousLength: number };
+  resetHints(): void;
   /** The next row that may matter: writes [start, end, sepEnd, flags] into `out`; returns 1, or SCAN_DONE with out[0] the units the rows took. */
   next(out: Float64Array, frameMode: boolean, mask: number, all: boolean): number;
   readonly pendingUnits: number;
@@ -21,7 +35,7 @@ export interface NativeLineScanner {
 }
 
 interface LineScanCore {
-  NativeLineScanner?: new (gateHints: string[], patternHints: string[][]) => NativeLineScanner;
+  NativeLineScanner?: new (gateHints: string[], patternHints: string[][], hintFinals: string[]) => NativeLineScanner;
   nativeLineScanCriticalLabels?: () => string[];
   nativeLineScanCritical?: (text: string) => boolean;
 }
@@ -42,16 +56,16 @@ function modulePath(): string | undefined {
  * A native scanner for one detector, or null: WMUX_DETECTOR_SCAN=ts, a core
  * without `line-scan-v1`, or a circuit open after a recent error.
  */
-export function openLineScanner(gateHints: string[], patternHints: string[][]): LineScanHandle | null {
+export function openLineScanner(gateHints: string[], patternHints: string[][], hintFinals: string[]): LineScanHandle | null {
   if (process.env.WMUX_DETECTOR_SCAN === 'ts') return null;
   const path = modulePath();
   const ticket = circuit.admit(path, Date.now());
   if (!ticket) return null;
   let scanner: NativeLineScanner;
   try {
-    const core = loadNativeTerminalCore('line-scan-v1') as unknown as LineScanCore;
+    const core = loadNativeTerminalCore('line-scan-v2') as unknown as LineScanCore;
     if (typeof core.NativeLineScanner !== 'function') throw new Error('Native terminal core lacks the line scanner');
-    scanner = new core.NativeLineScanner(gateHints, patternHints);
+    scanner = new core.NativeLineScanner(gateHints, patternHints, hintFinals);
   } catch {
     fail(ticket);
     return null;
@@ -68,7 +82,7 @@ function fail(ticket: CircuitTicket): void {
 /** The core's critical check and the labels it covers, for the parity tests; null without the core. */
 export function nativeLineScanCritical(): { labels: string[]; matches: (text: string) => boolean } | null {
   try {
-    const core = loadNativeTerminalCore('line-scan-v1') as unknown as LineScanCore;
+    const core = loadNativeTerminalCore('line-scan-v2') as unknown as LineScanCore;
     if (!core.nativeLineScanCriticalLabels || !core.nativeLineScanCritical) return null;
     return { labels: core.nativeLineScanCriticalLabels(), matches: core.nativeLineScanCritical };
   } catch {

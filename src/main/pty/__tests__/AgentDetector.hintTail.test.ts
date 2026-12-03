@@ -89,11 +89,16 @@ describe('the approval hint tail', () => {
 
 describe('an escape left open', () => {
   it('is held to the last 4 KB however long it runs (an inline image streamed over many reads)', () => {
+    // The TS tail (the native scan keeps its own: line_scan.rs tests it).
+    const previous = process.env.WMUX_DETECTOR_SCAN;
+    process.env.WMUX_DETECTOR_SCAN = 'ts';
     const det = new AgentDetector();
+    if (previous === undefined) delete process.env.WMUX_DETECTOR_SCAN;
+    else process.env.WMUX_DETECTOR_SCAN = previous;
     det.feed('\u001b]1337;File=inline=1:');
     const chunk = 'QUJD'.repeat(1024);
     for (let i = 0; i < 200; i++) det.feed(chunk);
-    const held = (det as unknown as { approvalHintOpen: string }).approvalHintOpen;
+    const held = (det as unknown as { hintTail: { open: string } }).hintTail.open;
     expect(held.length).toBeLessThanOrEqual(4096);
     // Its end still closes it, and a question after it is newly drawn.
     det.seedTrustedIdentity('claude', det.getIdentityEpoch());

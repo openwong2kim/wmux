@@ -135,9 +135,12 @@ vi.mock('../AgentDetector', async (importOriginal) => {
 
     constructor(options: ConstructorParameters<typeof RealDetector>[0] = {}) {
       super(options);
-      if ((this as unknown as { lineScan: unknown }).lineScan === null) throw new Error('the parity detector did not get the native path');
+      // A test may ask for the TS split itself (WMUX_DETECTOR_SCAN=ts): then both are TS.
+      if ((this as unknown as { lineScan: unknown }).lineScan === null && process.env.WMUX_DETECTOR_SCAN !== 'ts') {
+        throw new Error('the parity detector did not get the native path');
+      }
       this.ts = make(Real, options, 'ts');
-      this.cutNative = make(Real, options, 'native');
+      this.cutNative = make(Real, options, process.env.WMUX_DETECTOR_SCAN === 'ts' ? 'ts' : 'native');
       this.cutTs = make(Real, options, 'ts');
       this.logs = [record(this), record(this.ts), record(this.cutNative), record(this.cutTs)];
       this.next = rng(seed++);

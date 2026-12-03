@@ -57,8 +57,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         "ring-read-tail-v1".into(),
         "output-chunk-v1".into(),
         "output-interpreter-v1".into(),
-        // `NativeLineScanner`: the AgentDetector's row split, strip and prefilter.
-        "line-scan-v1".into(),
+        // `NativeLineScanner`: the AgentDetector's row split, strip and
+        // prefilter, and its approval hint tail (`push` modes, `hintProbe`).
+        "line-scan-v2".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
         "console-owner-v1".into(),

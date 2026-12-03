@@ -25,6 +25,7 @@ use crate::fallible::{self, AllocFailed, CallError, CallResult};
 
 const PENDING: &str = "the detector's unsplit output";
 const CLEAN: &str = "a row without its escapes";
+const HINT_TEXT: &str = "the approval hint text";
 
 /// A row returned, or the end of the buffer (`next`).
 pub(crate) const KIND_DONE: u32 = 0;
@@ -34,6 +35,21 @@ pub(crate) const SKIPPED_NONBLANK: u32 = 1;
 pub(crate) const FRAME_END: u32 = 2;
 /// With KIND_DONE: the rest of the buffer holds a gate hint.
 pub(crate) const TAIL_GATE: u32 = 4;
+
+/// `push` modes: add the read to the hint tail, to the rows.
+pub(crate) const PUSH_HINTS: u32 = 1;
+pub(crate) const PUSH_ROWS: u32 = 2;
+/// `push` results: the read's new text may end an approval hint (read it
+/// with `hint_probe`); the rows were not taken, being out of step with the
+/// detector's buffer.
+pub(crate) const HINT: u32 = 1;
+pub(crate) const ROWS_OUT_OF_STEP: u32 = 2;
+
+/// The stripped text the hint tail keeps (the detector's APPROVAL_HINT_TAIL).
+const HINT_TAIL: usize = 4096;
+/// How far before the new text a final piece of a hint is looked for: more
+/// than the longest one, so one that ends in the new text is found whole.
+const HINT_REACH: usize = 16;
 
 /// The frame end (`ESC[?2026l`) that also ends a row in frame mode.
 const FRAME_END_SEQ: &[u8] = b"\x1b[?2026l";
@@ -61,6 +77,17 @@ pub(crate) struct LineScan {
     /// A non-blank row was skipped since the last result.
     skipped_nonblank: bool,
     clean: String,
+    /// The detector's approval hint tail (AgentDetector.ts, advanceHintTail):
+    /// stripped text kept, the raw escape left open, and its length as text
+    /// (UTF-16 units, its unfinished end left out).
+    hint_finals: Option<AhoCorasick>,
+    hint_tail: String,
+    hint_tail_units: usize,
+    hint_open: String,
+    hint_open_len: usize,
+    /// The last read's hint text and where its new part starts.
+    probe: String,
+    probe_previous: usize,
 }
 
 /// What `next` found.
@@ -87,7 +114,7 @@ fn matcher(hints: &[String]) -> CallResult<Option<AhoCorasick>> {
 }
 
 impl LineScan {
-    pub(crate) fn new(gate_hints: &[String], pattern_hints: &[Vec<String>]) -> CallResult<Self> {
+    pub(crate) fn new(gate_hints: &[String], pattern_hints: &[Vec<String>], hint_finals: &[String]) -> CallResult<Self> {
         if pattern_hints.len() > 32 {
             return Err(CallError::reason("At most 32 pattern hint sets"));
         }
@@ -105,7 +132,106 @@ impl LineScan {
             cursor_units: 0,
             skipped_nonblank: false,
             clean: String::new(),
+            hint_finals: matcher(hint_finals)?,
+            hint_tail: String::new(),
+            hint_tail_units: 0,
+            hint_open: String::new(),
+            hint_open_len: 0,
+            probe: String::new(),
+            probe_previous: 0,
         })
+    }
+
+    /// Forgets the hint tail (the detector's invalidateApprovalScreen).
+    pub(crate) fn reset_hints(&mut self) {
+        self.hint_tail.clear();
+        self.hint_tail_units = 0;
+        self.hint_open.clear();
+        self.hint_open_len = 0;
+    }
+
+    /// The last pushed read's hint text and where its new part starts.
+    pub(crate) fn hint_probe(&self) -> (&str, usize) {
+        (&self.probe, self.probe_previous)
+    }
+
+    /// advanceHintTail: adds a read to the hint tail, keeps the text the hints
+    /// read in `probe`, and says whether its new part may end one: one of the
+    /// final pieces (`hint_finals`) in it or just before it.
+    fn advance_hints(&mut self, data: &str) -> CallResult<bool> {
+        let previous = self.hint_tail_units + self.hint_open_len;
+        let tail_bytes = self.hint_tail.len();
+        let old_open_len = self.hint_open_len;
+        let mut raw = std::mem::take(&mut self.hint_open);
+        fallible::try_push_str(&mut raw, data, HINT_TEXT)?;
+        let bytes = raw.as_bytes();
+        let raw_units = utf16_len(bytes);
+        let mut open_at = open_escape_start(bytes);
+        // A cut inside a surrogate pair leaves one half on each side, one
+        // unit each: here one U+FFFD each.
+        let mut halves = None;
+        if utf16_len(&bytes[open_at..]) > HINT_TAIL {
+            let want = raw_units - HINT_TAIL;
+            let (at, seen) = byte_at_unit(bytes, want);
+            open_at = at;
+            if seen < want {
+                halves = Some(at + raw[at..].chars().next().map_or(0, char::len_utf8));
+            }
+        }
+        self.probe.clear();
+        fallible::try_reserve_str(&mut self.probe, self.hint_tail.len() + raw.len() + 3, HINT_TEXT)?;
+        self.probe.push_str(&self.hint_tail);
+        strip_into(&raw[..open_at], &mut self.clean)?;
+        self.probe.push_str(&self.clean);
+        let mut settled_units = self.hint_tail_units + utf16_len(self.clean.as_bytes());
+        let open = match halves {
+            Some(after) => {
+                self.probe.push('\u{FFFD}');
+                settled_units += 1;
+                let mut open = String::new();
+                fallible::try_reserve_str(&mut open, raw.len() - after + 3, HINT_TEXT)?;
+                open.push('\u{FFFD}');
+                open.push_str(&raw[after..]);
+                open
+            }
+            None => {
+                raw.drain(..open_at);
+                raw
+            }
+        };
+        let settled = self.probe.len();
+        strip_into(&open, &mut self.clean)?;
+        let open_text_units = utf16_len(self.clean.as_bytes());
+        self.probe.push_str(&self.clean);
+        // Where the new text starts: past the kept tail and the old open
+        // escape's text (counted from the end of the tail, not walked from the
+        // start), then HINT_REACH units back.
+        let (into, _) = byte_at_unit(&self.probe.as_bytes()[tail_bytes..], old_open_len);
+        let from = back_units(self.probe.as_bytes(), tail_bytes + into, HINT_REACH);
+        let hint = self.hint_finals.as_ref().is_some_and(|f| f.is_match(&self.probe[from..]));
+        // The tail: the settled text's last HINT_TAIL units.
+        self.hint_tail.clear();
+        fallible::try_reserve_str(&mut self.hint_tail, settled.min(4 * HINT_TAIL), HINT_TEXT)?;
+        if settled_units > HINT_TAIL {
+            let want = settled_units - HINT_TAIL;
+            let (at, seen) = byte_at_unit(&self.probe.as_bytes()[..settled], want);
+            if seen < want {
+                self.hint_tail.push('\u{FFFD}');
+                let after = at + self.probe[at..].chars().next().map_or(0, char::len_utf8);
+                self.hint_tail.push_str(&self.probe[after..settled]);
+            } else {
+                self.hint_tail.push_str(&self.probe[at..settled]);
+            }
+            self.hint_tail_units = HINT_TAIL;
+        } else {
+            self.hint_tail.push_str(&self.probe[..settled]);
+            self.hint_tail_units = settled_units;
+        }
+        self.hint_open_len = open_text_units - utf16_len(&open.as_bytes()[open.len() - unfinished_escape_len(open.as_bytes())..]);
+        self.hint_open = open;
+        self.probe_previous = previous;
+        shrink(&mut self.hint_open);
+        Ok(hint)
     }
 
     pub(crate) fn pending_units(&self) -> usize {
@@ -120,24 +246,37 @@ impl LineScan {
         self.skipped_nonblank = false;
     }
 
-    /// Appends a read, after dropping `dropped` units from the front (the
-    /// detector's MAX_BUFFER cut, made after it appended). `prior` is the
-    /// detector's buffer length before the read: a mismatch means the two
-    /// buffers went apart, and the call fails rather than misplace a row.
-    pub(crate) fn push(&mut self, data: &str, dropped: usize, prior: usize) -> CallResult<()> {
-        // A read the detector left unfinished (a callback threw in its row
-        // loop) keeps its whole buffer, and the detector reads it again from
-        // the start: so does the scan.
-        self.cursor = 0;
-        self.cursor_units = 0;
-        self.skipped_nonblank = false;
-        if prior != self.pending_units {
-            return Err(CallError::reason("The line scan lost step with the detector's buffer"));
+    /// Takes a read: into the hint tail (PUSH_HINTS), and onto the rows
+    /// (PUSH_ROWS). `prior` is the detector's buffer length before the read;
+    /// a mismatch means the two buffers went apart, and the rows are left
+    /// for the detector to give again (ROWS_OUT_OF_STEP), never misplaced.
+    pub(crate) fn push(&mut self, data: &str, prior: usize, mode: u32) -> CallResult<u32> {
+        let mut flags = 0;
+        if mode & PUSH_HINTS != 0 && self.advance_hints(data)? {
+            flags |= HINT;
         }
-        fallible::try_push_str(&mut self.pending, data, PENDING)?;
-        self.pending_units += utf16_len(data.as_bytes());
+        if mode & PUSH_ROWS != 0 {
+            // A read the detector left unfinished (a callback threw in its row
+            // loop) keeps its whole buffer, and the detector reads it again
+            // from the start: so does the scan.
+            self.cursor = 0;
+            self.cursor_units = 0;
+            self.skipped_nonblank = false;
+            if prior != self.pending_units {
+                flags |= ROWS_OUT_OF_STEP;
+            } else {
+                fallible::try_push_str(&mut self.pending, data, PENDING)?;
+                self.pending_units += utf16_len(data.as_bytes());
+            }
+        }
+        Ok(flags)
+    }
+
+    /// Drops `dropped` units from the front of the rows (the detector's
+    /// MAX_BUFFER cut).
+    pub(crate) fn drop_front(&mut self, dropped: usize) -> CallResult<()> {
         if dropped > 0 {
-            if dropped > self.pending_units {
+            if dropped > self.pending_units || self.cursor != 0 {
                 return Err(CallError::reason("The line scan was asked to drop more than it holds"));
             }
             let (at, units) = byte_at_unit(self.pending.as_bytes(), dropped);
@@ -150,6 +289,7 @@ impl LineScan {
                 self.pending.replace_range(..after, "\u{FFFD}");
             }
             self.pending_units -= dropped;
+            shrink(&mut self.pending);
         }
         Ok(())
     }
@@ -235,6 +375,40 @@ impl LineScan {
     }
 }
 
+/// The detector's unfinishedEscapeLength, in bytes: the escape at the very
+/// end of `bytes` a later read may still finish (`UNFINISHED_ESCAPE`). No ESC
+/// can follow the one that starts it, so it starts at the last ESC.
+fn unfinished_escape_len(bytes: &[u8]) -> usize {
+    let Some(at) = memchr::memrchr(0x1b, bytes) else { return 0 };
+    let rest = &bytes[at + 1..];
+    let open = match rest.first() {
+        None => true,
+        Some(b'[') => {
+            let params = rest[1..].iter().take_while(|b| (0x30..=0x3f).contains(*b)).count();
+            rest[1 + params..].iter().all(|b| (0x20..=0x2f).contains(b))
+        }
+        Some(b']') => rest[1..].iter().all(|&b| b != 0x07 && b != 0x1b),
+        Some(b'(') => rest.len() == 1,
+        Some(_) => false,
+    };
+    if open {
+        bytes.len() - at
+    } else {
+        0
+    }
+}
+
+/// The detector's openEscapeStart, in bytes: the unfinished escape at the
+/// end, or an OSC no BEL has closed yet, whichever starts first.
+fn open_escape_start(bytes: &[u8]) -> usize {
+    let unfinished = bytes.len() - unfinished_escape_len(bytes);
+    let after_bel = memchr::memrchr(0x07, bytes).map_or(0, |bel| bel + 1);
+    match memchr::memmem::find(&bytes[after_bel..], b"\x1b]") {
+        Some(osc) if after_bel + osc < unfinished => after_bel + osc,
+        _ => unfinished,
+    }
+}
+
 /// Gives back most of a buffer far larger than what it holds (SHRINK_ABOVE).
 fn shrink(s: &mut String) {
     if s.capacity() > SHRINK_ABOVE && s.len() < s.capacity() / 4 {
@@ -273,6 +447,21 @@ fn row_end(bytes: &[u8], from: usize, frame_mode: bool) -> Option<(usize, usize,
 /// the BMP (a four-byte sequence).
 fn utf16_len(bytes: &[u8]) -> usize {
     bytes.iter().map(|&b| usize::from(b & 0xC0 != 0x80) + usize::from(b >= 0xF0)).sum()
+}
+
+/// The byte offset `units` UTF-16 units before byte `at` of `bytes` (a
+/// character boundary), or 0.
+fn back_units(bytes: &[u8], at: usize, units: usize) -> usize {
+    let mut at = at;
+    let mut left = units;
+    while at > 0 && left > 0 {
+        at -= 1;
+        // A character's first byte: count it, two units for one outside the BMP.
+        if bytes[at] & 0xC0 != 0x80 {
+            left = left.saturating_sub(1 + usize::from(bytes[at] >= 0xF0));
+        }
+    }
+    at
 }
 
 /// The byte offset of UTF-16 unit `units` in `bytes`, or of the character
@@ -603,6 +792,12 @@ mod binding {
     /// The longest read `push` takes, in UTF-8 bytes.
     const MAX_PUSH_BYTES: usize = 256 * 1024 * 1024;
 
+    #[napi(object)]
+    pub struct HintProbe {
+        pub probe: String,
+        pub previous_length: f64,
+    }
+
     /// The scan of one detector. `next` writes [start, end, sepEnd, flags]
     /// into `out` and returns the kind (0 done, 1 row).
     #[napi]
@@ -613,14 +808,32 @@ mod binding {
     #[napi]
     impl NativeLineScanner {
         #[napi(constructor, catch_unwind)]
-        pub fn new(gate_hints: Vec<String>, pattern_hints: Vec<Vec<String>>) -> Result<Self, ErrorCode> {
-            Ok(Self { inner: LineScan::new(&gate_hints, &pattern_hints)? })
+        pub fn new(gate_hints: Vec<String>, pattern_hints: Vec<Vec<String>>, hint_finals: Vec<String>) -> Result<Self, ErrorCode> {
+            Ok(Self { inner: LineScan::new(&gate_hints, &pattern_hints, &hint_finals)? })
+        }
+
+        /// The read into the hint tail and/or the rows (`mode`); returns the flags.
+        #[napi(catch_unwind)]
+        pub fn push(&mut self, data: JsString, prior: f64, mode: u32) -> Result<u32, ErrorCode> {
+            let data = read_string(&data)?;
+            Ok(self.inner.push(&data, units(prior)?, mode)?)
         }
 
         #[napi(catch_unwind)]
-        pub fn push(&mut self, data: JsString, dropped: f64, prior: f64) -> Result<(), ErrorCode> {
-            let data = read_string(&data)?;
-            Ok(self.inner.push(&data, units(dropped)?, units(prior)?)?)
+        pub fn drop(&mut self, dropped: f64) -> Result<(), ErrorCode> {
+            Ok(self.inner.drop_front(units(dropped)?)?)
+        }
+
+        /// The last pushed read's hint text and where its new part starts.
+        #[napi(catch_unwind)]
+        pub fn hint_probe(&self) -> HintProbe {
+            let (probe, previous) = self.inner.hint_probe();
+            HintProbe { probe: probe.to_owned(), previous_length: previous as f64 }
+        }
+
+        #[napi(catch_unwind)]
+        pub fn reset_hints(&mut self) {
+            self.inner.reset_hints();
         }
 
         #[napi(catch_unwind)]
@@ -706,12 +919,12 @@ mod tests {
     fn scan(gate: &[&str], patterns: &[&[&str]]) -> LineScan {
         let gate: Vec<String> = gate.iter().map(|s| s.to_string()).collect();
         let patterns: Vec<Vec<String>> = patterns.iter().map(|p| p.iter().map(|s| s.to_string()).collect()).collect();
-        LineScan::new(&gate, &patterns).unwrap()
+        LineScan::new(&gate, &patterns, &[]).unwrap()
     }
 
     fn rows(s: &mut LineScan, data: &str, frame: bool, mask: u32, all: bool) -> Vec<(u32, usize, usize, usize, u32)> {
         let prior = s.pending_units();
-        s.push(data, 0, prior).unwrap();
+        s.push(data, prior, PUSH_ROWS).unwrap();
         let mut out = Vec::new();
         loop {
             let n = s.next(frame, mask, all).unwrap();
@@ -784,22 +997,24 @@ mod tests {
     #[test]
     fn counts_utf16_units_and_keeps_step_through_a_cut() {
         let mut s = scan(&[], &[]);
-        s.push("é😀x", 0, 0).unwrap();
+        s.push("é😀x", 0, PUSH_ROWS).unwrap();
         assert_eq!(s.pending_units(), 4);
         // Cutting inside the surrogate pair leaves one unit standing for its low half.
-        s.push("y", 2, 4).unwrap();
+        s.push("y", 4, PUSH_ROWS).unwrap();
+        s.drop_front(2).unwrap();
         assert_eq!(s.pending_units(), 3);
         assert_eq!(s.pending, "\u{FFFD}xy");
-        assert!(s.push("z", 0, 7).is_err(), "a wrong prior length is refused");
+        assert_eq!(s.push("z", 7, PUSH_ROWS).unwrap(), ROWS_OUT_OF_STEP, "a wrong prior length takes nothing");
+        assert_eq!(s.pending_units(), 3);
     }
 
     #[test]
     fn a_read_left_unfinished_is_read_again_from_the_start() {
         let mut s = scan(&[], &[]);
-        s.push("a\nb\n", 0, 0).unwrap();
+        s.push("a\nb\n", 0, PUSH_ROWS).unwrap();
         assert_eq!(s.next(false, 0, true).unwrap().kind, KIND_ROW);
         // The detector's loop stopped there (a callback threw); its buffer is the whole read.
-        s.push("c\n", 0, 4).unwrap();
+        s.push("c\n", 4, PUSH_ROWS).unwrap();
         let first = s.next(false, 0, true).unwrap();
         assert_eq!((first.kind, first.start, first.end), (KIND_ROW, 0, 1));
     }
@@ -808,10 +1023,74 @@ mod tests {
     fn gives_back_the_room_of_a_large_read() {
         let mut s = scan(&[], &[]);
         let big = "x".repeat(1 << 20);
-        s.push(&big, (1 << 20) - 100, 0).unwrap();
+        s.push(&big, 0, PUSH_ROWS).unwrap();
+        s.drop_front((1 << 20) - 100).unwrap();
         assert_eq!(s.next(false, 0, false).unwrap().kind, KIND_DONE);
         assert!(s.pending.capacity() <= SHRINK_ABOVE, "{}", s.pending.capacity());
         assert_eq!(s.pending_units(), 100);
+    }
+
+    fn hints(finals: &[&str]) -> LineScan {
+        let finals: Vec<String> = finals.iter().map(|s| s.to_string()).collect();
+        LineScan::new(&[], &[], &finals).unwrap()
+    }
+
+    #[test]
+    fn keeps_the_hint_tail_as_the_detector_does() {
+        let mut s = hints(&["proceed?"]);
+        // The title's OSC spans three reads: held open, then stripped whole.
+        assert_eq!(s.push("ab\x1b]0;ti", 0, PUSH_HINTS).unwrap(), 0);
+        assert_eq!(s.hint_probe(), ("ab\x1b]0;ti", 0));
+        assert_eq!(s.push("tle\x1b[1m", 0, PUSH_HINTS).unwrap(), 0);
+        // The open OSC reads as the text it strips to (the CSI in it goes),
+        // and counts next time as that text, nine units.
+        assert_eq!(s.hint_probe(), ("ab\x1b]0;title", 2));
+        assert_eq!(s.push("\x07Do you want to proceed?", 0, PUSH_HINTS).unwrap(), HINT);
+        assert_eq!(s.hint_probe(), ("abDo you want to proceed?", 2 + 9));
+        // An unfinished CSI is held and not counted. (The question is still
+        // within reach of the new text: a yes the detector checks.)
+        assert_eq!(s.push("x\x1b[?2", 0, PUSH_HINTS).unwrap(), HINT);
+        assert_eq!(s.hint_probe().1, 25);
+        assert_eq!(s.push("5hy", 0, PUSH_HINTS).unwrap(), HINT);
+        assert_eq!(s.hint_probe(), ("abDo you want to proceed?xy", 26));
+        s.reset_hints();
+        assert_eq!(s.push("z", 0, PUSH_HINTS).unwrap(), 0);
+        assert_eq!(s.hint_probe(), ("z", 0));
+    }
+
+    #[test]
+    fn finds_a_final_piece_that_began_before_the_new_text() {
+        let mut s = hints(&["proceed?"]);
+        assert_eq!(s.push("Do you want to proc", 0, PUSH_HINTS).unwrap(), 0);
+        assert_eq!(s.push("eed?", 0, PUSH_HINTS).unwrap(), HINT);
+        // Far behind the new text, it is old news.
+        s.push(&"x".repeat(40), 0, PUSH_HINTS).unwrap();
+        assert_eq!(s.push("y", 0, PUSH_HINTS).unwrap(), 0);
+    }
+
+    #[test]
+    fn holds_the_tail_and_a_long_open_escape_to_4096_units() {
+        let mut s = hints(&[]);
+        s.push(&"é".repeat(5000), 0, PUSH_HINTS).unwrap();
+        assert_eq!(s.hint_tail_units, HINT_TAIL);
+        assert_eq!(s.hint_tail.chars().count(), HINT_TAIL);
+        s.reset_hints();
+        s.push("\x1b]1337;File=", 0, PUSH_HINTS).unwrap();
+        s.push(&"QUJD".repeat(1024), 0, PUSH_HINTS).unwrap();
+        // Past 4096 units its start is read as text: what is held is the rest,
+        // no OSC any more, so the next read settles it.
+        assert_eq!(utf16_len(s.hint_open.as_bytes()), HINT_TAIL);
+        for _ in 0..50 {
+            s.push(&"QUJD".repeat(1024), 0, PUSH_HINTS).unwrap();
+        }
+        assert_eq!(s.hint_open, "");
+        assert_eq!(s.hint_tail_units, HINT_TAIL);
+        // A cut inside a surrogate pair keeps one unit on each side.
+        s.reset_hints();
+        s.push(&format!("\x1b]0;{}z", "😀".repeat(3000)), 0, PUSH_HINTS).unwrap();
+        assert_eq!(utf16_len(s.hint_open.as_bytes()), HINT_TAIL);
+        assert!(s.hint_open.starts_with('\u{FFFD}'));
+        assert!(s.probe.contains("\u{FFFD}\u{FFFD}"));
     }
 
     #[test]
