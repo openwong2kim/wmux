@@ -751,7 +751,18 @@ export function advanceHintTail(state: HintTail, data: string): { probe: string;
   // An escape left open this long (an inline image, a clipboard write) is no
   // title: what is before its last APPROVAL_HINT_TAIL characters is read as
   // the text it strips to, so a read never strips more than that again.
-  if (raw.length - openAt > APPROVAL_HINT_TAIL) openAt = raw.length - APPROVAL_HINT_TAIL;
+  if (raw.length - openAt > APPROVAL_HINT_TAIL) {
+    openAt = raw.length - APPROVAL_HINT_TAIL;
+    // Not through an escape that runs past the cut, which neither side would
+    // strip. It can only be a CSI or charset (the open escape has no BEL
+    // after it, so no OSC ends past it): one with no ESC but its first.
+    const esc = raw.lastIndexOf('\u001b', openAt - 1);
+    if (esc >= 0 && openAt - esc <= APPROVAL_HINT_TAIL) {
+      ANSI_STRIP_AT.lastIndex = esc;
+      const escape = ANSI_STRIP_AT.exec(raw);
+      if (escape && esc + escape[0].length > openAt) openAt = esc;
+    }
+  }
   const settled = state.tail + stripAnsi(raw.slice(0, openAt));
   const open = raw.slice(openAt);
   const openText = stripAnsi(open);
@@ -1089,6 +1100,9 @@ interface DialogQuestion {
   /** The whole-line pass emitted an approval in the feed that drew this row. */
   reported: boolean;
 }
+
+/** ANSI_STRIP, matched at one position. */
+const ANSI_STRIP_AT = new RegExp(ANSI_STRIP.source, 'y');
 
 function stripAnsi(line: string): string {
   return line.includes('\u001b') ? line.replace(ANSI_STRIP, '') : line;

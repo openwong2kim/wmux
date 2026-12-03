@@ -83,6 +83,8 @@ pub(crate) struct LineScan {
     /// that ends in it can begin with.
     hint_reach: usize,
     compact: String,
+    /// One CUP-split piece of a row, stripped (`gate_in_pieces`).
+    piece: String,
     hint_tail: String,
     hint_tail_units: usize,
     hint_open: String,
@@ -137,6 +139,7 @@ impl LineScan {
             hint_finals: matcher(hint_finals)?,
             hint_reach: hint_finals.iter().map(|f| f.chars().count()).max().unwrap_or(0),
             compact: String::new(),
+            piece: String::new(),
             hint_tail: String::new(),
             hint_tail_units: 0,
             hint_open: String::new(),
@@ -176,8 +179,16 @@ impl LineScan {
         let mut halves = None;
         if utf16_len(&bytes[open_at..]) > HINT_TAIL {
             let want = raw_units - HINT_TAIL;
-            let (at, seen) = byte_at_unit(bytes, want);
+            let (mut at, seen) = byte_at_unit(bytes, want);
+            // Not through an escape that runs past the cut (the detector's
+            // rule; such an escape is ASCII, so bytes count as units).
+            if let Some(esc) = memchr::memrchr(0x1b, &bytes[..at]) {
+                if at - esc <= HINT_TAIL && escape_end(bytes, esc).is_some_and(|end| end > at) {
+                    at = esc;
+                }
+            }
             open_at = at;
+            // (A cut inside a surrogate pair is in no escape: it stays.)
             if seen < want {
                 halves = Some(at + raw[at..].chars().next().map_or(0, char::len_utf8));
             }
@@ -382,6 +393,10 @@ impl LineScan {
         if self.gate.as_ref().is_some_and(|g| g.is_match(raw) || g.is_match(clean)) {
             return Ok(true);
         }
+        if self.gate_in_pieces(start, end)? {
+            return Ok(true);
+        }
+        let clean = js_trim(&self.clean);
         if clean.is_empty() {
             return Ok(false);
         }
@@ -407,7 +422,47 @@ impl LineScan {
             return Ok(true);
         }
         strip_into(rest, &mut self.clean)?;
-        Ok(gate.is_match(self.clean.as_str()))
+        if gate.is_match(self.clean.as_str()) {
+            return Ok(true);
+        }
+        self.gate_in_pieces(self.cursor, self.pending.len())
+    }
+
+    /// Whether a gate hint is in one of the pieces a CUP splits
+    /// `pending[start..end]` into, each stripped on its own: the candidates
+    /// the detector's gates read. They differ from the whole row stripped
+    /// only where an OSC runs over a CUP to a later BEL (no other escape
+    /// holds an ESC), so a row without `ESC ]` is not split.
+    fn gate_in_pieces(&mut self, start: usize, end: usize) -> CallResult<bool> {
+        let Some(gate) = self.gate.as_ref() else { return Ok(false) };
+        let bytes = &self.pending.as_bytes()[start..end];
+        if memchr::memmem::find(bytes, b"\x1b]").is_none() {
+            return Ok(false);
+        }
+        let mut piece = 0;
+        let mut at = 0;
+        let mut found = false;
+        while let Some(hit) = memchr::memchr(0x1b, &bytes[at..]) {
+            let esc = at + hit;
+            match cup_end(bytes, esc) {
+                Some(after) => {
+                    strip_into(&self.pending[start + piece..start + esc], &mut self.piece)?;
+                    if gate.is_match(self.piece.as_str()) {
+                        found = true;
+                        break;
+                    }
+                    piece = after;
+                    at = after;
+                }
+                None => at = esc + 1,
+            }
+        }
+        if !found && piece > 0 {
+            strip_into(&self.pending[start + piece..end], &mut self.piece)?;
+            found = gate.is_match(self.piece.as_str());
+        }
+        shrink(&mut self.piece);
+        Ok(found)
     }
 }
 
@@ -529,6 +584,27 @@ pub(crate) fn strip_into(raw: &str, out: &mut String) -> Result<(), AllocFailed>
     }
     out.push_str(&raw[kept..]);
     Ok(())
+}
+
+/// The end of the cursor move ROW_BREAK_RE splits rows at
+/// (`ESC [ n{0,4} (; n{0,4})? H|f`) at ESC `esc`, if one starts there.
+fn cup_end(bytes: &[u8], esc: usize) -> Option<usize> {
+    if bytes.get(esc + 1) != Some(&b'[') {
+        return None;
+    }
+    let digits = |from: usize| from + bytes[from..].iter().take(5).take_while(|b| b.is_ascii_digit()).count();
+    let mut j = digits(esc + 2);
+    if j - (esc + 2) > 4 {
+        return None;
+    }
+    if bytes.get(j) == Some(&b';') {
+        let k = digits(j + 1);
+        if k - (j + 1) > 4 {
+            return None;
+        }
+        j = k;
+    }
+    matches!(bytes.get(j), Some(b'H' | b'f')).then_some(j + 1)
 }
 
 /// The end of the ANSI_STRIP match at ESC `esc`, if one starts there.
@@ -1129,6 +1205,38 @@ mod tests {
         assert_eq!(utf16_len(s.hint_open.as_bytes()), HINT_TAIL);
         assert!(s.hint_open.starts_with('\u{FFFD}'));
         assert!(s.probe.contains("\u{FFFD}\u{FFFD}"));
+    }
+
+    #[test]
+    fn cuts_a_long_open_escape_before_a_csi_the_cut_would_split() {
+        let mut s = hints(&[]);
+        // The cut 4096 units from the end lands inside `ESC[31m`.
+        let data = format!("\x1b]0;{}Allow\x1b[31mtool use{}", "x".repeat(50), "y".repeat(4085));
+        s.push(&data, 0, PUSH_HINTS).unwrap();
+        assert!(s.probe.contains("Allowtool use"), "the CSI is stripped whole");
+        assert!(s.hint_open.starts_with("\x1b[31m"));
+        assert_eq!(utf16_len(s.hint_open.as_bytes()), HINT_TAIL + 2);
+    }
+
+    #[test]
+    fn reads_a_gate_in_each_piece_a_cursor_move_splits_a_row_into() {
+        // Stripped whole, the OSC (ended by ST, which the strip does not
+        // know) runs on to the BEL and takes the banner with it.
+        let row = "\x1b]8;;https://example.test\x1b\\\x1b[HGr\x1b[31mok 4.6 is here\x07";
+        let mut s = scan(&["grok"], &[]);
+        let got = rows(&mut s, &format!("{row}\n"), false, 0, false);
+        assert_eq!(got[0].0, 1, "the row is read");
+        let mut s = scan(&["grok"], &[]);
+        let got = rows(&mut s, row, false, 0, false);
+        assert_eq!(got.last().unwrap().4 & TAIL_GATE, TAIL_GATE, "the unfinished row is read");
+        // An OSC and cursor moves with no gate in any piece: not read.
+        let mut s = scan(&["grok"], &[]);
+        let got = rows(&mut s, "\x1b]8;;u\x1b\\\x1b[Hplain\x1b[5;1Htext\x07\n", false, 0, false);
+        assert_eq!(got[0].0, KIND_DONE);
+        assert_eq!(cup_end(b"\x1b[12;34H", 0), Some(8));
+        assert_eq!(cup_end(b"\x1b[f", 0), Some(3));
+        assert_eq!(cup_end(b"\x1b[12345H", 0), None);
+        assert_eq!(cup_end(b"\x1b[1;2;3H", 0), None);
     }
 
     #[test]

@@ -72,7 +72,11 @@ export function openLineScanner(gateHints: string[], patternHints: string[][], h
     return null;
   }
   circuit.settle(ticket, true, Date.now());
-  return { scanner, failed: () => fail(ticket) };
+  // A trial that worked closed the circuit and moved its generation on, so
+  // this scanner's later failure is reported on a ticket of the generation
+  // that took it (a closed circuit hands one out and changes nothing).
+  const taken = circuit.admit(path, Date.now()) ?? ticket;
+  return { scanner, failed: () => fail(taken) };
 }
 
 function fail(ticket: CircuitTicket): void {

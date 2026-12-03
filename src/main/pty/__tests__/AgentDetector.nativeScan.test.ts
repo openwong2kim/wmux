@@ -151,3 +151,33 @@ describe.skipIf(!nativeLineScanCritical())('the native hint tail', () => {
     }
   });
 });
+
+describe.skipIf(!nativeLineScanCritical())('the native gate prefilter and hint tail, at their edges', () => {
+  it('reads a gate a cursor move splits after an OSC the BEL rule leaves open, as the TS split does', () => {
+    // Stripped whole, the OSC runs on to the BEL and takes the banner with it;
+    // the detector's gates read each piece the CUP splits the row into.
+    const row = '\u001b]8;;https://example.test\u001b\\\u001b[HGr\u001b[31mok 4.6 is here\u0007';
+    for (const ending of ['\n', '']) {
+      const [native, ts] = (['native', 'ts'] as const).map((path) => {
+        const d = detector(path);
+        const log: string[] = [];
+        d.onEvent((e) => log.push(JSON.stringify(e)));
+        d.feed(row + ending);
+        return log;
+      });
+      expect(native).toEqual(ts);
+      expect(ts.join('\n'), JSON.stringify(ending)).toContain('Grok');
+    }
+  });
+
+  it('cuts a long open escape\'s hint text before a CSI the cut would split, not through it', () => {
+    // The cut at APPROVAL_HINT_TAIL from the end lands inside `ESC[31m`.
+    const data = `\u001b]0;${'x'.repeat(50)}Allow\u001b[31mtool use${'y'.repeat(4085)}`;
+    const step = advanceHintTail(EMPTY_HINT_TAIL, data);
+    expect(step.probe).toContain('Allowtool use');
+    const native = detector('native');
+    native.feed(data, 0);
+    const scanner = (native as unknown as { lineScan: { scanner: { hintProbe(): { probe: string; previousLength: number } } } }).lineScan.scanner;
+    expect(scanner.hintProbe()).toEqual({ probe: step.probe, previousLength: step.previousLength });
+  });
+});
