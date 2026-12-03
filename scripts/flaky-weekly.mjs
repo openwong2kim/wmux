@@ -13,7 +13,8 @@
 //
 // Without --issue it prints the markdown. With --issue it opens one issue,
 // "Flaky tests: week of <Monday>", labelled `flaky`, or rewrites the body of
-// the open one with that title; when no test needed the retry it opens
+// the open one with that title, then closes the open weekly issues of earlier
+// weeks as superseded; when no test needed the retry it opens (and closes)
 // nothing. .github/workflows/flaky-weekly.yml runs it with --issue every
 // Monday.
 //
@@ -57,7 +58,7 @@ function main() {
   const root = opts.dir ? path.resolve(opts.dir) : fs.mkdtempSync(path.join(os.tmpdir(), 'flaky-weekly-'));
   fs.mkdirSync(root, { recursive: true });
   try {
-    const { title, body, flaky, published } = runWeekly(gh, {
+    const { title, body, flaky, published, closed } = runWeekly(gh, {
       days: opts.days,
       issue: opts.issue,
       root,
@@ -74,6 +75,7 @@ function main() {
     } else {
       console.log(`${title}: opened ${published.url || 'an issue'}.`);
     }
+    if (closed?.length) console.log(`Closed earlier weekly issues: ${closed.map((n) => `#${n}`).join(', ')}.`);
   } finally {
     if (!opts.dir) fs.rmSync(root, { recursive: true, force: true });
   }

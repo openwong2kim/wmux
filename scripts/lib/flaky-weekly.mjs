@@ -309,7 +309,8 @@ export function runWeekly(
   const title = issueTitle(window.monday);
   const body = renderWeekly({ window, flaky, coverage, prefix });
   const published = issue && flaky.length > 0 ? publishIssue(gh, { title, body, bodyDir: root, repo }) : null;
-  return { title, body, flaky, coverage, published };
+  const closed = published ? closeSupersededIssues(gh, { title, published, repo, warn }) : [];
+  return { title, body, flaky, coverage, published, closed };
 }
 
 /**
@@ -339,5 +340,55 @@ export function publishIssue(gh, { title, body, bodyDir, repo }) {
   // Without the label rather than without the issue.
   if (result.status !== 0) result = create(false);
   if (result.status !== 0) throw new Error(`gh issue create failed: ${(result.stderr || '').trim()}`);
-  return { action: 'created', url: (result.stdout || '').trim() };
+  const url = (result.stdout || '').trim();
+  const number = Number(/\/issues\/(\d+)\s*$/.exec(url)?.[1]) || undefined;
+  return { action: 'created', url, ...(number ? { number } : {}) };
+}
+
+const WEEKLY_TITLE_PREFIX = issueTitle('');
+
+/**
+ * Close the open weekly issues of earlier weeks once this week's is published,
+ * so only the latest rollup stays open. Each window is a full week of reports,
+ * so a test that is still flaky is listed again in the new issue; the old one
+ * says nothing the new one does not, except for a test that has stopped
+ * flaking.
+ *
+ * Only issues this workflow opened are touched: title "Flaky tests: week of
+ * <Monday>" for an earlier Monday (never a later one, so a dispatch with a
+ * shifted window cannot close a newer week), authored by a bot. An issue
+ * someone has commented on is left open, since the comment may be work in
+ * progress there. A failed close is a warning, not a failed rollup.
+ * Returns the numbers it closed.
+ */
+export function closeSupersededIssues(gh, { title, published, repo, warn = ignore }) {
+  const result = gh([
+    'issue', 'list', ...repoArgs(repo), '--state', 'open', '--label', ISSUE_LABEL,
+    '--json', 'number,title,author,comments', '--limit', '100',
+  ]);
+  if (result.status !== 0) {
+    warn(`listing earlier weekly issues failed: ${(result.stderr || '').trim()}`);
+    return [];
+  }
+  const current = published.number ? `#${published.number}` : published.url || `"${title}"`;
+  const closed = [];
+  for (const issue of JSON.parse(result.stdout || '[]')) {
+    if (!issue.title.startsWith(WEEKLY_TITLE_PREFIX) || !(issue.title < title)) continue;
+    if (issue.number === published.number || !isBot(issue.author)) continue;
+    if ((issue.comments ?? []).some((c) => !isBot(c.author))) {
+      warn(`#${issue.number} has a comment from a person; left open`);
+      continue;
+    }
+    const close = gh([
+      'issue', 'close', String(issue.number), ...repoArgs(repo), '--reason', 'not planned',
+      '--comment', `Superseded by ${current} (${title}). A test still flaky is listed there again.`,
+    ]);
+    if (close.status !== 0) warn(`closing #${issue.number} failed: ${(close.stderr || '').trim()}`);
+    else closed.push(issue.number);
+  }
+  return closed;
+}
+
+function isBot(author) {
+  return Boolean(author?.is_bot) || /\[bot\]$/.test(author?.login ?? '') || author?.login === 'app/github-actions';
 }

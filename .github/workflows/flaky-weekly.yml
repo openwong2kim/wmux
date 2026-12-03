@@ -8,8 +8,10 @@ name: Flaky tests weekly
 # scripts/flaky-weekly.mjs reads the reports of every completed run of ci.yml,
 # ci-cross-platform-baseline.yml, runtime.yml and windows.yml from the last
 # seven days and opens "Flaky tests: week of <Monday>", labelled `flaky`, with
-# one row per test and the number of runs it needed the retry in. A week with
-# no retry opens nothing. It runs:
+# one row per test and the number of runs it needed the retry in, then closes
+# the open weekly issues of earlier weeks as superseded (a test still flaky is
+# listed again in the new one; one a person commented on is left open). A week
+# with no retry opens and closes nothing. It runs:
 #
 # - every Monday, for the week that just ended;
 # - on demand: `gh workflow run flaky-weekly.yml` (or "Run workflow" in the
