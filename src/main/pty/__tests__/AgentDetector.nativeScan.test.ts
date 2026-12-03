@@ -181,3 +181,22 @@ describe.skipIf(!nativeLineScanCritical())('the native gate prefilter and hint t
     expect(scanner.hintProbe()).toEqual({ probe: step.probe, previousLength: step.previousLength });
   });
 });
+
+describe.skipIf(!nativeLineScanCritical())('the native row scan and the long-row cut', () => {
+  it('stays on, in step, when a callback in the cut resets the launch', () => {
+    // One read past MAX_BUFFER with no row end: the cut's gate check opens
+    // Grok's gate, and the listener ends the launch, emptying the buffer.
+    const read = `Grok 4.6 is here ${'x'.repeat(20000)}`;
+    const [native, ts] = (['native', 'ts'] as const).map((path) => {
+      const d = detector(path);
+      const log: string[] = [];
+      d.onEvent((e) => { log.push(JSON.stringify(e)); d.clearTrustedIdentity(); });
+      d.feed(read);
+      d.feed('\r\nHelp improve Grok\r\n');
+      return { log, scanning: (d as unknown as { lineScan: unknown }).lineScan !== null };
+    });
+    expect(native.log).toEqual(ts.log);
+    expect(native.log.length).toBeGreaterThan(0);
+    expect(native.scanning).toBe(true);
+  });
+});

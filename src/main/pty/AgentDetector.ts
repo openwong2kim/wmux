@@ -1835,7 +1835,10 @@ export class AgentDetector {
     let rowsReady = false;
     if (scan && pushed !== null && pushRows) {
       rowsReady = this.scanCall(() => {
-        const taken = (pushed & SCAN_ROWS_OUT_OF_STEP) === 0;
+        // The cut is made on the rows this read's push left, and only while
+        // the scan still holds them: a gate callback in the cut may have
+        // reset it, and then it is given the buffer again below.
+        const taken = (pushed & SCAN_ROWS_OUT_OF_STEP) === 0 && scan.pendingUnits === prior + data.length;
         if (taken && dropped > 0) scan.drop(dropped);
         if (!taken || scan.pendingUnits !== this.lineBuffer.length) {
           scan.reset();
