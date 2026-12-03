@@ -145,6 +145,11 @@ function translateOf(el: HTMLElement): { dx: number; dy: number } | null {
   return m ? { dx: Number(m[1]), dy: Number(m[2]) } : null;
 }
 
+/** Resolves after the next animation frame's callbacks, ours included. */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 function buildTerminalDom(cellWidth = 10, cellHeight = 17.6, rows = 39, cols = 142): {
   root: HTMLElement; screen: HTMLElement; helpers: HTMLElement; textarea: HTMLTextAreaElement;
   compView: HTMLElement;
@@ -164,6 +169,9 @@ function buildTerminalDom(cellWidth = 10, cellHeight = 17.6, rows = 39, cols = 1
   screen.appendChild(helpers);
   root.appendChild(screen);
   document.body.appendChild(root);
+  // The anchor runs per frame only for the focused terminal; most tests are
+  // about that terminal.
+  textarea.focus();
   // jsdom has no layout; stand in for the measured cell grid.
   Object.defineProperty(screen, 'clientWidth', { value: cellWidth * cols, configurable: true });
   Object.defineProperty(screen, 'clientHeight', { value: cellHeight * rows, configurable: true });
@@ -227,7 +235,7 @@ describe('#874 attachImeAnchor', () => {
     handle.dispose();
   });
 
-  it('corrects on scroll, which xterm never re-syncs at all', () => {
+  it('corrects on scroll, which xterm never re-syncs at all', async () => {
     const dom = buildTerminalDom(10, 17.6, 47);
     const { terminal, onScroll, state } = makeTerminal(dom, 47);
     const handle = attachImeAnchor(terminal);
@@ -235,10 +243,12 @@ describe('#874 attachImeAnchor', () => {
     dom.textarea.style.top = `${38 * 17.6}px`;
     dom.textarea.style.left = '0px';
     onScroll.fire(undefined);
+    await nextFrame();
     expect(dom.textarea.style.transform).toBe('');
     // User wheels up 4 rows. xterm leaves style.top alone; we absorb it.
     state.viewportY = 18;
     onScroll.fire(undefined);
+    await nextFrame();
     expect(translateOf(dom.textarea)?.dy).toBeCloseTo(4 * 17.6, 6);
     handle.dispose();
   });
@@ -472,6 +482,80 @@ describe('#874 attachImeAnchor', () => {
       onWriteParsed: new FakeEmitter<unknown>().event,
     } as ImeAnchorTerminal;
     expect(() => attachImeAnchor(terminal).dispose()).not.toThrow();
+  });
+});
+
+describe('only the focused terminal is anchored per frame', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  // An unfocused pane streaming output: the cursor sits 8 rows below where
+  // xterm parked the textarea, so a sync would write a transform.
+  const unfocusedDrift = (): { dom: ReturnType<typeof buildTerminalDom>; t: ReturnType<typeof makeTerminal> } => {
+    const dom = buildTerminalDom(10, 17.6, 47);
+    dom.textarea.blur();
+    const t = makeTerminal(dom, 47);
+    Object.assign(t.state, { baseY: 22, viewportY: 14, cursorY: 38, cursorX: 12 });
+    dom.textarea.style.top = `${38 * 17.6}px`;
+    dom.textarea.style.left = `${12 * 10}px`;
+    return { dom, t };
+  };
+
+  it('leaves an unfocused terminal alone on render, scroll and resize, and catches up on focus', async () => {
+    const { dom, t } = unfocusedDrift();
+    const handle = attachImeAnchor(t.terminal);
+    for (let i = 0; i < 20; i++) {
+      t.onRender.fire(undefined);
+      t.onScroll.fire(undefined);
+    }
+    t.onResize.fire(undefined);
+    await nextFrame();
+    expect(dom.textarea.style.transform).toBe('');
+
+    dom.textarea.focus();
+    expect(translateOf(dom.textarea)?.dy).toBeCloseTo(8 * 17.6, 6);
+    handle.dispose();
+  });
+
+  it('stops anchoring on blur', () => {
+    const { dom, t } = unfocusedDrift();
+    dom.textarea.focus();
+    const handle = attachImeAnchor(t.terminal);
+    expect(translateOf(dom.textarea)?.dy).toBeCloseTo(8 * 17.6, 6);
+
+    dom.textarea.blur();
+    t.state.viewportY = 10;
+    t.onRender.fire(undefined);
+    expect(translateOf(dom.textarea)?.dy).toBeCloseTo(8 * 17.6, 6);
+    handle.dispose();
+  });
+
+  it('a composition still anchors, whatever the focus bookkeeping says', () => {
+    const { dom, t } = unfocusedDrift();
+    const handle = attachImeAnchor(t.terminal);
+    dom.textarea.dispatchEvent(new Event('compositionstart'));
+    expect(translateOf(dom.textarea)?.dy).toBeCloseTo(8 * 17.6, 6);
+    dom.textarea.dispatchEvent(new Event('compositionend'));
+    handle.dispose();
+  });
+
+  it('coalesces a burst of scroll events into one sync per frame', async () => {
+    const dom = buildTerminalDom(10, 17.6, 47);
+    const t = makeTerminal(dom, 47);
+    Object.assign(t.state, { baseY: 22, viewportY: 22, cursorY: 38, cursorX: 0 });
+    dom.textarea.style.top = `${38 * 17.6}px`;
+    dom.textarea.style.left = '0px';
+    const handle = attachImeAnchor(t.terminal);
+    const raf = vi.spyOn(window, 'requestAnimationFrame');
+    for (let i = 0; i < 50; i++) {
+      t.state.viewportY = 22 - (i % 5);
+      t.onScroll.fire(undefined);
+    }
+    expect(raf).toHaveBeenCalledTimes(1);
+    raf.mockRestore();
+    await nextFrame();
+    // The frame's sync sees the final viewport: 4 rows up.
+    expect(translateOf(dom.textarea)?.dy).toBeCloseTo(4 * 17.6, 6);
+    handle.dispose();
   });
 });
 
