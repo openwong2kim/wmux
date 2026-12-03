@@ -162,6 +162,7 @@ const COMPACT_THRESHOLD = 64;
 // IME composition truncation, paste truncation).
 const SYNC_OUTPUT_BEGIN = '\x1b[?2026h';
 const SYNC_OUTPUT_END = '\x1b[?2026l';
+const SYNC_OUTPUT_MARK = SYNC_OUTPUT_BEGIN.slice(0, -1); // what BEGIN and END share
 // If the END marker never lands (ConPTY can split it across PTY deliveries, or
 // an agent can simply misbehave) the hold is released anyway after a bounded
 // safety window so a pane can never wedge mid-frame. A PTY read can also split
@@ -479,11 +480,15 @@ function drainQueuedOutput(): void {
  *    the hold ends on `ESC[` aborts the CSI and paints `12;6H` as glyphs.
  *    `closeHeldFrameWithSyntheticEnd` peels the unfinished tail into
  *    `escapeCarry` and prepends it to the next write. */
-function resolveSyncOpen(prevOpen: boolean, data: string): boolean {
-  const lastBegin = data.lastIndexOf(SYNC_OUTPUT_BEGIN);
-  const lastEnd = data.lastIndexOf(SYNC_OUTPUT_END);
-  if (lastBegin === -1 && lastEnd === -1) return prevOpen;
-  return lastBegin > lastEnd;
+export function resolveSyncOpen(prevOpen: boolean, data: string): boolean {
+  // One backward search for what BEGIN and END share; the last one that is
+  // either decides.
+  for (let at = data.lastIndexOf(SYNC_OUTPUT_MARK); at !== -1; at = at === 0 ? -1 : data.lastIndexOf(SYNC_OUTPUT_MARK, at - 1)) {
+    const final = data[at + SYNC_OUTPUT_MARK.length];
+    if (final === 'h') return true;
+    if (final === 'l') return false;
+  }
+  return prevOpen;
 }
 
 /** Run the coalesced query flushes. Only a still-retained entry is flushed

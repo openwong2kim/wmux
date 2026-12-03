@@ -43,6 +43,9 @@ export const LEAVE_ALT_SCREEN = '\x1b[?1049l';
 // RIS, or a DECSET/DECRST whose parameters may switch the screen.
 // eslint-disable-next-line no-control-regex
 const SCREEN_SWITCH = /\x1bc|\x1b\[\?([\d;]*)([hl])/g;
+// What each switch above starts with, in one pass.
+// eslint-disable-next-line no-control-regex
+const SWITCH_START = /\x1bc|\x1b\[\?[\d;]*(?:1049|1047|47)/;
 // A complete escape at the start of a chunk tail: one main's next chunk cannot extend.
 // eslint-disable-next-line no-control-regex
 const COMPLETE_ESCAPE = /^\x1b(?:[^[]|\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e])/;
@@ -51,6 +54,9 @@ const MAX_CARRY = 32;
 
 /** The screen `text` leaves a terminal on, starting from `alt`. */
 export function screenAfter(text: string, alt: boolean): boolean {
+  // Only RIS or a mode 1049, 1047 or 47 switches the screen: a chunk with
+  // neither is not searched.
+  if (!SWITCH_START.test(text)) return alt;
   for (const m of text.matchAll(SCREEN_SWITCH)) {
     if (m[0] === '\x1bc') alt = false;
     else if (m[1].split(';').some((p) => p === '1049' || p === '1047' || p === '47')) alt = m[2] === 'h';
