@@ -48,6 +48,8 @@ import type { RingBuffer, ReplayGeometry } from './RingBuffer';
 import { UNKNOWN_CELL, readRingTailWithModesAndGeometry, readRingWithModesAndGeometry, withUnknownCells } from './sessionTextReplay';
 import { screenShowsActiveDialog, screenShowsPermissionDialog } from './transcript/chatScreenGate';
 import { fencedRead, identityTag, noteScreenParse } from './screenReadCache';
+import { readLiveScreen, type LiveAnswer, type LiveRing } from './liveScreen';
+import { generateTextSnapshot } from './HeadlessSnapshot';
 import { isNativeDecision, type ApprovalRequest } from './approvals/types';
 
 /** Wait before the confirming second read of a dialog-free frame. */
@@ -402,6 +404,46 @@ export async function renderPaneScreen(
   return read.frame;
 }
 
+/** A ring a live screen can follow (RingBuffer; a test's stand-in may lack it). */
+function liveRing(ring: RenderablePane['ringBuffer']): LiveRing | null {
+  const r = ring as Partial<LiveRing> & { isHibernated?: boolean };
+  return typeof r.readTail === 'function' && typeof r.totalBytesWritten === 'number' && typeof r.clearGeneration === 'number'
+    && typeof r.geometryGeneration === 'number' && typeof r.lastWakeAt === 'number' && r.isHibernated !== true
+    ? r as LiveRing : null;
+}
+
+/** renderFrame from the pane's live screen; null to read the replay. */
+async function renderLiveFrame(
+  getPane: () => RenderablePane | undefined,
+  pane: RenderablePane,
+  geometry: { cols: number; rows: number },
+): Promise<{ frame: AwaitingFrame | null; whole: boolean } | null> {
+  const ring = liveRing(pane.ringBuffer);
+  if (!ring) return null;
+  const outputModes = pane.bridge.outputModes ?? null;
+  const out: LiveAnswer | null = await readLiveScreen(pane, ring, 'pane', {
+    cols: geometry.cols,
+    rows: geometry.rows,
+    undimmed: false,
+    modes: identityTag(outputModes),
+    // The replay renderFrame parses below, taken on the snapshot queue's turn.
+    seed: () => {
+      const whole = readRingWithModesAndGeometry(pane.ringBuffer, outputModes);
+      const read = withUnknownCells(whole, geometry);
+      return { replay: read.replay, geometry: read.geometry, writtenAt: whole.writtenAt, marked: read.marked };
+    },
+  });
+  if (!out) return null;
+  if (getPane() !== pane) return { frame: null, whole: false };
+  const after = liveGeometry(pane);
+  if (!after || after.cols !== geometry.cols || after.rows !== geometry.rows) return { frame: null, whole: false };
+  const texts = out.rows.map((r) => r.text);
+  const wrapped = out.rows.some((r) => r.wrapped !== undefined) ? { wrapped: out.rows.map((r) => r.wrapped === true) } : {};
+  if (!out.marked || !texts.some((t) => t.includes(UNKNOWN_CELL))) return { frame: { rows: texts, mark: out.mark, cols: geometry.cols, ...wrapped }, whole: true };
+  const rows = texts.map((t) => t.split(UNKNOWN_CELL).join(' ').replace(/ +$/, ''));
+  return { frame: { rows, mark: out.mark, cols: geometry.cols, unknown: texts, ...wrapped }, whole: true };
+}
+
 const snapshotIds = new WeakMap<TextSnapshot, number>();
 let nextSnapshotId = 0;
 function snapshotId(snapshot: TextSnapshot): number {
@@ -417,6 +459,12 @@ async function renderFrame(
   snapshot: TextSnapshot,
   opts: { tail?: boolean },
 ): Promise<{ frame: AwaitingFrame | null; whole: boolean }> {
+  // The pane's live screen when it has one, or one seeded from this same
+  // replay (liveScreen.ts); the replay below when the native path can't. A
+  // live screen answers what the text snapshot does, so only for that one: a
+  // caller's own snapshot is used as given.
+  const live = snapshot === generateTextSnapshot ? await renderLiveFrame(getPane, pane, geometry) : null;
+  if (live) return live;
   // The mark is taken at the same instant the ring is read. The whole ring is
   // replayed, each stretch at the size it was written at: Claude Code's
   // fullscreen renderer repaints by cell diff and skips a cell that already
