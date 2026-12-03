@@ -6,7 +6,6 @@ import { app, ipcMain, BrowserWindow } from 'electron';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { StringDecoder } from 'node:string_decoder';
 import { PTYManager } from '../../pty/PTYManager';
 import { PTYBridge } from '../../pty/PTYBridge';
 import { ShellDetector } from '../../../shared/ShellDetector';
@@ -14,6 +13,7 @@ import { DaemonClient } from '../../DaemonClient';
 import { IPC, ENV_KEYS, isBrainPty } from '../../../shared/constants';
 import { DAEMON_RESYNC_RPC_TIMEOUT_MS } from '../../../shared/timeouts';
 import { writePidMap, removePidMapByPtyId } from '../../pty/pidMap';
+import { Utf8ChunkDecoder } from '../../pty/utf8ChunkDecoder';
 import { DaemonDataBatcher } from '../../pty/DaemonDataBatcher';
 import { stripPassiveInput } from '../../../shared/terminal/passiveInput';
 import { sanitizePtyText } from '../../../shared/types';
@@ -874,12 +874,13 @@ export function registerPTYHandlers(
     sessionDataDispatcher.delete(sessionId);
   }
 
-  // Per-session StringDecoder to handle UTF-8 multi-byte sequences split across chunks
-  const sessionDecoders = new Map<string, StringDecoder>();
+  // Per-session decoder to handle UTF-8 multi-byte sequences split across
+  // chunks. Frames split exactly as StringDecoder's (utf8ChunkDecoder.ts).
+  const sessionDecoders = new Map<string, Utf8ChunkDecoder>();
   function decodeSessionData(sessionId: string, data: Buffer): string {
     let decoder = sessionDecoders.get(sessionId);
     if (!decoder) {
-      decoder = new StringDecoder('utf8');
+      decoder = new Utf8ChunkDecoder();
       sessionDecoders.set(sessionId, decoder);
     }
     return decoder.write(data);
