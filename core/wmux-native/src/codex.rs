@@ -67,7 +67,7 @@ impl Bridge {
     fn version(self) -> &'static str {
         match self {
             Bridge::Hooks => "0.3.0",
-            Bridge::Notify => "0.8.0",
+            Bridge::Notify => "0.9.0",
         }
     }
     fn basename(self) -> &'static str {
@@ -633,6 +633,18 @@ fn run_notify(args: &[OsString]) {
             th = classify();
             if th.subagent {
                 rollout_missing = None;
+            }
+            // Attribution ran before the root was known: on a timed-out origin
+            // lookup it fell back to the pane, which a sub-agent's root owner
+            // overrides, as attribute_thread would have.
+            if origin == Origin::Timeout && th.subagent {
+                if let Some(owner) = th
+                    .root_id
+                    .as_deref()
+                    .and_then(|r| thread::resolve_thread_owner(Some(r)))
+                {
+                    thread::apply_thread_owner(&owner);
+                }
             }
         }
     }

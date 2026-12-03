@@ -167,6 +167,13 @@ describe('what a block runs on each platform', () => {
 describe('the native notify line', () => {
   const script = 'C:\\Users\\u\\.wmux\\hooks\\wmux-codex-notify.mjs';
 
+  it('replaces and removes a notify array a formatter spread over several lines', () => {
+    const spread = `model = "o3"\nnotify = [\n  ${JSON.stringify(WIN_NATIVE)}, # the bridge ]\n  ${JSON.stringify(script)},\n]\n\n[projects."C:\\\\w"]\ntrust_level = "trusted"\n`;
+    const back = upsertNotifyToml(spread, script);
+    expect(back).toBe(`model = "o3"\nnotify = ["node", ${JSON.stringify(script)}]\n\n[projects."C:\\\\w"]\ntrust_level = "trusted"\n`);
+    expect(removeNotifyToml(spread)).toBe('model = "o3"\n\n[projects."C:\\\\w"]\ntrust_level = "trusted"\n');
+  });
+
   it('writes [binary, script], owned by wmux, and removable', () => {
     const text = upsertNotifyToml('model = "o3"\n', script, WIN_NATIVE);
     const notify = getNotify(parseConfig(text, 'toml'));
@@ -184,6 +191,9 @@ describe('the native notify line', () => {
     expect(isWmuxOwnedNotify(['/usr/bin/notify-send', script])).toBe(false);
     expect(isWmuxOwnedNotify([POSIX_NATIVE, '/x/other.mjs'])).toBe(false);
     expect(codexNotifyNativeBinary([POSIX_NATIVE, '/x/other.mjs'])).toBeNull();
+    // The native form dispatches on the exact basename.
+    expect(isWmuxOwnedNotify([POSIX_NATIVE, '/tools/custom-wmux-codex-notify.mjs'])).toBe(false);
+    expect(isWmuxOwnedNotify([POSIX_NATIVE, 'C:\\h\\wmux-codex-notify.mjs'])).toBe(true);
     // A hand-written array with a non-string script is the user's, not a crash.
     expect(isWmuxOwnedNotify([POSIX_NATIVE, 1] as unknown as string[])).toBe(false);
   });

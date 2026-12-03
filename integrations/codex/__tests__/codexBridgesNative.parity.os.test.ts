@@ -182,7 +182,8 @@ async function run(cmd: string, args: string[], fx: Fixture): Promise<RunResult>
   child.stdout.on('data', (c) => { stdout += c; });
   child.stdin.on('error', () => { /* notify never reads stdin */ });
   child.stdin.end(fx.stdin ?? '');
-  const status = await new Promise<number | null>((resolve) => child.on('exit', resolve));
+  // 'close', not 'exit': stdout may still hold a last chunk at 'exit'.
+  const status = await new Promise<number | null>((resolve) => child.on('close', resolve));
   return {
     status, stdout, log: readLog(), state: readState(),
     lines: [...daemon.lines.map((l) => `daemon ${l}`), ...main.lines.map((l) => `main ${l}`)],
@@ -378,7 +379,7 @@ describe.skipIf(!NATIVE && !REQUIRED)('wmux-native ↔ Codex .mjs bridges parity
         const child = spawn(cmd, args, { cwd, env: baseEnv(env), stdio: ['pipe', 'ignore', 'ignore'] });
         child.stdin.on('error', () => { /* notify never reads stdin */ });
         child.stdin.end(bridge === HOOKS ? input : '');
-        await new Promise((resolve) => child.on('exit', resolve));
+        await new Promise((resolve) => child.on('close', resolve));
       }
       seen.push(daemon.lines.map(mask));
     }
@@ -406,7 +407,7 @@ describe.skipIf(!NATIVE && !REQUIRED)('wmux-native ↔ Codex .mjs bridges parity
 
     it('stays native with the bridges this port was made from (CRLF read as LF)', async () => {
       const thread = path.join(copyDir, 'wmux-codex-thread.mjs');
-      fs.writeFileSync(thread, fs.readFileSync(path.join(BIN, 'wmux-codex-thread.mjs'), 'utf8').replace(/\n/g, '\r\n'));
+      fs.writeFileSync(thread, fs.readFileSync(path.join(BIN, 'wmux-codex-thread.mjs'), 'utf8').replace(/\r?\n/g, '\r\n'));
       const log = await nativeRun(copyDir);
       expect(log.map((e) => [e.outcome, e.runtime])).toEqual([['ok', 'native']]);
       fs.copyFileSync(path.join(BIN, 'wmux-codex-thread.mjs'), thread);

@@ -741,8 +741,8 @@ function readInstallStamp(): string | null {
   }
 }
 
-function writeInstallStamp(): void {
-  writeFileAtomic(codexHooksInstallStatePath(), `${JSON.stringify({ installedAt: new Date().toISOString() }, null, 2)}\n`);
+function writeInstallStamp(at: Date = new Date()): void {
+  writeFileAtomic(codexHooksInstallStatePath(), `${JSON.stringify({ installedAt: at.toISOString() }, null, 2)}\n`);
 }
 
 /** True when the hooks bridge logged after the block was last written: the
@@ -859,7 +859,14 @@ export function registerCodexHooks(
     // none of our business and are preserved by NOT rewriting). Re-stamp ONLY
     // when the stamp is missing, so idempotent re-runs never move the
     // goalposts past firing evidence.
-    if (!readInstallStamp()) writeInstallStamp();
+    if (!readInstallStamp()) {
+      // A block that already fired keeps that evidence: the stamp goes just
+      // before its last firing, so it stays 'active' (and keeps its runtime)
+      // on the next run instead of reading as written-but-never-fired.
+      const lastFiredAt = readLastFiredAt();
+      const firedAt = lastFiredAt ? Date.parse(lastFiredAt) : NaN;
+      writeInstallStamp(Number.isFinite(firedAt) ? new Date(firedAt - 1) : new Date());
+    }
     return { configPath, skipped: null, wrote: false };
   }
 

@@ -754,7 +754,12 @@ fn lookup_rollout_file(id: &str, sessions_root: &str, any_revision: bool) -> Rol
                 complete = false;
                 break;
             }
-            let Ok(entry) = entry else { continue };
+            // An entry that cannot be read could be the rollout: the listing
+            // is incomplete, as Node's readdirSync would have thrown.
+            let Ok(entry) = entry else {
+                complete = false;
+                continue;
+            };
             if !entry.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }

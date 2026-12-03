@@ -406,7 +406,9 @@ function prepareCodexNative(paths: LifecycleIntegrationPaths): LifecycleIntegrat
   if (!codexConfig || !fs.existsSync(codexConfig)) return { copy: null, hooks: null, notify: null, reason: 'Codex is not set up' };
   const copy = installLifecycleAsset(spec);
   // Never run a file wmux does not own (no marker): it is not wmux's copy.
-  if (copy.state === 'foreign') return { copy, hooks: null, notify: null, reason: `${spec.destinationPath} is not wmux's` };
+  // Checked on the file itself, since an install that had no source to
+  // compare (none shipped) never looked at it.
+  if (copy.state === 'foreign' || (fs.existsSync(spec.destinationPath) && !ownedByWmux(spec))) return { copy, hooks: null, notify: null, reason: `${spec.destinationPath} is not wmux's` };
   const thread = path.join(path.dirname(paths.codex.destinationPath), 'wmux-codex-thread.mjs');
   const pins = checkCodexNativePins(spec.destinationPath, {
     hooks: paths.codexHooksBridge.destinationPath,
@@ -423,6 +425,17 @@ function prepareCodexNative(paths: LifecycleIntegrationPaths): LifecycleIntegrat
       : copy.state === 'error' ? `could not refresh the copy: ${copy.error}`
         : copy.state === 'source-missing' && pins.reason === 'not installed' ? 'not shipped with this build' : pins.reason,
   };
+}
+
+/** True when the file at the spec's destination exists and carries one of its
+ *  ownership markers: only then is it wmux's to run. */
+function ownedByWmux(spec: LifecycleAssetSpec): boolean {
+  try {
+    const text = fs.readFileSync(spec.destinationPath).toString('latin1');
+    return spec.ownershipMarkers.some((marker) => text.includes(marker));
+  } catch {
+    return false;
+  }
 }
 
 /** What a boot-time refresh of the Codex entries' native copy did. */
@@ -465,13 +478,14 @@ export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths)
   if (!codexNativeCopyInUse(paths.home, spec.destinationPath)) return plain('not-in-use');
   const copy = installLifecycleAsset(spec);
   const binary = spec.destinationPath;
-  let line = copy.state === 'foreign' ? null : cachedCodexSelfTest(binary);
-  if (line === null && copy.state !== 'foreign' && fs.existsSync(binary)) {
+  const owned = copy.state !== 'foreign' && ownedByWmux(spec);
+  let line = owned ? cachedCodexSelfTest(binary) : null;
+  if (line === null && owned) {
     line = await execFileAsync(binary, ['codex', '--self-test'], 5000);
     if (line !== null) cacheCodexSelfTest(binary, line);
   }
   const pins = line === null
-    ? { notify: false, reason: copy.state === 'foreign' ? `${binary} is not wmux's` : 'self-test did not run' }
+    ? { notify: false, reason: owned ? 'self-test did not run' : `${binary} is not wmux's` }
     : codexPinsFromSelfTest(line, {
       notify: paths.codex.destinationPath,
       thread: path.join(path.dirname(paths.codex.destinationPath), 'wmux-codex-thread.mjs'),

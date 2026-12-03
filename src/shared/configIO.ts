@@ -605,10 +605,39 @@ export function isWmuxOwnedNotify(notify: string[] | null): boolean {
   return (
     !!notify &&
     notify.length >= 2 &&
-    (notify[0] === 'node' || isCodexNativeBinary(notify[0])) &&
     typeof notify[1] === 'string' &&
-    notify[1].replace(/\\/g, '/').endsWith(CODEX_NOTIFY_BASENAME)
+    (notify[0] === 'node'
+      ? notify[1].replace(/\\/g, '/').endsWith(CODEX_NOTIFY_BASENAME)
+      // The native binary dispatches on the exact basename only.
+      : isCodexNativeBinary(notify[0]) && notify[1].split(/[\\/]/).pop() === CODEX_NOTIFY_BASENAME)
   );
+}
+
+/**
+ * The last line of the root key value that starts on `lines[start]`: the
+ * same line, or the line that closes a multi-line array (a formatter's
+ * layout). Brackets inside basic and literal strings and after a comment do
+ * not count. A value that never closes ends at `start`.
+ */
+function rootValueEnd(lines: readonly string[], start: number): number {
+  let depth = 0;
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i];
+    let j = i === start ? line.indexOf('=') + 1 : 0;
+    let quote: '"' | "'" | null = null;
+    for (; j < line.length; j++) {
+      const c = line[j];
+      if (quote) {
+        if (quote === '"' && c === '\\') j++;
+        else if (c === quote) quote = null;
+      } else if (c === '"' || c === "'") quote = c;
+      else if (c === '#') break;
+      else if (c === '[') depth++;
+      else if (c === ']') depth--;
+    }
+    if (depth <= 0) return i;
+  }
+  return start;
 }
 
 /** The native binary a wmux-owned notify entry runs, or null for the node
@@ -651,7 +680,7 @@ function upsertNotifyBare(text: string, scriptPath: string, native: string | nul
   // `notify` under a table belongs to that table's namespace, not the root).
   for (let i = 0; i < firstTable; i++) {
     if (/^\s*notify\s*=/.test(lines[i])) {
-      lines[i] = line;
+      lines.splice(i, rootValueEnd(lines, i) - i + 1, line);
       const out = lines.join(eol);
       parseConfig(out, 'toml'); // never return unparseable TOML
       return out;
@@ -689,7 +718,7 @@ function removeNotifyBare(text: string): string {
   }
   for (let i = 0; i < firstTable; i++) {
     if (/^\s*notify\s*=/.test(lines[i])) {
-      lines.splice(i, 1);
+      lines.splice(i, rootValueEnd(lines, i) - i + 1);
       const out = lines.join(eol);
       parseConfig(out, 'toml');
       return out;

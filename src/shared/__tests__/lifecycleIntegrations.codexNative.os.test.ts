@@ -212,6 +212,32 @@ describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form',
     expect(fs.existsSync(marker)).toBe(false);
   });
 
+  it('never runs a destination wmux does not own, even when this build ships no binary', () => {
+    writeCodexConfig('model = "o3"\n');
+    const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const marker = path.join(home, 'ran');
+    fs.writeFileSync(dest, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    const out = installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ hooks: null, notify: null });
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('a fired hooks block with no install stamp keeps that evidence over repeated runs', () => {
+    writeCodexConfig('model = "o3"\n');
+    installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
+    // A block from before the stamp existed (a manual install) that fires.
+    fs.unlinkSync(path.join(getWmuxHomeDir(), 'codex-hooks-install.json'));
+    logFiring();
+    const paths = pathsWith(fakeNative(home));
+    for (let run = 0; run < 2; run++) {
+      const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+      expect(out.codexHooks?.wrote, `run ${run}`).toBe(false);
+      expect(hookBlock().native, `run ${run}`).toBeNull();
+      expect(statusLifecycleIntegrations(paths).codexHooks.state, `run ${run}`).toBe('active');
+    }
+  });
+
   it('an isolated instance leaves the entries\' runtime as it is and copies nothing', () => {
     writeCodexConfig('model = "o3"\n');
     process.env.WMUX_DATA_SUFFIX = '-iso';
