@@ -52,6 +52,7 @@ import { getUserShellRecord, promoteRecoveredSession } from '../../pty/userShell
 import { getShellUtf8Locale } from '../../pty/shellLocale';
 import { forgetPtyShell, getPtyShell, recordPtyShell } from '../../pty/ptyShellRegistry';
 import { cmdLaunchPathRefusal, isCmdShellPath, promptFileArgumentForShell } from '../../../shared/promptFileArgument';
+import { resolvesToBatch } from '../../pty/batchLauncher';
 import { withLaunchEnv } from '../../pty/launchEnv';
 import { resolveWslWorkerGit, withWslWorkerGit } from '../../agents/wslWorkerGit';
 import { withDaemonCreateRollback } from './daemonCreateRollback';
@@ -397,7 +398,7 @@ async function stageCreate(options: PtyCreateOptions | undefined, botWorker: Bot
     if (refusal) throw new Error(`PTY_CREATE: ${refusal}`);
   }
   if (options && line0) {
-    const rewritten = promptFileArgumentForShell(line0, { wsl, cmd: process.platform === 'win32' && isCmdShellPath(shellPath) });
+    const rewritten = promptFileArgumentForShell(line0, { wsl, cmd: process.platform === 'win32' && isCmdShellPath(shellPath), resolvesToBatch });
     if (rewritten !== line0) options = { ...options, initialCommand: rewritten };
   }
   // A pool worker's account was picked for it (withPoolAccount): no rotation.
@@ -1756,7 +1757,7 @@ export function registerPTYHandlers(
     // A person's fenced pane (paneFence.ts): an agent line starts fenced or is not typed.
     const pane = botPane ? null : await fencePaneLaunchText(id, typedText, dc ?? null);
     const text = pane?.line ?? typedText;
-    const shaped = promptFileArgumentForShell(text, { wsl: isWslShell(getPtyShell(id)), cmd: process.platform === 'win32' && isCmdShellPath(getPtyShell(id)) });
+    const shaped = promptFileArgumentForShell(text, { wsl: isWslShell(getPtyShell(id)), cmd: process.platform === 'win32' && isCmdShellPath(getPtyShell(id)), resolvesToBatch });
     const guardedText = await guardBotWorkerSessionText(id, shaped, 'write-launch', folders ? { folders } : {});
     if (botPane && process.platform === 'win32' && isCmdShellPath(getPtyShell(id)) && !isPlainCmdLaunchLine(guardedText)) {
       throw new Error('PTY_WRITE_LAUNCH: a bot worker\'s line for a Command Prompt pane holds characters cmd would read as more than one command');

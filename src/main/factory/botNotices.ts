@@ -175,8 +175,9 @@ export function plainStartFailure(error: string): string {
   // cause and the remedy (promptFileArgument.cmdLaunchPathRefusal), as does
   // the merge-lane guard's for a data folder no shell can pass (#2268,
   // promptFileArgument.dataDirNoShellRefusal), in any shell. So does the
-  // worker fence's (botWorkerFence.ts): the owner sees what refused it.
-  const own = /(?:Command Prompt cannot pass|No shell can pass the wmux data folder|worker fence:) [^\n]*/.exec(error);
+  // worker fence's (botWorkerFence.ts), and #3574's for a batch-file agent
+  // whose prompt path cmd cannot carry: the owner sees what refused it.
+  const own = /(?:Command Prompt cannot pass|No shell can pass the wmux data folder|worker fence:|A batch-file agent cannot be passed) [^\n]*/.exec(error);
   if (own) return own[0];
   const e = error.toLowerCase();
   return (START_FAILURES.find((f) => f.test.test(e)) ?? START_FAILURES[START_FAILURES.length - 1]).text;
