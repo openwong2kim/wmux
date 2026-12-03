@@ -364,7 +364,8 @@ describe('closeSupersededIssues', () => {
     expect(close).toEqual(expect.arrayContaining(['--reason', 'not planned']));
     expect(close[close.indexOf('--comment') + 1]).toContain('Superseded by #9');
     const list = fake.calls.find((a) => a[0] === 'issue' && a[1] === 'list');
-    expect(list).toEqual(expect.arrayContaining(['--state', 'open', '--label', 'flaky']));
+    expect(list).toEqual(expect.arrayContaining(['--state', 'open', '--search', '"Flaky tests: week of" in:title']));
+    expect(list).not.toContain('--label');
   });
 
   it('leaves a later week, another title, a person\'s issue and a commented issue open', () => {
@@ -372,6 +373,8 @@ describe('closeSupersededIssues', () => {
       issues: [
         weekly(3, '2026-10-19'),
         { number: 6, title: 'Flaky tests seen outside their PRs\' diffs', author: bot, comments: [] },
+        { number: 9, title: `${issueTitle('2026-10-05')} follow-up`, author: bot, comments: [] },
+        { number: 10, title: issueTitle('2026-10-07'), author: bot, comments: [] },
         weekly(7, '2026-10-05', { author: person }),
         weekly(8, '2026-09-28', { comments: [{ author: person }] }),
         weekly(2, '2026-09-21', { comments: [{ author: bot }] }),

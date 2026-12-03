@@ -346,6 +346,15 @@ export function publishIssue(gh, { title, body, bodyDir, repo }) {
 }
 
 const WEEKLY_TITLE_PREFIX = issueTitle('');
+const WEEKLY_TITLE = /^Flaky tests: week of (\d{4}-\d{2}-\d{2})$/;
+
+/** The Monday a weekly issue title names, or null for any other title. */
+function weeklyMonday(title) {
+  const day = WEEKLY_TITLE.exec(title)?.[1];
+  if (!day) return null;
+  const date = new Date(`${day}T00:00:00Z`);
+  return utcDay(date) === day && date.getUTCDay() === 1 ? day : null;
+}
 
 /**
  * Close the open weekly issues of earlier weeks once this week's is published,
@@ -354,17 +363,19 @@ const WEEKLY_TITLE_PREFIX = issueTitle('');
  * says nothing the new one does not, except for a test that has stopped
  * flaking.
  *
- * Only issues this workflow opened are touched: title "Flaky tests: week of
- * <Monday>" for an earlier Monday (never a later one, so a dispatch with a
- * shifted window cannot close a newer week), authored by a bot. An issue
+ * Only issues this workflow opened are touched, found by title rather than by
+ * the label (an issue can be opened without it): titled exactly "Flaky tests:
+ * week of <Monday>" for a real Monday earlier than this week's (never a later
+ * one, so a dispatch with a shifted window cannot close a newer week), and
+ * authored by a bot. An issue
  * someone has commented on is left open, since the comment may be work in
  * progress there. A failed close is a warning, not a failed rollup.
  * Returns the numbers it closed.
  */
 export function closeSupersededIssues(gh, { title, published, repo, warn = ignore }) {
   const result = gh([
-    'issue', 'list', ...repoArgs(repo), '--state', 'open', '--label', ISSUE_LABEL,
-    '--json', 'number,title,author,comments', '--limit', '100',
+    'issue', 'list', ...repoArgs(repo), '--state', 'open', '--search', `"${WEEKLY_TITLE_PREFIX.trim()}" in:title`,
+    '--json', 'number,title,author,comments', '--limit', '1000',
   ]);
   if (result.status !== 0) {
     warn(`listing earlier weekly issues failed: ${(result.stderr || '').trim()}`);
@@ -373,7 +384,8 @@ export function closeSupersededIssues(gh, { title, published, repo, warn = ignor
   const current = published.number ? `#${published.number}` : published.url || `"${title}"`;
   const closed = [];
   for (const issue of JSON.parse(result.stdout || '[]')) {
-    if (!issue.title.startsWith(WEEKLY_TITLE_PREFIX) || !(issue.title < title)) continue;
+    const monday = weeklyMonday(issue.title);
+    if (!monday || !(monday < weeklyMonday(title))) continue;
     if (issue.number === published.number || !isBot(issue.author)) continue;
     if ((issue.comments ?? []).some((c) => !isBot(c.author))) {
       warn(`#${issue.number} has a comment from a person; left open`);
