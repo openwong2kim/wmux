@@ -211,6 +211,19 @@ run('live screen fallback edges', () => {
     expect(screenParseCounters()['pane-live-seed-evicted']?.parses).toBe(1);
   });
 
+  it('a seed of a large ring yields to the event loop while it parses, as the replay does', async () => {
+    const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
+    ring.noteGeometry(118, 44);
+    for (let k = 0; ring.size < 3 * 1024 * 1024; k++) ring.write(fixture.chunks[k % fixture.chunks.length].bytes);
+    const p = panes(ring, 118, 44);
+    const order: string[] = [];
+    const read = renderPaneScreen(() => p.live, generateTextSnapshot).then(() => order.push('read'));
+    setImmediate(() => order.push('tick'));
+    await read;
+    expect(order[0]).toBe('tick');
+    expect(screenParseCounters()['pane-live-seed-first']?.parses).toBe(1);
+  });
+
   it('a cleared ring is seeded again', async () => {
     const ring = new RingBuffer(1024 * 1024, 'rust');
     ring.noteGeometry(80, 24);

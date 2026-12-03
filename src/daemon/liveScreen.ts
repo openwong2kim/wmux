@@ -36,6 +36,7 @@ import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { incompleteUtf8SuffixLength } from './util/ansiStreamScan';
 import { nativeSnapshotEligible } from './TextSnapshotBackend';
 import { noteScreenParse } from './screenReadCache';
+import { SNAPSHOT_YIELD_AFTER_MS } from './RustSnapshot';
 
 /** 'pane': each stretch at the size it was written at. 'screen': the whole ring at the read's size. */
 export type LiveKind = 'pane' | 'screen';
@@ -180,6 +181,28 @@ function feedSlices(term: LiveTerminal, carry: Buffer, bytes: Buffer): Buffer {
   return rest;
 }
 
+/**
+ * feedSlices for a seed, which parses a whole ring: after each slice, `pace`
+ * yields to the event loop as the text snapshot does, and answers false once
+ * the budget is spent (null: stop).
+ */
+async function feedSeed(term: LiveTerminal, carry: Buffer, bytes: Buffer, pace: () => Promise<boolean>): Promise<Buffer | null> {
+  const data = carry.length ? Buffer.concat([carry, bytes]) : bytes;
+  let rest: Buffer = Buffer.alloc(0);
+  for (let offset = 0; offset < data.length;) {
+    const end = Math.min(offset + SLICE_BYTES, data.length);
+    const pending = incompleteUtf8SuffixLength(data.subarray(offset, end));
+    const slice = data.subarray(offset, end - pending);
+    if (end === data.length) { rest = Buffer.from(data.subarray(end - pending)); offset = end; }
+    else offset = end - pending;
+    if (slice.length) {
+      term.feed(slice);
+      if (!(await pace())) return null;
+    }
+  }
+  return rest;
+}
+
 function answer(term: LiveTerminal, undimmed: boolean, bytesIn: number, started: number, mark: number, marked: boolean): LiveAnswer {
   return { ok: true, ...term.textSnapshot(undimmed), bytesIn, durationMs: performance.now() - started, mark, marked };
 }
@@ -211,16 +234,31 @@ async function seedScreen(slot: Slot, ring: LiveRing, kind: LiveKind, req: LiveR
       };
       resize(sizes[0].cols, sizes[0].rows);
       const budget = req.budgetMs ?? 4000;
-      let carry: Buffer = Buffer.alloc(0);
+      // As the text snapshot paces its parse (RustSnapshot, #3510).
+      let since = performance.now();
+      const pace = async (): Promise<boolean> => {
+        if (performance.now() - since >= SNAPSHOT_YIELD_AFTER_MS) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          since = performance.now();
+        }
+        return performance.now() - started <= budget;
+      };
+      const overBudget = (): null => {
+        created.dispose();
+        noteScreenParse(`${kind}-live-skip-budget`, 0, 0);
+        return null;
+      };
+      let carry: Buffer | null = Buffer.alloc(0);
       let offset = 0;
       for (const change of seed.geometry?.changes ?? []) {
         const at = Number.isFinite(change.offset) ? Math.max(offset, Math.min(seed.replay.length, Math.floor(change.offset))) : offset;
-        if (at > offset) carry = feedSlices(term, carry, seed.replay.subarray(offset, at));
+        if (at > offset) carry = await feedSeed(created, carry, seed.replay.subarray(offset, at), pace);
+        if (!carry) return overBudget();
         offset = at;
         resize(change.cols, change.rows);
-        if (performance.now() - started > budget) { term.dispose(); return null; }
       }
-      if (offset < seed.replay.length) carry = feedSlices(term, carry, seed.replay.subarray(offset));
+      if (offset < seed.replay.length) carry = await feedSeed(created, carry, seed.replay.subarray(offset), pace);
+      if (!carry) return overBudget();
       resize(req.cols, req.rows);
       const out = answer(term, req.undimmed, seed.replay.length, started, seed.writtenAt, seed.marked);
       if (!(out.bufferType === 'normal' || out.bufferType === 'alternate') || !Array.isArray(out.rows)) { term.dispose(); return null; }
