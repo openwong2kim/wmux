@@ -9,30 +9,8 @@ import '../shared/exeSearchGuard';
 // Next, before any module can print or hold process.stdout/stderr: on Windows wmux.exe's console output is otherwise garbled or lost.
 import './consoleStdioPrelude';
 import { hasFlag } from './utils';
-import { handleWorkspace } from './commands/workspace';
-import { handleSurface } from './commands/surface';
-import { handlePane } from './commands/pane';
-import { handleInput } from './commands/input';
-import { handleNotify } from './commands/notify';
-import { handleAction } from './commands/action';
-import { handleSettings } from './commands/settings';
-import { handleSystem } from './commands/system';
-import { handleBrowser, handleOpen } from './commands/browser';
-import { handleGate } from './commands/gate';
-import { handleMcp } from './commands/mcp';
-import { handleSetupHooks } from './commands/setupHooks';
-import { handleSetupStatusline } from './commands/setupStatusline';
-import { handleUninstallIntegrations } from './commands/uninstallIntegrations';
-import { handleDoctor } from './commands/doctor';
-import { handleSecrets } from './commands/secretsCheck';
-import { handleRole } from './commands/role';
-import { handleDeck } from './commands/deck';
-import { handleChannel } from './commands/channel';
-import { handleTask } from './commands/task';
-import { handleRemote } from './commands/remote';
-import { handleWeb } from './commands/web';
-import { handleDaemon } from './commands/daemon';
-import { CODEX_HANDOFF_FLAG, handleCodex, reportHandoffError } from './commands/codex';
+// Commands are imported only when they run: importing all of them up front loaded
+// every Node module any of them uses and doubled the CLI's start time.
 
 const HELP_TEXT = `
 wmux CLI
@@ -366,6 +344,7 @@ async function main(): Promise<void> {
     // Ctrl+Break would otherwise end this process before handleCodex's
     // finally closes the pane's relay lease.
     if (process.platform === 'win32') process.on('SIGBREAK', () => { /* the foreground TUI handles Ctrl+Break */ });
+    const { CODEX_HANDOFF_FLAG, handleCodex, reportHandoffError } = await import('./commands/codex');
     try { await handleCodex(argv.slice(1)); }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -391,53 +370,53 @@ async function main(): Promise<void> {
 
   try {
     if (WORKSPACE_CMDS.has(cmd)) {
-      await handleWorkspace(cmd, rest, jsonMode);
+      await (await import('./commands/workspace')).handleWorkspace(cmd, rest, jsonMode);
     } else if (SURFACE_CMDS.has(cmd)) {
-      await handleSurface(cmd, rest, jsonMode);
+      await (await import('./commands/surface')).handleSurface(cmd, rest, jsonMode);
     } else if (PANE_CMDS.has(cmd)) {
-      await handlePane(cmd, rest, jsonMode);
+      await (await import('./commands/pane')).handlePane(cmd, rest, jsonMode);
     } else if (INPUT_CMDS.has(cmd)) {
-      await handleInput(cmd, rest, jsonMode);
+      await (await import('./commands/input')).handleInput(cmd, rest, jsonMode);
     } else if (cmd === 'notify') {
-      await handleNotify(rest, jsonMode);
+      await (await import('./commands/notify')).handleNotify(rest, jsonMode);
     } else if (cmd === 'action') {
-      await handleAction(rest, jsonMode);
+      await (await import('./commands/action')).handleAction(rest, jsonMode);
     } else if (cmd === 'settings') {
-      await handleSettings(rest, jsonMode);
+      await (await import('./commands/settings')).handleSettings(rest, jsonMode);
     } else if (SYSTEM_CMDS.has(cmd)) {
-      await handleSystem(cmd, rest, jsonMode);
+      await (await import('./commands/system')).handleSystem(cmd, rest, jsonMode);
     } else if (cmd === 'open') {
-      await handleOpen(rest, jsonMode);
+      await (await import('./commands/browser')).handleOpen(rest, jsonMode);
     } else if (cmd === 'browser') {
-      await handleBrowser(rest, jsonMode);
+      await (await import('./commands/browser')).handleBrowser(rest, jsonMode);
     } else if (cmd === 'web') {
-      await handleWeb(rest, jsonMode);
+      await (await import('./commands/web')).handleWeb(rest, jsonMode);
     } else if (cmd === 'daemon') {
-      await handleDaemon(rest[0], rest.slice(1), jsonMode);
+      await (await import('./commands/daemon')).handleDaemon(rest[0], rest.slice(1), jsonMode);
     } else if (cmd === 'mcp') {
-      await handleMcp(rest, jsonMode);
+      await (await import('./commands/mcp')).handleMcp(rest, jsonMode);
     } else if (cmd === 'setup-hooks') {
-      await handleSetupHooks(rest, jsonMode);
+      await (await import('./commands/setupHooks')).handleSetupHooks(rest, jsonMode);
     } else if (cmd === 'gate') {
-      handleGate(rest[0] ?? '--list', rest.slice(1), jsonMode);
+      (await import('./commands/gate')).handleGate(rest[0] ?? '--list', rest.slice(1), jsonMode);
     } else if (cmd === 'setup-statusline') {
-      await handleSetupStatusline(rest, jsonMode);
+      await (await import('./commands/setupStatusline')).handleSetupStatusline(rest, jsonMode);
     } else if (cmd === 'uninstall-integrations') {
-      await handleUninstallIntegrations(rest, jsonMode);
+      await (await import('./commands/uninstallIntegrations')).handleUninstallIntegrations(rest, jsonMode);
     } else if (cmd === 'secrets') {
-      await handleSecrets(rest);
+      await (await import('./commands/secretsCheck')).handleSecrets(rest);
     } else if (cmd === 'doctor') {
-      await handleDoctor(rest, jsonMode);
+      await (await import('./commands/doctor')).handleDoctor(rest, jsonMode);
     } else if (cmd === 'role') {
-      await handleRole(rest, jsonMode);
+      await (await import('./commands/role')).handleRole(rest, jsonMode);
     } else if (cmd === 'deck') {
-      await handleDeck(rest, jsonMode);
+      await (await import('./commands/deck')).handleDeck(rest, jsonMode);
     } else if (cmd === 'channel') {
-      await handleChannel(rest[0], rest.slice(1), jsonMode);
+      await (await import('./commands/channel')).handleChannel(rest[0], rest.slice(1), jsonMode);
     } else if (cmd === 'task') {
-      await handleTask(rest[0], rest.slice(1), jsonMode);
+      await (await import('./commands/task')).handleTask(rest[0], rest.slice(1), jsonMode);
     } else if (cmd === 'remote') {
-      await handleRemote(rest[0], rest.slice(1), jsonMode);
+      await (await import('./commands/remote')).handleRemote(rest[0], rest.slice(1), jsonMode);
     } else {
       console.error(`Unknown command: "${cmd}". Run 'wmux --help' for usage.`);
       process.exit(1);
