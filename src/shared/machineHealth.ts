@@ -12,7 +12,7 @@ export interface MachineHealthProcess {
   rssBytes: number;
   /** How many processes of that name. */
   count: number;
-  /** A known OS daemon far above any sane size (SYSTEM_DAEMON_HOG_BYTES). */
+  /** A known OS daemon holding more than SYSTEM_DAEMON_HOG_BYTES. */
   systemDaemonHog: boolean;
 }
 
@@ -29,6 +29,9 @@ export interface MachineHealthSnapshot {
   hog: MachineHealthProcess | null;
   sampledAt: number;
 }
+
+/** A known system daemon holding more than this is flagged (one fixed threshold, no baseline). */
+export const SYSTEM_DAEMON_HOG_BYTES = 8 * 1024 ** 3;
 
 export const NORMAL_MACHINE_HEALTH: MachineHealthSnapshot = {
   state: 'normal', pressure: 'normal', swapUsedBytes: null, swapTotalBytes: null, top: [], hog: null, sampledAt: 0,

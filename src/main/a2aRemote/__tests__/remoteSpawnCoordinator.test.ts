@@ -345,4 +345,31 @@ describe('machine health', () => {
     await vi.waitFor(() => expect(calls(r, A2A_SPAWN_RPC.started)).toHaveLength(1), { timeout: 5_000 });
     expect(calls(r, A2A_SPAWN_RPC.started)[0]).toMatchObject({ hostId: HOST, spawnId: SPAWN, baseNote: warning });
   });
+
+  it('warn: a base note that fills the room is cut, the warning is kept', async () => {
+    const warning = 'A remote agent started while memory pressure is critical on this machine; more load may stall it.';
+    const r = rig(approved, {
+      machineHealth: () => ({ kind: 'warn', warning }),
+      worktree: () => ({ ok: true, worktreePath: '/wt/x', cwd: '/wt/x/apps', branch: 'b', baseNote: 'n'.repeat(600) }),
+    });
+    r.coord.start();
+    await vi.waitFor(() => expect(calls(r, A2A_SPAWN_RPC.started)).toHaveLength(1), { timeout: 5_000 });
+    const note = (calls(r, A2A_SPAWN_RPC.started)[0] as { baseNote: string }).baseNote;
+    expect(note.length).toBeLessThanOrEqual(600);
+    expect(note.endsWith(warning)).toBe(true);
+  });
+
+  it('hold: the retry stops once the request is no longer approved', async () => {
+    let work = approved();
+    const r = rig(() => work, { retryMs: 20, machineHealth: () => ({ kind: 'hold', reason: 'held' }) });
+    r.coord.start();
+    await r.coord.whenIdle();
+    work = empty();
+    await r.coord.refresh();
+    const seen = calls(r, A2A_SPAWN_RPC.work).length;
+    await deliberateSleep(80, 'past several retry intervals');
+    expect((r.coord as unknown as { retryTimers: Map<string, unknown> }).retryTimers.size).toBe(0);
+    expect(calls(r, A2A_SPAWN_RPC.work).length).toBe(seen);
+    expect(calls(r, A2A_SPAWN_RPC.claim)).toEqual([]);
+  });
 });

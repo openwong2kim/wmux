@@ -25,13 +25,23 @@ export function getMachineHealthPolicyPath(dir?: string): string {
   return path.join(dir ?? getWmuxDir(), 'machine-health.json');
 }
 
-export function loadMachineHealthSpawnPolicy(dir?: string): MachineHealthSpawnPolicy {
+function readPolicyFile(file: string): MachineHealthSpawnPolicy | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(getMachineHealthPolicyPath(dir), 'utf8')) as { spawnPolicy?: unknown };
-    return isMachineHealthSpawnPolicy(raw.spawnPolicy) ? raw.spawnPolicy : DEFAULT_MACHINE_HEALTH_SPAWN_POLICY;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { spawnPolicy?: unknown };
+    return isMachineHealthSpawnPolicy(raw.spawnPolicy) ? raw.spawnPolicy : null;
   } catch {
-    return DEFAULT_MACHINE_HEALTH_SPAWN_POLICY;
+    return null;
   }
+}
+
+/**
+ * The stored policy. atomicWriteJSON moves the old file to `.bak` before the
+ * new one lands, so a read in between falls back to that copy: saving hold
+ * over hold never reads as warn for a moment.
+ */
+export function loadMachineHealthSpawnPolicy(dir?: string): MachineHealthSpawnPolicy {
+  const file = getMachineHealthPolicyPath(dir);
+  return readPolicyFile(file) ?? readPolicyFile(`${file}.bak`) ?? DEFAULT_MACHINE_HEALTH_SPAWN_POLICY;
 }
 
 /** Persist the policy; an unknown value writes nothing. Returns what is in force. */

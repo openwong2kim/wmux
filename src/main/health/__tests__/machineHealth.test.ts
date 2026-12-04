@@ -14,6 +14,7 @@ import {
   getMachineHealth,
   isSystemDaemonHog,
   machineHealthFrom,
+  onMachineHealthChange,
   parseDarwinSwapUsage,
   parseLinuxSwap,
   parsePsMemory,
@@ -142,6 +143,24 @@ describe('machine health state', () => {
   });
 });
 
+describe('change notices', () => {
+  afterEach(() => resetMachineHealthForTests());
+
+  it('tells listeners when a hog below the top three grows, not on a timestamp alone', async () => {
+    const big = (name: string, gb: number) => ({ name, rssBytes: gb * GB, count: 4, systemDaemonHog: false });
+    const at = (hogGb: number, now: number) => machineHealthFrom({
+      pressure: 'normal', swap: null, now,
+      processes: [big('claude', 30), big('node', 20), big('Chrome', 15), { name: 'fseventsd', rssBytes: hogGb * GB, count: 1, systemDaemonHog: true }],
+    });
+    const seen: number[] = [];
+    onMachineHealthChange((s) => seen.push(s.hog?.rssBytes ?? 0));
+    await refreshMachineHealth(async () => at(10, 1));
+    await refreshMachineHealth(async () => at(10, 2));
+    await refreshMachineHealth(async () => at(12, 3));
+    expect(seen).toEqual([10 * GB, 12 * GB]);
+  });
+});
+
 describe('the fake reading (captures)', () => {
   afterEach(() => {
     delete process.env.WMUX_MACHINE_HEALTH_FAKE;
@@ -189,6 +208,12 @@ describe('spawn gate', () => {
     const v = spawnGateVerdict(critical, 'hold', 'Fan-out workers');
     expect(v.kind).toBe('hold');
     expect(v.kind === 'hold' && v.reason).toMatch(/^Not started: memory pressure is critical \(swap 9\.2 GB · fseventsd 24 GB\).*Retry once memory frees up.*Start with a warning"\.$/);
+  });
+
+  it('reads the .bak copy while a save has moved the file aside', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-bak-'));
+    fs.writeFileSync(path.join(dir, 'machine-health.json.bak'), JSON.stringify({ spawnPolicy: 'hold' }));
+    expect(loadMachineHealthSpawnPolicy(dir)).toBe('hold');
   });
 
   it('stores the policy main-side; missing or unknown is warn', async () => {

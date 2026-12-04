@@ -170,6 +170,14 @@ export class RemoteSpawnCoordinator {
       this.shown.delete(key);
       this.deps.consent.cancelPrompt(promptId, 'this request is no longer waiting');
     }
+    // A retry for a request that is no longer approved (expired, decided
+    // elsewhere) stops here; a claim refused outright never got a timer.
+    const approved = new Set(work.approved.map((item) => `${item.hostId}:${item.spawnId}`));
+    for (const [key, t] of [...this.retryTimers]) {
+      if (approved.has(key)) continue;
+      clearTimeout(t);
+      this.retryTimers.delete(key);
+    }
     for (const item of work.approved) void this.startOne(item.hostId, item.spawnId);
   }
 
@@ -319,7 +327,10 @@ export class RemoteSpawnCoordinator {
       try {
         // The base note goes back to the asking PC with the answer.
         // So does a machine-health warning: the asker learns this PC is short of memory.
-        const note = [made.baseNote, health.kind === 'warn' ? health.warning : undefined].filter(Boolean).join(' ').slice(0, SPAWN_BASE_NOTE_MAX);
+        // The warning keeps its room: a long base note is cut, not the warning.
+        const warning = health.kind === 'warn' ? health.warning.slice(0, SPAWN_BASE_NOTE_MAX) : '';
+        const room = SPAWN_BASE_NOTE_MAX - (warning ? warning.length + 1 : 0);
+        const note = [made.baseNote?.slice(0, Math.max(0, room)), warning].filter(Boolean).join(' ');
         res = await this.deps.daemonRpc(A2A_SPAWN_RPC.started, { hostId, spawnId, ...ws, ...(note ? { baseNote: note } : {}) });
       } catch (err) {
         // No answer: the daemon may have stored the start anyway. Ask before

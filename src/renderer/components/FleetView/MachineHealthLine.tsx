@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  SYSTEM_DAEMON_HOG_BYTES,
+  formatMemoryBytes,
   machineHealthFacts,
   machineHealthProcessText,
   machineHealthShown,
@@ -65,7 +67,7 @@ export function MachineHealthLine({ snapshot }: { snapshot: MachineHealthSnapsho
             {snapshot.top.map((p) => (
               <li key={p.name} className="tabular-nums">
                 <span className="font-mono text-[var(--text-main)]">{machineHealthProcessText(p)}</span>
-                {p.systemDaemonHog && <span> · {t('fleet.machineHealth.daemonFlag')}</span>}
+                {p.systemDaemonHog && <span> · {t('fleet.machineHealth.daemonFlag', { size: formatMemoryBytes(SYSTEM_DAEMON_HOG_BYTES) })}</span>}
               </li>
             ))}
           </ol>

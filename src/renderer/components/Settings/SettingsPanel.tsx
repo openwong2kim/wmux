@@ -2357,12 +2357,12 @@ function FanoutWorkersSection() {
       .catch(() => undefined);
   };
 
+  // A failed save says so (useIpc's toast) and the row keeps the stored value.
   const onSpawnPolicyChange = (next: string) => {
     if (!isMachineHealthSpawnPolicy(next)) return;
-    window.electronAPI.machineHealth
-      .setSpawnPolicy(next)
-      .then((stored) => setSpawnPolicy(stored))
-      .catch(() => undefined);
+    void ipcInvoke(() => window.electronAPI.machineHealth.setSpawnPolicy(next)).then((res) => {
+      if (res.ok && isMachineHealthSpawnPolicy(res.data)) setSpawnPolicy(res.data);
+    });
   };
 
   const onRequireApprovalChange = (next: boolean) => {

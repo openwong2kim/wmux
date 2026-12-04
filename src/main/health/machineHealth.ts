@@ -13,14 +13,14 @@ import path from 'node:path';
 import { memoryPressureLevel, type MemoryPressureLevel } from '../../shared/daemon/daemonProgress';
 import {
   NORMAL_MACHINE_HEALTH,
+  SYSTEM_DAEMON_HOG_BYTES,
   type MachineHealthProcess,
   type MachineHealthSnapshot,
   type MachineHealthState,
 } from '../../shared/machineHealth';
 
 export const SAMPLE_INTERVAL_MS = 20_000;
-/** A known system daemon holding more than this is flagged. */
-export const SYSTEM_DAEMON_HOG_BYTES = 8 * 1024 ** 3;
+export { SYSTEM_DAEMON_HOG_BYTES };
 /** Process names that belong to the OS, not to anything the user started. */
 export const SYSTEM_DAEMONS: ReadonlySet<string> = new Set([
   // macOS
@@ -202,9 +202,9 @@ export function onMachineHealthChange(listener: (s: MachineHealthSnapshot) => vo
   return () => { listeners.delete(listener); };
 }
 
-/** Whether two samples would read differently to a person (state, swap or top names/sizes). */
+/** Whether two samples would read differently to a person (state, swap, top or hog). */
 function readsDifferently(a: MachineHealthSnapshot, b: MachineHealthSnapshot): boolean {
-  const key = (s: MachineHealthSnapshot) => JSON.stringify([s.state, s.swapUsedBytes, s.top, s.hog?.name ?? null]);
+  const key = (s: MachineHealthSnapshot) => JSON.stringify([s.state, s.swapUsedBytes, s.top, s.hog]);
   return key(a) !== key(b);
 }
 

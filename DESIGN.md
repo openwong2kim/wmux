@@ -2992,8 +2992,8 @@ section, with no warm-first step.
   flagged system daemon, else the biggest holder). Only its 7px dot carries
   colour: `--accent-yellow` for warning, `--accent-red` for critical; the
   text stays `--text-sub`, no fill. An underlined **Details** opens the top
-  three process names in place (mono, `×N` for several of one name, "far
-  above its usual size" after a flagged daemon); the line's tooltip lists
+  three process names in place (mono, `×N` for several of one name,
+  "system daemon over 8 GB" after a flagged daemon); the line's tooltip lists
   them too. Nothing is drawn when the machine is fine. Read locally, sent
   nowhere.
 - **Detail area:** under the list — right after its last row, not pinned to

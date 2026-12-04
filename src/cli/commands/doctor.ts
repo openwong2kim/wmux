@@ -59,7 +59,7 @@ import { homeRelative } from '../../shared/homeRelative';
 import { EDGE_SIGNED_IN_HINT, edgeAccountSignedIn, edgeProfileDirs } from './edgeProfileSignin';
 import { claudeHookRuntimeReport, defaultPaths as defaultHooksPaths, type ClaudeHookRuntimeReport } from './setupHooks';
 import { claudeSelfTestLine, selfTestClaudeCopy, type ClaudeSelfTestResult } from '../../shared/hooks/claudeNativeHook';
-import { formatMemoryBytes, machineHealthProcessText, type MachineHealthSnapshot, type MachineHealthSpawnPolicy } from '../../shared/machineHealth';
+import { SYSTEM_DAEMON_HOG_BYTES, formatMemoryBytes, machineHealthProcessText, type MachineHealthSnapshot, type MachineHealthSpawnPolicy } from '../../shared/machineHealth';
 import { sampleMachineHealth } from '../../main/health/machineHealth';
 import { loadMachineHealthSpawnPolicy } from '../../main/health/spawnGate';
 
@@ -308,7 +308,7 @@ export function buildMachineHealthSection(
       label: `memory #${i + 1}`,
       value: machineHealthProcessText(p),
       verdict: p.systemDaemonHog ? 'WARN' : 'OK',
-      ...(p.systemDaemonHog ? { hint: 'A system daemon far above its usual size; restarting the computer usually clears it.' } : {}),
+      ...(p.systemDaemonHog ? { hint: `A system daemon over ${formatMemoryBytes(SYSTEM_DAEMON_HOG_BYTES)}; restarting the computer usually clears it.` } : {}),
     });
   });
   return { verdict, lines };
