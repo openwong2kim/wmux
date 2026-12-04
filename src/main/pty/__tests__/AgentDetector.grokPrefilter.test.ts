@@ -13,7 +13,7 @@ const CHROME = [
 const PIECES = [
   ...CHROME, 'G', 'r', 'o', 'k', 'GROK', 'grok', 'Gr', 'ok', ' ', '\r\n', '\n', '\r', '\x1b[12;3H', '\x1b[H', '\x1b[1m',
   '\x1b[38;2;1;2;3m', '\x1b[?2026h', '\x1b]0;✳ Claude Code\x07', '\x1b]0;x', '\x07', '\x1b(B', '\x1b(b', '\x1b', '\x1b[',
-  '│', '·', '✳', '─', '╰', 'Help improve ', '[Opt in]', ' is here', '4.6', '(high)', 'always-approve', 'Claude Code', '⏵⏵',
+  'm', '1m', '\x1b[\x1b[1m1m', '\x1b]0;\x1b[1m', ']', '[', '│', '·', '✳', '─', '╰', 'Help improve ', '[Opt in]', ' is here', '4.6', '(high)', 'always-approve', 'Claude Code', '⏵⏵',
 ];
 
 describe('mayDrawGrokChrome', () => {
@@ -23,6 +23,21 @@ describe('mayDrawGrokChrome', () => {
     expect(drawsGrokChrome('G\x1b[1mrok 4.6 is here')).toBe(true);
     expect(mayDrawGrokChrome('\x1b[2K\x1b[1A✻ Thinking… (esc to interrupt)\r\n')).toBe(false);
     expect(mayDrawGrokChrome('Gr ok 4.6 is here')).toBe(false);
+    expect(mayDrawGrokChrome('Gr\x1b[1m\nok 4.6 is here')).toBe(false);
+  });
+
+  it('says yes to a name only the second strip uncovers', () => {
+    // isGrokChrome strips the line, then visibleChrome strips it again.
+    const nested = 'G\x1b[\x1b[1m1mrok 4.6 is here!';
+    expect(drawsGrokChrome(nested)).toBe(true);
+    expect(mayDrawGrokChrome(nested)).toBe(true);
+  });
+
+  it('reads an unterminated OSC once, not once per letter before it', () => {
+    const text = 'g\x1b]\n'.repeat(200_000);
+    const started = performance.now();
+    expect(mayDrawGrokChrome(text)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('never says no where a line is Grok chrome', () => {
