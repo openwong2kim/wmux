@@ -413,6 +413,21 @@ describe('createPathLinkProvider', () => {
       expect(textsAt(terminal, 1)).toEqual(['/a/b']);
     });
 
+    it('does not join a next row that starts an explicitly relative path', () => {
+      const terminal = makeTerminal([{ text: 'x /home/me/project/src/compone' }, { text: '  ./src/b.ts' }], 30);
+      expect(textsAt(terminal, 1)).toEqual(['/home/me/project/src/compone']);
+    });
+
+    it('carries a path through a middle row that holds only a directory fragment', () => {
+      const terminal = makeTerminal([
+        { text: `/${'a'.repeat(28)}/` },
+        { text: `  ${'b'.repeat(27)}/` },
+        { text: '  file.ts' },
+      ], 30);
+      const whole = `/${'a'.repeat(28)}/${'b'.repeat(27)}/file.ts`;
+      for (const row of [1, 2, 3]) expect(textsAt(terminal, row)).toEqual([whole]);
+    });
+
     it('needs the terminal width: no join without it', () => {
       const terminal = makeTerminal([
         { text: '⏺ see /home/me/project/src/co ' },

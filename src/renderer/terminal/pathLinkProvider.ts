@@ -219,7 +219,7 @@ export function locationOf(match: PathMatch): PathLocation | undefined {
 const MAX_WRAPPED_ROWS = 32;
 
 const PATH_SEPARATOR = /[\\/]/;
-const OWN_PATH_START = /^(?:[\\/~]|[A-Za-z]:|file:)/i;
+const OWN_PATH_START = /^(?:[\\/~]|\.\.?[\\/]|[A-Za-z]:|file:)/i;
 const NOT_A_PATH_PIECE = /[()[\]{}<>"'`|]/;
 const ENDS_WITH_EXTENSION = /\.[A-Za-z0-9]{1,10}(?::\d+){0,2}[.,:;!?]*$/;
 /** A path the program wrapped ends within this many columns of the right edge. */
@@ -239,12 +239,23 @@ export const HARD_WRAP_MAX_INDENT = 8;
  *     own or bracketed text;
  *   - the two pieces together are longer than the row's room after that
  *     indentation (a wrapper only splits a token that does not fit).
+ * `reachesEdge` is the edge test measured in cells, where the caller can (a
+ * wide character takes two cells); without it the text's length is used.
+ * `continuing`: `row` itself continues a path from the row above, so its
+ * tail is a fragment that need not be a path on its own.
  */
-export function hardWrapIndent(row: string, next: string, cols: number, platform: NodeJS.Platform): number {
+export function hardWrapIndent(
+  row: string,
+  next: string,
+  cols: number,
+  platform: NodeJS.Platform,
+  opts: { reachesEdge?: boolean; continuing?: boolean } = {},
+): number {
   const content = row.trimEnd();
-  if (content.length < cols - HARD_WRAP_EDGE_SLACK) return -1;
+  if (!(opts.reachesEdge ?? content.length >= cols - HARD_WRAP_EDGE_SLACK)) return -1;
   const tail = /\S+$/.exec(content)?.[0];
-  if (!tail || !PATH_SEPARATOR.test(tail) || findPathMatches(tail, platform).length === 0) return -1;
+  if (!tail || !PATH_SEPARATOR.test(tail)) return -1;
+  if (!opts.continuing && findPathMatches(tail, platform).length === 0) return -1;
   const indent = /^ */.exec(next)?.[0].length ?? 0;
   if (indent > HARD_WRAP_MAX_INDENT) return -1;
   const head = /^\S+/.exec(next.slice(indent))?.[0];
@@ -284,14 +295,30 @@ export function createPathLinkProvider(
       // without the continuation row's indentation (see hardWrapIndent).
       const cols = (terminal as { cols?: number }).cols;
       /** Cells skipped at the start of row y when it joins the row above; -1: it does not join. */
-      const joinIndent = (y: number): number => {
+      const joins = new Map<number, number>();
+      const joinIndent = (y: number, depth = 0): number => {
+        const known = joins.get(y);
+        if (known !== undefined) return known;
         const line = buffer.getLine(y);
-        if (!line) return -1;
-        if (line.isWrapped) return 0;
-        if (typeof cols !== 'number' || cols <= 0 || y === 0) return -1;
-        const prev = buffer.getLine(y - 1);
-        if (!prev) return -1;
-        return hardWrapIndent(prev.translateToString(true), line.translateToString(true), cols, platform);
+        let indent = -1;
+        if (line?.isWrapped) indent = 0;
+        else if (line && typeof cols === 'number' && cols > 0 && y > 0) {
+          const prev = buffer.getLine(y - 1);
+          if (prev) {
+            let reachesEdge = false;
+            for (let x = cols - 1; x >= Math.max(0, cols - 1 - HARD_WRAP_EDGE_SLACK) && !reachesEdge; x--) {
+              const chars = prev.getCell(x)?.getChars() || '';
+              reachesEdge = chars !== '' && chars !== ' ';
+            }
+            const continuing = depth < MAX_WRAPPED_ROWS && !prev.isWrapped && joinIndent(y - 1, depth + 1) >= 0;
+            indent = hardWrapIndent(prev.translateToString(true), line.translateToString(true), cols, platform, {
+              reachesEdge,
+              continuing,
+            });
+          }
+        }
+        joins.set(y, indent);
+        return indent;
       };
       let first = row;
       while (first > 0 && row - first <= MAX_WRAPPED_ROWS && joinIndent(first) >= 0) first--;
