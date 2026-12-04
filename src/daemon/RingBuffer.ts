@@ -160,6 +160,7 @@ export class RingBuffer {
   private wokeAt = 0;
   private mutations = 0; // bumps on every content change, including clear()
   private clears = 0; // bumps on every clear(); see clearGeneration
+  private geometryGen = 0; // bumps on every size call; see geometryGeneration
   private lastDump: { path: string; mutations: number } | null = null;
   // What the `.buf` this ring last dumped to holds: the stream bytes
   // [end - fileBytes, end), with a sidecar naming the ring's part when `meta`
@@ -451,6 +452,7 @@ export class RingBuffer {
    */
   noteGeometry(cols: number, rows: number, applied = true): void {
     if (this.disposed) throw new Error('Ring disposed');
+    this.geometryGen++;
     if (this.native) {
       if (cols > 0 && rows > 0) {
         // A refused mark leaves the previous size in force for later bytes.
@@ -505,8 +507,19 @@ export class RingBuffer {
    */
   settleGeometry(): void {
     if (this.disposed) return;
+    this.geometryGen++;
     if (this.native) { this.native.settleGeometry?.(); return; }
     this.geometryTailProvisional = false;
+  }
+
+  /**
+   * Bumps on every noteGeometry() and settleGeometry() call, whether or not
+   * it changed a mark. A reader that keeps a screen parsed up to some byte
+   * compares it, without copying the ring: an unchanged value means no size
+   * mark was added, dropped or settled since.
+   */
+  get geometryGeneration(): number {
+    return this.geometryGen;
   }
 
   /** Whether the newest geometry mark is provisional (tests and diagnostics). */
