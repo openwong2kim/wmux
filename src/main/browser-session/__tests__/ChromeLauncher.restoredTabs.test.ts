@@ -76,6 +76,19 @@ describe('closeRestoredTabs: the step that failed', () => {
     expect(await settled(transport)).toBe('a closed tab was still listed after 2000 ms; pages [about:blank, (no url yet)]');
     expect(closeTarget.mock.calls.map(([id]) => id)).toEqual(['R']);
   });
+
+  it('the list stops answering after the close: not reported as a listed tab', async () => {
+    const pages: Target[] = [
+      { id: 'S', type: 'page', url: 'about:blank' },
+      { id: 'R', type: 'page', url: 'chrome://welcome/' },
+    ];
+    let closed = false;
+    const transport = fakeTransport({
+      listTargets: async () => { if (closed) throw new Error('no answer'); return pages; },
+      closeTarget: async () => { closed = true; },
+    });
+    expect(await settled(transport)).toBe('the page list went unanswered while confirming the closed tabs were gone; pages [about:blank, chrome://welcome/]');
+  });
 });
 
 describe('pagesForLog', () => {

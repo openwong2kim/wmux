@@ -2241,7 +2241,9 @@ export class ChromeLauncher implements ChromeBackendClient {
     const { closed, complete } = await this.closeToStartupTab(transport, pages);
     const seen = `pages ${pagesForLog(pages)}`;
     if (!complete) return `no startup tab could be kept open; ${seen}`;
-    if (!(await this.waitTargetsGone(transport, closed))) return `a closed tab was still listed after ${RESTORE_SETTLE_MS} ms; ${seen}`;
+    const gone = await this.waitTargetsGone(transport, closed);
+    if (gone === 'listed') return `a closed tab was still listed after ${RESTORE_SETTLE_MS} ms; ${seen}`;
+    if (gone === 'unanswered') return `the page list went unanswered while confirming the closed tabs were gone; ${seen}`;
     return null;
   }
 
@@ -2273,21 +2275,27 @@ export class ChromeLauncher implements ChromeBackendClient {
     return { closed: closing.map((p) => p.id), complete: keptOpen };
   }
 
-  /** Wait (bounded) until none of `ids` is listed any more; false if one still is. */
-  private async waitTargetsGone(transport: ChromeTransport, ids: string[], stop?: AbortSignal): Promise<boolean> {
+  /**
+   * Wait (bounded) until none of `ids` is listed any more: `gone`, or else
+   * `listed` when the last list still named one, `unanswered` when it did not
+   * answer (or the wait was stopped).
+   */
+  private async waitTargetsGone(transport: ChromeTransport, ids: string[], stop?: AbortSignal): Promise<'gone' | 'listed' | 'unanswered'> {
     const deadline = Date.now() + RESTORE_SETTLE_MS;
     for (;;) {
-      if (ids.length === 0) return true;
-      if (stop?.aborted) return false;
+      if (ids.length === 0) return 'gone';
+      if (stop?.aborted) return 'unanswered';
+      let last: 'listed' | 'unanswered' = 'unanswered';
       try {
         const list = await transport.listTargets(boundedBy(stop));
-        if (Array.isArray(list) && !list.some((t: { id?: string }) => t.id !== undefined && ids.includes(t.id))) {
-          return true;
+        if (Array.isArray(list)) {
+          if (!list.some((t: { id?: string }) => t.id !== undefined && ids.includes(t.id))) return 'gone';
+          last = 'listed';
         }
       } catch {
         /* unanswered: not confirmed */
       }
-      if (Date.now() > deadline) return false;
+      if (Date.now() > deadline) return last;
       await new Promise((r) => setTimeout(r, 50));
     }
   }
