@@ -94,28 +94,30 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
 export const FLOOD_PAUSE_MS = 250;
 /** The longest a display read answers a kept read while its pane floods. */
 export const FLOOD_REFRESH_MS = 5_000;
+/** Output at least this fast since the kept read is a flood (an agent's token stream is a few KiB/s). */
+export const FLOOD_BYTES_PER_SECOND = 256 * 1024;
 
 /**
  * A display read (Fleet's preview, a terminal read, StallWatch's estimate)
  * answers the session's previous read of its kind instead of parsing again
- * while the pane floods: the ring has turned over since that read, so a parse
- * would replay a whole ring of bytes that are already stale when it answers,
- * and output is still arriving. Under a steady flood this was a whole-ring
- * parse per poll. It holds only at the size and modes the kept read was taken
- * at, and for FLOOD_REFRESH_MS at most, so a long flood still refreshes. The
- * first read after FLOOD_PAUSE_MS of quiet parses again. Never for a gate:
- * those readers pass no `display`.
+ * while the pane floods: output is still arriving, at FLOOD_BYTES_PER_SECOND
+ * or more since that read, so a parse would replay the ring (8 MiB by
+ * default) for an answer already stale when it lands. Under a steady flood
+ * this was a whole-ring parse per poll. It holds only at the size and modes
+ * the kept read was taken at, and for FLOOD_REFRESH_MS at most, so a long
+ * flood still refreshes. The first read after FLOOD_PAUSE_MS of quiet parses
+ * again. Never for a gate: those readers pass no `display`.
  */
 export function holdWhileFlooding(session: TextReadSession, keptFence: string, keptAt: number, now: number): boolean {
   const ring = session.ringBuffer;
   const cut = keptFence.indexOf(':');
-  const keptBytes = Number(keptFence.slice(0, cut));
+  const written = ring.totalBytesWritten - Number(keptFence.slice(0, cut));
   const fence = readFence(session);
-  return cut > 0 && Number.isFinite(keptBytes)
+  return cut > 0 && written > 0
     && fence.slice(fence.indexOf(':')) === keptFence.slice(cut)
     && now - keptAt < FLOOD_REFRESH_MS
     && now - ring.lastWriteAt < FLOOD_PAUSE_MS
-    && ring.totalBytesWritten - keptBytes >= ring.totalCapacity;
+    && written >= FLOOD_BYTES_PER_SECOND * (now - keptAt) / 1000;
 }
 
 /** The deepest text read kept for reuse: deeper ones are rare and large. */

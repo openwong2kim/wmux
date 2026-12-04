@@ -28,11 +28,11 @@ function session(): TextReadSession {
 }
 const table = (s: TextReadSession) => ({ getSession: (id: string) => (id === 'pane' ? s : undefined) });
 
-/** One screenful naming `frame`, padded past the ring's size so each write turns the ring over. */
-function flood(s: TextReadSession): number {
+/** One screenful naming `frame` after `kib` KiB of redraw: 400 KiB per 100 ms or per 750 ms poll is a flood. */
+function flood(s: TextReadSession, kib = 400): number {
   frame++;
   const screen = `\x1b[H\x1b[2Jframe ${frame}\r\n`;
-  const pad = `\x1b[5;1H${'y'.repeat(70)}`.repeat(Math.ceil((RING + 1024) / 77));
+  const pad = `\x1b[5;1H${'y'.repeat(70)}`.repeat(Math.ceil((kib * 1024) / 77));
   const bytes = Buffer.from(pad + screen, 'utf8');
   s.ringBuffer.write(bytes);
   (s.bridge.outputModes as OutputModeTracker).feed(bytes.toString('utf8'), s.ringBuffer.totalBytesWritten);
@@ -90,15 +90,17 @@ describe('display reads while a pane floods', () => {
 });
 
 describe('holdWhileFlooding', () => {
-  it('holds only at the kept size, inside the refresh window, before a pause, once the ring turned over', () => {
+  it('holds only for fast output, at the kept size, inside the refresh window, before a pause', () => {
     const s = session();
     flood(s);
     const keptAt = clock;
     const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}`;
-    // The ring has not turned over since the kept read: parse.
+    // Nothing written since the kept read: parse (it is a cache hit anyway).
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
-    clock += 100;
-    flood(s);
+    clock += 750;
+    flood(s, 4); // 4 KiB in 750 ms: an agent typing, not a flood
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
+    flood(s); // now 404 KiB in 750 ms
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(true);
     expect(holdWhileFlooding(s, keptFence, keptAt, clock + FLOOD_PAUSE_MS)).toBe(false);
     expect(holdWhileFlooding(s, keptFence, keptAt, keptAt + FLOOD_REFRESH_MS)).toBe(false);
