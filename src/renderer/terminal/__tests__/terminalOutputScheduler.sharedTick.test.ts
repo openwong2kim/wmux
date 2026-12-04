@@ -162,6 +162,38 @@ describe('the shared render tick', () => {
     expect(a.writes[0].at).toBe(TICK);
   });
 
+  it('slows to the busy tick at four streaming panes and back at three, losing nothing', () => {
+    const panes = [makeTerminal(), makeTerminal(), makeTerminal(), makeTerminal()];
+    const sent = ['', '', '', ''];
+    const write = (i: number, data: string) => {
+      sent[i] += data;
+      writeTerminalOutput(panes[i], data, { foreground: true });
+    };
+    const drainTimes = (i: number, from: number) => [...new Set(panes[i].writes.filter((w) => w.at >= from).map((w) => w.at))];
+    // t=0..40: three panes stream, on the 33 ms tick.
+    for (let i = 0; i < 3; i++) write(i, `a${i}|`);
+    vi.advanceTimersByTime(40);
+    for (let i = 0; i < 3; i++) write(i, `b${i}|`);
+    vi.advanceTimersByTime(30);
+    expect(drainTimes(0, 40)).toEqual([66]);
+    // t=70: a fourth pane starts streaming; all four move to the 50 ms tick.
+    write(3, 'c3|');
+    for (let i = 0; i < 3; i++) write(i, `c${i}|`);
+    vi.advanceTimersByTime(40);
+    expect(drainTimes(3, 0)).toEqual([100]);
+    expect(drainTimes(0, 70)).toEqual([100]);
+    // The fourth pane stops; three keep streaming every 40 ms. It stops counting
+    // 250 ms after its last output (t=320), and the tick goes back to 33 ms.
+    for (let t = 110; t <= 390; t += 40) {
+      for (let i = 0; i < 3; i++) write(i, `d${t}.${i}|`);
+      vi.advanceTimersByTime(40);
+    }
+    expect(drainTimes(0, 110)).toEqual([150, 200, 250, 300, 350, 363, 396]);
+    for (const p of panes) flushTerminalOutput(p);
+    vi.runAllTimers();
+    panes.forEach((p, i) => expect(text(p)).toBe(sent[i]));
+  });
+
   it('delivers every byte in order, per pane, over random interleavings', () => {
     let seed = 0x7ac;
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
