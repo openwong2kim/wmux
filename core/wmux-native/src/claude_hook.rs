@@ -1109,7 +1109,8 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../integrations/claude/bin/wmux-bridge.mjs"
         );
-        let source = std::fs::read_to_string(path).unwrap();
+        // LF only: with core.autocrlf (the Windows default) the checkout is CRLF.
+        let source = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let (first, second) = GATE_LOST_TEXT.split_at(GATE_LOST_TEXT.find("Do not").unwrap());
         let second = second.strip_suffix('\n').unwrap();
         assert!(
@@ -1343,7 +1344,10 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../integrations/claude/bin/wmux-bridge.mjs"
         );
-        let source = std::fs::read(path).unwrap();
+        let checkout = std::fs::read(path).unwrap();
+        assert!(ported_from(&checkout));
+        // LF, whatever the checkout (core.autocrlf makes it CRLF on Windows).
+        let source: Vec<u8> = String::from_utf8(checkout).unwrap().replace("\r\n", "\n").into_bytes();
         assert!(ported_from(&source));
         // A Windows checkout's CRLF hashes the same; any other change does not.
         let crlf: Vec<u8> = source
