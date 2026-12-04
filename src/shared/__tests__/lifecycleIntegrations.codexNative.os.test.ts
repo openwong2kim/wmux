@@ -322,7 +322,8 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(codexNativeCopyInUse(home, copy)).toBe(true);
     const out = await refreshCodexNativeAtBoot(pathsWith(shipped));
     expect(out).toMatchObject({ state: 'checked', reason: null, notify: { wrote: false } });
-    expect(fs.readFileSync(copy)).toEqual(fs.readFileSync(shipped));
+    // Buffer.equals: a deep toEqual over a stand-in the size of node.exe runs out of heap.
+    expect(fs.readFileSync(copy).equals(fs.readFileSync(shipped))).toBe(true);
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
   });
 
