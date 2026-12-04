@@ -806,6 +806,22 @@ class NotTheRecordedBrowser extends Error {
 }
 
 /** The one tab a Chrome starts with when it restores nothing. */
+/**
+ * Pages for a log line: a web page by its origin only, since a restored URL's
+ * path and query can carry a token; any other page (about:, chrome://) whole.
+ */
+export function pagesForLog(pages: ReadonlyArray<{ url: string }>): string {
+  const shown = pages.map(({ url }) => {
+    if (!url) return '(no url yet)';
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.origin;
+    } catch { /* not a URL: shown as is, cut short below */ }
+    return url.length > 80 ? `${url.slice(0, 80)}…` : url;
+  });
+  return `[${shown.join(', ')}]`;
+}
+
 function isStartupTabUrl(url: string): boolean {
   return url === 'about:blank' || /^[a-z]+:\/\/(newtab|new-tab-page(-third-party)?)\/?$/.test(url);
 }
@@ -2200,9 +2216,10 @@ export class ChromeLauncher implements ChromeBackendClient {
    * surface opens, keeping the single startup tab a launch without restore
    * shows (closing a window's last tab quits Chrome on Windows and Linux).
    * Restore can finish after the endpoint first answers, so the list is read
-   * until it holds still.
+   * until it holds still. Null when nothing is left open; otherwise which step
+   * failed, with the pages it saw, for the protected start's refusal.
    */
-  private async closeRestoredTabs(): Promise<boolean> {
+  private async closeRestoredTabs(): Promise<string | null> {
     const transport = this.reach();
     const deadline = Date.now() + RESTORE_SETTLE_MS;
     let pages: Array<{ id: string; url: string }> = [];
@@ -2210,10 +2227,11 @@ export class ChromeLauncher implements ChromeBackendClient {
     for (;;) {
       try {
         const list = await transport.listTargets(AbortSignal.timeout(RESTORE_SETTLE_MS));
-        if (!Array.isArray(list)) return false;
+        if (!Array.isArray(list)) return 'the page list was not a list';
         pages = (list as Array<{ id: string; url: string; type: string }>).filter((t) => t.type === 'page');
-      } catch {
-        return false; // no list: what is open is unknown
+      } catch (err) {
+        // No list: what is open is unknown.
+        return `the page list went unanswered (${err instanceof Error ? err.message : String(err)})`;
       }
       const ids = pages.map((p) => p.id).sort().join(',');
       if ((pages.length > 0 && ids === previous) || Date.now() > deadline) break;
@@ -2221,7 +2239,10 @@ export class ChromeLauncher implements ChromeBackendClient {
       await new Promise((r) => setTimeout(r, READY_POLL_MS));
     }
     const { closed, complete } = await this.closeToStartupTab(transport, pages);
-    return complete && (await this.waitTargetsGone(transport, closed));
+    const seen = `pages ${pagesForLog(pages)}`;
+    if (!complete) return `no startup tab could be kept open; ${seen}`;
+    if (!(await this.waitTargetsGone(transport, closed))) return `a closed tab was still listed after ${RESTORE_SETTLE_MS} ms; ${seen}`;
+    return null;
   }
 
   /**
@@ -2946,7 +2967,8 @@ export class ChromeLauncher implements ChromeBackendClient {
             try {
               await this.armDownloadGuard();
               // Traffic opens only once no restored page is left to use it.
-              if (!(await this.closeRestoredTabs())) throw notReadyAt(this.profileName, 'restored-tabs', 'a restored tab could not be closed');
+              const restored = await this.closeRestoredTabs();
+              if (restored) throw notReadyAt(this.profileName, 'restored-tabs', `a restored tab could not be closed: ${restored}`);
               this.enforcementReady = true;
               // Its own bound from now: a slow start must not eat the probe's turn.
               await this.verifyProxyRoute(Date.now() + READY_TIMEOUT_MS);
