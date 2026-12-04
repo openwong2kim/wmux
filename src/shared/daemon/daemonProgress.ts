@@ -166,22 +166,58 @@ async function readCpuAndStart(pid: number): Promise<{ cpuMs: number | null; sta
   return out === null ? { cpuMs: null, startedAt: null } : parsePsStartAndCpu(out);
 }
 
-/** Memory pressure as the OS reports it; false when it cannot tell. */
-async function memoryPressure(): Promise<boolean> {
+export type MemoryPressureLevel = 'normal' | 'warning' | 'critical' | 'unknown';
+
+/** `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
+export function darwinPressureLevel(raw: string | null): MemoryPressureLevel {
+  const level = raw === null ? NaN : Number(raw.trim());
+  if (level >= 4) return 'critical';
+  if (level >= 2) return 'warning';
+  if (level >= 1) return 'normal';
+  return 'unknown';
+}
+
+/** Below these shares of memory still available: warning, then critical. */
+export const AVAILABLE_WARNING_SHARE = 0.1;
+export const AVAILABLE_CRITICAL_SHARE = 0.05;
+
+/** The level from memory still available out of the total (any one unit). */
+export function availableShareLevel(available: number, total: number): MemoryPressureLevel {
+  if (!(total > 0) || !Number.isFinite(available)) return 'unknown';
+  const share = available / total;
+  if (share < AVAILABLE_CRITICAL_SHARE) return 'critical';
+  if (share < AVAILABLE_WARNING_SHARE) return 'warning';
+  return 'normal';
+}
+
+/** `/proc/meminfo`: the level from MemAvailable out of MemTotal. */
+export function linuxPressureLevel(meminfo: string): MemoryPressureLevel {
+  const total = Number(/MemTotal:\s+(\d+)/.exec(meminfo)?.[1]);
+  const available = Number(/MemAvailable:\s+(\d+)/.exec(meminfo)?.[1]);
+  return availableShareLevel(available, total);
+}
+
+/** Memory pressure as the OS reports it; `unknown` when it cannot tell. */
+export async function memoryPressureLevel(): Promise<MemoryPressureLevel> {
   if (process.platform === 'darwin') {
-    // 1 normal, 2 warning, 4 critical.
-    const out = await run('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], 3_000);
-    return out !== null && Number(out.trim()) >= 2;
+    return darwinPressureLevel(await run('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], 3_000));
   }
   if (process.platform === 'linux') {
     try {
-      const info = fs.readFileSync('/proc/meminfo', 'utf8');
-      const total = Number(/MemTotal:\s+(\d+)/.exec(info)?.[1]);
-      const available = Number(/MemAvailable:\s+(\d+)/.exec(info)?.[1]);
-      return total > 0 && available / total < 0.1;
-    } catch { return false; }
+      return linuxPressureLevel(fs.readFileSync('/proc/meminfo', 'utf8'));
+    } catch { return 'unknown'; }
   }
-  return os.totalmem() > 0 && os.freemem() / os.totalmem() < 0.1;
+  return availableShareLevel(os.freemem(), os.totalmem());
+}
+
+/** The watchdog's yes/no: warning or worse; false when it cannot tell. */
+export function isUnderPressure(level: MemoryPressureLevel): boolean {
+  return level === 'warning' || level === 'critical';
+}
+
+/** Memory pressure as the OS reports it; false when it cannot tell. */
+async function memoryPressure(): Promise<boolean> {
+  return isUnderPressure(await memoryPressureLevel());
 }
 
 function isAlive(pid: number): boolean {

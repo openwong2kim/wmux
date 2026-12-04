@@ -147,10 +147,12 @@ describe.each(ENGINES)('incremental .buf dumps (%s ring)', (engine) => {
     expect(fs.readFileSync(file)[0]).toBe('#'.charCodeAt(0));
   });
 
-  it.skipIf(skip)('a half-written append is never read back, and the next dump writes over it', async () => {
+  it.skipIf(skip)('a half-written append is never read back, and the next dump writes over it', async (ctx) => {
     const ring = makeRing(64 * 1024);
     ring.write(chunk(1, 5_000));
     await ring.dumpToFile(file);
+    // Without a creation time the reader reads on to the end (bufferDumpFile.noBirth.test.ts).
+    if (fs.statSync(file, { bigint: true }).birthtimeNs === 0n) ctx.skip();
     ring.write(chunk(2, 1_000));
     await ring.dumpToFile(file);
     const committed = ring.readAll();

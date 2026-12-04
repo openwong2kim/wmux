@@ -24,12 +24,22 @@ import { isWslShellPath } from './wslDistro';
  *
  * The two legacy binders count quotes differently, so each gets its own escape
  * (both verified against powershell.exe 5.1 and pwsh 7.6 in Legacy mode):
- *  - 5.1 counts every `"`, escaped or not, so a `\"` escape flips the parity and
- *    the value goes out unwrapped. The stage quotes the value itself: `"…"`
- *    around it, each `"` inside written as `""` (the C runtime's in-quotes
- *    escape — two quote characters, so the parity never changes and 5.1 never
- *    adds a second pair). Backslashes in front of a quote, and at the end of
- *    the value, are doubled.
+ *  - 5.1 counts every `"`, escaped or not, and wraps the value only when some
+ *    whitespace sits at an even count. A prose prompt always has such
+ *    whitespace, so there the stage writes each `"` as `\"`, doubles the
+ *    backslashes in front of it and at the end, and lets 5.1 add the outer
+ *    quotes. `\"` is the escape every argv parser agrees on: the C runtime,
+ *    and shell32's CommandLineToArgvW, which Go programs and other native
+ *    agents (agy among them) parse with. CommandLineToArgvW reads `""` inside
+ *    quotes as a quote that also ends the quoted run, so a `""` escape split
+ *    the prompt at the next space for those agents.
+ *    A value with no whitespace needs no wrap and no doubled trailing
+ *    backslashes, only the `\"` escape. When all its whitespace sits after an
+ *    odd count of `"` (one unbalanced leading quote, say), 5.1 would pass a
+ *    `\"`-escaped value unwrapped and split it; only there the stage quotes the
+ *    value itself, `"…"` with each `"` inside as `""` (two quote characters, so
+ *    5.1 adds no second pair). The C runtime reads that intact,
+ *    CommandLineToArgvW does not: the one shape still unsafe for those agents.
  *  - 6+ skips a `"` that follows a backslash, which breaks `""` after a
  *    backslash but makes the usual `\"` escape safe: no escaped quote is
  *    counted, so the binder wraps the value itself — and doubles its trailing
@@ -44,13 +54,17 @@ import { isWslShellPath } from './wslDistro';
  * the launch-line tokenizers (workerLaunch.spans, agentResume.tokenize). `\z`,
  * not `$`: `$` also matches before a final newline.
  *
- * Known gap: 7.3+ `Windows` mode still uses the legacy rules for `.cmd`/`.bat`
- * launchers (an npm shim without its `.ps1`), and the text passes through
- * unescaped there.
+ * None of this reaches a batch-file launcher (`codex.cmd`, a user's
+ * `mywrap.bat`): PowerShell runs it through cmd.exe, which toggles its quoted
+ * state at every `"` and ignores `\`, so no escape here (nor pwsh's own)
+ * keeps the prompt's `& | < >` inside quotes for it. promptFileArgumentForShell
+ * gives such a launcher the prompt file's path instead (isBatchLauncher).
  */
 export const PS_LEGACY_ARGV_QUOTE =
   "ForEach-Object { if ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction Ignore) -in 'Standard', 'Windows') { $_ } " +
   "elseif ($PSVersionTable.PSVersion.Major -ge 6) { $_ -replace '(\\\\*)\\x22', ('$1$1\\{0}' -f [char]34) } " +
+  "elseif ($_ -match '^(?:[^\\x22]*\\x22[^\\x22]*\\x22)*[^\\x22\\s]*\\s') { $_ -replace '(\\\\*)\\x22', ('$1$1\\{0}' -f [char]34) -replace '(\\\\+)\\z', '$1$1' } " +
+  "elseif ($_ -notmatch '\\s') { $_ -replace '(\\\\*)\\x22', ('$1$1\\{0}' -f [char]34) } " +
   "else { '{0}{1}{0}' -f [char]34, ($_ -replace '(\\\\*)\\x22', ('$1$1{0}{0}' -f [char]34) -replace '(\\\\+)\\z', '$1$1') } }";
 
 /**
@@ -177,18 +191,63 @@ const WIN_PROMPT_ARGUMENT_PATH = new RegExp(
  * POSIX one, `"$(cat '/mnt/<drive>/…')"`, on the same file as WSL mounts it.
  * A path WSL cannot name that way (a UNC share) is left alone, as is every
  * other line and every other shell: PowerShell reads the shape it was built
- * for. Pure.
+ * for, unless the launcher is a batch file (isBatchLauncher), which takes the
+ * cmd shape too and throws when the path cannot take it. Pure over
+ * `resolvesToBatch`.
  */
-export function promptFileArgumentForShell(line: string, opts: { wsl: boolean; cmd?: boolean }): string {
-  if (!opts.wsl && !opts.cmd) return line;
+export function promptFileArgumentForShell(line: string, opts: PromptShellOptions): string {
+  const batch = !opts.wsl && !opts.cmd && WIN_PROMPT_ARGUMENT_PATH_ANYWHERE.test(line) && isBatchLauncher(line, opts.resolvesToBatch);
+  if (!opts.wsl && !opts.cmd && !batch) return line;
   return replaceWords(line, (word) => {
     const m = WIN_PROMPT_ARGUMENT_PATH.exec(word);
     if (!m) return null;
     const file = m[1].replace(/''/g, "'");
+    if (batch) return batchPromptFileArgument(file);
     if (opts.cmd) return cmdPromptFileArgument(file);
     const mounted = toWslPath(file);
     return mounted === null ? null : promptFileArgument(mounted, 'linux');
   });
+}
+
+export interface PromptShellOptions {
+  wsl: boolean;
+  cmd?: boolean;
+  /** Does a launcher word with no `.cmd`/`.bat` suffix (`mywrap`) resolve to
+   *  a batch file in the pane's shell? Main-side PATH lookup
+   *  (main/pty/batchLauncher); without it only the suffix counts. */
+  resolvesToBatch?: (launcher: string) => boolean;
+}
+
+const WIN_PROMPT_ARGUMENT_PATH_ANYWHERE = new RegExp(WIN_PROMPT_ARGUMENT_PATH.source.slice(1, -1));
+
+/**
+ * #3574 — is the line's launcher a batch file (`codex.cmd`, a user's
+ * `mywrap.bat`)? PowerShell hands a batch file's command line to cmd.exe,
+ * which reads it raw: it toggles its quoted state at every `"` and takes no
+ * `\` as an escape, so a prompt passed inline (PS_LEGACY_ARGV_QUOTE's `\"`
+ * escape, or pwsh's own in Standard mode) leaves its `& | < >` outside quotes,
+ * where cmd runs them as commands. Such a launcher gets the prompt file's path
+ * instead (batchPromptFileArgument). Pure over `resolvesToBatch`.
+ */
+export function isBatchLauncher(line: string, resolvesToBatch?: (launcher: string) => boolean): boolean {
+  const words = shellWords(line).map((w) => line.slice(w.start, w.end));
+  // PowerShell's call operator: a quoted launcher path runs only behind it.
+  const first = words[0] === '&' ? words[1] : words[0];
+  if (!first) return false;
+  const launcher = first.replace(/^(["'])(.*)\1$/, '$2');
+  if (/\.(cmd|bat)$/i.test(launcher)) return true;
+  return resolvesToBatch?.(launcher) === true;
+}
+
+/** The cmd-shape argument for a batch launcher in a PowerShell pane. A path
+ *  that shape cannot carry is refused rather than passed inline: every inline
+ *  form leaves the prompt's text open to cmd.exe in some PowerShell (pwsh's
+ *  Standard mode escapes `"` as `\"`, and its Windows mode passes the text to
+ *  a batch file unescaped), and the prompt may come from a bot. */
+function batchPromptFileArgument(file: string): string {
+  const argument = cmdPromptFileArgument(file);
+  if (argument !== null) return argument;
+  throw new Error(`A batch-file agent cannot be passed the prompt file (its path ${cmdPathFlaw(file, CMD_PROMPT_UNSAFE)}); launch the agent's .exe or .ps1, or move the wmux data folder`);
 }
 
 /** What makes a path one a cmd launch line cannot carry, in plain words
@@ -269,9 +328,14 @@ export function cmdLaunchPathRefusal(line: string, dataDir: string, guardsDataDi
 
 /** The launch line as the pane running `shell` takes it (a WSL or cmd pane
  *  gets its own prompt argument). Pure over `platform`. */
-export function launchLineForShell(line: string, shell: string | undefined, platform: NodeJS.Platform = process.platform): string {
+export function launchLineForShell(
+  line: string,
+  shell: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  resolvesToBatch?: (launcher: string) => boolean,
+): string {
   if (platform !== 'win32') return line;
-  return promptFileArgumentForShell(line, { wsl: isWslShellPath(shell), cmd: isCmdShellPath(shell) });
+  return promptFileArgumentForShell(line, { wsl: isWslShellPath(shell), cmd: isCmdShellPath(shell), resolvesToBatch });
 }
 
 /** A cmd.exe shell path (`cmd`, `cmd.exe`, `C:\\Windows\\System32\\cmd.exe`). Pure. */

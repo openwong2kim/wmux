@@ -4,6 +4,7 @@ import { useStore } from '../../stores';
 import { useShallow } from 'zustand/react/shallow';
 import { useT } from '../../hooks/useT';
 import { usageWindowsText } from '../StatusBar/UsageWidget';
+import { MachineHealthLine, useMachineHealth } from './MachineHealthLine';
 import {
   selectFleetBoard,
   groupFleetByDevice,
@@ -148,6 +149,7 @@ export default function FleetView() {
   // id list is the shared selector the sidebar rollup counts with (#1508).
   const reviewIds = useStore(useShallow(selectReviewQueueIds));
   const surfaceTurnEndAt = useStore((s) => s.surfaceTurnEndAt);
+  const surfaceStoppedBy = useStore((s) => s.surfaceStoppedBy);
   const setFleetFocusReview = useStore((s) => s.setFleetFocusReview);
   const fleetFocusReview = useStore((s) => s.fleetFocusReview);
   const surfaceLastMessage = useStore((s) => s.surfaceLastMessage);
@@ -1291,6 +1293,8 @@ export default function FleetView() {
       handOutPick, closeHandOutPick]);
 
   // Summary strip: account usage, the next scheduled run, phones watching.
+  // Under the strip: memory pressure, only while it is warning or worse.
+  const machineHealth = useMachineHealth();
   const usage = useStore((s) => (s.anthropicUsageEnabled ? s.anthropicUsage.snapshot : null));
   const scheduleNav = useStore(useShallow(selectScheduleNavSummary));
   const [phones, setPhones] = useState(0);
@@ -1448,6 +1452,7 @@ export default function FleetView() {
           hideHost={place.hideHost}
           cacheWarmUntil={cacheWarmUntil.get(row)}
           now={cacheWarmUntil.has(row) ? now : undefined}
+          stoppedBy={surfaceStoppedBy[fleetTargetPtyId(card)]}
         />
         {/* Pointer twin of Space: out of the listbox's tree. */}
         <button type="button" className="wmux-fleet-row-detail" tabIndex={-1} aria-hidden="true" data-fleet-detail-toggle
@@ -1866,6 +1871,7 @@ export default function FleetView() {
           </button>
         )}
       </div>
+      <MachineHealthLine snapshot={machineHealth} />
 
       <div ref={bodyRef} className="wmux-board-body">
         {tab === 'approvals' || tab === 'remote' ? (

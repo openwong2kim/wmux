@@ -325,6 +325,19 @@ export const IPC = {
   ACCOUNT_WSL_STATUS: 'account:wsl:status',
   ACCOUNT_USAGE_REFRESH: 'account:usage:refresh',
   ACCOUNT_USAGE_UPDATE: 'account:usage:update',
+  // Idle rises (main/usage/idleRise.ts): LIST pulls every account's records;
+  // UPDATE (main → renderer) says they changed; PANE_MOVED (renderer → main)
+  // says a pane now runs on another account, so its account is unknown.
+  IDLE_RISE_LIST: 'account:idle-rise:list',
+  IDLE_RISE_UPDATE: 'account:idle-rise:update',
+  IDLE_RISE_PANE_MOVED: 'account:idle-rise:pane-moved',
+  // Machine health (main/health/machineHealth.ts): GET pulls the latest
+  // sample; UPDATE (main → renderer) pushes a changed one; the spawn policy
+  // (main/health/spawnGate.ts) is read and written by Settings only.
+  MACHINE_HEALTH_GET: 'machine-health:get',
+  MACHINE_HEALTH_UPDATE: 'machine-health:update',
+  MACHINE_HEALTH_POLICY_GET: 'machine-health:policy:get',
+  MACHINE_HEALTH_POLICY_SET: 'machine-health:policy:set',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',

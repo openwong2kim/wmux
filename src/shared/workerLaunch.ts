@@ -402,8 +402,9 @@ function rowOfStem(stem: string): AgentIdentityRow | undefined {
 }
 
 const DENY_FLAGS = new Set(['--disallowedTools', '--disallowed-tools']);
-/** The prompt file FanOutService writes for a task, `<dir>/.meta/<task>/prompt.md`, as quoted in its prompt argument. */
-const WMUX_PROMPT_FILE = /[\\/]\.meta[\\/][^\\/']+[\\/]prompt\.md'/;
+/** The prompt file FanOutService writes for a task, `<dir>/.meta/<task>/prompt.md`, as quoted in its prompt argument
+ *  (single-quoted in the shell shapes, the end of the double-quoted cmd shape). */
+const WMUX_PROMPT_FILE = /[\\/]\.meta[\\/][^\\/'"]+[\\/]prompt\.md['"]/;
 
 /** What a line's permission and tool-list flags are, read once. */
 interface LineFlags {

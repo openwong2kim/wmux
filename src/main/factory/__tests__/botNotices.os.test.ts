@@ -95,6 +95,9 @@ describe('bot notices', () => {
     expect(startFailureCode(plainStartFailure('prompt file write failed: EACCES'))).toBe('promptFile');
     expect(startFailureCode(plainStartFailure('???'))).toBe('setup');
     expect(startFailureCode('Command Prompt cannot pass the wmux data folder')).toBeNull();
+    // #3574: a batch-file agent's refusal names its cause, not "instructions could not be written".
+    const batch = 'A batch-file agent cannot be passed the prompt file (its path contains "%"); launch the agent\'s .exe or .ps1, or move the wmux data folder';
+    expect(plainStartFailure(`renderer spawn failed: Error invoking remote method 'pty:create': Error: ${batch}`)).toBe(batch);
   });
 
   it('#2256: a Command Prompt path refusal reaches the card with its cause and remedy, not as an unopened pane', () => {

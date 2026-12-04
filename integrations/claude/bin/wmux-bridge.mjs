@@ -105,6 +105,13 @@ const HOOK_TO_KIND = {
   // turn dies that way, so without it a hook-governed pane keeps the amber dot
   // its UserPromptSubmit lit until the agent process exits.
   StopFailure: 'agent.stop_failure',
+  // Turn END by an interrupt (Esc, Ctrl+C, a client's stop, a denied
+  // permission, a rewind), Claude Code 2.1.335+. Claude fires no Stop then.
+  // Sent as an interrupted Stop (`wmux_turn_reason: 'aborted'`, see main()),
+  // the same shape the claude-mod replays: it settles the pane with no "work
+  // finished" alarm. The payload's `source` (user / session / system) says
+  // who stopped the turn.
+  Interrupt: 'agent.stop',
   // Claude Code's own permission dialog ("Do you want to proceed?"). Fires once
   // per dialog, measured on 2.1.281 at +54 ms after the prompt row is drawn —
   // so the pane reads "needs you" even when the screen detector misses the
@@ -1144,6 +1151,9 @@ const GATE_PERMISSION_TIMEOUT_MS = 130_000;
 // ----- Main ---------------------------------------------------------------
 
 async function main() {
+  // The run's first moment: an Interrupt's envelope carries it as the
+  // interrupt's time (see `ts` below).
+  const startedAt = Date.now();
   const hookName = process.argv[2];
   // Second argv token. `--gate` is the orchestrator Stop hook (exit-2-on-block);
   // `--permission-gate` is the PreToolUse permission gate (JSON permissionDecision).
@@ -1464,8 +1474,13 @@ async function main() {
       ...(usage ? { usage } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(leftoverWork > 0 ? { wmux_leftover_work: leftoverWork } : {}),
+      // The daemon reads the envelope's `ts` as the interrupt time.
+      ...(hookName === 'Interrupt' ? { wmux_turn_reason: 'aborted' } : {}),
     },
-    ts: Date.now(),
+    // An Interrupt's time is when this run started, not after its stdin and
+    // transcript reads: a prompt sent right after the interrupt must still
+    // land later than it (isStaleInterruptedStop).
+    ts: hookName === 'Interrupt' ? startedAt : Date.now(),
   };
 
   // Diagnostic dump for verification harnesses (scripts/verify-bridge-env-capture.mjs).

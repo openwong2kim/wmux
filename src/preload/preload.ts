@@ -774,8 +774,8 @@ const electronAPI = {
     // progress) flow through this one shape. Renderer routes by ptyId
     // (preferred) or workspaceId (for surface-less updates like
     // meta.setStatus on the active workspace).
-    onUpdate: (callback: (payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number }) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number }) =>
+    onUpdate: (callback: (payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; stoppedBy?: 'user' | 'session' | 'system'; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; stoppedBy?: 'user' | 'session' | 'system'; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number }) =>
         callback(payload);
       ipcRenderer.on(IPC.METADATA_UPDATE, listener);
       return () => { ipcRenderer.removeListener(IPC.METADATA_UPDATE, listener); };
@@ -866,6 +866,20 @@ const electronAPI = {
   },
   // J1 fan-out — 프롬프트 1개 → N 격리 태스크. 렌더러 다이얼로그가 요청을 조립해
   // main의 FanOutService로 보낸다(renderer-trusted 신원, 파이프 미노출).
+  // Machine health: the latest local sample, its pushes, and the fan-out
+  // spawn policy under critical pressure (Settings › Agents).
+  machineHealth: {
+    get: () => ipcRenderer.invoke(IPC.MACHINE_HEALTH_GET) as Promise<import('../shared/machineHealth').MachineHealthSnapshot>,
+    onUpdate: (callback: (snapshot: import('../shared/machineHealth').MachineHealthSnapshot) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: import('../shared/machineHealth').MachineHealthSnapshot) => callback(snapshot);
+      ipcRenderer.on(IPC.MACHINE_HEALTH_UPDATE, listener);
+      return () => { ipcRenderer.removeListener(IPC.MACHINE_HEALTH_UPDATE, listener); };
+    },
+    getSpawnPolicy: () =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_GET) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
+    setSpawnPolicy: (value: import('../shared/machineHealth').MachineHealthSpawnPolicy) =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_SET, value) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
+  },
   fanout: {
     start: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.FANOUT_START, req),
     lineage: (workspaceIds: string[]) =>
@@ -1005,10 +1019,14 @@ const electronAPI = {
         ipcRenderer.invoke(IPC.ACCOUNT_VAULT_DELETE, args) as Promise<{ ok: boolean }>,
     },
     // Continue the pane's own Claude conversation on another account (same pane, or a new one).
-    continuePane: (args: { ptyId: string; accountId: string; workspaceId?: string }) =>
-      ipcRenderer.invoke(IPC.ACCOUNT_CONTINUE_PANE, args) as Promise<
+    // The pane may run on the new account from here on: idle rises stop
+    // attributing it (main/usage/idleRise.ts) before the move starts.
+    continuePane: (args: { ptyId: string; accountId: string; workspaceId?: string }) => {
+      ipcRenderer.send(IPC.IDLE_RISE_PANE_MOVED, args.ptyId);
+      return ipcRenderer.invoke(IPC.ACCOUNT_CONTINUE_PANE, args) as Promise<
         import('../main/account/continueOnAccount.handler').ContinuePaneResult
-      >,
+      >;
+    },
     // M2 — per-account usage (hook-gated, opt-in). usageList() pulls the current
     // cache on mount; usageRefresh(accountId) forces a manual probe (explicit
     // user action); onUsageUpdate() subscribes to per-account pushes.
@@ -1022,6 +1040,15 @@ const electronAPI = {
         import('../main/account/wslAccountState').WslAccountStatus[]
       >,
     usageRefresh: (accountId: string) => ipcRenderer.send(IPC.ACCOUNT_USAGE_REFRESH, accountId),
+    // Idle rises: every account's records with the copy-ready report, and a
+    // change notice (the page lists again).
+    idleRiseList: () =>
+      ipcRenderer.invoke(IPC.IDLE_RISE_LIST) as Promise<import('../shared/idleRise').IdleRiseList>,
+    onIdleRiseUpdate: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(IPC.IDLE_RISE_UPDATE, listener);
+      return () => { ipcRenderer.removeListener(IPC.IDLE_RISE_UPDATE, listener); };
+    },
     onUsageUpdate: (
       callback: (entry: import('../main/account/AccountUsageService').AccountUsageEntry) => void,
     ) => {

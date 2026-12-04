@@ -986,6 +986,12 @@ export function attachImeAnchor(
   // sampling gate and the preedit correction key off the composition itself.
   let composing = false;
   let pendingCompositionSync: ReturnType<typeof setTimeout> | null = null;
+  // Only the focused terminal's textarea is anchored on render, scroll and
+  // resize. An IME (and Chromium's caret rect) reads the focused editable
+  // element only, so anchoring every pane cost renderer time on each frame of
+  // every pane's output for a caret nothing reads. A pane catches up the
+  // moment it gains focus, and the composition handlers sync on their own.
+  let focused = textarea.ownerDocument.activeElement === textarea;
 
   /**
    * Where xterm currently has a child, in screen-local pixels, with our own
@@ -1134,12 +1140,12 @@ export function attachImeAnchor(
     // Resize reflow re-wraps the buffer — absolute rows recorded before it no
     // longer name the same content, so the resting cell must not survive.
     resetTracker();
-    sync();
+    if (focused) sync();
     if (pendingGeometryFrame !== null) cancelAnimationFrame(pendingGeometryFrame);
     pendingGeometryFrame = requestAnimationFrame(() => {
       pendingGeometryFrame = null;
       refreshGeometry();
-      sync();
+      if (focused) sync();
     });
   };
 
@@ -1287,14 +1293,33 @@ export function attachImeAnchor(
     lastSel = null;
   };
 
+  const onFocus = (): void => {
+    focused = true;
+    sync();
+  };
+  const onBlur = (): void => {
+    focused = false;
+  };
+
   // onRender fires after xterm has written the child styles for the frame, so
   // reading them here never sees a half-updated position. Only the textarea is
   // corrected here — see syncPreedit for why the preedit must not follow the
   // per-frame cursor.
-  const renderSub = terminal.onRender(() => sync());
+  const renderSub = terminal.onRender(() => {
+    if (focused) sync();
+  });
   // xterm does NOT re-sync the textarea on scroll — that omission is half of
   // #874 — so this is where the scrolled-viewport correction actually lands.
-  const scrollSub = terminal.onScroll(() => sync());
+  // Scrolling output fires this many times per frame; one sync per frame is
+  // enough.
+  let pendingScrollFrame: number | null = null;
+  const scrollSub = terminal.onScroll(() => {
+    if (!focused || pendingScrollFrame !== null) return;
+    pendingScrollFrame = requestAnimationFrame(() => {
+      pendingScrollFrame = null;
+      if (focused) sync();
+    });
+  });
   const resizeSub = terminal.onResize(onRefreshGeometry);
   // Coalesced per parse batch by xterm; the handler is a compare plus a few
   // number writes, so the streaming hot path stays cold.
@@ -1313,8 +1338,10 @@ export function attachImeAnchor(
   textarea.addEventListener('compositionstart', onCompositionStart);
   textarea.addEventListener('compositionupdate', onCompositionUpdate);
   textarea.addEventListener('compositionend', onCompositionEnd);
+  textarea.addEventListener('focus', onFocus);
+  textarea.addEventListener('blur', onBlur);
 
-  sync();
+  if (focused) sync();
 
   return {
     dispose: (): void => {
@@ -1327,8 +1354,11 @@ export function attachImeAnchor(
       textarea.removeEventListener('compositionstart', onCompositionStart);
       textarea.removeEventListener('compositionupdate', onCompositionUpdate);
       textarea.removeEventListener('compositionend', onCompositionEnd);
+      textarea.removeEventListener('focus', onFocus);
+      textarea.removeEventListener('blur', onBlur);
       if (pendingCompositionSync !== null) clearTimeout(pendingCompositionSync);
       if (pendingGeometryFrame !== null) cancelAnimationFrame(pendingGeometryFrame);
+      if (pendingScrollFrame !== null) cancelAnimationFrame(pendingScrollFrame);
       textarea.style.transform = '';
       if (compositionView) compositionView.style.transform = '';
     },

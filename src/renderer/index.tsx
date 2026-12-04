@@ -9,6 +9,7 @@ import { installSystemTheme } from './themeMode';
 import { hasRoundedWindowCorners } from '../shared/windowCorners';
 import { rememberStartPolarity, settleStartTheme, startTheme } from './utils/startTheme';
 import { installDocumentHiddenMotion, installSystemReducedMotion } from './utils/reducedMotion';
+import { installStatusBlinkClock } from './utils/statusBlink';
 import { installScreenReader } from './utils/screenReader';
 import { installScrollbackCompactionOnFlag } from './terminal/scrollbackCompactionBootstrap';
 import './styles/globals.css';
@@ -39,6 +40,9 @@ installScreenReader();
 
 // No avatar motion while the window is hidden (removed nodes stay alive until the next frame).
 installDocumentHiddenMotion();
+
+// The status marks (sidebar dots, pane rings, tab dots) blink on one shared clock, steady while the window is hidden or unfocused.
+installStatusBlinkClock();
 
 // Undo any programmatic scroll of the page chrome (#1679) — see pinChromeScroll.
 installChromeScrollPin();

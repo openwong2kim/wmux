@@ -11,7 +11,7 @@ import type { OrchestratorRoleBindings } from './orchestratorRole';
 import type { PcRailPersisted } from './pcRail';
 import type { SleepPreventionMode } from './sleepPrevention';
 import type { StarPromptState } from './starPrompt';
-import type { AgentSignalKind } from './hooks/signal-types';
+import type { AgentSignalKind, TurnStopper } from './hooks/signal-types';
 import type { DeadPaneRecovery } from './ptyRecovery';
 import type { ShellPromptSignal } from './shellPrompt';
 import type { WorkspaceCompany } from './company';
@@ -641,6 +641,12 @@ export interface MetadataUpdatePayload {
    * both; a plain idle still only ends the latch.
    */
   settled?: boolean;
+  /**
+   * With a settle that ended an interrupted turn: who stopped it, from Claude
+   * Code's `Interrupt` hook (2.1.335+). The Fleet row says it instead of a
+   * finished turn; any later status other than idle clears it.
+   */
+  stoppedBy?: TurnStopper;
   /** Daemon-owned agent turn; excludes boot paints and bare shell submissions. */
   daemonTurnOpen?: boolean;
   /** The daemon reads the pane's Claude turn as stuck: no progress since this time. Null clears it. */

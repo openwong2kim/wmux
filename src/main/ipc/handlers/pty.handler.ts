@@ -6,7 +6,6 @@ import { app, ipcMain, BrowserWindow } from 'electron';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { StringDecoder } from 'node:string_decoder';
 import { PTYManager } from '../../pty/PTYManager';
 import { PTYBridge } from '../../pty/PTYBridge';
 import { ShellDetector } from '../../../shared/ShellDetector';
@@ -14,11 +13,14 @@ import { DaemonClient } from '../../DaemonClient';
 import { IPC, ENV_KEYS, isBrainPty } from '../../../shared/constants';
 import { DAEMON_RESYNC_RPC_TIMEOUT_MS } from '../../../shared/timeouts';
 import { writePidMap, removePidMapByPtyId } from '../../pty/pidMap';
+import { Utf8ChunkDecoder } from '../../pty/utf8ChunkDecoder';
 import { DaemonDataBatcher } from '../../pty/DaemonDataBatcher';
 import { stripPassiveInput } from '../../../shared/terminal/passiveInput';
 import { sanitizePtyText } from '../../../shared/types';
 import { isShadowWorkspaceId } from '../../../shared/pcRail/shadowId';
 import { resolveSpawnEnv } from '../../pty/resolveSpawnEnv';
+import { idleRiseTracker, paneUsageAccount } from '../../usage/idleRise';
+import { launchInlineEnvKeys } from '../../../shared/accountQuota';
 import { accountSourcedKeys, setWslAccountKeys } from '../../../shared/wslAccountHome';
 import { paneAccountKeys, requestedAccountRefusal } from '../../account/wslAccountSpawn';
 import { withFreshWindowsPath } from '../../../shared/windowsPathEnv';
@@ -52,6 +54,7 @@ import { getUserShellRecord, promoteRecoveredSession } from '../../pty/userShell
 import { getShellUtf8Locale } from '../../pty/shellLocale';
 import { forgetPtyShell, getPtyShell, recordPtyShell } from '../../pty/ptyShellRegistry';
 import { cmdLaunchPathRefusal, isCmdShellPath, promptFileArgumentForShell } from '../../../shared/promptFileArgument';
+import { resolvesToBatch } from '../../pty/batchLauncher';
 import { withLaunchEnv } from '../../pty/launchEnv';
 import { resolveWslWorkerGit, withWslWorkerGit } from '../../agents/wslWorkerGit';
 import { withDaemonCreateRollback } from './daemonCreateRollback';
@@ -397,7 +400,7 @@ async function stageCreate(options: PtyCreateOptions | undefined, botWorker: Bot
     if (refusal) throw new Error(`PTY_CREATE: ${refusal}`);
   }
   if (options && line0) {
-    const rewritten = promptFileArgumentForShell(line0, { wsl, cmd: process.platform === 'win32' && isCmdShellPath(shellPath) });
+    const rewritten = promptFileArgumentForShell(line0, { wsl, cmd: process.platform === 'win32' && isCmdShellPath(shellPath), resolvesToBatch });
     if (rewritten !== line0) options = { ...options, initialCommand: rewritten };
   }
   // A pool worker's account was picked for it (withPoolAccount): no rotation.
@@ -873,12 +876,13 @@ export function registerPTYHandlers(
     sessionDataDispatcher.delete(sessionId);
   }
 
-  // Per-session StringDecoder to handle UTF-8 multi-byte sequences split across chunks
-  const sessionDecoders = new Map<string, StringDecoder>();
+  // Per-session decoder to handle UTF-8 multi-byte sequences split across
+  // chunks. Frames split exactly as StringDecoder's (utf8ChunkDecoder.ts).
+  const sessionDecoders = new Map<string, Utf8ChunkDecoder>();
   function decodeSessionData(sessionId: string, data: Buffer): string {
     let decoder = sessionDecoders.get(sessionId);
     if (!decoder) {
-      decoder = new StringDecoder('utf8');
+      decoder = new Utf8ChunkDecoder();
       sessionDecoders.set(sessionId, decoder);
     }
     return decoder.write(data);
@@ -1340,6 +1344,12 @@ export function registerPTYHandlers(
         // Connect session data pipe
         await daemonClient.connectSessionPipe(sessionId);
       });
+      // Idle rise (usage/idleRise.ts): the account this pane runs Claude on.
+      // A launch line that sets the folder itself runs elsewhere: unknown.
+      const inlineConfigDir = [options?.initialCommand, execCommand]
+        .some((line) => launchInlineEnvKeys(line).some((k) => k.toUpperCase() === 'CLAUDE_CONFIG_DIR'));
+      idleRiseTracker.notePaneAccount(sessionId, inlineConfigDir ? null : paneUsageAccount(
+        resolvedEnv, getAccountStore().listAccounts(), path.join(homedir(), '.claude'), isWslShell(shell)));
 
       // #3049 — a user shell is recorded (ids, never values) so main can start
       // it with its credentials after a restart; anything else is forgotten,
@@ -1756,7 +1766,7 @@ export function registerPTYHandlers(
     // A person's fenced pane (paneFence.ts): an agent line starts fenced or is not typed.
     const pane = botPane ? null : await fencePaneLaunchText(id, typedText, dc ?? null);
     const text = pane?.line ?? typedText;
-    const shaped = promptFileArgumentForShell(text, { wsl: isWslShell(getPtyShell(id)), cmd: process.platform === 'win32' && isCmdShellPath(getPtyShell(id)) });
+    const shaped = promptFileArgumentForShell(text, { wsl: isWslShell(getPtyShell(id)), cmd: process.platform === 'win32' && isCmdShellPath(getPtyShell(id)), resolvesToBatch });
     const guardedText = await guardBotWorkerSessionText(id, shaped, 'write-launch', folders ? { folders } : {});
     if (botPane && process.platform === 'win32' && isCmdShellPath(getPtyShell(id)) && !isPlainCmdLaunchLine(guardedText)) {
       throw new Error('PTY_WRITE_LAUNCH: a bot worker\'s line for a Command Prompt pane holds characters cmd would read as more than one command');

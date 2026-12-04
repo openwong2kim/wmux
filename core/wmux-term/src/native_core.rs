@@ -57,6 +57,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         "ring-read-tail-v1".into(),
         "output-chunk-v1".into(),
         "output-interpreter-v1".into(),
+        // `NativeLineScanner`: the AgentDetector's row split, strip and
+        // prefilter, and its approval hint tail (`push` modes, `hintProbe`).
+        "line-scan-v2".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
         "console-owner-v1".into(),
@@ -70,6 +73,8 @@ pub fn native_core_capabilities() -> Vec<String> {
         // `setSocketSendBuffer(fd, bytes)`: a unix socket's SO_SNDBUF.
         #[cfg(unix)]
         "socket-send-buffer-v1".into(),
+        // NativeTransport `hold`/`release`/`held` by reason, and `readerBlockedMs`.
+        "transport-holds-v1".into(),
         #[cfg(windows)]
         "pipe-listener-v1".into(),
         // v1 plus the client token read and the pipe owner check.

@@ -137,3 +137,8 @@ mod native_pipe_listener;
 
 #[cfg(all(unix, feature = "native-core"))]
 mod socket_buffer;
+
+// The AgentDetector's row scan and hint tail (`line-scan-v2`). Its tests run with native-core.
+#[cfg(feature = "native-core")]
+#[cfg_attr(not(feature = "bindings"), allow(dead_code))]
+mod line_scan;

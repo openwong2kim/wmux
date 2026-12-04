@@ -16,6 +16,7 @@ import type { DaemonSession, DaemonSessionState, DaemonSessionSupervision, Daemo
 import type { PaneAccountVendor, StoredHandoffFrom } from '../shared/phonePaneAccount';
 import { MIN_SAFE_COLS, MIN_SAFE_ROWS } from '../shared/terminalGeometry';
 import { RingBuffer } from './RingBuffer';
+import { dropLiveScreens } from './liveScreen';
 import { DaemonPTYBridge } from './DaemonPTYBridge';
 import { PromptEventLog } from './PromptEventLog';
 import { buildSpawnInjection, classifyShell, BASH_INIT } from './shell-integration';
@@ -1337,6 +1338,8 @@ export class DaemonSessionManager extends EventEmitter {
       meta.exitSignal = typeof payload.signal === 'number' ? payload.signal : null;
       // Clean up bridge timers/listeners to prevent leaks when sessions die naturally
       managed.bridge.cleanup();
+      // Its live screens (native terminals) go now, not after their idle drop.
+      dropLiveScreens(managed);
       // Enrich the death event with forensics so the daemon can log WHY a PTY
       // exited: code/signal, the shell, and how long it had been idle before
       // dying. Silent PTY deaths (no log, no recorded exitCode) made the
@@ -1457,6 +1460,7 @@ export class DaemonSessionManager extends EventEmitter {
     }
     (managed.ptyProcess as TerminalPty).dispose?.();
     managed.ringBuffer.dispose();
+    dropLiveScreens(managed);
     this.sessions.delete(id);
     this.emit('session:destroyed', { id });
   }

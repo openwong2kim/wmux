@@ -62,14 +62,43 @@ function advance(state: ScanState, c: number): ScanState {
   }
 }
 
+// What ends a string (OSC, DCS, …): BEL, ESC (an ST, or what aborts it), CAN, SUB.
+// eslint-disable-next-line no-control-regex -- control characters are the point
+const STRING_STOP = /[\x07\x1b\x18\x1a]/g;
+
+/** The state `advance` leaves after `data` from `state`, and the last index it
+ *  is at ground (-1 if none). Ground text runs to the next ESC and string text
+ *  to the next stop with no change of state, so both are jumped, not stepped. */
+function scan(state: ScanState, data: string): { state: ScanState; lastGround: number } {
+  let lastGround = -1;
+  let i = 0;
+  while (i < data.length) {
+    if (state === ScanState.Ground) {
+      // Escapes often follow one another: step onto one, jump to one further on.
+      const at = data.charCodeAt(i) === ESCAPE ? i : data.indexOf('\x1b', i);
+      if (at === -1) return { state, lastGround: data.length - 1 };
+      if (at > i) lastGround = at - 1;
+      state = ScanState.Esc;
+      i = at + 1;
+    } else if (state === ScanState.String) {
+      STRING_STOP.lastIndex = i;
+      if (!STRING_STOP.test(data)) return { state, lastGround };
+      const at = STRING_STOP.lastIndex - 1;
+      state = advance(state, data.charCodeAt(at));
+      if (state === ScanState.Ground) lastGround = at;
+      i = at + 1;
+    } else {
+      state = advance(state, data.charCodeAt(i));
+      if (state === ScanState.Ground) lastGround = i;
+      i++;
+    }
+  }
+  return { state, lastGround };
+}
+
 export function splitIncompleteEscape(data: string): { complete: string; pending: string } {
   if (!data) return { complete: '', pending: '' };
-  let state = ScanState.Ground;
-  let lastGround = -1;
-  for (let i = 0; i < data.length; i++) {
-    state = advance(state, data.charCodeAt(i));
-    if (state === ScanState.Ground) lastGround = i;
-  }
+  const { state, lastGround } = scan(ScanState.Ground, data);
   if (state === ScanState.Ground) return { complete: data, pending: '' };
   return {
     complete: data.slice(0, lastGround + 1),
@@ -92,12 +121,7 @@ export class IncompleteEscapeSplitter {
   constructor(private readonly maxHeld = Infinity) {}
 
   push(data: string): string {
-    let state = this.state;
-    let lastGround = -1;
-    for (let i = 0; i < data.length; i++) {
-      state = advance(state, data.charCodeAt(i));
-      if (state === ScanState.Ground) lastGround = i;
-    }
+    const { state, lastGround } = scan(this.state, data);
     this.state = state;
     if (lastGround === -1) {
       this.held += data;

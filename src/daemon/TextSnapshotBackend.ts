@@ -51,10 +51,24 @@ function materialize(req: SnapshotRequest): SnapshotRequest {
   return { ...req, nativeSource: undefined, initial: Buffer.concat([req.initial, req.nativeSource.readAll()]),
     geometry: req.geometry && { start: req.geometry.start, changes: req.geometry.changes.map(change => ({ ...change, offset: change.offset + prefix })) } };
 }
+/** The text snapshot parses natively at all (WMUX_RUST_SNAPSHOT, the terminal engine). */
+function nativeTextMode(): boolean {
+  const mode = snapshotModeOverride() ?? (terminalCoreSelection() === 'rust' ? 'text' : undefined);
+  return mode === 'text' || mode === 'all';
+}
+
+/**
+ * A text snapshot asked now would try the native parse: its mode selects it
+ * and the module's circuit is closed. Changes nothing (a live screen asks,
+ * liveScreen.ts, so it answers only where the replay would parse natively).
+ */
+export function nativeTextSnapshotSelected(): boolean {
+  return nativeTextMode() && !circuit.isOpen(snapshotModulePath(), performance.now());
+}
+
 export async function selectTextSnapshot(req: SnapshotRequest, xterm: Reference): Promise<TextSnapshotOutcome> {
   const reference: Reference = request => xterm(materialize(request));
-  const mode = snapshotModeOverride() ?? (terminalCoreSelection() === 'rust' ? 'text' : undefined);
-  if (mode !== 'text' && mode !== 'all') return reference(req);
+  if (!nativeTextMode()) return reference(req);
   const skipTo = (skip: 'live-drain' | 'limits' | 'circuit-open'): Promise<TextSnapshotOutcome> => {
     diagnostics.skipped++;
     countReason(diagnostics.reasons, skip);
