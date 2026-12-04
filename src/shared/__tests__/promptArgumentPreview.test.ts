@@ -1,3 +1,4 @@
+// @wmux-lane unit — pure: the platform and shell are arguments, so the host OS cannot change the result.
 import { describe, expect, it } from 'vitest';
 import { launchLineForShell, promptArgumentPreview, promptFileArgument } from '../promptFileArgument';
 

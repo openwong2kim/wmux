@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @wmux-lane unit — the platform is a faked electronAPI field and the preview is pure, so the host OS cannot change the result.
 //
 // #3574 — on Windows a batch-file launcher (`codex.cmd`) is handed the prompt
 // file's path, not its text, so the dialog previews that form, not `$(cat …)`.
