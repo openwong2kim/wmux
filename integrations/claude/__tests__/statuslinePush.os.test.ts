@@ -134,6 +134,14 @@ async function waitFor(cond: () => boolean): Promise<void> {
   while (!cond()) await new Promise((r) => setTimeout(r, 20));
 }
 
+/**
+ * The push child is done writing: after the request it records the outcome and
+ * then writes the prune marker, the last file it creates. The fake main has
+ * the request before either, so clearing the state dir on the request alone
+ * races those writes (rmdir then fails with ENOTEMPTY).
+ */
+const pushWritten = (): boolean => fs.existsSync(path.join(stateDir(), '.pruned'));
+
 /** A fake main pipe answering every request with `result`. */
 async function fakeMain(pipe: string, result: unknown): Promise<{ received: Array<Record<string, unknown>>; close: () => Promise<void> }> {
   const received: Array<Record<string, unknown>> = [];
@@ -176,11 +184,13 @@ describe('statusline live-usage push', () => {
       expect(r.stdout).toContain('Work');
       await waitFor(() => main.received.length > 0);
       expect(main.received[0]).toMatchObject({ method: 'usage.rateLimits', token: 'test-token', params: { configDir: linuxHome, ptyId: 'pty-test' } });
+      await waitFor(pushWritten);
       // Unset in the distro: reported as unset, never as the Windows default.
       clearState();
       await run(input(43), pipe, { WMUX_STATUSLINE_CONFIG_DIR: 'none', CLAUDE_CONFIG_DIR: folder });
       await waitFor(() => main.received.length > 1);
       expect(main.received[1]).toMatchObject({ params: { configDir: null } });
+      await waitFor(pushWritten);
       // Anything but an absolute dir is no account home, never the Windows folder.
       clearState();
       await run(input(44), pipe, { WMUX_STATUSLINE_CONFIG_DIR: 'd:.claude-work', CLAUDE_CONFIG_DIR: folder });
