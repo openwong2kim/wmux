@@ -73,6 +73,8 @@ const KILL_SWITCH_FILE: &str = "native-disabled";
 
 /// MAX_STDIN_BYTES.
 const MAX_STDIN_BYTES: usize = 1024 * 1024;
+/// STDIN_TIMEOUT_MS: stdin must reach EOF this long after the read starts.
+const STDIN_TIMEOUT_MS: u64 = 3000;
 /// ACTIVITY_STAMP_THROTTLE_MS.
 const ACTIVITY_STAMP_THROTTLE_MS: f64 = 2500.0;
 /// WMUX_CLIENT_NAME.
@@ -873,8 +875,15 @@ fn agent_pid() -> Option<Json> {
 /// readStdin: at most MAX_STDIN_BYTES are kept; past that the rest is never
 /// read (Node destroys stdin) and `stdin-truncated` is logged. Err is the
 /// text Node logs, `<class>: <message>`.
+/// A stdin still open at STDIN_TIMEOUT_MS is read no further: `stdin-timeout`
+/// is logged and the bytes so far are parsed as if it had ended.
 fn read_stdin(log: Log) -> Result<Option<Json>, String> {
-    let held = read_capped(std::io::stdin().lock()).map_err(|e| format!("Error: {e}"))?;
+    let timeout = std::time::Duration::from_millis(STDIN_TIMEOUT_MS);
+    let (held, timed_out) =
+        read_capped_until(std::io::stdin(), timeout).map_err(|e| format!("Error: {e}"))?;
+    if timed_out {
+        log("stdin-timeout", vec![("totalBytes", Some(Json::Num(held.len() as f64)))]);
+    }
     let truncated = held.len() > MAX_STDIN_BYTES;
     let held = &held[..held.len().min(MAX_STDIN_BYTES)];
     if truncated {
@@ -890,21 +899,45 @@ fn read_stdin(log: Log) -> Result<Option<Json>, String> {
     }
 }
 
-/// Up to one byte past the cap, or to EOF.
-fn read_capped(input: impl Read) -> std::io::Result<Vec<u8>> {
-    let mut input = input.take(MAX_STDIN_BYTES as u64 + 1);
-    let mut held = Vec::new();
-    let mut chunk = [0u8; 64 * 1024];
-    loop {
-        match input.read(&mut chunk) {
-            Ok(0) => return Ok(held),
-            Ok(n) => held.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            // An inherited non-blocking stdin: wait for data as Node does.
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(std::time::Duration::from_millis(2));
+/// Up to one byte past the cap, or to EOF, read on a thread and given up at
+/// `timeout`: the bytes read by
+/// then, and whether the deadline (not EOF or the cap) ended the read. The
+/// thread is left blocked on a stdin that never closes; the run exits anyway.
+fn read_capped_until(
+    input: impl Read + Send + 'static,
+    timeout: std::time::Duration,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let (tx, rx) = channel::<std::io::Result<Option<Vec<u8>>>>();
+    std::thread::spawn(move || {
+        let mut input = input.take(MAX_STDIN_BYTES as u64 + 1);
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            let (message, last) = match input.read(&mut chunk) {
+                Ok(0) => (Ok(None), true),
+                Ok(n) => (Ok(Some(chunk[..n].to_vec())), false),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                // An inherited non-blocking stdin: wait for data as Node does.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    continue;
+                }
+                Err(e) => (Err(e), true),
+            };
+            if tx.send(message).is_err() || last {
+                return;
             }
-            Err(e) => return Err(e),
+        }
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let mut held = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(Ok(Some(bytes))) => held.extend_from_slice(&bytes),
+            Ok(Ok(None)) | Err(RecvTimeoutError::Disconnected) => return Ok((held, false)),
+            Ok(Err(e)) => return Err(e),
+            Err(RecvTimeoutError::Timeout) => return Ok((held, true)),
         }
     }
 }
@@ -1281,9 +1314,33 @@ mod tests {
     fn stdin_is_cut_one_byte_past_the_cap() {
         // stdin-exactly-cap, stdin-over-cap-keeps-first-mib
         let exact = vec![b' '; MAX_STDIN_BYTES];
-        assert_eq!(read_capped(&exact[..]).unwrap().len(), MAX_STDIN_BYTES);
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(read_capped_until(std::io::Cursor::new(exact), wait).unwrap(), (vec![b' '; MAX_STDIN_BYTES], false));
         let over = vec![b' '; MAX_STDIN_BYTES + 4096];
-        assert_eq!(read_capped(&over[..]).unwrap().len(), MAX_STDIN_BYTES + 1);
+        assert_eq!(read_capped_until(std::io::Cursor::new(over), wait).unwrap().0.len(), MAX_STDIN_BYTES + 1);
+    }
+
+    #[test]
+    fn stdin_that_never_closes_is_given_up_at_the_deadline() {
+        // stdin-held-open, stdin-held-open-after-payload
+        struct Stalls(Option<Vec<u8>>);
+        impl Read for Stalls {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if let Some(bytes) = self.0.take() {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    return Ok(bytes.len());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                Ok(0)
+            }
+        }
+        let short = std::time::Duration::from_millis(50);
+        let (held, timed_out) = read_capped_until(Stalls(None), short).unwrap();
+        assert!(held.is_empty() && timed_out);
+        let (held, timed_out) = read_capped_until(Stalls(Some(b"{\"a\":1}".to_vec())), short).unwrap();
+        assert_eq!((held.as_slice(), timed_out), (&b"{\"a\":1}"[..], true));
+        let (held, timed_out) = read_capped_until(&b"{}"[..], std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!((held.as_slice(), timed_out), (&b"{}"[..], false));
     }
 
     #[test]
