@@ -1,0 +1,74 @@
+{
+  "description": "Interrupt (a person pressed Esc at the terminal) goes out as an interrupted Stop: agent.stop, wmux_turn_reason aborted, source and via kept.",
+  "env": {
+    "WMUX_PTY_ID": "pty-1",
+    "CLAUDE_CODE_ENTRYPOINT": "cli"
+  },
+  "endpoints": {
+    "daemon": {
+      "mode": "reply",
+      "lines": [
+        {
+          "id": "$ID",
+          "ok": true,
+          "result": {
+            "ok": true
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "Interrupt"
+      ],
+      "stdin": "{\"session_id\":\"s1\",\"cwd\":\"/work/repo\",\"hook_event_name\":\"Interrupt\",\"source\":\"user\",\"reason\":\"stop\",\"via\":\"terminal\"}"
+    }
+  ],
+  "expect": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "",
+        "log": [
+          {
+            "bridge": "0.8.1",
+            "hook": "Interrupt",
+            "outcome": "ok",
+            "target": "daemon"
+          }
+        ],
+        "requests": {
+          "daemon": [
+            {
+              "id": "<request-id>",
+              "method": "daemon.hooks.signal",
+              "params": {
+                "kind": "agent.stop",
+                "agent": "claude",
+                "agentSessionId": "s1",
+                "ptyId": "pty-1",
+                "entrypoint": "cli",
+                "cwd": "/work/repo",
+                "payload": {
+                  "session_id": "s1",
+                  "cwd": "/work/repo",
+                  "hook_event_name": "Interrupt",
+                  "source": "user",
+                  "reason": "stop",
+                  "via": "terminal",
+                  "wmux_turn_reason": "aborted"
+                },
+                "ts": "<ts>"
+              },
+              "token": "daemon-token",
+              "clientName": "wmux-hook-bridge"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

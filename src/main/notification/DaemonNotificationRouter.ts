@@ -22,7 +22,7 @@ import {
   clearLastBroadcastAgentStatus,
 } from '../ipc/handlers/metadata.handler';
 import { noteBootSettled } from './turnEvidence';
-import { settleHookTurnToIdle, settleConfirmedInterrupt, broadcastSettledIdle, broadcastTurnRunning, holdsUnreadResult, holdsUnsettledRunningClaim, settleEndedDaemonTurn } from './turnSettle';
+import { interruptedStopSettle, settleHookTurnToIdle, settleConfirmedInterrupt, broadcastSettledIdle, broadcastTurnRunning, holdsUnreadResult, holdsUnsettledRunningClaim, settleEndedDaemonTurn } from './turnSettle';
 import { eventBus } from '../events/EventBus';
 import { starPromptSessions } from './starPromptSessions';
 import {
@@ -931,9 +931,15 @@ export class DaemonNotificationRouter {
             ? arbitratedDecision(ev) === 'veto'
             : statusRouter?.governsDetectorStatus(payload.sessionId, statusSlug, ev.status) === true
         );
+        // A hook Stop for an interrupted turn (Claude Code's `Interrupt`
+        // hook, or the claude-mod's replay) ended the turn without finishing
+        // it: a settle to idle, as main's own interrupt edge does, not a
+        // completed turn. The Interrupt hook also says who stopped it.
+        const interrupted = !withholdStatus && arbitratedSource(ev) === 'hook' && ev.hookKind === 'agent.stop'
+          && ev.status === 'complete' ? interruptedStopSettle(payload.sessionId, ev.signal) : null;
         broadcastMetadataUpdate(win, {
           ptyId: payload.sessionId,
-          ...(withholdStatus ? {} : { agentStatus: ev.status }),
+          ...(withholdStatus ? {} : interrupted ?? { agentStatus: ev.status }),
           agentName: ev.agent,
           // P2: carry the slug (daemon-mode path — the packaged production path)
           // so the renderer builds the pane auto-name `(<agent>)` suffix. ev.agent
