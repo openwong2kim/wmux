@@ -15,9 +15,11 @@ export interface CompileCacheDeps {
 /**
  * Turns the cache on in `~/.wmux<suffix>/cli-compile-cache` (the suffix as
  * src/shared/constants.ts dataSuffix() reads it), only when that data dir
- * exists, so the CLI never creates directories. Returns the cache dir it asked
- * for, or null when it left the cache off. A dir Node cannot write is reported
- * by Node as a FAILED status, not thrown: the CLI then runs uncached.
+ * exists: the CLI never creates the data dir. Node creates the cache dir in
+ * it, with one subdir per Node version, arch and user (about 130 KB each).
+ * Returns the cache dir it asked for, or null when it left the cache off. A
+ * dir Node cannot write is reported by Node as a FAILED status, not thrown:
+ * the CLI then runs uncached.
  */
 export function enableCliCompileCache(deps: CompileCacheDeps): string | null {
   if (typeof deps.enable !== 'function') return null;
