@@ -9,7 +9,11 @@ export interface TerminalPty extends IPty {
   readonly backend?: 'node' | 'rust';
   readonly pendingInputBytes?: number;
   onInputDrain?: (listener: () => void) => { dispose(): void };
-  onNativeData?: (listener: (chunk: NativeOutputChunk) => void) => { dispose(): void };
+  /**
+   * A chunk is disposed once its listeners return, unless one of them calls
+   * `keep`: that listener then owns it and disposes it itself, exactly once.
+   */
+  onNativeData?: (listener: (chunk: NativeOutputChunk, keep: () => void) => void) => { dispose(): void };
   dispose?: () => void;
   /** Names the session in this PTY's log lines; set by its owner (absent: the pid). */
   label?: string;
@@ -98,7 +102,7 @@ class RustPty implements TerminalPty {
   private readonly transport: NativeTransport;
   private readonly decoder = new StringDecoder('utf8');
   private readonly data = new Set<(data: string) => void>();
-  private readonly nativeData = new Set<(chunk: NativeOutputChunk) => void>();
+  private readonly nativeData = new Set<(chunk: NativeOutputChunk, keep: () => void) => void>();
   readonly onNativeData?: TerminalPty['onNativeData'];
   private readonly exit = new Set<(event: { exitCode: number; signal?: number }) => void>();
   private readonly drain = new Set<() => void>();
@@ -256,6 +260,9 @@ class RustPty implements TerminalPty {
     this.flushInput();
     let result: Omit<ReturnType<NativeTransport['read']>, 'data'> & { data?: Buffer };
     let chunk: NativeOutputChunk | undefined;
+    // Set once a listener takes the chunk (onNativeData's `keep`): it disposes it then.
+    let kept = false;
+    const keep = () => { kept = true; };
     let bytesRead = 0;
     try {
       if (this.transport.readChunk) {
@@ -282,7 +289,7 @@ class RustPty implements TerminalPty {
       if (result.pendingInputBytes + this.queuedBytes < 4 * 1024 * 1024) for (const listener of this.drain) listener();
       if (chunk) {
         if (chunk.byteLength) {
-          for (const listener of this.nativeData) listener(chunk);
+          for (const listener of this.nativeData) listener(chunk, keep);
           if (this.data.size) { const text = chunk.text; for (const listener of this.data) listener(text); }
         }
         // An incomplete UTF-8 read still consumed a queue entry; keep draining.
@@ -298,7 +305,7 @@ class RustPty implements TerminalPty {
       if (!isNativeAllocFailure(error)) throw error;
       console.error(`[terminal-core] PTY output session=${this.name}: ${describeNativeError(error)}`);
       this.fail(); return;
-    } finally { chunk?.dispose(); }
+    } finally { if (!kept) chunk?.dispose(); }
     // The reader gave up whenever `error` is present, an empty string included; it is
     // absent (undefined or null) only on a clean EOF.
     if (result.error != null) {

@@ -322,6 +322,29 @@ describe('native output chunks', () => {
     expect(chunk.readBytes).not.toHaveBeenCalled(); expect(transport.read).not.toHaveBeenCalled();
     expect(transport.close).toHaveBeenCalledOnce();
   });
+  it('a chunk a listener keeps is left to it: the pump does not dispose it, the text readers still get it', async () => {
+    const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
+    chunkTransport(chunk);
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    let keep: (() => void) | undefined;
+    pty.onNativeData?.((value, k) => { expect(value).toBe(chunk); keep = k; k(); });
+    const text = vi.fn(); pty.onData(text);
+    await tick(); await tick();
+    expect(keep).toBeTypeOf('function');
+    expect(text).toHaveBeenCalledExactlyOnceWith('kept');
+    expect(chunk.dispose).not.toHaveBeenCalled();
+  });
+  it('a chunk kept by a listener that then throws is still left to it', async () => {
+    const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
+    chunkTransport(chunk);
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    const failure = new Error('listener failed');
+    pty.onNativeData?.((_value, keep) => { keep(); throw failure; });
+    const uncaught = new Promise<unknown>((resolve) => process.once('uncaughtException', resolve));
+    await tick(); await tick();
+    expect(await uncaught).toBe(failure);
+    expect(chunk.dispose).not.toHaveBeenCalled();
+  });
   function chunkTransport(chunk: object) {
     const readChunk = vi.fn().mockReturnValueOnce({ ...idle, chunk, bytesRead: 6 }).mockReturnValue({ ...idle, bytesRead: 0 });
     vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {

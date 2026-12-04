@@ -2716,6 +2716,14 @@ export class DaemonPTYBridge extends EventEmitter {
       at: number;
       /** False when the ring write threw: the analysis after it was skipped then too. */
       stored: boolean;
+      /**
+       * The chunk's own bytes, for the interpreter to read without a copy of
+       * `data`. The PTY disposes the chunk when its callback returns, unless
+       * the entry is still queued then: the entry then owns it (`owned`) and
+       * disposes it when it leaves the queue (see `release`).
+       */
+      native?: NativeOutputChunk;
+      owned?: boolean;
     };
     const queue: PendingChunk[] = [];
     // The last stored chunk ended inside an OSC sequence (see store()).
@@ -2725,9 +2733,10 @@ export class DaemonPTYBridge extends EventEmitter {
     // Set when this PTY reports its exit: output it delivers later is analysed at once.
     let exited = false;
 
-    // What capture() did with a stored chunk around its forward. Interpreted
-    // from the text: the native chunk is disposed when the PTY callback returns.
-    const analyse = (data: string, end: number): void => {
+    // What capture() did with a stored chunk around its forward. The
+    // interpreter reads the native chunk's bytes when the entry has them, else
+    // the text: the same output, without encoding the text again.
+    const analyse = (data: string, end: number, native?: NativeOutputChunk): void => {
       // Before the titles in this chunk are read (see ClaudeTitleTurnEdge.noteOutput).
       titleTurnEdge.noteOutput(data);
       // RIS removes every OSC 7501 record, in stream order against this
@@ -2744,7 +2753,7 @@ export class DaemonPTYBridge extends EventEmitter {
       }
       // The tracker's offsets are in the ring's own coordinate system: the
       // counter as this chunk's write left it, not as later chunks moved it.
-      interpreter.feed(data, end);
+      interpreter.feed(data, end, native);
       // After the mode tracker saw this chunk: the checkpoint follows the screen it switched to.
       noteScreenOutput(ringBuffer, interpreter.modes, screenSize);
       if (risAfterReports) this.resetProgramStatus();
@@ -2823,7 +2832,7 @@ export class DaemonPTYBridge extends EventEmitter {
       }
       if (chunk.stored) {
         try {
-          analyse(chunk.data, chunk.end);
+          analyse(chunk.data, chunk.end, chunk.native);
         } catch {
           // The bytes went out already; a parse failure only loses its analysis.
         }
@@ -2847,12 +2856,20 @@ export class DaemonPTYBridge extends EventEmitter {
             console.error(`[pty] ${sessionId}: output analysis failed: ${error instanceof Error ? error.message : String(error)}`);
           } finally {
             current = null;
-            queue.shift();
+            release(queue.shift());
           }
         }
       } finally {
         draining = false;
       }
+    };
+    // An entry leaving the queue lets go of its chunk; one it owns is disposed
+    // here, exactly once. Unowned, the PTY callback still holds it and disposes it.
+    const release = (chunk: PendingChunk | undefined): void => {
+      const native = chunk?.native;
+      if (!chunk || !native) return;
+      chunk.native = undefined;
+      if (chunk.owned) native.dispose();
     };
     const enqueue = (chunk: PendingChunk): void => {
       queue.push(chunk);
@@ -2862,7 +2879,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.analysis = {
       flush: drain,
       drop: () => {
-        queue.length = 0;
+        for (const chunk of queue.splice(0)) release(chunk);
         if (scheduled) clearImmediate(scheduled);
         scheduled = null;
       },
@@ -2872,7 +2889,7 @@ export class DaemonPTYBridge extends EventEmitter {
     promptLog?.setBeforeRead(() => this.flushPendingDetection());
 
     // Store a chunk, queue its analysis, then forward it.
-    const store = (kind: 'live' | 'replay', data: string, at: number, byteLength: number, buf?: Buffer, nativeChunk?: NativeOutputChunk): void => {
+    const store = (kind: 'live' | 'replay', data: string, at: number, byteLength: number, buf?: Buffer, nativeChunk?: NativeOutputChunk, keep?: () => void): void => {
       // Detached sessions need retention/analysis, but no JS byte copy. Snapshot
       // tees and live clients subscribe to data and materialize exactly once.
       let delivery = buf;
@@ -2910,15 +2927,25 @@ export class DaemonPTYBridge extends EventEmitter {
       oscOpen = oscAt >= 0
         ? data.indexOf('\x07', oscAt) < 0 && data.indexOf('\x1b\\', oscAt) < 0
         : oscOpen && !data.includes('\x07') && !data.includes('\x1b\\');
-      // Queued before the forward: a reader a data listener calls flushes this chunk too.
-      enqueue({ kind, data, byteLength, end: ringBuffer.totalBytesWritten, at, stored });
-      if (beforeForward || isLoopSaturated()) drain();
-      forward();
+      // Only the native interpreter reads the chunk's bytes, and only a PTY
+      // that can hand the chunk over (`keep`) lets it outlive its callback.
+      const entry: PendingChunk = { kind, data, byteLength, end: ringBuffer.totalBytesWritten, at, stored,
+        native: keep && stored && interpreter.backend === 'rust' ? nativeChunk : undefined };
+      try {
+        // Queued before the forward: a reader a data listener calls flushes this chunk too.
+        enqueue(entry);
+        if (beforeForward || isLoopSaturated()) drain();
+        forward();
+      } finally {
+        // Still queued as the callback ends (also when a listener threw): the
+        // entry takes the chunk from the PTY, which would dispose it on return.
+        if (entry.native && keep) { keep(); entry.owned = true; }
+      }
     };
     this.captureChunk = (data: string, buf: Buffer) => store('replay', data, Date.now(), buf.length, buf);
 
     // PTY data handler
-    const onOutput = (data: string, nativeChunk?: NativeOutputChunk) => {
+    const onOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => void) => {
       // Ahead of the mute check: a recovered session is muted at spawn, and
       // its startup query is exactly the one nobody else will answer.
       if (this.startupDa1) this.checkStartupDa1(data, ptyProcess);
@@ -2962,11 +2989,11 @@ export class DaemonPTYBridge extends EventEmitter {
         enqueue({ kind: 'muted', data, byteLength, end: ringBuffer.totalBytesWritten, at, stored: false });
         return;
       }
-      store('live', data, at, byteLength, buf, nativeChunk);
+      store('live', data, at, byteLength, buf, nativeChunk, nativeChunk && keep);
     };
     const nativePty = ptyProcess as TerminalPty;
     const onDataDisposable = nativePty.onNativeData
-      ? nativePty.onNativeData(chunk => onOutput(chunk.text, chunk))
+      ? nativePty.onNativeData((chunk, keep) => onOutput(chunk.text, chunk, keep))
       : ptyProcess.onData(onOutput);
     this.dataDisposable = () => onDataDisposable.dispose();
 
