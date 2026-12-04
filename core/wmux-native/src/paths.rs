@@ -57,7 +57,7 @@ fn homedir_from(var: Option<String>, account: impl FnOnce() -> String) -> String
     var.unwrap_or_else(account)
 }
 
-fn home_dir() -> String {
+pub fn home_dir() -> String {
     env_nonempty("USERPROFILE")
         .or_else(|| env_nonempty("HOME"))
         .unwrap_or_else(os_homedir)

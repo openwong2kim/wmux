@@ -7,6 +7,9 @@
 //!       (unix only; elsewhere it is the usage below)
 //!   wmux-native <…/wmux-bridge.mjs> <Event> [flags…]   the same: the argv
 //!       a Claude settings entry carries, so older wmux builds recognise it
+//!   wmux-native <…/wmux-codex-hooks-bridge.mjs>   the Codex hooks bridge
+//!   wmux-native <…/wmux-codex-notify.mjs> <payload>   the Codex notify bridge
+//!   wmux-native codex --self-test   the Codex bridges' protocol and pins
 //!   wmux-native --self-test   the Claude hook's protocol and pin (unix only)
 //!   wmux-native --version | --help
 //!
@@ -28,6 +31,8 @@ mod claude_rpc;
 mod claude_transcript;
 #[cfg(unix)]
 mod claude_where;
+mod codex;
+mod codex_thread;
 // Only the unix-only Claude hook uses most of it.
 #[cfg_attr(windows, allow(dead_code))]
 mod fsx;
@@ -37,7 +42,6 @@ mod mcp_shim;
 mod os_random;
 mod paths;
 mod rpc;
-#[cfg(unix)]
 mod sha256;
 mod targets;
 #[cfg(test)]
@@ -72,6 +76,8 @@ fn main() {
     // The basename of a `/` or `\` path, as the installer's ownership check reads it.
     let basename = sub_text.as_deref().and_then(|s| s.rsplit(['/', '\\']).next());
     let names_bridge = basename == Some(BRIDGE_BASENAME);
+    let names_codex_hooks = basename == Some(codex::HOOKS_BRIDGE_BASENAME);
+    let names_codex_notify = basename == Some(codex::NOTIFY_BASENAME);
     // On unix only `/` separates: `\` is a file name character there.
     #[cfg(unix)]
     let names_claude_bridge = sub
@@ -82,6 +88,8 @@ fn main() {
     match sub.as_ref().and_then(|s| s.to_str()) {
         #[cfg(unix)]
         _ if names_claude_bridge => claude_hook::run_process(args.collect(), sub.map(std::path::PathBuf::from)),
+        _ if names_codex_hooks => codex::run_hooks_process(sub.map(std::path::PathBuf::from)),
+        _ if names_codex_notify => codex::run_notify_process(sub.map(std::path::PathBuf::from), args.collect()),
         _ if names_bridge => {
             let flavour = args.next().map(|a| paths::os_to_js(&a));
             let event = args.next().map(|a| paths::os_to_js(&a));
@@ -94,6 +102,9 @@ fn main() {
         }
         #[cfg(unix)]
         Some("claude-hook") => claude_hook::run_process(args.collect(), None),
+        Some("codex") if args.next().as_deref() == Some(std::ffi::OsStr::new("--self-test")) => {
+            println!("{}", codex::self_test_line());
+        }
         Some("mcp-shim") => mcp_shim::run(&args.collect::<Vec<_>>()),
         Some("--version") => {
             println!("wmux-native {} ({MARKER})", env!("CARGO_PKG_VERSION"));

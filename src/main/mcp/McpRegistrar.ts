@@ -16,7 +16,9 @@ import { nativeHooksBasename } from '../../shared/hooks/hookFlavours';
 import { CODEX_NOTIFY_BASENAME } from '../../shared/configIO';
 import {
   OPENCODE_PLUGIN_BUNDLE_BASENAME,
+  codexNativeCopyInUse,
   installLifecycleAsset,
+  refreshCodexNativeAtBoot,
   resolveLifecycleIntegrationPaths,
 } from '../../shared/lifecycleIntegrations';
 import {
@@ -623,6 +625,29 @@ export class McpRegistrar {
     }
     if (installed.action !== 'none') {
       console.log(`[McpRegistrar] Codex notify bridge ${installed.action} → ${dest}`);
+    }
+
+    // A notify entry on the native copy (an install chose it): bring the copy
+    // up to this build before judging it against the bridge just refreshed,
+    // off the main thread. The registration then follows its self-test.
+    const lifecycle = resolveLifecycleIntegrationPaths(this.home, app.getAppPath());
+    if (app.isPackaged && lifecycle.codexNative
+      && codexNativeCopyInUse(this.home, lifecycle.codexNative.destinationPath)) {
+      void refreshCodexNativeAtBoot({
+        ...lifecycle,
+        codex: { ...spec, sourcePath: this.getCodexNotifySourcePath() },
+        codexNative: {
+          ...lifecycle.codexNative,
+          sourcePath: path.join(process.resourcesPath, 'native-hooks', nativeHooksBasename()),
+        },
+      }).then((outcome) => {
+        if (outcome.state !== 'checked') return;
+        const runs = outcome.reason ? `node (${outcome.reason})` : 'the native bridge';
+        if (outcome.copy.action !== 'none' || outcome.notify.wrote) {
+          console.log(`[McpRegistrar] Codex native copy ${outcome.copy.action}; notify runs ${runs}`);
+        }
+      }).catch((err) => console.error('[McpRegistrar] Codex native copy refresh failed:', err));
+      return;
     }
 
     const result = registerCodexNotify(this.home, dest);

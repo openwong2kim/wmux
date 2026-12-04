@@ -1,8 +1,17 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
+import { NATIVE_HOOKS_MARKER } from './hooks/hookFlavours';
+import { findNativeHooksSource } from './hooks/compatHookInstall';
 import { CODEX_NOTIFY_BASENAME, CODEX_HOOKS_BRIDGE_BASENAME } from './configIO';
+import { dataSuffix } from './constants';
+import { getMcpTarget } from './mcpTargets';
 import {
+  cacheCodexSelfTest,
+  cachedCodexSelfTest,
+  checkCodexNativePins,
+  codexPinsFromSelfTest,
   readCodexNotifyStatus,
   registerCodexNotify,
   type CodexNotifyStatus,
@@ -190,7 +199,20 @@ export interface LifecycleIntegrationPaths {
   codex: LifecycleAssetSpec;
   opencode: LifecycleAssetSpec;
   codexHooksBridge: LifecycleAssetSpec;
+  /** The native bridge's copy for the Codex entries (core/wmux-native), or
+   *  null when this build ships none. */
+  codexNative: LifecycleAssetSpec | null;
 }
+
+/** The Codex entries' own copy of wmux-native. Not ~/.wmux/hooks/wmux-native,
+ *  which older wmux builds refresh with a binary that has no Codex bridge: a
+ *  Codex entry naming it would then lose every event. No older build writes
+ *  this name. */
+export function codexNativeBasename(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'wmux-codex-native.exe' : 'wmux-codex-native';
+}
+
+export { checkCodexNativePins };
 
 function resolveOpenCodeConfigHome(home: string): string {
   const xdgConfigHome = process.env.XDG_CONFIG_HOME;
@@ -227,6 +249,12 @@ export function resolveLifecycleIntegrationPaths(home: string, startDir: string)
       destinationPath: path.join(home, '.wmux', 'hooks', CODEX_HOOKS_BRIDGE_BASENAME),
       ownershipMarkers: [CODEX_HOOKS_MANAGED_MARKER],
       dependencies: [codexThread],
+    },
+    codexNative: {
+      sourcePath: findNativeHooksSource(startDir),
+      destinationPath: path.join(home, '.wmux', 'hooks', codexNativeBasename()),
+      ownershipMarkers: [NATIVE_HOOKS_MARKER],
+      mode: 0o755,
     },
     opencode: {
       sourcePath: findLifecycleAssetSourceFrom(
@@ -274,7 +302,9 @@ export function statusLifecycleIntegrations(paths: LifecycleIntegrationPaths): L
     const pathMatches = !!configuredPath
       && normalizePath(configuredPath) === normalizePath(paths.codex.destinationPath);
     const scriptExists = !!configuredPath && fs.existsSync(configuredPath);
-    if (!pathMatches || !scriptExists) codexNotify = { ...rawNotify, state: 'stale' };
+    // A native bridge that is gone fails every notification.
+    const nativeExists = !rawNotify.native || fs.existsSync(rawNotify.native);
+    if (!pathMatches || !scriptExists || !nativeExists) codexNotify = { ...rawNotify, state: 'stale' };
   }
   return {
     codexBridge: inspectLifecycleAsset(paths.codex),
@@ -287,6 +317,15 @@ export function statusLifecycleIntegrations(paths: LifecycleIntegrationPaths): L
 
 export interface LifecycleIntegrationsInstallOutcome {
   ok: boolean;
+  /** The Codex entries' native bridge: its copy, and the binary the entries
+   *  were given (null: node; undefined: not checked, the form in place
+   *  stays), with why not when they run node. */
+  codexNative: {
+    copy: LifecycleAssetInstallOutcome | null;
+    hooks: string | null | undefined;
+    notify: string | null | undefined;
+    reason: string | null;
+  };
   codexBridge: LifecycleAssetInstallOutcome;
   codexNotify: RegisterNotifyResult | null;
   opencodePlugin: LifecycleAssetInstallOutcome;
@@ -321,14 +360,15 @@ export function installLifecycleIntegrations(
   options: InstallLifecycleIntegrationsOptions = {},
 ): LifecycleIntegrationsInstallOutcome {
   const codexBridge = installLifecycleAsset(paths.codex);
-  const codexNotify = codexBridge.state === 'current'
-    ? registerCodexNotify(paths.home, paths.codex.destinationPath)
-    : null;
   const opencodePlugin = installLifecycleAsset(paths.opencode);
   const codexHooksBridge = installLifecycleAsset(paths.codexHooksBridge);
+  const codexNative = prepareCodexNative(paths);
+  const codexNotify = codexBridge.state === 'current'
+    ? registerCodexNotify(paths.home, paths.codex.destinationPath, codexNative.notify)
+    : null;
   const codexHooks = codexHooksBridge.state === 'current'
     && options.codexVersionOutput !== undefined
-    ? registerCodexHooks(paths.home, paths.codexHooksBridge.destinationPath, options.codexVersionOutput)
+    ? registerCodexHooks(paths.home, paths.codexHooksBridge.destinationPath, options.codexVersionOutput, codexNative.hooks)
     : null;
   const fatalStates = new Set<LifecycleAssetState>(['source-missing', 'error']);
   // `ok` deliberately tolerates source-missing for codexHooksBridge: the hooks
@@ -338,10 +378,118 @@ export function installLifecycleIntegrations(
   return {
     ok: !fatalStates.has(codexBridge.state) && !fatalStates.has(opencodePlugin.state)
       && codexHooksBridge.state !== 'error',
+    codexNative,
     codexBridge,
     codexNotify,
     opencodePlugin,
     codexHooksBridge,
     codexHooks,
   };
+}
+
+/**
+ * Install or refresh the Codex entries' copy of wmux-native, then decide, per
+ * entry, whether it runs that copy: only when the copy is in place and its
+ * self-test names the bridges just installed. Otherwise the entry runs node,
+ * in the form it always had. A copy that could not be refreshed (a running
+ * exe on Windows) is still used when the copy in place passes.
+ */
+function prepareCodexNative(paths: LifecycleIntegrationPaths): LifecycleIntegrationsInstallOutcome['codexNative'] {
+  // An isolated instance shares ~/.codex and ~/.wmux/hooks with the installed
+  // wmux, so it must not point the real entries at its own build (Claude's
+  // entries follow the same rule). The form in place stays, checked as the
+  // app's boot registration checks it.
+  if (dataSuffix() !== '') return { copy: null, hooks: undefined, notify: undefined, reason: 'an isolated instance leaves the runtime as it is' };
+  const spec = paths.codexNative;
+  if (!spec) return { copy: null, hooks: null, notify: null, reason: 'not shipped with this build' };
+  const codexConfig = getMcpTarget('codex')?.configPath(paths.home);
+  if (!codexConfig || !fs.existsSync(codexConfig)) return { copy: null, hooks: null, notify: null, reason: 'Codex is not set up' };
+  const copy = installLifecycleAsset(spec);
+  // Never run a file wmux does not own (no marker): it is not wmux's copy.
+  // Checked on the file itself, since an install that had no source to
+  // compare (none shipped) never looked at it.
+  if (copy.state === 'foreign' || (fs.existsSync(spec.destinationPath) && !ownedByWmux(spec))) return { copy, hooks: null, notify: null, reason: `${spec.destinationPath} is not wmux's` };
+  const thread = path.join(path.dirname(paths.codex.destinationPath), 'wmux-codex-thread.mjs');
+  const pins = checkCodexNativePins(spec.destinationPath, {
+    hooks: paths.codexHooksBridge.destinationPath,
+    notify: paths.codex.destinationPath,
+    thread,
+  });
+  return {
+    copy,
+    hooks: pins.hooks ? spec.destinationPath : null,
+    notify: pins.notify ? spec.destinationPath : null,
+    reason: pins.reason === null ? null
+      // The copy could not be refreshed (a running exe on Windows): that is
+      // the cause, not the older copy's pins.
+      : copy.state === 'error' ? `could not refresh the copy: ${copy.error}`
+        : copy.state === 'source-missing' && pins.reason === 'not installed' ? 'not shipped with this build' : pins.reason,
+  };
+}
+
+/** True when the file at the spec's destination exists and carries one of its
+ *  ownership markers: only then is it wmux's to run. */
+function ownedByWmux(spec: LifecycleAssetSpec): boolean {
+  try {
+    const text = fs.readFileSync(spec.destinationPath).toString('latin1');
+    return spec.ownershipMarkers.some((marker) => text.includes(marker));
+  } catch {
+    return false;
+  }
+}
+
+/** What a boot-time refresh of the Codex entries' native copy did. */
+export type CodexNativeBootOutcome =
+  | { state: 'isolated' | 'no-source' | 'not-in-use'; notify: RegisterNotifyResult }
+  | { state: 'checked'; copy: LifecycleAssetInstallOutcome; notify: RegisterNotifyResult; reason: string | null };
+
+const execFileAsync = (file: string, args: readonly string[], timeout: number): Promise<string | null> =>
+  new Promise((resolve) => {
+    execFile(file, args, { encoding: 'utf8', timeout, windowsHide: true }, (error, stdout) => {
+      resolve(error ? null : String(stdout).trim());
+    });
+  });
+
+/** True when the Codex notify entry runs `copy` (and this is not an isolated
+ *  instance): a boot refresh touches only a copy an install put in use, and
+ *  never installs one. */
+export function codexNativeCopyInUse(home: string, copy: string): boolean {
+  if (dataSuffix() !== '') return false;
+  const notify = readCodexNotifyStatus(home);
+  return notify.state === 'wmux' && !!notify.native && normalizePath(notify.native) === normalizePath(copy);
+}
+
+/**
+ * Bring the Codex entries' native copy up to the shipped build at boot, after
+ * the bridges beside it were refreshed, then re-register notify against it.
+ * Without this an upgrade that changes a bridge would leave the older copy
+ * failing its pins, and the entry would go back to node for good. Only a copy
+ * the notify entry names is refreshed (an install chose native); an isolated
+ * instance leaves it to the installed wmux. The self-test runs off the
+ * caller's thread, and its answer is cached by size and mtime.
+ */
+export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths): Promise<CodexNativeBootOutcome> {
+  // Anything else registers as a caller that does not check.
+  const plain = (state: 'isolated' | 'no-source' | 'not-in-use') =>
+    ({ state, notify: registerCodexNotify(paths.home, paths.codex.destinationPath) });
+  if (dataSuffix() !== '') return plain('isolated');
+  const spec = paths.codexNative;
+  if (!spec?.sourcePath || !fs.existsSync(spec.sourcePath)) return plain('no-source');
+  if (!codexNativeCopyInUse(paths.home, spec.destinationPath)) return plain('not-in-use');
+  const copy = installLifecycleAsset(spec);
+  const binary = spec.destinationPath;
+  const owned = copy.state !== 'foreign' && ownedByWmux(spec);
+  let line = owned ? cachedCodexSelfTest(binary) : null;
+  if (line === null && owned) {
+    line = await execFileAsync(binary, ['codex', '--self-test'], 5000);
+    if (line !== null) cacheCodexSelfTest(binary, line);
+  }
+  const pins = line === null
+    ? { notify: false, reason: owned ? 'self-test did not run' : `${binary} is not wmux's` }
+    : codexPinsFromSelfTest(line, {
+      notify: paths.codex.destinationPath,
+      thread: path.join(path.dirname(paths.codex.destinationPath), 'wmux-codex-thread.mjs'),
+    });
+  const notify = registerCodexNotify(paths.home, paths.codex.destinationPath, pins.notify ? binary : null);
+  return { state: 'checked', copy, notify, reason: pins.notify ? null : pins.reason };
 }
