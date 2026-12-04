@@ -109,8 +109,10 @@ let main: FakePipe;
 
 function baseEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
+  // A PATH in `extra` replaces the inherited one under any spelling (Windows has `Path`).
+  const ownPath = Object.keys(extra).some((k) => k.toUpperCase() === 'PATH');
   for (const [k, v] of Object.entries(process.env)) {
-    if (!k.startsWith('WMUX_') && k !== 'CODEX_HOME') env[k] = v;
+    if (!k.startsWith('WMUX_') && k !== 'CODEX_HOME' && !(ownPath && k.toUpperCase() === 'PATH')) env[k] = v;
   }
   return {
     ...env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, WMUX_DATA_SUFFIX: SUFFIX, WMUX_PTY_ID: 'pty-7',
@@ -429,6 +431,17 @@ describe.skipIf(!NATIVE && !REQUIRED)('wmux-native ↔ Codex .mjs bridges parity
 
     it('hands every run to node under the kill switch', async () => {
       const log = await nativeRun(copyDir, { WMUX_HOOK_RUNTIME: 'node' });
+      expect(log.map((e) => [e.outcome, e.runtime])).toEqual([['ok', undefined]]);
+    });
+
+    // Windows only: node.cmd is the shim a version manager puts on PATH in place
+    // of node.exe. On POSIX the hand-over execs `node` and there is no shim.
+    it.runIf(isWin)('hands over through a node.cmd shim when node.exe is not on PATH', async () => {
+      const shimDir = fs.mkdtempSync(path.join(home, 'node shim-'));
+      fs.writeFileSync(path.join(shimDir, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
+      const dirs = [shimDir, path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')];
+      expect(dirs.filter((d) => fs.existsSync(path.join(d, 'node.exe')))).toEqual([]);
+      const log = await nativeRun(copyDir, { WMUX_HOOK_RUNTIME: 'node', PATH: dirs.join(';') });
       expect(log.map((e) => [e.outcome, e.runtime])).toEqual([['ok', undefined]]);
     });
   });

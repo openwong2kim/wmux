@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { createHash } from 'crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   checkCodexNativePins,
   codexNativeBasename,
@@ -37,18 +37,67 @@ function lfSha(file: string): string {
   return createHash('sha256').update(Buffer.from(text, 'latin1')).digest('hex');
 }
 
-/** A stand-in for wmux-native: a script that answers the Codex self-test with
- *  the given pins (the shipped bridges' unless told otherwise), carrying the
- *  native-hooks ownership marker as the real binary does. */
+// On Windows a stand-in binary must be a real executable: a copy of node.exe
+// with a trailer naming what it does, read by a preload this suite puts in
+// NODE_OPTIONS (a node with no trailer, the test runner's included, is left
+// alone). On POSIX it is a shell script. Windows copies are made once per spec.
+const FAKES = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'wmux-codex-fakes-'));
+const PRELOAD = path.join(FAKES, 'fake-native-preload.cjs');
+fs.writeFileSync(PRELOAD, `const fs = require('fs');
+try {
+  const fd = fs.openSync(process.execPath, 'r');
+  const size = fs.fstatSync(fd).size;
+  const tail = Buffer.alloc(Math.min(4096, size));
+  fs.readSync(fd, tail, 0, tail.length, size - tail.length);
+  fs.closeSync(fd);
+  const text = tail.toString('latin1');
+  const at = text.lastIndexOf('\\nWMUXFAKE ');
+  if (at >= 0) {
+    const spec = JSON.parse(text.slice(at + 10, text.indexOf('\\n', at + 1)));
+    if (spec.touch) fs.writeFileSync(spec.touch, '');
+    if (spec.line) fs.writeSync(1, spec.line + '\\n');
+    process.exit(0);
+  }
+} catch {}
+`);
+const fakeCache = new Map<string, string>();
+afterAll(() => fs.rmSync(FAKES, { recursive: true, force: true }));
+
+/** An executable that, when run, touches `touch` and prints `line`. `owned`
+ *  adds the native-hooks ownership marker the real binary carries. */
+function fakeExecutable(dir: string, spec: { line?: string; touch?: string; owned: boolean }): string {
+  if (!isWin) {
+    const file = path.join(dir, `fake-${Math.random().toString(36).slice(2)}`);
+    const body = [
+      '#!/bin/sh',
+      ...(spec.owned ? ['# wmux-managed: native-hooks'] : []),
+      ...(spec.touch ? [`touch "${spec.touch}"`] : []),
+      ...(spec.line ? [`echo "${spec.line}"`] : []),
+    ];
+    fs.writeFileSync(file, `${body.join('\n')}\n`, { mode: 0o755 });
+    return file;
+  }
+  const key = JSON.stringify(spec);
+  let file = fakeCache.get(key);
+  if (!file) {
+    file = path.join(FAKES, `fake-${fakeCache.size}.exe`);
+    fs.copyFileSync(process.execPath, file);
+    fs.appendFileSync(file, `\n${spec.owned ? '# wmux-managed: native-hooks\n' : ''}WMUXFAKE ${JSON.stringify({ line: spec.line, touch: spec.touch })}\n`);
+    fakeCache.set(key, file);
+  }
+  return file;
+}
+
+/** A stand-in for wmux-native: answers the Codex self-test with the given pins
+ *  (the shipped bridges' unless told otherwise), carrying the native-hooks
+ *  ownership marker as the real binary does. */
 function fakeNative(dir: string, pins?: { hooks?: string; notify?: string; thread?: string }): string {
   const p = {
     hooks: pins?.hooks ?? lfSha(path.join(BIN, 'wmux-codex-hooks-bridge.mjs')),
     notify: pins?.notify ?? lfSha(path.join(BIN, 'wmux-codex-notify.mjs')),
     thread: pins?.thread ?? lfSha(path.join(BIN, 'wmux-codex-thread.mjs')),
   };
-  const file = path.join(dir, `fake-${Math.random().toString(36).slice(2)}`);
-  fs.writeFileSync(file, `#!/bin/sh\n# wmux-managed: native-hooks\necho "wmux-codex protocol 1 hooks ${p.hooks} notify ${p.notify} thread ${p.thread}"\n`, { mode: 0o755 });
-  return file;
+  return fakeExecutable(dir, { owned: true, line: `wmux-codex protocol 1 hooks ${p.hooks} notify ${p.notify} thread ${p.thread}` });
 }
 
 function writeCodexConfig(text: string): string {
@@ -81,11 +130,17 @@ function logFiring(): void {
 }
 
 beforeEach(() => {
-  home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-codex-native-'));
-  saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, WMUX_DATA_SUFFIX: process.env.WMUX_DATA_SUFFIX };
+  // The long form of the temp path: a short name like RUNNER~1 is not a path
+  // the Windows hooks command takes bare, so it would keep node there.
+  home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'wmux-codex-native-'));
+  saved = {
+    USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, WMUX_DATA_SUFFIX: process.env.WMUX_DATA_SUFFIX,
+    NODE_OPTIONS: process.env.NODE_OPTIONS,
+  };
   process.env.USERPROFILE = home;
   process.env.HOME = home;
   delete process.env.WMUX_DATA_SUFFIX;
+  if (isWin) process.env.NODE_OPTIONS = `${saved.NODE_OPTIONS ?? ''} --require "${PRELOAD}"`.trim();
 });
 
 afterEach(() => {
@@ -96,14 +151,15 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form', () => {
+describe('installLifecycleIntegrations — the Codex native form', () => {
   it('names its own copy of the binary in both entries when it passes the pin check', () => {
     writeCodexConfig('model = "o3"\n');
     const paths = pathsWith(fakeNative(home));
     const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
     const copy = path.join(home, '.wmux', 'hooks', codexNativeBasename());
     expect(out.codexNative).toMatchObject({ hooks: copy, notify: copy, reason: null });
-    expect(fs.statSync(copy).mode & 0o111).not.toBe(0);
+    // Unix only: Windows has no execute bit.
+    if (!isWin) expect(fs.statSync(copy).mode & 0o111).not.toBe(0);
     expect(getNotify(parseConfig(readConfig(), 'toml'))).toEqual([copy, paths.codex.destinationPath]);
     expect(hookBlock()).toEqual({ path: paths.codexHooksBridge.destinationPath, native: copy });
     expect(statusLifecycleIntegrations(paths).codexNotify).toMatchObject({ state: 'wmux', native: copy });
@@ -205,7 +261,7 @@ describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form',
     const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const marker = path.join(home, 'ran');
-    fs.writeFileSync(dest, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    fs.copyFileSync(fakeExecutable(home, { owned: false, touch: marker }), dest);
     const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
     expect(out.codexNative).toMatchObject({ hooks: null, notify: null });
     expect(out.codexNative.copy?.state).toBe('foreign');
@@ -217,7 +273,7 @@ describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form',
     const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const marker = path.join(home, 'ran');
-    fs.writeFileSync(dest, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    fs.copyFileSync(fakeExecutable(home, { owned: false, touch: marker }), dest);
     const out = installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
     expect(out.codexNative).toMatchObject({ hooks: null, notify: null });
     expect(fs.existsSync(marker)).toBe(false);
@@ -297,7 +353,7 @@ describe.skipIf(isWin)('installLifecycleIntegrations — the Codex native form',
     // Replace the copy with one that records being run, keep its bytes'
     // size and mtime out of the cache, and change the bridge.
     const ran = path.join(home, 'ran');
-    fs.writeFileSync(copy, `#!/bin/sh\n# wmux-managed: native-hooks\ntouch "${ran}"\n`, { mode: 0o755 });
+    fs.copyFileSync(fakeExecutable(home, { owned: true, touch: ran }), copy);
     fs.appendFileSync(paths.codex.destinationPath, '\n// changed\n');
     expect(registerCodexNotify(home, paths.codex.destinationPath).wrote).toBe(false);
     expect(fs.existsSync(ran)).toBe(false);
