@@ -1,0 +1,108 @@
+// A display read (Fleet's preview, a terminal read, StallWatch) answers its
+// previous read while the pane floods, and parses again once output pauses.
+// Gate readers are untouched: they parse on every read.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RingBuffer } from '../RingBuffer';
+import { OutputModeTracker } from '../util/outputModeTracker';
+import { resetTailReadCounters, tailReadCounters } from '../guardedTailRead';
+import { identityTag, screenReadCounters } from '../screenReadCache';
+import {
+  FLOOD_PAUSE_MS, FLOOD_REFRESH_MS, holdWhileFlooding, queuedScreenTail, queuedScreenText, queuedTextSnapshot, queuedTextTail,
+  type TextReadSession,
+} from '../queuedSessionText';
+
+const RING = 64 * 1024;
+let clock = 1_000;
+let frame = 0;
+
+beforeEach(() => {
+  clock = 1_000;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  resetTailReadCounters();
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+function session(): TextReadSession {
+  const ringBuffer = new RingBuffer(RING);
+  return { meta: { cols: 80, rows: 24 }, ringBuffer, bridge: { outputModes: new OutputModeTracker() } };
+}
+const table = (s: TextReadSession) => ({ getSession: (id: string) => (id === 'pane' ? s : undefined) });
+
+/** One screenful naming `frame`, padded past the ring's size so each write turns the ring over. */
+function flood(s: TextReadSession): number {
+  frame++;
+  const screen = `\x1b[H\x1b[2Jframe ${frame}\r\n`;
+  const pad = `\x1b[5;1H${'y'.repeat(70)}`.repeat(Math.ceil((RING + 1024) / 77));
+  const bytes = Buffer.from(pad + screen, 'utf8');
+  s.ringBuffer.write(bytes);
+  (s.bridge.outputModes as OutputModeTracker).feed(bytes.toString('utf8'), s.ringBuffer.totalBytesWritten);
+  return frame;
+}
+const firstRow = (o: { ok: boolean; rows?: Array<{ text: string }> } | null): string => o?.rows?.[0]?.text.trim() ?? '';
+
+describe('display reads while a pane floods', () => {
+  it('answer the previous read while output streams, and read again the moment it pauses', async () => {
+    const s = session();
+    const first = flood(s);
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 24, 'fleet'))).toBe(`frame ${first}`);
+    const held = screenReadCounters()['text-tail']?.held ?? 0;
+
+    clock += 100;
+    flood(s);
+    // Still flooding: the kept answer, no parse.
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 24, 'fleet'))).toBe(`frame ${first}`);
+    expect(screenReadCounters()['text-tail'].held).toBe(held + 1);
+    expect(tailReadCounters().fleet.reads).toBe(1);
+
+    // Output pauses: the next read is fresh.
+    const last = flood(s);
+    clock += FLOOD_PAUSE_MS;
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 24, 'fleet'))).toBe(`frame ${last}`);
+    expect(tailReadCounters().fleet.reads).toBe(2);
+  });
+
+  it('parse once per FLOOD_REFRESH_MS under a steady flood instead of once per poll', async () => {
+    const s = session();
+    const polls = Math.ceil(FLOOD_REFRESH_MS / 750) + 1; // Fleet polls every 750 ms; the last lands past the window
+    for (let i = 0; i < polls; i++) {
+      flood(s);
+      await queuedTextTail(table(s), 'pane', 24, 'fleet');
+      await queuedScreenTail(table(s), 'pane', 'stallwatch');
+      clock += 750;
+    }
+    // Before: one parse per poll per reader. Now: the first poll, then one after FLOOD_REFRESH_MS.
+    expect(tailReadCounters().fleet.reads).toBe(2);
+    expect(tailReadCounters().stallwatch.reads).toBe(2);
+  });
+
+  it('never hold a gate read: whole-ring screen and text reads parse on every poll', async () => {
+    const s = session();
+    const misses = () => (screenReadCounters().screen?.misses ?? 0) + (screenReadCounters().text?.misses ?? 0);
+    const before = misses();
+    for (let i = 0; i < 3; i++) {
+      const n = flood(s);
+      expect(firstRow(await queuedScreenText(table(s), 'pane'))).toBe(`frame ${n}`);
+      expect(firstRow(await queuedTextSnapshot(table(s), 'pane', 0))).toBe(`frame ${n}`);
+      clock += 100;
+    }
+    expect(misses() - before).toBe(6);
+  });
+});
+
+describe('holdWhileFlooding', () => {
+  it('holds only at the kept size, inside the refresh window, before a pause, once the ring turned over', () => {
+    const s = session();
+    flood(s);
+    const keptAt = clock;
+    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}`;
+    // The ring has not turned over since the kept read: parse.
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
+    clock += 100;
+    flood(s);
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(true);
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock + FLOOD_PAUSE_MS)).toBe(false);
+    expect(holdWhileFlooding(s, keptFence, keptAt, keptAt + FLOOD_REFRESH_MS)).toBe(false);
+    s.meta.cols = 100;
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
+  });
+});

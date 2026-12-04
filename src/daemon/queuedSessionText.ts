@@ -55,6 +55,7 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
   read: (session: TextReadSession) => Promise<T>,
   reuse = true,
   live?: (session: TextReadSession) => Promise<{ outcome: T; fence: string } | null>,
+  display = false,
 ): Promise<T | null> {
   const pinned = sessions.getSession(sessionId);
   // Already gone: the answer the job would give at its turn, without the wait.
@@ -85,7 +86,36 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
     return answer.outcome;
   };
   if (!reuse) return attempt();
-  return fencedRead(pinned, kind, readFence(pinned), attempt, (outcome) => (outcome?.ok ? readAt : null));
+  return fencedRead(pinned, kind, readFence(pinned), attempt, (outcome) => (outcome?.ok ? readAt : null),
+    display ? (keptFence, keptAt) => holdWhileFlooding(pinned, keptFence, keptAt, performance.now()) : undefined);
+}
+
+/** Output quiet this long is a pause: the next display read parses again. */
+export const FLOOD_PAUSE_MS = 250;
+/** The longest a display read answers a kept read while its pane floods. */
+export const FLOOD_REFRESH_MS = 5_000;
+
+/**
+ * A display read (Fleet's preview, a terminal read, StallWatch's estimate)
+ * answers the session's previous read of its kind instead of parsing again
+ * while the pane floods: the ring has turned over since that read, so a parse
+ * would replay a whole ring of bytes that are already stale when it answers,
+ * and output is still arriving. Under a steady flood this was a whole-ring
+ * parse per poll. It holds only at the size and modes the kept read was taken
+ * at, and for FLOOD_REFRESH_MS at most, so a long flood still refreshes. The
+ * first read after FLOOD_PAUSE_MS of quiet parses again. Never for a gate:
+ * those readers pass no `display`.
+ */
+export function holdWhileFlooding(session: TextReadSession, keptFence: string, keptAt: number, now: number): boolean {
+  const ring = session.ringBuffer;
+  const cut = keptFence.indexOf(':');
+  const keptBytes = Number(keptFence.slice(0, cut));
+  const fence = readFence(session);
+  return cut > 0 && Number.isFinite(keptBytes)
+    && fence.slice(fence.indexOf(':')) === keptFence.slice(cut)
+    && now - keptAt < FLOOD_REFRESH_MS
+    && now - ring.lastWriteAt < FLOOD_PAUSE_MS
+    && ring.totalBytesWritten - keptBytes >= ring.totalCapacity;
 }
 
 /** The deepest text read kept for reuse: deeper ones are rare and large. */
@@ -202,7 +232,7 @@ export function queuedTextTail(sessions: TextReadSessions, sessionId: string, sc
   return queuedSessionRead(sessions, sessionId, `text-tail:${site}:${scrollback}`, (managed) => {
     const request = { cols: managed.meta.cols ?? 80, rows: managed.meta.rows ?? 24, scrollback };
     return guardedTailRead(managed, { site, variant: `scrollback:${scrollback}`, historyRows: scrollback, parse: (initial) => generateTextSnapshotUnqueued({ ...request, initial }) });
-  }, scrollback <= REUSE_MAX_SCROLLBACK);
+  }, scrollback <= REUSE_MAX_SCROLLBACK, undefined, true);
 }
 
 /**
@@ -215,5 +245,5 @@ export function queuedScreenTail(sessions: TextReadSessions, sessionId: string, 
   return queuedSessionRead(sessions, sessionId, 'screen-tail:plain', (managed) => {
     const request = { cols: managed.meta.cols ?? 80, rows: managed.meta.rows ?? 24, scrollback: 0 };
     return guardedTailRead(managed, { site, variant: 'screen', inputs, parse: (initial) => generateTextSnapshotUnqueued({ ...request, initial }) });
-  });
+  }, true, undefined, true);
 }

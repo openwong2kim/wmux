@@ -43,7 +43,7 @@ describe('fencedRead', () => {
     expect(await fencedRead(owner, 'text:300', '10:80x24', read, keep('10:80x24'))).toBe(1);
     expect(await fencedRead(owner, 'text:2000', '10:80x24', read, keep('10:80x24'))).toBe(2);
     expect(reads).toBe(2);
-    expect(screenReadCounters()).toEqual({ text: { hits: 1, joins: 1, misses: 2 } });
+    expect(screenReadCounters()).toEqual({ text: { hits: 1, joins: 1, misses: 2, held: 0 } });
   });
 
   it('a failed read rejects every joiner and leaves nothing to reuse', async () => {

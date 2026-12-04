@@ -129,6 +129,7 @@ export class RingBuffer {
   readonly backend: 'node' | 'rust';
   private buffer: Buffer;
   private readonly capacity: number;  // logical ceiling — the max this ring will ever hold
+  private lastWrite = 0;              // performance.now() of the last write (lastWriteAt)
   private physical: number;           // bytes currently allocated (<= capacity), grown on demand
   private writePos: number;   // next write position (0..physical-1)
   private length: number;     // bytes currently stored (<= physical)
@@ -259,6 +260,7 @@ export class RingBuffer {
     if (this.disposed) throw new Error('Ring disposed');
     const dataLen = data.length;
     if (dataLen === 0) return;
+    this.lastWrite = performance.now();
     if (!this.wake(false)) { this.writeWhileAsleep(data); return; }
     this.mutations++;
     if (this.native) {
@@ -673,6 +675,11 @@ export class RingBuffer {
   /** Logical ceiling in bytes — the most this ring will ever store. */
   get totalCapacity(): number {
     return this.capacity;
+  }
+
+  /** performance.now() of the last write that carried bytes; 0 before the first. */
+  get lastWriteAt(): number {
+    return this.lastWrite;
   }
 
   /** Bytes currently committed for backing storage (grows on demand toward the ceiling). */
