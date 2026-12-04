@@ -13,6 +13,7 @@ import { attachmentThumbnail } from './thumbnails';
 import type { Attachment } from '../../../shared/chatv2/session';
 import type { BodyRead } from './controller';
 import { S } from './strings';
+import { toPlatformClipboardText } from '../../../shared/clipboardText';
 
 export interface TranscriptActions {
   answer(requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers): Promise<boolean>;
@@ -513,7 +514,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   }, [copied]);
   return (
     <button type="button" className="wmux-chatv2-icon" aria-label={copied ? S.copied : label} title={copied ? S.copied : label} data-chatv2-copy
-      onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => undefined)}>
+      onClick={() => void navigator.clipboard?.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)).then(() => setCopied(true)).catch(() => undefined)}>
       {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
     </button>
   );

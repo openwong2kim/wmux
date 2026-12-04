@@ -105,6 +105,7 @@ import { reconnectPtyWithRetry as reconnectPtyWithRetryImpl, type ReconnectSettl
 import { resumesOnStart, type ResumeHint } from '../stores/selectors/surfaceShown';
 import { awaitsReconcile, requestReconcile } from './reconcileRequest';
 import { adoptTerminal, parkTerminal, restoreParkedViewport, type ParkedTerminal } from '../terminal/terminalPark';
+import { toPlatformClipboardText } from '../../shared/clipboardText';
 import { captureColdFrame, clearPersistedColdFrames, coldFrameFits, dropColdFrame, persistColdFrames, splitTrailingEscape, takeColdFrame, WarmFrameSwap, COLD_FRAME_MAX_ENTRIES, FULL_RESET, REPAINT_BEGIN, REPAINT_END, type ColdFrame } from '../terminal/coldFrame';
 
 // One detector for every pane in this renderer: the ESC-pair state is keyed by
@@ -972,7 +973,7 @@ export function copySelectionWithFeedback(
     resolve: ptyId ? (text) => resolveCopyText(ptyId, text) : undefined,
     // Newest copy wins, explicit or copy-on-select (cleanCopyResolve startCopy).
     isCurrent: startCopy(),
-    write: (text) => window.clipboardAPI.writeText(text),
+    write: (text) => window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)),
     // `keepSelection` leaves the highlight in place after a successful copy.
     // The right-click copy path uses this so the selection survives the
     // gesture: the old async clearSelection() wiped it a tick later, and a
@@ -2132,7 +2133,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // Replayed bytes are stored output, not a request — see writeReplayed().
       isReplaying: () => isReplayMuted(replayMuteRef.current),
       writeClipboard: (text) => {
-        void window.clipboardAPI.writeText(text).catch(() => {
+        void window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)).catch(() => {
           // OSC 52 is fire-and-forget from the app's view (it already drew its
           // own "copied" UI); a size-cap/lock rejection has no app-visible
           // channel, so swallow it rather than surfacing a wmux toast the user
@@ -2832,7 +2833,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     const autoCopy = createAutoSelectionCopy({
       // Silent on the web too: a refused auto-copy is not kept for the next
       // key, which could be the ⌘V meant to paste what the clipboard holds.
-      write: (text) => window.clipboardAPI.writeText(text, { keepIfRefused: false }),
+      write: (text) => window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform), { keepIfRefused: false }),
       resolve: (text) => resolveCopyText(ptyId, text),
     });
     const selectionDisposable = terminal.onSelectionChange(() => {
