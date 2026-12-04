@@ -55,11 +55,14 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
   read: (session: TextReadSession) => Promise<T>,
   reuse = true,
   live?: (session: TextReadSession) => Promise<{ outcome: T; fence: string } | null>,
+  display = false,
 ): Promise<T | null> {
   const pinned = sessions.getSession(sessionId);
   // Already gone: the answer the job would give at its turn, without the wait.
   if (!pinned) return Promise.resolve(null);
   let readAt: string | null = null;
+  // When readAt's bytes were counted: a held read measures the output rate from here.
+  let readAtTime = 0;
   const queued = () => {
     const askedAt = performance.now();
     return enqueueSnapshotJob(async () => {
@@ -67,6 +70,7 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
       // `read` copies the ring before its first await, so this names exactly
       // the bytes and size the answer describes.
       readAt = readFence(pinned);
+      readAtTime = performance.now();
       const answer = read(pinned);
       // A ring that failed to wake read only its pending bytes: answer, but
       // don't keep it, or it would stand once the stored history reads again.
@@ -82,18 +86,59 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
     if (!answer) return queued();
     if (sessions.getSession(sessionId) !== pinned) return null;
     readAt = answer.fence;
+    readAtTime = performance.now();
     return answer.outcome;
   };
   if (!reuse) return attempt();
-  return fencedRead(pinned, kind, readFence(pinned), attempt, (outcome) => (outcome?.ok ? readAt : null));
+  return fencedRead(pinned, kind, readFence(pinned), attempt, (outcome) => (outcome?.ok && readAt !== null ? { fence: readAt, at: readAtTime } : null),
+    display ? (keptFence, keptAt) => holdWhileFlooding(pinned, keptFence, keptAt, performance.now()) : undefined);
+}
+
+/** Output quiet this long is a pause: the next display read parses again. */
+export const FLOOD_PAUSE_MS = 250;
+/** The longest a display read answers a kept read while its pane floods. */
+export const FLOOD_REFRESH_MS = 5_000;
+/** Output at least this fast since the kept read is a flood (an agent's token stream is a few KiB/s). */
+export const FLOOD_BYTES_PER_SECOND = 256 * 1024;
+/** And at least this much of it, twice the tail window: less than that is cheap to read again. */
+export const FLOOD_MIN_BYTES = 512 * 1024;
+
+/**
+ * A display read (Fleet's preview, a terminal read, StallWatch's estimate)
+ * answers the session's previous read of its kind instead of parsing again
+ * while the pane floods: output is still arriving, at FLOOD_BYTES_PER_SECOND
+ * or more and FLOOD_MIN_BYTES at least since that read's bytes were counted
+ * (`keptAt`), so a parse would replay the ring (8 MiB by
+ * default) for an answer already stale when it lands. Under a steady flood
+ * this was a whole-ring parse per poll. It holds only at the size and modes
+ * and screen the kept read was taken at, and for FLOOD_REFRESH_MS at most, so a long
+ * flood still refreshes. The first read after FLOOD_PAUSE_MS of quiet parses
+ * again. Never for a gate: those readers pass no `display`.
+ */
+export function holdWhileFlooding(session: TextReadSession, keptFence: string, keptAt: number, now: number): boolean {
+  const ring = session.ringBuffer;
+  const cut = keptFence.indexOf(':');
+  const written = ring.totalBytesWritten - Number(keptFence.slice(0, cut));
+  const fence = readFence(session);
+  return cut > 0 && written > 0
+    && fence.slice(fence.indexOf(':')) === keptFence.slice(cut)
+    && now - keptAt < FLOOD_REFRESH_MS
+    && now - ring.lastWriteAt < FLOOD_PAUSE_MS
+    && written >= Math.max(FLOOD_MIN_BYTES, FLOOD_BYTES_PER_SECOND * (now - keptAt) / 1000);
 }
 
 /** The deepest text read kept for reuse: deeper ones are rare and large. */
 const REUSE_MAX_SCROLLBACK = 2000;
 
 function readFence(session: TextReadSession): string {
-  const { ringBuffer, meta, bridge } = session;
-  return `${ringBuffer.totalBytesWritten}:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}`;
+  return `${session.ringBuffer.totalBytesWritten}${fenceTail(session)}`;
+}
+
+/** Everything a read's fence names beyond the ring's bytes: the size, the mode
+ *  tracker, and its screen (a tracker switches screens without becoming another). */
+function fenceTail(session: TextReadSession): string {
+  const { meta, bridge } = session;
+  return `:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}:${bridge.outputModes?.altScreen ? 'alt' : 'main'}`;
 }
 
 /**
@@ -160,6 +205,7 @@ async function liveScreenText(managed: TextReadSession, undimmed: boolean, keepU
   if (!ring) return null;
   const size = { cols: managed.meta.cols ?? 80, rows: managed.meta.rows ?? 24 };
   const modes = identityTag(managed.bridge.outputModes);
+  const tail = fenceTail(managed);
   const out = await readLiveScreen(managed, ring, 'screen', {
     ...size,
     undimmed,
@@ -171,12 +217,12 @@ async function liveScreenText(managed: TextReadSession, undimmed: boolean, keepU
     },
   });
   if (!out) return null;
-  // Read at the size and modes of the call; the pane may have moved on while
-  // the read waited for its turn (the slot, the snapshot queue), and the
+  // Read at the size, modes and screen of the call; the pane may have moved on
+  // while the read waited for its turn (the slot, the snapshot queue), and the
   // replay parses at the ones in force when it runs: read that instead.
-  if ((managed.meta.cols ?? 80) !== size.cols || (managed.meta.rows ?? 24) !== size.rows || identityTag(managed.bridge.outputModes) !== modes) return null;
+  if (fenceTail(managed) !== tail) return null;
   const outcome: TextSnapshotOutcome = { ok: true, rows: out.rows, bufferType: out.bufferType, rowsBelowCursor: out.rowsBelowCursor, bytesIn: out.bytesIn, durationMs: out.durationMs };
-  return { outcome, fence: `${out.mark}:${size.cols}x${size.rows}:${modes}` };
+  return { outcome, fence: `${out.mark}${tail}` };
 }
 
 /**
@@ -202,7 +248,7 @@ export function queuedTextTail(sessions: TextReadSessions, sessionId: string, sc
   return queuedSessionRead(sessions, sessionId, `text-tail:${site}:${scrollback}`, (managed) => {
     const request = { cols: managed.meta.cols ?? 80, rows: managed.meta.rows ?? 24, scrollback };
     return guardedTailRead(managed, { site, variant: `scrollback:${scrollback}`, historyRows: scrollback, parse: (initial) => generateTextSnapshotUnqueued({ ...request, initial }) });
-  }, scrollback <= REUSE_MAX_SCROLLBACK);
+  }, scrollback <= REUSE_MAX_SCROLLBACK, undefined, true);
 }
 
 /**
@@ -215,5 +261,5 @@ export function queuedScreenTail(sessions: TextReadSessions, sessionId: string, 
   return queuedSessionRead(sessions, sessionId, 'screen-tail:plain', (managed) => {
     const request = { cols: managed.meta.cols ?? 80, rows: managed.meta.rows ?? 24, scrollback: 0 };
     return guardedTailRead(managed, { site, variant: 'screen', inputs, parse: (initial) => generateTextSnapshotUnqueued({ ...request, initial }) });
-  });
+  }, true, undefined, true);
 }
