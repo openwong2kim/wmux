@@ -68,6 +68,7 @@ pub fn query_tmux(tmux_pane: Option<&std::ffi::OsStr>) -> Option<(JsStr, JsStr)>
 }
 
 /// SIGTERM, as spawnSync's timeout sends it.
+#[cfg(unix)]
 fn terminate(child: &std::process::Child) {
     extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
@@ -75,6 +76,18 @@ fn terminate(child: &std::process::Child) {
     const SIGTERM: i32 = 15;
     // SAFETY: signals our own, not yet reaped, child.
     unsafe { kill(child.id() as i32, SIGTERM) };
+}
+
+/// TerminateProcess, as spawnSync's timeout ends a child on Windows.
+#[cfg(windows)]
+fn terminate(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn TerminateProcess(process: *mut core::ffi::c_void, exit_code: u32) -> i32;
+    }
+    // SAFETY: the handle of our own, not yet reaped, child.
+    unsafe { TerminateProcess(child.as_raw_handle(), 1) };
 }
 
 /// The env whereFromEnv reads, as UTF-16 (None when unset).
