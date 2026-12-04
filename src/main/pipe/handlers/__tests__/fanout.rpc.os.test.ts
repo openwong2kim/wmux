@@ -1610,7 +1610,7 @@ describe('task.fanout.start — depth-1', () => {
 
 describe('task.fanout.start — machine health', () => {
   it('warn: starts the workers and carries the pressure and the top hog as a warning', async () => {
-    const warning = 'Fan-out workers started while memory pressure is critical (swap 9.2 GB · fseventsd 24 GB) on this machine; they may stall it.';
+    const warning = 'Fan-out workers started while memory pressure is critical (swap 9.2 GB · fseventsd 24 GB) on this machine; more load may stall it.';
     const h = setup({ requireApproval: false, machineHealth: () => ({ kind: 'warn', warning }) });
     const res = await h.call(goodParams());
     expect(res).toMatchObject({ ok: true, status: 'accepted' });

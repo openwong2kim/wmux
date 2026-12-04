@@ -339,7 +339,7 @@ describe('machine health', () => {
   });
 
   it('warn: starts, and the warning goes back with the started answer', async () => {
-    const warning = 'A remote agent started while memory pressure is critical on this machine; they may stall it.';
+    const warning = 'A remote agent started while memory pressure is critical on this machine; more load may stall it.';
     const r = rig(approved, { machineHealth: () => ({ kind: 'warn', warning }) });
     r.coord.start();
     await vi.waitFor(() => expect(calls(r, A2A_SPAWN_RPC.started)).toHaveLength(1), { timeout: 5_000 });

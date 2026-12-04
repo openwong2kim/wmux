@@ -16,7 +16,7 @@ import {
   machineHealthFrom,
   parseDarwinSwapUsage,
   parseLinuxSwap,
-  parsePsTopMemory,
+  parsePsMemory,
   refreshMachineHealth,
   resetMachineHealthForTests,
   sampleMachineHealth,
@@ -92,8 +92,8 @@ describe('top memory from one ps call', () => {
     'garbage line',
   ].join('\n');
 
-  it('groups by name, sums RSS, keeps the three largest', () => {
-    const top = parsePsTopMemory(PS);
+  it('groups by name, sums RSS, largest first', () => {
+    const top = parsePsMemory(PS).slice(0, 3);
     expect(top.map((p) => [p.name, p.rssBytes, p.count])).toEqual([
       ['fseventsd', 25165824 * 1024, 1],
       ['Google Chrome Helper (Renderer)', 4194304 * 1024, 1],
@@ -102,8 +102,10 @@ describe('top memory from one ps call', () => {
   });
 
   it('flags a known system daemon far above a sane size, and only that', () => {
-    const top = parsePsTopMemory(PS);
+    const top = parsePsMemory(PS);
     expect(top[0].systemDaemonHog).toBe(true);
+    expect(isSystemDaemonHog('systemd-journal', 9 * GB)).toBe(true); // Linux comm, cut to 15
+    expect(isSystemDaemonHog('systemd-journ', 9 * GB)).toBe(false);
     expect(top.slice(1).every((p) => !p.systemDaemonHog)).toBe(true);
     expect(isSystemDaemonHog('fseventsd', SYSTEM_DAEMON_HOG_BYTES)).toBe(false);
     expect(isSystemDaemonHog('fseventsd', SYSTEM_DAEMON_HOG_BYTES + 1)).toBe(true);
@@ -116,17 +118,26 @@ describe('machine health state', () => {
   const claude = { name: 'claude', rssBytes: 18 * GB, count: 12, systemDaemonHog: false };
 
   it('takes the OS level, and a system-daemon hog raises normal to warning', () => {
-    expect(machineHealthFrom({ pressure: 'normal', swap: null, top: [claude], now: 1 }).state).toBe('normal');
-    expect(machineHealthFrom({ pressure: 'critical', swap: null, top: [claude], now: 1 }).state).toBe('critical');
-    const raised = machineHealthFrom({ pressure: 'normal', swap: null, top: [hog, claude], now: 1 });
+    expect(machineHealthFrom({ pressure: 'normal', swap: null, processes: [claude], now: 1 }).state).toBe('normal');
+    expect(machineHealthFrom({ pressure: 'critical', swap: null, processes: [claude], now: 1 }).state).toBe('critical');
+    const raised = machineHealthFrom({ pressure: 'normal', swap: null, processes: [hog, claude], now: 1 });
     expect(raised).toMatchObject({ state: 'warning', pressure: 'normal', hog });
-    expect(machineHealthFrom({ pressure: 'unknown', swap: null, top: [hog], now: 1 }).state).toBe('warning');
+    expect(machineHealthFrom({ pressure: 'unknown', swap: null, processes: [hog], now: 1 }).state).toBe('warning');
+  });
+
+  it('flags a hog that ranks below the top three', () => {
+    const big = (name: string, gb: number) => ({ name, rssBytes: gb * GB, count: 4, systemDaemonHog: false });
+    const daemon = { name: 'fseventsd', rssBytes: 10 * GB, count: 1, systemDaemonHog: true };
+    const s = machineHealthFrom({ pressure: 'normal', swap: null, processes: [big('claude', 30), big('node', 20), big('Chrome', 15), daemon], now: 1 });
+    expect(s.top.map((p) => p.name)).toEqual(['claude', 'node', 'Chrome']);
+    expect(s).toMatchObject({ state: 'warning', hog: daemon });
+    expect(machineHealthFacts(s)).toBe('fseventsd 10 GB');
   });
 
   it('reads as "swap 9.2 GB · fseventsd 24 GB"', () => {
-    const s = machineHealthFrom({ pressure: 'warning', swap: { usedBytes: 9.2 * GB, totalBytes: 12 * GB }, top: [claude, hog], now: 1 });
+    const s = machineHealthFrom({ pressure: 'warning', swap: { usedBytes: 9.2 * GB, totalBytes: 12 * GB }, processes: [claude, hog], now: 1 });
     expect(machineHealthFacts(s)).toBe('swap 9.2 GB · fseventsd 24 GB');
-    const noHog = machineHealthFrom({ pressure: 'warning', swap: null, top: [claude], now: 1 });
+    const noHog = machineHealthFrom({ pressure: 'warning', swap: null, processes: [claude], now: 1 });
     expect(machineHealthFacts(noHog)).toBe('claude ×12 18 GB');
   });
 });
@@ -158,7 +169,7 @@ describe('the fake reading (captures)', () => {
 describe('spawn gate', () => {
   const critical: MachineHealthSnapshot = machineHealthFrom({
     pressure: 'critical', swap: { usedBytes: 9.2 * GB, totalBytes: 12 * GB },
-    top: [{ name: 'fseventsd', rssBytes: 24 * GB, count: 1, systemDaemonHog: true }], now: 1,
+    processes: [{ name: 'fseventsd', rssBytes: 24 * GB, count: 1, systemDaemonHog: true }], now: 1,
   });
 
   it('changes nothing short of critical, whatever the policy', () => {
@@ -171,13 +182,13 @@ describe('spawn gate', () => {
   it('warn names the pressure and the top hog', () => {
     const v = spawnGateVerdict(critical, 'warn', 'Fan-out workers');
     expect(v.kind).toBe('warn');
-    expect(v.kind === 'warn' && v.warning).toBe('Fan-out workers started while memory pressure is critical (swap 9.2 GB · fseventsd 24 GB) on this machine; they may stall it.');
+    expect(v.kind === 'warn' && v.warning).toBe('Fan-out workers started while memory pressure is critical (swap 9.2 GB · fseventsd 24 GB) on this machine; more load may stall it.');
   });
 
   it('hold refuses with a retryable reason and the way out', () => {
     const v = spawnGateVerdict(critical, 'hold', 'Fan-out workers');
     expect(v.kind).toBe('hold');
-    expect(v.kind === 'hold' && v.reason).toMatch(/^Not started: memory pressure is critical \(swap 9\.2 GB · fseventsd 24 GB\).*Retry once memory frees up.*Warn\.$/);
+    expect(v.kind === 'hold' && v.reason).toMatch(/^Not started: memory pressure is critical \(swap 9\.2 GB · fseventsd 24 GB\).*Retry once memory frees up.*Start with a warning"\.$/);
   });
 
   it('stores the policy main-side; missing or unknown is warn', async () => {

@@ -63,10 +63,10 @@ export function spawnGateVerdict(
     return {
       kind: 'hold',
       reason: `Not started: ${pressureText(snapshot)} on this machine, and machineHealth.spawnPolicy is hold. ` +
-        `Retry once memory frees up (close idle panes or stop the hog), or set Settings › Agents › Under memory pressure to Warn.`,
+        `Retry once memory frees up (close idle panes or stop the hog), or set Settings › Roles & fan-out › Under memory pressure to "Start with a warning".`,
     };
   }
-  return { kind: 'warn', warning: `${what} started while ${pressureText(snapshot)} on this machine; they may stall it.` };
+  return { kind: 'warn', warning: `${what} started while ${pressureText(snapshot)} on this machine; more load may stall it.` };
 }
 
 /** The verdict now, from the shared sample and the stored setting. */

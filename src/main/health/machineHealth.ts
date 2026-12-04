@@ -59,10 +59,11 @@ export function parseLinuxSwap(meminfo: string): { usedBytes: number; totalBytes
 
 /**
  * `ps -A -o rss= -o comm=` (RSS in KiB, then the command, a full path on
- * macOS and possibly with spaces): process names by memory held, every
- * process of one name added up, largest first, the top `TOP_COUNT`.
+ * macOS and possibly with spaces): every process name with the memory its
+ * processes hold added up, largest first. Not cut to the top three here: a
+ * system daemon behind three agent groups must still be flagged.
  */
-export function parsePsTopMemory(raw: string, limit = TOP_COUNT): MachineHealthProcess[] {
+export function parsePsMemory(raw: string): MachineHealthProcess[] {
   const byName = new Map<string, { rssBytes: number; count: number }>();
   for (const line of raw.split('\n')) {
     const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
@@ -76,22 +77,31 @@ export function parsePsTopMemory(raw: string, limit = TOP_COUNT): MachineHealthP
   }
   return [...byName.entries()]
     .map(([name, r]) => ({ name, rssBytes: r.rssBytes, count: r.count, systemDaemonHog: isSystemDaemonHog(name, r.rssBytes) }))
-    .sort((a, b) => b.rssBytes - a.rssBytes)
-    .slice(0, limit);
+    .sort((a, b) => b.rssBytes - a.rssBytes);
+}
+
+/** A known OS daemon by name; Linux's `comm` is cut to 15 characters. */
+export function isSystemDaemon(name: string): boolean {
+  if (SYSTEM_DAEMONS.has(name)) return true;
+  return name.length === 15 && [...SYSTEM_DAEMONS].some((d) => d.length > 15 && d.startsWith(name));
 }
 
 export function isSystemDaemonHog(name: string, rssBytes: number): boolean {
-  return SYSTEM_DAEMONS.has(name) && rssBytes > SYSTEM_DAEMON_HOG_BYTES;
+  return isSystemDaemon(name) && rssBytes > SYSTEM_DAEMON_HOG_BYTES;
 }
 
-/** The snapshot for one set of readings: a system-daemon hog raises normal to warning. */
+/**
+ * The snapshot for one set of readings (`processes`: every name, largest
+ * first): the top three, the largest flagged system daemon wherever it
+ * ranks, and a hog raises normal to warning.
+ */
 export function machineHealthFrom(input: {
   pressure: MemoryPressureLevel;
   swap: { usedBytes: number; totalBytes: number } | null;
-  top: MachineHealthProcess[];
+  processes: MachineHealthProcess[];
   now: number;
 }): MachineHealthSnapshot {
-  const hog = input.top.find((p) => p.systemDaemonHog) ?? null;
+  const hog = input.processes.find((p) => p.systemDaemonHog) ?? null;
   let state: MachineHealthState = input.pressure;
   if (hog && (state === 'normal' || state === 'unknown')) state = 'warning';
   return {
@@ -99,7 +109,7 @@ export function machineHealthFrom(input: {
     pressure: input.pressure,
     swapUsedBytes: input.swap?.usedBytes ?? null,
     swapTotalBytes: input.swap?.totalBytes ?? null,
-    top: input.top,
+    top: input.processes.slice(0, TOP_COUNT),
     hog,
     sampledAt: input.now,
   };
@@ -124,12 +134,12 @@ async function readSwap(): Promise<{ usedBytes: number; totalBytes: number } | n
   return null;
 }
 
-async function readTop(): Promise<MachineHealthProcess[]> {
+async function readProcesses(): Promise<MachineHealthProcess[]> {
   // win32: no cheap single call without spawning PowerShell; the pressure
   // level (free RAM share) is all it gets.
   if (process.platform !== 'darwin' && process.platform !== 'linux') return [];
   const out = await run('/bin/ps', ['-A', '-o', 'rss=', '-o', 'comm='], 5_000);
-  return out === null ? [] : parsePsTopMemory(out);
+  return out === null ? [] : parsePsMemory(out);
 }
 
 /**
@@ -155,7 +165,7 @@ function readFake(file: string): Parameters<typeof machineHealthFrom>[0] | null 
     return {
       pressure: raw.pressure ?? 'normal',
       swap: typeof raw.swapUsedBytes === 'number' ? { usedBytes: raw.swapUsedBytes, totalBytes: raw.swapTotalBytes ?? raw.swapUsedBytes } : null,
-      top: top.sort((a, b) => b.rssBytes - a.rssBytes).slice(0, TOP_COUNT),
+      processes: top.sort((a, b) => b.rssBytes - a.rssBytes),
       now: Date.now(),
     };
   } catch { return null; }
@@ -167,12 +177,12 @@ export async function sampleMachineHealth(): Promise<MachineHealthSnapshot> {
     const input = readFake(fake);
     if (input) return machineHealthFrom(input);
   }
-  const [pressure, swap, top] = await Promise.all([
+  const [pressure, swap, processes] = await Promise.all([
     memoryPressureLevel().catch((): MemoryPressureLevel => 'unknown'),
     readSwap().catch(() => null),
-    readTop().catch(() => []),
+    readProcesses().catch(() => []),
   ]);
-  return machineHealthFrom({ pressure, swap, top, now: Date.now() });
+  return machineHealthFrom({ pressure, swap, processes, now: Date.now() });
 }
 
 // ── The one shared state in main ─────────────────────────────────────────────
