@@ -77,11 +77,14 @@ describe('ContinueInChat', () => {
     const holderPaneId = { current: 'pty-holder' };
     const call = vi.fn(async () => ({ ok: false, error: { code: 'handoff-refused', message: 'This conversation is open in another pane.', holderPaneId: holderPaneId.current } }));
     setChatV2BridgeForTests({ call } as unknown as ChatV2BridgeApi);
-    await act(async () => root.render(<><ContinueInChat paneId="pty-b" /><div data-error><MoveError paneId="pty-b" /></div></>));
+    const paneClick = vi.fn();
+    await act(async () => root.render(<><ContinueInChat paneId="pty-b" /><div data-error onClick={paneClick}><MoveError paneId="pty-b" /></div></>));
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-chatv2-from-terminal]')!.click(); });
     expect(host.querySelector('[data-error]')!.textContent).toContain('chat.heldByPane');
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-continue-in-chat-holder]')!.click(); });
     expect(focusPaneByPtyId).toHaveBeenCalledWith(expect.any(Function), 'pty-holder');
+    // The click must not reach the pane the notice sits in, which would take the focus back.
+    expect(paneClick).not.toHaveBeenCalled();
 
     // A holder no pane in this window shows: the daemon's own words, nothing to click.
     holderPaneId.current = 'pty-elsewhere';

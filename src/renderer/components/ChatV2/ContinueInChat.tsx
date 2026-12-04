@@ -58,7 +58,11 @@ export function MoveError({ paneId, linkClassName }: { paneId: string; linkClass
   return (
     <>
       {t('chat.heldByPane', { pane: holder.tag, workspace: holder.workspace })}{' '}
-      <button type="button" className={linkClassName} onClick={() => focusPaneByPtyId(() => useStore.getState(), holderPaneId)} data-continue-in-chat-holder>
+      <button type="button" className={linkClassName} onClick={(event) => {
+        // The pane this notice sits in makes itself active on a click that reaches it.
+        event.stopPropagation();
+        focusPaneByPtyId(() => useStore.getState(), holderPaneId);
+      }} data-continue-in-chat-holder>
         {t('chat.goToHolder')}
       </button>
     </>
