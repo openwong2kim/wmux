@@ -12,7 +12,7 @@ import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { installCanvas2dStub } from '../../../test-utils/canvas2dStub';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { deliberateSleep } from '../../../test-utils/waitFor';
+import { deliberateSleep, waitFor } from '../../../test-utils/waitFor';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -120,8 +120,10 @@ describe('useTerminal WebGL retention', { timeout: 60_000 }, () => {
 // take one at once: evict another terminal and rebuild a renderer before it
 // could paint, on every step of cycling workspaces by shortcut. Taking it a
 // moment later instead swapped renderers on screen, and DOM and WebGL lay
-// glyphs out up to a pixel apart. A shown pane now keeps the renderer it has;
-// it takes a context on a later reveal once one is free.
+// glyphs out up to a pixel apart. A shown pane never swaps renderers on
+// screen. It takes a hidden terminal's context on reveal, built while the pane
+// is held invisible (webglUpgradeQueue); with none hidden it keeps the
+// renderer it has and takes a context on a later reveal once one is free.
 describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, () => {
   const fillers: string[] = [];
 
@@ -130,26 +132,31 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
     for (const token of fillers.splice(0)) webglContextPool.release(token);
   });
 
-  async function setup() {
+  /** Fills the budget with `fillerCount` stub terminals (all of it by
+   *  default), the first `hiddenCount` of them hidden. */
+  async function setup(hiddenCount = 0, fillerCount?: number) {
     const { useTerminal } = await import('../useTerminal');
     const { webglContextPool, MAX_WEBGL_CONTEXTS } = await import('../../terminal/webglContextPool');
-    for (let i = 0; i < MAX_WEBGL_CONTEXTS; i++) {
+    const disposedFillers: string[] = [];
+    for (let i = 0; i < (fillerCount ?? MAX_WEBGL_CONTEXTS); i++) {
       const token = `filler-${i}`;
       fillers.push(token);
-      webglContextPool.acquire(token, () => undefined, () => undefined);
+      webglContextPool.acquire(token, () => undefined, () => { disposedFillers.push(token); });
+      if (i < hiddenCount) webglContextPool.setShown(token, false);
     }
-    function Harness({ visible }: { visible: boolean }) {
+    function Harness({ visible, ptyId = 'p-full-pool' }: { visible: boolean; ptyId?: string }) {
       const ref = useRef<HTMLDivElement>(null);
-      useTerminal(ref, { ptyId: 'p-full-pool', isVisible: visible });
-      return <div ref={ref} style={{ width: 800, height: 600 }} />;
+      useTerminal(ref, { ptyId, isVisible: visible });
+      return <div ref={ref} data-pty={ptyId} style={{ width: 800, height: 600 }} />;
     }
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
-    return { Harness, webglContextPool };
+    const ownTokens = () => webglContextPool.grantedTokens().filter((t) => !t.startsWith('filler-'));
+    return { Harness, webglContextPool, disposedFillers, ownTokens };
   }
 
-  it('a pane shown while the pool is full keeps the DOM renderer and takes nothing', async () => {
+  it('a pane shown while every context is held by a shown terminal keeps the DOM renderer and takes nothing', async () => {
     const { Harness, webglContextPool } = await setup();
     const before = webgl.created;
     await act(async () => { root!.render(<Harness visible />); });
@@ -176,5 +183,59 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
     expect(webgl.created).toBe(before);
     await act(async () => { await deliberateSleep(900, 'real timer: the next reveal\'s webgl upgrade must run'); });
     expect(webgl.created).toBe(before + 1);
+  });
+
+  it('a pane shown while the pool is full takes the least recently used hidden terminal\'s context', async () => {
+    const { Harness, webglContextPool, disposedFillers, ownTokens } = await setup(3);
+    const before = webgl.created;
+    await act(async () => { root!.render(<Harness visible />); });
+    // Built after the reveal's paint, with the pane held invisible meanwhile.
+    expect(webgl.created).toBe(before);
+    expect((host!.querySelector('.xterm') as HTMLElement).style.opacity).toBe('0');
+    // Shown on the frame after the build, within the 1 s hold bound.
+    const pane = host!.querySelector('.xterm') as HTMLElement;
+    await act(async () => { await waitFor(() => webgl.created === before + 1 && pane.style.opacity === '', 900, 'built and shown within the hold bound'); });
+    expect(disposedFillers).toEqual(['filler-0']);
+    expect(ownTokens()).toHaveLength(1);
+    expect(webglContextPool.grantedCount()).toBe(webglContextPool.grantedTokens().length);
+    expect(fillers.slice(1).every((t) => webglContextPool.grantedTokens().includes(t))).toBe(true);
+  });
+
+  it('the hidden terminal it takes from drops to the DOM renderer and rebuilds on its next reveal', async () => {
+    const { MAX_WEBGL_CONTEXTS } = await import('../../terminal/webglContextPool');
+    // One slot free, for terminal A; every filler stays shown.
+    const { Harness, disposedFillers, ownTokens } = await setup(0, MAX_WEBGL_CONTEXTS - 1);
+    const render = (a: boolean, b: boolean | null) => act(async () => {
+      root!.render(<>
+        <Harness ptyId="p-a" visible={a} />
+        {b === null ? null : <Harness ptyId="p-b" visible={b} />}
+      </>);
+    });
+    const created0 = webgl.created;
+    const disposed0 = webgl.disposed;
+    // Within the 1 s hold: the build ran, not the bounded wait.
+    const built = (n: number) => act(async () => { await waitFor(() => webgl.created === created0 + n, 900, `build ${n} ran within the hold bound`); });
+
+    await render(true, null);
+    await built(1);
+    const [tokenA] = ownTokens();
+    expect(tokenA).toBeDefined();
+
+    // A is hidden and B is shown: B takes A's context, the only hidden one.
+    await render(false, true);
+    await built(2);
+    expect(webgl.disposed).toBe(disposed0 + 1);
+    expect(ownTokens()).not.toContain(tokenA);
+    expect(ownTokens()).toHaveLength(1);
+    expect(disposedFillers).toEqual([]);
+    // A still renders: xterm's DOM renderer is back in its screen.
+    expect(host!.querySelector('[data-pty="p-a"] .xterm-rows')).not.toBeNull();
+
+    // A shown again and B hidden: A takes B's context back.
+    await render(true, false);
+    await built(3);
+    expect(webgl.disposed).toBe(disposed0 + 2);
+    expect(ownTokens()).toEqual([tokenA]);
+    expect(disposedFillers).toEqual([]);
   });
 });

@@ -9,9 +9,9 @@ import { WebglContextPool, MAX_WEBGL_CONTEXTS } from '../webglContextPool';
  */
 
 function makeTerm(token: string) {
-  // `vi.fn(() => {})` infers a `() => void` mock so it satisfies the pool's
-  // acquire/dispose callback types under strict tsc.
-  return { token, acquire: vi.fn(() => {}), dispose: vi.fn(() => {}) };
+  // `vi.fn((): void => undefined)` infers a `() => void` mock so it satisfies
+  // the pool's acquire/dispose callback types under strict tsc.
+  return { token, acquire: vi.fn((): void => undefined), dispose: vi.fn((): void => undefined) };
 }
 type Term = ReturnType<typeof makeTerm>;
 
@@ -161,5 +161,49 @@ describe('WebglContextPool', () => {
     request(pool, c);                                  // evicts a
     expect(pool.acquireWouldEvict('a')).toBe(true);
     expect(pool.acquireWouldEvict('c')).toBe(false);
+  });
+
+  it('takes the least recently used HIDDEN terminal before an older shown one', () => {
+    const pool = new WebglContextPool(3);
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(makeTerm);
+    request(pool, a); // oldest, still shown
+    request(pool, b);
+    request(pool, c);
+    pool.setShown('b', false);
+    pool.setShown('c', false);
+    request(pool, d);
+    expect(a.dispose).not.toHaveBeenCalled();
+    expect(b.dispose).toHaveBeenCalledTimes(1);
+    expect(pool.grantedTokens().sort()).toEqual(['a', 'c', 'd']);
+  });
+
+  it('among hidden terminals takes the one hidden the longest, not the one revealed the longest ago', () => {
+    const pool = new WebglContextPool(3);
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(makeTerm);
+    request(pool, a); // on screen the whole time, hidden last
+    request(pool, b);
+    request(pool, c);
+    pool.setShown('b', false);
+    pool.setShown('a', false); // the workspace just left
+    request(pool, d);
+    expect(b.dispose).toHaveBeenCalledTimes(1);
+    expect(a.dispose).not.toHaveBeenCalled();
+  });
+
+  it('acquireWouldEvictShown is true only when every terminal holding a context is shown', () => {
+    const pool = new WebglContextPool(2);
+    const [a, b, c] = ['a', 'b', 'c'].map(makeTerm);
+    request(pool, a);
+    request(pool, b);
+    expect(pool.acquireWouldEvictShown('c')).toBe(true); // full, all shown
+    pool.setShown('a', false);
+    expect(pool.acquireWouldEvictShown('c')).toBe(false); // a can give its up
+    expect(pool.acquireWouldEvict('c')).toBe(true);
+    request(pool, a); // shown again
+    expect(pool.acquireWouldEvictShown('c')).toBe(true);
+    pool.setShown('b', false);
+    request(pool, c); // takes b's
+    expect(b.dispose).toHaveBeenCalledTimes(1);
+    expect(pool.acquireWouldEvictShown('b')).toBe(true);
   });
 });
