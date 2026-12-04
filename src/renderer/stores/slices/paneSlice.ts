@@ -742,6 +742,34 @@ export function teardownPaneScopedState(state: StoreState, wsId: string, leafId:
   if (state.zoomedPaneId === leafId) state.zoomedPaneId = null;
 }
 
+/**
+ * How stale a byte-'running' stamp (`surfaceActivityAt`) may be left before
+ * markSurfaceRunning writes it again. Its readers are all coarser: the
+ * activity clock ticks every 2 s and decays 'running' after HOOK_RUNNING_TTL_MS
+ * (120 s), idle time shows after a minute in whole minutes, and prompt-cache
+ * warmth runs for minutes. Picking the most recently active pane (Composer)
+ * can only differ between panes stamped within this window of each other.
+ */
+export const RUNNING_STAMP_RESOLUTION_MS = 1_000;
+
+/**
+ * A pane's newest byte-'running' stamp while markSurfaceRunning left it
+ * unwritten (`latest`), with the stored stamp it was held back against
+ * (`base`), per store (keyed by its `set`). A write, a settle, clearing the
+ * activity and closing the pane remove the entry, so it holds at most one per
+ * open pane. Not state: nothing renders from it. clearSurfaceAgent reads it,
+ * because whether a stamp is newer than a liveness snapshot is a comparison
+ * finer than RUNNING_STAMP_RESOLUTION_MS; it applies only while the stored
+ * stamp is still `base`.
+ */
+interface UnwrittenRunningStamp { base: number; latest: number }
+const latestRunningAtByStore = new WeakMap<object, Map<string, UnwrittenRunningStamp>>();
+function latestRunningAt(set: object): Map<string, UnwrittenRunningStamp> {
+  let map = latestRunningAtByStore.get(set);
+  if (!map) latestRunningAtByStore.set(set, (map = new Map()));
+  return map;
+}
+
 export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]], [], PaneSlice> = (set, get) => ({
   paneNotificationRing: {},
 
@@ -828,7 +856,14 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     // main's settle edges withdraw it when the agent really is gone.
     const at = state.surfaceActivityAt[ptyId];
     if (evidenceBefore !== undefined && at !== undefined && at <= evidenceBefore) {
-      delete state.surfaceActivityAt[ptyId];
+      // A running stamp left unwritten under RUNNING_STAMP_RESOLUTION_MS may
+      // be the newer evidence: it is written now instead of dropped.
+      const unwritten = latestRunningAt(set).get(ptyId);
+      latestRunningAt(set).delete(ptyId);
+      // Only against the stamp it was held back from, and never a time ahead
+      // of now (a clock that stepped back since).
+      if (unwritten && unwritten.base === at && unwritten.latest > evidenceBefore && unwritten.latest <= Date.now()) state.surfaceActivityAt[ptyId] = unwritten.latest;
+      else delete state.surfaceActivityAt[ptyId];
     }
     const mates = state.surfaceTeammatesAt[ptyId];
     if (evidenceBefore !== undefined && mates !== undefined && mates <= evidenceBefore) {
@@ -931,6 +966,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     } else {
       delete state.surfaceActivity[ptyId];
       delete state.surfaceActivityAt[ptyId];
+      latestRunningAt(set).delete(ptyId);
     }
   }),
 
@@ -1001,17 +1037,31 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     delete state.surfaceQuestionSeen[ptyId];
   }),
 
-  markSurfaceRunning: (ptyId) => set((state: StoreState) => {
+  markSurfaceRunning: (ptyId) => {
     if (!ptyId) return;
-    // Byte-based 'running' with no tool name: stamp only the freshness clock,
-    // NOT the activity string (leave the card's raw-tail fallback in place).
-    state.surfaceActivityAt[ptyId] = Date.now();
-    // Bytes are moving in this pane — it is not sitting on an unanswered
-    // question. Same reasoning as setSurfaceActivity; this is the path that
-    // covers agents with no tool hooks at all.
-    delete state.surfacePendingQuestion[ptyId];
-    delete state.surfaceQuestionSeen[ptyId];
-  }),
+    // A busy pane is stamped several times a second, and every write notifies
+    // every store subscriber. A stamp under RUNNING_STAMP_RESOLUTION_MS old,
+    // with no question to clear, changes nothing any reader can see (see the
+    // constant), so it is not written.
+    const now = Date.now();
+    const prev = get();
+    const age = now - (prev.surfaceActivityAt[ptyId] ?? -Infinity);
+    if (age >= 0 && age < RUNNING_STAMP_RESOLUTION_MS && !(ptyId in prev.surfacePendingQuestion) && !(ptyId in prev.surfaceQuestionSeen)) {
+      latestRunningAt(set).set(ptyId, { base: prev.surfaceActivityAt[ptyId], latest: now });
+      return;
+    }
+    latestRunningAt(set).delete(ptyId);
+    set((state: StoreState) => {
+      // Byte-based 'running' with no tool name: stamp only the freshness clock,
+      // NOT the activity string (leave the card's raw-tail fallback in place).
+      state.surfaceActivityAt[ptyId] = now;
+      // Bytes are moving in this pane — it is not sitting on an unanswered
+      // question. Same reasoning as setSurfaceActivity; this is the path that
+      // covers agents with no tool hooks at all.
+      delete state.surfacePendingQuestion[ptyId];
+      delete state.surfaceQuestionSeen[ptyId];
+    });
+  },
 
   markSurfaceTeammatesWorking: (ptyId) => set((state: StoreState) => {
     if (!ptyId) return;
@@ -1075,6 +1125,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     delete state.surfaceTurnOpenAt[ptyId];
     if (state.surfaceTurnOpenByDaemon) delete state.surfaceTurnOpenByDaemon[ptyId];
     delete state.surfaceActivityAt[ptyId];
+    latestRunningAt(set).delete(ptyId);
     delete state.surfaceStalledAt[ptyId];
     delete state.surfaceStallCompactions[ptyId];
   }),
@@ -1315,6 +1366,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
             delete state.surfaceQuestionSeen[s.ptyId];
             delete state.surfaceDismissedQuestion[s.ptyId];
             delete state.surfaceActivityAt[s.ptyId];
+            latestRunningAt(set).delete(s.ptyId);
             delete state.surfaceTeammatesAt[s.ptyId];
             // A reused ptyId must not inherit a dead pane's open turn — the
             // latch outranks the byte heuristic, so a leaked one would pin the
