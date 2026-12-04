@@ -132,6 +132,20 @@ describe('clearSurfaceAgent with coalesced stamps', () => {
     expect(store.getState().surfaceActivityAt['pty-1']).toBeUndefined();
   });
 
+  it('never brings back a settled stamp, even through an older stamp written after a clock rollback', () => {
+    const store = createTestStore();
+    store.getState().markSurfaceRunning('pty-1'); // written: 1_000_000
+    vi.advanceTimersByTime(500);
+    store.getState().markSurfaceRunning('pty-1'); // not written: 1_000_500
+    store.getState().settleSurfaceTurn('pty-1'); // the turn withdrew the evidence
+    expect(store.getState().surfaceActivityAt['pty-1']).toBeUndefined();
+    vi.setSystemTime(1_000_100); // clock stepped back 400 ms
+    store.getState().setSurfaceActivity('pty-1', 'Read'); // stamps 1_000_100
+    vi.setSystemTime(1_000_600);
+    store.getState().clearSurfaceAgent('pty-1', 1_000_200);
+    expect(store.getState().surfaceActivityAt['pty-1']).toBeUndefined();
+  });
+
   it('never brings back a stamp something else dropped', () => {
     const store = createTestStore();
     store.getState().markSurfaceRunning('pty-1');
