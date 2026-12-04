@@ -4,9 +4,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'child_process';
 import {
   applyRuntimeFlag,
   claudeHookRuntimeReport,
+  hookSetStatus,
   installHooks,
   installHookTargetsWithNative,
   installHooksWithNative,
@@ -14,6 +16,7 @@ import {
   nativeFromRefusal,
   refreshClaudeNativeAtBoot,
   refreshClaudeNativeAtBootFor,
+  removeHooks,
   statusHooks,
   updateHooksWithNative,
   type HookTarget,
@@ -303,11 +306,10 @@ describe.skipIf(process.platform === 'win32')('claudeHookRuntimeReport: the stat
     await installHooksWithNative(paths, undefined, { suffixed: false });
   };
 
-  it('native, node, runtime node, Windows and none', async () => {
+  it('native, node, runtime node and none', async () => {
     expect(state()).toMatchObject({ state: 'none', severity: 'ok' });
     installHooks(paths);
     expect(state()).toMatchObject({ state: 'node', severity: 'ok', detail: 'node' });
-    expect(state({ platform: 'win32' })).toMatchObject({ state: 'windows', severity: 'ok' });
     writeClaudeRuntime(path.dirname(paths.bridgeDest), 'node');
     expect(state()).toMatchObject({ state: 'runtime-node', severity: 'ok' });
     writeClaudeRuntime(path.dirname(paths.bridgeDest), 'native');
@@ -490,5 +492,120 @@ describe.skipIf(process.platform === 'win32')('every Claude folder through the n
     // No folder names it: the first target's answer says why nothing ran.
     installHooks(a.paths);
     expect(await refreshClaudeNativeAtBootFor([primary(), a], 'up-to-date')).toBe('not-in-use');
+  });
+});
+
+type Leaf = { type: string; command: string; args?: string[] };
+const leaves = () => Object.values(settings().hooks).flat().flatMap((g) => g.hooks as Leaf[]);
+const CURRENT_CLAUDE = async () => ['2.1.340 (Claude Code)'];
+
+// Windows, with the platform injected so the stand-in runs here: the entries
+// start the .exe copy in exec form, which no shell parses (#1882).
+describe.skipIf(process.platform === 'win32')('Windows entries: exec form', () => {
+  const exe = () => claudeHookCopyPath(paths.bridgeDest, 'win32');
+  const installWin = (claudeVersions: () => Promise<Array<string | null>> = CURRENT_CLAUDE) => installHooksWithNative(paths, undefined, { suffixed: false, platform: 'win32', claudeVersions });
+
+  it('name wmux-claude-hook.exe as command, with the bridge and the argv tail as args', async () => {
+    shipNative(goodLine());
+    const outcome = await installWin();
+    expect(outcome).toMatchObject({ ok: true, native: exe(), nativeReason: null });
+    expect(settings().hooks.Stop[0].hooks[0]).toEqual({ type: 'command', command: exe(), args: [paths.bridgeDest, 'Stop'] });
+    const gate = settings().hooks.PreToolUse.find((g) => g.matcher === '');
+    expect(gate?.hooks[0]).toEqual({ type: 'command', command: exe(), args: [paths.bridgeDest, 'PreToolUse', '--permission-gate'] });
+    // Every path with its space, unquoted: there is no shell to quote for.
+    for (const leaf of leaves()) {
+      expect(leaf.command).toBe(exe());
+      expect(leaf.args?.[0]).toBe(paths.bridgeDest);
+      expect(leaf.args?.join('')).not.toContain('"');
+    }
+    expect(hookSetStatus(settings(), 'native').hooks.every((h) => h.state === 'ok')).toBe(true);
+    expect(hookSetStatus(settings(), 'node').hooks.every((h) => h.state === 'outdated')).toBe(true);
+    expect(isPermissionGateInstalled(paths.settingsPath)).toBe(true);
+  });
+
+  it('are wmux\'s own: a node install replaces them, and --remove takes them, leaving the user\'s', async () => {
+    shipNative(goodLine());
+    await installWin();
+    const raw = settings();
+    raw.hooks.Stop[0].hooks.push({ command: 'echo theirs' });
+    fs.writeFileSync(paths.settingsPath, JSON.stringify(raw));
+    const count = leaves().length;
+    installHooks(paths);
+    expect(leaves().length).toBe(count);
+    expect(leaves().filter((l) => l.command !== 'echo theirs').every((l) => l.command.startsWith('node "') && l.args === undefined)).toBe(true);
+    await installWin();
+    expect(leaves().filter((l) => l.args !== undefined).length).toBe(count - 1);
+    expect(removeHooks(paths)).toMatchObject({ ok: true, removed: count - 1 });
+    expect(leaves()).toEqual([{ command: 'echo theirs' }]);
+  });
+
+  it('stay on node while any Claude Code there predates exec form; an unreadable version does not hold them', async () => {
+    shipNative(goodLine());
+    const old = await installWin(async () => ['2.1.340 (Claude Code)', '2.1.138 (Claude Code)']);
+    expect(old.native).toBeNull();
+    expect(old.nativeReason).toMatch(/2\.1\.138.*2\.1\.139 or later/);
+    expect(fs.existsSync(exe())).toBe(false);
+    for (const leaf of leaves()) expect(leaf.command.startsWith('node "')).toBe(true);
+    expect((await installWin(async () => [null])).native).toBe(exe());
+    expect((await installWin(async () => [])).native).toBe(exe());
+  });
+
+  it('Update moves node entries to exec form, once', async () => {
+    installHooks(paths);
+    shipNative(goodLine());
+    const outcome = await updateHooksWithNative(paths, { suffixed: false, platform: 'win32', claudeVersions: CURRENT_CLAUDE });
+    expect(outcome.native).toBe(exe());
+    expect(outcome.updated.length).toBeGreaterThan(0);
+    expect(leaves().every((l) => l.command === exe())).toBe(true);
+    const again = await updateHooksWithNative(paths, { suffixed: false, platform: 'win32', claudeVersions: CURRENT_CLAUDE });
+    expect(again.updated).toEqual([]);
+  });
+
+  it('carry the marker in args only, so a wmux older than this one does not read them as its own (a known limit)', () => {
+    // Documented limit: an older wmux reads `command` alone, so it does not
+    // own these leaves (see the PR); this build reads both shapes.
+    installHooks(paths, undefined, { binary: exe(), reason: null, exec: true });
+    expect(leaves().every((l) => !ownedAsShipped(l.command) && l.args?.some(ownedAsShipped))).toBe(true);
+  });
+});
+
+/** A real wmux-native: the native-hooks workflow's Windows build. */
+const REAL_NATIVE_WIN = process.env.WMUX_NATIVE_HOOKS_BIN && fs.existsSync(process.env.WMUX_NATIVE_HOOKS_BIN) ? process.env.WMUX_NATIVE_HOOKS_BIN : null;
+const REPO_BRIDGE = path.resolve(__dirname, '..', '..', '..', '..', 'integrations', 'claude', 'bin', 'wmux-bridge.mjs');
+
+// The same on a real Windows machine, with the real build: the copy passes its
+// self-test, and an entry spawned as Claude Code spawns exec form (no shell)
+// runs from a home with a space in it.
+describe.runIf(process.platform === 'win32' && !!REAL_NATIVE_WIN)('Windows entries: the real build', () => {
+  beforeEach(() => {
+    fs.copyFileSync(REAL_NATIVE_WIN as string, `${paths.nativeSource as string}.exe`);
+    fs.copyFileSync(REPO_BRIDGE, paths.bridgeSource as string);
+    paths = { ...paths, nativeSource: `${paths.nativeSource as string}.exe` };
+    copy = claudeHookCopyPath(paths.bridgeDest);
+  });
+
+  it('installs wmux-claude-hook.exe, and its entries run without a shell', async () => {
+    expect(copy.endsWith('wmux-claude-hook.exe')).toBe(true);
+    const outcome = await installHooksWithNative(paths, undefined, { suffixed: false, claudeVersions: CURRENT_CLAUDE });
+    expect(outcome).toMatchObject({ ok: true, native: copy, nativeReason: null });
+    expect(leaves().every((l) => l.command === copy && l.args?.[0] === paths.bridgeDest)).toBe(true);
+    expect(statusHooks(paths)).toMatchObject({ nativeAvailable: true, updateAvailable: false });
+    expect(statusHooks(paths).hookRuntime).toMatchObject({ state: 'native', severity: 'ok' });
+    expect(isPermissionGateInstalled(paths.settingsPath)).toBe(true);
+
+    const stop = settings().hooks.Stop[0].hooks[0] as Leaf;
+    const home = path.join(root, 'home');
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+    for (const key of Object.keys(env)) if (key.startsWith('WMUX_')) delete env[key];
+    const payload = JSON.stringify({ session_id: 's1', transcript_path: path.join(home, 'none.jsonl'), cwd: home, hook_event_name: 'Stop' });
+    const run = spawnSync(stop.command, stop.args as string[], { input: payload, env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+  });
+
+  it('with an older Claude Code installed, stays on node', async () => {
+    const outcome = await installHooksWithNative(paths, undefined, { suffixed: false, claudeVersions: async () => ['2.1.100 (Claude Code)'] });
+    expect(outcome.native).toBeNull();
+    for (const leaf of leaves()) expect(leaf.command.startsWith('node "')).toBe(true);
   });
 });
