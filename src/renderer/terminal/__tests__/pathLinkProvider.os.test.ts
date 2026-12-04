@@ -252,15 +252,16 @@ describe('createPathLinkProvider', () => {
    * `getLine(n).isWrapped`, so a stub is faster + clearer than mocking
    * the full xterm interface.
    */
-  function makeTerminal(lines: { text: string; wrapped?: boolean; padded?: boolean; wideEnd?: boolean }[]) {
+  function makeTerminal(lines: { text: string; wrapped?: boolean; padded?: boolean; wideEnd?: boolean }[], cols?: number) {
     return {
+      cols,
       buffer: {
         active: {
           getLine: (i: number) => {
             const l = lines[i];
             if (!l) return undefined;
             return {
-              translateToString: () => l.text,
+              translateToString: (trim?: boolean) => (trim ? l.text.trimEnd() : l.text),
               isWrapped: !!l.wrapped,
               // `padded`: the last cell was left empty by a wide character
               // that moved to the next row (xterm prints it as a space).
@@ -368,6 +369,57 @@ describe('createPathLinkProvider', () => {
     expect(textsAt(1)).toEqual(['/opt/fir']);
     expect(textsAt(2)).toEqual([]);
     expect(textsAt(41)).toEqual(['/opt/r38.txt']);
+  });
+
+  describe('a path the program wrapped itself (no isWrapped)', () => {
+    const textsAt = (terminal: import('@xterm/xterm').Terminal, row: number): string[] => {
+      const cb = vi.fn();
+      createPathLinkProvider(terminal, vi.fn(), 'linux').provideLinks(row, cb);
+      return (cb.mock.calls[0][0] ?? []).map((l: { text: string }) => l.text);
+    };
+
+    it('joins an indented continuation and maps its cells past the indentation', () => {
+      // 30 columns; Ink broke the path 1 cell short of the edge and indented
+      // the rest by 2, as Claude Code does under its bullet.
+      const terminal = makeTerminal([
+        { text: '⏺ see /home/me/project/src/co ' },
+        { text: '  mponents/Pane.tsx for it' },
+      ], 30);
+      for (const row of [1, 2]) expect(textsAt(terminal, row)).toEqual(['/home/me/project/src/components/Pane.tsx']);
+      const cb = vi.fn();
+      createPathLinkProvider(terminal, vi.fn(), 'linux').provideLinks(2, cb);
+      expect(cb.mock.calls[0][0][0].range).toEqual({ start: { x: 7, y: 1 }, end: { x: 19, y: 2 } });
+    });
+
+    it('does not join when the row ends short of the edge', () => {
+      const terminal = makeTerminal([
+        { text: 'see /home/me/src/a      ' },
+        { text: 'b/c.ts' },
+      ], 30);
+      expect(textsAt(terminal, 1)).toEqual(['/home/me/src/a']);
+    });
+
+    it('does not join a next row that starts a path of its own, or plain words', () => {
+      const own = makeTerminal([{ text: 'x /home/me/project/src/compone' }, { text: '/etc/hosts' }], 30);
+      expect(textsAt(own, 1)).toEqual(['/home/me/project/src/compone']);
+      const words = makeTerminal([{ text: 'x /home/me/project/src/compone' }, { text: 'and then more' }], 30);
+      expect(textsAt(words, 1)).toEqual(['/home/me/project/src/compone']);
+    });
+
+    it('does not join two pieces that would have fit on one row', () => {
+      // A wrapper only splits a token longer than its width: "/a/b" + "c.ts"
+      // fits in 30 columns, so the break is between two words.
+      const terminal = makeTerminal([{ text: 'some long prose that ends /a/b' }, { text: 'c.ts' }], 30);
+      expect(textsAt(terminal, 1)).toEqual(['/a/b']);
+    });
+
+    it('needs the terminal width: no join without it', () => {
+      const terminal = makeTerminal([
+        { text: '⏺ see /home/me/project/src/co ' },
+        { text: '  mponents/Pane.tsx for it' },
+      ]);
+      expect(textsAt(terminal, 1)).toEqual(['/home/me/project/src/co']);
+    });
   });
 
   it('passes undefined when the line is empty', () => {
