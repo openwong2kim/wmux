@@ -89,6 +89,20 @@ describe('display reads while a pane floods', () => {
   });
 });
 
+describe('a gate read of an idle pane', () => {
+  it('is still answered from the cache when nothing moved (the live screen and the replay name one fence)', async () => {
+    const s = session();
+    const screen = Buffer.from('\x1b[H\x1b[2Jidle prompt\r\n$ ', 'utf8');
+    s.ringBuffer.write(screen);
+    (s.bridge.outputModes as OutputModeTracker).feed(screen.toString('utf8'), s.ringBuffer.totalBytesWritten);
+    const hits = () => screenReadCounters().screen?.hits ?? 0;
+    expect(firstRow(await queuedScreenText(table(s), 'pane', true, { keepUnknown: true }))).toBe('idle prompt');
+    const before = hits();
+    expect(firstRow(await queuedScreenText(table(s), 'pane', true, { keepUnknown: true }))).toBe('idle prompt');
+    expect(hits()).toBe(before + 1);
+  });
+});
+
 describe('holdWhileFlooding', () => {
   it('holds only for a fast, large flood, at the kept size and screen, inside the refresh window, before a pause', () => {
     const s = session();

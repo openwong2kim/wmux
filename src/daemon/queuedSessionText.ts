@@ -131,9 +131,14 @@ export function holdWhileFlooding(session: TextReadSession, keptFence: string, k
 const REUSE_MAX_SCROLLBACK = 2000;
 
 function readFence(session: TextReadSession): string {
-  const { ringBuffer, meta, bridge } = session;
-  // The alternate screen is in it too: a tracker switches screens without becoming another tracker.
-  return `${ringBuffer.totalBytesWritten}:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}:${bridge.outputModes?.altScreen ? 'alt' : 'main'}`;
+  return `${session.ringBuffer.totalBytesWritten}${fenceTail(session)}`;
+}
+
+/** Everything a read's fence names beyond the ring's bytes: the size, the mode
+ *  tracker, and its screen (a tracker switches screens without becoming another). */
+function fenceTail(session: TextReadSession): string {
+  const { meta, bridge } = session;
+  return `:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}:${bridge.outputModes?.altScreen ? 'alt' : 'main'}`;
 }
 
 /**
@@ -200,6 +205,7 @@ async function liveScreenText(managed: TextReadSession, undimmed: boolean, keepU
   if (!ring) return null;
   const size = { cols: managed.meta.cols ?? 80, rows: managed.meta.rows ?? 24 };
   const modes = identityTag(managed.bridge.outputModes);
+  const tail = fenceTail(managed);
   const out = await readLiveScreen(managed, ring, 'screen', {
     ...size,
     undimmed,
@@ -211,12 +217,12 @@ async function liveScreenText(managed: TextReadSession, undimmed: boolean, keepU
     },
   });
   if (!out) return null;
-  // Read at the size and modes of the call; the pane may have moved on while
-  // the read waited for its turn (the slot, the snapshot queue), and the
+  // Read at the size, modes and screen of the call; the pane may have moved on
+  // while the read waited for its turn (the slot, the snapshot queue), and the
   // replay parses at the ones in force when it runs: read that instead.
-  if ((managed.meta.cols ?? 80) !== size.cols || (managed.meta.rows ?? 24) !== size.rows || identityTag(managed.bridge.outputModes) !== modes) return null;
+  if (fenceTail(managed) !== tail) return null;
   const outcome: TextSnapshotOutcome = { ok: true, rows: out.rows, bufferType: out.bufferType, rowsBelowCursor: out.rowsBelowCursor, bytesIn: out.bytesIn, durationMs: out.durationMs };
-  return { outcome, fence: `${out.mark}:${size.cols}x${size.rows}:${modes}` };
+  return { outcome, fence: `${out.mark}${tail}` };
 }
 
 /**
