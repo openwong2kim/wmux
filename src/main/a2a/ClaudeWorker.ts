@@ -1,6 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import type { BrowserWindow } from 'electron';
 import { resolveBackgroundLaunch } from '../account/backgroundLaunchAccount';
+import { trackClaudeProcess } from '../usage/idleRise';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
 import type { CompletionEvidence } from '../../shared/types';
 import { recordTaskState, stateOfTask } from '../workLink/a2aProducer';
@@ -239,6 +240,8 @@ export class ClaudeWorker {
         // signalProcessTree). Not on Windows, where it means a new console.
         detached: process.platform !== 'win32',
       });
+      // A paneless Claude run, for idle rises (usage/idleRise.ts).
+      trackClaudeProcess(proc, 'a2a worker');
 
       session = {
         proc,

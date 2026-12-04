@@ -29,6 +29,7 @@ import { getWmuxDir } from '../../daemon/config';
 import { loadCommanderMemory, getMemoryRootDir } from './commanderMemory';
 import { loadBotMemory } from '../factory/botMemory';
 import { getAccountStore } from '../account/accountStore';
+import { trackedQueryFn } from '../usage/idleRise';
 import { resolveBackgroundLaunch, type BackgroundLaunch } from '../account/backgroundLaunchAccount';
 import { mintBotToken, mintCommanderToken, revokeCommanderToken } from './commanderTrust';
 import { writeBotTokenHandoff, type BotTokenHandoff } from '../factory/botTokenHandoff';
@@ -190,11 +191,12 @@ export async function loadSdkQueryFn(): Promise<SdkQueryFn> {
   if (app.isPackaged) {
     const sdkPath = path.join(process.resourcesPath, 'claude-agent-sdk', 'sdk.mjs');
     const mod = (await import(pathToFileURL(sdkPath).href)) as { query: SdkQueryFn };
-    cachedSdkQueryFn = mod.query;
+    // Each call is a paneless Claude run, for idle rises (usage/idleRise.ts).
+    cachedSdkQueryFn = trackedQueryFn(mod.query, 'sdk query');
     return cachedSdkQueryFn;
   }
   const mod = (await import('@anthropic-ai/claude-agent-sdk')) as unknown as { query: SdkQueryFn };
-  cachedSdkQueryFn = mod.query;
+  cachedSdkQueryFn = trackedQueryFn(mod.query, 'sdk query');
   return cachedSdkQueryFn;
 }
 

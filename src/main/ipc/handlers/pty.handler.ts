@@ -19,6 +19,8 @@ import { stripPassiveInput } from '../../../shared/terminal/passiveInput';
 import { sanitizePtyText } from '../../../shared/types';
 import { isShadowWorkspaceId } from '../../../shared/pcRail/shadowId';
 import { resolveSpawnEnv } from '../../pty/resolveSpawnEnv';
+import { idleRiseTracker, paneUsageAccount } from '../../usage/idleRise';
+import { launchInlineEnvKeys } from '../../../shared/accountQuota';
 import { accountSourcedKeys, setWslAccountKeys } from '../../../shared/wslAccountHome';
 import { paneAccountKeys, requestedAccountRefusal } from '../../account/wslAccountSpawn';
 import { withFreshWindowsPath } from '../../../shared/windowsPathEnv';
@@ -1342,6 +1344,12 @@ export function registerPTYHandlers(
         // Connect session data pipe
         await daemonClient.connectSessionPipe(sessionId);
       });
+      // Idle rise (usage/idleRise.ts): the account this pane runs Claude on.
+      // A launch line that sets the folder itself runs elsewhere: unknown.
+      const inlineConfigDir = [options?.initialCommand, execCommand]
+        .some((line) => launchInlineEnvKeys(line).some((k) => k.toUpperCase() === 'CLAUDE_CONFIG_DIR'));
+      idleRiseTracker.notePaneAccount(sessionId, inlineConfigDir ? null : paneUsageAccount(
+        resolvedEnv, getAccountStore().listAccounts(), path.join(homedir(), '.claude'), isWslShell(shell)));
 
       // #3049 — a user shell is recorded (ids, never values) so main can start
       // it with its credentials after a restart; anything else is forgotten,

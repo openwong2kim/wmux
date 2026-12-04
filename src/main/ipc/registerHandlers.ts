@@ -8,6 +8,7 @@ import { registerAgentAuthHandlers } from '../agentAuth/agentAuthLost';
 import { registerRemoteApprovalNotifications } from '../a2aRemote/approvalNotification';
 import { registerDictationHandlers } from '../dictation/dictation.handler';
 import { registerContinueOnAccountHandler } from '../account/continueOnAccount.handler';
+import { registerIdleRiseHandlers } from './handlers/idleRise.handler';
 import { registerWorkspaceSettle } from '../workspace/settle/workspaceSettleHost';
 import { app, ipcMain, nativeTheme, type BrowserWindow } from 'electron';
 import { readFile } from 'node:fs/promises';
@@ -216,6 +217,7 @@ export function registerAllHandlers(
   const cleanupRemoteApprovalNotices = registerRemoteApprovalNotifications(daemonClient, getWindow);
   const cleanupDictation = registerDictationHandlers(getWindow);
   const cleanupContinueOnAccount = registerContinueOnAccountHandler(daemonClient);
+  const cleanupIdleRise = registerIdleRiseHandlers(getWindow);
   const cleanupWorkspaceSettle = registerWorkspaceSettle(getWindow, { daemonClient, ptyManager });
   // session/scrollback handlers: installed elsewhere (module-load in
   // main/index.ts) and intentionally NOT in this swap cycle. See the
@@ -653,6 +655,7 @@ export function registerAllHandlers(
     cleanupRemoteApprovalNotices();
     cleanupDictation();
     cleanupContinueOnAccount();
+    cleanupIdleRise();
     cleanupWorkspaceSettle();
     // cleanupSession deliberately omitted — session/scrollback handlers
     // live outside this swap cycle (see import-block note above).

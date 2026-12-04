@@ -1005,10 +1005,14 @@ const electronAPI = {
         ipcRenderer.invoke(IPC.ACCOUNT_VAULT_DELETE, args) as Promise<{ ok: boolean }>,
     },
     // Continue the pane's own Claude conversation on another account (same pane, or a new one).
-    continuePane: (args: { ptyId: string; accountId: string; workspaceId?: string }) =>
-      ipcRenderer.invoke(IPC.ACCOUNT_CONTINUE_PANE, args) as Promise<
+    // The pane may run on the new account from here on: idle rises stop
+    // attributing it (main/usage/idleRise.ts) before the move starts.
+    continuePane: (args: { ptyId: string; accountId: string; workspaceId?: string }) => {
+      ipcRenderer.send(IPC.IDLE_RISE_PANE_MOVED, args.ptyId);
+      return ipcRenderer.invoke(IPC.ACCOUNT_CONTINUE_PANE, args) as Promise<
         import('../main/account/continueOnAccount.handler').ContinuePaneResult
-      >,
+      >;
+    },
     // M2 — per-account usage (hook-gated, opt-in). usageList() pulls the current
     // cache on mount; usageRefresh(accountId) forces a manual probe (explicit
     // user action); onUsageUpdate() subscribes to per-account pushes.
@@ -1022,6 +1026,15 @@ const electronAPI = {
         import('../main/account/wslAccountState').WslAccountStatus[]
       >,
     usageRefresh: (accountId: string) => ipcRenderer.send(IPC.ACCOUNT_USAGE_REFRESH, accountId),
+    // Idle rises: every account's records with the copy-ready report, and a
+    // change notice (the page lists again).
+    idleRiseList: () =>
+      ipcRenderer.invoke(IPC.IDLE_RISE_LIST) as Promise<import('../shared/idleRise').IdleRiseList>,
+    onIdleRiseUpdate: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(IPC.IDLE_RISE_UPDATE, listener);
+      return () => { ipcRenderer.removeListener(IPC.IDLE_RISE_UPDATE, listener); };
+    },
     onUsageUpdate: (
       callback: (entry: import('../main/account/AccountUsageService').AccountUsageEntry) => void,
     ) => {

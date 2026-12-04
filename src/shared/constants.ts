@@ -325,6 +325,12 @@ export const IPC = {
   ACCOUNT_WSL_STATUS: 'account:wsl:status',
   ACCOUNT_USAGE_REFRESH: 'account:usage:refresh',
   ACCOUNT_USAGE_UPDATE: 'account:usage:update',
+  // Idle rises (main/usage/idleRise.ts): LIST pulls every account's records;
+  // UPDATE (main → renderer) says they changed; PANE_MOVED (renderer → main)
+  // says a pane now runs on another account, so its account is unknown.
+  IDLE_RISE_LIST: 'account:idle-rise:list',
+  IDLE_RISE_UPDATE: 'account:idle-rise:update',
+  IDLE_RISE_PANE_MOVED: 'account:idle-rise:pane-moved',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',
