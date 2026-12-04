@@ -167,6 +167,19 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(statusLifecycleIntegrations(paths).codexHooks.state).toBe('written');
   });
 
+  it('reports the hooks block left in place when its registration is skipped', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    const copy = path.join(home, '.wmux', 'hooks', codexNativeBasename());
+    for (const options of [{}, { codexVersionOutput: null }]) {
+      const out = installLifecycleIntegrations(paths, options);
+      expect(out.codexHooks?.wrote ?? false).toBe(false);
+      expect(hookBlock().native).toBe(copy);
+      expect(out.codexNative.hooks).toBe(copy);
+    }
+  });
+
   it('reports the runtime each entry was given under a home with a space: Codex on Windows runs that hooks binary through node', () => {
     fs.rmSync(home, { recursive: true, force: true });
     home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'wmux codex native-'));

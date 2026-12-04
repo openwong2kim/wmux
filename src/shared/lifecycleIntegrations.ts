@@ -370,14 +370,16 @@ export function installLifecycleIntegrations(
     && options.codexVersionOutput !== undefined
     ? registerCodexHooks(paths.home, paths.codexHooksBridge.destinationPath, options.codexVersionOutput, codexNative.hooks)
     : null;
-  // Report what the entries were given, which can differ from what was
-  // offered: Codex on Windows runs a spaced binary path through node, and a
-  // hooks block Codex already runs keeps its runtime.
+  // Report the runtime each entry in config.toml now runs, which can differ
+  // from what was offered: Codex on Windows runs a spaced binary path through
+  // node, a hooks block Codex already runs keeps its runtime, and a skipped
+  // registration leaves the entry in place as it was.
   if (codexNative.hooks !== undefined) {
-    codexNative.hooks = codexHooks?.skipped === null ? writtenHooksNative(codexHooks.configPath) : null;
+    const configPath = getMcpTarget('codex')?.configPath(paths.home);
+    codexNative.hooks = configPath ? writtenHooksNative(configPath) : null;
   }
   if (codexNative.notify !== undefined) {
-    codexNative.notify = codexNotify?.skipped === null ? readCodexNotifyStatus(paths.home).native ?? null : null;
+    codexNative.notify = readCodexNotifyStatus(paths.home).native ?? null;
   }
   const fatalStates = new Set<LifecycleAssetState>(['source-missing', 'error']);
   // `ok` deliberately tolerates source-missing for codexHooksBridge: the hooks
