@@ -97,6 +97,13 @@ export interface NativeTransport {
   clear(): void;
   /** Absent on a module built before it (see shared/conptyParentWindow.ts). */
   setParentWindow?(handle: Uint8Array): boolean;
+  /** `transport-holds-v1`, absent on a module built before it: output holds by reason (reads take
+   *  nothing while any holds; false when it can no longer be held), a release that reports whether it
+   *  was the last, and the reader's wait on output nobody took. */
+  hold?(reason: string): boolean;
+  release?(reason: string): boolean;
+  readonly held?: boolean;
+  readonly readerBlockedMs?: number;
   resize(cols: number, rows: number): void;
   kill(signal?: number): void;
   close(): void;

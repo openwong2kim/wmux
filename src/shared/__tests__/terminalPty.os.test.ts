@@ -552,3 +552,54 @@ describe('RustPty output holds', () => {
     expect(pty.outputHeld).toBe(false);
   });
 });
+
+describe('RustPty output holds on a core that keeps them (transport-holds-v1)', () => {
+  /** The core's side, modelled: a set of reasons the reads honour themselves. */
+  let reasons: Set<string>;
+  beforeEach(() => {
+    reasons = new Set();
+    Object.assign(transport, {
+      hold: vi.fn((reason: string) => { reasons.add(reason); return true; }),
+      release: vi.fn((reason: string) => reasons.delete(reason) && reasons.size === 0),
+    });
+    Object.defineProperty(transport, 'held', { configurable: true, get: () => reasons.size > 0 });
+    Object.defineProperty(transport, 'readerBlockedMs', { configurable: true, get: () => 42 });
+  });
+  afterEach(() => {
+    const t = transport as Record<string, unknown>;
+    delete t.hold; delete t.release; delete t.held; delete t.readerBlockedMs;
+  });
+  const core = () => transport as unknown as { hold: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> };
+
+  it('hands every reason to the core, XON/XOFF included, and never pauses a read itself', async () => {
+    const pty = spawnTerminalPty('sh', [], { handleFlowControl: true }) as TerminalPty;
+    pty.hold?.('viewer:a');
+    pty.write('\x13');
+    expect(core().hold.mock.calls.map(([reason]) => reason)).toEqual(['viewer:a', 'flow']);
+    expect(pty.outputHeld).toBe(true);
+    wake(); await tick();
+    expect(transport.read.mock.calls.map(([paused]) => paused)).toEqual([false]);
+  });
+
+  it('reads again only when the core reports the last reason released', async () => {
+    const pty = spawnTerminalPty('sh', [], { handleFlowControl: true }) as TerminalPty;
+    pty.hold?.('viewer:a');
+    pty.pause();
+    transport.read.mockClear();
+    pty.release?.('viewer:a');
+    await tick();
+    expect(transport.read).not.toHaveBeenCalled();
+    pty.resume();
+    await tick();
+    expect(transport.read).toHaveBeenCalledOnce();
+    expect(pty.outputHeld).toBe(false);
+  });
+
+  it('asks the core for no hold once ended, and reports the reader\'s wait', async () => {
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    expect(pty.readerBlockedMs).toBe(42);
+    pty.dispose?.();
+    pty.hold?.('viewer:a');
+    expect(core().hold).not.toHaveBeenCalled();
+  });
+});
