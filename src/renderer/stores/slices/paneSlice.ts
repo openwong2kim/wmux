@@ -753,11 +753,11 @@ export function teardownPaneScopedState(state: StoreState, wsId: string, leafId:
 export const RUNNING_STAMP_RESOLUTION_MS = 1_000;
 
 /**
- * The exact time of each pane's latest byte-'running' stamp, including the ones
- * markSurfaceRunning did not write to the store, per store (keyed by its `set`).
- * Not state: nothing renders from it. clearSurfaceAgent reads it, because
- * whether a stamp is newer than a liveness snapshot is a comparison finer than
- * RUNNING_STAMP_RESOLUTION_MS.
+ * The time of a pane's newest byte-'running' stamp while markSurfaceRunning left
+ * it unwritten, per store (keyed by its `set`); a write removes the entry, so it
+ * holds at most one per pane. Not state: nothing renders from it.
+ * clearSurfaceAgent reads it, because whether a stamp is newer than a liveness
+ * snapshot is a comparison finer than RUNNING_STAMP_RESOLUTION_MS.
  */
 const latestRunningAtByStore = new WeakMap<object, Map<string, number>>();
 function latestRunningAt(set: object): Map<string, number> {
@@ -855,7 +855,9 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
       // A running stamp left unwritten under RUNNING_STAMP_RESOLUTION_MS may
       // be the newer evidence: it is written now instead of dropped.
       const latest = latestRunningAt(set).get(ptyId);
-      if (latest !== undefined && latest > evidenceBefore) state.surfaceActivityAt[ptyId] = latest;
+      latestRunningAt(set).delete(ptyId);
+      // Never a time ahead of now (a clock that stepped back since).
+      if (latest !== undefined && latest > evidenceBefore && latest <= Date.now()) state.surfaceActivityAt[ptyId] = latest;
       else delete state.surfaceActivityAt[ptyId];
     }
     const mates = state.surfaceTeammatesAt[ptyId];
@@ -1036,10 +1038,13 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     // with no question to clear, changes nothing any reader can see (see the
     // constant), so it is not written.
     const now = Date.now();
-    latestRunningAt(set).set(ptyId, now);
     const prev = get();
     const age = now - (prev.surfaceActivityAt[ptyId] ?? -Infinity);
-    if (age >= 0 && age < RUNNING_STAMP_RESOLUTION_MS && !(ptyId in prev.surfacePendingQuestion) && !(ptyId in prev.surfaceQuestionSeen)) return;
+    if (age >= 0 && age < RUNNING_STAMP_RESOLUTION_MS && !(ptyId in prev.surfacePendingQuestion) && !(ptyId in prev.surfaceQuestionSeen)) {
+      latestRunningAt(set).set(ptyId, now);
+      return;
+    }
+    latestRunningAt(set).delete(ptyId);
     set((state: StoreState) => {
       // Byte-based 'running' with no tool name: stamp only the freshness clock,
       // NOT the activity string (leave the card's raw-tail fallback in place).
