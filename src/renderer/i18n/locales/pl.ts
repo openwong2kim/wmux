@@ -2070,7 +2070,7 @@ export const pl = {
   'accounts.wslSignInDefaultGo': "Otwórz kartę WSL",
   'accounts.wslSignInTabTitle': "Logowanie WSL: {name}",
   'accounts.wslSignInShort': "Zaloguj",
-  'accounts.idleRiseLine': "Użycie {window} wzrosło o {points} pkt w {span}, gdy żaden agent Claude w wmux nie pracował na tym koncie (możliwe użycie spoza wmux)",
+  'accounts.idleRiseLine': "{window} +{points} pkt {span} bez pracy agenta wmux",
   'accounts.idleRiseTitle': "Z odczytów użycia, które zbiera sam wmux: żaden panel wmux na tym koncie nie miał trwającej tury Claude i nie działało żadne zadanie Claude wmux w tle. Nie mówi, co zużyło limit. Możliwe użycie spoza wmux (inny komputer, inny terminal, aplikacja webowa lub desktopowa).",
   'accounts.idleRiseCopy': "Kopiuj szczegóły",
   'accounts.idleRiseCopied': "Skopiowano",

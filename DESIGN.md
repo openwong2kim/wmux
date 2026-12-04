@@ -2495,11 +2495,13 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   that shows the full text on hover, keyboard focus or click; Escape closes
   it. Status words are Badges. At most one primary per tab.
 - **Accounts: idle rise** (2026-12-04). When a Claude account's 5h or 7d
-  usage rose while no wmux Claude agent was working on that account, one 11px `--text-sub` line
-  under the account's name (beside the WSL lines) says so in plain facts:
-  the window, the points, the span, and that usage from outside wmux is
-  possible; then an underlined "Copy details" in `--text-main` that copies
-  a plain-text report for a bug report. The default login, which has no
+  usage rose while no wmux Claude agent was working on that account, one
+  short 11px `--text-sub` line on its own full-width second line of the
+  row (from the name column to the end) says so in plain facts: "5h +12 pts
+  02:10–04:40 with no wmux agent working"; its tooltip says exactly what was
+  checked and that usage from outside wmux is possible. Then an underlined
+  "Copy details" in `--text-main` copies a plain-text report (caveat
+  included) for a bug report. The default login, which has no
   row, gets the same line as a section note. No colour: it is a record,
   not a warning, and it never names a cause. Shown for 7 days.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select

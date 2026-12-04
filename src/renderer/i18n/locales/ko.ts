@@ -5342,7 +5342,7 @@ export const ko = {
   'accounts.wslSignInDefaultGo': "WSL 탭 열기",
   'accounts.wslSignInTabTitle': "WSL 로그인: {name}",
   'accounts.wslSignInShort': "로그인",
-  'accounts.idleRiseLine': "{span} 동안 이 계정의 wmux Claude 에이전트가 일하지 않았는데 {window} 사용량이 {points}포인트 올랐습니다 (wmux 밖에서 쓴 사용량일 수 있음)",
+  'accounts.idleRiseLine': "{window} +{points}포인트 {span} wmux 에이전트 작업 없음",
   'accounts.idleRiseTitle': "wmux가 직접 받은 사용량 기록입니다. 그동안 이 계정의 wmux 판에서 진행 중인 Claude 턴이 없었고 wmux 백그라운드 Claude 실행도 없었습니다. 무엇이 썼는지는 알 수 없습니다. wmux 밖(다른 컴퓨터, 다른 터미널, 웹·데스크톱 앱)에서 쓴 사용량일 수 있습니다.",
   'accounts.idleRiseCopy': "자세히 복사",
   'accounts.idleRiseCopied': "복사됨",

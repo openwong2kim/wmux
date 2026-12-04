@@ -2123,7 +2123,7 @@ export const en = {
   'accounts.wslSignInDefaultGo': "Open WSL tab",
   'accounts.wslSignInTabTitle': "WSL sign-in: {name}",
   'accounts.wslSignInShort': "Sign in",
-  'accounts.idleRiseLine': "{window} usage rose {points} pts {span} while no wmux Claude agent was working on this account (usage from outside wmux is possible)",
+  'accounts.idleRiseLine': "{window} +{points} pts {span} with no wmux agent working",
   'accounts.idleRiseTitle': "Seen in wmux's own usage readings: no wmux pane on this account had a running Claude turn and no wmux background Claude run was going. It does not say what used it. Usage from outside wmux (another machine, another terminal, the web or desktop app) is possible.",
   'accounts.idleRiseCopy': "Copy details",
   'accounts.idleRiseCopied': "Copied",
