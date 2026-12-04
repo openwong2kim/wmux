@@ -108,3 +108,16 @@ describe('holdWhileFlooding', () => {
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
   });
 });
+
+describe('RingBuffer.lastWriteAt', () => {
+  it('is stamped by a native transport chunk, the path live output takes', () => {
+    const ring = new RingBuffer(RING, 'node');
+    const writes: unknown[] = [];
+    // A native ring that takes chunks itself, as the Rust backend does: the bytes never pass write().
+    (ring as unknown as { native: object }).native = { writeChunk: (c: unknown) => { writes.push(c); }, totalBytesWritten: 0, size: 0 };
+    clock = 4_321;
+    ring.writeNativeChunk({ byteLength: 10, readBytes: () => Buffer.alloc(10) } as unknown as Parameters<RingBuffer['writeNativeChunk']>[0]);
+    expect(writes).toHaveLength(1);
+    expect(ring.lastWriteAt).toBe(4_321);
+  });
+});

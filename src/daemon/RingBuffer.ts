@@ -350,6 +350,7 @@ export class RingBuffer {
     if (this.disposed) throw new Error('Ring disposed');
     // Hibernated (no native ring): write() wakes it, or holds the bytes.
     if (chunk.byteLength === 0) return;
+    this.lastWrite = performance.now();
     if (this.native?.writeChunk) {
       this.mutations++;
       try { this.native.writeChunk(chunk); }
