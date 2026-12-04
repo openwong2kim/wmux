@@ -21,6 +21,22 @@ describe('toolOutcomeOfLine', () => {
       .toMatchObject({ refusal: { kind: 'sandbox-network', source: 'sandbox', reasonCode: null } });
   });
 
+  it('reads a call the turn\'s abort stopped as cancelled, never as the person\'s refusal', () => {
+    // Shape as Claude Code 2.1.336 writes a denial line: `toolDenialKind`,
+    // `toolUseResult` and `sourceToolAssistantUUID`, with no decision field.
+    const cancelled = { toolDenialKind: 'cancelled', toolUseResult: 'x', sourceToolAssistantUUID: 'a1', version: '2.1.336' };
+    expect(toolOutcomeOfLine(result(cancelled)))
+      .toEqual({ type: 'refused', refusal: { toolUseId: 'toolu_01', kind: 'cancelled', source: 'abort', reasonCode: null, at: Date.parse(AT) } });
+    // A decision on the same line that names the person does not make it theirs.
+    expect(toolOutcomeOfLine(result({ ...cancelled, permissionDecision: { decision: 'reject', source: 'user', reasonType: 'user' } })))
+      .toMatchObject({ refusal: { kind: 'cancelled' } });
+    // The other denial kinds keep their mapping: a user rejection still reads as the person.
+    expect(toolOutcomeOfLine(result({ toolDenialKind: 'user-rejected', permissionDecision: { decision: 'reject', source: 'user' } })))
+      .toMatchObject({ refusal: { kind: 'user' } });
+    expect(toolOutcomeOfLine(result({ toolDenialKind: 'user-rejected', toolUseResult: 'User rejected tool use' })))
+      .toEqual({ type: 'unknown', version: '2.1.311' });
+  });
+
   it('a tool that ran, and the next prompt, move past a refusal', () => {
     expect(toolOutcomeOfLine(result({ permissionDecision: { decision: 'accept', source: 'config' }, sandboxViolations: [] }))).toEqual({ type: 'accepted' });
     expect(toolOutcomeOfLine(JSON.stringify({ type: 'user', message: { role: 'user', content: 'go on' } }))).toEqual({ type: 'prompt' });
@@ -58,6 +74,7 @@ describe('parseToolRefusal', () => {
     const r = { toolUseId: 'toolu_01', kind: 'hook', source: 'hook', reasonCode: 'hook:PreToolUse', at: 5 };
     expect(parseToolRefusal(r)).toEqual(r);
     expect(parseToolRefusal({ ...r, reasonCode: null })).toEqual({ ...r, reasonCode: null });
+    expect(parseToolRefusal({ ...r, kind: 'cancelled', source: 'abort', reasonCode: null })).toEqual({ ...r, kind: 'cancelled', source: 'abort', reasonCode: null });
     expect(parseToolRefusal({ ...r, kind: 'bogus' })).toBeNull();
     expect(parseToolRefusal({ ...r, reasonCode: 'has space' })).toBeNull();
     expect(parseToolRefusal({ ...r, at: -1 })).toBeNull();
@@ -66,5 +83,7 @@ describe('parseToolRefusal', () => {
   it('says in one line what stopped the turn', () => {
     expect(refusalStopLine({ kind: 'hook' })).toBe('stopped after a refused tool call (a hook)');
     expect(refusalStopLine({ kind: 'sandbox-network' })).toBe('stopped after the sandbox refused a network connection');
+    expect(refusalStopLine({ kind: 'cancelled' })).toBe('stopped after a cancelled tool call (the turn was aborted; nobody refused it)');
+    expect(refusalStopLine({ kind: 'user' })).toBe('stopped after a refused tool call (the person)');
   });
 });
