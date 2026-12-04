@@ -18,6 +18,8 @@ import {
   packagedClaudeNativeSource,
   prepareClaudeNative,
   readClaudeRuntime,
+  readExecRefusal,
+  recordExecRefusal,
   writeClaudeRuntime,
   type ClaudeHookRuntime,
   type ClaudeNativePlan,
@@ -1064,7 +1066,11 @@ function execFormRefusal(versions: Array<string | null> | null): string | null {
  * does not pass, and the reason is reported.
  */
 async function preparedNativePlan(paths: SetupHooksPaths, opts: ClaudeNativeOptions, versions: Array<string | null> | null): Promise<ClaudeNativePlan> {
-  const refusal = (opts.platform ?? process.platform) === 'win32' ? execFormRefusal(versions) : null;
+  const windows = (opts.platform ?? process.platform) === 'win32';
+  const refusal = windows ? execFormRefusal(versions) : null;
+  // Kept for status (statusHooks), which expects node while it stands. Not
+  // from an isolated instance: ~/.wmux/hooks is the installed wmux's.
+  if (windows && !(opts.suffixed ?? dataSuffix() !== '')) recordExecRefusal(path.dirname(paths.bridgeDest), refusal);
   if (refusal) return { binary: null, reason: refusal };
   try {
     return await planClaudeNative(paths, opts);
@@ -1782,7 +1788,8 @@ function versionAtLeast(version: string, minimum: string): boolean {
   return true;
 }
 
-export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
+export function statusHooks(paths: SetupHooksPaths, opts: { platform?: NodeJS.Platform } = {}): StatusOutcome {
+  const platform = opts.platform ?? process.platform;
   const load = loadSettings(paths.settingsPath);
   const pluginActive =
     !load.corrupted &&
@@ -1932,11 +1939,13 @@ export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
   };
 
   // The form an install would write now: the copy where it passed and the
-  // runtime is native, else node; an isolated instance writes node only. A
-  // hook in the other form is outdated.
-  const nativeAvailable = claudeNativeAvailable(paths.bridgeDest, paths.bridgeSource);
+  // runtime is native, else node; an isolated instance writes node only, and
+  // on Windows so does one that found a Claude Code too old for exec form
+  // (recorded by that install). A hook in the other form is outdated.
+  const nativeAvailable = claudeNativeAvailable(paths.bridgeDest, paths.bridgeSource, platform);
   const runtime = readClaudeRuntime(path.dirname(paths.bridgeDest));
-  const form: HookCommandForm = nativeAvailable && runtime === 'native' && dataSuffix() === '' ? 'native' : 'node';
+  const execRefused = platform === 'win32' && readExecRefusal(path.dirname(paths.bridgeDest)) !== null;
+  const form: HookCommandForm = nativeAvailable && runtime === 'native' && dataSuffix() === '' && !execRefused ? 'native' : 'node';
   const hookRows = load.corrupted || pluginActive ? [] : hookSetStatus(load.settings, form).hooks;
 
   return {
@@ -1955,7 +1964,7 @@ export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
     features,
     nativeAvailable,
     runtime,
-    hookRuntime: claudeHookRuntimeReport(paths, { settings: load.corrupted ? {} : load.settings, nativeAvailable, runtime }),
+    hookRuntime: claudeHookRuntimeReport(paths, { settings: load.corrupted ? {} : load.settings, nativeAvailable, runtime, platform }),
   };
 }
 
@@ -2037,6 +2046,8 @@ export function claudeHookRuntimeReport(
     if ((opts.runtime ?? readClaudeRuntime(path.dirname(paths.bridgeDest))) === 'node') {
       return report('runtime-node', 'ok', 'node, as ~/.wmux/hooks/claude-runtime says (`wmux setup-hooks --runtime native` turns it back)');
     }
+    const refused = platform === 'win32' ? readExecRefusal(path.dirname(paths.bridgeDest)) : null;
+    if (refused) return report('node', 'ok', `node: ${refused}; \`wmux setup-hooks\` checks again once it is updated`);
     return (opts.nativeAvailable ?? claudeNativeAvailable(paths.bridgeDest, paths.bridgeSource, platform))
       ? report('node', 'ok', 'node; the native copy passed its self-test, so Update or `wmux setup-hooks` moves them to it')
       : report('node', 'ok', 'node');

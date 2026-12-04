@@ -32,6 +32,10 @@ export const CLAUDE_HOOK_BASENAME = 'wmux-claude-hook';
 export const CLAUDE_RUNTIME_FILE = 'claude-runtime';
 /** The binary's own kill switch (claude_hook.rs): a file beside it. */
 export const CLAUDE_KILL_SWITCH_FILE = 'native-disabled';
+/** Windows: why the last install kept the entries on node for the Claude
+ *  Codes installed then (one too old for exec form); absent when it did not.
+ *  Status reads it, since it cannot ask each Claude Code its version. */
+export const CLAUDE_EXEC_REFUSED_FILE = 'claude-exec-refused';
 const SELF_TEST_TIMEOUT_MS = 5000;
 
 export type ClaudeHookRuntime = 'node' | 'native';
@@ -88,6 +92,28 @@ export function readClaudeRuntime(hooksDir: string): ClaudeHookRuntime {
 export function writeClaudeRuntime(hooksDir: string, runtime: ClaudeHookRuntime): void {
   fs.mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
   writeFileAtomic(path.join(hooksDir, CLAUDE_RUNTIME_FILE), `${runtime}\n`);
+}
+
+export function readExecRefusal(hooksDir: string): string | null {
+  try {
+    return fs.readFileSync(path.join(hooksDir, CLAUDE_EXEC_REFUSED_FILE), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Record the reason, or clear it with null. Best-effort: a status that
+ *  cannot read it offers an Update that writes node again. */
+export function recordExecRefusal(hooksDir: string, reason: string | null): void {
+  const file = path.join(hooksDir, CLAUDE_EXEC_REFUSED_FILE);
+  try {
+    if (reason === null) {
+      fs.rmSync(file, { force: true });
+      return;
+    }
+    fs.mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
+    writeFileAtomic(file, `${reason}\n`);
+  } catch { /* best-effort, see above */ }
 }
 
 /** Which form the entries take, and why not native when they do not. */

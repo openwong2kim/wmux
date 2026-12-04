@@ -550,6 +550,32 @@ describe.skipIf(process.platform === 'win32')('Windows entries: exec form', () =
     expect((await installWin(async () => [])).native).toBe(exe());
   });
 
+  // CodeRabbit on #3628: with a passing copy in place, an install that finds
+  // an old Claude Code writes node, so status must expect node too, or the
+  // Update offer never clears.
+  it('after a refusal for an old Claude Code, status expects node until an install finds none', async () => {
+    shipNative(goodLine());
+    expect((await installWin()).native).toBe(exe());
+    const OLD = async () => ['2.1.138 (Claude Code)'];
+    expect((await installWin(OLD)).native).toBeNull();
+    const status = statusHooks(paths, { platform: 'win32' });
+    expect(status).toMatchObject({ nativeAvailable: true, updateAvailable: false });
+    expect(status.hooks.every((h) => h.state === 'ok')).toBe(true);
+    expect(status.hookRuntime).toMatchObject({ state: 'node', severity: 'ok', detail: expect.stringContaining('2.1.138') });
+    const update = await updateHooksWithNative(paths, { suffixed: false, platform: 'win32', claudeVersions: OLD });
+    expect(update).toMatchObject({ ok: true, native: null, updated: [] });
+    // Claude Code updated: the next install goes native, and status agrees.
+    expect((await installWin()).native).toBe(exe());
+    expect(statusHooks(paths, { platform: 'win32' })).toMatchObject({ nativeAvailable: true, updateAvailable: false });
+    expect(statusHooks(paths, { platform: 'win32' }).hookRuntime).toMatchObject({ state: 'native' });
+  });
+
+  it('an isolated instance records no refusal in the shared hooks folder', async () => {
+    shipNative(goodLine());
+    await installHooksWithNative(paths, undefined, { suffixed: true, platform: 'win32', claudeVersions: async () => ['2.1.138 (Claude Code)'] });
+    expect(fs.existsSync(path.join(path.dirname(paths.bridgeDest), 'claude-exec-refused'))).toBe(false);
+  });
+
   it('Update moves node entries to exec form, once', async () => {
     installHooks(paths);
     shipNative(goodLine());
