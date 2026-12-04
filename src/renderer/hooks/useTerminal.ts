@@ -2599,7 +2599,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // it on webglUpgradeQueue. The first-resize gate (a fresh mount) and an
     // adoption's first fit both wait for it rather than fit the DOM cell.
     const webglUpgradePending = () => isVisibleRef.current && !!loadWebglRef.current && !webglAddonRef.current
-      && !webglBuildFailed && !webglContextPool.acquireWouldEvict(webglTokenRef.current);
+      && !webglBuildFailed && !webglContextPool.acquireWouldEvictShown(webglTokenRef.current);
     resizeGateRef.current?.dispose();
     const firstResizeGate = adopted || carry || wongttyModule || fixedGeometryRef.current
       ? null
@@ -5124,6 +5124,14 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     fit();
   }, [fixedCols, fixedRows, fit]);
 
+  // Tell the pool this terminal left the screen, so a shown terminal can take
+  // its context. A layout effect: one workspace switch hides some terminals
+  // and shows others in the same commit, and every layout effect runs before
+  // any passive one, so the reveals below already see these as hidden.
+  useLayoutEffect(() => {
+    if (!isVisible) webglContextPool.markHidden(webglTokenRef.current);
+  }, [isVisible]);
+
   // Manage WebGL lifecycle based on visibility.
   // Request a WebGL context when visible (GPU-accelerated rendering); a hidden
   // terminal keeps it until the pool evicts it. Also re-fit so a terminal
@@ -5175,13 +5183,15 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // pool bounds the live context count below Chromium's cap, so no
       // terminal is ever force-evicted into a blank pane.
       //
-      // A grant that would take another terminal's context is not asked for:
-      // the pane keeps the DOM renderer it was left with. Evicting on reveal
-      // rebuilt a renderer (~0.5 s, synchronous) before the pane could paint,
-      // on every step of cycling workspaces once terminals outnumber the
-      // budget; doing it a moment after the paint instead swapped renderers
-      // under the reader's eyes, and the two lay glyphs out up to a pixel
-      // apart. Such a pane takes a context on a later reveal once one is free.
+      // A grant that would take a SHOWN terminal's context is not asked for:
+      // the pane keeps the DOM renderer it was left with, and takes a context
+      // on a later reveal once one is free. Taking one on screen swapped
+      // renderers under the reader's eyes, and the two lay glyphs out up to a
+      // pixel apart. When the budget is full but a HIDDEN terminal holds a
+      // context, the pane takes that one through the queued build below (the
+      // hidden terminal drops to the DOM renderer, unseen). Without that, the
+      // newest workspace stayed on DOM on every reveal once terminals
+      // outnumber the budget, while hidden ones kept their contexts.
       //
       // A pane that holds no context yet (a cold-parked workspace remounting,
       // the first reveal after start) does not build one here either: that is
@@ -5218,7 +5228,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       if (
         loadWebglRef.current &&
         disposeWebglRef.current &&
-        !webglContextPool.acquireWouldEvict(token)
+        !webglContextPool.acquireWouldEvictShown(token)
       ) {
         if (webglAddonRef.current) {
           webglContextPool.acquire(token, loadWebglRef.current, disposeWebglRef.current);
@@ -5289,7 +5299,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
               !isVisibleRef.current ||
               !loadWebglRef.current ||
               !disposeWebglRef.current ||
-              webglContextPool.acquireWouldEvict(token)
+              webglContextPool.acquireWouldEvictShown(token)
             ) {
               show(true, true);
               return;
@@ -5364,7 +5374,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     }
     // Hidden: keep the WebGL context ("A hidden terminal KEEPS its WebGL
     // context", near the top of this file). The pool evicts it if a visible
-    // terminal needs the slot.
+    // terminal needs the slot, hidden terminals first (markHidden above).
   }, [isVisible, fit, startResync, sendResize]);
 
   // #766 — visibility-based size ownership. Report to the daemon whether this

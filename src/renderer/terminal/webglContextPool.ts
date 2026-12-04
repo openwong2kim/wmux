@@ -46,6 +46,9 @@ interface PoolEntry {
   budgeted: boolean;
   /** Monotonic last-touch counter for LRU ordering. Higher = more recent. */
   seq: number;
+  /** False once the terminal is hidden (markHidden); set again by its next
+   *  acquire. A hidden terminal's context can go to a shown one. */
+  shown: boolean;
 }
 
 /**
@@ -84,7 +87,7 @@ export class WebglContextPool {
   acquire(token: string, acquire: () => void, dispose: () => void): void {
     let entry = this.entries.get(token);
     if (!entry) {
-      entry = { acquire, dispose, granted: false, budgeted: true, seq: 0 };
+      entry = { acquire, dispose, granted: false, budgeted: true, seq: 0, shown: true };
       this.entries.set(token, entry);
     } else {
       // Refresh callbacks — a remount reuses the token with new closures.
@@ -92,6 +95,7 @@ export class WebglContextPool {
       entry.dispose = dispose;
     }
     entry.seq = ++this.seqCounter;
+    entry.shown = true;
     if (entry.granted) return;
 
     entry.budgeted = !this.isUnbudgeted();
@@ -100,6 +104,16 @@ export class WebglContextPool {
     }
     entry.granted = true;
     entry.acquire();
+  }
+
+  /**
+   * The terminal left the screen. It keeps its context, but a shown terminal
+   * that needs one takes a hidden terminal's first (see evictLruExcept).
+   * Safe to call for an unknown token.
+   */
+  markHidden(token: string): void {
+    const entry = this.entries.get(token);
+    if (entry) entry.shown = false;
   }
 
   /**
@@ -146,6 +160,20 @@ export class WebglContextPool {
     return this.grantedCount() >= this.max;
   }
 
+  /**
+   * Whether granting `token` now would take a SHOWN terminal's context: the
+   * budget is full and no hidden terminal holds one to give up. A grant that
+   * only takes a hidden terminal's context leaves every pane on screen as it
+   * is, so the caller can run it after the paint (webglUpgradeQueue).
+   */
+  acquireWouldEvictShown(token: string): boolean {
+    if (!this.acquireWouldEvict(token)) return false;
+    for (const [t, e] of this.entries) {
+      if (t !== token && e.granted && e.budgeted && !e.shown) return false;
+    }
+    return true;
+  }
+
   /** Number of terminals currently holding a live context of their own
    *  (unbudgeted grants hold none). */
   grantedCount(): number {
@@ -161,14 +189,19 @@ export class WebglContextPool {
     return out;
   }
 
+  /** Evicts the least-recently-used hidden terminal, or the least-recently-
+   *  used terminal when none is hidden. */
   private evictLruExcept(exceptToken: string): void {
     let victim: string | null = null;
     let victimSeq = Infinity;
+    let victimHidden = false;
     for (const [token, e] of this.entries) {
       if (!e.granted || !e.budgeted || token === exceptToken) continue;
-      if (e.seq < victimSeq) {
+      const hidden = !e.shown;
+      if (hidden !== victimHidden ? hidden : e.seq < victimSeq) {
         victimSeq = e.seq;
         victim = token;
+        victimHidden = hidden;
       }
     }
     if (victim === null) return; // nothing evictable (e.g. budget is 1)
