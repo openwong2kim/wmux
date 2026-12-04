@@ -2850,24 +2850,32 @@ export class DaemonPTYBridge extends EventEmitter {
       try {
         // By index: an entry leaves the queue only once its analysis finished.
         while (queue.length > 0) {
+          const chunk = queue[0];
+          running = chunk;
           try {
-            run(queue[0]);
+            run(chunk);
           } catch (error) {
             console.error(`[pty] ${sessionId}: output analysis failed: ${error instanceof Error ? error.message : String(error)}`);
           } finally {
             current = null;
-            release(queue.shift());
+            running = null;
+            // A drop() during the analysis already took it out of the queue.
+            if (queue[0] === chunk) queue.shift();
+            release(chunk);
           }
         }
       } finally {
         draining = false;
       }
     };
+    // The entry being analysed: a drop() during its analysis leaves its chunk
+    // to the drain, which releases it once the analysis returns.
+    let running: PendingChunk | null = null;
     // An entry leaving the queue lets go of its chunk; one it owns is disposed
     // here, exactly once. Unowned, the PTY callback still holds it and disposes it.
-    const release = (chunk: PendingChunk | undefined): void => {
-      const native = chunk?.native;
-      if (!chunk || !native) return;
+    const release = (chunk: PendingChunk): void => {
+      const native = chunk.native;
+      if (!native) return;
       chunk.native = undefined;
       if (chunk.owned) native.dispose();
     };
@@ -2879,7 +2887,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.analysis = {
       flush: drain,
       drop: () => {
-        for (const chunk of queue.splice(0)) release(chunk);
+        for (const chunk of queue.splice(0)) if (chunk !== running) release(chunk);
         if (scheduled) clearImmediate(scheduled);
         scheduled = null;
       },
@@ -2889,7 +2897,7 @@ export class DaemonPTYBridge extends EventEmitter {
     promptLog?.setBeforeRead(() => this.flushPendingDetection());
 
     // Store a chunk, queue its analysis, then forward it.
-    const store = (kind: 'live' | 'replay', data: string, at: number, byteLength: number, buf?: Buffer, nativeChunk?: NativeOutputChunk, keep?: () => void): void => {
+    const store = (kind: 'live' | 'replay', data: string, at: number, byteLength: number, buf?: Buffer, nativeChunk?: NativeOutputChunk, keep?: () => boolean): void => {
       // Detached sessions need retention/analysis, but no JS byte copy. Snapshot
       // tees and live clients subscribe to data and materialize exactly once.
       let delivery = buf;
@@ -2939,13 +2947,17 @@ export class DaemonPTYBridge extends EventEmitter {
       } finally {
         // Still queued as the callback ends (also when a listener threw): the
         // entry takes the chunk from the PTY, which would dispose it on return.
-        if (entry.native && keep) { keep(); entry.owned = true; }
+        // Refused (another listener owns it), the entry reads the text instead.
+        if (entry.native) {
+          if (keep?.()) entry.owned = true;
+          else entry.native = undefined;
+        }
       }
     };
     this.captureChunk = (data: string, buf: Buffer) => store('replay', data, Date.now(), buf.length, buf);
 
     // PTY data handler
-    const onOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => void) => {
+    const onOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => boolean) => {
       // Ahead of the mute check: a recovered session is muted at spawn, and
       // its startup query is exactly the one nobody else will answer.
       if (this.startupDa1) this.checkStartupDa1(data, ptyProcess);
@@ -2989,7 +3001,7 @@ export class DaemonPTYBridge extends EventEmitter {
         enqueue({ kind: 'muted', data, byteLength, end: ringBuffer.totalBytesWritten, at, stored: false });
         return;
       }
-      store('live', data, at, byteLength, buf, nativeChunk, nativeChunk && keep);
+      store('live', data, at, byteLength, buf, nativeChunk, keep);
     };
     const nativePty = ptyProcess as TerminalPty;
     const onDataDisposable = nativePty.onNativeData

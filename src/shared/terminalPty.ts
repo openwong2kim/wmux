@@ -11,9 +11,10 @@ export interface TerminalPty extends IPty {
   onInputDrain?: (listener: () => void) => { dispose(): void };
   /**
    * A chunk is disposed once its listeners return, unless one of them calls
-   * `keep`: that listener then owns it and disposes it itself, exactly once.
+   * `keep`: it returns true to the first caller only, which then owns the
+   * chunk and disposes it itself, exactly once.
    */
-  onNativeData?: (listener: (chunk: NativeOutputChunk, keep: () => void) => void) => { dispose(): void };
+  onNativeData?: (listener: (chunk: NativeOutputChunk, keep: () => boolean) => void) => { dispose(): void };
   dispose?: () => void;
   /** Names the session in this PTY's log lines; set by its owner (absent: the pid). */
   label?: string;
@@ -102,7 +103,7 @@ class RustPty implements TerminalPty {
   private readonly transport: NativeTransport;
   private readonly decoder = new StringDecoder('utf8');
   private readonly data = new Set<(data: string) => void>();
-  private readonly nativeData = new Set<(chunk: NativeOutputChunk, keep: () => void) => void>();
+  private readonly nativeData = new Set<(chunk: NativeOutputChunk, keep: () => boolean) => void>();
   readonly onNativeData?: TerminalPty['onNativeData'];
   private readonly exit = new Set<(event: { exitCode: number; signal?: number }) => void>();
   private readonly drain = new Set<() => void>();
@@ -262,7 +263,6 @@ class RustPty implements TerminalPty {
     let chunk: NativeOutputChunk | undefined;
     // Set once a listener takes the chunk (onNativeData's `keep`): it disposes it then.
     let kept = false;
-    const keep = () => { kept = true; };
     let bytesRead = 0;
     try {
       if (this.transport.readChunk) {
@@ -289,6 +289,7 @@ class RustPty implements TerminalPty {
       if (result.pendingInputBytes + this.queuedBytes < 4 * 1024 * 1024) for (const listener of this.drain) listener();
       if (chunk) {
         if (chunk.byteLength) {
+          const keep = () => !kept && (kept = true);
           for (const listener of this.nativeData) listener(chunk, keep);
           if (this.data.size) { const text = chunk.text; for (const listener of this.data) listener(text); }
         }

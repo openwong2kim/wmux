@@ -337,12 +337,26 @@ describe('native output chunks', () => {
   it('a chunk kept by a listener that then throws is still left to it', async () => {
     const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
     chunkTransport(chunk);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+      const exit = vi.fn(); pty.onExit(exit);
+      // A refused copy ends only this session; the pump handles it, so nothing escapes.
+      pty.onNativeData?.((_value, keep) => { keep(); throw nativeAllocError('ALLOC_FAILED: could not allocate 4 bytes for a viewer copy'); });
+      await tick(); await tick();
+      expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: 1 });
+      expect(chunk.dispose).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
+  });
+  it('only the first listener to keep a chunk owns it', async () => {
+    const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
+    chunkTransport(chunk);
     const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
-    const failure = new Error('listener failed');
-    pty.onNativeData?.((_value, keep) => { keep(); throw failure; });
-    const uncaught = new Promise<unknown>((resolve) => process.once('uncaughtException', resolve));
+    const granted: boolean[] = [];
+    pty.onNativeData?.((_value, keep) => { granted.push(keep()); });
+    pty.onNativeData?.((_value, keep) => { granted.push(keep()); });
     await tick(); await tick();
-    expect(await uncaught).toBe(failure);
+    expect(granted).toEqual([true, false]);
     expect(chunk.dispose).not.toHaveBeenCalled();
   });
   function chunkTransport(chunk: object) {

@@ -45,7 +45,7 @@ class Chunks {
 
 /** A Rust-backed PTY that hands chunks over as terminalPty's pump does. */
 function nativePty(chunks: Chunks) {
-  let listener: ((chunk: NativeOutputChunk, keep: () => void) => void) | null = null;
+  let listener: ((chunk: NativeOutputChunk, keep: () => boolean) => void) | null = null;
   let exit: ((e: { exitCode: number }) => void) | null = null;
   const writes: string[] = [];
   const pty = {
@@ -61,7 +61,7 @@ function nativePty(chunks: Chunks) {
     feed(text: string): NativeOutputChunk {
       const chunk = chunks.make(text);
       let kept = false;
-      try { listener?.(chunk, () => { kept = true; }); } finally { if (!kept) chunk.dispose(); }
+      try { listener?.(chunk, () => !kept && (kept = true)); } finally { if (!kept) chunk.dispose(); }
       return chunk;
     },
     exit: () => exit?.({ exitCode: 0 }),
@@ -173,6 +173,14 @@ describe.runIf(available || promised)('DaemonPTYBridge: native chunk ownership',
     settle();
     expect(fed).toEqual([a]);
     expect(chunks.disposals.get(b)).toBe(1);
+  });
+
+  it('a chunk whose session is cleaned up during its own analysis is read before it is disposed', () => {
+    // The activity edge fires inside the chunk's analysis, before the interpreter reads it.
+    bridge.once('active', () => bridge.cleanup());
+    const a = pty.feed('x'.repeat(3000));
+    settle();
+    expect(fed).toEqual([a]);
   });
 
   it('muted output is not kept, and its replay is read from its text', () => {
