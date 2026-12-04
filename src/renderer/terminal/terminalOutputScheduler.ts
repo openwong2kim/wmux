@@ -217,7 +217,8 @@ const syncFrames = new Map<SchedulableTerminal, SyncFrameState>();
  *  drain deletes the entry. */
 const escapeCarry = new Map<SchedulableTerminal, string>();
 let drainTimer: ReturnType<typeof setTimeout> | null = null;
-let drainDelayMs: number | null = null;
+/** When the armed drain fires, on the `now()` clock. */
+let drainDueAt: number | null = null;
 /** One-shot diagnostic latch — see the retention branch in writeTerminalOutput. */
 let retentionEngagedLogged = false;
 /** Per-terminal escape state over every write of a retention-enabled pane,
@@ -272,27 +273,37 @@ function withinInteractiveWindow(terminal: SchedulableTerminal): boolean {
  *  on the other panes' batched output. */
 function scheduleForegroundDrain(terminal: SchedulableTerminal): void {
   const t = now();
-  lastStreamAt.set(terminal, t);
+  const interactive = withinInteractiveWindow(terminal);
+  // Echo is not streaming: a pane being typed into is no one's peer.
+  if (interactive) lastStreamAt.delete(terminal);
+  else lastStreamAt.set(terminal, t);
   let peers = false;
   for (const [other, at] of lastStreamAt) {
     if (t - at >= STREAMING_PEER_WINDOW_MS) lastStreamAt.delete(other);
     else if (other !== terminal) peers = true;
   }
   if (!peers) scheduleDrain(0);
-  else if (withinInteractiveWindow(terminal)) drainInteractiveSoon(terminal);
+  else if (interactive) drainInteractiveSoon(terminal);
   else scheduleDrain(SHARED_TICK_MS - (t % SHARED_TICK_MS));
 }
 
 const interactiveDrains = new Set<SchedulableTerminal>();
 let interactiveDrainTimer: ReturnType<typeof setTimeout> | null = null;
+let interactiveDrainDueAt: number | null = null;
 
 /** On the next task, hand these terminals' queued output to xterm under the
  *  drain budgets, and nothing else's: the other panes keep their tick. */
 function drainInteractiveSoon(terminal: SchedulableTerminal, delayMs = 0): void {
   interactiveDrains.add(terminal);
-  if (interactiveDrainTimer !== null) return;
+  const dueAt = now() + delayMs;
+  if (interactiveDrainTimer !== null) {
+    if (interactiveDrainDueAt !== null && interactiveDrainDueAt <= dueAt) return;
+    clearTimeout(interactiveDrainTimer);
+  }
+  interactiveDrainDueAt = dueAt;
   interactiveDrainTimer = setTimeout(() => {
     interactiveDrainTimer = null;
+    interactiveDrainDueAt = null;
     const startedAt = now();
     let writes = 0;
     const left: SchedulableTerminal[] = [];
@@ -320,13 +331,15 @@ function drainInteractiveSoon(terminal: SchedulableTerminal, delayMs = 0): void 
  *  serves every queued terminal, so a later request must never push out a drain
  *  that was already due sooner. */
 function scheduleDrain(delayMs: number): void {
+  const dueAt = now() + delayMs;
   if (drainTimer !== null) {
-    // Keep the earlier deadline; only reschedule when the new request is sooner.
-    if (drainDelayMs !== null && drainDelayMs <= delayMs) return;
+    // Keep the earlier deadline (compared as times, not as delays from now);
+    // only reschedule when the new request is due sooner.
+    if (drainDueAt !== null && drainDueAt <= dueAt) return;
     clearTimeout(drainTimer);
   }
   drainTimer = setTimeout(drainQueuedOutput, delayMs);
-  drainDelayMs = delayMs;
+  drainDueAt = dueAt;
 }
 
 /** Fetch this terminal's queue entry, creating an empty one on first write.
@@ -503,7 +516,7 @@ function takeNextEntry(): QueueEntry | null {
  */
 function drainQueuedOutput(): void {
   drainTimer = null;
-  drainDelayMs = null;
+  drainDueAt = null;
   const startedAt = now();
   let writes = 0;
   // Foreground/priority backlog drains at the higher write budget so demoted
@@ -674,7 +687,7 @@ function releaseHeldWithSyntheticEnd(terminal: SchedulableTerminal, entry: Queue
   entry.heldForSync = false;
   entry.priority = true;
   closeHeldFrameWithSyntheticEnd(terminal, entry);
-  scheduleDrain(0);
+  scheduleForegroundDrain(terminal);
 }
 
 /** Arm the bounded safety timer ONCE, at frame open. The deadline is absolute
@@ -791,6 +804,8 @@ export function writeTerminalOutput(
   // outright. NOTE: an exit-marker line written by useTerminal after an
   // overflow is lost with the backlog — the daemon resync replays the PTY's
   // real final output instead.
+  // A pane writing while hidden is no longer anyone's streaming peer.
+  if (!options.foreground) lastStreamAt.delete(terminal);
   if (!options.foreground && options.retainWhenHidden) {
     if (dirtyTerminals.has(terminal)) return;
     // A pane going hidden mid-frame abandons any open sync hold: retention now
@@ -1022,6 +1037,7 @@ export function isTerminalRetained(terminal: SchedulableTerminal): boolean {
  *  screen, so the owner discards and defers to a reveal-time resync). */
 export function markTerminalDirty(terminal: SchedulableTerminal): void {
   clearSyncFrame(terminal);
+  lastStreamAt.delete(terminal);
   queue.delete(terminal);
   dirtyTerminals.add(terminal);
   escapeCarry.delete(terminal);
@@ -1046,11 +1062,12 @@ export function __resetTerminalOutputSchedulerForTests(): void {
     clearTimeout(drainTimer);
     drainTimer = null;
   }
-  drainDelayMs = null;
+  drainDueAt = null;
   if (interactiveDrainTimer !== null) {
     clearTimeout(interactiveDrainTimer);
     interactiveDrainTimer = null;
   }
+  interactiveDrainDueAt = null;
   interactiveDrains.clear();
   for (const state of syncFrames.values()) {
     if (state.safetyTimer) clearTimeout(state.safetyTimer);

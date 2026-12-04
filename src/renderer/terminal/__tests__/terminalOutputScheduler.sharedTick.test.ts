@@ -79,18 +79,51 @@ describe('the shared render tick', () => {
     expect(b.writes.at(-1)).toEqual({ at: TICK, data: 'b-more' });
   });
 
-  it('keeps a hidden pane on its background cadence', () => {
+  it('never pushes an earlier drain back for a later tick (a hidden pane keeps its 50 ms)', () => {
     const a = makeTerminal();
     const b = makeTerminal();
     const hidden = makeTerminal();
-    writeTerminalOutput(a, 'a', { foreground: true });
-    writeTerminalOutput(b, 'b', { foreground: true });
-    writeTerminalOutput(hidden, 'h', { foreground: false });
-    vi.advanceTimersByTime(49);
-    // The hidden pane rides the visible panes' drain when one runs first; it is
-    // never held longer than its own 50 ms window, and never counts as a peer.
+    writeTerminalOutput(a, 'a1', { foreground: true });
     vi.advanceTimersByTime(1);
-    expect(text(hidden)).toBe('h');
+    writeTerminalOutput(b, 'b1', { foreground: true });
+    vi.advanceTimersByTime(34);
+    // t=35: a hidden pane's chunk is due at 85.
+    writeTerminalOutput(hidden, 'h', { foreground: false });
+    vi.advanceTimersByTime(35);
+    // t=70: A streams with B as its peer; its tick (99) is later than 85.
+    writeTerminalOutput(a, 'a2', { foreground: true });
+    vi.advanceTimersByTime(40);
+    expect(hidden.writes).toEqual([{ at: 85, data: 'h' }]);
+    expect(a.writes.at(-1)).toEqual({ at: 85, data: 'a2' });
+  });
+
+  it('puts a frame released at its safety deadline on the tick, not on everyone at once', () => {
+    const a = makeTerminal();
+    const b = makeTerminal();
+    writeTerminalOutput(b, 'b', { foreground: true });
+    vi.advanceTimersByTime(1);
+    // A opens a frame whose END never arrives; B keeps streaming.
+    writeTerminalOutput(a, '\x1b[?2026hstuck', { foreground: true });
+    for (let t = 1; t < 300; t += 30) {
+      writeTerminalOutput(b, '.', { foreground: true });
+      vi.advanceTimersByTime(30);
+    }
+    // Released at 251 (250 ms after it opened), drained on the next tick, 264.
+    expect(a.writes[0].at).toBe(264);
+    expect(text(a)).toBe('\x1b[?2026hstuck\x1b[?2026l');
+  });
+
+  it('does not count a pane being typed into as a streaming peer', () => {
+    const a = makeTerminal();
+    const b = makeTerminal();
+    noteTerminalInput(a);
+    // A large echo or redraw goes through A's queue while the user types.
+    writeTerminalOutput(a, 'y'.repeat(70 * 1024), { foreground: true });
+    vi.advanceTimersByTime(1);
+    writeTerminalOutput(b, 'b', { foreground: true });
+    vi.advanceTimersByTime(0);
+    // B is the only pane streaming: it drains on the next task.
+    expect(b.writes).toEqual([{ at: 1, data: 'b' }]);
   });
 
   it('does not count a hidden pane as a streaming peer', () => {
