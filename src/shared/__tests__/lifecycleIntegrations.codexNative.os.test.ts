@@ -140,7 +140,8 @@ beforeEach(() => {
   process.env.USERPROFILE = home;
   process.env.HOME = home;
   delete process.env.WMUX_DATA_SUFFIX;
-  if (isWin) process.env.NODE_OPTIONS = `${saved.NODE_OPTIONS ?? ''} --require "${PRELOAD}"`.trim();
+  // Forward slashes: NODE_OPTIONS reads a backslash inside quotes as an escape.
+  if (isWin) process.env.NODE_OPTIONS = `${saved.NODE_OPTIONS ?? ''} --require "${PRELOAD.replace(/\\/g, '/')}"`.trim();
 });
 
 afterEach(() => {
