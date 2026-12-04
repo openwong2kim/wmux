@@ -72,3 +72,20 @@ describe('fencedRead', () => {
     expect(reads).toBe(8);
   });
 });
+
+describe('fencedRead hold', () => {
+  it('gives hold the time the fence was taken, and keeps a held kind the newest', async () => {
+    const owner = {};
+    const seen: Array<[string, number]> = [];
+    await fencedRead(owner, 'text-tail:fleet:0', 'f1', async () => 'kept', () => ({ fence: 'f1', at: 123 }));
+    const hold = (fence: string, at: number) => { seen.push([fence, at]); return true; };
+    expect(await fencedRead(owner, 'text-tail:fleet:0', 'f2', async () => 'fresh', () => 'f2', hold)).toBe('kept');
+    expect(seen).toEqual([['f1', 123]]);
+    // Six other kinds after a held read: the held kind, used last, is not the one dropped.
+    for (let i = 0; i < 5; i++) await fencedRead(owner, `text:${i}`, 'x', async () => i, () => 'x');
+    expect(await fencedRead(owner, 'text-tail:fleet:0', 'f3', async () => 'fresh', () => 'f3', hold)).toBe('kept');
+    await fencedRead(owner, 'text:5', 'x', async () => 5, () => 'x');
+    expect(await fencedRead(owner, 'text-tail:fleet:0', 'f4', async () => 'fresh', () => 'f4', hold)).toBe('kept');
+  });
+});
+

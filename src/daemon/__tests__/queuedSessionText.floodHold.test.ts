@@ -28,8 +28,8 @@ function session(): TextReadSession {
 }
 const table = (s: TextReadSession) => ({ getSession: (id: string) => (id === 'pane' ? s : undefined) });
 
-/** One screenful naming `frame` after `kib` KiB of redraw: 400 KiB per 100 ms or per 750 ms poll is a flood. */
-function flood(s: TextReadSession, kib = 400): number {
+/** One screenful naming `frame` after `kib` KiB of redraw: 600 KiB per 100 ms or per 750 ms poll is a flood. */
+function flood(s: TextReadSession, kib = 600): number {
   frame++;
   const screen = `\x1b[H\x1b[2Jframe ${frame}\r\n`;
   const pad = `\x1b[5;1H${'y'.repeat(70)}`.repeat(Math.ceil((kib * 1024) / 77));
@@ -44,20 +44,20 @@ describe('display reads while a pane floods', () => {
   it('answer the previous read while output streams, and read again the moment it pauses', async () => {
     const s = session();
     const first = flood(s);
-    expect(firstRow(await queuedTextTail(table(s), 'pane', 24, 'fleet'))).toBe(`frame ${first}`);
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 0, 'fleet'))).toBe(`frame ${first}`);
     const held = screenReadCounters()['text-tail']?.held ?? 0;
 
     clock += 100;
     flood(s);
     // Still flooding: the kept answer, no parse.
-    expect(firstRow(await queuedTextTail(table(s), 'pane', 24, 'fleet'))).toBe(`frame ${first}`);
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 0, 'fleet'))).toBe(`frame ${first}`);
     expect(screenReadCounters()['text-tail'].held).toBe(held + 1);
     expect(tailReadCounters().fleet.reads).toBe(1);
 
     // Output pauses: the next read is fresh.
     const last = flood(s);
     clock += FLOOD_PAUSE_MS;
-    expect(firstRow(await queuedTextTail(table(s), 'pane', 24, 'fleet'))).toBe(`frame ${last}`);
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 0, 'fleet'))).toBe(`frame ${last}`);
     expect(tailReadCounters().fleet.reads).toBe(2);
   });
 
@@ -66,7 +66,7 @@ describe('display reads while a pane floods', () => {
     const polls = Math.ceil(FLOOD_REFRESH_MS / 750) + 1; // Fleet polls every 750 ms; the last lands past the window
     for (let i = 0; i < polls; i++) {
       flood(s);
-      await queuedTextTail(table(s), 'pane', 24, 'fleet');
+      await queuedTextTail(table(s), 'pane', 0, 'fleet');
       await queuedScreenTail(table(s), 'pane', 'stallwatch');
       clock += 750;
     }
@@ -90,21 +90,37 @@ describe('display reads while a pane floods', () => {
 });
 
 describe('holdWhileFlooding', () => {
-  it('holds only for fast output, at the kept size, inside the refresh window, before a pause', () => {
+  it('holds only for a fast, large flood, at the kept size and screen, inside the refresh window, before a pause', () => {
     const s = session();
     flood(s);
     const keptAt = clock;
-    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}`;
+    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}:main`;
     // Nothing written since the kept read: parse (it is a cache hit anyway).
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
     clock += 750;
     flood(s, 4); // 4 KiB in 750 ms: an agent typing, not a flood
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
-    flood(s); // now 404 KiB in 750 ms
+    flood(s, 300); // 304 KiB: fast, but under the floor, so a read again is cheap
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
+    flood(s); // 904 KiB in 750 ms
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(true);
     expect(holdWhileFlooding(s, keptFence, keptAt, clock + FLOOD_PAUSE_MS)).toBe(false);
     expect(holdWhileFlooding(s, keptFence, keptAt, keptAt + FLOOD_REFRESH_MS)).toBe(false);
     s.meta.cols = 100;
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
+  });
+
+  it('reads again when the pane switches to the alternate screen mid-flood', () => {
+    const s = session();
+    flood(s);
+    const keptAt = clock;
+    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}:main`;
+    clock += 100;
+    flood(s);
+    expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(true);
+    const alt = Buffer.from('\x1b[?1049h', 'utf8');
+    s.ringBuffer.write(alt);
+    (s.bridge.outputModes as OutputModeTracker).feed(alt.toString('utf8'), s.ringBuffer.totalBytesWritten);
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
   });
 });

@@ -61,6 +61,8 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
   // Already gone: the answer the job would give at its turn, without the wait.
   if (!pinned) return Promise.resolve(null);
   let readAt: string | null = null;
+  // When readAt's bytes were counted: a held read measures the output rate from here.
+  let readAtTime = 0;
   const queued = () => {
     const askedAt = performance.now();
     return enqueueSnapshotJob(async () => {
@@ -68,6 +70,7 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
       // `read` copies the ring before its first await, so this names exactly
       // the bytes and size the answer describes.
       readAt = readFence(pinned);
+      readAtTime = performance.now();
       const answer = read(pinned);
       // A ring that failed to wake read only its pending bytes: answer, but
       // don't keep it, or it would stand once the stored history reads again.
@@ -83,10 +86,11 @@ function queuedSessionRead<T extends TextSnapshotOutcome>(
     if (!answer) return queued();
     if (sessions.getSession(sessionId) !== pinned) return null;
     readAt = answer.fence;
+    readAtTime = performance.now();
     return answer.outcome;
   };
   if (!reuse) return attempt();
-  return fencedRead(pinned, kind, readFence(pinned), attempt, (outcome) => (outcome?.ok ? readAt : null),
+  return fencedRead(pinned, kind, readFence(pinned), attempt, (outcome) => (outcome?.ok && readAt !== null ? { fence: readAt, at: readAtTime } : null),
     display ? (keptFence, keptAt) => holdWhileFlooding(pinned, keptFence, keptAt, performance.now()) : undefined);
 }
 
@@ -96,15 +100,18 @@ export const FLOOD_PAUSE_MS = 250;
 export const FLOOD_REFRESH_MS = 5_000;
 /** Output at least this fast since the kept read is a flood (an agent's token stream is a few KiB/s). */
 export const FLOOD_BYTES_PER_SECOND = 256 * 1024;
+/** And at least this much of it, twice the tail window: less than that is cheap to read again. */
+export const FLOOD_MIN_BYTES = 512 * 1024;
 
 /**
  * A display read (Fleet's preview, a terminal read, StallWatch's estimate)
  * answers the session's previous read of its kind instead of parsing again
  * while the pane floods: output is still arriving, at FLOOD_BYTES_PER_SECOND
- * or more since that read, so a parse would replay the ring (8 MiB by
+ * or more and FLOOD_MIN_BYTES at least since that read's bytes were counted
+ * (`keptAt`), so a parse would replay the ring (8 MiB by
  * default) for an answer already stale when it lands. Under a steady flood
  * this was a whole-ring parse per poll. It holds only at the size and modes
- * the kept read was taken at, and for FLOOD_REFRESH_MS at most, so a long
+ * and screen the kept read was taken at, and for FLOOD_REFRESH_MS at most, so a long
  * flood still refreshes. The first read after FLOOD_PAUSE_MS of quiet parses
  * again. Never for a gate: those readers pass no `display`.
  */
@@ -117,7 +124,7 @@ export function holdWhileFlooding(session: TextReadSession, keptFence: string, k
     && fence.slice(fence.indexOf(':')) === keptFence.slice(cut)
     && now - keptAt < FLOOD_REFRESH_MS
     && now - ring.lastWriteAt < FLOOD_PAUSE_MS
-    && written >= FLOOD_BYTES_PER_SECOND * (now - keptAt) / 1000;
+    && written >= Math.max(FLOOD_MIN_BYTES, FLOOD_BYTES_PER_SECOND * (now - keptAt) / 1000);
 }
 
 /** The deepest text read kept for reuse: deeper ones are rare and large. */
@@ -125,7 +132,8 @@ const REUSE_MAX_SCROLLBACK = 2000;
 
 function readFence(session: TextReadSession): string {
   const { ringBuffer, meta, bridge } = session;
-  return `${ringBuffer.totalBytesWritten}:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}`;
+  // The alternate screen is in it too: a tracker switches screens without becoming another tracker.
+  return `${ringBuffer.totalBytesWritten}:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}:${bridge.outputModes?.altScreen ? 'alt' : 'main'}`;
 }
 
 /**
