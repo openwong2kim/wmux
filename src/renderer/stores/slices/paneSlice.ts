@@ -742,6 +742,30 @@ export function teardownPaneScopedState(state: StoreState, wsId: string, leafId:
   if (state.zoomedPaneId === leafId) state.zoomedPaneId = null;
 }
 
+/**
+ * How stale a byte-'running' stamp (`surfaceActivityAt`) may be left before
+ * markSurfaceRunning writes it again. Its readers are all coarser: the
+ * activity clock ticks every 2 s and decays 'running' after HOOK_RUNNING_TTL_MS
+ * (120 s), idle time shows after a minute in whole minutes, and prompt-cache
+ * warmth runs for minutes. Picking the most recently active pane (Composer)
+ * can only differ between panes stamped within this window of each other.
+ */
+export const RUNNING_STAMP_RESOLUTION_MS = 1_000;
+
+/**
+ * The exact time of each pane's latest byte-'running' stamp, including the ones
+ * markSurfaceRunning did not write to the store, per store (keyed by its `set`).
+ * Not state: nothing renders from it. clearSurfaceAgent reads it, because
+ * whether a stamp is newer than a liveness snapshot is a comparison finer than
+ * RUNNING_STAMP_RESOLUTION_MS.
+ */
+const latestRunningAtByStore = new WeakMap<object, Map<string, number>>();
+function latestRunningAt(set: object): Map<string, number> {
+  let map = latestRunningAtByStore.get(set);
+  if (!map) latestRunningAtByStore.set(set, (map = new Map()));
+  return map;
+}
+
 export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]], [], PaneSlice> = (set, get) => ({
   paneNotificationRing: {},
 
@@ -828,7 +852,11 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     // main's settle edges withdraw it when the agent really is gone.
     const at = state.surfaceActivityAt[ptyId];
     if (evidenceBefore !== undefined && at !== undefined && at <= evidenceBefore) {
-      delete state.surfaceActivityAt[ptyId];
+      // A running stamp left unwritten under RUNNING_STAMP_RESOLUTION_MS may
+      // be the newer evidence: it is written now instead of dropped.
+      const latest = latestRunningAt(set).get(ptyId);
+      if (latest !== undefined && latest > evidenceBefore) state.surfaceActivityAt[ptyId] = latest;
+      else delete state.surfaceActivityAt[ptyId];
     }
     const mates = state.surfaceTeammatesAt[ptyId];
     if (evidenceBefore !== undefined && mates !== undefined && mates <= evidenceBefore) {
@@ -1001,17 +1029,28 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     delete state.surfaceQuestionSeen[ptyId];
   }),
 
-  markSurfaceRunning: (ptyId) => set((state: StoreState) => {
+  markSurfaceRunning: (ptyId) => {
     if (!ptyId) return;
-    // Byte-based 'running' with no tool name: stamp only the freshness clock,
-    // NOT the activity string (leave the card's raw-tail fallback in place).
-    state.surfaceActivityAt[ptyId] = Date.now();
-    // Bytes are moving in this pane — it is not sitting on an unanswered
-    // question. Same reasoning as setSurfaceActivity; this is the path that
-    // covers agents with no tool hooks at all.
-    delete state.surfacePendingQuestion[ptyId];
-    delete state.surfaceQuestionSeen[ptyId];
-  }),
+    // A busy pane is stamped several times a second, and every write notifies
+    // every store subscriber. A stamp under RUNNING_STAMP_RESOLUTION_MS old,
+    // with no question to clear, changes nothing any reader can see (see the
+    // constant), so it is not written.
+    const now = Date.now();
+    latestRunningAt(set).set(ptyId, now);
+    const prev = get();
+    const age = now - (prev.surfaceActivityAt[ptyId] ?? -Infinity);
+    if (age >= 0 && age < RUNNING_STAMP_RESOLUTION_MS && !(ptyId in prev.surfacePendingQuestion) && !(ptyId in prev.surfaceQuestionSeen)) return;
+    set((state: StoreState) => {
+      // Byte-based 'running' with no tool name: stamp only the freshness clock,
+      // NOT the activity string (leave the card's raw-tail fallback in place).
+      state.surfaceActivityAt[ptyId] = now;
+      // Bytes are moving in this pane — it is not sitting on an unanswered
+      // question. Same reasoning as setSurfaceActivity; this is the path that
+      // covers agents with no tool hooks at all.
+      delete state.surfacePendingQuestion[ptyId];
+      delete state.surfaceQuestionSeen[ptyId];
+    });
+  },
 
   markSurfaceTeammatesWorking: (ptyId) => set((state: StoreState) => {
     if (!ptyId) return;
