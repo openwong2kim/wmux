@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { ChatV2TerminalProcess } from '../../../shared/chatv2/ipc';
 import { useT } from '../../hooks/useT';
+import { focusPaneByPtyId } from '../../hooks/useNotificationListener';
+import { useStore } from '../../stores';
+import { ptyPaneTag } from '../../utils/paneNaming';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import { getChatV2Bridge } from './bridge';
@@ -12,11 +16,13 @@ interface PaneMove {
   processes: ChatV2TerminalProcess[];
   /** Why the last check or move failed; '' for none. */
   error: string;
+  /** The pane that holds the conversation when the last failure says so; '' for none. */
+  holderPaneId: string;
   /** Started from the terminal projection (a TUI to stop), not from a handed-off chat. */
   fromProjection: boolean;
 }
 
-const IDLE: PaneMove = { phase: 'idle', processes: [], error: '', fromProjection: false };
+const IDLE: PaneMove = { phase: 'idle', processes: [], error: '', holderPaneId: '', fromProjection: false };
 // Kept per pane above the views: stopping the TUI swaps the projection for
 // another view, and the move (its dialog, a failure after the stop) must
 // outlive that swap.
@@ -36,6 +42,27 @@ function subscribe(listener: () => void): () => void {
 /** The pane's move into chat: its phase, and why it last failed. */
 export function usePaneMove(paneId: string | undefined): PaneMove {
   return useSyncExternalStore(subscribe, () => (paneId ? moves.get(paneId) ?? IDLE : IDLE));
+}
+
+/**
+ * Why the pane's last move failed. When another pane holds the conversation
+ * and it is open in this window, names it (`#w1-2` in its workspace) and
+ * offers to go to it; otherwise the daemon's own words.
+ */
+export function MoveError({ paneId, linkClassName }: { paneId: string; linkClassName?: string }) {
+  const t = useT();
+  const { error, holderPaneId } = usePaneMove(paneId);
+  const holder = useStore(useShallow((s) => (holderPaneId ? ptyPaneTag(s.workspaces, holderPaneId) : null)));
+  if (!error) return null;
+  if (!holder) return <>{error}</>;
+  return (
+    <>
+      {t('chat.heldByPane', { pane: holder.tag, workspace: holder.workspace })}{' '}
+      <button type="button" className={linkClassName} onClick={() => focusPaneByPtyId(() => useStore.getState(), holderPaneId)} data-continue-in-chat-holder>
+        {t('chat.goToHolder')}
+      </button>
+    </>
+  );
 }
 
 /**
@@ -61,10 +88,10 @@ export function ContinueInChat({ paneId, tombstone = false, className }: {
   if (!bridge || (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32')) return null;
 
   const check = async () => {
-    setMove(paneId, { phase: 'checking', error: '', fromProjection: !tombstone });
+    setMove(paneId, { phase: 'checking', error: '', holderPaneId: '', fromProjection: !tombstone });
     const result = await bridge.call('fromTerminal', { paneId, preview: true }).catch(() => null);
     if (!result?.ok) {
-      setMove(paneId, { phase: 'idle', error: result ? result.error.message : t('chat.continueInChatFailed') });
+      setMove(paneId, { phase: 'idle', error: result ? result.error.message : t('chat.continueInChatFailed'), holderPaneId: result?.error.holderPaneId ?? '' });
       return;
     }
     setMove(paneId, { phase: 'confirm', processes: result.processes ?? [] });
@@ -77,7 +104,8 @@ export function ContinueInChat({ paneId, tombstone = false, className }: {
       setPhase('idle');
       return;
     }
-    setMove(paneId, { phase: 'idle', error: result && !result.ok ? result.error.message : t('chat.continueInChatFailed') });
+    const failed = result && !result.ok ? result.error : null;
+    setMove(paneId, { phase: 'idle', error: failed ? failed.message : t('chat.continueInChatFailed'), holderPaneId: failed?.holderPaneId ?? '' });
     // The pane's record may have changed (a tombstone put back): ask again.
     void bridge.call('bindingForPane', { paneId }).then((answer) => { if (answer.ok) setKnownBinding(paneId, answer.binding); }, () => undefined);
   };

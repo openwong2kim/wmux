@@ -300,6 +300,8 @@ export const ko = {
   'chat.continueInChatSurvivors': "백그라운드로 띄운 서버처럼 이미 Claude의 프로세스 트리를 벗어난 프로세스는 계속 실행됩니다.",
   'chat.continueInChatMcp': "{name} (MCP 서버)",
   'chat.continueInChatFailed': "채팅으로 이어가지 못했습니다.",
+  'chat.heldByPane': "이 대화는 {pane}({workspace})에서 열려 있습니다.",
+  'chat.goToHolder': "그 판으로 가기",
   'chat.scrollToBottom': '최신 메시지로 이동',
   'chat.empty': "다음 메시지를 기다립니다",
   'chat.emptyHint': "이 세션의 메시지가 여기에 표시됩니다.",
