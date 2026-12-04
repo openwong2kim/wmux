@@ -162,6 +162,28 @@ describe('IdleRiseTracker', () => {
     expect(t.all()['acc-1']).toEqual([expect.objectContaining({ from: T0, to: T0 + 90 * MIN, points: 11 })]);
   });
 
+  it('keeps an open Claude turn as work when the pane names another agent mid-turn', () => {
+    const { t, at } = tracker();
+    t.notePaneAccount('p1', 'acc-1');
+    at(10); t.noteStatus('p1', 'running', 'Claude Code');
+    at(15); t.noteStatus('p1', undefined, 'Codex');
+    at(20); t.noteStatus('p1', 'complete', undefined);
+    expect(t.workSpans()).toEqual([{ start: T0 + 10 * MIN, end: T0 + 20 * MIN, account: 'acc-1' }]);
+  });
+
+  it('stores a rise only once work starting within the settle time could have been seen', () => {
+    const { t, at } = tracker();
+    t.notePaneAccount('p1', 'acc-1');
+    at(62);
+    t.noteTrail('acc-1', [s(0, 20), s(60, 26)]);
+    expect(t.all()['acc-1']).toBeUndefined();
+    // A turn starts 5 minutes after the rise's last reading: its settle covers it.
+    at(65); t.noteStatus('p1', 'running', 'Claude Code');
+    at(80); t.noteStatus('p1', 'complete', undefined);
+    at(120); t.noteTrail('acc-1', [s(0, 20), s(60, 26)]);
+    expect(t.all()['acc-1']).toBeUndefined();
+  });
+
   it('closes a background run that never reported its end', () => {
     const { t, at } = tracker();
     at(0);

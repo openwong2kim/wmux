@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { IdleRiseList, IdleRiseRecord } from '../../../shared/idleRise';
 import { useT } from '../../hooks/useT';
+import { getLocale } from '../../i18n';
 
 /** A rise older than this is no longer shown on the row (it stays on disk). */
 export const IDLE_RISE_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -47,11 +48,12 @@ export function idleRiseSpan(from: number, to: number, nowMs: number, locale?: s
  */
 export function IdleRiseLine({ records, prefix }: { records: readonly ShownRecord[] | undefined; prefix?: string }): React.ReactElement | null {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  /** The report last copied: "Copied" shows only while that report is the one on the row. */
+  const [copied, setCopied] = useState<string | null>(null);
   const now = Date.now();
   const r = latestIdleRise(records, now);
   if (!r) return null;
-  const text = t('accounts.idleRiseLine', { window: r.window, points: r.points, span: idleRiseSpan(r.from, r.to, now) });
+  const text = t('accounts.idleRiseLine', { window: r.window, points: r.points, span: idleRiseSpan(r.from, r.to, now, getLocale()) });
   return (
     <span className="text-[11px] text-[var(--text-sub)] tabular-nums" title={t('accounts.idleRiseTitle')} data-account-idle-rise={r.account}>
       {prefix ? `${prefix}: ` : ''}{text}
@@ -60,11 +62,12 @@ export function IdleRiseLine({ records, prefix }: { records: readonly ShownRecor
         type="button"
         className="underline underline-offset-2 text-[var(--text-main)] hover:text-[var(--text-main)]"
         onClick={() => {
-          void navigator.clipboard.writeText(r.report).then(() => setCopied(true)).catch(() => setCopied(false));
+          const report = r.report;
+          void navigator.clipboard.writeText(report).then(() => setCopied(report)).catch(() => setCopied(null));
         }}
         data-account-idle-rise-copy={r.account}
       >
-        {copied ? t('accounts.idleRiseCopied') : t('accounts.idleRiseCopy')}
+        {copied === r.report ? t('accounts.idleRiseCopied') : t('accounts.idleRiseCopy')}
       </button>
     </span>
   );

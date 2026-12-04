@@ -151,7 +151,7 @@ function isoMinute(ms: number): string {
 /** The plain-text report "Copy details" puts on the clipboard (English: it goes into bug reports). */
 export function idleRiseReport(record: IdleRiseRecord, accountLabel: string, wmuxVersion: string): string {
   return [
-    'Claude usage rose while no wmux agent was working',
+    'Claude usage rose while no wmux Claude agent was working on this account',
     `Account: ${labelWithoutEmail(accountLabel)}`,
     `Window: ${record.window === '5h' ? '5-hour' : '7-day'}`,
     `Span: ${isoMinute(record.from)} – ${isoMinute(record.to)}`,
@@ -159,7 +159,7 @@ export function idleRiseReport(record: IdleRiseRecord, accountLabel: string, wmu
     `wmux panes open on this account: ${record.panesOpen}`,
     `wmux version: ${wmuxVersion}`,
     '',
-    'Observed by wmux from its own usage readings: no wmux pane on this account had a running turn and no wmux background run was going during the span.',
+    'Observed by wmux from its own usage readings: no wmux pane on this account had a running Claude turn and no wmux background Claude run was going during the span.',
     'This does not say what used it. Usage from outside wmux (another machine, another terminal, the web or desktop app) is possible.',
   ].join('\n');
 }
@@ -209,6 +209,8 @@ interface PaneState {
   /** A known non-Claude agent: its turns do not spend Claude usage. */
   otherAgent: boolean;
   workingSince: number | null;
+  /** The open turn ran Claude at some point: an agent change mid-turn never drops it. */
+  sawClaude: boolean;
 }
 
 const CLAUDE_AGENT_NAME = 'Claude Code';
@@ -224,6 +226,10 @@ export class IdleRiseTracker {
   private records = new Map<string, IdleRiseRecord[]>();
   private filePath: string | null = null;
   private listener: ((account: string) => void) | null = null;
+  /** A rise is stored only once work that starts within SETTLE_MS of its end
+   *  could have been seen: the last trail per account, judged again then. */
+  private readonly lastTrail = new Map<string, readonly UsageTrailSample[]>();
+  private readonly rejudge = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly watchedSince: number;
 
   constructor(private readonly now: () => number = Date.now, private readonly log: (line: string) => void = (l) => console.warn(l)) {
@@ -275,9 +281,13 @@ export class IdleRiseTracker {
   noteStatus(ptyId: string, status: string | undefined, agentName: string | undefined): void {
     const pane = this.pane(ptyId);
     if (agentName !== undefined) pane.otherAgent = agentName !== '' && agentName !== CLAUDE_AGENT_NAME;
+    if (pane.workingSince !== null && !pane.otherAgent) pane.sawClaude = true;
     if (status === undefined) return;
     const working = WORKING_STATUSES.has(status);
-    if (working && pane.workingSince === null) pane.workingSince = this.now();
+    if (working && pane.workingSince === null) {
+      pane.workingSince = this.now();
+      pane.sawClaude = !pane.otherAgent;
+    }
     else if (!working && pane.workingSince !== null) this.endWork(pane);
   }
 
@@ -320,7 +330,7 @@ export class IdleRiseTracker {
     this.closedLives = this.closedLives.filter((l) => l.close === null || l.close >= cutoff);
     const live: WorkSpan[] = [];
     for (const pane of this.panes.values()) {
-      if (pane.workingSince !== null && !pane.otherAgent) live.push({ start: pane.workingSince, end: null, account: pane.account });
+      if (pane.workingSince !== null && pane.sawClaude) live.push({ start: pane.workingSince, end: null, account: pane.account });
     }
     for (const run of this.background.values()) live.push({ start: run.start, end: null, account: run.account });
     return [...this.work, ...live];
@@ -328,13 +338,27 @@ export class IdleRiseTracker {
 
   /** Re-judge one account's trail (on every trail change for it). */
   noteTrail(account: string, samples: readonly UsageTrailSample[]): void {
-    const fresh = detectIdleRises({
+    this.lastTrail.set(account, samples);
+    const now = this.now();
+    const found = detectIdleRises({
       account,
       samples,
       work: this.workSpans(),
       panes: [...this.closedLives, ...this.lives.values()],
       watchedSince: this.watchedSince,
     });
+    const fresh = found.filter((r) => r.to + SETTLE_MS <= now);
+    const unripe = found.filter((r) => r.to + SETTLE_MS > now);
+    if (unripe.length > 0 && !this.rejudge.has(account)) {
+      const at = Math.min(...unripe.map((r) => r.to + SETTLE_MS));
+      const timer = setTimeout(() => {
+        this.rejudge.delete(account);
+        const latest = this.lastTrail.get(account);
+        if (latest) this.noteTrail(account, latest);
+      }, at - now + 1000);
+      timer.unref?.();
+      this.rejudge.set(account, timer);
+    }
     if (fresh.length === 0) return;
     const before = this.records.get(account) ?? [];
     const next = mergeIdleRises(before, fresh);
@@ -352,7 +376,7 @@ export class IdleRiseTracker {
   private pane(ptyId: string): PaneState {
     let pane = this.panes.get(ptyId);
     if (!pane) {
-      pane = { account: null, otherAgent: false, workingSince: null };
+      pane = { account: null, otherAgent: false, workingSince: null, sawClaude: false };
       this.panes.set(ptyId, pane);
     }
     return pane;
@@ -360,7 +384,7 @@ export class IdleRiseTracker {
 
   private endWork(pane: PaneState): void {
     if (pane.workingSince === null) return;
-    if (!pane.otherAgent) this.work.push({ start: pane.workingSince, end: this.now(), account: pane.account });
+    if (pane.sawClaude) this.work.push({ start: pane.workingSince, end: this.now(), account: pane.account });
     pane.workingSince = null;
   }
 
