@@ -786,8 +786,9 @@ export function AccountsSection(): React.ReactElement | null {
         rotationRow={rotation.state?.rows.find((x) => x.accountId === r.id)}
       />
       <AccountMenu label={t('accounts.rowMenu', { name: r.name })} items={rowMenu(r)} />
-      {/* An idle rise: its own full-width line under the row, from the name column on. */}
-      {r.vendor === 'claude' && latestIdleRise(idleRises[r.id], Date.now()) && (
+      {/* An idle rise: its own full-width line under the row, from the name column on.
+          Only accounts with a usage trail (Claude) ever have records. */}
+      {latestIdleRise(idleRises[r.id], Date.now()) && (
         <span className="min-w-0" style={{ gridColumn: '2 / -1' }}><IdleRiseLine records={idleRises[r.id]} /></span>
       )}
     </div>

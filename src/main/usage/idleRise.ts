@@ -22,6 +22,7 @@ import path from 'node:path';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import { SAME_WINDOW_SLACK_SEC } from '../claude/usageMerge';
 import { canonicalAccountFolder } from '../../shared/wslAccountHome';
+import { agentRow } from '../../shared/agentIdentity';
 import type { UsageTrailSample } from './usageTrail';
 import type { IdleRiseRecord } from '../../shared/idleRise';
 
@@ -180,7 +181,12 @@ export function paneUsageAccount(
   if (!dir) return 'default';
   const folder = canonicalAccountFolder(dir);
   if (folder === canonicalAccountFolder(defaultConfigDir)) return 'default';
-  return accounts.find((a) => a.vendor === 'claude' && canonicalAccountFolder(a.configDir) === folder)?.id ?? null;
+  // Only an account whose agent keeps its sign-in in this variable (the registry row says).
+  const signsInHere = (vendor: string) => {
+    const spec = agentRow(vendor)?.setup?.loginStatus;
+    return !!spec && 'accountEnv' in spec && spec.accountEnv === 'CLAUDE_CONFIG_DIR';
+  };
+  return accounts.find((a) => signsInHere(a.vendor) && canonicalAccountFolder(a.configDir) === folder)?.id ?? null;
 }
 
 // ─── Live tracker ────────────────────────────────────────────────────────────
