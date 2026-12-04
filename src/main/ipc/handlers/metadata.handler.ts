@@ -22,6 +22,7 @@ import { publishPrOwnerEvent } from '../../deck/prOwnerNotify';
 import { clearTurnEvidence, noteBroadcastStatus } from '../../notification/turnEvidence';
 import { notifyAgentFirstNamed, notifyAgentRecordDropped } from '../../notification/agentFirstNamed';
 import { shellPromptOf } from '../../shellPrompt/shellPromptMirror';
+import { idleRiseTracker } from '../../usage/idleRise';
 
 // AO-style CI feedback (owner decision 2026-07-18). Module singletons set at
 // registration (they need getWindow for workspace resolution). The poll feeds
@@ -114,6 +115,7 @@ export function getLastBroadcastAgentName(ptyId: string): string | undefined {
 /** Drop a PTY's entry on cleanup, so a reused id never inherits a stale status. */
 export function clearLastBroadcastAgentStatus(ptyId: string): void {
   notifyAgentRecordDropped(ptyId);
+  idleRiseTracker.notePaneGone(ptyId);
   lastBroadcastAgentStatus.delete(ptyId);
   lastBroadcastAgentName.delete(ptyId);
   runningClaimOutstanding.delete(ptyId);
@@ -153,6 +155,10 @@ export function broadcastMetadataUpdate(
   if (payload.ptyId) {
     if (payload.settled === true) runningClaimOutstanding.delete(payload.ptyId);
     else if (payload.agentStatus === 'running') runningClaimOutstanding.add(payload.ptyId);
+  }
+  // Idle rise (usage/idleRise.ts): which panes had a running turn, and when.
+  if (payload.ptyId && (payload.agentStatus !== undefined || payload.agentName !== undefined)) {
+    idleRiseTracker.noteStatus(payload.ptyId, payload.agentStatus, payload.agentName);
   }
   if (payload.ptyId && payload.agentName !== undefined) {
     if (payload.agentName) {

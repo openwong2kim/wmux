@@ -19,6 +19,7 @@ import { stripPassiveInput } from '../../../shared/terminal/passiveInput';
 import { sanitizePtyText } from '../../../shared/types';
 import { isShadowWorkspaceId } from '../../../shared/pcRail/shadowId';
 import { resolveSpawnEnv } from '../../pty/resolveSpawnEnv';
+import { idleRiseTracker, paneUsageAccount } from '../../usage/idleRise';
 import { accountSourcedKeys, setWslAccountKeys } from '../../../shared/wslAccountHome';
 import { paneAccountKeys, requestedAccountRefusal } from '../../account/wslAccountSpawn';
 import { withFreshWindowsPath } from '../../../shared/windowsPathEnv';
@@ -1342,6 +1343,9 @@ export function registerPTYHandlers(
         // Connect session data pipe
         await daemonClient.connectSessionPipe(sessionId);
       });
+      // Idle rise (usage/idleRise.ts): the account this pane runs Claude on.
+      idleRiseTracker.notePaneAccount(sessionId, paneUsageAccount(
+        resolvedEnv, getAccountStore().listAccounts(), path.join(homedir(), '.claude'), isWslShell(shell)));
 
       // #3049 — a user shell is recorded (ids, never values) so main can start
       // it with its credentials after a restart; anything else is forgotten,

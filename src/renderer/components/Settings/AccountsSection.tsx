@@ -18,6 +18,7 @@ import { SettingsSection, useOwnedDialog } from './SettingsLayout';
 import { AccountRotationControls, RotationQuotaBit, useAccountRotation } from './AccountRotationControls';
 import RemoteRowMenu, { type RemoteRowMenuItem } from '../Remote/RemoteRowMenu';
 import { AccountVaultPanel } from './AccountVaultPanel';
+import { IdleRiseLine, useIdleRises } from './IdleRiseLine';
 import { useStore } from '../../stores';
 import {
   startAccountLogin,
@@ -548,6 +549,7 @@ export function AccountsSection(): React.ReactElement | null {
   const [usage, setUsage] = useState<Map<string, AccountUsageEntry>>(new Map());
   const pending = useSyncExternalStore(subscribeAccountLogins, getPendingAccountLogins);
   const rotation = useAccountRotation();
+  const idleRises = useIdleRises();
 
   const reload = useCallback(() => {
     const api = window.electronAPI?.accounts;
@@ -775,6 +777,7 @@ export function AccountsSection(): React.ReactElement | null {
             <span className="text-[11px] text-[var(--text-sub)] truncate" data-account-vault-count>{t('accounts.vaultCount', { n: r.vaultCount })}</span>
           )}
           <WslStatusLines statuses={wslStatuses.filter((s) => s.accountId === r.id)} onSignIn={(distro) => setConfirmWslDefault({ row: r, distro })} />
+          {r.vendor === 'claude' && <IdleRiseLine records={idleRises[r.id]} />}
         </span>
       )}
       <AccountRowStatus
@@ -827,6 +830,10 @@ export function AccountsSection(): React.ReactElement | null {
       >
         <AccountRotationControls state={rotation.state} reload={rotation.reload} />
         {removeNotice && <p className="settings-note">{removeNotice}</p>}
+        {/* The default login has no row here; its idle rise gets a line of its own. */}
+        {idleRises.default && (
+          <p className="settings-note"><IdleRiseLine records={idleRises.default} prefix={t('accounts.idleRiseDefault')} /></p>
+        )}
         {loaded && rows.length === 0 && !adding && (
           <p className="settings-note">{t('accounts.empty')}</p>
         )}

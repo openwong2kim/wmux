@@ -11,6 +11,14 @@ import { UsageTrail, isUsageTrailFile, type UsageTrailSample } from './usageTrai
 
 export const SAVE_DEBOUNCE_MS = 30 * 1000;
 
+/** Told of every change to a key, with that key's trail (oldest first). Opt-in:
+ *  the idle-rise tracker sets it when its IPC is registered (idleRise.handler.ts). */
+export type UsageTrailChangeListener = (key: string, samples: UsageTrailSample[]) => void;
+let changeListener: UsageTrailChangeListener | null = null;
+export function setUsageTrailChangeListener(listener: UsageTrailChangeListener | null): void {
+  changeListener = listener;
+}
+
 export interface UsageTrailStoreDeps {
   now?: () => number;
   log?: (line: string) => void;
@@ -32,6 +40,13 @@ export class UsageTrailStore {
   record(key: string, snapshot: UsageSnapshot | null): void {
     if (!this.trail.record(key, snapshot, this.now())) return;
     this.dirty = true;
+    if (changeListener) {
+      try {
+        changeListener(key, this.trail.read(key));
+      } catch (err) {
+        this.log(`[usageTrail] change listener failed: ${String(err)}`);
+      }
+    }
     if (this.timer) return;
     this.timer = setTimeout(() => this.flushSync(), SAVE_DEBOUNCE_MS);
     this.timer.unref?.();

@@ -2494,6 +2494,14 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   Overflowing copy clamps to one line with a 14px info (ⓘ) button after it
   that shows the full text on hover, keyboard focus or click; Escape closes
   it. Status words are Badges. At most one primary per tab.
+- **Accounts: idle rise** (2026-12-04). When a Claude account's 5h or 7d
+  usage rose while no wmux agent was working, one 11px `--text-sub` line
+  under the account's name (beside the WSL lines) says so in plain facts:
+  the window, the points, the span, and that usage from outside wmux is
+  possible; then an underlined "Copy details" in `--text-main` that copies
+  a plain-text report for a bug report. The default login, which has no
+  row, gets the same line as a section note. No colour: it is a record,
+  not a warning, and it never names a cause. Shown for 7 days.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select
   at least 140px wide with a 6px radius; buttons keep their shared sizes
   (26px `sm`, 32px `md`). These sizes apply only to the page's own rows,
