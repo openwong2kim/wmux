@@ -11,7 +11,9 @@ import {
   type A2aSpawnFollowUpCardV1,
   type A2aSpawnRequestSummary,
   type A2aSpawnWork,
+  SPAWN_BASE_NOTE_MAX,
 } from '../../shared/a2aSpawn';
+import { machineHealthSpawnGate, type SpawnGateVerdict } from '../health/spawnGate';
 import type { ApprovalHandle, RemoteSpawnPromptInfo } from '../mcp/ApprovalQueue';
 import { createSpawnWorktree, removeSpawnWorktree, type SpawnWorktreeInput, type SpawnWorktreeResult } from './spawnWorktree';
 
@@ -61,6 +63,8 @@ export interface RemoteSpawnCoordinatorDeps {
   retryHeld: (taskId: string) => Promise<unknown>;
   createWorktree?: (input: SpawnWorktreeInput) => Promise<SpawnWorktreeResult>;
   removeWorktree?: (input: { repoPath: string; spawnId: string }) => Promise<void>;
+  /** Machine health's word on starting an agent here (default: health/spawnGate.ts). */
+  machineHealthGate?: (what: string) => SpawnGateVerdict;
   backstopMs?: number;
   retryMs?: number;
   log: (level: 'info' | 'warn', msg: string) => void;
@@ -235,6 +239,15 @@ export class RemoteSpawnCoordinator {
   private async startOne(hostId: string, spawnId: string): Promise<void> {
     const key = `${hostId}:${spawnId}`;
     if (this.starting.has(key) || this.retryTimers.has(key) || this.stopped) return;
+    // Under critical memory pressure with machineHealth.spawnPolicy hold, an
+    // approved request is not claimed: it waits here and is tried again, so it
+    // starts once memory frees up, or the daemon answers `expired` at its
+    // deadline. The wire carries codes only, so the reason stays in this log.
+    const health = (this.deps.machineHealthGate ?? machineHealthSpawnGate)('A remote agent');
+    if (health.kind === 'hold') {
+      this.retryLater(key, hostId, spawnId, health.reason);
+      return;
+    }
     this.starting.add(key);
     let claimed: A2aSpawnClaimResult;
     try {
@@ -274,6 +287,7 @@ export class RemoteSpawnCoordinator {
       if (!made.ok) return await undo(made.code, made.detail);
       tree = { repoPath: claim.repoPath, spawnId };
       // Branched from origin's default branch as fetched now; when it could not be, from HEAD, said once here.
+      if (health.kind === 'warn') this.deps.log('warn', `[remote-spawn] ${spawnId}: ${health.warning}`);
       if (made.baseNote) this.deps.log('warn', `[remote-spawn] ${spawnId}: ${made.baseNote}`);
       else if (made.baseRef) this.deps.log('info', `[remote-spawn] ${spawnId}: worktree from ${made.baseRef} at ${made.base}`);
       // The renderer takes a name of at most 64 characters (it drops the marker otherwise).
@@ -304,7 +318,9 @@ export class RemoteSpawnCoordinator {
       let res: unknown;
       try {
         // The base note goes back to the asking PC with the answer.
-        res = await this.deps.daemonRpc(A2A_SPAWN_RPC.started, { hostId, spawnId, ...ws, ...(made.baseNote ? { baseNote: made.baseNote } : {}) });
+        // So does a machine-health warning: the asker learns this PC is short of memory.
+        const note = [made.baseNote, health.kind === 'warn' ? health.warning : undefined].filter(Boolean).join(' ').slice(0, SPAWN_BASE_NOTE_MAX);
+        res = await this.deps.daemonRpc(A2A_SPAWN_RPC.started, { hostId, spawnId, ...ws, ...(note ? { baseNote: note } : {}) });
       } catch (err) {
         // No answer: the daemon may have stored the start anyway. Ask before
         // taking anything down; a start it stored stands (it finishes linking

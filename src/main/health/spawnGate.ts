@@ -1,0 +1,75 @@
+// machineHealth.spawnPolicy (Settings › Agents): what a spawn on THIS machine
+// (fan-out workers, an incoming remote spawn) does under critical memory
+// pressure. `warn` (the default; permissive defaults) starts it and says so;
+// `hold` refuses it with a retryable reason. Anything short of critical is
+// no change at all.
+//
+// Kept main-side in the wmux data dir like the fan-out caps
+// (worktask/fanoutWorkerPolicy.ts): only the Settings IPC writes it, so an
+// agent cannot lift its own brake. A missing or unreadable file is `warn`.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { getWmuxDir } from '../../daemon/config';
+import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
+import {
+  DEFAULT_MACHINE_HEALTH_SPAWN_POLICY,
+  isMachineHealthSpawnPolicy,
+  machineHealthFacts,
+  type MachineHealthSnapshot,
+  type MachineHealthSpawnPolicy,
+} from '../../shared/machineHealth';
+import { getMachineHealth } from './machineHealth';
+
+export function getMachineHealthPolicyPath(dir?: string): string {
+  return path.join(dir ?? getWmuxDir(), 'machine-health.json');
+}
+
+export function loadMachineHealthSpawnPolicy(dir?: string): MachineHealthSpawnPolicy {
+  try {
+    const raw = JSON.parse(fs.readFileSync(getMachineHealthPolicyPath(dir), 'utf8')) as { spawnPolicy?: unknown };
+    return isMachineHealthSpawnPolicy(raw.spawnPolicy) ? raw.spawnPolicy : DEFAULT_MACHINE_HEALTH_SPAWN_POLICY;
+  } catch {
+    return DEFAULT_MACHINE_HEALTH_SPAWN_POLICY;
+  }
+}
+
+/** Persist the policy; an unknown value writes nothing. Returns what is in force. */
+export async function setMachineHealthSpawnPolicy(value: unknown, dir?: string): Promise<MachineHealthSpawnPolicy> {
+  if (!isMachineHealthSpawnPolicy(value)) return loadMachineHealthSpawnPolicy(dir);
+  await atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: value });
+  return value;
+}
+
+export type SpawnGateVerdict =
+  | { kind: 'clear' }
+  | { kind: 'warn'; warning: string }
+  | { kind: 'hold'; reason: string };
+
+/** "memory pressure is critical (swap 9.2 GB · fseventsd 24 GB)". */
+function pressureText(s: MachineHealthSnapshot): string {
+  const facts = machineHealthFacts(s);
+  return `memory pressure is critical${facts ? ` (${facts})` : ''}`;
+}
+
+/** The verdict for one spawn of `what` ("fan-out workers", "a remote spawn"). */
+export function spawnGateVerdict(
+  snapshot: MachineHealthSnapshot,
+  policy: MachineHealthSpawnPolicy,
+  what: string,
+): SpawnGateVerdict {
+  if (snapshot.state !== 'critical') return { kind: 'clear' };
+  if (policy === 'hold') {
+    return {
+      kind: 'hold',
+      reason: `Not started: ${pressureText(snapshot)} on this machine, and machineHealth.spawnPolicy is hold. ` +
+        `Retry once memory frees up (close idle panes or stop the hog), or set Settings › Agents › Under memory pressure to Warn.`,
+    };
+  }
+  return { kind: 'warn', warning: `${what} started while ${pressureText(snapshot)} on this machine; they may stall it.` };
+}
+
+/** The verdict now, from the shared sample and the stored setting. */
+export function machineHealthSpawnGate(what: string): SpawnGateVerdict {
+  return spawnGateVerdict(getMachineHealth(), loadMachineHealthSpawnPolicy(), what);
+}

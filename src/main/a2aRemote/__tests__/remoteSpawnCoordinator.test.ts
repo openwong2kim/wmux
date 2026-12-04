@@ -49,6 +49,7 @@ function rig(work: () => A2aSpawnWork, over: {
   requests?: () => unknown;
   failed?: () => unknown;
   retryMs?: number;
+  machineHealth?: RemoteSpawnCoordinatorDeps['machineHealthGate'];
 } = {}): Rig {
   let listener: ((e: { type?: unknown }) => void) | undefined;
   const prompts: Rig['prompts'] = [];
@@ -93,6 +94,7 @@ function rig(work: () => A2aSpawnWork, over: {
     removeWorktree: async (input) => void removed.push(input),
     backstopMs: 60_000,
     retryMs: over.retryMs ?? 60_000,
+    ...(over.machineHealth ? { machineHealthGate: over.machineHealth } : {}),
     log: () => undefined,
   });
   const r: Rig = { coord, rpc, render, prompts, cancelled, retried, removed, worktree, emit: (type) => listener?.({ type }) };
@@ -322,5 +324,25 @@ describe('depth 1', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('machine health', () => {
+  const approved = (): A2aSpawnWork => ({ ...empty(), approved: [{ hostId: HOST, spawnId: SPAWN }] });
+
+  it('hold: an approved request is not claimed while memory pressure is critical', async () => {
+    const r = rig(approved, { machineHealth: () => ({ kind: 'hold', reason: 'Not started: memory pressure is critical' }) });
+    r.coord.start();
+    await r.coord.whenIdle();
+    expect(calls(r, A2A_SPAWN_RPC.claim)).toEqual([]);
+    expect(r.worktree).not.toHaveBeenCalled();
+  });
+
+  it('warn: starts, and the warning goes back with the started answer', async () => {
+    const warning = 'A remote agent started while memory pressure is critical on this machine; they may stall it.';
+    const r = rig(approved, { machineHealth: () => ({ kind: 'warn', warning }) });
+    r.coord.start();
+    await vi.waitFor(() => expect(calls(r, A2A_SPAWN_RPC.started)).toHaveLength(1), { timeout: 5_000 });
+    expect(calls(r, A2A_SPAWN_RPC.started)[0]).toMatchObject({ hostId: HOST, spawnId: SPAWN, baseNote: warning });
   });
 });
