@@ -4,7 +4,7 @@ import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import { NATIVE_HOOKS_MARKER } from './hooks/hookFlavours';
 import { findNativeHooksSource } from './hooks/compatHookInstall';
-import { CODEX_NOTIFY_BASENAME, CODEX_HOOKS_BRIDGE_BASENAME } from './configIO';
+import { CODEX_NOTIFY_BASENAME, CODEX_HOOKS_BRIDGE_BASENAME, findCodexHooksBlock } from './configIO';
 import { dataSuffix } from './constants';
 import { getMcpTarget } from './mcpTargets';
 import {
@@ -370,6 +370,17 @@ export function installLifecycleIntegrations(
     && options.codexVersionOutput !== undefined
     ? registerCodexHooks(paths.home, paths.codexHooksBridge.destinationPath, options.codexVersionOutput, codexNative.hooks)
     : null;
+  // Report the runtime each entry in config.toml now runs, which can differ
+  // from what was offered: Codex on Windows runs a spaced binary path through
+  // node, a hooks block Codex already runs keeps its runtime, and a skipped
+  // registration leaves the entry in place as it was.
+  if (codexNative.hooks !== undefined) {
+    const configPath = getMcpTarget('codex')?.configPath(paths.home);
+    codexNative.hooks = configPath ? writtenHooksNative(configPath) : null;
+  }
+  if (codexNative.notify !== undefined) {
+    codexNative.notify = readCodexNotifyStatus(paths.home).native ?? null;
+  }
   const fatalStates = new Set<LifecycleAssetState>(['source-missing', 'error']);
   // `ok` deliberately tolerates source-missing for codexHooksBridge: the hooks
   // bridge is the newest asset, so installs built before it existed report
@@ -385,6 +396,16 @@ export function installLifecycleIntegrations(
     codexHooksBridge,
     codexHooks,
   };
+}
+
+/** The native binary the hooks block in `configPath` runs on this platform, or null for node. */
+function writtenHooksNative(configPath: string): string | null {
+  try {
+    const block = findCodexHooksBlock(fs.readFileSync(configPath, 'utf8'));
+    return block && !('unterminated' in block) ? block.commandNative : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
