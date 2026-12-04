@@ -12,7 +12,7 @@ import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { installCanvas2dStub } from '../../../test-utils/canvas2dStub';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { deliberateSleep } from '../../../test-utils/waitFor';
+import { deliberateSleep, waitFor } from '../../../test-utils/waitFor';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -142,7 +142,7 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
       const token = `filler-${i}`;
       fillers.push(token);
       webglContextPool.acquire(token, () => undefined, () => { disposedFillers.push(token); });
-      if (i < hiddenCount) webglContextPool.markHidden(token);
+      if (i < hiddenCount) webglContextPool.setShown(token, false);
     }
     function Harness({ visible, ptyId = 'p-full-pool' }: { visible: boolean; ptyId?: string }) {
       const ref = useRef<HTMLDivElement>(null);
@@ -192,9 +192,9 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
     // Built after the reveal's paint, with the pane held invisible meanwhile.
     expect(webgl.created).toBe(before);
     expect((host!.querySelector('.xterm') as HTMLElement).style.opacity).toBe('0');
-    await act(async () => { await deliberateSleep(900, 'real timer: the reveal\'s webgl upgrade must run'); });
-    expect(webgl.created).toBe(before + 1);
-    expect((host!.querySelector('.xterm') as HTMLElement).style.opacity).toBe('');
+    // Shown on the frame after the build, within the 1 s hold bound.
+    const pane = host!.querySelector('.xterm') as HTMLElement;
+    await act(async () => { await waitFor(() => webgl.created === before + 1 && pane.style.opacity === '', 900, 'built and shown within the hold bound'); });
     expect(disposedFillers).toEqual(['filler-0']);
     expect(ownTokens()).toHaveLength(1);
     expect(webglContextPool.grantedCount()).toBe(webglContextPool.grantedTokens().length);
@@ -205,7 +205,6 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
     const { MAX_WEBGL_CONTEXTS } = await import('../../terminal/webglContextPool');
     // One slot free, for terminal A; every filler stays shown.
     const { Harness, disposedFillers, ownTokens } = await setup(0, MAX_WEBGL_CONTEXTS - 1);
-    const settle = (why: string) => act(async () => { await deliberateSleep(900, why); });
     const render = (a: boolean, b: boolean | null) => act(async () => {
       root!.render(<>
         <Harness ptyId="p-a" visible={a} />
@@ -214,17 +213,17 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
     });
     const created0 = webgl.created;
     const disposed0 = webgl.disposed;
+    // Within the 1 s hold: the build ran, not the bounded wait.
+    const built = (n: number) => act(async () => { await waitFor(() => webgl.created === created0 + n, 900, `build ${n} ran within the hold bound`); });
 
     await render(true, null);
-    await settle('real timer: A\'s webgl upgrade must run');
-    expect(webgl.created).toBe(created0 + 1);
+    await built(1);
     const [tokenA] = ownTokens();
     expect(tokenA).toBeDefined();
 
     // A is hidden and B is shown: B takes A's context, the only hidden one.
     await render(false, true);
-    await settle('real timer: B\'s webgl upgrade must run');
-    expect(webgl.created).toBe(created0 + 2);
+    await built(2);
     expect(webgl.disposed).toBe(disposed0 + 1);
     expect(ownTokens()).not.toContain(tokenA);
     expect(ownTokens()).toHaveLength(1);
@@ -234,8 +233,7 @@ describe('useTerminal WebGL grant when the pool is full', { timeout: 60_000 }, (
 
     // A shown again and B hidden: A takes B's context back.
     await render(true, false);
-    await settle('real timer: A\'s second webgl upgrade must run');
-    expect(webgl.created).toBe(created0 + 3);
+    await built(3);
     expect(webgl.disposed).toBe(disposed0 + 2);
     expect(ownTokens()).toEqual([tokenA]);
     expect(disposedFillers).toEqual([]);

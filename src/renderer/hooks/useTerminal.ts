@@ -2492,6 +2492,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         console.warn('WebGL addon failed, using DOM renderer');
         webglAddonRef.current = null;
         webglBuildFailed = true;
+        // The pool counted this grant: give the slot back, it holds no context.
+        webglContextPool.notifyDisposed(webglTokenRef.current);
       }
     }
     loadWebglRef.current = wongttyModule ? null : loadWebgl;
@@ -5124,12 +5126,13 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     fit();
   }, [fixedCols, fixedRows, fit]);
 
-  // Tell the pool this terminal left the screen, so a shown terminal can take
-  // its context. A layout effect: one workspace switch hides some terminals
-  // and shows others in the same commit, and every layout effect runs before
-  // any passive one, so the reveals below already see these as hidden.
+  // Tell the pool whether this terminal is on screen: a shown terminal can
+  // take a hidden one's context. A layout effect: one workspace switch hides
+  // some terminals and shows others in the same commit, and every layout
+  // effect runs before any passive one, so the reveals below already see the
+  // switch's hidden terminals as hidden.
   useLayoutEffect(() => {
-    if (!isVisible) webglContextPool.markHidden(webglTokenRef.current);
+    webglContextPool.setShown(webglTokenRef.current, isVisible);
   }, [isVisible]);
 
   // Manage WebGL lifecycle based on visibility.
@@ -5242,6 +5245,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
           // callbacks, so the queued build may never run: show the pane after
           // a bounded wait whatever happens.
           let hideTimer: ReturnType<typeof setTimeout> | null = null;
+          // Set when the bounded wait showed the pane before its build ran.
+          let shownByTimer = false;
           // Until the build is done no fit runs and no measured size goes out
           // (revealHoldRef): the first reveal of a pane mounted hidden (a
           // background workspace after start) used to send the DOM cell's
@@ -5293,13 +5298,16 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
           const show = showAfterUpgrade;
           // The bounded wait shows the pane with the cell it has: the hold
           // goes, and a build that comes later still refits below.
-          hideTimer = setTimeout(() => show(false, true), WEBGL_UPGRADE_HIDE_MAX_MS);
+          hideTimer = setTimeout(() => { shownByTimer = true; show(false, true); }, WEBGL_UPGRADE_HIDE_MAX_MS);
           cancelUpgrade = webglUpgradeQueue.enqueue(() => {
             if (
               !isVisibleRef.current ||
               !loadWebglRef.current ||
               !disposeWebglRef.current ||
-              webglContextPool.acquireWouldEvictShown(token)
+              webglContextPool.acquireWouldEvictShown(token) ||
+              // Already on screen with its DOM frame: taking a hidden
+              // terminal's context now would swap renderers under the reader.
+              (shownByTimer && webglContextPool.acquireWouldEvict(token))
             ) {
               show(true, true);
               return;
@@ -5374,7 +5382,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     }
     // Hidden: keep the WebGL context ("A hidden terminal KEEPS its WebGL
     // context", near the top of this file). The pool evicts it if a visible
-    // terminal needs the slot, hidden terminals first (markHidden above).
+    // terminal needs the slot, hidden terminals first (setShown above).
   }, [isVisible, fit, startResync, sendResize]);
 
   // #766 — visibility-based size ownership. Report to the daemon whether this

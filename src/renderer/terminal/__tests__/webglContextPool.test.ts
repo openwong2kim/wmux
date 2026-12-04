@@ -169,12 +169,25 @@ describe('WebglContextPool', () => {
     request(pool, a); // oldest, still shown
     request(pool, b);
     request(pool, c);
-    pool.markHidden('c');
-    pool.markHidden('b');
+    pool.setShown('b', false);
+    pool.setShown('c', false);
     request(pool, d);
     expect(a.dispose).not.toHaveBeenCalled();
     expect(b.dispose).toHaveBeenCalledTimes(1);
     expect(pool.grantedTokens().sort()).toEqual(['a', 'c', 'd']);
+  });
+
+  it('among hidden terminals takes the one hidden the longest, not the one revealed the longest ago', () => {
+    const pool = new WebglContextPool(3);
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(makeTerm);
+    request(pool, a); // on screen the whole time, hidden last
+    request(pool, b);
+    request(pool, c);
+    pool.setShown('b', false);
+    pool.setShown('a', false); // the workspace just left
+    request(pool, d);
+    expect(b.dispose).toHaveBeenCalledTimes(1);
+    expect(a.dispose).not.toHaveBeenCalled();
   });
 
   it('acquireWouldEvictShown is true only when every terminal holding a context is shown', () => {
@@ -183,12 +196,12 @@ describe('WebglContextPool', () => {
     request(pool, a);
     request(pool, b);
     expect(pool.acquireWouldEvictShown('c')).toBe(true); // full, all shown
-    pool.markHidden('a');
+    pool.setShown('a', false);
     expect(pool.acquireWouldEvictShown('c')).toBe(false); // a can give its up
     expect(pool.acquireWouldEvict('c')).toBe(true);
     request(pool, a); // shown again
     expect(pool.acquireWouldEvictShown('c')).toBe(true);
-    pool.markHidden('b');
+    pool.setShown('b', false);
     request(pool, c); // takes b's
     expect(b.dispose).toHaveBeenCalledTimes(1);
     expect(pool.acquireWouldEvictShown('b')).toBe(true);
