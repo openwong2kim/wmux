@@ -133,6 +133,7 @@
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var fleetTimer = null;
   var isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+  var isWindows = /Win/.test(navigator.platform || navigator.userAgent);
 
   /**
    * Copy text to the clipboard. `navigator.clipboard` needs a secure context,
@@ -145,6 +146,10 @@
    */
   function copyToClipboard(text) {
     if (!text) return;
+    // Windows apps take CRLF from the clipboard; an LF-only paste into
+    // PowerShell over Remote Desktop fails (#3616). Twin of the desktop's
+    // shared/clipboardText.ts toPlatformClipboardText.
+    if (isWindows) text = text.replace(/\r?\n/g, '\r\n');
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).catch(function () { legacyCopy(text); });
     } else {
