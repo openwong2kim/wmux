@@ -866,6 +866,20 @@ const electronAPI = {
   },
   // J1 fan-out — 프롬프트 1개 → N 격리 태스크. 렌더러 다이얼로그가 요청을 조립해
   // main의 FanOutService로 보낸다(renderer-trusted 신원, 파이프 미노출).
+  // Machine health: the latest local sample, its pushes, and the fan-out
+  // spawn policy under critical pressure (Settings › Agents).
+  machineHealth: {
+    get: () => ipcRenderer.invoke(IPC.MACHINE_HEALTH_GET) as Promise<import('../shared/machineHealth').MachineHealthSnapshot>,
+    onUpdate: (callback: (snapshot: import('../shared/machineHealth').MachineHealthSnapshot) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: import('../shared/machineHealth').MachineHealthSnapshot) => callback(snapshot);
+      ipcRenderer.on(IPC.MACHINE_HEALTH_UPDATE, listener);
+      return () => { ipcRenderer.removeListener(IPC.MACHINE_HEALTH_UPDATE, listener); };
+    },
+    getSpawnPolicy: () =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_GET) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
+    setSpawnPolicy: (value: import('../shared/machineHealth').MachineHealthSpawnPolicy) =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_SET, value) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
+  },
   fanout: {
     start: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.FANOUT_START, req),
     lineage: (workspaceIds: string[]) =>

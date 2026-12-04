@@ -2986,6 +2986,16 @@ section, with no warm-first step.
   approvals, LAN messages, account usage, the next schedule and phones
   watching, each only when it is not zero, and Settled. While Fleet is the
   page, the titlebar drops its own running count and usage.
+- **Machine health:** under the summary strip, one quiet 12px line while
+  this computer's memory pressure is warning or worse — `Memory pressure
+  high · swap 9.2 GB · fseventsd 24 GB` (the state, swap in use, and the
+  flagged system daemon, else the biggest holder). Only its 7px dot carries
+  colour: `--accent-yellow` for warning, `--accent-red` for critical; the
+  text stays `--text-sub`, no fill. An underlined **Details** opens the top
+  three process names in place (mono, `×N` for several of one name,
+  "system daemon over 8 GB" after a flagged daemon); the line's tooltip lists
+  them too. Nothing is drawn when the machine is fine. Read locally, sent
+  nowhere.
 - **Detail area:** under the list — right after its last row, not pinned to
   the page's foot (the list scrolls once the two fill the page) — opened by a
   deliberate selection (an

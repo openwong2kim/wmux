@@ -331,6 +331,13 @@ export const IPC = {
   IDLE_RISE_LIST: 'account:idle-rise:list',
   IDLE_RISE_UPDATE: 'account:idle-rise:update',
   IDLE_RISE_PANE_MOVED: 'account:idle-rise:pane-moved',
+  // Machine health (main/health/machineHealth.ts): GET pulls the latest
+  // sample; UPDATE (main → renderer) pushes a changed one; the spawn policy
+  // (main/health/spawnGate.ts) is read and written by Settings only.
+  MACHINE_HEALTH_GET: 'machine-health:get',
+  MACHINE_HEALTH_UPDATE: 'machine-health:update',
+  MACHINE_HEALTH_POLICY_GET: 'machine-health:policy:get',
+  MACHINE_HEALTH_POLICY_SET: 'machine-health:policy:set',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',
