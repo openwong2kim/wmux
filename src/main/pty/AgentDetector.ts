@@ -1309,6 +1309,27 @@ export function drawsCodexBanner(chunk: string): boolean {
   });
 }
 
+/**
+ * Whether some candidate line of `text` may hold "grok" once stripped, which
+ * every isGrokChrome match needs: visibleChrome only turns characters into
+ * spaces and collapses them, so the four letters are adjacent in the
+ * stripped line, and only ANSI_STRIP matches can have stood between them.
+ * This allows any run of escape-shaped text there (a superset of what
+ * stripping a line removes), so it never says no to a line that matches.
+ * It lets checkGates skip splitting and normalizing every line of every
+ * read that cannot be Grok's.
+ */
+const GROK_GAP = String.raw`(?:\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[a-zA-Z@]|\][^\x07]*\x07|\([A-Z]))*`;
+const GROK_MAY_DRAW_RE = new RegExp(`g${GROK_GAP}r${GROK_GAP}o${GROK_GAP}k`, 'i');
+export function mayDrawGrokChrome(text: string): boolean {
+  return GROK_MAY_DRAW_RE.test(text);
+}
+
+/** Whether a candidate line of `text` is Grok's chrome (checkGates' Grok gate). */
+export function drawsGrokChrome(text: string): boolean {
+  return candidateLines(text).some(isGrokChrome);
+}
+
 function isGrokChrome(line: string): boolean {
   const stripped = stripAnsi(line);
   const v = visibleChrome(stripped);
@@ -2287,7 +2308,7 @@ export class AgentDetector {
         : ap.slug === 'claude'
           ? this.claudeBannerSeen && this.claudePromptSeen
           : ap.slug === 'grok'
-            ? candidateLines(clean).some(isGrokChrome)
+            ? mayDrawGrokChrome(clean) && drawsGrokChrome(clean)
             : ap.slug === 'codex'
               ? !blockedTakeover && ap.gate.test(clean) && candidateLines(clean).some(isCodexChrome)
               : !blockedTakeover && ap.gate.test(clean)
