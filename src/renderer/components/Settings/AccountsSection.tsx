@@ -18,7 +18,7 @@ import { SettingsSection, useOwnedDialog } from './SettingsLayout';
 import { AccountRotationControls, RotationQuotaBit, useAccountRotation } from './AccountRotationControls';
 import RemoteRowMenu, { type RemoteRowMenuItem } from '../Remote/RemoteRowMenu';
 import { AccountVaultPanel } from './AccountVaultPanel';
-import { IdleRiseLine, useIdleRises } from './IdleRiseLine';
+import { IdleRiseLine, latestIdleRise, useIdleRises } from './IdleRiseLine';
 import { useStore } from '../../stores';
 import {
   startAccountLogin,
@@ -831,7 +831,7 @@ export function AccountsSection(): React.ReactElement | null {
         <AccountRotationControls state={rotation.state} reload={rotation.reload} />
         {removeNotice && <p className="settings-note">{removeNotice}</p>}
         {/* The default login has no row here; its idle rise gets a line of its own. */}
-        {idleRises.default && (
+        {latestIdleRise(idleRises.default, Date.now()) && (
           <p className="settings-note"><IdleRiseLine records={idleRises.default} prefix={t('accounts.idleRiseDefault')} /></p>
         )}
         {loaded && rows.length === 0 && !adding && (
