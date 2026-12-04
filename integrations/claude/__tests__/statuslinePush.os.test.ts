@@ -21,6 +21,8 @@ const RESET = Math.floor(Date.now() / 1000) + 3 * 3600;
 let root: string;
 let home: string;
 let tmp: string;
+/** The running case's signal, aborted when it times out (see waitFor). */
+let caseSignal: AbortSignal | undefined;
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'wsp-'));
@@ -34,8 +36,9 @@ beforeAll(() => {
 // fail with ENOTEMPTY and could leak the stale record into its assertions. The
 // child's home is fixed by its env at spawn, so a late write lands in the old
 // test's directory.
-beforeEach(() => {
+beforeEach((ctx) => {
   home = fs.mkdtempSync(path.join(root, 'h-'));
+  caseSignal = ctx.signal;
 });
 
 afterAll(() => {
@@ -131,8 +134,22 @@ function readStates(): Array<{ sig: string; ok: boolean; at: number }> {
  * was still on its way. The case timeout is the bound, and it names the case.
  */
 async function waitFor(cond: () => boolean): Promise<void> {
-  while (!cond()) await new Promise((r) => setTimeout(r, 20));
+  // Taken on entry: a case that timed out stops here, never polls on into the next one.
+  const signal = caseSignal;
+  while (!cond()) {
+    signal?.throwIfAborted();
+    await new Promise((r) => setTimeout(r, 20));
+  }
 }
+
+/**
+ * The push child is done writing: after the request it records the outcome and
+ * then writes the prune marker, the last file it creates. The fake main has
+ * the request before either, so clearing the state dir on the request alone
+ * races those writes (rmdir then fails with ENOTEMPTY). The dir is taken when
+ * the wait starts, so the poll stays on this case's home.
+ */
+const pushWritten = (dir: string) => (): boolean => fs.existsSync(path.join(dir, '.pruned'));
 
 /** A fake main pipe answering every request with `result`. */
 async function fakeMain(pipe: string, result: unknown): Promise<{ received: Array<Record<string, unknown>>; close: () => Promise<void> }> {
@@ -176,11 +193,13 @@ describe('statusline live-usage push', () => {
       expect(r.stdout).toContain('Work');
       await waitFor(() => main.received.length > 0);
       expect(main.received[0]).toMatchObject({ method: 'usage.rateLimits', token: 'test-token', params: { configDir: linuxHome, ptyId: 'pty-test' } });
+      await waitFor(pushWritten(stateDir()));
       // Unset in the distro: reported as unset, never as the Windows default.
       clearState();
       await run(input(43), pipe, { WMUX_STATUSLINE_CONFIG_DIR: 'none', CLAUDE_CONFIG_DIR: folder });
       await waitFor(() => main.received.length > 1);
       expect(main.received[1]).toMatchObject({ params: { configDir: null } });
+      await waitFor(pushWritten(stateDir()));
       // Anything but an absolute dir is no account home, never the Windows folder.
       clearState();
       await run(input(44), pipe, { WMUX_STATUSLINE_CONFIG_DIR: 'd:.claude-work', CLAUDE_CONFIG_DIR: folder });
