@@ -179,7 +179,9 @@ export function notePtyOutput(state: PasteGateState, ptyId: string, now: number,
     // an empty chunk is still not activity.
     if (data.indexOf('\x1b') === -1) {
       if (data.length === 0) return;
-    } else {
+    } else if (data.startsWith('\x1b[') && (data.endsWith('R') || data.endsWith('n'))) {
+      // Only a chunk that starts and ends like one of those sequences can be
+      // nothing but them; any other has a first or last char the strip keeps.
       const rest = data.replace(CPR_SEQ_RE, '');
       if (rest.length === 0) return;
     }
