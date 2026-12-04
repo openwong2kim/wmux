@@ -51,6 +51,7 @@ interface Received { method: string; params: Record<string, unknown>; clientName
 
 let home: string;
 let pipeName: string;
+let socketDir: string | null = null;
 let server: net.Server;
 const received: Received[] = [];
 
@@ -58,7 +59,11 @@ beforeAll(async () => {
   // A space in the home path is the case quoting has to survive.
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux compat shells-'));
   fs.writeFileSync(path.join(home, `.wmux${SUFFIX}-auth-token`), TOKEN);
-  pipeName = isWin ? `\\\\.\\pipe\\wmux-compat-shell-${randomUUID()}` : path.join(home, 'main.sock');
+  // A Unix socket path is capped near 104 bytes, and a wmux task pane's own
+  // TMPDIR (wmux-task-XXXX under /var/folders on macOS) pushes os.tmpdir() past
+  // it: listen fails with EINVAL. Sockets live in a short private dir instead.
+  socketDir = isWin ? null : fs.mkdtempSync('/tmp/wmux-cs-');
+  pipeName = socketDir ? path.join(socketDir, 'main.sock') : `\\\\.\\pipe\\wmux-compat-shell-${randomUUID()}`;
   server = net.createServer((sock) => {
     let buf = '';
     sock.on('data', (chunk) => {
@@ -76,6 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   fs.rmSync(home, { recursive: true, force: true });
+  if (socketDir) fs.rmSync(socketDir, { recursive: true, force: true });
 });
 
 function hookEnv(ptyId: string): NodeJS.ProcessEnv {
