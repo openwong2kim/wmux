@@ -879,10 +879,12 @@ fn agent_pid() -> Option<Json> {
 /// is logged and the bytes so far are parsed as if it had ended.
 fn read_stdin(log: Log) -> Result<Option<Json>, String> {
     let timeout = std::time::Duration::from_millis(STDIN_TIMEOUT_MS);
-    let (held, timed_out) =
-        read_capped_until(std::io::stdin(), timeout).map_err(|e| format!("Error: {e}"))?;
+    let (held, timed_out) = read_capped_until(std::io::stdin(), timeout).map_err(|e| format!("Error: {e}"))?;
     if timed_out {
-        log("stdin-timeout", vec![("totalBytes", Some(Json::Num(held.len() as f64)))]);
+        log(
+            "stdin-timeout",
+            vec![("totalBytes", Some(Json::Num(held.len() as f64)))],
+        );
     }
     let truncated = held.len() > MAX_STDIN_BYTES;
     let held = &held[..held.len().min(MAX_STDIN_BYTES)];
@@ -1315,9 +1317,15 @@ mod tests {
         // stdin-exactly-cap, stdin-over-cap-keeps-first-mib
         let exact = vec![b' '; MAX_STDIN_BYTES];
         let wait = std::time::Duration::from_secs(5);
-        assert_eq!(read_capped_until(std::io::Cursor::new(exact), wait).unwrap(), (vec![b' '; MAX_STDIN_BYTES], false));
+        assert_eq!(
+            read_capped_until(std::io::Cursor::new(exact), wait).unwrap(),
+            (vec![b' '; MAX_STDIN_BYTES], false)
+        );
         let over = vec![b' '; MAX_STDIN_BYTES + 4096];
-        assert_eq!(read_capped_until(std::io::Cursor::new(over), wait).unwrap().0.len(), MAX_STDIN_BYTES + 1);
+        assert_eq!(
+            read_capped_until(std::io::Cursor::new(over), wait).unwrap().0.len(),
+            MAX_STDIN_BYTES + 1
+        );
     }
 
     #[test]
