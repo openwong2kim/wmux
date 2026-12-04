@@ -129,7 +129,7 @@
     "@xterm/addon-web-links": "0.13.0-beta.330",
     "@xterm/addon-webgl": "0.20.0-beta.329",
     "@xterm/xterm": "6.1.0-beta.336",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.0",
     "immer": "^11.1.4",
     "koffi": "^3.1.6",
     "node-pty": "1.2.0-beta.17",
@@ -142,7 +142,7 @@
     "react-resizable-panels": "^4.7.3",
     "smol-toml": "^1.9.0",
     "wongtty": "0.0.5",
-    "ws": "^8.21.0",
+    "ws": "^8.23.1",
     "yaml": "2.9.0",
     "zod": "^4.6.7",
     "zustand": "^5.0.12"
