@@ -755,7 +755,7 @@ export function useNotificationListener() {
       // workspace metadata — pull it OUT here, alongside ptyId, so it can never
       // flow into `...rest` and get written into updateWorkspaceMetadata by
       // applyToWorkspace's spread.
-      const { ptyId, workspaceId: payloadWsId, activity, teammatesWorking, subagents, shellPrompt, pendingQuestion, lastMessage, lastActivity, paneId, paneLabel, paneRole, agentSlug, hookKind, settled, daemonTurnOpen, stalledSince, stallCompactions, ...rest } = payload;
+      const { ptyId, workspaceId: payloadWsId, activity, teammatesWorking, subagents, shellPrompt, pendingQuestion, lastMessage, lastActivity, paneId, paneLabel, paneRole, agentSlug, hookKind, settled, stoppedBy, daemonTurnOpen, stalledSince, stallCompactions, ...rest } = payload;
 
       // The orchestrator's own brain pty (the `claude-pty` vendor's embedded
       // Claude Code TUI) is not a fleet agent. The daemon has no idea it is
@@ -852,6 +852,8 @@ export function useNotificationListener() {
           // byte silence is not proof the turn ended.
           if (rest.agentStatus === 'idle' && settled === true) {
             state.settleSurfaceTurn(ptyId);
+            // An interrupted turn: the Fleet row says who stopped it.
+            if (stoppedBy) state.setSurfaceStoppedBy(ptyId, stoppedBy);
           }
         }
         // The daemon's "no turn": withdraws only a latch the daemon opened.

@@ -7,6 +7,25 @@ import {
   hasOutstandingRunningClaim,
 } from '../ipc/handlers/metadata.handler';
 import { isByteIdle, markSettled } from './idleSuppression';
+import { interruptStopper, type TurnStopper } from '../../shared/hooks/signal-types';
+
+/**
+ * The status a lead hook Stop for an INTERRUPTED turn writes (Claude Code's
+ * `Interrupt` hook, or the claude-mod's replay; both mark it
+ * `wmux_turn_reason: 'aborted'`): a settle to idle, as main's own interrupt
+ * edge does, never a finished turn, with who stopped it when the hook said.
+ * Null for any other stop. Marks the settle, so a redraw right after it
+ * cannot reopen the pane.
+ */
+export function interruptedStopSettle(
+  ptyId: string,
+  signal: { kind?: string; payload?: Record<string, unknown> } | null | undefined,
+): { agentStatus: 'idle'; settled: true; stoppedBy?: TurnStopper } | null {
+  if (!ptyId || signal?.kind !== 'agent.stop' || signal.payload?.['wmux_turn_reason'] !== 'aborted') return null;
+  markSettled(ptyId);
+  const stoppedBy = interruptStopper(signal);
+  return { agentStatus: 'idle', settled: true, ...(stoppedBy ? { stoppedBy } : {}) };
+}
 
 /**
  * The statuses a settle edge must never overwrite (the F5 rule, shared by the

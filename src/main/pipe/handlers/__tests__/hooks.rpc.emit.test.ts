@@ -180,6 +180,29 @@ describe('hooks.signal — agent.lifecycle event tee', () => {
     );
   });
 
+  it('an Interrupt hook Stop on the main pipe settles the pane to idle and says who stopped it', async () => {
+    // The fallback when the daemon is down: Claude Code 2.1.335's Interrupt,
+    // sent by the bridge as an interrupted Stop, is no finished turn.
+    const stub = stubHookRouter();
+    stub.setDecision('emit');
+    const router = new RpcRouter();
+    registerHooksRpc(router, () => fakeWindow(), stub.router);
+    const res = await router.dispatch({
+      id: 'int1',
+      method: 'hooks.signal',
+      params: signal({
+        kind: 'agent.stop',
+        payload: { hook_event_name: 'Interrupt', source: 'system', reason: 'permission_denied', wmux_turn_reason: 'aborted' },
+      }) as unknown as Record<string, unknown>,
+    });
+    expect(res.ok).toBe(true);
+    expect(broadcastMetadataUpdateMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ ptyId: 'pty-1', agentStatus: 'idle', settled: true, stoppedBy: 'system' }),
+    );
+    expect(broadcastMetadataUpdateMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentStatus: 'complete' }));
+  });
+
   it('agent.stop marks the pane complete (hook-authoritative turn end for a TUI agent)', async () => {
     const stub = stubHookRouter();
     stub.setDecision('emit');
