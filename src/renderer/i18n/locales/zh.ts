@@ -4545,7 +4545,7 @@ export const zh = {
   'fanout.skipPermissionsStale': '`{agent}` 不接受这个仅限 Claude 的标志，但命令仍会携带它。',
   'fanout.skipPermissionsStrip': '移除标志',
   'fanout.commandPreviewLabel': '启动命令（下次会记住）',
-  'fanout.commandPreviewPromptArg': '"$(cat <提示词文件>)"',
+  'fanout.commandPreviewPromptFile': '<提示词文件>',
   'remote.attachTitle': '附加远程工作区',
   'remote.addHost': '添加主机',
   'remote.pasteUrlHint': '粘贴另一台机器上 `wmux web` 打印的 URL',

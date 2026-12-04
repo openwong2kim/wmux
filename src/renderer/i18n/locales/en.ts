@@ -5452,7 +5452,7 @@ export const en = {
   'fanout.skipPermissionsStale': '`{agent}` does not take this Claude-only flag, but the command still carries it.',
   'fanout.skipPermissionsStrip': 'Remove flag',
   'fanout.commandPreviewLabel': 'launch command (remembered for next time)',
-  'fanout.commandPreviewPromptArg': '"$(cat <prompt file>)"',
+  'fanout.commandPreviewPromptFile': '<prompt file>',
   'fanout.cancel': 'Cancel',
   'fanout.spawning': 'Spawning…',
   'fanout.spawn': 'Spawn {n}',

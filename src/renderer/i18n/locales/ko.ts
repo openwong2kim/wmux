@@ -4917,7 +4917,7 @@ export const ko = {
   'fanout.skipPermissionsStale': '`{agent}`는 claude 전용 플래그를 받지 않는데 명령에 아직 남아 있습니다.',
   'fanout.skipPermissionsStrip': '플래그 제거',
   'fanout.commandPreviewLabel': '실행 명령 (다음에도 유지)',
-  'fanout.commandPreviewPromptArg': '"$(cat <프롬프트 파일>)"',
+  'fanout.commandPreviewPromptFile': '<프롬프트 파일>',
   'fanout.cancel': '취소',
   'fanout.spawning': '스폰 중…',
   'fanout.spawn': '{n}개 스폰',

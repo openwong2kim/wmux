@@ -5382,7 +5382,7 @@ export const pl = {
   'fanout.skipPermissionsStale': '`{agent}` nie przyjmuje tej flagi specyficznej dla Claude, ale polecenie nadal ją niesie.',
   'fanout.skipPermissionsStrip': 'Usuń flagę',
   'fanout.commandPreviewLabel': 'polecenie uruchomienia (zapamiętane na następny raz)',
-  'fanout.commandPreviewPromptArg': '"$(cat <plik promptu>)"',
+  'fanout.commandPreviewPromptFile': '<plik promptu>',
   'fanout.cancel': 'Anuluj',
   'fanout.spawning': 'Tworzenie…',
   'fanout.spawn': 'Utwórz {n}',

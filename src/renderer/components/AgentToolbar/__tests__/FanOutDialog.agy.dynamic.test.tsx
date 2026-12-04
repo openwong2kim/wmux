@@ -46,9 +46,9 @@ describe('FanOutDialog with agy', () => {
     setValue('fanout-agent', 'agy', HTMLInputElement);
     expect(preview()).toBe('agy');
     setValue('fanout-prompt', 'do the thing', HTMLTextAreaElement);
-    expect(preview()).toBe('agy -i "$(cat <prompt file>)"');
+    expect(preview()).toBe(`agy -i "$(cat '<prompt file>')"`);
     setValue('fanout-agent', 'claude', HTMLInputElement);
-    expect(preview()).toBe('claude "$(cat <prompt file>)"');
+    expect(preview()).toBe(`claude "$(cat '<prompt file>')"`);
   });
 
   it('warns that agy reads ignored files when agy is the launcher', () => {
