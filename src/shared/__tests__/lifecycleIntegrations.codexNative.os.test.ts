@@ -167,6 +167,20 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(statusLifecycleIntegrations(paths).codexHooks.state).toBe('written');
   });
 
+  it('reports the runtime each entry was given under a home with a space: Codex on Windows runs that hooks binary through node', () => {
+    fs.rmSync(home, { recursive: true, force: true });
+    home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'wmux codex native-'));
+    process.env.USERPROFILE = home;
+    process.env.HOME = home;
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    const copy = path.join(home, '.wmux', 'hooks', codexNativeBasename());
+    expect(out.codexNative.notify).toBe(copy);
+    expect(out.codexNative.hooks).toBe(isWin ? null : copy);
+    expect(out.codexNative.hooks).toBe(hookBlock().native);
+  });
+
   it('writes the node form, byte-identical to before, without a shipped binary', () => {
     writeCodexConfig('model = "o3"\n');
     const paths = pathsWith(null);
@@ -215,6 +229,8 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     const out = installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
     expect(out.codexHooks?.wrote).toBe(false);
     expect(hookBlock().native).toBeNull();
+    // Offered the copy, kept on node: the outcome says what was written.
+    expect(out.codexNative.hooks).toBeNull();
     // notify has no trust gate: it moves.
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(out.codexNative.notify);
   });
@@ -252,7 +268,8 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
     logFiring();
     const again = installLifecycleIntegrations(pathsWith(fakeNative(home, { hooks: '1'.repeat(64) })), { codexVersionOutput: VERSION_OK });
-    expect(again.codexNative.hooks).toBeNull();
+    // Reported as written: the block still names the copy.
+    expect(again.codexNative.hooks).toBe(out.codexNative.hooks);
     expect(again.codexHooks?.wrote).toBe(false);
     expect(hookBlock().native).toBe(out.codexNative.hooks);
   });
