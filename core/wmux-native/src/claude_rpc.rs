@@ -515,11 +515,11 @@ mod tests {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let (count, seen) = (Arc::clone(&accepted), Arc::clone(&requests));
         // The first instance exists before the stub is returned.
-        let mut next = pipe_server::instance(&path);
+        let mut next = crate::claude_pipe::test_server::instance(&path);
         let name = path.clone();
         std::thread::spawn(move || loop {
-            let conn = pipe_server::accept(next);
-            next = pipe_server::instance(&name);
+            let conn = crate::claude_pipe::test_server::accept(next);
+            next = crate::claude_pipe::test_server::instance(&name);
             count.fetch_add(1, Ordering::SeqCst);
             let (mode, seen) = (mode.clone(), Arc::clone(&seen));
             std::thread::spawn(move || serve(conn, mode, seen));
@@ -528,66 +528,6 @@ mod tests {
             path,
             accepted,
             requests,
-        }
-    }
-
-    /// Server ends of a named pipe (byte mode, blocking), for the stub.
-    #[cfg(windows)]
-    mod pipe_server {
-        use core::ffi::c_void;
-        use std::fs::File;
-        use std::os::windows::io::FromRawHandle;
-
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn CreateNamedPipeW(
-                name: *const u16,
-                open_mode: u32,
-                pipe_mode: u32,
-                max_instances: u32,
-                out_size: u32,
-                in_size: u32,
-                timeout: u32,
-                security: *mut c_void,
-            ) -> *mut c_void;
-            fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
-        }
-
-        /// A new instance of `name`, waiting for a client.
-        pub fn instance(name: &str) -> File {
-            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            // PIPE_ACCESS_DUPLEX, byte mode, PIPE_UNLIMITED_INSTANCES.
-            // SAFETY: a NUL-terminated name; the handle is owned by the File.
-            let handle = unsafe {
-                CreateNamedPipeW(
-                    wide.as_ptr(),
-                    0x3,
-                    0,
-                    255,
-                    64 * 1024,
-                    64 * 1024,
-                    0,
-                    std::ptr::null_mut(),
-                )
-            };
-            assert_ne!(
-                handle as isize,
-                -1,
-                "CreateNamedPipeW: {}",
-                std::io::Error::last_os_error()
-            );
-            // SAFETY: a fresh handle this File now owns.
-            unsafe { File::from_raw_handle(handle) }
-        }
-
-        /// The instance once a client is connected to it.
-        pub fn accept(server: File) -> File {
-            use std::os::windows::io::AsRawHandle;
-            // SAFETY: a pipe server handle owned by `server`.
-            let ok = unsafe { ConnectNamedPipe(server.as_raw_handle(), std::ptr::null_mut()) } != 0;
-            // ERROR_PIPE_CONNECTED: the client came between create and connect.
-            assert!(ok || std::io::Error::last_os_error().raw_os_error() == Some(535));
-            server
         }
     }
 

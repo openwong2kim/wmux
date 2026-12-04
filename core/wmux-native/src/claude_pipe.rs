@@ -13,6 +13,13 @@
 //!
 //! End of file is ERROR_BROKEN_PIPE on a read, as libuv reads it. A write
 //! that finds the pipe closed (ERROR_NO_DATA, or ERROR_BROKEN_PIPE) is EPIPE.
+//!
+//! A write's completion is only seen when it is collected, and a server that
+//! took the whole line can close before that. So an end of file that finds
+//! the write still pending waits for it first: the whole line out is a lost
+//! answer (closed-without-response, a Stop gate fails closed), a part of it
+//! is EPIPE (fails open), as the unix socket, whose writes finish at once,
+//! decides it.
 
 use crate::claude_rpc::{Event, Session};
 use crate::js::Json;
@@ -155,6 +162,8 @@ struct Io<'b> {
     write: Op,
     buf: Vec<u8>,
     out: &'b [u8],
+    /// Request bytes the pipe has taken.
+    written: usize,
 }
 
 impl Drop for Io<'_> {
@@ -208,12 +217,12 @@ impl Io<'_> {
     }
 
     /// Start a write of what is left of the request, unless one is pending.
-    fn start_write(&mut self, written: usize) -> Option<Done> {
-        if self.write.pending || written >= self.out.len() {
+    fn start_write(&mut self) -> Option<Done> {
+        if self.write.pending || self.written >= self.out.len() {
             return None;
         }
         self.write.reset();
-        let rest = &self.out[written..];
+        let rest = &self.out[self.written..];
         let len = rest.len().min(u32::MAX as usize) as u32;
         // SAFETY: `out` outlives this Io, and Drop waits for the write to end.
         let ok = unsafe {
@@ -264,6 +273,29 @@ impl Io<'_> {
         op.pending = false;
         Some(Done::Bytes(n as usize))
     }
+
+    /// Collect the pending write, if it ended (or once it ends, with `wait`),
+    /// into the session: bytes taken, the last of them AllWritten; or its
+    /// error. Err is a write error, already fed to the session.
+    fn collect_write(&mut self, session: &mut Session, wait: bool) -> Result<(), ()> {
+        if !self.write.pending {
+            return Ok(());
+        }
+        match self.finish(false, wait) {
+            Some(Done::Bytes(n)) => {
+                self.written += n;
+                if self.written == self.out.len() {
+                    session.on(Event::AllWritten);
+                }
+                Ok(())
+            }
+            Some(Done::Failed(e)) => {
+                session.on(Event::WriteError(write_error(e)));
+                Err(())
+            }
+            None => Ok(()),
+        }
+    }
 }
 
 /// A read's result as a session event: end of file is ERROR_BROKEN_PIPE.
@@ -298,8 +330,8 @@ pub fn exchange(file: File, out: &[u8], id: &[u16], deadline: Instant) -> Json {
         write,
         buf: vec![0u8; 64 * 1024],
         out,
+        written: 0,
     };
-    let mut written = 0;
     if out.is_empty() {
         session.on(Event::AllWritten);
     }
@@ -308,7 +340,7 @@ pub fn exchange(file: File, out: &[u8], id: &[u16], deadline: Instant) -> Json {
         if let Some(outcome) = drain(&mut io, &mut session, deadline) {
             return outcome;
         }
-        if let Some(Done::Failed(e)) = io.start_write(written) {
+        if let Some(Done::Failed(e)) = io.start_write() {
             return write_failed(&mut io, &mut session, write_error(e), deadline);
         }
         let Some(timeout_ms) = remaining_ms(deadline) else {
@@ -324,15 +356,8 @@ pub fn exchange(file: File, out: &[u8], id: &[u16], deadline: Instant) -> Json {
             continue;
         }
         if woke == WAIT_OBJECT_0 + 1 {
-            match io.finish(false, false) {
-                Some(Done::Bytes(n)) => {
-                    written += n;
-                    if written == out.len() {
-                        session.on(Event::AllWritten);
-                    }
-                }
-                Some(Done::Failed(e)) => return write_failed(&mut io, &mut session, write_error(e), deadline),
-                None => {}
+            if io.collect_write(&mut session, false).is_err() {
+                return drain(&mut io, &mut session, deadline).unwrap_or_else(|| session.drained());
             }
         } else if woke != WAIT_OBJECT_0 {
             return crate::claude_rpc::lost(&Error::last_os_error());
@@ -351,6 +376,12 @@ fn drain(io: &mut Io, session: &mut Session, deadline: Instant) -> Option<Json> 
             Some(done) => done,
             None => io.finish(true, false)?,
         };
+        // An end of file settles on what was written: collect a write still
+        // pending first (the pipe is closed, so it ends at once). Its error,
+        // if any, is the session's first, which the end of file settles on.
+        if matches!(&done, Done::Failed(e) if e.raw_os_error() == Some(ERROR_BROKEN_PIPE)) {
+            let _ = io.collect_write(session, true);
+        }
         if let Some(event) = read_event(done, &io.buf) {
             if let Some(outcome) = session.on(event) {
                 return Some(outcome);
@@ -374,4 +405,135 @@ fn remaining_ms(deadline: Instant) -> Option<u32> {
     }
     // INFINITE is u32::MAX: stay below it.
     Some(left.as_micros().div_ceil(1000).min(u128::from(u32::MAX - 1)) as u32)
+}
+
+/// Server ends of a named pipe (byte mode, blocking), for tests.
+#[cfg(test)]
+pub(crate) mod test_server {
+    use core::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::io::FromRawHandle;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateNamedPipeW(
+            name: *const u16,
+            open_mode: u32,
+            pipe_mode: u32,
+            max_instances: u32,
+            out_size: u32,
+            in_size: u32,
+            timeout: u32,
+            security: *mut c_void,
+        ) -> *mut c_void;
+        fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
+    }
+
+    /// A new instance of `name`, waiting for a client.
+    pub fn instance(name: &str) -> File {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // PIPE_ACCESS_DUPLEX, byte mode, PIPE_UNLIMITED_INSTANCES.
+        // SAFETY: a NUL-terminated name; the handle is owned by the File.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                0x3,
+                0,
+                255,
+                64 * 1024,
+                64 * 1024,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(
+            handle as isize,
+            -1,
+            "CreateNamedPipeW: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: a fresh handle this File now owns.
+        unsafe { File::from_raw_handle(handle) }
+    }
+
+    /// The instance once a client is connected to it.
+    pub fn accept(server: File) -> File {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: a pipe server handle owned by `server`.
+        let ok = unsafe { ConnectNamedPipe(server.as_raw_handle(), std::ptr::null_mut()) } != 0;
+        // ERROR_PIPE_CONNECTED: the client came between create and connect.
+        assert!(ok || std::io::Error::last_os_error().raw_os_error() == Some(535));
+        server
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::js;
+    use std::io::Read;
+
+    fn text(v: &Json) -> String {
+        let mut out = String::new();
+        js::stringify(v, &mut out);
+        out
+    }
+
+    /// A client whose `out` is being written, and the server end it reached.
+    fn connected<'b>(tag: &str, out: &'b [u8]) -> (Io<'b>, File) {
+        let name = format!(r"\\.\pipe\wcp-{tag}-{}", std::process::id());
+        let server = test_server::instance(&name);
+        let file = open(&name, Instant::now() + Duration::from_secs(5)).unwrap();
+        let server = test_server::accept(server);
+        let io = Io {
+            file,
+            read: Op::new().unwrap(),
+            write: Op::new().unwrap(),
+            buf: vec![0u8; 64 * 1024],
+            out,
+            written: 0,
+        };
+        (io, server)
+    }
+
+    /// The server takes the whole line and closes before the client has
+    /// collected its write: a lost answer, which a Stop gate fails closed on,
+    /// never EPIPE.
+    #[test]
+    fn a_whole_line_taken_then_closed_is_closed_without_response() {
+        let line = b"{\"id\":\"bridge-1\",\"method\":\"m\"}\n";
+        let (mut io, mut server) = connected("taken", line);
+        assert!(io.start_write().is_none());
+        let mut got = vec![0u8; line.len()];
+        server.read_exact(&mut got).unwrap();
+        assert_eq!(got, line);
+        drop(server);
+        let id = js::js("bridge-1");
+        let mut session = Session::new(&id);
+        let outcome = drain(&mut io, &mut session, Instant::now() + Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            text(&outcome),
+            r#"{"ok":false,"error":"closed-without-response","retryable":false}"#
+        );
+    }
+
+    /// The server closes on a part of the line: it never reached a handler,
+    /// so the outcome is EPIPE, which a Stop gate fails open on.
+    #[test]
+    fn a_part_of_the_line_taken_then_closed_is_epipe() {
+        // Larger than the pipe's buffers, so the write cannot finish unread.
+        let line = [vec![b'a'; 512 * 1024], b"\n".to_vec()].concat();
+        let (mut io, mut server) = connected("part", &line);
+        assert!(io.start_write().is_none());
+        let mut got = vec![0u8; 1024];
+        server.read_exact(&mut got).unwrap();
+        drop(server);
+        let id = js::js("bridge-1");
+        let mut session = Session::new(&id);
+        let outcome = drain(&mut io, &mut session, Instant::now() + Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            text(&outcome),
+            r#"{"ok":false,"error":"connect-error","detail":"EPIPE","retryable":false}"#
+        );
+    }
 }
