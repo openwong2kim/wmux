@@ -175,11 +175,26 @@ const SYNC_HOLD_SAFETY_MS = 250;
 // responsive while an agent's autonomous output coalesces on the slow window.
 const SYNC_HOLD_INTERACTIVE_SAFETY_MS = 32;
 
+// Shared render tick. Each visible pane's streamed output used to reach xterm
+// on the next task after it arrived, and xterm repaints on the next frame, so
+// N panes streaming at their own moments repainted the window on nearly every
+// frame. With one GPU swap per frame, that was the bulk of an agent mix's CPU
+// (renderer, GPU process and WindowServer). While more than one visible pane is
+// streaming, their drains wait for the next multiple of this tick on one clock,
+// so their writes, and the repaint that follows, land in the same frame. One
+// streaming pane, typing and hidden panes keep their own timing.
+const SHARED_TICK_MS = 33;
+/** Another visible pane counts as streaming if it queued output this recently. */
+const STREAMING_PEER_WINDOW_MS = 250;
+
 const queue = new Map<SchedulableTerminal, QueueEntry>();
 /** Last user-input timestamp per terminal. The interactive window after this
  *  keeps the terminal's foreground output on the direct-write path (echo /
  *  input-driven redraw); output with no recent input is queued + coordinated. */
 const lastInputAt = new Map<SchedulableTerminal, number>();
+/** When each visible pane last queued streamed output (not echo): the panes
+ *  that share the render tick. */
+const lastStreamAt = new Map<SchedulableTerminal, number>();
 /** Terminals whose retained backlog overflowed and was discarded — their
  *  parsed buffer no longer reflects the PTY stream. The owner (useTerminal)
  *  re-synchronizes from the daemon and calls markTerminalClean. While dirty,
@@ -249,6 +264,56 @@ export function noteTerminalInput(terminal: SchedulableTerminal): void {
 function withinInteractiveWindow(terminal: SchedulableTerminal): boolean {
   const t = lastInputAt.get(terminal);
   return t !== undefined && now() - t < INTERACTIVE_WINDOW_MS;
+}
+
+/** Drain a visible pane's queued output: on the next task, or on the next
+ *  shared tick when another visible pane is streaming too. A pane the user
+ *  just typed into drains at once and alone, so its echo's frame does not wait
+ *  on the other panes' batched output. */
+function scheduleForegroundDrain(terminal: SchedulableTerminal): void {
+  const t = now();
+  lastStreamAt.set(terminal, t);
+  let peers = false;
+  for (const [other, at] of lastStreamAt) {
+    if (t - at >= STREAMING_PEER_WINDOW_MS) lastStreamAt.delete(other);
+    else if (other !== terminal) peers = true;
+  }
+  if (!peers) scheduleDrain(0);
+  else if (withinInteractiveWindow(terminal)) drainInteractiveSoon(terminal);
+  else scheduleDrain(SHARED_TICK_MS - (t % SHARED_TICK_MS));
+}
+
+const interactiveDrains = new Set<SchedulableTerminal>();
+let interactiveDrainTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** On the next task, hand these terminals' queued output to xterm under the
+ *  drain budgets, and nothing else's: the other panes keep their tick. */
+function drainInteractiveSoon(terminal: SchedulableTerminal, delayMs = 0): void {
+  interactiveDrains.add(terminal);
+  if (interactiveDrainTimer !== null) return;
+  interactiveDrainTimer = setTimeout(() => {
+    interactiveDrainTimer = null;
+    const startedAt = now();
+    let writes = 0;
+    const left: SchedulableTerminal[] = [];
+    for (const t of interactiveDrains) {
+      interactiveDrains.delete(t);
+      const entry = queue.get(t);
+      if (!entry || isUndrainable(entry)) continue;
+      while (hasQueuedChunks(entry) && writes < PRIORITY_MAX_WRITES_PER_DRAIN && (writes === 0 || now() - startedAt < DRAIN_TIME_BUDGET_MS)) {
+        if (!writeQueuedChunk(entry)) break;
+        writes += 1;
+      }
+      if (hasQueuedChunks(entry)) left.push(t);
+      else {
+        entry.priority = false;
+        queue.delete(t);
+      }
+    }
+    // What the budget left of these panes goes on at the priority cadence;
+    // the other panes keep the drain they already have.
+    for (const t of left) drainInteractiveSoon(t, PRIORITY_DRAIN_INTERVAL_MS);
+  }, delayMs);
 }
 
 /** Arm the shared drain timer, keeping the EARLIEST pending deadline. One timer
@@ -686,7 +751,7 @@ function releaseSyncFrame(
     flushTerminalOutput(terminal);
     return;
   }
-  scheduleDrain(0);
+  scheduleForegroundDrain(terminal);
 }
 
 /**
@@ -851,7 +916,7 @@ export function writeTerminalOutput(
 
   if (options.foreground) {
     entry.priority = true;
-    scheduleDrain(0);
+    scheduleForegroundDrain(terminal);
   } else {
     scheduleDrain(
       entry.priority || entry.queuedChars > LARGE_BACKLOG_CHARS
@@ -921,6 +986,8 @@ export function discardTerminalOutput(terminal: SchedulableTerminal): void {
   queue.delete(terminal);
   dirtyTerminals.delete(terminal);
   lastInputAt.delete(terminal);
+  lastStreamAt.delete(terminal);
+  interactiveDrains.delete(terminal);
   escapeCarry.delete(terminal);
   querySplitters.delete(terminal);
   queryParseLog.delete(terminal);
@@ -980,6 +1047,11 @@ export function __resetTerminalOutputSchedulerForTests(): void {
     drainTimer = null;
   }
   drainDelayMs = null;
+  if (interactiveDrainTimer !== null) {
+    clearTimeout(interactiveDrainTimer);
+    interactiveDrainTimer = null;
+  }
+  interactiveDrains.clear();
   for (const state of syncFrames.values()) {
     if (state.safetyTimer) clearTimeout(state.safetyTimer);
   }
@@ -987,6 +1059,7 @@ export function __resetTerminalOutputSchedulerForTests(): void {
   queue.clear();
   dirtyTerminals.clear();
   lastInputAt.clear();
+  lastStreamAt.clear();
   escapeCarry.clear();
   querySplitters.clear();
   queryParseLog.clear();
