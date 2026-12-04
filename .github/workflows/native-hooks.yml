@@ -3,9 +3,9 @@ name: Native hooks
 # its unit tests, and hold `wmux-native hook` to the shared Node bridge with
 # the parity suite (envelope byte-for-byte, logs equivalent), which must run
 # here (not skip). The Codex hooks and notify bridges are held to their Node
-# bridges the same way, the Windows node.cmd hand-over included. On macOS and
-# Linux it also runs every Claude hook characterisation case against
-# `wmux-native claude-hook`. `wmux-native
+# bridges the same way, the Windows node.cmd hand-over included. It also runs
+# every Claude hook characterisation case against `wmux-native claude-hook`,
+# Windows included. `wmux-native
 # mcp-shim` is held to src/mcp/shim.ts the same way, and its end-to-end test
 # runs against the built broker bundle.
 #
@@ -115,16 +115,17 @@ jobs:
         if: needs.changes.outputs.relevant != 'false'
         shell: bash
         run: |
-          # The Claude hook is unix only: Windows keeps the Node bridge.
-          if [ "$RUNNER_OS" = "Windows" ]; then echo "No native Claude hook on Windows."; exit 0; fi
-          # Beside the binary, the Node bridge it hands decision modes to.
+          # Beside the binary, the Node bridge it hands decision modes to. On
+          # Windows the stage is a forward-slash path, which bash and node both take.
+          exe=wmux-native
           stage="$RUNNER_TEMP/claude-hook"
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=wmux-native.exe; stage="$(cygpath -m "$RUNNER_TEMP")/claude-hook"; fi
           mkdir -p "$stage"
-          cp dist/native-hooks/wmux-native integrations/claude/bin/wmux-bridge.mjs "$stage/"
-          WMUX_CLAUDE_HOOK_IMPL="$stage/wmux-native claude-hook" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts integrations/claude/__tests__/claudeHookContract.test.ts
+          cp "dist/native-hooks/$exe" integrations/claude/bin/wmux-bridge.mjs "$stage/"
+          WMUX_CLAUDE_HOOK_IMPL="$stage/$exe claude-hook" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts integrations/claude/__tests__/claudeHookContract.test.ts
           # The argv a Claude settings entry carries: the bridge path in argv[1].
           # claudeHookContract.test.ts does not read WMUX_CLAUDE_HOOK_IMPL: once is enough.
-          WMUX_CLAUDE_HOOK_IMPL="$stage/wmux-native $stage/wmux-bridge.mjs" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts
+          WMUX_CLAUDE_HOOK_IMPL="$stage/$exe $stage/wmux-bridge.mjs" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts
       - name: The last release's CLI against this build's native Claude entries
         # One platform is enough: the CLI bundle is plain JavaScript. The test
         # skips without WMUX_LAST_RELEASE_CLI, so here it must be set.

@@ -8,8 +8,8 @@
 // would put an older binary under these entries. No such build writes this
 // name.
 //
-// Unix only: claude-hook does not exist in the Windows build, whose Claude
-// hooks stay on node.
+// Unix only: the Windows build has claude-hook too, but its Claude hooks stay
+// on node until the installer is switched over there.
 
 import * as fs from 'fs';
 import * as path from 'path';

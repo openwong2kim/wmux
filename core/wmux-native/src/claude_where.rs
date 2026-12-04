@@ -2,8 +2,8 @@
 //! queryTmuxTarget and parseTmuxTarget in wmux-bridge.mjs): which
 //! multiplexer, connection or terminal the agent runs in, from env alone,
 //! plus one bounded `tmux` query on SessionStart and UserPromptSubmit.
-//! Unix only, like the native Claude hook; so the WSL-on-Windows rule
-//! (never ask a Windows-side tmux) cannot arise here.
+//! On Windows a hook from WSL never asks a tmux on the Windows side, which
+//! would be another server (MSYS2, Cygwin) naming the wrong session.
 
 use crate::js::{self, JsStr, Json};
 use std::time::{Duration, Instant};
@@ -97,7 +97,17 @@ fn set(v: &Option<JsStr>) -> bool {
 /// whereFromEnv. `query` is asked only for a tmux hook, and only when
 /// WMUX_TMUX_TARGET does not answer.
 pub fn where_from_env(env: &WhereEnv, query: Option<&dyn Fn() -> Option<(JsStr, JsStr)>>) -> Option<Json> {
+    where_from_env_on(env, query, cfg!(windows))
+}
+
+/// where_from_env with the platform given: on Windows a WSL hook asks nothing.
+fn where_from_env_on(
+    env: &WhereEnv,
+    query: Option<&dyn Fn() -> Option<(JsStr, JsStr)>>,
+    windows: bool,
+) -> Option<Json> {
     let wsl_distro = where_text(env.wsl_distro_name.as_deref());
+    let query = query.filter(|_| !(windows && wsl_distro.is_some()));
     let field = |k: &str, v: Option<JsStr>| v.map(|v| (js::js(k), Json::Str(v)));
     let mut fields: Vec<(JsStr, Json)> = if set(&env.tmux) || set(&env.tmux_pane) {
         let target = if set(&env.tmux_target) {
@@ -224,6 +234,36 @@ mod tests {
         let asked = || Some((js("s"), js("2")));
         assert_eq!(
             text(where_from_env(&e, Some(&asked))),
+            r#"{"kind":"tmux","session":"s","window":"2"}"#
+        );
+    }
+
+    #[test]
+    fn a_wsl_hook_on_windows_never_asks_a_windows_side_tmux() {
+        // whereFromEnv's fromWslOnWindows rule.
+        let mut e = env();
+        e.tmux_pane = Some(js("%3"));
+        e.wsl_distro_name = Some(js("Ubuntu"));
+        let asked = || Some((js("s"), js("2")));
+        assert_eq!(
+            text(where_from_env_on(&e, Some(&asked), true)),
+            r#"{"kind":"tmux","wslDistro":"Ubuntu"}"#
+        );
+        // Its answer handed over from the Linux side still counts.
+        e.tmux_target = Some(js("work:1"));
+        assert_eq!(
+            text(where_from_env_on(&e, Some(&asked), true)),
+            r#"{"kind":"tmux","session":"work","window":"1","wslDistro":"Ubuntu"}"#
+        );
+        // Inside WSL itself (not Windows), or without WSL, the query runs.
+        e.tmux_target = None;
+        assert_eq!(
+            text(where_from_env_on(&e, Some(&asked), false)),
+            r#"{"kind":"tmux","session":"s","window":"2","wslDistro":"Ubuntu"}"#
+        );
+        e.wsl_distro_name = None;
+        assert_eq!(
+            text(where_from_env_on(&e, Some(&asked), true)),
             r#"{"kind":"tmux","session":"s","window":"2"}"#
         );
     }
