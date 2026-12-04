@@ -293,6 +293,8 @@ export const en = {
   'chat.continueInChatSurvivors': "A process that already left Claude's process tree, such as a server started in the background, keeps running.",
   'chat.continueInChatMcp': "{name} (MCP server)",
   'chat.continueInChatFailed': "Could not continue in chat.",
+  'chat.heldByPane': "This conversation is open in {pane} ({workspace}).",
+  'chat.goToHolder': "Go to it",
   'chat.scrollToBottom': 'Scroll to bottom',
   'chat.empty': "Ready for your next message",
   'chat.emptyHint': "Messages from this session will appear here.",

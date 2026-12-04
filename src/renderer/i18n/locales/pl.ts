@@ -338,6 +338,8 @@ export const pl = {
   'chat.continueInChatSurvivors': "Proces, który już opuścił drzewo procesów Claude, na przykład serwer uruchomiony w tle, działa dalej.",
   'chat.continueInChatMcp': "{name} (serwer MCP)",
   'chat.continueInChatFailed': "Nie udało się kontynuować w czacie.",
+  'chat.heldByPane': "Ta rozmowa jest otwarta w {pane} ({workspace}).",
+  'chat.goToHolder': "Przejdź do tego panelu",
   'chat.scrollToBottom': 'Przewiń na dół',
   'chat.empty': 'Możesz wysłać następną wiadomość',
   'chat.emptyHint': 'Tutaj pojawią się wiadomości z tej sesji Claude.',

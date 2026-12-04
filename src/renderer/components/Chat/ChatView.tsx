@@ -10,7 +10,7 @@ import { ChatPtyContext, UserText } from './ChatMessage';
 import { chatRunState } from './chatRunState';
 import { ChatProgress } from './ChatProgress';
 import { ChatControls } from './ChatControls';
-import { ContinueInChat, usePaneMove } from '../ChatV2/ContinueInChat';
+import { ContinueInChat, MoveError, usePaneMove } from '../ChatV2/ContinueInChat';
 import type { TerminalLaunchAgent, TerminalLaunchMode } from '../../../shared/transcript/terminalChat';
 import { Thread } from './assistant-ui/Thread';
 import type { TurnEvent } from '../../../shared/transcript/turnEvents';
@@ -278,7 +278,7 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
         : messages.length === 0 ? <div className="wmux-chat-empty"><strong>{t('chat.empty')}</strong><p>{t('chat.emptyHint')}</p></div> : null}
       notices={<>
         {attachError && <div className="wmux-chat-notice" role="alert">{attachError}</div>}
-        {moveError && <div className="wmux-chat-notice" role="alert">{moveError}</div>}
+        {moveError && <div className="wmux-chat-notice" role="alert"><MoveError paneId={ptyId} /></div>}
         {stopState && <div className="wmux-chat-notice" role="status">{t(`chat.stopState.${stopState}`)}
           {['kept', 'blocked', 'failed'].includes(stopState) && <button type="button" onClick={onTerminal}>{t('chat.openTerminal')}</button>}</div>}
         {launched && <div className="wmux-chat-notice" role="status">{t('chat.terminalStarting')} <button type="button" onClick={onTerminal}>{t('chat.openTerminal')}</button></div>}

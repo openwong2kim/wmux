@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computePaneAutoName, paneDisplayName, paneNameFields, ptyLocationName } from '../paneNaming';
+import { computePaneAutoName, paneDisplayName, paneNameFields, ptyLocationName, ptyPaneTag } from '../paneNaming';
 
 describe('computePaneAutoName', () => {
   it('includes the agent slug suffix when an agent is detected', () => {
@@ -60,5 +60,11 @@ describe('ptyLocationName', () => {
 
   it('is null when no open pane holds the pty', () => {
     expect(ptyLocationName(workspaces, {}, 'pty-gone')).toBeNull();
+  });
+
+  it('ptyPaneTag gives the holder pane its unique tag and workspace, whatever its label', () => {
+    expect(ptyPaneTag(workspaces, 'pty-a')).toEqual({ tag: '#w2-1', workspace: 'api' });
+    expect(ptyPaneTag(workspaces, 'pty-gone')).toBeNull();
+    expect(ptyPaneTag(workspaces, '')).toBeNull();
   });
 });

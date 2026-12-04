@@ -414,6 +414,8 @@ export type ChatV2ErrorCode =
 export interface ChatV2Error {
   code: ChatV2ErrorCode;
   message: string;
+  /** `fromTerminal`: the pane that holds the conversation, so the view can name it and focus it. */
+  holderPaneId?: string;
 }
 
 /** Success carries `ok: true` plus the method's fields; failure carries one error. */
