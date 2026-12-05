@@ -11,13 +11,17 @@ vi.mock('child_process', () => ({
   },
 }));
 
-const nativeTable = vi.hoisted(() => ({ rows: undefined as Array<{ comm: string }> | undefined }));
-vi.mock('../../daemon/nativeProcessTable', () => ({ readLinuxProcessTable: async () => nativeTable.rows }));
+const nativeTable = vi.hoisted(() => ({ rows: undefined as Array<{ comm: string }> | undefined, darwin: undefined as string[] | undefined }));
+vi.mock('../../daemon/nativeProcessTable', () => ({
+  readLinuxProcessTable: async () => nativeTable.rows,
+  readDarwinProcessNames: async () => nativeTable.darwin,
+}));
 
 import {
   createScreenReaderMonitor,
   includesScreenReader,
   SCREEN_READER_POLL_MS,
+  SCREEN_READER_PROCESSES,
   SCREEN_READER_SUPPORT_BURST_MS,
   SCREEN_READER_SUPPORT_BURST_READS,
   listProcessNames,
@@ -74,6 +78,26 @@ describe('listProcessNames', () => {
     exec.out = 'systemd\norca\n';
     expect(await listProcessNames('linux')).toEqual(['systemd', 'orca']);
     expect(exec.calls).toEqual([{ cmd: 'ps', args: ['-eo', 'comm='] }]);
+  });
+
+  it('reads the names from the native table on macOS, spawning nothing per poll, and from ps when it cannot', async () => {
+    exec.calls = [];
+    exec.err = null;
+    nativeTable.darwin = ['launchd', 'Keychain Circle ', 'VoiceOver'];
+    for (let poll = 0; poll < 3; poll++) {
+      expect(await listProcessNames('darwin')).toEqual(['launchd', 'Keychain Circle', 'VoiceOver']);
+    }
+    expect(exec.calls).toEqual([]);
+    nativeTable.darwin = undefined;
+    exec.out = 'launchd\nVoiceOver\n';
+    expect(await listProcessNames('darwin')).toEqual(['launchd', 'VoiceOver']);
+    expect(exec.calls).toEqual([{ cmd: 'ps', args: ['-axco', 'comm='] }]);
+  });
+
+  it('knows macOS screen readers by names the kernel keeps whole (16 bytes at most)', () => {
+    for (const name of SCREEN_READER_PROCESSES.darwin ?? []) {
+      expect(Buffer.byteLength(name, 'utf8')).toBeLessThanOrEqual(16);
+    }
   });
 
   it('answers null, not an empty list, when the list cannot be read', async () => {

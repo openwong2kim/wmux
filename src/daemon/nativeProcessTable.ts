@@ -206,6 +206,21 @@ export async function readLinuxProcessTable(withArgs: boolean): Promise<LinuxPro
   );
 }
 
+// macOS's own latch: the win32 `table` serves the daemon's liveness sweep,
+// and this read must neither turn it on there nor be latched off by it.
+const darwinTable = nativeRead<ProcessTable>({ platforms: ['darwin'], capability: 'process-table-v1', component: 'process-table-darwin', pick: pickTable });
+
+/**
+ * The macOS process names (the kernel's `p_comm`, as `ps -o ucomm` prints it)
+ * from one native walk, or undefined when the native path is unavailable or
+ * this read failed (the caller then spawns `ps`). `p_comm` is the executable's
+ * name cut at 16 bytes; `ps -c -o comm` prints argv[0]'s base name instead, so
+ * the two differ for a longer name or a process that rewrote argv[0].
+ */
+export async function readDarwinProcessNames(): Promise<string[] | undefined> {
+  return darwinTable.call(async (read) => (await read(false)).map((r) => r.name), LINUX_TABLE_TIMEOUT_MS);
+}
+
 /** Whether the native read with args is usable here (not off, missing or latched off). */
 export function linuxArgsTableUsable(): boolean {
   return linuxArgsTable.get() !== undefined;
