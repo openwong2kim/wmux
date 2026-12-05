@@ -2,7 +2,7 @@ import { openCodeTerminalChatIntegration } from '../../shared/openCodeTerminalCh
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { spawnSync } from 'child_process';
+import { runCli } from '../../shared/runCli';
 import { writeJsonAtomic } from '../../shared/settingsFile';
 import { stripBom } from '../../shared/stripBom';
 import { dataSuffix } from '../../shared/constants';
@@ -251,6 +251,11 @@ export const INTERRUPT_HOOK_SINCE = '2.1.335';
 /** The first Claude Code version that runs an exec-form hook (`command` +
  *  `args`, spawned without a shell). */
 export const EXEC_FORM_HOOK_SINCE = '2.1.139';
+
+/** The `x.y.z` in a `claude --version` answer ("2.1.138 (Claude Code)"), or null. */
+function claudeVersionNumber(versionLine: string): string | null {
+  return /\d+\.\d+\.\d+/.exec(versionLine)?.[0] ?? null;
+}
 
 /** Whether a `claude --version` answer is `since` or later; null when the
  *  answer holds no version. */
@@ -1056,7 +1061,9 @@ function writesEntries(paths: SetupHooksPaths): boolean {
  */
 function execFormRefusal(versions: Array<string | null> | null): string | null {
   const old = (versions ?? []).find((v) => claudeVersionAtLeast(v, EXEC_FORM_HOOK_SINCE) === false);
-  return old ? `Claude Code ${old.trim()} cannot start the native entries without a shell (needs ${EXEC_FORM_HOOK_SINCE} or later)` : null;
+  // The version alone: the raw `--version` line already ends in "(Claude Code)".
+  const version = old ? claudeVersionNumber(old) : null;
+  return version ? `Claude Code ${version} cannot start the native entries without a shell (needs ${EXEC_FORM_HOOK_SINCE} or later)` : null;
 }
 
 /**
@@ -2278,19 +2285,14 @@ interface PrintableAssetStatus {
  * builds parse the hooks block, advertise the feature, and silently fire
  * nothing). Best-effort: a failed probe returns null and the hooks block is
  * NOT written, because an unprovable Codex is indistinguishable from one that
- * would silently ignore the hook. shell:true only on Windows, where npm
- * installs the CLI as codex.cmd; the args are fixed, so there is nothing to
- * inject.
+ * would silently ignore the hook. Through runCli: on Windows, where npm
+ * installs the CLI as codex.cmd, it resolves the shim on PATH and runs it
+ * through cross-spawn, never `shell: true` (Node 24 warns on every such spawn,
+ * DEP0190).
  */
-function probeCodexVersion(): string | null {
+export async function probeCodexVersion(run: typeof runCli = runCli): Promise<string | null> {
   try {
-    const result = spawnSync('codex', ['--version'], {
-      encoding: 'utf8',
-      timeout: 5000,
-      shell: process.platform === 'win32',
-    });
-    if (result.error || result.status !== 0) return null;
-    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
+    const output = (await run('codex', ['--version'], { timeoutMs: 5000, maxBuffer: 64 * 1024 })).trim();
     return output || null;
   } catch {
     return null;
@@ -2755,7 +2757,7 @@ export async function handleSetupHooks(args: string[], jsonMode: boolean): Promi
     suffixed,
   });
   const claude = first.outcome;
-  const codexVersionOutput = probeCodexVersion();
+  const codexVersionOutput = await probeCodexVersion();
   const integrations = lifecycle.installLifecycleIntegrations(lifecyclePaths, { codexVersionOutput });
   const opencodeTerminalChat = openCodeTerminalChatIntegration({ ...terminalChatOptions, install: true });
   const outcome = {
