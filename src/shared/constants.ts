@@ -621,6 +621,8 @@ export const IPC = {
   PLAN_APPROVALS_LIST: 'planApprovals:list',
   PLAN_APPROVALS_ANSWER: 'planApprovals:answer',
   PLAN_APPROVALS_CHANGED: 'planApprovals:changed',
+  ANSWERED_APPROVALS_LIST: 'answeredApprovals:list',
+  ANSWERED_APPROVALS_CHANGED: 'answeredApprovals:changed',
   // Git page ship button: the branch's status, commit / push / create PR
   GIT_SHIP_STATUS: 'gitShip:status',
   GIT_SHIP_COMMIT: 'gitShip:commit',

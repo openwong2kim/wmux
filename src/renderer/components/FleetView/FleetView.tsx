@@ -68,7 +68,9 @@ import {
 import { TicketDetail, TicketRow, ticketKey } from './TicketList';
 import FleetRequestPanel from './FleetRequestPanel';
 import PlanApprovalList from './PlanApprovalList';
+import AnsweredApprovals from './AnsweredApprovals';
 import { usePlanApprovals } from '../../hooks/usePlanApprovals';
+import { useAnsweredApprovals } from '../../hooks/useAnsweredApprovals';
 import { flattenAgentText } from '../../../shared/assistantPreview';
 import { fleetAskOf, lastErrorLine, lastErrorLineIndex, promptChoices } from './nowDoing';
 import { isBotTask, selectBotTaskOwners, selectOwnerWorkspaces } from '../Sidebar/botTasks';
@@ -622,6 +624,7 @@ export default function FleetView() {
   );
   // Claude's plan dialogs (Plan cards), held by the daemon's approval registry.
   const plans = usePlanApprovals();
+  const answered = useAnsweredApprovals();
 
   // LanLink PR-5 remote inbox — pure derivation of off-machine peer messages
   // (PR-2 built the slice + selector; this is the first consumer). dismissRemoteItem
@@ -1887,6 +1890,7 @@ export default function FleetView() {
                 ) : plans.length === 0 ? (
                   <p className="wmux-board-quiet">{t('fleet.approvals.empty')}</p>
                 ) : null}
+                <AnsweredApprovals rows={answered} />
                 <RecentAutoRuns />
               </>
             ) : remoteInbox.length > 0 ? (
