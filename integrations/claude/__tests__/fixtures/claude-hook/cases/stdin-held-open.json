@@ -1,0 +1,50 @@
+{
+  "description": "A stdin that is never closed and holds nothing is given up at the deadline: stdin-timeout, then logged as empty and nothing is sent.",
+  "endpoints": {
+    "daemon": {
+      "mode": "reply",
+      "lines": [
+        {
+          "id": "$ID",
+          "ok": true,
+          "result": {
+            "ok": true
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "Stop"
+      ],
+      "stdin": {
+        "hold": true
+      }
+    }
+  ],
+  "expect": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "",
+        "log": [
+          {
+            "bridge": "0.8.1",
+            "hook": "Stop",
+            "outcome": "stdin-timeout",
+            "totalBytes": 0
+          },
+          {
+            "bridge": "0.8.1",
+            "hook": "Stop",
+            "outcome": "empty-stdin"
+          }
+        ],
+        "requests": {}
+      }
+    ]
+  }
+}

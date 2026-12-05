@@ -3,7 +3,8 @@
  * terminal to open it in Explorer / Finder / xdg-open.
  *
  * Layered with xterm's existing WebLinksAddon (URLs). Path detection runs per
- * logical line (the rows a soft wrap joins), then is narrowed by
+ * logical line (the rows a soft wrap joins, and a path a program broke at the
+ * row edge), then is narrowed by
  * `findPathMatches` (pure, unit-tested) so the xterm-coupled surface stays
  * thin.
  *
@@ -217,6 +218,53 @@ export function locationOf(match: PathMatch): PathLocation | undefined {
  */
 const MAX_WRAPPED_ROWS = 32;
 
+const PATH_SEPARATOR = /[\\/]/;
+const OWN_PATH_START = /^(?:[\\/~]|\.\.?[\\/]|[A-Za-z]:|file:)/i;
+const NOT_A_PATH_PIECE = /[()[\]{}<>"'`|]/;
+const ENDS_WITH_EXTENSION = /\.[A-Za-z0-9]{1,10}(?::\d+){0,2}[.,:;!?]*$/;
+/** A path the program wrapped ends within this many columns of the right edge. */
+export const HARD_WRAP_EDGE_SLACK = 3;
+/** The most indentation a program-wrapped continuation row may carry. */
+export const HARD_WRAP_MAX_INDENT = 8;
+
+/**
+ * The indentation (in cells) of `next`'s continuation of the path that ends
+ * `row`, or -1 when `next` does not continue it. A TUI such as Claude Code
+ * (Ink) breaks a token longer than its wrap width with a newline, so the
+ * terminal does not mark the next row as wrapped. Only a clear case joins:
+ *   - `row` ends within HARD_WRAP_EDGE_SLACK cells of the right edge, in a
+ *     path with a separator;
+ *   - `next` starts, after at most HARD_WRAP_MAX_INDENT spaces, with a piece
+ *     that has a separator or ends in an extension, and is not a path of its
+ *     own or bracketed text;
+ *   - the two pieces together are longer than the row's room after that
+ *     indentation (a wrapper only splits a token that does not fit).
+ * `reachesEdge` is the edge test measured in cells, where the caller can (a
+ * wide character takes two cells); without it the text's length is used.
+ * `continuing`: `row` itself continues a path from the row above, so its
+ * tail is a fragment that need not be a path on its own.
+ */
+export function hardWrapIndent(
+  row: string,
+  next: string,
+  cols: number,
+  platform: NodeJS.Platform,
+  opts: { reachesEdge?: boolean; continuing?: boolean } = {},
+): number {
+  const content = row.trimEnd();
+  if (!(opts.reachesEdge ?? content.length >= cols - HARD_WRAP_EDGE_SLACK)) return -1;
+  const tail = /\S+$/.exec(content)?.[0];
+  if (!tail || !PATH_SEPARATOR.test(tail)) return -1;
+  if (!opts.continuing && findPathMatches(tail, platform).length === 0) return -1;
+  const indent = /^ */.exec(next)?.[0].length ?? 0;
+  if (indent > HARD_WRAP_MAX_INDENT) return -1;
+  const head = /^\S+/.exec(next.slice(indent))?.[0];
+  if (!head || OWN_PATH_START.test(head) || NOT_A_PATH_PIECE.test(head)) return -1;
+  if (!PATH_SEPARATOR.test(head) && !ENDS_WITH_EXTENSION.test(head)) return -1;
+  if (tail.length + head.length <= cols - indent - HARD_WRAP_EDGE_SLACK) return -1;
+  return indent;
+}
+
 /**
  * Build an xterm ILinkProvider that opens absolute paths via the provided
  * `openPath` callback (typically `window.electronAPI.shell.openPath`).
@@ -243,10 +291,39 @@ export function createPathLinkProvider(
       // A narrow pane soft-wraps a long path over several rows: read the
       // whole logical line (its first row and the wrapped rows after it), so
       // the path matches whole on any of its rows and a click opens all of it.
+      // A path the program itself broke at the row edge joins the same way,
+      // without the continuation row's indentation (see hardWrapIndent).
+      const cols = (terminal as { cols?: number }).cols;
+      /** Cells skipped at the start of row y when it joins the row above; -1: it does not join. */
+      const joins = new Map<number, number>();
+      const joinIndent = (y: number, depth = 0): number => {
+        const known = joins.get(y);
+        if (known !== undefined) return known;
+        const line = buffer.getLine(y);
+        let indent = -1;
+        if (line?.isWrapped) indent = 0;
+        else if (line && typeof cols === 'number' && cols > 0 && y > 0) {
+          const prev = buffer.getLine(y - 1);
+          if (prev) {
+            let reachesEdge = false;
+            for (let x = cols - 1; x >= Math.max(0, cols - 1 - HARD_WRAP_EDGE_SLACK) && !reachesEdge; x--) {
+              const chars = prev.getCell(x)?.getChars() || '';
+              reachesEdge = chars !== '' && chars !== ' ';
+            }
+            const continuing = depth < MAX_WRAPPED_ROWS && !prev.isWrapped && joinIndent(y - 1, depth + 1) >= 0;
+            indent = hardWrapIndent(prev.translateToString(true), line.translateToString(true), cols, platform, {
+              reachesEdge,
+              continuing,
+            });
+          }
+        }
+        joins.set(y, indent);
+        return indent;
+      };
       let first = row;
-      while (first > 0 && row - first <= MAX_WRAPPED_ROWS && buffer.getLine(first)?.isWrapped) first--;
+      while (first > 0 && row - first <= MAX_WRAPPED_ROWS && joinIndent(first) >= 0) first--;
       let last = row;
-      while (last - first <= MAX_WRAPPED_ROWS && buffer.getLine(last + 1)?.isWrapped) last++;
+      while (last - first <= MAX_WRAPPED_ROWS && joinIndent(last + 1) >= 0) last++;
       if (last - first >= MAX_WRAPPED_ROWS) {
         first = row;
         last = row;
@@ -254,16 +331,25 @@ export function createPathLinkProvider(
       // Offset in `text` where each row starts; a row that wraps on keeps its
       // trailing cells (they are part of the line), the last one is trimmed.
       const rowStarts: number[] = [];
+      /** Cells of each row left out of `text` (a hard-wrapped row's indentation). */
+      const rowSkips: number[] = [];
       let text = '';
       for (let y = first; y <= last; y++) {
         rowStarts.push(text.length);
         const line = buffer.getLine(y);
-        let part = line?.translateToString(y === last) ?? '';
+        const hard = y > first && !line?.isWrapped;
+        // A hard-wrapped row's text is trimmed like a last row's, and the row
+        // it continues lost its trailing blanks (the edge slack) the same way.
+        const trimmed = y === last || buffer.getLine(y + 1)?.isWrapped === false;
+        let part = line?.translateToString(trimmed) ?? '';
+        const skip = hard ? (/^ */.exec(part)?.[0].length ?? 0) : 0;
+        rowSkips.push(skip);
+        part = part.slice(skip);
         // A wide character that did not fit in the last column moved to the
         // next row and left that cell empty (width 1): padding, not a space.
         // The width-0 right half of a wide character that did fit is empty
         // too, and translateToString already skipped it.
-        const lastCell = y < last && line && line.length > 0 ? line.getCell(line.length - 1) : undefined;
+        const lastCell = !trimmed && line && line.length > 0 ? line.getCell(line.length - 1) : undefined;
         if (lastCell?.getChars() === '' && lastCell.getWidth() === 1) {
           part = part.slice(0, -1);
         }
@@ -273,7 +359,7 @@ export function createPathLinkProvider(
       const cellAt = (offset: number): { x: number; y: number } => {
         let i = rowStarts.length - 1;
         while (i > 0 && rowStarts[i] > offset) i--;
-        return { x: offset - rowStarts[i] + 1, y: first + i + 1 };
+        return { x: offset - rowStarts[i] + rowSkips[i] + 1, y: first + i + 1 };
       };
       const matches = findPathMatches(text, platform).filter((match) => {
         const start = cellAt(match.start).y;
