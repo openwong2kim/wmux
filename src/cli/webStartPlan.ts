@@ -188,3 +188,49 @@ export function planWebStart(
 
   return { port, explicitHost, expose, tailscale, allowedHosts, grants, tls, kept, narrowed };
 }
+
+/** Opt-in for typing over plain HTTP on a network-reachable bind. */
+export const PLAINTEXT_INPUT_FLAG = '--allow-plaintext-input';
+
+/**
+ * Why this `wmux web` start must not go ahead, or null.
+ *
+ * The operator token is the whole machine once `--allow-input` is on: it types
+ * into every pane and spawns shells. On a non-loopback bind without native
+ * TLS it crosses the network in cleartext on every request (and inside every
+ * `?token=` URL), so anyone who can watch that network can take it. Pairing
+ * already refuses that transport (`mintRefusal`); this closes the same gap for
+ * the stronger credential.
+ *
+ * Allowed anyway when the operator says so with `--allow-plaintext-input`
+ * (HTTPS terminated by a reverse proxy in front of the bind, such as the
+ * Docker deployment) or when the server is already running in exactly that
+ * shape, so an option-only re-run does not break a server the operator
+ * started before this check existed.
+ */
+export function plaintextInputRefusal(
+  args: string[],
+  plan: Pick<WebStartPlan, 'explicitHost' | 'expose' | 'tls' | 'grants'>,
+  previous: PreviousWebShape | undefined,
+): string | null {
+  if (plan.grants.allowInput !== true) return null;
+  const host = plan.explicitHost ?? (plan.expose ? '0.0.0.0' : '127.0.0.1');
+  if (webHostIsLoopback(host)) return null;
+  const encrypted = plan.tls !== false && (plan.tls !== undefined || previous?.tls === true);
+  if (encrypted) return null;
+  if (hasFlag(args, PLAINTEXT_INPUT_FLAG)) return null;
+  const alreadyServing =
+    previous !== undefined &&
+    !webHostIsLoopback(previous.host) &&
+    !previous.tls &&
+    previous.allowInput === true;
+  if (alreadyServing) return null;
+  return (
+    `refusing to enable input on ${host} over plain HTTP: the operator token would cross the network ` +
+    'in cleartext, and anyone who reads it can run commands on this machine. Use one of: ' +
+    '(1) `--tls-cert <certificate> --tls-key <private-key>` so wmux serves HTTPS; ' +
+    '(2) `--tailscale` (without --expose), so `tailscale serve` terminates HTTPS; ' +
+    `(3) \`${PLAINTEXT_INPUT_FLAG}\` if a reverse proxy in front of this port already terminates HTTPS; ` +
+    'or drop `--allow-input` for a read-only server.'
+  );
+}

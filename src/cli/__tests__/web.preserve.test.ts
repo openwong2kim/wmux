@@ -72,7 +72,8 @@ const exposedWithTranscript = {
 describe('wmux web re-run keeps what it was not told to change', () => {
   it('an option-only re-run keeps the exposure scope and every grant', async () => {
     daemon(exposedWithTranscript);
-    await handleWeb(['--allow-input'], false);
+    // Plain HTTP on 0.0.0.0: turning input on needs the explicit opt-in.
+    await handleWeb(['--allow-input', '--allow-plaintext-input'], false);
     expect(startParams()).toMatchObject({
       port: 7681,
       host: '0.0.0.0',
@@ -147,7 +148,7 @@ describe('wmux web re-run keeps what it was not told to change', () => {
     delete old['allowTranscript'];
     delete old['allowDangerousLaunch'];
     daemon(old);
-    await handleWeb(['--allow-input'], false);
+    await handleWeb(['--allow-input', '--allow-plaintext-input'], false);
     const params = startParams();
     expect(params).not.toHaveProperty('allowTranscript');
     expect(params).not.toHaveProperty('allowDangerousLaunch');
@@ -232,5 +233,18 @@ describe('planWebStart (tailnet paths, no tailscale shell-out)', () => {
     const dropped = planWebStart(['--no-tls'], undefined, https, 7681);
     expect(dropped.tls).toBe(false);
     expect(dropped.narrowed.join(' ')).toContain('native HTTPS');
+  });
+});
+
+describe('wmux web refuses input over plain HTTP on a network bind', () => {
+  it('exits before starting anything without the opt-in', async () => {
+    daemon(exposedWithTranscript);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+    await expect(handleWeb(['--allow-input'], false)).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(errors.join(' ')).toContain('--allow-plaintext-input');
+    expect(sendDaemonStringRequestMock.mock.calls.some((c) => c[0] === 'daemon.web.start')).toBe(false);
   });
 });

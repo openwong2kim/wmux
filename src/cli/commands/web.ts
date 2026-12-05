@@ -11,7 +11,7 @@ import type { RpcResponse } from '../../shared/rpc';
 import type { WebTlsConfig, WebTrustedProxyInfo, WebTrustedProxyWire } from '../../shared/web';
 import { GITHUB_LOGIN } from '../../shared/phoneGitWrite';
 import { isPermissionGateInstalled } from './setupHooks';
-import { planWebStart, type PreviousWebShape } from '../webStartPlan';
+import { planWebStart, plaintextInputRefusal, type PreviousWebShape } from '../webStartPlan';
 import { getWmuxDir } from '../../daemon/config';
 import { loadWebState } from '../../daemon/web/webStateStore';
 import { parseTrustedProxyConfig } from '../../daemon/web/trustedProxy';
@@ -242,10 +242,18 @@ export async function handleWeb(args: string[], jsonMode: boolean): Promise<void
   // every paired phone off. Turning something off is explicit now:
   // `--no-allow-<x>`, `--loopback`, `--no-tls`, or `--stop`.
   let plan: ReturnType<typeof planWebStart>;
+  let previousShape: Awaited<ReturnType<typeof loadPreviousWebShape>>;
   try {
-    plan = planWebStart(args, tls, await loadPreviousWebShape(), DEFAULT_PORT);
+    previousShape = await loadPreviousWebShape();
+    plan = planWebStart(args, tls, previousShape, DEFAULT_PORT);
   } catch (error) {
     console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+    return;
+  }
+  const plaintextRefusal = plaintextInputRefusal(args, plan, previousShape);
+  if (plaintextRefusal) {
+    console.error(`Error: ${plaintextRefusal}`);
     process.exit(1);
     return;
   }

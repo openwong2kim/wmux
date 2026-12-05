@@ -72,6 +72,7 @@ import {
   readPushPresenceSuppression,
   DAEMON_SUPERVISED_ENV,
 } from './config';
+import { tightenWmuxDirMode } from './wmuxDirMode';
 import { createDaemonLogWriter } from './logWriter';
 import { DaemonSessionManager, type ManagedSession } from './DaemonSessionManager';
 import { PaneSupervisor } from './PaneSupervisor';
@@ -2066,6 +2067,12 @@ async function acquireLock(): Promise<boolean> {
   if (!fs.existsSync(dir)) {
     // Note: mode is no-op on Windows; use icacls for NTFS ACLs
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  // The directory may predate this daemon (created by the CLI or the desktop
+  // app under a looser umask); keep it private either way.
+  const dirMode = tightenWmuxDirMode(dir);
+  if (dirMode === 'tightened' || dirMode === 'failed' || dirMode === 'foreign-owner') {
+    log(dirMode === 'tightened' ? 'info' : 'warn', `[security] wmux data directory permissions: ${dirMode}`);
   }
 
   // Attempt exclusive lock file creation to prevent race conditions

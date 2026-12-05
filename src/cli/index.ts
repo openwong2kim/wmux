@@ -98,7 +98,12 @@ WEB ACCESS (browser / PWA)
                                     every paired device)
         [--loopback]                Drop --expose / --host / --tailscale /
                                     --allow-host on a re-run: loopback only
-        [--allow-input]             Enable keyboard input (off by default)
+        [--allow-input]             Enable keyboard input (off by default).
+                                    Refused on a network bind over plain HTTP
+                                    unless --tls-cert/--tls-key, --tailscale
+                                    or --allow-plaintext-input is given
+        [--allow-plaintext-input]   Allow input over plain HTTP on a network
+                                    bind (only behind an HTTPS reverse proxy)
         [--no-allow-<x>]            Turn a grant off on a re-run: input,
                                     upload, transcript, dangerous-launch,
                                     git-write

@@ -62,7 +62,7 @@ describe('wmux web --trust-proxy-*', () => {
 
   it('does not keep it on a re-run without the flags', async () => {
     sendDaemonStringRequestMock.mockResolvedValue(response({ trustedProxy: proxy }));
-    await handleWeb(['--allow-input'], false);
+    await handleWeb(['--allow-input', '--allow-plaintext-input'], false);
     expect(startParams()).toBeDefined();
     expect(startParams()).not.toHaveProperty('trustedProxy');
   });
