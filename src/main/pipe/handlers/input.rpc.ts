@@ -1239,12 +1239,18 @@ export async function deliveryGateCheck(
 /**
  * Extra checks for a delivery that must not land in the wrong place (the Git
  * page's hand-off): run right before the paste and right before the Enter,
- * inside the pane lock. A refusal before the Enter clears what was pasted.
+ * inside the pane lock. A refusal before the Enter clears what was pasted,
+ * unless `leaveOnEnterRefusal`.
  */
 export interface DeliveryGuard {
   /** Passing also records the key count the paste will bring the pane to. */
   beforePaste: () => Promise<GatedSubmitRefusal | null>;
   beforeEnter: () => Promise<GatedSubmitRefusal | null>;
+  /**
+   * A refusal before the Enter leaves the paste where it is, never erased: a
+   * person's keys may be in the box beside it (#3396).
+   */
+  leaveOnEnterRefusal?: boolean;
   /**
    * Deliveries wait for a verified agent in plain input mode (the daemon's
    * daemon.deliveryPresence): asked before anything is written (it also
@@ -1510,6 +1516,7 @@ export async function gatedPasteSubmit(
   // What the pane shows of this paste: the agent sees the sanitized text.
   const enterCheck: DeliveryCheck = { phase: 'enter', ...shownOf(bracketed ? sanitizeBracketedPastePayload(typed) : typed) };
   const guardAtEnter = guard ? await guard.beforeEnter() : null;
+  if (guardAtEnter && guard?.leaveOnEnterRefusal) return { ...guardAtEnter, pasted: true, cleared: false };
   if (guardAtEnter) {
     // Taken back only while the composer shows this paste, never on a guess.
     const shown = verifyAgent ? await verifyAgent(enterCheck) : null;
@@ -3019,11 +3026,6 @@ export function registerInputRpc(
     if (!dc?.isConnected || typeof dc.getAgentState !== 'function') return null;
     return dc.getAgentState(ptyId, { timeoutMs: 1_000 }).catch(() => null);
   };
-  /** The daemon's draft flag for a pane's input box; undefined when it cannot be read. */
-  const readHasDraft = async (ptyId: string): Promise<boolean | undefined> => {
-    const state = await readAgentState(ptyId);
-    return typeof state?.hasDraft === 'boolean' ? state.hasDraft : undefined;
-  };
   /** The pane's input count (every write on its session's pipe); undefined when it cannot be read. */
   const readKeyRevision = async (ptyId: string): Promise<number | undefined> => {
     const state = await readAgentState(ptyId);
@@ -3118,16 +3120,40 @@ export function registerInputRpc(
         ...(presence.pasteShown ? { pasteShown: true } : {}),
       };
     };
-    // Without a hand-off (which reads it itself): the daemon's draft flag, a
-    // second "no" beside the screen read, right before the paste.
-    // Only an agent whose flag is cleared again from its screen (`draftScreenChecked`); another agent's stays set
-    // until a key submits or clears the box, and would hold every delivery.
+    // Without a hand-off (which reads both itself), one read right before the paste: the daemon's draft flag, a
+    // second "no" beside the screen read, and the pane's input count.
+    // The draft flag only for an agent whose flag is cleared again from its screen (`draftScreenChecked`); another
+    // agent's stays set until a key submits or clears the box, and would hold every delivery.
     const expectSlug = expectAgent ? (isAgentSlug(expectAgent) ? expectAgent : agentDisplayToSlug(expectAgent)) : undefined;
-    const draftAtPaste = async (): Promise<GatedSubmitRefusal | null> => (agentRow(expectSlug)?.draftScreenChecked === true && (await readHasDraft(ptyId)) === true
-      ? { ok: false, reason: 'input_mode', detail: "delivery: the agent's input box already holds a draft, so nothing was typed", composerNotPlain: true }
-      : null);
+    /**
+     * #3396 — the input count at the paste and this delivery's writes counted by then. Only for held writes, each
+     * counted exactly by the time its reply comes; a pipe write may be counted more than once, or late.
+     */
+    let keysAtPaste: { keys: number; own: number } | undefined;
+    const plainBeforePaste = async (): Promise<GatedSubmitRefusal | null> => {
+      const draftChecked = agentRow(expectSlug)?.draftScreenChecked === true;
+      const state = draftChecked || heldPath ? await readAgentState(ptyId) : null;
+      if (draftChecked && state?.hasDraft === true) {
+        return { ok: false, reason: 'input_mode', detail: "delivery: the agent's input box already holds a draft, so nothing was typed", composerNotPlain: true };
+      }
+      keysAtPaste = heldPath && typeof state?.keyInputRevision === 'number' ? { keys: state.keyInputRevision, own: ownWrites } : undefined;
+      return null;
+    };
+    /**
+     * Right before the Enter: input past this delivery's own writes since the paste (a person's key in that window) is
+     * refused, and the paste is left with it. The screen alone cannot tell: a box showing only the end of the paste
+     * may be a long paste scrolled, or one whose start a key deleted (#3394). An unreadable count is no evidence of
+     * a key; the presence check that follows reads the daemon too.
+     */
+    const plainBeforeEnter = async (): Promise<GatedSubmitRefusal | null> => {
+      if (!keysAtPaste) return null;
+      const now = await readKeyRevision(ptyId);
+      return now !== undefined && now > keysAtPaste.keys + (ownWrites - keysAtPaste.own)
+        ? { ok: false, reason: 'user_typing', detail: 'delivery: someone typed in the target pane' }
+        : null;
+    };
     guard = {
-      ...(guard ?? { beforePaste: draftAtPaste, beforeEnter: async () => null }),
+      ...(guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true }),
       verifyAgent: checkAgent,
     };
     /** A daemon that holds unsent pastes (#3393) whose answer did not come: whether the box is held is unknown, so nothing is typed. */
