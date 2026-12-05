@@ -432,12 +432,27 @@ fn screen(
     Ok(pen.link.is_some())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the ANSI feed read a sequence to classify it, on this
+    /// thread: tests hold a plain CSI to one read.
+    pub(crate) static SEQUENCE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One read of a sequence by the feed's classification (counted in tests).
+#[inline(always)]
+pub(crate) fn count_read() {
+    #[cfg(test)]
+    SEQUENCE_READS.with(|reads| reads.set(reads.get() + 1));
+}
+
 /// The length of the escape sequence at `data[0] == ESC`, or None while it
 /// is unfinished. A string (OSC, DCS, ...) counts only its introducer: an
 /// ESC inside one ends it in both parsers, and the rest scans as text. C0
 /// controls inside a sequence execute without ending it; ESC, CAN and SUB
 /// abort it, which ends it before them.
 pub(crate) fn sequence_len(data: &[u8]) -> Option<usize> {
+    count_read();
     let csi = data.get(1) == Some(&b'[');
     let mut i = if csi { 2 } else { 1 };
     loop {
@@ -538,6 +553,7 @@ pub(crate) enum XtermControl {
 
 /// The control `sequence` spells exactly, if it is one the feed runs itself.
 pub(crate) fn xterm_control(sequence: &[u8]) -> Option<XtermControl> {
+    count_read();
     let charset = |final_byte: u8| match final_byte {
         b'B' => Some(StandardCharset::Ascii),
         b'0' => Some(StandardCharset::SpecialCharacterAndLineDrawing),
@@ -588,6 +604,7 @@ fn run_by_the_feed(plain: &[u8]) -> bool {
 /// (`run_by_the_feed`) with a C0 control inside. `sequence` is complete.
 /// Reading a control with a C0 control inside copies it (`without_c0`).
 pub(crate) fn try_divergent(sequence: &[u8]) -> Result<bool, AllocFailed> {
+    count_read();
     let filtered = without_c0(sequence)?;
     if filtered.as_deref().is_some_and(run_by_the_feed) {
         return Ok(true);
