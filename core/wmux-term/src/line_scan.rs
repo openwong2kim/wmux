@@ -711,9 +711,16 @@ impl Critical {
         if !text.contains(|c: char| c == '/' || is_dash(c)) {
             return false;
         }
-        some_command(text, Shell::Any, &|w, _| cmd_recursive_delete(w, &["rmdir", "rd"]), 0)
-            || some_command(text, Shell::Any, &|w, _| cmd_recursive_delete(w, &["del", "erase"]), 0)
-            || some_command(text, Shell::Any, &ps_tree_delete, 0)
+        if !may_hold_command(text) {
+            return false;
+        }
+        // The three command rules walk the same commands (which commands a
+        // nested shell holds does not depend on the rule), so one split asks
+        // all three: the same answer as three someCommand calls, a third of
+        // the work.
+        some_command(text, Shell::Any, &|w, shell| {
+            cmd_recursive_delete(w, &["rmdir", "rd"]) || cmd_recursive_delete(w, &["del", "erase"]) || ps_tree_delete(w, shell)
+        }, 0)
     }
 }
 
@@ -792,14 +799,76 @@ fn split_commands(text: &str) -> Vec<Vec<String>> {
     commands
 }
 
+/// False when no command rule can match `text`, and no shell can nest in
+/// it: without a quote or a backtick, split_commands' words are the runs
+/// between its separators, and every rule needs a word naming a verb or a
+/// shell. Allocates nothing; true leaves the answer to the rules.
+fn may_hold_command(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if memchr::memchr3(b'\'', b'"', b'`', bytes).is_some() {
+        return true;
+    }
+    let is = |word: &[u8], names: &[&str]| names.iter().any(|name| lower_is_bytes(word, name));
+    bytes
+        .split(|b| matches!(b, b' ' | b'\t' | b';' | b'|' | b'&' | b'\r' | b'\n' | b'(' | b'{' | b')' | b'}'))
+        .any(|word| {
+            if word.is_empty() {
+                return false;
+            }
+            // cmdRecursiveDelete's verb, before any `/`.
+            let before_slash = &word[..memchr::memchr(b'/', word).unwrap_or(word.len())];
+            if is(before_slash, &["rmdir", "rd", "del", "erase"]) {
+                return true;
+            }
+            // psTreeDelete's verb: after the last backslash before a line
+            // terminator (only U+2028 and U+2029 are left inside a word).
+            let line = match memchr::memchr(0xE2, word) {
+                None => word,
+                Some(_) => {
+                    let ends = [memchr::memmem::find(word, "\u{2028}".as_bytes()), memchr::memmem::find(word, "\u{2029}".as_bytes())];
+                    &word[..ends.into_iter().flatten().min().unwrap_or(word.len())]
+                }
+            };
+            let verb = memchr::memrchr(b'\\', line).map_or(line, |at| &word[at + 1..]);
+            if is(verb, &["remove-item", "ri", "rmdir", "rd", "del", "erase", "rm"]) {
+                return true;
+            }
+            // A shell some_command looks into, with or without `.exe`.
+            ["cmd", "powershell", "pwsh"].iter().any(|name| {
+                lower_is_bytes(word, name)
+                    || (word.len() == name.len() + 4 && lower_is_bytes(&word[..name.len()], name) && lower_is_bytes(&word[name.len()..], ".exe"))
+            })
+        })
+}
+
+fn lower_is_bytes(word: &[u8], name: &str) -> bool {
+    word.eq_ignore_ascii_case(name.as_bytes())
+}
+
+/// Whether `word.to_lowercase() == name`, for a lowercase ASCII `name`
+/// without `k`, without allocating. Only ASCII letters lowercase to ASCII
+/// letters, except U+212A KELVIN SIGN to `k`, so for such a name the two
+/// agree.
+fn lower_is(word: &str, name: &str) -> bool {
+    debug_assert!(name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase() && b != b'k'));
+    word.eq_ignore_ascii_case(name)
+}
+
 /// someCommand, with MAX_SHELL_NESTING = 4.
 fn some_command(text: &str, shell: Shell, rule: &dyn Fn(&[String], Shell) -> bool, depth: usize) -> bool {
     for words in split_commands(text) {
-        let lower = words[0].to_lowercase();
-        let head = lower.strip_suffix(".exe").unwrap_or(&lower);
-        let inner = if head == "cmd" {
+        let first = words[0].as_str();
+        // `to_lowercase` with any `.exe` stripped, then compared.
+        let head = |name: &str| {
+            lower_is(first, name)
+                || (first.len() == name.len() + 4
+                    && first.get(..name.len()).is_some_and(|stem| lower_is(stem, name))
+                    && first.get(name.len()..).is_some_and(|ext| lower_is(ext, ".exe")))
+        };
+        let cmd = head("cmd");
+        let inner = if cmd {
             words.iter().skip(1).position(|w| w.eq_ignore_ascii_case("/c") || w.eq_ignore_ascii_case("/k"))
-        } else if head == "powershell" || head == "pwsh" {
+        } else if head("powershell") || head("pwsh") {
             words.iter().skip(1).position(|w| ps_command_flag(w))
         } else {
             None
@@ -809,7 +878,7 @@ fn some_command(text: &str, shell: Shell, rule: &dyn Fn(&[String], Shell) -> boo
             if depth >= 4 {
                 return true;
             }
-            let inner_shell = if head == "cmd" { Shell::Any } else { Shell::PowerShell };
+            let inner_shell = if cmd { Shell::Any } else { Shell::PowerShell };
             if some_command(&words[inner + 1..].join(" "), inner_shell, rule, depth + 1) {
                 return true;
             }
@@ -850,12 +919,14 @@ fn ps_parameter(w: &str, prefix: &str) -> bool {
 /// cmdRecursiveDelete: one of `verbs` (before any `/`), then a `/s` switch
 /// glued to it or in a later word.
 fn cmd_recursive_delete(words: &[String], verbs: &[&str]) -> bool {
-    let first = |w: &String| w.split('/').next().unwrap_or("").to_lowercase();
-    let Some(at) = words.iter().position(|w| verbs.contains(&first(w).as_str())) else { return false };
+    fn first(w: &str) -> &str {
+        w.split('/').next().unwrap_or("")
+    }
+    let Some(at) = words.iter().position(|w| verbs.iter().any(|verb| lower_is(first(w), verb))) else { return false };
     let glued = &words[at][words[at].split('/').next().unwrap_or("").len()..];
     std::iter::once(glued)
         .chain(words[at + 1..].iter().map(String::as_str))
-        .any(|w| w.starts_with('/') && w.split('/').any(|sw| sw.to_lowercase() == "s"))
+        .any(|w| w.starts_with('/') && w.split('/').any(|sw| sw == "s" || sw == "S"))
 }
 
 /// psTreeDelete.
@@ -866,16 +937,15 @@ fn ps_tree_delete(words: &[String], shell: Shell) -> bool {
     let verb = match first[..line].rfind('\\') {
         Some(at) => &first[at + 1..],
         None => first.as_str(),
-    }
-    .to_lowercase();
-    if !["remove-item", "ri", "rmdir", "rd", "del", "erase", "rm"].contains(&verb.as_str()) {
+    };
+    if !["remove-item", "ri", "rmdir", "rd", "del", "erase", "rm"].iter().any(|name| lower_is(verb, name)) {
         return false;
     }
     let args = &words[1..];
     if !args.iter().any(|w| ps_parameter(w, "r")) {
         return false;
     }
-    verb != "rm" || shell == Shell::PowerShell || args.iter().any(|w| ps_parameter(w, "fo"))
+    !lower_is(verb, "rm") || shell == Shell::PowerShell || args.iter().any(|w| ps_parameter(w, "fo"))
 }
 
 /// The critical check alone, for the detector's tests.
@@ -1239,6 +1309,97 @@ mod tests {
         assert_eq!(cup_end(b"\x1b[1;2;3H", 0), None);
     }
 
+    /// The command rules as three separate someCommand calls, with no
+    /// prefilter: what `Critical::matches` answered before it asked them
+    /// in one split.
+    fn critical_matches_three_walks(text: &str) -> bool {
+        let critical = Critical::shared();
+        if critical.regexes.is_match(text) {
+            return true;
+        }
+        if !text.contains(|c: char| c == '/' || is_dash(c)) {
+            return false;
+        }
+        let old_ps = |words: &[String], shell: Shell| {
+            let first = &words[0];
+            let line = first.find(is_line_terminator).unwrap_or(first.len());
+            let verb = match first[..line].rfind('\\') {
+                Some(at) => &first[at + 1..],
+                None => first.as_str(),
+            }
+            .to_lowercase();
+            if !["remove-item", "ri", "rmdir", "rd", "del", "erase", "rm"].contains(&verb.as_str()) {
+                return false;
+            }
+            let args = &words[1..];
+            args.iter().any(|w| ps_parameter(w, "r")) && (verb != "rm" || shell == Shell::PowerShell || args.iter().any(|w| ps_parameter(w, "fo")))
+        };
+        let old_cmd = |words: &[String], verbs: &[&str]| {
+            let first = |w: &String| w.split('/').next().unwrap_or("").to_lowercase();
+            let Some(at) = words.iter().position(|w| verbs.contains(&first(w).as_str())) else { return false };
+            let glued = &words[at][words[at].split('/').next().unwrap_or("").len()..];
+            std::iter::once(glued)
+                .chain(words[at + 1..].iter().map(String::as_str))
+                .any(|w| w.starts_with('/') && w.split('/').any(|sw| sw.to_lowercase() == "s"))
+        };
+        old_some_command(text, Shell::Any, &|w, _| old_cmd(w, &["rmdir", "rd"]), 0)
+            || old_some_command(text, Shell::Any, &|w, _| old_cmd(w, &["del", "erase"]), 0)
+            || old_some_command(text, Shell::Any, &old_ps, 0)
+    }
+
+    fn old_some_command(text: &str, shell: Shell, rule: &dyn Fn(&[String], Shell) -> bool, depth: usize) -> bool {
+        for words in split_commands(text) {
+            let lower = words[0].to_lowercase();
+            let head = lower.strip_suffix(".exe").unwrap_or(&lower);
+            let inner = if head == "cmd" {
+                words.iter().skip(1).position(|w| w.eq_ignore_ascii_case("/c") || w.eq_ignore_ascii_case("/k"))
+            } else if head == "powershell" || head == "pwsh" {
+                words.iter().skip(1).position(|w| ps_command_flag(w))
+            } else {
+                None
+            };
+            if let Some(found) = inner {
+                if depth >= 4 {
+                    return true;
+                }
+                let inner_shell = if head == "cmd" { Shell::Any } else { Shell::PowerShell };
+                if old_some_command(&words[found + 2..].join(" "), inner_shell, rule, depth + 1) {
+                    return true;
+                }
+            } else if rule(&words, shell) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn critical_answers_as_three_walks_did() {
+        const TOKENS: &[&str] = &[
+            "rd", "RD", "Rd", "rmdir", "del", "DEL", "erase", "ri", "rm", "Remove-Item", "cmd", "CMD.EXE", "cmd.exe",
+            "powershell", "PowerShell.exe", "pwsh", "pwsh.EXE", "/s", "/S", "/c", "/k", "/q", "/s/q", "-r", "-R",
+            "-Recurse", "-fo", "-Force", "-c", "-Command", "-co", "x", "src/a.ts", "\"rd\"", "'/s'", "`r`d", "r\"d\"",
+            ";", "|", "&&", "(", ")", "{", "}", "C:\\bin\\rd", "C:\\x\\Remove-Item", "rd\u{2028}x", "a\u{2029}\\rm",
+            "\u{2013}r", "\u{2014}Recurse", "\t", "\u{212A}", "\u{17F}", "\u{130}", "del/s", "rmdir/S/Q", "rd.exe",
+            "cmdx", "xrd", "ok", "(12ms)", "[build]", "...", "\r", "\n", "`", "\"", "'",
+        ];
+        let mut seed: u64 = 0x5eed;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) as usize) % n
+        };
+        for _ in 0..200_000 {
+            let mut text = String::new();
+            for _ in 0..1 + next(9) {
+                text.push_str(TOKENS[next(TOKENS.len())]);
+                if next(4) != 0 {
+                    text.push(' ');
+                }
+            }
+            assert_eq!(critical_matches(&text), critical_matches_three_walks(&text), "{text:?}");
+        }
+    }
+
     #[test]
     fn critical_matches_what_the_patterns_match() {
         for yes in [
@@ -1290,3 +1451,4 @@ mod tests {
         }
     }
 }
+
