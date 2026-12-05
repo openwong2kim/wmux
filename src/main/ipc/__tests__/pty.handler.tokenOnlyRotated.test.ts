@@ -17,7 +17,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ safeStorage: { isEncryptionAvailable: () => false } }));
 
-import { vaultAccountsForCreate, vaultOnlyClaudeAccount, type AccountVaultEntry } from '../../account/accountVault';
+import { createAccountOverride, vaultAccountsForCreate, vaultOnlyClaudeAccount, withAccountFolderEnv, type AccountVaultEntry } from '../../account/accountVault';
+import type { Account } from '../../account/accountStore';
 
 const TOKEN: AccountVaultEntry = { name: 'CLAUDE_CODE_OAUTH_TOKEN', inject: true, usable: true } as AccountVaultEntry;
 const accounts: Record<string, { name: string; configDir: string; vendor: 'claude'; vault: AccountVaultEntry[]; signedIn: boolean }> = {
@@ -48,12 +49,26 @@ describe('the no-daemon token-only guard on a rotated launch (#3266)', () => {
     expect(await guard('tokenOnly', undefined)).toBe('Token only');
   });
 
-  it('the local create passes the account the spawn runs on, read after the quota stage', () => {
+  it('a create naming B with no folder env, on a token-only bound account: B\'s folder goes into the env and B is what is checked', async () => {
+    const b = { id: 'bound', vendor: 'claude', name: 'Bound', configDir: '/acc/bound' } as Account;
+    const named = createAccountOverride({ accountId: 'bound' }, { account: (id) => (id === 'bound' ? b : undefined), dirOk: () => true, missingFolder: 'refuse' });
+    expect(named).toBe(b);
+    // The pane env names B's folder over anything else: the spawn runs on B, never on the bound A.
+    expect(withAccountFolderEnv({ CLAUDE_CONFIG_DIR: '/acc/token' }, named as Account)).toEqual({ CLAUDE_CONFIG_DIR: '/acc/bound' });
+    expect(await guard('tokenOnly', 'bound')).toBeNull();
+    // A named account whose folder is gone refuses the create.
+    expect(() => createAccountOverride({ accountId: 'bound' }, { account: () => b, dirOk: () => false, missingFolder: 'refuse' })).toThrow(/account folder is missing/);
+  });
+
+  it('the local create puts the account it checks into the spawn env first, read after the quota stage', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'handlers', 'pty.handler.ts'), 'utf-8');
-    const staged = source.indexOf('const staged = await stageCreate(pool.options, botWorker, undefined, pool.pinned, localPlace);');
-    const spawnAccount = source.indexOf("const spawnAccount = typeof options?.accountId === 'string' ? store.getAccount(options.accountId) : undefined;");
-    expect(staged).toBeGreaterThan(-1);
-    expect(spawnAccount).toBeGreaterThan(staged);
-    expect(source).toContain('vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor), spawnAccount),');
+    const local = source.slice(source.indexOf('const staged = await stageCreate(pool.options, botWorker, undefined, pool.pinned, localPlace);'));
+    const override = local.indexOf("const accountOverride = createAccountOverride(options, { missingFolder: namedAccount === undefined ? 'skip' : 'refuse' });");
+    const folder = local.indexOf('if (accountOverride) options = { ...options, env: withAccountFolderEnv(options?.env, accountOverride) };');
+    const check = local.indexOf('vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor), accountOverride),');
+    expect(override).toBeGreaterThan(-1);
+    expect(folder).toBeGreaterThan(override);
+    expect(check).toBeGreaterThan(folder);
+    expect(source).toContain('const namedAccount = pool.options?.accountId;');
   });
 });

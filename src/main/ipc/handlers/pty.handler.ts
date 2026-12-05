@@ -1511,8 +1511,16 @@ export function registerPTYHandlers(
       const localRequestedDistro = requestedWslDistro(options);
       const localPlace = launchPlace(isWslShell(createShell(options)), localRequestedDistro, undefined);
       const pool = withPoolAccount(options, false, localPlace);
+      // Named by the caller or the pool, not by a rotated launch (which stageCreate may add).
+      const namedAccount = pool.options?.accountId;
       const staged = await stageCreate(pool.options, botWorker, undefined, pool.pinned, localPlace);
       options = staged.options;
+      // #3266 — as on the daemon path: the account this create names, resolved
+      // by main, and its folder in the pane env, so the account the spawn runs
+      // on is the one the vault check below reads. A named account whose
+      // folder is missing refuses the create.
+      const accountOverride = createAccountOverride(options, { missingFolder: namedAccount === undefined ? 'skip' : 'refuse' });
+      if (accountOverride) options = { ...options, env: withAccountFolderEnv(options?.env, accountOverride) };
       const paneFence = paneFenceOf(options);
       // An account's vault, too, reaches a pane only through the daemon: a
       // Claude launch on an account signed in only with a token would start
@@ -1520,11 +1528,11 @@ export function registerPTYHandlers(
       const launchLine = options?.initialCommand;
       if (launchLine && namesClaude(launchLine) && !namesCodex(launchLine)) {
         const store = getAccountStore();
-        // #3266 — the account the spawn runs on (PTYManager's override): a quota
-        // switch's pick, or one the create names, in place of the bound one.
-        const spawnAccount = typeof options?.accountId === 'string' ? store.getAccount(options.accountId) : undefined;
+        // #3266 — the account the spawn runs on (its folder is in the pane env
+        // above): a quota switch's pick, or one the create names, in place of
+        // the bound one.
         const tokenOnly = await vaultOnlyClaudeAccount(
-          vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor), spawnAccount),
+          vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor), accountOverride),
           {
             entries: (id) => appAccountVault().list(id),
             account: (id) => store.getAccount(id),
