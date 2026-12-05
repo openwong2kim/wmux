@@ -1,5 +1,5 @@
 // Adapted from MonoCode (hardbeat920/monocode@6bd432ca, src/app/shell/Sidebar.tsx), MIT License, Copyright (c) 2026 Nick
-import { memo, useId } from 'react';
+import { memo, useId, useMemo } from 'react';
 import type { FleetPane, FleetRow } from '../../stores/selectors/fleet';
 import { fleetRow, fleetTargetPtyId, GENERIC_TERMINAL_TITLE, selectLatestCompletionEvidenceTask } from '../../stores/selectors/fleet';
 import type { WorkTask } from '../../../shared/workTask';
@@ -11,6 +11,8 @@ import { getLocale, t } from '../../i18n';
 import { useStore } from '../../stores';
 import { IconCheck, IconChevronDir, IconExternalLink, IconReview, IconX } from '../icons';
 import { fleetTitle, stoppedByLabel } from './fleetPresentation';
+import { leaseLabel, leaseTitle } from '../LeaseMarker';
+import { paneLeasesOf } from '../../stores/slices/leasesSlice';
 import { nowDoingLine } from './nowDoing';
 import { fleetRequesterText } from '../../utils/fanoutProvenance';
 import { useShallow } from 'zustand/react/shallow';
@@ -192,6 +194,10 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
   );
   const displayName = ticketTitle || fleetTitle(card, mission);
   const role = useStore((s) => s.paneRole[card.paneId]);
+  // Named resource leases the pane holds or waits for (shared/leases): plain text, not a state.
+  const leasesByPty = useStore((s) => s.leasesByPty);
+  const leases = useMemo(() => paneLeasesOf(leasesByPty, [card.ptyId, card.attentionPtyId]), [leasesByPty, card.ptyId, card.attentionPtyId]);
+  const lease = leaseLabel(leases);
   // A fan-out task names who asked for it in every section, not only once it
   // is ready to review. Undefined for a workspace that is not a task.
   const requester = useStore(useShallow((s) => fleetRequesterText(s, card.workspaceId, t)));
@@ -261,7 +267,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
       aria-selected={focused}
       aria-describedby={card.agentStatus === 'complete' && evidenceTask ? evidenceId : undefined}
       aria-label={[displayName, stopped ?? statusLabel, card.workspaceName, device ?? card.remote?.hostLabel,
-        changed ? t('fleet.changedSinceSeen') : '', said].filter(Boolean).join(', ')}
+        changed ? t('fleet.changedSinceSeen') : '', leaseTitle(leases), said].filter(Boolean).join(', ')}
       title={cacheHint}
       data-fleet-cache={cacheWarmUntil === undefined ? undefined : cacheWarmUntil > (now ?? Date.now()) ? 'warm' : 'cold'}
       tabIndex={focused ? 0 : -1}
@@ -320,6 +326,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
           {card.stashed && <span>{t('fleet.stashed')}</span>}
           {/* The operator-assigned role (Role… in the row menu): plain text, not a state. */}
           {role && <span data-fleet-chip="role" title={t('deck.fleetPreferredRole')}>{role}</span>}
+          {lease && <span data-fleet-lease title={leaseTitle(leases)}>{lease}</span>}
           {resource && resource.rss > 0 && (
             <span data-fleet-resource data-rss-bytes={resource.rss} title={`${agentLabel(resource.image)}: ${formatRss(resource.rss)}`}>
               {formatRss(resource.rss)}

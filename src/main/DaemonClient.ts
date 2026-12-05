@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
+import { LEASE_RPC, type LeaseRow } from '../shared/leases';
 import { parseShellPromptChange, parseShellPromptList, type ShellPromptList } from '../shared/shellPrompt';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
@@ -1403,6 +1404,17 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
+  /** The daemon's lease table (shared/leases); empty when it is unreachable or predates leases. */
+  async listLeases(): Promise<LeaseRow[]> {
+    if (!this.isConnected) return [];
+    try {
+      const response = await this.rpc(LEASE_RPC.list, {}) as { rows?: unknown };
+      return Array.isArray(response.rows) ? response.rows as LeaseRow[] : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Paused pane trees (shared/paneTreeUsage). Empty from a daemon that
    *  predates the list; null when it could not be read (not connected, or
    *  three failed tries), so the caller keeps what it has. */
@@ -1807,6 +1819,11 @@ export class DaemonClient extends EventEmitter {
         case 'session.treePaused': {
           // A pane's tree was paused, or no longer is (shared/paneTreeUsage).
           this.emit('treePaused:changed', { sessionId: event.sessionId, data: event.data as PaneTreePausedEvent });
+          break;
+        }
+        case 'lease.changed': {
+          // A named resource lease changed (shared/leases); row null = the name is free.
+          this.emit('lease:changed', event.data);
           break;
         }
         case 'agent.auth_lost': {
