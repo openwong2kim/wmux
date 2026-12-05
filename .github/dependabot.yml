@@ -56,16 +56,6 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-        # The ignore entries below did not stop this group: #3640 (a
-        # cross-spawn fix) also moved every @electron-forge/* package to 8.x.
-        # Excluding the forge-migration packages takes them out of the group;
-        # a dependency outside every group gets its own PR, so an advisory
-        # against one of them still arrives, alone, where it can be judged.
-        exclude-patterns:
-          - "@electron-forge/*"
-          - "@electron/fuses"
-          - "vite"
-          - "@vitejs/plugin-react"
     ignore:
       # Electron Forge 8 is a planned migration, not a dependency bump: it
       # needs Vite 8 (Rolldown) and @vitejs/plugin-react 6, emits the main and
