@@ -5523,6 +5523,7 @@ export const ko = {
   'fleetBoard.usage': "사용량 {windows}",
   'fleetBoard.nextSchedule': "다음 예약 {time}",
   'fleetBoard.approvals': "승인 {count}",
+  'fleetBoard.answered': '응답함 {count}',
   'fleetBoard.lan': "LAN 메시지 {count}",
   'fleetBoard.phones': "폰 {count}",
   'fleetBoard.back': "보드",

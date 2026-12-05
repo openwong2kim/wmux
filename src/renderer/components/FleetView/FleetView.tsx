@@ -1344,6 +1344,8 @@ export default function FleetView() {
   const nextRun = scheduleNav.nextRunAt !== null && scheduleNav.nextRunAt > now ? scheduleNav.nextRunAt : null;
   const chips = visibleChips([
     { id: 'approvals', count: inbox.length + plans.length },
+    // Nothing waits, but dialogs were answered: the way to their history.
+    { id: 'answered', count: inbox.length + plans.length === 0 ? answered.length : 0 },
     { id: 'lan', count: remoteInbox.length },
     { id: 'usage', text: usage ? t('fleetBoard.usage', { windows: usageWindowsText(usage) }) : '' },
     { id: 'next', text: nextRun !== null ? t('fleetBoard.nextSchedule', { time: formatNextShort(nextRun, now) }) : '' },
@@ -1351,10 +1353,11 @@ export default function FleetView() {
   ]);
   // With no agents the page is a call to action, but waiting approvals and
   // LAN messages still need their way in.
-  const stripChips = empty ? chips.filter((c) => c.id === 'approvals' || c.id === 'lan') : chips;
+  const stripChips = empty ? chips.filter((c) => c.id === 'approvals' || c.id === 'answered' || c.id === 'lan') : chips;
   const chipLabel = (chip: BoardChip): string => {
     if (chip.text) return chip.text;
     if (chip.id === 'approvals') return t('fleetBoard.approvals', { count: chip.count ?? 0 });
+    if (chip.id === 'answered') return t('fleetBoard.answered', { count: chip.count ?? 0 });
     if (chip.id === 'lan') return t('fleetBoard.lan', { count: chip.count ?? 0 });
     return t('fleetBoard.phones', { count: chip.count ?? 0 });
   };
@@ -1858,7 +1861,7 @@ export default function FleetView() {
           </div>
         )}
         {stripChips.map((chip) => {
-          const opens = chip.id === 'approvals' ? 'approvals' : chip.id === 'lan' ? 'remote' : null;
+          const opens = chip.id === 'approvals' || chip.id === 'answered' ? 'approvals' : chip.id === 'lan' ? 'remote' : null;
           const body = <span>{chipLabel(chip)}</span>;
           return opens ? (
             <button key={chip.id} type="button" className="wmux-board-stat is-action" data-fleet-stat={chip.id}

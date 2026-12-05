@@ -5942,6 +5942,7 @@ export const en = {
   'fleetBoard.usage': "Usage {windows}",
   'fleetBoard.nextSchedule': "Next schedule {time}",
   'fleetBoard.approvals': "Approvals {count}",
+  'fleetBoard.answered': 'Answered {count}',
   'fleetBoard.lan': "LAN messages {count}",
   'fleetBoard.phones': "Phones {count}",
   'fleetBoard.back': "Board",

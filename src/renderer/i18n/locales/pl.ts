@@ -5870,6 +5870,7 @@ export const pl = {
   'fleetBoard.usage': "Użycie {windows}",
   'fleetBoard.nextSchedule': "Następny harmonogram {time}",
   'fleetBoard.approvals': "Zgody {count}",
+  'fleetBoard.answered': 'Odpowiedziane {count}',
   'fleetBoard.lan': "Wiadomości LAN {count}",
   'fleetBoard.phones': "Telefony {count}",
   'fleetBoard.back': "Tablica",
