@@ -117,7 +117,11 @@ docs: update CLI reference for org commands
 
 ## Reporting Security Issues
 
-If you find a security vulnerability, please **do not open a public issue**. Instead, email [open.wong2kim@gmail.com] or open a draft security advisory on GitHub. We'll respond within 48 hours.
+If you find a security vulnerability, please **do not open a public issue**. Follow [SECURITY.md](SECURITY.md) to report it privately through GitHub (or by email). We'll respond within 48 hours.
+
+## Code of Conduct
+
+Everyone taking part in wmux is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Code Style
 
