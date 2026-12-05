@@ -79,6 +79,7 @@ import { useResizeGuard } from '../../hooks/useResizeGuard';
 import { useApprovalInboxBridge } from '../../hooks/useApprovalInboxBridge';
 import { useBrowserHelpBridge } from '../../hooks/useBrowserHelpBridge';
 import { useUsageLimitBridge } from '../../hooks/useUsageLimitBridge';
+import { useLeaseBridge } from '../../hooks/useLeaseBridge';
 import { useAgentMarkersBridge } from '../../hooks/useAgentMarkersBridge';
 import { useAgentAuthBridge } from '../../hooks/useAgentAuthBridge';
 import { useWorkspaceSettleBridge } from '../../hooks/useWorkspaceSettleBridge';
@@ -971,6 +972,7 @@ export default function AppLayout() {
   // the store (and jump to its pane) whichever surface the operator is on.
   useBrowserHelpBridge();
   useUsageLimitBridge();
+  useLeaseBridge();
   // Each pane's computer-use marker colour, for its sidebar row and tab dot.
   useAgentMarkersBridge();
   // N4 — agents whose sign-in was lost: the toast with [Sign in again].

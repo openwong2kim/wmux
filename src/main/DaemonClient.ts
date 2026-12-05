@@ -1,6 +1,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
+import { LEASE_RPC, type LeaseRow } from '../shared/leases';
 import { parseShellPromptChange, parseShellPromptList, type ShellPromptList } from '../shared/shellPrompt';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
@@ -1387,6 +1388,17 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
+  /** The daemon's lease table (shared/leases); empty when it is unreachable or predates leases. */
+  async listLeases(): Promise<LeaseRow[]> {
+    if (!this.isConnected) return [];
+    try {
+      const response = await this.rpc(LEASE_RPC.list, {}) as { rows?: unknown };
+      return Array.isArray(response.rows) ? response.rows as LeaseRow[] : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** The pane's last refused tool call, or null. */
   toolRefusalOf(sessionId: string): ToolRefusal | null {
     return this.toolRefusals.get(sessionId) ?? null;
@@ -1747,6 +1759,11 @@ export class DaemonClient extends EventEmitter {
           // A pane's usage-limit hold changed (shared/usageLimit); null = cleared.
           const data = event.data as { limit?: PaneUsageLimit | null } | null;
           this.emit('usageLimit:changed', { sessionId: event.sessionId, limit: data?.limit ?? null });
+          break;
+        }
+        case 'lease.changed': {
+          // A named resource lease changed (shared/leases); row null = the name is free.
+          this.emit('lease:changed', event.data);
           break;
         }
         case 'agent.auth_lost': {

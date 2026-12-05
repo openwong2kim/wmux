@@ -2776,6 +2776,14 @@ no empty reply row or reserved gap under the latest prompt.
   tabular — the 11px metadata floor). A pending question
   keeps its own attention-orange second line. Stashed rows keep their status word (their
   proof of life, 2026-08-24).
+- **Lease word (proposed, pending owner approval):** after the subagent count,
+  a muted 11px mono word for the named resource leases the pane's agent holds
+  (`lease` tool): `holds sim:ios`, `holds sim:ios +1` for more, or
+  `waits for sim:ios` when it holds nothing but waits in a queue or has one
+  reserved for it. Holding a lock is not attention: no colour, no mark, no
+  fill. Every name is in the tooltip and the row's accessible name
+  (`Holds sim:ios, gpu · Waits for db/test`). A pane with no lease shows
+  nothing.
 - **Agent kind:** no identity glyph. Claude is the default and gets no mark;
   any other agent names itself in muted 11px text after the title (its display
   name, e.g. `Codex CLI`, truncating before the title does), and only when the
@@ -2949,7 +2957,9 @@ section, with no warm-first step.
 - **Row:** status (dot and word; an agent asking reads "Needs you", the
   sidebar's word), the title (an open ticket's title when the
   pane holds one, else the task or pane name), workspace · agent · role ·
-  stash, the now-doing line, elapsed time under it and one verb (Respond,
+  stash · lease (the roster's lease word, plain text like the role, proposed
+  pending owner approval), the now-doing line, elapsed time under it and one
+  verb (Respond,
   See result, Check, Open). One word for a finished turn — Finished — in
   the chip, the fold and the row's status. A row is a fill on hover
   (`--hover-fill`) and selection (`--selection`), never a box or a rule;
