@@ -22,7 +22,12 @@ import {
 } from '../toolCatalog';
 import { BROWSER_REPL_TOOLS, captureDispatchContext, createBrowserBridge } from './bridge';
 import { renderImageLegend, textWithImages } from './runCollect';
-import { BrowserReplSession, type BrowserReplRunOutcome } from './BrowserReplSession';
+// Types only: the session, its runner process and the tree kill under it load
+// on the first browser_repl call, not when the server starts.
+import type { BrowserReplSession, BrowserReplRunOutcome } from './BrowserReplSession';
+
+/** The session module, once the first browser_repl call has loaded it. */
+let sessionModule: typeof import('./BrowserReplSession') | undefined;
 
 /** Longer than repl_run's 30s: a script here waits on real pages. */
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -278,11 +283,19 @@ export function createBrowserReplCatalog(
       // runtime exists (see assertCodeToolAllowed).
       const refused = await codeToolRefusal(gate, 'browser_repl', disposeBrowserRepl);
       if (refused) return refused;
+      if (!sessionModule) {
+        sessionModule = await import('./BrowserReplSession');
+        // The load waited: a pane protected meanwhile disposed no session (none
+        // existed yet), so ask the gate again before one is made.
+        const late = await codeToolRefusal(gate, 'browser_repl', disposeBrowserRepl);
+        if (late) return late;
+      }
+      const { BrowserReplSession: Session } = sessionModule;
       // Captured HERE, inside the MCP dispatch, and re-entered per call: the
       // worker's messages arrive outside this AsyncLocalStorage context.
       const scope = getConnectionScope();
       const bridge = createBrowserBridge(tools, { surfaceId, scope, context: captureDispatchContext() });
-      const session = getSession((owner) => new BrowserReplSession(BROWSER_REPL_TOOLS, owner));
+      const session = getSession((owner) => new Session(BROWSER_REPL_TOOLS, owner));
       const resolvedTimeout = clampTimeout(timeout);
       try {
         const outcome = await session.run(code, resolvedTimeout, bridge);

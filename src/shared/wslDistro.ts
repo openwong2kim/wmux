@@ -123,10 +123,17 @@ export function decodeWslOutput(raw: string | Buffer): string {
 // there — so this must not turn a missing Intl into an import-time crash of
 // every module that reaches for `decodeWslOutput`. Not `numeric`: the
 // previous order was plain string order too; changing it is a UI decision.
-const WSL_DISTRO_COMPARE: (a: string, b: string) => number =
-  typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
-    ? new Intl.Collator('en').compare
-    : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// Made on first use: building a Collator loads ICU data (~5 ms), which every
+// process importing this module (the MCP server among them) paid at start.
+let wslDistroCompare: ((a: string, b: string) => number) | undefined;
+function compareWslDistros(a: string, b: string): number {
+  if (!wslDistroCompare) {
+    wslDistroCompare = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+      ? new Intl.Collator('en').compare
+      : (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+  }
+  return wslDistroCompare(a, b);
+}
 
 export function parseWslDistros(raw: string | Buffer): string[] {
   const names = decodeWslOutput(raw)
@@ -142,6 +149,6 @@ export function parseWslDistros(raw: string | Buffer): string[] {
     // locale, and on a ko-KR box Hangul sorts before Latin, so the same
     // distro list came out in a different order per machine — and the tests
     // failed on exactly the boxes that need WSL distro names most.
-    return WSL_DISTRO_COMPARE(a, b);
+    return compareWslDistros(a, b);
   });
 }
