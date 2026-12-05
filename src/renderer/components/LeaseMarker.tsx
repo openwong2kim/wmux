@@ -1,7 +1,8 @@
 // The muted lease word on a sidebar roster row and a Fleet row: `holds sim`,
 // `holds sim +1`, or `waits for sim` when the pane holds nothing but waits.
 // Plain muted 11px text in the row's metadata slots (DESIGN.md "Agent row"):
-// holding a lock is not attention, so it adds no colour. Every name is in the
+// holding a lock is not attention, so it adds no colour. Like the agent kind it
+// truncates before the title does (shrink factor 100). Every name is in the
 // tooltip and the row's accessible name.
 
 import type { PaneLeases } from '../stores/slices/leasesSlice';
@@ -34,7 +35,7 @@ export function LeaseMarker({ leases, separator = true }: { leases: PaneLeases; 
     <>
       {separator && <span className="flex-none text-[11px] text-[var(--text-muted)]">·</span>}
       <span
-        className="min-w-0 max-w-[45%] flex-none truncate font-mono text-[11px] text-[var(--text-muted)]"
+        className="min-w-0 max-w-[45%] flex-[0_100_auto] truncate font-mono text-[11px] text-[var(--text-muted)]"
         title={leaseTitle(leases)}
         data-lease-marker
       >
