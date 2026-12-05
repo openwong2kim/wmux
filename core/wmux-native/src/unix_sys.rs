@@ -27,6 +27,50 @@ extern "C" {
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn signal(signum: i32, handler: usize) -> usize;
+    fn tzset();
+    fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+}
+
+/// `struct tm` as macOS and glibc/bionic lay it out (the BSD fields last).
+#[repr(C)]
+struct Tm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+    tm_gmtoff: i64,
+    tm_zone: *const u8,
+}
+
+/// The local wall-clock hour and minute of `epoch_secs`, as JS `Date`'s
+/// `getHours()` / `getMinutes()` read them (the process's TZ, else the
+/// system zone). None when the C library cannot convert it.
+pub fn local_hour_minute(epoch_secs: i64) -> Option<(i32, i32)> {
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        tm_gmtoff: 0,
+        tm_zone: std::ptr::null(),
+    };
+    // SAFETY: tzset reads TZ; localtime_r writes only into `tm`, which lives
+    // for the call, and reads only `epoch_secs`.
+    let ok = unsafe {
+        tzset();
+        !localtime_r(&epoch_secs, &mut tm).is_null()
+    };
+    ok.then_some((tm.tm_hour, tm.tm_min))
 }
 
 const SIGPIPE: i32 = 13;

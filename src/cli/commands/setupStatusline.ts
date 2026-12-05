@@ -8,6 +8,10 @@ import type { StatuslineTargetOutcome } from '../../shared/statuslineOutcome';
 import { dataSuffix } from '../../shared/constants';
 import { isolatedScriptsNotice } from './setupHooks';
 import { normalizedTargetKey, readClaudeAccountTargets } from '../../shared/claudeConfigTargets';
+import { spawnSync } from 'child_process';
+import { installLifecycleAsset, type LifecycleAssetSpec } from '../../shared/lifecycleIntegrations';
+import { findNativeHooksSource } from '../../shared/hooks/compatHookInstall';
+import { NATIVE_HOOKS_MARKER } from '../../shared/hooks/hookFlavours';
 
 /**
  * `wmux setup-statusline` — install the wmux usage statusline into Claude Code.
@@ -71,7 +75,16 @@ export interface SetupStatuslinePaths {
   scriptDest: string;
   /** Bundled script source, or null when it could not be located. */
   scriptSource: string | null;
+  /** The shipped wmux-native build, or null (none shipped, or Windows, where
+   *  the statusline stays on node). */
+  nativeSource?: string | null;
+  /** The statusline's own copy of it: `~/.wmux/hooks/wmux-statusline-native`. */
+  nativeDest?: string;
 }
+
+/** The statusline entry's own wmux-native copy. Its own name, as the Codex
+ *  entries have theirs: no older build writes or refreshes this file. */
+export const STATUSLINE_NATIVE_BASENAME = 'wmux-statusline-native';
 
 /** Same upward-walk as setup-hooks findBridgeSourceFrom, for the statusline
  *  script (bundled next to the CLI / in cli-bundle / repo checkout). */
@@ -119,6 +132,8 @@ export function defaultPaths(): SetupStatuslinePaths {
     targets: deduped,
     scriptDest: path.join(home, '.wmux', 'hooks', 'wmux-statusline.mjs'),
     scriptSource: findStatuslineSourceFrom(__dirname),
+    nativeSource: process.platform === 'win32' ? null : findNativeHooksSource(__dirname),
+    nativeDest: path.join(home, '.wmux', 'hooks', STATUSLINE_NATIVE_BASENAME),
   };
 }
 
@@ -188,8 +203,73 @@ export function foreignStatusLineCommand(settings: Record<string, unknown>): str
   return typeof cmd === 'string' && cmd.length > 0 ? cmd : null;
 }
 
-function statuslineCommand(scriptDest: string): string {
-  return `node "${scriptDest}"`;
+function statuslineCommand(scriptDest: string, native: string | null = null): string {
+  return native ? `"${native}" "${scriptDest}"` : `node "${scriptDest}"`;
+}
+
+/** The native form: `"<…/wmux-statusline-native>" "<…/wmux-statusline.mjs>"`. */
+const NATIVE_COMMAND = /^"([^"]*[\\/]wmux-statusline-native)" "[^"]*wmux-statusline\.mjs"$/;
+
+/** The native copy a wmux statusLine command runs, or null for the node form. */
+export function statuslineNativeOf(command: unknown): string | null {
+  return typeof command === 'string' ? NATIVE_COMMAND.exec(command)?.[1] ?? null : null;
+}
+
+const SELF_TEST = /^wmux-statusline protocol 1 ([0-9a-f]{64})$/;
+
+/** The pin a wmux-native copy reports for the statusline (`statusline --self-test`), or null. */
+function nativeStatuslinePin(binary: string): string | null {
+  try {
+    const run = spawnSync(binary, ['statusline', '--self-test'], {
+      encoding: 'utf8', timeout: 2000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (run.error || run.status !== 0) return null;
+    return SELF_TEST.exec(run.stdout.trim())?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The script's hash as the native pin reads it: SHA-256 with CRLF as LF. */
+function lfSha256(file: string): string | null {
+  try {
+    return createHash('sha256').update(fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n'), 'latin1').digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Which program the statusLine command runs: the native copy (refreshed from
+ * the shipped build) when its self-test pin is the installed script's hash, or
+ * null for node. Node on Windows (the command is a shell line there, which the
+ * hooks keep off native until exec form) and from an isolated instance, which
+ * shares ~/.wmux/hooks with the installed wmux.
+ */
+export function statuslineNativeRuntime(paths: SetupStatuslinePaths): string | null {
+  if (process.platform === 'win32' || dataSuffix() !== '') return null;
+  if (!paths.nativeSource || !paths.nativeDest) return null;
+  const spec: LifecycleAssetSpec = {
+    sourcePath: paths.nativeSource,
+    destinationPath: paths.nativeDest,
+    ownershipMarkers: [NATIVE_HOOKS_MARKER],
+    mode: 0o755,
+  };
+  const copy = installLifecycleAsset(spec);
+  if (copy.state === 'foreign' || !fs.existsSync(paths.nativeDest)) return null;
+  const pin = nativeStatuslinePin(paths.nativeDest);
+  return pin !== null && pin === lfSha256(paths.scriptDest) ? paths.nativeDest : null;
+}
+
+/** A wmux statusLine moving from `live` to `command` (node ↔ native): a
+ *  --force backup written for `live` is rewritten for `command`, so a later
+ *  remove still recognises the entry it wrote and puts the old line back. */
+function carryBackup(paths: SetupStatuslinePaths, settingsPath: string, live: unknown, command: string): void {
+  if (live === command) return;
+  const backup = readBackup(paths, settingsPath);
+  if (backup.kind === 'entry' && backup.entry.wroteCommand === live) {
+    writeBackup(paths, settingsPath, backup.entry.statusLine, command);
+  }
 }
 
 // ----- Replaced-entry backups ----------------------------------------------
@@ -367,6 +447,7 @@ export function installStatusline(
   // input-box frequency, and an in-place copy can hand a tick a half-written
   // script.
   copyFileAtomic(paths.scriptSource, paths.scriptDest);
+  const native = statuslineNativeRuntime(paths);
 
   const targets: TargetReport[] = [];
   for (const t of paths.targets) {
@@ -384,7 +465,13 @@ export function installStatusline(
         targets.push({ ...t, outcome: 'skipped-foreign' });
         continue;
       }
-      const command = statuslineCommand(paths.scriptDest);
+      const live = (load.settings.statusLine as Record<string, unknown> | undefined)?.command;
+      // An isolated instance leaves a wmux entry's runtime as it is: the
+      // native copy is the installed wmux's.
+      const command = kind === 'wmux' && dataSuffix() !== '' && typeof live === 'string'
+        ? live
+        : statuslineCommand(paths.scriptDest, native);
+      if (kind === 'wmux') carryBackup(paths, t.settingsPath, live, command);
       // Nothing is set here, so whatever we wrote at replace time is gone —
       // the operator deleted it. The backup no longer refers to a live entry
       // and must not survive to be restored on some later remove. (Matching on
@@ -477,7 +564,38 @@ export function refreshStatuslineScript(paths: SetupStatuslinePaths): RefreshOut
  *  script from an isolated instance (#2104, see setupHooks.isolatedScriptsNotice). */
 export function refreshStatuslineScriptAtBoot(paths: SetupStatuslinePaths): RefreshOutcome | 'isolated' {
   if (dataSuffix() !== '') return 'isolated';
-  return refreshStatuslineScript(paths);
+  const outcome = refreshStatuslineScript(paths);
+  refreshStatuslineNative(paths);
+  return outcome;
+}
+
+/**
+ * Boot-time care of native-form entries: their copy is refreshed from the
+ * shipped build (a refreshed script needs the binary ported from it, or every
+ * tick hands over to node), and an entry whose copy is gone goes back to the
+ * node form, since its command would otherwise fail and blank the line.
+ * Nothing is run: the copy's own pin check hands a mismatched script to node.
+ */
+export function refreshStatuslineNative(paths: SetupStatuslinePaths): void {
+  for (const t of paths.targets) {
+    try {
+      const load = loadSettings(t.settingsPath);
+      if (load.corrupted || classifyStatusLine(load.settings) !== 'wmux') continue;
+      const live = (load.settings.statusLine as Record<string, unknown> | undefined)?.command;
+      const copy = statuslineNativeOf(live);
+      if (!copy) continue;
+      if (paths.nativeSource && copy === paths.nativeDest) {
+        installLifecycleAsset({ sourcePath: paths.nativeSource, destinationPath: copy, ownershipMarkers: [NATIVE_HOOKS_MARKER], mode: 0o755 });
+      }
+      if (fs.existsSync(copy)) continue;
+      const command = statuslineCommand(paths.scriptDest);
+      carryBackup(paths, t.settingsPath, live, command);
+      load.settings.statusLine = { type: 'command', command };
+      writeJsonAtomic(t.settingsPath, load.settings, { keepBom: true });
+    } catch {
+      // One unreadable profile costs its own entry only.
+    }
+  }
 }
 
 export function removeStatusline(paths: SetupStatuslinePaths): StatuslineOutcome {
