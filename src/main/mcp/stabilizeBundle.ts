@@ -115,7 +115,10 @@ export function stabilizeMcpBundle(
       }
     };
     const content = bundleContentHash(sourceDir);
-    if (read(markerPath) === version && read(contentPath) === content && fs.existsSync(stableScript)) {
+    // index.js only loads server.js beside it (src/mcp/compileCacheEntry.ts):
+    // a stable copy missing it is repaired like a missing entry.
+    const serverPresent = !fs.existsSync(path.join(sourceDir, 'server.js')) || fs.existsSync(path.join(stableDir, 'server.js'));
+    if (read(markerPath) === version && read(contentPath) === content && fs.existsSync(stableScript) && serverPresent) {
       return { scriptPath: stableScript, stabilized: true, synced: false };
     }
 

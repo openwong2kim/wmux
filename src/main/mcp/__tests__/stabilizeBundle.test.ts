@@ -70,6 +70,17 @@ describe('stabilizeMcpBundle', () => {
     expect(order[order.length - 1]).toBe('index.js');
   });
 
+  it('repair: re-syncs when the stable server.js the entry loads was deleted', () => {
+    const source = makeBundle(srcDir, 'INDEX_V1');
+    fs.writeFileSync(path.join(srcDir, 'server.js'), 'SERVER', 'utf8');
+    stabilizeMcpBundle(source, stableDir, '1.0.0');
+    fs.unlinkSync(path.join(stableDir, 'server.js'));
+
+    const r = stabilizeMcpBundle(source, stableDir, '1.0.0');
+    expect(r.synced).toBe(true);
+    expect(fs.readFileSync(path.join(stableDir, 'server.js'), 'utf8')).toBe('SERVER');
+  });
+
   it('registered stable path survives deletion of the versioned source dir', () => {
     const source = makeBundle(srcDir, 'INDEX_V1');
     const r = stabilizeMcpBundle(source, stableDir, '1.0.0');

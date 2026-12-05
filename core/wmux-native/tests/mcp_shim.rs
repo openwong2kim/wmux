@@ -1386,7 +1386,8 @@ impl Install {
         std::fs::copy(BIN, &exe).expect("copy the binary");
         let mut files = vec![exe.clone()];
         if let (Some(source), Some(bundle_dir)) = (source, bundle_dir) {
-            for name in ["index.js", "playwright-chunk.js", "playwright-core-package.json"] {
+            // index.js is the compile-cache entry; server.js is the server it loads.
+            for name in ["index.js", "server.js", "playwright-chunk.js", "playwright-core-package.json"] {
                 let from = source.with_file_name(name);
                 if from.is_file() {
                     let to = bundle_dir.join(name);
