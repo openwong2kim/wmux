@@ -969,10 +969,12 @@ const TITLED_TOOLS: ReadonlyMap<string, string> = new Map([
 /**
  * A shell dialog's title: "Bash command", or (measured on 2.1.296, with
  * `sandbox.enabled` and a call that sets `dangerouslyDisableSandbox`) "Bash
- * command (unsandboxed)". Claude also draws "… command (runs on <machine>)";
- * that one is not measured and names no tool here.
+ * command (unsandboxed)". From 2.1.337 Claude draws that one as "Bash command
+ * · unsandboxed" (read from its bundle). Claude also draws "… command (runs on
+ * <machine>)", from 2.1.337 "… command · runs on <machine>"; that one is not
+ * measured and names no tool here.
  */
-const COMMAND_TITLE = /^(\w[\w-]*) command( \(unsandboxed\))?$/i;
+const COMMAND_TITLE = /^(\w[\w-]*) command( \(unsandboxed\)| · unsandboxed)?$/i;
 
 /**
  * What Claude Code (measured on 2.1.306) appends to the title of a dialog that
@@ -997,7 +999,7 @@ export function toolFromDialogTitle(title: string | undefined): string | undefin
   return m ? m[1] : TITLED_TOOLS.get(toolTitle(title));
 }
 
-/** The title says Claude runs this call outside its sandbox ("Bash command (unsandboxed)"). */
+/** The title says Claude runs this call outside its sandbox ("Bash command (unsandboxed)" or "Bash command · unsandboxed"). */
 export function titleSaysUnsandboxed(title: string | undefined): boolean {
   return !!title && COMMAND_TITLE.exec(toolTitle(title))?.[2] !== undefined;
 }
