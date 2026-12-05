@@ -138,6 +138,8 @@ export class LeaseService {
     if (!name) return this.error('INVALID_NAME', 'lease name: 1-64 chars of a-z 0-9 . _ : / - , starting with a letter or digit');
     const pane = params.ptyId ? this.deps.pane(params.ptyId) : undefined;
     if (!pane) return this.error('NOT_A_PANE', 'only a live wmux pane can hold a lease');
+    // An empty table is not swept, so the first claim reads the settings itself.
+    if (this.entries.size === 0) this.limitsNow = this.deps.limits();
     const limits = this.limitsNow;
     const now = this.now();
     const ttlSec = this.ttlOf(params.ttlSec);
@@ -257,6 +259,7 @@ export class LeaseService {
 
   /** Periodic pass: limits, liveness, idle TTL, hard cap, tickets, reservations, nudge retries. */
   sweep(): void {
+    if (this.entries.size === 0) return;
     this.limitsNow = this.deps.limits();
     const now = this.now();
     for (const entry of [...this.entries.values()]) {
