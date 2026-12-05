@@ -33,7 +33,7 @@ const HOOK = {
   toolInput: { command: COMMAND, description: 'Verify subtract function works' } as Record<string, unknown>,
   hookSessionId: SESSION,
   promptId: '03a9b14a-3dd3-48ee-a87d-99a1172f3e11',
-  ruleSuggestion: 'Bash(node *)',
+  ruleSuggestion: { rule: 'Bash(node *)', sessionOnly: false } as { rule: string; sessionOnly: boolean } | undefined,
 };
 const MARK = { bytes: 4_096, keyInputRevision: 3, incarnation: 'inc-1' };
 /** The key, as daemon/index.ts builds it: the revision right after it, the bytes at it. */
@@ -99,6 +99,17 @@ describe('a permission dialog answered by a key in the pane', () => {
     });
   });
 
+  it('a rule Claude offered for the session only: scope session, no saved rule, whatever the label says', async () => {
+    const record = await answeredWith(key('2'), { note: { ruleSuggestion: { rule: 'Bash(node *)', sessionOnly: true } } });
+    expect(record).toMatchObject({ selectedChoiceKey: '2', choiceLabel: 'Yes, and don’t ask again for: node *', choiceScope: 'session' });
+    expect(record).not.toHaveProperty('savedRule');
+  });
+
+  it('no suggestion from the hook: the label\'s own words', async () => {
+    const record = await answeredWith(key('2'), { note: { ruleSuggestion: undefined } });
+    expect(record).toMatchObject({ choiceScope: 'rule', savedRule: 'node *' });
+  });
+
   it('the hook\'s rule only for the call it was offered for; else the label\'s own words', async () => {
     const record = await answeredWith(key('2'), {
       note: { toolInput: { command: `${COMMAND}; echo other`, description: 'Verify subtract function works' } },
@@ -123,6 +134,8 @@ describe('a permission dialog answered by a key in the pane', () => {
     ['another PTY incarnation', key('enter', { incarnation: 'inc-2' })],
     ['a digit with no such option', key('7')],
     ['a digit in another PTY incarnation', key('2', { incarnation: 'inc-2' })],
+    ['a digit after output since the read (another dialog may be up)', key('2', { bytes: MARK.bytes + 1 })],
+    ['a digit after another key since the read', key('2', { keyRevision: MARK.keyInputRevision + 2 })],
     ['input that was not one lone key (glued, a click)', key(undefined)],
   ])('%s: answered in the pane, no option', async (_label, desk) => {
     const record = await answeredWith(desk);

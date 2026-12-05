@@ -1566,8 +1566,11 @@ shown it; a record declined without Yes/No choices has none): render
 
 **Answered in the pane** (client capability `desk-answers`, in
 `X-Wmux-Client-Caps` alongside any others). Such a client's
-`recentlyResolved` also lists a `terminal_prompt` answered by a key typed
-into the pane (`settledBy: "desk"`, state `expired`), and every
+`recentlyResolved` also lists a `terminal_prompt` answered by input typed
+into the pane (`settledBy: "desk"`, state `expired`): from the desktop, the
+web terminal, or another agent's key send; not an answer sent through
+`/api/approvals` or wmux's own text send. It says where the answer was typed,
+not who typed it. Every
 `terminal_prompt` it is shown carries, when known:
 
 - `selectedChoiceKey` — the option's digit (on a desk answer, only for this
@@ -1578,14 +1581,15 @@ into the pane (`settledBy: "desk"`, state `expired`), and every
   (the permission mode switched) or `deny`, read from the label's measured
   wording; absent when the wording is not one of those;
 - `savedRule` — with `choiceScope: "rule"`: the rule saved (`Bash(npm test:*)`,
-  from Claude's own offer for the bound call, else the label's words); may be
-  absent.
+  from Claude's own offer for the bound call, else, when Claude offered none,
+  the label's words); may be absent. A rule Claude holds for the session only
+  reads `choiceScope: "session"`, with no `savedRule`.
 
-A desk answer names an option only when the daemon can prove it: a lone digit,
-or Enter with the pane's output unchanged and no other key since the dialog
-was read; Esc gives `choiceScope: "deny"` with no option. Otherwise the row
-has `settledBy: "desk"` and nothing else: render "answered in the terminal",
-never a guessed option. A client without `desk-answers` gets the same rows and
+A desk answer names an option only when the daemon can prove it: one lone
+digit or Enter, with the pane's output unchanged and no other key since the
+dialog was read; Esc gives `choiceScope: "deny"` with no option. Otherwise
+the row has `settledBy: "desk"` and nothing else: render "answered in the
+terminal", never a guessed option. A client without `desk-answers` gets the same rows and
 fields as before.
 
 **It goes away** when the dialog is answered (a key in the pane, from anyone),

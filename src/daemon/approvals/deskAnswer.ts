@@ -5,11 +5,10 @@
  * Nothing here is guessed. The key is what DaemonPTYBridge.noteInput saw, and
  * the option it picked comes from a dialog read the registry already made:
  *
- *   - a digit picks that option of the read, when the read is from the same
- *     PTY incarnation and has an option with that digit;
- *   - Enter picks the option the cursor was on, only when the read's mark is
- *     the pane's state at the key: the same output bytes, and no other key in
- *     between (the read's key revision is the one just before this Enter);
+ *   - only when the read's mark is the pane's state at the key: the same PTY
+ *     incarnation, the same output bytes, and no other key in between (the
+ *     read's key revision is the one just before this key). Then a digit picks
+ *     that option of the read, and Enter the option the cursor was on;
  *   - Esc declines the dialog.
  *
  * Anything else (a key glued to other input, a mouse click, a missing option,
@@ -69,10 +68,12 @@ export function deskPick(answer: DeskAnswer, read: DeskDialogRead | undefined): 
   const key = answer.key;
   if (!key) return null;
   if (key === 'esc') return { declined: true };
-  if (!read || (read.mark.incarnation ?? '') !== (answer.incarnation ?? '')) return null;
+  // The read must be the screen the key landed on: anything printed or typed
+  // since may have moved the cursor or put up another dialog.
+  if (!read || (read.mark.incarnation ?? '') !== (answer.incarnation ?? '')
+    || read.mark.bytes !== answer.bytes || read.mark.keyInputRevision !== answer.keyRevision - 1) return null;
   let option: DeskDialogOption | undefined;
   if (key === 'enter') {
-    if (read.mark.bytes !== answer.bytes || read.mark.keyInputRevision !== answer.keyRevision - 1) return null;
     const selected = read.options.filter((o) => o.selected);
     option = selected.length === 1 ? selected[0] : undefined;
   } else {
@@ -136,19 +137,32 @@ const SAVED_DESTINATIONS: ReadonlySet<string> = new Set(['localSettings', 'proje
 const SUGGESTION_RULES_MAX = 8;
 
 /**
- * The rule a PermissionRequest hook's `permission_suggestions` offers to save,
- * as `Tool(content)` text: only when exactly one entry is an `addRules` allow
- * for a settings file, with well-formed rules. Anything else is no rule.
- * Read-only; capped and cleaned like `reason`.
+ * What a PermissionRequest hook's `permission_suggestions` offers for its
+ * "don't ask again" option: the rule as `Tool(content)` text, and whether
+ * Claude saves it to a settings file or holds it for the session only (an MCP
+ * tool's rule, a rule that looks like it holds a secret).
  */
-export function ruleFromSuggestions(raw: unknown): string | undefined {
+export interface RuleSuggestion {
+  rule: string;
+  sessionOnly: boolean;
+}
+
+/**
+ * The rule a PermissionRequest hook's `permission_suggestions` offers: only
+ * when exactly one entry is an `addRules` allow, for a settings file or the
+ * session, with well-formed rules. Anything else is no rule. Read-only;
+ * capped and cleaned like `reason`. Shape read from Claude Code 2.1.337's
+ * bundle (`{type:'addRules', rules:[{toolName, ruleContent}], behavior, destination}`).
+ */
+export function ruleFromSuggestions(raw: unknown): RuleSuggestion | undefined {
   if (!Array.isArray(raw)) return undefined;
   const adds = raw.filter((s): s is Record<string, unknown> =>
     !!s && typeof s === 'object' && !Array.isArray(s) && (s as Record<string, unknown>)['type'] === 'addRules');
   if (adds.length !== 1) return undefined;
   const entry = adds[0]!;
   const destination = entry['destination'];
-  if (entry['behavior'] !== 'allow' || typeof destination !== 'string' || !SAVED_DESTINATIONS.has(destination)) return undefined;
+  if (entry['behavior'] !== 'allow' || typeof destination !== 'string') return undefined;
+  if (!SAVED_DESTINATIONS.has(destination) && destination !== 'session') return undefined;
   const rules = entry['rules'];
   if (!Array.isArray(rules) || rules.length === 0 || rules.length > SUGGESTION_RULES_MAX) return undefined;
   const texts: string[] = [];
@@ -160,5 +174,6 @@ export function ruleFromSuggestions(raw: unknown): string | undefined {
     if (content !== undefined && typeof content !== 'string') return undefined;
     texts.push(content ? `${toolName}(${content})` : toolName);
   }
-  return boundRecordText(texts.join(', '), TERMINAL_PROMPT_SUMMARY_MAX);
+  const rule = boundRecordText(texts.join(', '), TERMINAL_PROMPT_SUMMARY_MAX);
+  return rule ? { rule, sessionOnly: destination === 'session' } : undefined;
 }

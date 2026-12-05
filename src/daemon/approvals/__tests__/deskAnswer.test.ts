@@ -27,6 +27,8 @@ describe('deskPick', () => {
     expect(deskPick({ ...at, key: '2', incarnation: 'other' }, READ)).toBeNull();
     expect(deskPick({ ...at, key: 'enter', bytes: 101 }, READ)).toBeNull();
     expect(deskPick({ ...at, key: 'enter', keyRevision: 9 }, READ)).toBeNull();
+    expect(deskPick({ ...at, key: '2', bytes: 101 }, READ)).toBeNull();
+    expect(deskPick({ ...at, key: '2', keyRevision: 9 }, READ)).toBeNull();
     const noCursor = { ...READ, options: READ.options.map((o) => ({ ...o, selected: false })) };
     expect(deskPick({ ...at, key: 'enter' }, noCursor)).toBeNull();
   });
@@ -80,16 +82,19 @@ describe('ruleFromSuggestions (PermissionRequest permission_suggestions)', () =>
     type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'localSettings', ...over,
   });
 
-  it('exactly one addRules allow for a settings file: Tool(content)', () => {
-    expect(ruleFromSuggestions([add()])).toBe('Bash(npm test:*)');
-    expect(ruleFromSuggestions([add({ rules: [{ toolName: 'WebFetch' }] })])).toBe('WebFetch');
-    expect(ruleFromSuggestions([add(), { type: 'setMode', mode: 'acceptEdits', destination: 'session' }])).toBe('Bash(npm test:*)');
+  it('exactly one addRules allow: Tool(content), and whether Claude holds it for the session only', () => {
+    expect(ruleFromSuggestions([add()])).toEqual({ rule: 'Bash(npm test:*)', sessionOnly: false });
+    expect(ruleFromSuggestions([add({ rules: [{ toolName: 'WebFetch' }] })])).toEqual({ rule: 'WebFetch', sessionOnly: false });
+    expect(ruleFromSuggestions([add(), { type: 'setMode', mode: 'acceptEdits', destination: 'session' }]))
+      .toEqual({ rule: 'Bash(npm test:*)', sessionOnly: false });
+    expect(ruleFromSuggestions([add({ destination: 'session', rules: [{ toolName: 'mcp__x__y' }] })]))
+      .toEqual({ rule: 'mcp__x__y', sessionOnly: true });
   });
 
   it.each([
     ['not an array', { type: 'addRules' }],
     ['two addRules entries', [add(), add({ destination: 'projectSettings' })]],
-    ['a session rule', [add({ destination: 'session' })]],
+    ['an unknown destination', [add({ destination: 'cliArg' })]],
     ['a deny rule', [add({ behavior: 'deny' })]],
     ['no rules', [add({ rules: [] })]],
     ['a malformed rule', [add({ rules: [{ toolName: 3 }] })]],
@@ -100,7 +105,7 @@ describe('ruleFromSuggestions (PermissionRequest permission_suggestions)', () =>
 
   it('caps and cleans the text', () => {
     const rule = ruleFromSuggestions([add({ rules: [{ toolName: 'Bash', ruleContent: `a\u0007${'x'.repeat(400)}` }] })]);
-    expect(rule).not.toContain('\u0007');
-    expect(rule!.length).toBeLessThanOrEqual(201);
+    expect(rule!.rule).not.toContain('\u0007');
+    expect(rule!.rule.length).toBeLessThanOrEqual(201);
   });
 });

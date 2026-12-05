@@ -13,6 +13,7 @@ import type { ApprovalPressRefusal } from './approvalKeystrokes';
 import type { QuestionShape } from './askUserQuestion';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { NewPackageNote } from './installPackageLookup';
+import type { RuleSuggestion } from './deskAnswer';
 
 /** What the resolver asked for. Approve = affirmative, deny = reject. */
 export type ApprovalDecision = 'approve' | 'deny';
@@ -303,8 +304,9 @@ export interface ApprovalRequest {
   choiceScope?: ApprovalChoiceScope;
   /**
    * The rule a `rule` option saves: the PermissionRequest hook's one
-   * `permission_suggestions` rule for the bound call, else the label's own
-   * words when the label is whole. Agent-authored, capped, display-only.
+   * `permission_suggestions` rule for the bound call, else (no suggestion)
+   * the label's own words when the label is whole. Agent-authored, capped,
+   * display-only.
    */
   savedRule?: string;
   /**
@@ -731,11 +733,11 @@ export interface TerminalPromptNote {
    */
   packageCheckPending?: Promise<PackageCheck | undefined>;
   /**
-   * The rule the hook's `permission_suggestions` offers to save
-   * (ruleFromSuggestions): read-only, capped, shown only on a record bound to
-   * the hook's own call.
+   * The rule the hook's `permission_suggestions` offers, and whether Claude
+   * holds it for the session only (ruleFromSuggestions): read-only, capped,
+   * used only on a record bound to the hook's own call.
    */
-  ruleSuggestion?: string;
+  ruleSuggestion?: RuleSuggestion;
 }
 
 /** A package line with the command it was read from. */

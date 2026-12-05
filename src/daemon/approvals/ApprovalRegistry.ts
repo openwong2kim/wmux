@@ -154,7 +154,7 @@ import { showsScreenReaderKeyRow } from './screenReaderKeyRow';
 import type { PhoneDecisionsConfig } from './decisionConfig';
 import { boundDecisionForm, nativeV2Answer } from './decisionForm';
 import { sanitizeNewPackages, type NewPackageNote } from './installPackageLookup';
-import { deskPick, optionScope, ruleFromLabel, type DeskAnswer, type DeskDialogOption, type DeskDialogRead } from './deskAnswer';
+import { deskPick, optionScope, ruleFromLabel, type DeskAnswer, type DeskDialogOption, type DeskDialogRead, type RuleSuggestion } from './deskAnswer';
 
 /** The pane's state at one instant: output bytes, key-carrying input, the PTY incarnation. */
 export interface PromptScreenMark {
@@ -395,10 +395,10 @@ interface TerminalPromptIdentity {
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
   topCut: boolean;
   /**
-   * The rule the bound call's PermissionRequest hook offered to save
+   * The rule the bound call's PermissionRequest hook offered
    * (TerminalPromptNote.ruleSuggestion). Display-only (savedRule).
    */
-  ruleSuggestion?: string;
+  ruleSuggestion?: RuleSuggestion;
 }
 type WithIdentity = ApprovalRequest & { [IDENTITY]?: TerminalPromptIdentity };
 const identityOf = (r: ApprovalRequest): TerminalPromptIdentity | undefined => (r as WithIdentity)[IDENTITY];
@@ -456,7 +456,7 @@ interface PermissionEvidence {
   /** When the hook arrived (registry clock). */
   at: number;
   /** See TerminalPromptNote.ruleSuggestion. */
-  ruleSuggestion?: string;
+  ruleSuggestion?: RuleSuggestion;
 }
 
 /** One line of log-safe text: control characters gone, capped. */
@@ -1929,10 +1929,14 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     r.selectedChoiceKey = key;
     const shown = boundRecordText(label, TERMINAL_PROMPT_SUMMARY_MAX);
     if (shown) r.choiceLabel = shown;
-    const scope = optionScope(label, r.agent, cut);
+    let scope = optionScope(label, r.agent, cut);
+    // Claude's own offer for the bound call decides where the rule goes: one
+    // it holds for the session only is not a saved rule, whatever the label.
+    const offered = identityOf(r)?.ruleSuggestion;
+    if (scope === 'rule' && offered?.sessionOnly) scope = 'session';
     if (scope) r.choiceScope = scope;
     if (scope !== 'rule') return;
-    const rule = identityOf(r)?.ruleSuggestion ?? ruleFromLabel(label, cut);
+    const rule = offered ? offered.rule : ruleFromLabel(label, cut);
     if (rule) r.savedRule = rule;
   }
 
