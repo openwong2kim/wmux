@@ -27,7 +27,7 @@ required-features = ["bench"]
 
 [dependencies]
 # 파서 — vte 0.15, default-features off(ansi 피처 금지, raw Perform 8콜백만). 결정 문서 D1.
-vte = { version = "0.15.0", default-features = false }
+vte = { version = "0.15.0", path = "vendor/vte", default-features = false }
 
 # 네이티브(.node) 타깃 전용 — napi-rs 메이저 3 핀(결정 문서 D5). optional: bindings 피처 게이트.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
