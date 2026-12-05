@@ -1288,6 +1288,11 @@ export interface DaemonEvent {
     // predates it ignores the type.
     //   agent.auth_lost → { lost: AgentAuthLost } | { works: AuthAccount }
     | 'agent.auth_lost'
+    // A named resource lease changed (shared/leases). sessionId is the pane
+    // that held or now holds it ('' when none). Additive: a main that
+    // predates it ignores the type.
+    //   lease.changed → LeaseChangedData
+    | 'lease.changed'
     // An approval record was created, resolved or expired. A RE-LIST NUDGE
     // only — nothing from the record rides along (main reads
     // daemon.approvals.list). Drives the HQ approval lane.
