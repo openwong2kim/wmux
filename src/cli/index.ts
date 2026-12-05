@@ -100,10 +100,12 @@ WEB ACCESS (browser / PWA)
                                     --allow-host on a re-run: loopback only
         [--allow-input]             Enable keyboard input (off by default).
                                     Refused on a network bind over plain HTTP
-                                    unless --tls-cert/--tls-key, --tailscale
-                                    or --allow-plaintext-input is given
+                                    unless --tls-cert/--tls-key or
+                                    --allow-plaintext-input is given
         [--allow-plaintext-input]   Allow input over plain HTTP on a network
-                                    bind (only behind an HTTPS reverse proxy)
+                                    bind (only behind an HTTPS reverse proxy;
+                                    kept across re-runs, --no-allow-plaintext-
+                                    input turns it off)
         [--no-allow-<x>]            Turn a grant off on a re-run: input,
                                     upload, transcript, dangerous-launch,
                                     git-write

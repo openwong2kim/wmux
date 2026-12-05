@@ -11,7 +11,7 @@ import type { RpcResponse } from '../../shared/rpc';
 import type { WebTlsConfig, WebTrustedProxyInfo, WebTrustedProxyWire } from '../../shared/web';
 import { GITHUB_LOGIN } from '../../shared/phoneGitWrite';
 import { isPermissionGateInstalled } from './setupHooks';
-import { planWebStart, plaintextInputRefusal, type PreviousWebShape } from '../webStartPlan';
+import { PLAINTEXT_INPUT_FLAG, planWebStart, type PreviousWebShape } from '../webStartPlan';
 import { getWmuxDir } from '../../daemon/config';
 import { loadWebState } from '../../daemon/web/webStateStore';
 import { parseTrustedProxyConfig } from '../../daemon/web/trustedProxy';
@@ -242,18 +242,20 @@ export async function handleWeb(args: string[], jsonMode: boolean): Promise<void
   // every paired phone off. Turning something off is explicit now:
   // `--no-allow-<x>`, `--loopback`, `--no-tls`, or `--stop`.
   let plan: ReturnType<typeof planWebStart>;
-  let previousShape: Awaited<ReturnType<typeof loadPreviousWebShape>>;
   try {
-    previousShape = await loadPreviousWebShape();
-    plan = planWebStart(args, tls, previousShape, DEFAULT_PORT);
+    plan = planWebStart(args, tls, await loadPreviousWebShape(), DEFAULT_PORT);
   } catch (error) {
     console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
     return;
   }
-  const plaintextRefusal = plaintextInputRefusal(args, plan, previousShape);
-  if (plaintextRefusal) {
-    console.error(`Error: ${plaintextRefusal}`);
+  // The daemon refuses input over plain HTTP on a network bind unless the
+  // operator says HTTPS is terminated in front of it. Sent only when given:
+  // otherwise the daemon keeps the running (or persisted) choice.
+  const plaintextOn = hasFlag(args, `--${PLAINTEXT_INPUT_FLAG.slice(2)}`);
+  const plaintextOff = hasFlag(args, `--no-${PLAINTEXT_INPUT_FLAG.slice(2)}`);
+  if (plaintextOn && plaintextOff) {
+    console.error(`Error: ${PLAINTEXT_INPUT_FLAG} and --no-${PLAINTEXT_INPUT_FLAG.slice(2)} cannot be used together`);
     process.exit(1);
     return;
   }
@@ -338,6 +340,7 @@ export async function handleWeb(args: string[], jsonMode: boolean): Promise<void
         port,
         host,
         ...grantParams,
+        ...(plaintextOn || plaintextOff ? { allowPlaintextInput: plaintextOn } : {}),
         ...(imagesOn || imagesOff ? { inlineImages: imagesOn } : {}),
         ...gitWrite,
         ...(trustedProxy ? { trustedProxy } : {}),
@@ -405,7 +408,6 @@ async function loadPreviousWebShape(): Promise<PreviousWebShape | undefined> {
         allowTranscript: typeof r.allowTranscript === 'boolean' ? r.allowTranscript : undefined,
         allowDangerousLaunch: typeof r.allowDangerousLaunch === 'boolean' ? r.allowDangerousLaunch : undefined,
         allowGitWrite: typeof r.allowGitWrite === 'boolean' ? r.allowGitWrite : undefined,
-        live: true,
       };
     }
   } catch {

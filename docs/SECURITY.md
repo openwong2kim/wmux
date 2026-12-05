@@ -154,7 +154,12 @@ Remote confidentiality has two supported paths: `wmux web --tailscale` puts an
 HTTPS Tailscale front in front of a loopback HTTP listener, while
 `--tls-cert`/`--tls-key` makes the daemon terminate HTTPS directly. A bare
 non-loopback bind is still available for trusted networks, but it is plaintext
-and the CLI says so explicitly. Durable native-TLS state stores only absolute
+and the CLI says so explicitly. On such a bind the daemon refuses terminal input
+from every start path (CLI, desktop popover, boot restore): the operator token
+would cross the network in cleartext. The one exception is
+`--allow-plaintext-input`, the operator's statement that a reverse proxy in
+front of the port terminates HTTPS (the Docker image passes it). A persisted
+record that does not carry it is restored read-only. Durable native-TLS state stores only absolute
 certificate/key paths, never PEM bytes; if either path becomes invalid, restart
 fails closed with no plaintext listener. PEM files are read when the listener
 starts, not hot-reloaded, so certificate renewal requires re-running `wmux web`

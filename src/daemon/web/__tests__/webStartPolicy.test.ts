@@ -3,6 +3,8 @@ import type { WebTlsConfig } from '../../../shared/web';
 import type { WebPersistedState } from '../webStateStore';
 import {
   decideWebStartPolicy,
+  plaintextNetworkInputRefusal,
+  resolveWebAllowPlaintextInput,
   resolveWebInlineImages,
   resolveWebStartGrants,
   resolveWebGitWriteLogin,
@@ -312,5 +314,44 @@ describe('web start git write login', () => {
     expect(resolveWebGitWriteLogin(undefined, undefined, previous({ enabled: false, gitWriteLogin: 'saved' }))).toBeUndefined();
     expect(() => resolveWebGitWriteLogin('not a login', undefined, previous())).toThrow();
     expect(() => resolveWebGitWriteLogin(42, undefined, previous())).toThrow();
+  });
+});
+
+describe('plain-HTTP network input refusal', () => {
+  const refuse = (o: Partial<Parameters<typeof plaintextNetworkInputRefusal>[0]> = {}) =>
+    plaintextNetworkInputRefusal({ host: '0.0.0.0', tls: undefined, allowInput: true, allowPlaintextInput: false, ...o });
+
+  it('refuses input on a wildcard or LAN bind over plain HTTP', () => {
+    expect(refuse()).toMatch(/plain HTTP/);
+    expect(refuse({ host: '192.168.1.5' })).toMatch(/192\.168\.1\.5/);
+    expect(refuse({ host: '::' })).not.toBeNull();
+  });
+
+  it('allows loopback, native TLS, read-only, and the explicit opt-in', () => {
+    expect(refuse({ host: '127.0.0.1' })).toBeNull();
+    expect(refuse({ host: '::1' })).toBeNull();
+    expect(refuse({ tls: TLS })).toBeNull();
+    expect(refuse({ allowInput: false })).toBeNull();
+    expect(refuse({ allowPlaintextInput: true })).toBeNull();
+  });
+
+  it('names the ways forward', () => {
+    expect(refuse()).toContain('--allow-plaintext-input');
+    expect(refuse()).toContain('--tls-cert');
+  });
+});
+
+describe('plain-HTTP input opt-in resolution', () => {
+  it('an explicit value wins', () => {
+    expect(resolveWebAllowPlaintextInput(true, undefined, previous())).toBe(true);
+    expect(resolveWebAllowPlaintextInput(false, { allowPlaintextInput: true }, previous({ allowPlaintextInput: true }))).toBe(false);
+  });
+
+  it('otherwise keeps the running server, else the still-enabled record', () => {
+    expect(resolveWebAllowPlaintextInput(undefined, { allowPlaintextInput: true }, previous())).toBe(true);
+    expect(resolveWebAllowPlaintextInput(undefined, { allowPlaintextInput: false }, previous({ allowPlaintextInput: true }))).toBe(false);
+    expect(resolveWebAllowPlaintextInput(undefined, undefined, previous({ allowPlaintextInput: true }))).toBe(true);
+    expect(resolveWebAllowPlaintextInput(undefined, undefined, previous({ enabled: false, allowPlaintextInput: true }))).toBe(false);
+    expect(resolveWebAllowPlaintextInput(undefined, undefined, previous())).toBe(false);
   });
 });
