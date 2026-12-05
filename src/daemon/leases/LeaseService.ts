@@ -287,7 +287,8 @@ export class LeaseService {
   // ── internals ──────────────────────────────────────────────────────────────
 
   private holderEnd(entry: Entry, pane: LeasePaneState | undefined, now: number): LeaseReleaseReason | null {
-    const holder = entry.holder!;
+    const holder = entry.holder;
+    if (!holder) return null;
     if (!pane) return 'pane-closed';
     if (holder.agentPid !== undefined && pane.agentPid !== undefined && pane.agentPid !== holder.agentPid) return 'agent-replaced';
     if (holder.agentPid === undefined && pane.agentPid !== undefined) holder.agentPid = pane.agentPid;
@@ -336,7 +337,8 @@ export class LeaseService {
   }
 
   private end(entry: Entry, reason: LeaseReleaseReason): void {
-    const holder = entry.holder!;
+    const holder = entry.holder;
+    if (!holder) return;
     this.recordRelease(entry.name, reason, { ptyId: holder.ptyId, workspaceId: holder.workspaceId });
     entry.holder = null;
     delete entry.idleSince;
@@ -345,7 +347,8 @@ export class LeaseService {
   }
 
   private lapse(entry: Entry, now: number): void {
-    const r = entry.reserved!;
+    const r = entry.reserved;
+    if (!r) return;
     this.recordRelease(entry.name, 'reservation-lapsed', { ptyId: r.ptyId, workspaceId: r.workspaceId }, now);
     delete entry.reserved;
     this.serve(entry, 'reservation-lapsed', r.ptyId);
