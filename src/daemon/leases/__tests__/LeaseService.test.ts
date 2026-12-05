@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { LeaseService, LEASE_POLL_FRESH_MS, LEASE_HOOKLESS_QUIET_MS, leaseTurnClosed, type LeasePaneState, type LeaseNudgeOutcome } from '../LeaseService';
+import { LeaseService, LEASE_POLL_FRESH_MS, LEASE_HOOKLESS_QUIET_MS, leaseClosedSince, leaseTurnClosed, type LeasePaneState, type LeaseNudgeOutcome } from '../LeaseService';
 import { LEASE_LIMIT_DEFAULTS, isLeaseNudge, type LeaseChangedData, type LeaseLimits } from '../../../shared/leases';
 
 interface Harness {
@@ -260,6 +260,67 @@ describe('LeaseService', () => {
     expect(h.service.list().lastReleases[0]).toMatchObject({ reason: 'idle-ttl' });
   });
 
+  it('a turn that ran between two sweeps restarts the idle clock', () => {
+    h.service.claim({ name: 'sim', ptyId: 'pa', ttlSec: 60 });
+    const t0 = h.clock.t;
+    h.panes.set('pa', pane('ws-a', { turnClosed: true, closedSince: t0 }));
+    h.service.sweep();
+    h.advance(50_000);
+    // Closed again at the next sweep, but a turn ran and settled at t0+40s.
+    h.panes.set('pa', pane('ws-a', { turnClosed: true, closedSince: t0 + 40_000 }));
+    h.service.sweep();
+    h.advance(30_000); // t0+80s: 40 s idle, under the 60 s TTL
+    h.service.sweep();
+    expect(h.service.list().rows).toHaveLength(1);
+    h.advance(20_000); // t0+100s: 60 s idle
+    h.service.sweep();
+    expect(h.service.list().lastReleases[0]).toMatchObject({ reason: 'idle-ttl' });
+  });
+
+  it('the idle clock never starts before the grant or the last renewal', () => {
+    const before = h.clock.t - 3_600_000;
+    h.panes.set('pa', pane('ws-a', { turnClosed: true, closedSince: before }));
+    h.service.claim({ name: 'sim', ptyId: 'pa', ttlSec: 60 });
+    h.service.sweep();
+    expect(h.service.list().rows[0].idleSince).toBe(h.clock.t);
+    h.advance(50_000);
+    h.service.claim({ name: 'sim', ptyId: 'pa', ttlSec: 60 }); // renew
+    h.advance(50_000);
+    h.service.sweep();
+    expect(h.service.list().rows).toHaveLength(1);
+  });
+
+  it('a retried nudge tells the time left, and is not authorized past the deadline', async () => {
+    h.service.claim({ name: 'sim', ptyId: 'pa' });
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 3600 });
+    h.advance(LEASE_POLL_FRESH_MS + 1);
+    h.nudgeOutcome.value = 'held';
+    h.service.release({ name: 'sim', ptyId: 'pa' });
+    await flush();
+    expect(h.nudges[0].line).toContain('for 60s');
+    h.advance(30_000);
+    h.service.sweep();
+    await flush();
+    expect(h.nudges[1].line).toContain('for 30s');
+    expect(h.nudges[1].current).toBe(true);
+  });
+
+  it('stillCurrent turns false once the reservation deadline passes mid-delivery', async () => {
+    let current: () => boolean = () => true;
+    const service = new LeaseService({
+      bootId: 'b', now: () => h.clock.t, pane: (id) => h.panes.get(id), limits: () => h.limits,
+      nudge: (_p, _l, stillCurrent) => { current = stillCurrent; return new Promise(() => undefined); },
+      emit: () => undefined,
+    });
+    service.claim({ name: 'sim', ptyId: 'pa' });
+    service.claim({ name: 'sim', ptyId: 'pb', waitSec: 3600 });
+    h.advance(LEASE_POLL_FRESH_MS + 1);
+    service.release({ name: 'sim', ptyId: 'pa' });
+    expect(current()).toBe(true);
+    h.advance(h.limits.reserveSeconds * 1000);
+    expect(current()).toBe(false);
+  });
+
   it('optional hard cap releases regardless of activity', () => {
     h.limits.maxHoldMinutes = 1;
     h.service.sweep();
@@ -321,5 +382,13 @@ describe('leaseTurnClosed', () => {
     expect(leaseTurnClosed({ hasHookReports: false, agentStatus: 'idle', turnOpen: false, lastOutputAt: now - 1_000, now })).toBe(false);
     expect(leaseTurnClosed({ hasHookReports: false, agentStatus: 'idle', turnOpen: false, lastOutputAt: now - LEASE_HOOKLESS_QUIET_MS, now })).toBe(true);
     expect(leaseTurnClosed({ hasHookReports: false, agentStatus: 'running', turnOpen: false, lastOutputAt: 0, now })).toBe(false);
+  });
+});
+
+describe('leaseClosedSince', () => {
+  it('dates the stretch by the last settled turn with hooks, by the last output without', () => {
+    expect(leaseClosedSince({ hasHookReports: true, settledAgoMs: 5_000, lastOutputAt: 1, now: 100_000 })).toBe(95_000);
+    expect(leaseClosedSince({ hasHookReports: true, settledAgoMs: null, lastOutputAt: 1, now: 100_000 })).toBeUndefined();
+    expect(leaseClosedSince({ hasHookReports: false, settledAgoMs: 5_000, lastOutputAt: 42, now: 100_000 })).toBe(42);
   });
 });

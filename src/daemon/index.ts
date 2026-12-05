@@ -351,7 +351,7 @@ import { classifyTasklistOutput, classifyKillOutcome, lockOwnerIsReclaimable, ty
 import { handleLiveness } from '../shared/processHandleLiveness';
 import { deliverScheduledPrompt, deliveryInputFence, type ScheduledPromptDeliveryDeps, type ScreenBlock } from './sessionPromptDelivery';
 import { deliverCallerNudge } from './callerNudgeDelivery';
-import { LeaseService, leaseTurnClosed, type LeaseNudgeOutcome } from './leases/LeaseService';
+import { LeaseService, leaseClosedSince, leaseTurnClosed, type LeaseNudgeOutcome } from './leases/LeaseService';
 import { LEASE_RPC, isLeaseNudge } from '../shared/leases';
 import { draftScreenCheck, type DraftCheck } from './draftScreen';
 import { paneTurnClosed, stopAgentTree } from './agentStop';
@@ -6943,8 +6943,19 @@ function registerRpcHandlers(
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
+    const closedSince = leaseClosedSince({
+      hasHookReports: bridge.hasHookReports(),
+      settledAgoMs: bridge.settledAgoMs(),
+      lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
+      now: Date.now(),
+    });
     const agentPid = agentProcessTracker.pidFor(ptyId);
-    return { workspaceId: workspaceId.trim(), turnClosed, ...(agentPid !== undefined ? { agentPid } : {}) };
+    return {
+      workspaceId: workspaceId.trim(),
+      turnClosed,
+      ...(closedSince !== undefined ? { closedSince } : {}),
+      ...(agentPid !== undefined ? { agentPid } : {}),
+    };
   };
   const leaseNudge = async (ptyId: string, line: string, stillCurrent: () => boolean): Promise<LeaseNudgeOutcome> => {
     if (!liveSession(ptyId)) return 'gone';

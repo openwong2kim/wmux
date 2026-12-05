@@ -64,6 +64,21 @@ export function leaseTurnClosed(s: {
   return s.agentStatus !== 'running' && s.agentStatus !== 'awaiting_input' && s.now - s.lastOutputAt >= LEASE_HOOKLESS_QUIET_MS;
 }
 
+/**
+ * When a holder's current closed stretch began: the last settled turn with
+ * hook reports, the last output without them (the same evidence
+ * leaseTurnClosed reads). Undefined when the daemon has no such time.
+ */
+export function leaseClosedSince(s: {
+  hasHookReports: boolean;
+  settledAgoMs: number | null;
+  lastOutputAt: number;
+  now: number;
+}): number | undefined {
+  if (!s.hasHookReports) return s.lastOutputAt;
+  return s.settledAgoMs === null ? undefined : s.now - s.settledAgoMs;
+}
+
 /** What the daemon knows about a pane right now; undefined = no live session. */
 export interface LeasePaneState {
   workspaceId: string;
@@ -71,6 +86,9 @@ export interface LeasePaneState {
   agentPid?: number;
   /** The pane's turn is over by the daemon's own state (computed by the wiring). */
   turnClosed: boolean;
+  /** When the current closed stretch began, when the daemon knows it (a turn
+   *  that opened and closed between two sweeps moves it forward). */
+  closedSince?: number;
 }
 
 /** `sent` = written; `held` = try again later; `gone` = the pane cannot take it. */
@@ -112,6 +130,8 @@ interface Entry {
   /** False until the holder's first claim after a grant it did not see (queue grant). */
   acknowledged: boolean;
   idleSince?: number;
+  /** The last grant or renewal: the idle clock never starts before it. */
+  activeAt: number;
   reserved?: Reservation;
   waiters: Ticket[];
 }
@@ -158,7 +178,7 @@ export class LeaseService {
     }
     if (!entry) {
       if (this.entries.size >= limits.maxLeases) return this.error('LIMIT', `at most ${limits.maxLeases} leases at once (leases.maxLeases)`);
-      entry = { name, holder: null, grantedAt: now, ttlSec, rev: '', acknowledged: true, waiters: [] };
+      entry = { name, holder: null, grantedAt: now, activeAt: now, ttlSec, rev: '', acknowledged: true, waiters: [] };
       this.entries.set(name, entry);
       this.grant(entry, me, ttlSec, pane.agentPid, true);
       return { ok: true, bootId: this.bootId, granted: true, rev: entry.rev };
@@ -167,6 +187,7 @@ export class LeaseService {
     if (entry.holder?.ptyId === me.ptyId) {
       const visible = entry.ttlSec !== ttlSec || entry.idleSince !== undefined;
       entry.ttlSec = ttlSec;
+      entry.activeAt = now;
       delete entry.idleSince;
       if (visible) this.changed(entry);
       if (!entry.acknowledged) {
@@ -312,7 +333,9 @@ export class LeaseService {
     const cap = this.limitsNow.maxHoldMinutes;
     if (cap > 0 && now - entry.grantedAt >= cap * 60_000) return 'max-hold';
     if (pane.turnClosed) {
-      entry.idleSince ??= now;
+      // The stretch the daemon itself dates wins over the first sweep that
+      // saw it closed: a turn that ran between two sweeps restarts the clock.
+      entry.idleSince = Math.max(entry.activeAt, pane.closedSince ?? entry.idleSince ?? now);
       if (now - entry.idleSince >= entry.ttlSec * 1000) return 'idle-ttl';
     } else {
       delete entry.idleSince;
@@ -401,9 +424,12 @@ export class LeaseService {
 
   private nudgeReserved(entry: Entry, r: Reservation): void {
     const stillCurrent = (): boolean =>
-      this.entries.get(entry.name) === entry && !entry.holder && entry.reserved?.token === r.token;
+      this.entries.get(entry.name) === entry && !entry.holder && entry.reserved?.token === r.token && this.now() < r.until;
+    // A retry tells the time actually left, and nothing once none is.
+    const leftSec = Math.floor((r.until - this.now()) / 1000);
+    if (leftSec < 1) return;
     r.inFlight = true;
-    const line = buildLeaseReservedNudge(entry.name, this.limitsNow.reserveSeconds);
+    const line = buildLeaseReservedNudge(entry.name, leftSec);
     this.deps
       .nudge(r.ptyId, line, stillCurrent)
       .then((outcome) => {
@@ -425,6 +451,7 @@ export class LeaseService {
   ): void {
     entry.holder = { ptyId: who.ptyId, workspaceId: who.workspaceId, ...(agentPid !== undefined ? { agentPid } : {}) };
     entry.grantedAt = this.now();
+    entry.activeAt = entry.grantedAt;
     entry.ttlSec = ttlSec;
     entry.rev = `${this.bootId}:${++this.counter}`;
     entry.acknowledged = acknowledged;
