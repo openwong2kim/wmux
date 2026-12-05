@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { tryProcessCpuMs, tryProcessCreatedAt } from '../../main/pty/winSnapshotNative';
+import { darwinPressureLevelText } from '../darwinSysctl';
 
 /** One look at the daemon's process. */
 export interface DaemonProcessSample {
@@ -200,7 +201,8 @@ export function linuxPressureLevel(meminfo: string): MemoryPressureLevel {
 /** Memory pressure as the OS reports it; `unknown` when it cannot tell. */
 export async function memoryPressureLevel(): Promise<MemoryPressureLevel> {
   if (process.platform === 'darwin') {
-    return darwinPressureLevel(await run('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], 3_000));
+    // In-process first (no spawn per sample); sysctl when that read fails.
+    return darwinPressureLevel(darwinPressureLevelText() ?? await run('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], 3_000));
   }
   if (process.platform === 'linux') {
     try {
