@@ -45,10 +45,11 @@ export function runCli(command: string, args: readonly string[], opts: RunCliOpt
 
 /**
  * Plain tokens only on Windows. A .cmd shim re-parses its command line through
- * cmd.exe twice (once for `cmd /c`, once for the shim's own `%*`), and
- * cross-spawn only double-escapes shims under `node_modules\.bin`. A global npm
- * shim such as `%APPDATA%\npm\codex.cmd` therefore loses a `^` (measured), and
- * other metacharacters are one parser quirk away from being commands. Every
+ * cmd.exe twice (once for `cmd /c`, once for the shim's own `%*`). cross-spawn
+ * 7.0 only double-escaped shims under `node_modules\.bin`, so a global npm shim
+ * such as `%APPDATA%\npm\codex.cmd` lost a `^` (measured). Since 7.1 it quotes
+ * every argument to any .cmd/.bat instead of `^`-escaping it, but metacharacters
+ * stay one shim or parser quirk away from being commands. Every
  * caller passes fixed tokens (`--help`, `app-server daemon start`), so refusing
  * anything else costs nothing and means this helper can never become an
  * injection path for data a later caller forgets to vet.
