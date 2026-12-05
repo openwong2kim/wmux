@@ -615,6 +615,47 @@ describe.skipIf(process.platform === 'win32')('the native statusline runtime', (
     expect(commandOf(t)).toBe('bunx ccusage');
   });
 
+  // CodeRabbit on #3646: backup and entry must never disagree, or a later
+  // remove drops the line it promised to put back.
+  function forcedOverForeign(t: { label: string; settingsPath: string }): void {
+    fs.mkdirSync(path.dirname(t.settingsPath), { recursive: true });
+    fs.writeFileSync(t.settingsPath, JSON.stringify({ statusLine: { type: 'command', command: 'bunx ccusage' } }));
+    installStatusline(makePaths([t]), { force: true });
+  }
+  const backupDir = (paths: SetupStatuslinePaths): string => path.join(path.dirname(paths.scriptDest), 'statusline-replaced');
+
+  it.skipIf(process.getuid?.() === 0)('a backup that cannot follow the entry leaves the entry on its old form', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const before = commandOf(t);
+    const paths = nativePaths([t]);
+    const dir = backupDir(paths);
+    fs.chmodSync(dir, 0o500);
+    try {
+      expect(installStatusline(paths).targets[0].outcome).toBe('skipped-no-backup');
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+    expect(commandOf(t)).toBe(before);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  it.skipIf(process.getuid?.() === 0)('a settings write that fails puts the carried backup back', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const paths = nativePaths([t]);
+    fs.chmodSync(path.dirname(t.settingsPath), 0o500);
+    try {
+      expect(installStatusline(paths).targets[0].outcome).toBe('failed');
+    } finally {
+      fs.chmodSync(path.dirname(t.settingsPath), 0o700);
+    }
+    expect(commandOf(t)).toMatch(/^node "/);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
   it('at boot, an entry whose native copy is gone goes back to node', () => {
     const t = target('acc');
     const paths = nativePaths([t]);

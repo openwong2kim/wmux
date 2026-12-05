@@ -89,27 +89,30 @@ const full = JSON.stringify({
   },
 });
 
-const CASES: Array<[string, string, Record<string, string>]> = [
-  ['every field, the default profile (login name)', full, {}],
-  ['a registered account through a trailing-slash, .. path', full, { CLAUDE_CONFIG_DIR: `${home}/x/../work/` }],
-  ['an account with an empty name falls to its login, an odd email kept whole', full, { CLAUDE_CONFIG_DIR: `${home}/empty-name` }],
-  ['an unknown config dir falls to its basename', full, { CLAUDE_CONFIG_DIR: `${home}/elsewhere/acct/` }],
+// The environment as a function of the home: `home` exists only once beforeAll runs.
+type Env = (h: string) => Record<string, string>;
+const none: Env = () => ({});
+const CASES: Array<[string, string, Env, string]> = [
+  ['every field, the default profile (login name)', full, none, ' · dev · '],
+  ['a registered account through a trailing-slash, .. path', full, (h) => ({ CLAUDE_CONFIG_DIR: `${h}/x/../work/` }), ' · Work · '],
+  ['an account with an empty name falls to its login, an odd email kept whole', full, (h) => ({ CLAUDE_CONFIG_DIR: `${h}/empty-name` }), ' · @odd · '],
+  ['an unknown config dir falls to its basename', full, (h) => ({ CLAUDE_CONFIG_DIR: `${h}/elsewhere/acct/` }), ' · acct · '],
   ['odd fields: string percentages, effort with no model, negative context', JSON.stringify({
     effort: { level: 'high' },
     context_window: { used_percentage: -0.4 },
     rate_limits: { five_hour: { used_percentage: '50', resets_at: now + 5400 }, seven_day: { used_percentage: 2.5 } },
-  }), {}],
+  }), none, 'ctx 0% · 7d 3%'],
   ['7d under 48h, 5h already reset, a model with no effort', JSON.stringify({
     model: { display_name: 'Haiku 4.5' },
     rate_limits: {
       five_hour: { used_percentage: 99.5, resets_at: now - 60 },
       seven_day: { used_percentage: 0.5, resets_at: now + 10 * 3600 + 1800 },
     },
-  }), {}],
-  ['an empty input', '', {}],
-  ['input that is not JSON', 'not json', {}],
-  ['input behind a byte order mark', `\uFEFF${full}`, {}],
-  ['a JSON array', '[1,2]', {}],
+  }), none, '7d 1% ↺ 11h'],
+  ['an empty input', '', none, 'dev · usage —'],
+  ['input that is not JSON', 'not json', none, 'dev · usage —'],
+  ['input behind a byte order mark', `\uFEFF${full}`, none, 'dev · usage —'],
+  ['a JSON array', '[1,2]', none, 'dev · usage —'],
 ];
 
 describe.skipIf(!NATIVE && !REQUIRED)('wmux-statusline: native and node print the same line', () => {
@@ -117,11 +120,12 @@ describe.skipIf(!NATIVE && !REQUIRED)('wmux-statusline: native and node print th
     expect(NATIVE, 'no wmux-native build (set WMUX_NATIVE_HOOKS_BIN)').not.toBeNull();
   });
 
-  it.each(CASES)('%s', (_label, stdin, env) => {
-    const { node, native } = both(stdin, env);
+  it.each(CASES)('%s', (_label, stdin, env, expected) => {
+    const { node, native } = both(stdin, env(home));
     expect(native.status).toBe(0);
     expect(node.status).toBe(0);
-    expect(node.stdout.length).toBeGreaterThan(0);
+    // The case reaches the rule it is named for, not a fallback both share.
+    expect(node.stdout).toContain(expected);
     expect(native.stdout).toBe(node.stdout);
   });
 

@@ -261,15 +261,23 @@ export function statuslineNativeRuntime(paths: SetupStatuslinePaths): string | n
   return pin !== null && pin === lfSha256(paths.scriptDest) ? paths.nativeDest : null;
 }
 
-/** A wmux statusLine moving from `live` to `command` (node ↔ native): a
- *  --force backup written for `live` is rewritten for `command`, so a later
- *  remove still recognises the entry it wrote and puts the old line back. */
-function carryBackup(paths: SetupStatuslinePaths, settingsPath: string, live: unknown, command: string): void {
-  if (live === command) return;
+/**
+ * A wmux statusLine moving from `live` to `command` (node ↔ native): a
+ * --force backup written for `live` is rewritten for `command`, so a later
+ * remove still recognises the entry it wrote and puts the old line back.
+ * Null when that backup could not be rewritten: the caller then leaves the
+ * entry as it is. Otherwise `undo` puts the backup back as it was, for a
+ * settings write that then fails, so backup and entry never disagree.
+ */
+function carryBackup(paths: SetupStatuslinePaths, settingsPath: string, live: unknown, command: string): { undo: () => void } | null {
+  const none = { undo: () => undefined };
+  if (live === command) return none;
   const backup = readBackup(paths, settingsPath);
-  if (backup.kind === 'entry' && backup.entry.wroteCommand === live) {
-    writeBackup(paths, settingsPath, backup.entry.statusLine, command);
-  }
+  if (backup.kind === 'unreadable') return null;
+  if (backup.kind !== 'entry' || backup.entry.wroteCommand !== live) return none;
+  const { statusLine, wroteCommand } = backup.entry;
+  if (!writeBackup(paths, settingsPath, statusLine, command)) return null;
+  return { undo: () => { writeBackup(paths, settingsPath, statusLine, wroteCommand); } };
 }
 
 // ----- Replaced-entry backups ----------------------------------------------
@@ -471,7 +479,11 @@ export function installStatusline(
       const command = kind === 'wmux' && dataSuffix() !== '' && typeof live === 'string'
         ? live
         : statuslineCommand(paths.scriptDest, native);
-      if (kind === 'wmux') carryBackup(paths, t.settingsPath, live, command);
+      const carried = kind === 'wmux' ? carryBackup(paths, t.settingsPath, live, command) : { undo: () => undefined };
+      if (!carried) {
+        targets.push({ ...t, outcome: 'skipped-no-backup' });
+        continue;
+      }
       // Nothing is set here, so whatever we wrote at replace time is gone —
       // the operator deleted it. The backup no longer refers to a live entry
       // and must not survive to be restored on some later remove. (Matching on
@@ -488,7 +500,12 @@ export function installStatusline(
         }
       }
       load.settings.statusLine = { type: 'command', command };
-      writeJsonAtomic(t.settingsPath, load.settings, { keepBom: true });
+      try {
+        writeJsonAtomic(t.settingsPath, load.settings, { keepBom: true });
+      } catch (err) {
+        carried.undo();
+        throw err;
+      }
       targets.push({ ...t, outcome: kind === 'foreign' ? 'replaced' : 'installed' });
     } catch (err) {
       targets.push({ ...t, outcome: 'failed', error: errorText(err) });
@@ -589,9 +606,14 @@ export function refreshStatuslineNative(paths: SetupStatuslinePaths): void {
       }
       if (fs.existsSync(copy)) continue;
       const command = statuslineCommand(paths.scriptDest);
-      carryBackup(paths, t.settingsPath, live, command);
+      const carried = carryBackup(paths, t.settingsPath, live, command);
+      if (!carried) continue;
       load.settings.statusLine = { type: 'command', command };
-      writeJsonAtomic(t.settingsPath, load.settings, { keepBom: true });
+      try {
+        writeJsonAtomic(t.settingsPath, load.settings, { keepBom: true });
+      } catch {
+        carried.undo();
+      }
     } catch {
       // One unreadable profile costs its own entry only.
     }
