@@ -117,17 +117,45 @@ fn matcher(hints: &[String]) -> CallResult<Option<AhoCorasick>> {
         .map_err(|_| CallError::reason("Invalid line scan hints"))
 }
 
-impl LineScan {
-    pub(crate) fn new(gate_hints: &[String], pattern_hints: &[Vec<String>], hint_finals: &[String]) -> CallResult<Self> {
-        if pattern_hints.len() > 32 {
-            return Err(CallError::reason("At most 32 pattern hint sets"));
+/// The hint matchers of one hint set. A clone shares the built automata.
+#[derive(Clone)]
+struct Matchers {
+    gate: Option<AhoCorasick>,
+    patterns: Vec<Option<AhoCorasick>>,
+    hint_finals: Option<AhoCorasick>,
+}
+
+type HintSet = (Vec<String>, Vec<Vec<String>>, Vec<String>);
+
+impl Matchers {
+    /// The matchers of the last hint set built: every detector passes the
+    /// same hints, so each scanner after the first shares them.
+    fn shared(gate_hints: &[String], pattern_hints: &[Vec<String>], hint_finals: &[String]) -> CallResult<Self> {
+        static LAST: std::sync::Mutex<Option<(HintSet, Matchers)>> = std::sync::Mutex::new(None);
+        if let Some((hints, matchers)) = &*LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+            if hints.0 == gate_hints && hints.1 == pattern_hints && hints.2 == hint_finals {
+                return Ok(matchers.clone());
+            }
         }
         let mut patterns = Vec::with_capacity(pattern_hints.len());
         for hints in pattern_hints {
             patterns.push(matcher(hints)?);
         }
+        let matchers = Self { gate: matcher(gate_hints)?, patterns, hint_finals: matcher(hint_finals)? };
+        let hints = (gate_hints.to_vec(), pattern_hints.to_vec(), hint_finals.to_vec());
+        *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((hints, matchers.clone()));
+        Ok(matchers)
+    }
+}
+
+impl LineScan {
+    pub(crate) fn new(gate_hints: &[String], pattern_hints: &[Vec<String>], hint_finals: &[String]) -> CallResult<Self> {
+        if pattern_hints.len() > 32 {
+            return Err(CallError::reason("At most 32 pattern hint sets"));
+        }
+        let Matchers { gate, patterns, hint_finals: finals } = Matchers::shared(gate_hints, pattern_hints, hint_finals)?;
         Ok(Self {
-            gate: matcher(gate_hints)?,
+            gate,
             patterns,
             critical: Critical::shared(),
             pending: String::new(),
@@ -136,7 +164,7 @@ impl LineScan {
             cursor_units: 0,
             skipped_nonblank: false,
             clean: String::new(),
-            hint_finals: matcher(hint_finals)?,
+            hint_finals: finals,
             hint_reach: hint_finals.iter().map(|f| f.chars().count()).max().unwrap_or(0),
             compact: String::new(),
             piece: String::new(),
@@ -1075,6 +1103,19 @@ mod tests {
         let mut s = scan(&[], &[]);
         let got = rows(&mut s, "a\x1b[?2026lb\n", false, 0, true);
         assert_eq!(got, vec![(1, 0, 10, 11, 0), (0, 11, 11, 11, 0)]);
+    }
+
+    #[test]
+    fn a_scanner_reads_only_its_own_hints() {
+        // The matchers are shared by hint set: a scanner made after another
+        // set was built still matches the hints it was given, and only those.
+        for (hint, other) in [("alpha", "gamma"), ("gamma", "alpha"), ("alpha", "gamma")] {
+            let mut s = scan(&[hint], &[&[other]]);
+            let got = rows(&mut s, &format!("{other}\n{hint}\n"), false, 0, false);
+            assert_eq!(got, vec![(1, 6, 11, 12, SKIPPED_NONBLANK), (0, 12, 12, 12, 0)], "gate {hint}");
+            let got = rows(&mut s, &format!("{hint}\n{other}\n"), false, 1, false);
+            assert_eq!(got, vec![(1, 0, 5, 6, 0), (1, 6, 11, 12, 0), (0, 12, 12, 12, 0)], "gate {hint}, pattern {other}");
+        }
     }
 
     #[test]
