@@ -9,3 +9,15 @@ example target was removed from the manifest.
 `core/wmux-term` and `vendor/alacritty_terminal` both take this copy as a path
 dependency, so every build of the native core parses with it, alacritty_terminal's
 standalone test build included.
+
+Local changes:
+
+- `src/lib.rs` `ground_dispatch` hands each run of printable ASCII
+  (`0x20..=0x7e`) to a new `Perform::print_ascii_run` whole. Controls, DEL
+  and every other character still go one at a time to `execute` or `print`.
+  The default `print_ascii_run` calls `print` for each character, so a
+  `Perform` that does not implement it sees what it saw before.
+- `src/ansi.rs` adds `Handler::input_ascii_run`, which by default calls
+  `input` for each character. `Performer::print_ascii_run` passes the run to
+  it and keeps the run's last character for REP, as `print` does.
+  Added 2026-12-05.

@@ -718,13 +718,23 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     }
 
     /// Handle ground dispatch of print/execute for all characters in a string.
+    ///
+    /// wmux: each run of printable ASCII goes to `print_ascii_run` whole.
     #[inline]
     fn ground_dispatch<P: Perform>(performer: &mut P, text: &str) {
-        for c in text.chars() {
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            if matches!(c, ' '..='~') {
+                let len = rest.bytes().position(|b| !matches!(b, b' '..=b'~')).unwrap_or(rest.len());
+                performer.print_ascii_run(&rest[..len]);
+                rest = &rest[len..];
+                continue;
+            }
             match c {
                 '\x00'..='\x1f' | '\u{80}'..='\u{9f}' => performer.execute(c as u8),
                 _ => performer.print(c),
             }
+            rest = &rest[c.len_utf8()..];
         }
     }
 }
@@ -761,6 +771,14 @@ enum State {
 pub trait Perform {
     /// Draw a character to the screen and update states.
     fn print(&mut self, _c: char) {}
+
+    /// wmux: draw a run of printable ASCII (`0x20..=0x7e`), as `print` would
+    /// one character at a time.
+    fn print_ascii_run(&mut self, run: &str) {
+        for c in run.chars() {
+            self.print(c);
+        }
+    }
 
     /// Execute a C0 or C1 control function.
     fn execute(&mut self, _byte: u8) {}

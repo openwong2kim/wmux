@@ -505,6 +505,14 @@ pub trait Handler {
     /// A character to be displayed.
     fn input(&mut self, _c: char) {}
 
+    /// wmux: a run of printable ASCII (`0x20..=0x7e`) to be displayed, as
+    /// `input` would one character at a time.
+    fn input_ascii_run(&mut self, run: &str) {
+        for c in run.chars() {
+            self.input(c);
+        }
+    }
+
     /// Set cursor to position.
     fn goto(&mut self, _line: i32, _col: usize) {}
 
@@ -1290,6 +1298,13 @@ where
     fn print(&mut self, c: char) {
         self.handler.input(c);
         self.state.preceding_char = Some(c);
+    }
+
+    #[inline]
+    fn print_ascii_run(&mut self, run: &str) {
+        self.handler.input_ascii_run(run);
+        // wmux: REP repeats the run's last character, as after `print`.
+        self.state.preceding_char = run.chars().next_back().or(self.state.preceding_char);
     }
 
     #[inline]
