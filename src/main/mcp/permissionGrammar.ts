@@ -72,6 +72,11 @@ const KNOWN_CAPABILITIES = new Set<string>([
   // rewriting task status, and a ledger grant must not open channel posts.
   'ledger.read',
   'ledger.write',
+  // Named resource leases (lease.claim / lease.release / lease.list). Its own
+  // pair: holding a lock blocks other panes, which no ledger or channel grant
+  // should cover.
+  'lease.read',
+  'lease.write',
   // Task lifecycle (task.gate.* / task.adopt / task.close / task.pr and the
   // read-only git/gh views). Its own pair rather than a ride on ledger.*: the
   // ledger records what happened to a task, these RUN a gate, write to a

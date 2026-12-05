@@ -58,6 +58,7 @@ import { registerFanOutTools } from './fanout';
 import { registerRemoteAnswerTool, registerRemoteApproveTool, registerRemoteSpawnTools } from './remoteSpawn';
 import { registerHandOutTools } from './handOut';
 import { registerLedgerUpdateTool, registerLedgerListTool, registerLedgerBrainUpdateTool } from './ledger';
+import { registerLeaseTool } from './leases';
 import { registerTaskFetchTool, registerTaskPushTool } from './taskPush';
 import { registerWorktaskTools } from './worktask';
 import { registerGitTools } from './git';
@@ -2550,6 +2551,12 @@ registerTaskPushTool(server, {
 });
 // task_fetch: origin fetched by main into the worker's task repository.
 registerTaskFetchTool(server, {
+  getSenderPtyId: () => verifiedPtyId(),
+  resolveWorkspaceId: requireWorkspaceId,
+});
+// lease: a named resource lock held by this pane (src/mcp/leases.ts).
+registerLeaseTool(server, {
+  sendRpc: (method, params) => sendRpc(method, params),
   getSenderPtyId: () => verifiedPtyId(),
   resolveWorkspaceId: requireWorkspaceId,
 });

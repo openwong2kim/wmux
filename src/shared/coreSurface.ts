@@ -81,6 +81,7 @@ export const CORE_TOOL_SURFACE: readonly string[] = [
   'ledger_update',
   'task_push',
   'task_fetch',
+  'lease',
   // Scheduled runs: draft-only propose + redacted reads.
   'automation_propose',
   'automation_list',

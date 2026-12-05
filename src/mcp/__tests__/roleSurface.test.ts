@@ -57,12 +57,13 @@ describe('--role surface', () => {
     expect(await listNames({ roleSurface: 'Reviewer' })).toHaveLength(5);
   });
 
-  it('a fan-out worker gets the tools its preamble names: Builder 8, Tester 8', async () => {
-    expect(await listNames({ roleSurface: 'Builder' })).toHaveLength(8);
+  it('a fan-out worker gets the tools its preamble names: Builder 9, Tester 9', async () => {
+    expect(await listNames({ roleSurface: 'Builder' })).toHaveLength(9);
     expect(await listNames({ roleSurface: 'Builder' })).toContain('task_push');
     expect(await listNames({ roleSurface: 'Builder' })).toContain('task_fetch');
-    expect(await listNames({ roleSurface: 'Tester' })).toHaveLength(8);
+    expect(await listNames({ roleSurface: 'Tester' })).toHaveLength(9);
     expect(await listNames({ roleSurface: 'Builder' })).toContain('ledger_update');
+    expect(await listNames({ roleSurface: 'Tester' })).toContain('lease');
   });
 
   it('an unknown role falls back to core and says so on stderr', async () => {
