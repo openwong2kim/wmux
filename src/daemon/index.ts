@@ -70,6 +70,7 @@ import {
   getWmuxDir,
   readNotifySinks,
   readPushPresenceSuppression,
+  readLeaseLimits,
   DAEMON_SUPERVISED_ENV,
 } from './config';
 import { createDaemonLogWriter } from './logWriter';
@@ -350,6 +351,8 @@ import { classifyTasklistOutput, classifyKillOutcome, lockOwnerIsReclaimable, ty
 import { handleLiveness } from '../shared/processHandleLiveness';
 import { deliverScheduledPrompt, deliveryInputFence, type ScheduledPromptDeliveryDeps, type ScreenBlock } from './sessionPromptDelivery';
 import { deliverCallerNudge } from './callerNudgeDelivery';
+import { LeaseService, leaseTurnClosed, type LeaseNudgeOutcome } from './leases/LeaseService';
+import { LEASE_RPC, isLeaseNudge } from '../shared/leases';
 import { draftScreenCheck, type DraftCheck } from './draftScreen';
 import { paneTurnClosed, stopAgentTree } from './agentStop';
 import { continueOnAccount, paneShellDeps, wslAccountEnv } from './continueOnAccount';
@@ -481,6 +484,8 @@ let externalSessions: ExternalSessionRegistry | null = null;
 let detectionAgreementLog: DetectionAgreementLog | null = null;
 /** Panes held at a provider usage limit (shared/usageLimit). Built once delivery exists. */
 let usageLimits: UsageLimitRegistry | null = null;
+/** Named resource leases held by panes (shared/leases). Built in registerRpcHandlers; main() feeds it the agent edges. */
+let leaseService: LeaseService | null = null;
 /** The usage reserve's holds pushed by main: account key → 5h reset (ms).
  *  Read from disk at start, so a restart before main reconnects keeps them. */
 let usageReserveHolds = new Map<string, number>();
@@ -6922,6 +6927,79 @@ function registerRpcHandlers(
     };
     return { ok: (await usageLimits?.update(id, patch)) === true };
   });
+  // Named resource leases (shared/leases.ts, leases/LeaseService.ts). The
+  // holder is a live pane; its workspace comes from the daemon's own session
+  // record. Memory-only by design: a restart drops every lease (the boot id
+  // in each answer says so).
+  const leasePaneState = (ptyId: string) => {
+    const managed = liveSession(ptyId);
+    const workspaceId = managed?.meta.env?.[ENV_KEYS.WORKSPACE_ID];
+    if (!managed || typeof workspaceId !== 'string' || !workspaceId.trim()) return undefined;
+    const bridge = managed.bridge;
+    const turnClosed = leaseTurnClosed({
+      hasHookReports: bridge.hasHookReports(),
+      agentStatus: bridge.getAgentStatus(),
+      turnOpen: bridge.isTurnOpen(),
+      lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
+      now: Date.now(),
+    });
+    const agentPid = agentProcessTracker.pidFor(ptyId);
+    return { workspaceId: workspaceId.trim(), turnClosed, ...(agentPid !== undefined ? { agentPid } : {}) };
+  };
+  const leaseNudge = async (ptyId: string, line: string, stillCurrent: () => boolean): Promise<LeaseNudgeOutcome> => {
+    if (!liveSession(ptyId)) return 'gone';
+    if (!stillCurrent()) return 'held';
+    const state = readDaemonAgentState(ptyId);
+    const slug = state.agentName ? agentDisplayToSlug(state.agentName) : undefined;
+    if (!slug || !state.agentVerified || !state.incarnationId) return 'held';
+    const incarnationId = state.incarnationId;
+    const reply = await deliverCallerNudge(line, {
+      accepts: isLeaseNudge,
+      usageHeld: () => usageLimits?.holds(ptyId) === true,
+      input: () => sessionManager.getSession(ptyId)?.bridge,
+      refreshDraft: async () => draftOnScreen?.(ptyId),
+      deliver: (opts) => deliverPromptToSessionNow(ptyId, slug, incarnationId, line, {
+        ...opts,
+        authorized: async (stage) => (stillCurrent() ? (opts.authorized ? opts.authorized(stage) : true) : false),
+      }, 'lease nudge', 'wmux'),
+    });
+    if (reply.result === 'sent') return 'sent';
+    if (reply.result === 'unavailable' || reply.result === 'session_changed') return liveSession(ptyId) ? 'held' : 'gone';
+    // A paste that may be in the composer is never written twice.
+    return reply.pasted ? 'sent' : 'held';
+  };
+  leaseService = new LeaseService({
+    bootId: randomUUID().slice(0, 8),
+    pane: leasePaneState,
+    limits: readLeaseLimits,
+    nudge: leaseNudge,
+    emit: (data, sessionId) => pipeServer.broadcast({ type: 'lease.changed', sessionId, data }),
+    log: (line) => log('info', line),
+  });
+  const leases = leaseService;
+  sessionManager.on('session:died', (payload: { id: string }) => leases.paneGone(payload.id));
+  sessionManager.on('session:destroyed', (payload: { id: string }) => leases.paneGone(payload.id));
+  setInterval(() => {
+    try {
+      leases.sweep();
+    } catch (err) {
+      log('warn', '[lease] sweep failed:', err);
+    }
+  }, 15_000).unref();
+  // claim / release name a holder pane, so only main (which resolved that
+  // pane from the caller's own process tree) may send them. The list is a
+  // read of names and pane ids, open to any client holding the token.
+  pipeServer.onRpc(LEASE_RPC.claim, async (params, ctx) => {
+    if (!pipeServer.isFirstParty(ctx.clientId)) return { ok: false, error: { code: 'NOT_ALLOWED', message: 'lease claim: first-party only' }, bootId: leases.bootId };
+    const ptyId = typeof params['holderPtyId'] === 'string' ? params['holderPtyId'] : '';
+    return leases.claim({ name: params['name'], ptyId, ttlSec: params['ttlSec'], waitSec: params['waitSec'] });
+  });
+  pipeServer.onRpc(LEASE_RPC.release, async (params, ctx) => {
+    if (!pipeServer.isFirstParty(ctx.clientId)) return { ok: false, error: { code: 'NOT_ALLOWED', message: 'lease release: first-party only' }, bootId: leases.bootId };
+    const ptyId = typeof params['holderPtyId'] === 'string' ? params['holderPtyId'] : '';
+    return leases.release({ name: params['name'], ptyId, rev: params['rev'], force: params['force'] });
+  });
+  pipeServer.onRpc(LEASE_RPC.list, async (params) => leases.list(params['name']));
   sessionManager.on('session:usageLimit', (payload: { sessionId: string; event: { provider: 'codex'; resetsAt?: number; message?: string } }) => {
     // Only while Codex itself is the pane's verified agent: the detector's gate
     // outlives the process, and a shell printing the same row (cat, a paste)
@@ -11062,6 +11140,8 @@ async function main(): Promise<void> {
     if (!state.alive) automationEngine?.onAgentProcessExit(sessionId);
     // The agent that hit the limit is gone; a relaunch is a new agent.
     if (!state.alive || state.replacedLive) usageLimits?.drop(sessionId);
+    // A lease belongs to the agent that claimed it: an exit or a relaunch ends it.
+    leaseService?.agentState(sessionId, state);
     // A question its agent can no longer be waiting on stops holding the pane.
     if (!state.alive || state.replacedLive) reverifyAwaiting?.(sessionId);
     // An agent whose command line names its conversation (`--resume <id>`,
