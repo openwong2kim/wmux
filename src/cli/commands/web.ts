@@ -405,6 +405,7 @@ async function loadPreviousWebShape(): Promise<PreviousWebShape | undefined> {
         allowTranscript: typeof r.allowTranscript === 'boolean' ? r.allowTranscript : undefined,
         allowDangerousLaunch: typeof r.allowDangerousLaunch === 'boolean' ? r.allowDangerousLaunch : undefined,
         allowGitWrite: typeof r.allowGitWrite === 'boolean' ? r.allowGitWrite : undefined,
+        live: true,
       };
     }
   } catch {

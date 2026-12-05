@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { plaintextInputRefusal, type PreviousWebShape, type WebStartPlan } from '../webStartPlan';
 
-type Plan = Pick<WebStartPlan, 'explicitHost' | 'expose' | 'tls' | 'grants'>;
+type Plan = Pick<WebStartPlan, 'explicitHost' | 'expose' | 'tailscale' | 'tls' | 'grants'>;
 
 function plan(over: Partial<Plan> & { allowInput?: boolean } = {}): Plan {
   const { allowInput = true, ...rest } = over;
   return {
     explicitHost: undefined,
     expose: true,
+    tailscale: false,
     tls: false,
     grants: { allowInput, allowUpload: false, allowTranscript: false, allowDangerousLaunch: false, allowGitWrite: false },
     ...rest,
@@ -26,6 +27,7 @@ function previous(over: Partial<PreviousWebShape> = {}): PreviousWebShape {
     allowTranscript: false,
     allowDangerousLaunch: false,
     allowGitWrite: false,
+    live: true,
     ...over,
   };
 }
@@ -65,5 +67,21 @@ describe('plaintextInputRefusal', () => {
 
   it('refuses turning input on for a running read-only plain-HTTP server', () => {
     expect(plaintextInputRefusal(['--allow-input'], plan({ explicitHost: '0.0.0.0', expose: false, tls: undefined }), previous({ allowInput: false }))).not.toBeNull();
+  });
+
+  it('does not keep a persisted record that is not running', () => {
+    expect(plaintextInputRefusal(['--allow-input'], plan({ explicitHost: '0.0.0.0', expose: false, tls: undefined }), previous({ live: false }))).not.toBeNull();
+  });
+
+  it('does not keep a running server when the re-run widens its bind', () => {
+    expect(plaintextInputRefusal(['--expose'], plan(), previous({ host: '192.168.1.5' }))).not.toBeNull();
+  });
+
+  it('does not count the previous native TLS for a Tailscale start on a network bind', () => {
+    expect(plaintextInputRefusal(['--tailscale', '--expose'], plan({ tailscale: true, tls: undefined }), previous({ tls: true, allowInput: false }))).not.toBeNull();
+  });
+
+  it('points read-only recovery at --no-allow-input', () => {
+    expect(plaintextInputRefusal([], plan(), undefined)).toContain('--no-allow-input');
   });
 });

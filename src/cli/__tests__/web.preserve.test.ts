@@ -129,7 +129,9 @@ describe('wmux web re-run keeps what it was not told to change', () => {
       allowTranscript: true,
       token: 'x',
     });
-    await handleWeb([], false);
+    // A record is not a running server, so input over plain HTTP on 0.0.0.0
+    // still needs the explicit opt-in.
+    await handleWeb(['--allow-plaintext-input'], false);
     expect(startParams()).toMatchObject({ port: 7690, host: '0.0.0.0', allowInput: true, allowTranscript: true });
   });
 

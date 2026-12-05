@@ -21,6 +21,11 @@ export interface PreviousWebShape {
   allowTranscript: boolean | undefined;
   allowDangerousLaunch: boolean | undefined;
   allowGitWrite: boolean | undefined;
+  /**
+   * True only when this shape came from a server the daemon reports running,
+   * not from the persisted record of one it has not (yet) brought back.
+   */
+  live?: boolean;
 }
 
 export type WebGrantName = 'allowInput' | 'allowUpload' | 'allowTranscript' | 'allowDangerousLaunch' | 'allowGitWrite';
@@ -204,23 +209,31 @@ export const PLAINTEXT_INPUT_FLAG = '--allow-plaintext-input';
  *
  * Allowed anyway when the operator says so with `--allow-plaintext-input`
  * (HTTPS terminated by a reverse proxy in front of the bind, such as the
- * Docker deployment) or when the server is already running in exactly that
- * shape, so an option-only re-run does not break a server the operator
- * started before this check existed.
+ * Docker deployment) or when the daemon reports a server already running in
+ * exactly that shape on the same bind, so an option-only re-run does not break
+ * a server the operator started before this check existed.
  */
 export function plaintextInputRefusal(
   args: string[],
-  plan: Pick<WebStartPlan, 'explicitHost' | 'expose' | 'tls' | 'grants'>,
+  plan: Pick<WebStartPlan, 'explicitHost' | 'expose' | 'tailscale' | 'tls' | 'grants'>,
   previous: PreviousWebShape | undefined,
 ): string | null {
   if (plan.grants.allowInput !== true) return null;
   const host = plan.explicitHost ?? (plan.expose ? '0.0.0.0' : '127.0.0.1');
   if (webHostIsLoopback(host)) return null;
-  const encrypted = plan.tls !== false && (plan.tls !== undefined || previous?.tls === true);
+  // A kept native-TLS listener counts only when this start keeps serving it:
+  // a Tailscale start never runs native TLS, so with a network bind it is
+  // plain HTTP whatever the previous server used.
+  const encrypted =
+    plan.tls !== false && (plan.tls !== undefined || (previous?.tls === true && !plan.tailscale));
   if (encrypted) return null;
   if (hasFlag(args, PLAINTEXT_INPUT_FLAG)) return null;
+  // Same running server, same bind: a persisted record is not a running
+  // server, and a re-run that widens the bind is not the same shape.
   const alreadyServing =
     previous !== undefined &&
+    previous.live === true &&
+    previous.host === host &&
     !webHostIsLoopback(previous.host) &&
     !previous.tls &&
     previous.allowInput === true;
@@ -231,6 +244,6 @@ export function plaintextInputRefusal(
     '(1) `--tls-cert <certificate> --tls-key <private-key>` so wmux serves HTTPS; ' +
     '(2) `--tailscale` (without --expose), so `tailscale serve` terminates HTTPS; ' +
     `(3) \`${PLAINTEXT_INPUT_FLAG}\` if a reverse proxy in front of this port already terminates HTTPS; ` +
-    'or drop `--allow-input` for a read-only server.'
+    'or pass `--no-allow-input` for a read-only server.'
   );
 }
