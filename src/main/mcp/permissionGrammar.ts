@@ -159,7 +159,7 @@ export function globToRegex(glob: string): RegExp {
  * against. A scoped grant for one would read as narrower than it is, so the
  * grammar refuses it rather than letting it pass as unrestricted.
  */
-const UNSCOPABLE_CAPABILITIES: ReadonlySet<string> = new Set(['automation.read', 'automation.write', 'agent.state.read', 'agent.state.read.all', 'ui.rail-page', 'fs.read', 'fs.write']);
+const UNSCOPABLE_CAPABILITIES: ReadonlySet<string> = new Set(['automation.read', 'automation.write', 'agent.state.read', 'agent.state.read.all', 'ui.rail-page', 'fs.read', 'fs.write', 'lease.read', 'lease.write']);
 
 export function parsePermission(spec: unknown): PermissionParseResult {
   if (typeof spec !== 'string') {

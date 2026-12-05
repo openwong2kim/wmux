@@ -22,6 +22,7 @@ import type { LeaseClaimResult } from '../shared/leases';
 export const LEASE_MAX_BLOCK_MS = 120_000;
 const MIN_POLL_MS = 500;
 const MAX_POLL_MS = 2_000;
+const STILL_QUEUED = 'still queued; if it frees before wait_timeout you get one line and a short window to claim again';
 
 export interface LeaseToolDeps {
   sendRpc: (method: RpcMethod, params: Record<string, unknown>) => Promise<unknown>;
@@ -29,6 +30,8 @@ export interface LeaseToolDeps {
   getSenderPtyId: () => string;
   /** Warms the walk that populates the ptyId above. */
   resolveWorkspaceId?: () => Promise<string>;
+  /** Throws for a call the server cannot tie to its own pane (claim / release only). */
+  refuseUnattributed?: () => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -76,6 +79,7 @@ export async function runLeaseTool(
         // main refuses an unresolvable caller with its own message.
       }
     }
+    await deps.refuseUnattributed?.();
     const identity: Record<string, unknown> = {};
     const pty = deps.getSenderPtyId();
     if (pty) identity['senderPtyId'] = pty;
@@ -107,13 +111,11 @@ export async function runLeaseTool(
       if (first && res?.bootId && res.bootId !== first) {
         return toResult(res, { daemonRestarted: true });
       }
-      if (!res || res.ok !== true || res.granted || !res.queued || now() >= deadline) {
-        if (res && res.ok === true && !res.granted && res.queued) {
-          return toResult(res, { note: 'still queued; if it frees before wait_timeout you get one line and a short window to claim again' });
-        }
-        return toResult(res);
-      }
-      await sleep(Math.min(delay, Math.max(0, deadline - now())));
+      if (!res || res.ok !== true || res.granted || !res.queued) return toResult(res);
+      // No waiting claim goes out at or after the deadline: once the ticket
+      // has lapsed, one would queue the pane again with a fresh full wait.
+      if (now() < deadline) await sleep(Math.min(delay, deadline - now()));
+      if (now() >= deadline) return toResult(res, { note: STILL_QUEUED });
       delay = Math.min(MAX_POLL_MS, delay * 2);
     }
   } catch (err) {

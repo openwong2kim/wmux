@@ -43,6 +43,26 @@ describe('lease tool', () => {
     expect(parse(r).note).toBeDefined();
   });
 
+  it('sends no waiting claim at or after the deadline', async () => {
+    const { d, sendRpc, clock } = deps([queued()]);
+    const sentAt: number[] = [];
+    sendRpc.mockImplementation(async () => { sentAt.push(clock.t); return queued(); });
+    await runLeaseTool({ action: 'claim', name: 'sim', wait_timeout: 7 }, d);
+    expect(sentAt.length).toBeGreaterThan(1);
+    expect(Math.max(...sentAt)).toBeLessThan(7_000);
+    expect(clock.t).toBe(7_000);
+  });
+
+  it('refuses claim and release for a call it cannot tie to its pane, before any RPC', async () => {
+    const { d, sendRpc } = deps([granted]);
+    d.refuseUnattributed = async () => { throw new Error('lease is not available in this Codex session'); };
+    expect((await runLeaseTool({ action: 'claim', name: 'sim' }, d)).isError).toBe(true);
+    expect((await runLeaseTool({ action: 'release', name: 'sim' }, d)).isError).toBe(true);
+    expect(sendRpc).not.toHaveBeenCalled();
+    await runLeaseTool({ action: 'list' }, d);
+    expect(sendRpc).toHaveBeenCalledWith('lease.list', {});
+  });
+
   it('reports a daemon restart seen mid-wait instead of re-queueing quietly', async () => {
     const { d, sendRpc } = deps([queued('b1'), queued('b2')]);
     const r = await runLeaseTool({ action: 'claim', name: 'sim', wait_timeout: 600 }, d);
