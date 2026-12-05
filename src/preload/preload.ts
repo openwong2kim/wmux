@@ -1837,6 +1837,15 @@ const electronAPI = {
       return () => { ipcRenderer.removeListener(IPC.PLAN_APPROVALS_CHANGED, listener); };
     },
   },
+  // Fleet's Answered group: dialogs answered recently, and the option picked (main window only).
+  answeredApprovals: {
+    list: () => ipcRenderer.invoke(IPC.ANSWERED_APPROVALS_LIST) as Promise<import('../shared/answeredApproval').AnsweredApprovalView[]>,
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(IPC.ANSWERED_APPROVALS_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.ANSWERED_APPROVALS_CHANGED, listener); };
+    },
+  },
   // Moa's track record: the weekly retro card and its settings.
   trackRecord: {
     getRetro: (workspaceId: string) =>
