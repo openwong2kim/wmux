@@ -7093,7 +7093,7 @@ function registerRpcHandlers(
     signedOut: async (agent, env) => {
       const signedIn = await agentLoginGate.check(agent, env);
       if (signedIn === true) noteAuthWorks?.(agent, env);
-      return signedIn === false;
+      return signedIn === null ? null : !signedIn;
     },
     authLost: (agent, env) => noteAuthLost?.('', agent, env, 'schedule'),
     reserveHold: (account) => usageReserveHoldAt(usageReserveHolds, account, Date.now()),

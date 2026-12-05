@@ -1520,8 +1520,11 @@ export function registerPTYHandlers(
       const launchLine = options?.initialCommand;
       if (launchLine && namesClaude(launchLine) && !namesCodex(launchLine)) {
         const store = getAccountStore();
+        // #3266 — the account the spawn runs on (PTYManager's override): a quota
+        // switch's pick, or one the create names, in place of the bound one.
+        const spawnAccount = typeof options?.accountId === 'string' ? store.getAccount(options.accountId) : undefined;
         const tokenOnly = await vaultOnlyClaudeAccount(
-          vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor)),
+          vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor), spawnAccount),
           {
             entries: (id) => appAccountVault().list(id),
             account: (id) => store.getAccount(id),
