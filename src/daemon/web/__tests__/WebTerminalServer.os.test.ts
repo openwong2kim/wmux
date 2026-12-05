@@ -5412,6 +5412,37 @@ describe('WebTerminalServer', () => {
         const legacy = await (await fetch(`${base()}/api/approvals`, { headers: bearer(info.token as string) })).json();
         expect(legacy.recentlyResolved.map((r: { id: string }) => r.id)).toEqual(expected);
       });
+
+      it('a dialog answered in the pane: listed, with its option, only for a desk-answers client', async () => {
+        const info = await startRW();
+        approvalRecords.push(
+          tp({
+            id: 'tp-desk', state: 'expired', resolvedAt: 5, settledBy: 'desk', selectedChoiceKey: '2',
+            choiceLabel: 'Yes, and don’t ask again for: node *', choiceScope: 'rule', savedRule: 'Bash(node *)',
+          }),
+          tp({ id: 'tp-desk-unknown', state: 'expired', resolvedAt: 4, settledBy: 'desk' }),
+          tp({ id: 'tp-phone', state: 'resolved', pressedAt: 1, decision: 'approve', selectedChoiceKey: '1', choiceLabel: 'Yes', choiceScope: 'once', resolvedAt: 3 }),
+        );
+        const list = async (caps: Record<string, string>) =>
+          (await (await fetch(`${base()}/api/approvals`, { headers: { ...bearer(info.token as string), ...caps } })).json()) as {
+            recentlyResolved: Array<Record<string, unknown>>;
+          };
+        const desk = await list({ 'X-Wmux-Client-Caps': 'terminal-prompt-answer, desk-answers' });
+        expect(desk.recentlyResolved.map((r) => r['id'])).toEqual(['tp-desk', 'tp-desk-unknown', 'tp-phone']);
+        expect(desk.recentlyResolved[0]).toMatchObject({
+          settledBy: 'desk', selectedChoiceKey: '2', choiceLabel: 'Yes, and don’t ask again for: node *', choiceScope: 'rule', savedRule: 'Bash(node *)',
+        });
+        expect(desk.recentlyResolved[1]).toMatchObject({ settledBy: 'desk' });
+        expect(desk.recentlyResolved[1]).not.toHaveProperty('selectedChoiceKey');
+        expect(desk.recentlyResolved[2]).toMatchObject({ selectedChoiceKey: '1', choiceLabel: 'Yes', choiceScope: 'once' });
+        // Older clients: the same rows and fields as before.
+        for (const caps of [CAPS, {}]) {
+          const older = await list(caps);
+          expect(older.recentlyResolved.map((r) => r['id'])).toEqual(['tp-phone']);
+          for (const field of ['settledBy', 'choiceLabel', 'choiceScope', 'savedRule']) expect(older.recentlyResolved[0]).not.toHaveProperty(field);
+          expect(older.recentlyResolved[0]).toMatchObject({ selectedChoiceKey: '1' });
+        }
+      });
     });
 
     describe('a launch line from the browser client', () => {
