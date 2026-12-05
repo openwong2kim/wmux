@@ -149,6 +149,45 @@ describe('LeaseService', () => {
     resolveNudge('held');
   });
 
+  it('a claim after a reservation lapsed (before any sweep) does not take it; the next waiter is served', async () => {
+    h.service.claim({ name: 'sim', ptyId: 'pa' });
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 3600 });
+    h.service.claim({ name: 'sim', ptyId: 'pc', waitSec: 3600 });
+    h.advance(LEASE_POLL_FRESH_MS + 1);
+    h.service.release({ name: 'sim', ptyId: 'pa' });
+    h.advance(h.limits.reserveSeconds * 1000);
+    expect(h.service.claim({ name: 'sim', ptyId: 'pb' })).toMatchObject({ granted: false });
+    expect(h.service.list().rows[0].reservedFor).toMatchObject({ ptyId: 'pc' });
+    expect(h.service.list().lastReleases[0]).toMatchObject({ reason: 'reservation-lapsed', holder: { ptyId: 'pb' } });
+  });
+
+  it('an expired ticket is not refreshed in place: its pane joins at the tail again', () => {
+    h.service.claim({ name: 'sim', ptyId: 'pa' });
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 1 });
+    h.service.claim({ name: 'sim', ptyId: 'pc', waitSec: 600 });
+    h.advance(2_000);
+    expect(h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 600 })).toMatchObject({ queued: true, position: 2 });
+    h.service.claim({ name: 'sim', ptyId: 'pc', waitSec: 600 });
+    h.service.release({ name: 'sim', ptyId: 'pa' });
+    expect(h.service.list().rows[0].holder?.ptyId).toBe('pc');
+  });
+
+  it('broadcasts a renewal that changes the row, and stays quiet for a poll that changes nothing', () => {
+    h.service.claim({ name: 'sim', ptyId: 'pa', ttlSec: 60 });
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 600 });
+    const before = h.events.length;
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 600 });
+    h.advance(1_000);
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 600 });
+    expect(h.events.length).toBe(before);
+    h.service.claim({ name: 'sim', ptyId: 'pa', ttlSec: 60 });
+    expect(h.events.length).toBe(before);
+    h.service.claim({ name: 'sim', ptyId: 'pa', ttlSec: 120 });
+    expect(h.events.at(-1)).toMatchObject({ row: { ttlSec: 120 } });
+    h.service.claim({ name: 'sim', ptyId: 'pb', waitSec: 1200 });
+    expect(h.events.at(-1)?.row?.waiters[0].expiresAt).toBe(h.events.at(-1)!.row!.waiters[0].since + 1_200_000);
+  });
+
   it('release with a stale rev releases nothing (fencing)', () => {
     const r = h.service.claim({ name: 'sim', ptyId: 'pa' });
     expect(h.service.release({ name: 'sim', ptyId: 'pa', rev: 'boot1:999' })).toMatchObject({ released: false, reason: 'not_held' });

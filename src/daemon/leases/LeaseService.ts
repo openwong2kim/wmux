@@ -137,7 +137,7 @@ export class LeaseService {
     const name = normalizeLeaseName(params.name);
     if (!name) return this.error('INVALID_NAME', 'lease name: 1-64 chars of a-z 0-9 . _ : / - , starting with a letter or digit');
     const pane = params.ptyId ? this.deps.pane(params.ptyId) : undefined;
-    if (!pane) return this.error('NOT_A_PANE', 'only a live wmux pane can hold a lease');
+    if (!pane) return this.error('NOT_A_PANE', 'only a live wmux pane in a workspace can hold a lease');
     // An empty table is not swept, so the first claim reads the settings itself.
     if (this.entries.size === 0) this.limitsNow = this.deps.limits();
     const limits = this.limitsNow;
@@ -147,6 +147,15 @@ export class LeaseService {
     const me: LeaseHolder = { ptyId: params.ptyId, workspaceId: pane.workspaceId };
 
     let entry = this.entries.get(name);
+    if (entry) {
+      // Settle what the sweep has not reached yet, so this claim sees the
+      // queue as it stands now: an expired ticket joins at the tail again,
+      // and a lapsed reservation already belongs to the next waiter.
+      this.pruneTickets(entry, now);
+      const r = this.entries.get(name) === entry ? entry.reserved : undefined;
+      if (r && !entry.holder && now >= r.until) this.lapse(entry, now);
+      entry = this.entries.get(name);
+    }
     if (!entry) {
       if (this.entries.size >= limits.maxLeases) return this.error('LIMIT', `at most ${limits.maxLeases} leases at once (leases.maxLeases)`);
       entry = { name, holder: null, grantedAt: now, ttlSec, rev: '', acknowledged: true, waiters: [] };
@@ -156,8 +165,10 @@ export class LeaseService {
     }
 
     if (entry.holder?.ptyId === me.ptyId) {
+      const visible = entry.ttlSec !== ttlSec || entry.idleSince !== undefined;
       entry.ttlSec = ttlSec;
       delete entry.idleSince;
+      if (visible) this.changed(entry);
       if (!entry.acknowledged) {
         entry.acknowledged = true;
         return { ok: true, bootId: this.bootId, granted: true, rev: entry.rev };
@@ -182,7 +193,13 @@ export class LeaseService {
     if (ticket) {
       ticket.lastPollAt = now;
       ticket.ttlSec = ttlSec;
-      if (waitSec > 0) ticket.expiresAt = Math.max(ticket.expiresAt, now + waitSec * 1000);
+      // The wait counts from joining the queue, so a re-poll with the same
+      // wait_timeout changes nothing; asking for a longer one extends it.
+      const expiresAt = waitSec > 0 ? Math.max(ticket.expiresAt, ticket.since + waitSec * 1000) : ticket.expiresAt;
+      if (expiresAt !== ticket.expiresAt) {
+        ticket.expiresAt = expiresAt;
+        this.changed(entry);
+      }
     } else if (waitSec > 0) {
       if (entry.waiters.length >= limits.maxWaitersPerName) {
         return this.error('LIMIT', `at most ${limits.maxWaitersPerName} waiters per lease (leases.maxWaitersPerName)`);
@@ -215,7 +232,7 @@ export class LeaseService {
   release(params: { name: unknown; ptyId: string; rev?: unknown; force?: unknown }): LeaseReleaseResult {
     const name = normalizeLeaseName(params.name);
     if (!name) return this.error('INVALID_NAME', 'lease name: 1-64 chars of a-z 0-9 . _ : / - , starting with a letter or digit');
-    if (!params.ptyId || !this.deps.pane(params.ptyId)) return this.error('NOT_A_PANE', 'only a live wmux pane can release a lease');
+    if (!params.ptyId || !this.deps.pane(params.ptyId)) return this.error('NOT_A_PANE', 'only a live wmux pane in a workspace can release a lease');
     const entry = this.entries.get(name);
     const notHeld = (): LeaseReleaseResult => {
       // Releasing a lease one only waits for gives up the wait.
