@@ -123,8 +123,12 @@ export function stabilizeMcpBundle(
     // path.join(__dirname, …), so they must land next to it. tmp+rename per
     // file so an agent that spawns the MCP mid-copy never reads a half-written
     // script; the tmp name carries the pid so two boots racing can't interleave.
+    // index.js last: it only loads server.js beside it (the compile-cache
+    // entry, src/mcp/compileCacheEntry.ts), so on a first copy an agent that
+    // finds index.js must also find the server it loads.
     fs.mkdirSync(stableDir, { recursive: true });
-    const entries = fs.readdirSync(sourceDir, { withFileTypes: true });
+    const entries = fs.readdirSync(sourceDir, { withFileTypes: true })
+      .sort((a, b) => Number(a.name === 'index.js') - Number(b.name === 'index.js'));
     for (const entry of entries) {
       if (!entry.isFile() || entry.name === MCP_VERSION_MARKER || entry.name === MCP_CONTENT_MARKER) continue;
       const src = path.join(sourceDir, entry.name);

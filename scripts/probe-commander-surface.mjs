@@ -486,8 +486,10 @@ async function main() {
   );
   const stableProbeDir = mkdtempSync(path.join(os.tmpdir(), 'wmux-mcp-stable-probe-'));
   try {
+    // index.js is the compile-cache entry; it loads server.js beside it.
     const relocatedBundle = path.join(stableProbeDir, 'index.js');
     copyFileSync(BUNDLE_PATH, relocatedBundle);
+    copyFileSync(path.join(path.dirname(BUNDLE_PATH), 'server.js'), path.join(stableProbeDir, 'server.js'));
     await readHandshake(
       relocatedBundle,
       'relocated stable bundle',

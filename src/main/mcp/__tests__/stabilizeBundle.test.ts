@@ -1,7 +1,18 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Every rename the copy makes, in order (delegating to the real one).
+const renamed = vi.hoisted(() => ({ dests: [] as string[] }));
+vi.mock('fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('fs')>();
+  const renameSync: typeof real.renameSync = (from, to) => {
+    renamed.dests.push(String(to));
+    real.renameSync(from, to);
+  };
+  return { ...real, default: { ...real, renameSync }, renameSync };
+});
 
 import { stabilizeMcpBundle, MCP_CONTENT_MARKER, MCP_VERSION_MARKER } from '../stabilizeBundle';
 
@@ -47,6 +58,16 @@ describe('stabilizeMcpBundle', () => {
     expect(fs.existsSync(path.join(stableDir, 'playwright-core-package.json'))).toBe(true);
     // Version marker recorded.
     expect(fs.readFileSync(path.join(stableDir, MCP_VERSION_MARKER), 'utf8')).toBe('1.0.0');
+  });
+
+  it('copies index.js last, after the server.js it loads', () => {
+    const source = makeBundle(srcDir, 'INDEX_V1');
+    fs.writeFileSync(path.join(srcDir, 'server.js'), 'SERVER', 'utf8');
+    renamed.dests = [];
+    stabilizeMcpBundle(source, stableDir, '1.0.0');
+    const order = renamed.dests.map((dest) => path.basename(dest));
+    expect(order).toContain('server.js');
+    expect(order[order.length - 1]).toBe('index.js');
   });
 
   it('registered stable path survives deletion of the versioned source dir', () => {

@@ -22,7 +22,9 @@ import {
 } from '../toolCatalog';
 import { BROWSER_REPL_TOOLS, captureDispatchContext, createBrowserBridge } from './bridge';
 import { renderImageLegend, textWithImages } from './runCollect';
-import { BrowserReplSession, type BrowserReplRunOutcome } from './BrowserReplSession';
+// Types only: the session, its runner process and the tree kill under it load
+// on the first browser_repl call, not when the server starts.
+import type { BrowserReplSession, BrowserReplRunOutcome } from './BrowserReplSession';
 
 /** Longer than repl_run's 30s: a script here waits on real pages. */
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -282,7 +284,8 @@ export function createBrowserReplCatalog(
       // worker's messages arrive outside this AsyncLocalStorage context.
       const scope = getConnectionScope();
       const bridge = createBrowserBridge(tools, { surfaceId, scope, context: captureDispatchContext() });
-      const session = getSession((owner) => new BrowserReplSession(BROWSER_REPL_TOOLS, owner));
+      const { BrowserReplSession: Session } = await import('./BrowserReplSession');
+      const session = getSession((owner) => new Session(BROWSER_REPL_TOOLS, owner));
       const resolvedTimeout = clampTimeout(timeout);
       try {
         const outcome = await session.run(code, resolvedTimeout, bridge);
