@@ -1248,7 +1248,9 @@ export interface DeliveryGuard {
   beforeEnter: () => Promise<GatedSubmitRefusal | null>;
   /**
    * A refusal before the Enter leaves the paste where it is, never erased: a
-   * person's keys may be in the box beside it (#3396).
+   * person's keys may be in the box beside it (#3396). `beforeEnter` is then
+   * asked again as the last step before the Enter's write, after the presence
+   * checks that can take a moment.
    */
   leaveOnEnterRefusal?: boolean;
   /**
@@ -1548,6 +1550,9 @@ export async function gatedPasteSubmit(
   if (agentAtEnter && !sameGrant(agentAtEnter)) {
     return agentAtEnter.pasteShown ? takeBack(regranted) : leftUnsent(regranted);
   }
+  // #3396 — a key since the first count check, during the reads above.
+  const lastAtEnter = guard?.leaveOnEnterRefusal ? await guard.beforeEnter() : null;
+  if (lastAtEnter) return { ...lastAtEnter, pasted: true, cleared: false };
   // Taken before the write: a held write's reply can arrive after the
   // receipt its Enter caused.
   const enterAt = (receipt?.now ?? Date.now)();

@@ -46,6 +46,8 @@ let unreadable: number;
 let heldChunks: number;
 /** Runs on every sleep (the paste-submit delay among them): a key typed in that window. */
 let onSleep: () => void;
+/** Runs on every presence read, with its phase: a key typed while the Enter's is read. */
+let onPresence: (phase: string) => void;
 let stops: (ptyId: string) => void = () => undefined;
 let dropped: (ptyId: string) => void = () => undefined;
 
@@ -101,7 +103,10 @@ function harness() {
     undefined,
     {
       answerPolicy: async () => ({ allowed: false, reason: 'autonomy-off' }),
-      deliveryPresence: async () => (answers.length > 1 ? answers.shift() : answers[0]),
+      deliveryPresence: async (_id, _agent, check) => {
+        onPresence(check.phase);
+        return answers.length > 1 ? answers.shift() : answers[0];
+      },
       readScreenText: async () => FREE,
       readTurnStartedAt: () => turnStartedAt,
       sleep: async (ms: number) => {
@@ -155,6 +160,7 @@ beforeEach(() => {
   unreadable = 0;
   heldChunks = 1;
   onSleep = () => undefined;
+  onPresence = () => undefined;
   turnStartedAt = undefined;
   vi.mocked(sendToRenderer).mockImplementation(async (_w, method) => (method === 'input.findOwnerWorkspace' ? { workspaceId: 'ws-a' } : null));
 });
@@ -373,6 +379,15 @@ describe('a key between the paste and the Enter on a plain delivery (#3396)', ()
     expect(written()).toEqual([PASTE]);
     expect(daemonHold?.held['pty-a']).toBe(true);
     expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: false, detail: expect.stringMatching(/still holds an earlier message/) });
+    expect(written()).toEqual([PASTE]);
+  });
+
+  it('a key while the Enter\'s presence check is read, after the first count read, still holds the Enter', async () => {
+    const wiring = harness();
+    onPresence = (phase) => {
+      if (phase === 'enter' && !keys['pty-a']) keys['pty-a'] = 1;
+    };
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: false, reason: 'user_typing', pasted: true, cleared: false });
     expect(written()).toEqual([PASTE]);
   });
 
