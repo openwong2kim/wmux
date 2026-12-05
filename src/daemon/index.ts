@@ -331,6 +331,7 @@ import { MoaPaneRpc, resolveMoaPane } from './web/moaPane';
 import { MoaPromptSync } from './web/moaPrompt';
 import { parseApprovalResolveRequest, parsePlanAnswerRequest, planDetailOnly } from './approvals/resolveRequest';
 import { GateBroker } from './approvals/GateBroker';
+import type { DeskAnswer, DeskAnswerKey } from './approvals/deskAnswer';
 import { coerceGate } from './approvals/gateConfig';
 import { DeviceStore, type DeviceBatchRevocationCause } from './web/DeviceStore';
 import { GuestBotStore, GuestStoreError } from './web/GuestBotStore';
@@ -9037,7 +9038,23 @@ function wireEvents(
     pipeServer.broadcast({ type: 'input.typed', sessionId: payload.sessionId, data: null });
   });
 
-  sessionManager.on('session:answered', (payload: { sessionId: string; reason?: 'input' | 'screen-cleared' }) => {
+  sessionManager.on('session:answered', (payload: {
+    sessionId: string;
+    reason?: 'input' | 'screen-cleared';
+    desk?: { key?: DeskAnswerKey; keyRevision: number };
+  }) => {
+    // Input typed into the pane answered it: the key, with the pane's output
+    // bytes and incarnation read here, in the same synchronous step as the
+    // key's write, so before any output the key caused (deskAnswer.ts).
+    const answeredPane = payload.desk ? sessionManager.getSession(payload.sessionId) : undefined;
+    const desk: DeskAnswer | undefined = payload.desk && answeredPane
+      ? {
+          ...(payload.desk.key ? { key: payload.desk.key } : {}),
+          keyRevision: payload.desk.keyRevision,
+          bytes: answeredPane.ringBuffer.totalBytesWritten,
+          incarnation: answeredPane.meta.incarnationId ?? null,
+        }
+      : undefined;
     awaitingVerifier.forget(payload.sessionId);
     // The dialog is closed, so its terminal_prompt record is done too (a record
     // a phone already answered resolves rather than expires). Before any early
@@ -9048,6 +9065,8 @@ function wireEvents(
       payload.sessionId,
       payload.reason === 'screen-cleared' ? 'screen-cleared' : 'answered-locally',
       'terminal_prompt',
+      undefined,
+      desk,
     ).catch((err: unknown) => log('warn', `[approvals] answered sweep failed for ${payload.sessionId}: ${String(err)}`));
     // A card that only said "waiting on you" is over too (#1918: Copilot sends
     // no hook when its permission prompt is cancelled with Esc).

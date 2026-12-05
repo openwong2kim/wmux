@@ -68,6 +68,7 @@ import { agentSupportsPermissionFlag, isPlausibleResumeSessionId, type ResumeBin
 import type { ApprovalHookSink, TerminalPromptNote } from '../approvals/types';
 import { claudeQuestionsForm, extractAskUserQuestion } from '../approvals/askUserQuestion';
 import { boundRecordText, isClaudeFamilyAgent, TERMINAL_PROMPT_TOOL_NAME_MAX } from '../approvals/terminalPrompt';
+import { ruleFromSuggestions } from '../approvals/deskAnswer';
 import { checkNativeTranscriptPath } from '../transcript/providers';
 import { isWslOwnTranscriptPath } from './transcriptPathGuard';
 import type { WslTarget } from '../../shared/wslTarget';
@@ -1881,6 +1882,8 @@ export class HookIngest {
       const hookSessionId = typeof signal.payload?.session_id === 'string' ? signal.payload.session_id : undefined;
       const promptId = typeof signal.payload?.prompt_id === 'string' ? signal.payload.prompt_id : undefined;
       const packageCheckPending = this.packageCheckFor(signal.payload, session);
+      // The rule a "don't ask again" option would save: read-only, display-only.
+      const ruleSuggestion = ruleFromSuggestions(signal.payload?.permission_suggestions);
       this.recordTerminalPrompt({
         sessionId,
         agent: signal.agent,
@@ -1892,6 +1895,7 @@ export class HookIngest {
         ...(hookSessionId ? { hookSessionId } : {}),
         ...(promptId ? { promptId } : {}),
         ...(packageCheckPending ? { packageCheckPending } : {}),
+        ...(ruleSuggestion ? { ruleSuggestion } : {}),
         source: 'hook',
       });
       return;

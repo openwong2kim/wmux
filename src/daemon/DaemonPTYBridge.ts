@@ -31,6 +31,7 @@ import type { ApprovalScreenReader } from '../shared/approvalScreen';
 import { PROGRAM_STATUS_OSC, ProgramStatusStore, parseProgramStatus, type ProgramStatusRecord } from './programStatus';
 import { noteScreenOutput } from './screenCheckpoint';
 import { isLoopSaturated } from './loopSaturation';
+import type { DeskAnswerKey } from './approvals/deskAnswer';
 
 /**
  * #1965 — the answer the daemon gives the bundled OpenConsole's startup DA1.
@@ -129,8 +130,10 @@ const PROGRAM_SETTLED_MESSAGE: Record<'idle' | 'done' | 'error', string> = {
  *                 preTurn marks silence after a SessionStart with no turn
  *                 started since (see isPreTurn)
  *  - 'exit'     → { sessionId: string, exitCode, signal }
- *  - 'answered' → { sessionId, reason: 'input' | 'screen-cleared' } — the
- *                 dialog the pane was blocked on closed
+ *  - 'answered' → { sessionId, reason: 'input' | 'screen-cleared', desk? } —
+ *                 the dialog the pane was blocked on closed. `desk`: input
+ *                 typed into the pane answered it ({ key?, keyRevision }, see
+ *                 noteInput); absent for every other release
  *  - 'awaitingActivity' → { sessionId, cause: 'input' | 'output', ... } —
  *                 stdin or output while the pane is blocked on a human
  *  - 'fenceInput' → { sessionId } — a key, click, release or wheel reached stdin
@@ -681,7 +684,18 @@ export class DaemonPTYBridge extends EventEmitter {
       });
     }
     if (!answered) return;
-    this.startAnsweredTurn(wasAwaiting, 'input', promptSubmitted);
+    // The one key that answered, for the record of which option was picked
+    // (deskAnswer.ts): only a lone digit, Esc or bare Enter with nothing glued
+    // to it. Anything else answered with no key named.
+    const deskKey: DeskAnswerKey | undefined = !wasAwaiting || this.inputInBracketedPaste || keyProbe !== data
+      ? undefined
+      : /^[1-9]$/.test(data) ? data as DeskAnswerKey
+        : isEscapeChunk(data) ? 'esc'
+          : data === '\r' ? 'enter'
+            : undefined;
+    // A forced submit is wmux's own send, not input typed into the pane.
+    this.startAnsweredTurn(wasAwaiting, 'input', promptSubmitted,
+      forceSubmitted ? undefined : { ...(deskKey ? { key: deskKey } : {}), keyRevision: this.keyInputRevision });
     if (answerKey && isEscapeChunk(keyProbe)) this.watchDialogCancel();
   }
 
@@ -792,7 +806,12 @@ export class DaemonPTYBridge extends EventEmitter {
    * take, so an answer recognised from a key and one recognised from the
    * screen leave the bridge in the same state.
    */
-  private startAnsweredTurn(wasAwaiting: boolean, reason: 'input' | 'screen-cleared', promptSubmitted = false): void {
+  private startAnsweredTurn(
+    wasAwaiting: boolean,
+    reason: 'input' | 'screen-cleared',
+    promptSubmitted = false,
+    desk?: { key?: DeskAnswerKey; keyRevision: number },
+  ): void {
     // An answer resumes the episode it interrupted; a submit into a running
     // turn is queued by the agent's own composer. Anything else starts one.
     if (!wasAwaiting) {
@@ -851,7 +870,7 @@ export class DaemonPTYBridge extends EventEmitter {
     // The dialog is closed. On a hook-governed pane bytes cannot relight the
     // status (main mutes the byte heuristic while the turn latch is held), so
     // the daemon broadcasts `running` and cancels a still-held awaiting window.
-    if (wasAwaiting && this.sessionId) this.emit('answered', { sessionId: this.sessionId, reason });
+    if (wasAwaiting && this.sessionId) this.emit('answered', { sessionId: this.sessionId, reason, ...(desk ? { desk } : {}) });
     this.reportMidTurn();
   }
 

@@ -8819,7 +8819,9 @@ export class WebTerminalServer {
     const answeredHere = (r: ApprovalRequest): boolean => r.kind !== 'terminal_prompt' || r.pressedAt !== undefined
       || (r.channel === 'native-rpc' && r.state === 'resolved')
       // A plan answered with feedback (stepwise keys, no `pressedAt`).
-      || (r.step?.status === 'done' && r.state === 'resolved');
+      || (r.step?.status === 'done' && r.state === 'resolved')
+      // Answered by a key typed into the pane: only for a client that reads it.
+      || (caps.deskAnswers === true && r.settledBy === 'desk');
     // A Claude question form's "Other" width, from the pane's width now (the
     // answer re-checks it against the width then).
     const otherMaxCells = (r: ApprovalRequest): number | undefined => {
@@ -11364,6 +11366,12 @@ export interface ClientCaps {
   chatQueue?: boolean;
   /** Reads Moa's replies as room cards (`/api/rooms`): with the agent factory on, `/api/config` offers `moaWake` only to such a client. */
   roomsV1?: boolean;
+  /**
+   * Reads dialogs answered in the pane: `recentlyResolved` lists them, and a
+   * `terminal_prompt` carries `settledBy`, `choiceLabel`, `choiceScope` and
+   * `savedRule`. A client without it sees what it saw before.
+   */
+  deskAnswers?: boolean;
 }
 
 export const CLIENT_CAPS_HEADER = 'x-wmux-client-caps';
@@ -11373,6 +11381,7 @@ export const CLIENT_CAP_DECISION_V2 = 'decision-v2';
 export const CLIENT_CAP_CHAT_CANCEL = 'chat-cancel';
 export const CLIENT_CAP_CHAT_QUEUE = 'chat-queue';
 export const CLIENT_CAP_ROOMS_V1 = 'rooms-v1';
+export const CLIENT_CAP_DESK_ANSWERS = 'desk-answers';
 
 export function clientCaps(req: http.IncomingMessage): ClientCaps {
   const raw = req.headers[CLIENT_CAPS_HEADER];
@@ -11385,6 +11394,7 @@ export function clientCaps(req: http.IncomingMessage): ClientCaps {
     chatCancel: tokens.has(CLIENT_CAP_CHAT_CANCEL),
     chatQueue: tokens.has(CLIENT_CAP_CHAT_QUEUE),
     roomsV1: tokens.has(CLIENT_CAP_ROOMS_V1),
+    deskAnswers: tokens.has(CLIENT_CAP_DESK_ANSWERS),
   };
 }
 
@@ -11528,7 +11538,16 @@ function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAns
       ...decisionV2Wire(r, caps, otherMaxCells),
       ...(typeof r.pressedAt === 'number' ? { pressedAt: r.pressedAt } : {}),
       ...(r.decision ? { decision: r.decision } : {}),
-      ...(r.selectedChoiceKey ? { selectedChoiceKey: r.selectedChoiceKey } : {}),
+      // A key picked in the pane goes only to a client that reads desk answers.
+      ...(r.selectedChoiceKey && (r.settledBy !== 'desk' || caps.deskAnswers) ? { selectedChoiceKey: r.selectedChoiceKey } : {}),
+      ...(caps.deskAnswers
+        ? {
+            ...(r.settledBy ? { settledBy: r.settledBy } : {}),
+            ...(r.choiceLabel ? { choiceLabel: r.choiceLabel } : {}),
+            ...(r.choiceScope ? { choiceScope: r.choiceScope } : {}),
+            ...(r.savedRule ? { savedRule: r.savedRule } : {}),
+          }
+        : {}),
       ...(r.resolvedBy ? { resolvedBy: r.resolvedBy } : {}),
       ...(typeof r.resolvedAt === 'number' ? { resolvedAt: r.resolvedAt } : {}),
     };
