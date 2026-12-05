@@ -67,6 +67,21 @@ describe('optionScope over the measured labels (fixtures/terminal-prompts)', () 
   });
 });
 
+describe('a rule\'s own words are never read as scope or key hint', () => {
+  it('session words inside a rule\'s command: still a saved rule', () => {
+    expect(optionScope('Yes, and don’t ask again for: echo during this session', 'claude')).toBe('rule');
+    expect(optionScope('Yes, allow all edits during this session (shift+tab)', 'claude')).toBe('session');
+    expect(optionScope('Yes, allow all edits during this session in /repo', 'claude')).toBeUndefined();
+  });
+
+  it('parentheses in a rule\'s command are kept; only measured key hints go', () => {
+    expect(ruleFromLabel("Yes, and don't ask again for: echo $(pwd)")).toBe('echo $(pwd)');
+    expect(ruleFromLabel("Yes, and don't ask again for: node *  (esc)")).toBe('node *');
+    expect(optionScope("Yes, and don't ask again for: ls (a)", 'claude')).toBe('rule');
+    expect(ruleFromLabel("Yes, and don't ask again for: ls (a)")).toBe('ls (a)');
+  });
+});
+
 describe('ruleFromLabel', () => {
   it('reads the words after the measured phrases, only from a whole label', () => {
     expect(ruleFromLabel('Yes, and don’t ask again for: node *')).toBe('node *');

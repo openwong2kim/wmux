@@ -2025,6 +2025,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       topCut: false,
     };
     Object.defineProperty(record, IDENTITY, { value: identity, enumerable: false });
+    // A key typed into the pane is read against this read too (deskAnswer.ts).
+    if (parsed.options.length > 0) this.rememberDialogRead(record.id, parsed.options, mark);
     return record;
   }
 

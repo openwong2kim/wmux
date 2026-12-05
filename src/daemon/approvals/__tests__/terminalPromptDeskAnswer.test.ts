@@ -176,3 +176,38 @@ describe('a permission dialog answered by a key in the pane', () => {
     expect(record).toMatchObject({ settledBy: 'desk', selectedChoiceKey: '2', choiceScope: 'rule', savedRule: 'Bash(node *)' });
   });
 });
+
+describe('a plan dialog answered by a key in the pane', () => {
+  // Claude Code's ExitPlanMode dialog (fixtures/terminal-prompts/claude-plan-01-initial.json).
+  const PLAN = JSON.parse(fs.readFileSync(
+    path.join(__dirname, 'fixtures', 'terminal-prompts', 'claude-plan-01-initial.json'), 'utf8',
+  )) as Fixture;
+  const PLAN_HOOK = { source: 'hook' as const, toolName: 'ExitPlanMode', toolInput: { plan: '# Plan\n\n1. Write hello.txt' }, hookSessionId: SESSION };
+
+  async function planAnsweredWith(desk: DeskAnswer): Promise<ApprovalRequest> {
+    let next = 1;
+    const registry = new ApprovalRegistry({
+      wmuxDir: tmpDir,
+      readScreenTail: async () => null,
+      writeToSession: () => true,
+      readPromptScreen: async () => ({ rows: PLAN.screen, cols: PLAN.cols, mark: MARK }),
+      promptScreenMark: () => MARK,
+      pendingToolUse: () => null,
+      agentSessionId: () => SESSION,
+      promptReadDelay: async () => undefined,
+      now: () => 10_000,
+      newId: () => `plan-${next++}`,
+    });
+    await registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', ...PLAN_HOOK });
+    const [record] = registry.list().pending;
+    if (!record) throw new Error('no record');
+    expect(record.toolName).toBe('ExitPlanMode');
+    await registry.expireForSession('pty-a', 'answered-locally', 'terminal_prompt', undefined, desk);
+    return registry.list().recentlyResolved.find((r) => r.id === record.id)!;
+  }
+
+  it('a digit, or Enter on the cursor row, names the plan option', async () => {
+    expect(await planAnsweredWith(key('2'))).toMatchObject({ settledBy: 'desk', selectedChoiceKey: '2', choiceLabel: 'Yes, manually approve edits' });
+    expect(await planAnsweredWith(key('enter'))).toMatchObject({ selectedChoiceKey: '1', choiceLabel: 'Yes, and use auto mode', choiceScope: 'mode' });
+  });
+});

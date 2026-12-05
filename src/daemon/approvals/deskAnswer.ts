@@ -83,9 +83,17 @@ export function deskPick(answer: DeskAnswer, read: DeskDialogRead | undefined): 
   return { key: option.key, label: option.label, ...(option.cut ? { cut: true as const } : {}) };
 }
 
-/** The label without the trailing key hint Claude and Codex draw ("(esc)", "(p)", "(shift+tab)"). */
-function labelText(label: string): string {
-  return label.replace(/\s*\([^()]*\)\s*$/, '').trim();
+/**
+ * The label without a trailing key hint, only the measured ones: Claude's
+ * "(esc)" and "(shift+tab)", and Codex's one-letter "(y)", "(p)", "(a)" on a
+ * Codex label. Any other parentheses belong to the label (a rule's command
+ * such as "echo $(pwd)").
+ */
+function labelText(label: string, agent?: string): string {
+  const hint = agent !== undefined && !isClaudeFamilyAgent(agent)
+    ? /\s*\((?:esc|shift\+tab|[a-z])\)$/i
+    : /\s*\((?:esc|shift\+tab)\)$/i;
+  return label.trim().replace(hint, '').trim();
 }
 
 /** A label the TUI cut: it ends in an ellipsis, so what follows is unknown. */
@@ -107,17 +115,21 @@ function cutLabel(label: string, cut: boolean | undefined): boolean {
  */
 export function optionScope(label: string | undefined, agent: string, cut?: boolean): ApprovalChoiceScope | undefined {
   if (!label) return undefined;
-  const text = labelText(label);
+  const text = labelText(label, agent);
   if (/^no\b/i.test(text)) return 'deny';
   if (/^yes$/i.test(text)) return 'once';
   // Only Claude's wording is measured past Yes/No: Codex's "don't ask again"
   // options are not read (saved or held for the session is not measured).
   if (!isClaudeFamilyAgent(agent)) return /^yes, proceed$/i.test(text) ? 'once' : undefined;
-  if (/\b(during|for) this session\b/i.test(text)) return 'session';
+  // The rule shapes first: their command can hold any words, "during this
+  // session" included.
+  if (/^yes, and don[’']t ask again for:? \S/i.test(text)) return cutLabel(label, cut) ? undefined : 'rule';
+  if (/^yes, and always allow access to \S/i.test(text)) {
+    return !cutLabel(label, cut) && / from this project$/i.test(text) ? 'rule' : undefined;
+  }
   if (/^yes, and (switch to (accept edits|auto mode)|use auto mode)\b/i.test(text)) return 'mode';
-  if (cutLabel(label, cut)) return undefined;
-  if (/^yes, and don[’']t ask again for:? \S/i.test(text)) return 'rule';
-  if (/^yes, and always allow access to \S.* from this project$/i.test(text)) return 'rule';
+  // "Yes, allow all edits during this session": the session words end the label.
+  if (/^yes, (and )?allow \S.* (during|for) this session$/i.test(text)) return 'session';
   return undefined;
 }
 
