@@ -507,19 +507,22 @@ export class RingBuffer {
    * The replay of a viewer that attached is out (the session pipe's flush
    * finished): the size it holds now is applied, so a provisional newest
    * mark is kept.
+   *
+   * Leaves geometryGeneration alone: the marks a read returns are the same
+   * before and after (a provisional mark is read like any other), and every
+   * viewer attach ends here, at whatever size it holds.
    */
   settleGeometry(): void {
     if (this.disposed) return;
-    this.geometryGen++;
     if (this.native) { this.native.settleGeometry?.(); return; }
     this.geometryTailProvisional = false;
   }
 
   /**
-   * Bumps on every noteGeometry() and settleGeometry() call, whether or not
-   * it changed a mark. A reader that keeps a screen parsed up to some byte
-   * compares it, without copying the ring: an unchanged value means no size
-   * mark was added, dropped or settled since.
+   * Bumps on every noteGeometry() call, whether or not it changed a mark. A
+   * reader that keeps a screen parsed up to some byte compares it, without
+   * copying the ring: an unchanged value means no size mark was added or
+   * dropped since. settleGeometry() does not move it (see there).
    */
   get geometryGeneration(): number {
     return this.geometryGen;
