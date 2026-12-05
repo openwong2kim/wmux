@@ -8,6 +8,7 @@ import { RingBuffer } from '../RingBuffer';
 import { deliverCallerNudge, CALLER_NUDGE_QUIET_MS } from '../callerNudgeDelivery';
 import { deliverScheduledPrompt } from '../sessionPromptDelivery';
 import type { ScheduledPromptDeliveryDeps } from '../sessionPromptDelivery';
+import { buildLeaseReservedNudge, isLeaseNudge } from '../../shared/leases';
 
 const LINE = '[wmux] fan-out task 6k7g7szw updated — channel_mission_list';
 
@@ -135,6 +136,17 @@ describe('deliverCallerNudge', () => {
     ).toEqual({ result: 'error', pasted: false });
     expect(await deliverCallerNudge(LINE, { usageHeld: () => true, input: () => bridge, deliver })).toEqual({
       result: 'held',
+      pasted: false,
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it('takes another fixed template only when the caller names it (the lease nudge)', async () => {
+    vi.advanceTimersByTime(CALLER_NUDGE_QUIET_MS);
+    const lease = buildLeaseReservedNudge('sim', 60);
+    expect(await deliverCallerNudge(lease, { usageHeld: () => false, input: () => bridge, deliver })).toEqual({ result: 'error', pasted: false });
+    expect(await deliverCallerNudge(LINE, { usageHeld: () => false, input: () => bridge, deliver, accepts: isLeaseNudge })).toEqual({
+      result: 'error',
       pasted: false,
     });
     expect(writes).toEqual([]);
