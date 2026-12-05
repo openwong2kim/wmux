@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { memoryPressureLevel, type MemoryPressureLevel } from '../../shared/daemon/daemonProgress';
+import { darwinSwapUsageText } from '../../shared/darwinSysctl';
 import {
   NORMAL_MACHINE_HEALTH,
   SYSTEM_DAEMON_HOG_BYTES,
@@ -125,7 +126,8 @@ const run = (file: string, args: string[], timeoutMs: number): Promise<string | 
 
 async function readSwap(): Promise<{ usedBytes: number; totalBytes: number } | null> {
   if (process.platform === 'darwin') {
-    const out = await run('/usr/sbin/sysctl', ['-n', 'vm.swapusage'], 3_000);
+    // In-process first (no spawn per sample); sysctl when that read fails.
+    const out = darwinSwapUsageText() ?? await run('/usr/sbin/sysctl', ['-n', 'vm.swapusage'], 3_000);
     return out === null ? null : parseDarwinSwapUsage(out);
   }
   if (process.platform === 'linux') {
