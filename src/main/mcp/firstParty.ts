@@ -357,6 +357,10 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   // authz) and ledger_list (commander-only tool, also in the commander lane).
   'ledger.list',
   'ledger.update',
+  // lease (full + core): the holder pane is server-resolved in the handler.
+  'lease.claim',
+  'lease.release',
+  'lease.list',
   // task_push (every profile): a worker publishes its own task branch; the
   // handler resolves task, branch and remote from the caller's pane.
   'task.push',

@@ -12,7 +12,8 @@
 // Builder / Tester get only what a fan-out worker is told to do in
 // WORKER_DELIVERY_PREAMBLE (FanOutService.ts): record its ledger row, read and
 // acknowledge its mission channel, post completion there, and check for
-// follow-up work with a2a_task_query. A Tester also
+// follow-up work with a2a_task_query. Both may hold a lease on a shared
+// resource (a simulator, a port, a test DB) while they use it. A Tester also
 // reads the output of the pane it checks. Nothing that types into other panes.
 
 import type { OrchRole, WmuxTools } from './orchestratorRole';
@@ -37,6 +38,7 @@ export const ROLE_TOOL_SURFACES: Readonly<Record<OrchRole, readonly string[]>> =
     'ledger_update',
     'task_push',
     'task_fetch',
+    'lease',
     'channel_read',
     'channel_unread',
     'channel_ack',
@@ -45,6 +47,7 @@ export const ROLE_TOOL_SURFACES: Readonly<Record<OrchRole, readonly string[]>> =
   ],
   Tester: [
     'ledger_update',
+    'lease',
     'channel_read',
     'channel_unread',
     'channel_ack',

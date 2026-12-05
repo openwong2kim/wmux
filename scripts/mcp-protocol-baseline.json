@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "profiles": {
     "full": {
-      "maxListBytes": 83000,
-      "wireResultSha256": "29769bba5599a914d455ae9e9367a5d7f6a4e6ed8d673b843e1bd54a5dba6e44",
+      "maxListBytes": 84000,
+      "wireResultSha256": "dcaf903378bc50309bd2e3d9d17c3a1959dfef1cb22d58a52f111c9c0f85fe7c",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -79,6 +79,7 @@
         "ledger_update",
         "task_push",
         "task_fetch",
+        "lease",
         "automation_propose",
         "automation_list",
         "automation_runs",
@@ -95,8 +96,8 @@
       ]
     },
     "core": {
-      "maxListBytes": 52000,
-      "wireResultSha256": "6ddee32420322ad1c13aedb13d92b72dd179a053e7a0930d0bf90d1d243bc99c",
+      "maxListBytes": 53000,
+      "wireResultSha256": "3fedc3c21a54def21e07c541681d40f81095aa2b48d6802db78e5fc0a0447e87",
       "instructionSha256": "4a87aa8208502b84c23fd41c6c2594b91c7e368ad187f14d4905164448548f4a",
       "toolNames": [
         "terminal_read",
@@ -140,6 +141,7 @@
         "ledger_update",
         "task_push",
         "task_fetch",
+        "lease",
         "automation_propose",
         "automation_list",
         "automation_runs",

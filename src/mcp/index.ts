@@ -58,6 +58,7 @@ import { registerFanOutTools } from './fanout';
 import { registerRemoteAnswerTool, registerRemoteApproveTool, registerRemoteSpawnTools } from './remoteSpawn';
 import { registerHandOutTools } from './handOut';
 import { registerLedgerUpdateTool, registerLedgerListTool, registerLedgerBrainUpdateTool } from './ledger';
+import { registerLeaseTool } from './leases';
 import { registerTaskFetchTool, registerTaskPushTool } from './taskPush';
 import { registerWorktaskTools } from './worktask';
 import { registerGitTools } from './git';
@@ -1440,15 +1441,15 @@ function unverifiedCodexSession(subject: string): Error {
  * parent could not be inspected, is refused on every platform (not only where
  * no owner index exists).
  */
-async function refuseUnattributedRemoteTaskCall(tool: string): Promise<void> {
+async function refuseUnattributedRemoteTaskCall(
+  tool: string,
+  risk = 'it could act on a task another pane sent',
+  alternative = 'use the `wmux remote` command in this pane',
+): Promise<void> {
   if (!threadOnlyScope() && !codexParentClass && !NON_CODEX_CLIENTS.has(getClientIdentity().name ?? '')) {
     if ((await classifyCodexParent()) === 'unknown') throw unverifiedCodexSession(tool);
   }
-  refuseUnattributedSharedServer(
-    tool,
-    'it could act on a task another pane sent',
-    'use the `wmux remote` command in this pane',
-  );
+  refuseUnattributedSharedServer(tool, risk, alternative);
 }
 
 /**
@@ -2552,6 +2553,16 @@ registerTaskPushTool(server, {
 registerTaskFetchTool(server, {
   getSenderPtyId: () => verifiedPtyId(),
   resolveWorkspaceId: requireWorkspaceId,
+});
+// lease: a named resource lock held by this pane (src/mcp/leases.ts).
+registerLeaseTool(server, {
+  sendRpc: (method, params) => sendRpc(method, params),
+  getSenderPtyId: () => verifiedPtyId(),
+  resolveWorkspaceId: requireWorkspaceId,
+  // The holder is the calling pane, so a call the server cannot tie to its
+  // pane (a shared Codex server without thread attribution) must not hold one.
+  refuseUnattributed: () =>
+    refuseUnattributedRemoteTaskCall('lease', 'it could hold or release a lease as another pane', 'use an agent that runs in this pane'),
 });
 
 // === Scheduled runs (src/mcp/automation.ts) — draft-only propose + redacted

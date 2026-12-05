@@ -77,6 +77,13 @@ const packageJson = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8'));
 //   older_than_days and dry_run are how an agent clears its own stale tasks
 //   in one call instead of one call per task. Core and commander stay as
 //   they are.
+//   full: 83000 -> 84000 and core: 52000 -> 53000 (lease, named resource
+//   leases, 2026-12-05). Full measured 82,741 bytes before it (259 of
+//   headroom) and 83,314 with it; core 51,584 (416 of headroom) and 52,157:
+//   +573 bytes, some 145 tokens per full or core client. One tool with an
+//   action enum instead of claim / release / list tools, which would have
+//   cost about twice that. lease is how parallel agents hold a simulator,
+//   a port or a test DB without hand-rolled flock files. Commander stays.
 //   core: 49000 -> 50000 (fanout_bring_back, #3368). Core measured about
 //   48,790 bytes before it and 49,311 with it (the shortened tool, ~520
 //   bytes). fanout_start's remote shape and remote_spawn are already in core,

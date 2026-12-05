@@ -176,6 +176,7 @@ import { registerRemoteAnswerRpc } from './pipe/handlers/remoteAnswer.rpc';
 import { registerRemoteApprovalRpc } from './pipe/handlers/remoteApproval.rpc';
 import { registerHandOutRpc } from './pipe/handlers/handOut.rpc';
 import { registerLedgerRpc } from './pipe/handlers/ledger.rpc';
+import { registerLeaseRpc } from './pipe/handlers/lease.rpc';
 import { registerTaskPushRpc } from './pipe/handlers/taskPush.rpc';
 import { registerVerifyRpc } from './pipe/handlers/verify.rpc';
 import { registerFactoryRpc } from './factory/factoryHost';
@@ -1670,6 +1671,8 @@ registerFanOutRpc(rpcRouter, fanOutService, () => mainWindow, { getDaemonClient:
 registerRemoteSpawnRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteAnswerRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteApprovalRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
+// Named resource leases held by panes (lease tool): the daemon owns the table.
+registerLeaseRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 // To hand out for agent panes (MCP hand_out): read the list, add to it.
 registerHandOutRpc(rpcRouter, () => mainWindow);
 registerLedgerRpc(rpcRouter, () => mainWindow, {

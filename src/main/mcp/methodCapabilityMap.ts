@@ -680,6 +680,12 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'ledger.list':   { capability: 'ledger.read',  riskClass: 'a2a' },
   'ledger.update': { capability: 'ledger.write', riskClass: 'a2a' },
 
+  // --- Named resource leases (pipe/handlers/lease.rpc.ts) --- the holder is
+  // the calling pane (server-resolved); the list names panes fleet-wide.
+  'lease.claim':   { capability: 'lease.write', riskClass: 'a2a' },
+  'lease.release': { capability: 'lease.write', riskClass: 'a2a' },
+  'lease.list':    { capability: 'lease.read',  riskClass: 'a2a' },
+
   // pr_verdict (pipe/handlers/verify.rpc.ts). Only the bundled server calls
   // it (first-party lane); no plugin may declare it. The principal is stamped
   // from senderPtyId or the bot token.
@@ -858,6 +864,9 @@ export const CAPABILITY_RISK_CLASS: Record<string, RiskClass> = {
   // dialog wording is the a2a one; the capability ids stay distinct.
   'ledger.read':  'a2a',
   'ledger.write': 'a2a',
+  // Named resource leases — coordination between agents, so the a2a wording.
+  'lease.read':  'a2a',
+  'lease.write': 'a2a',
   // Task lifecycle — orchestration state again, so the dialog wording is the
   // a2a one; the capability ids stay distinct from ledger.*.
   'task.read':  'a2a',
@@ -954,6 +963,9 @@ export const CAPABILITY_EFFECT: Record<string, 'read' | 'write'> = {
   // Task ledger: list observes, update changes task status.
   'ledger.read':  'read',
   'ledger.write': 'write',
+  // Leases: list observes, claim / release change who holds a lock.
+  'lease.read':  'read',
+  'lease.write': 'write',
   // Task lifecycle: the git/gh views observe, everything else runs a gate,
   // patches a repository, pushes a branch or removes a worktree.
   'task.read':  'read',

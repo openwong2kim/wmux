@@ -811,6 +811,11 @@ export type RpcMethod =
   // task workspace); updates are authorized by the ledger's canActorSet.
   | 'ledger.list'
   | 'ledger.update'
+  // Named resource leases (pipe/handlers/lease.rpc.ts, shared/leases.ts): an
+  // advisory lock held by the calling pane, resolved server-side.
+  | 'lease.claim'
+  | 'lease.release'
+  | 'lease.list'
   // A verifier's PASS/FAIL on one PR head (pipe/handlers/verify.rpc.ts,
   // shared/prVerdict.ts); the principal is stamped from senderPtyId.
   | 'verify.recordVerdict'
@@ -1176,6 +1181,9 @@ export const ALL_RPC_METHODS = [
   'task.fanout.bringBack',
   'ledger.list',
   'ledger.update',
+  'lease.claim',
+  'lease.release',
+  'lease.list',
   'verify.recordVerdict',
   'fact.poll',
   'fact.emit',
