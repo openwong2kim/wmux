@@ -153,6 +153,17 @@ fn a_run_after_a_partial_utf8_sequence() {
     assert_same("3-byte", &by_runs(20, 3, &chunks), &by_chars(20, 3, &[Text("\u{d55c}xy")]));
 }
 
+/// A feed that completes a split character and ends inside another one
+/// still runs the bytes between them (here a BS), as the whole feed does.
+#[test]
+fn a_split_character_keeps_the_bytes_after_it() {
+    let whole: [&[u8]; 1] = [b"ab\xc3\xa9\x08\xed\x95\x9cx"];
+    let split: [&[u8]; 3] = [b"ab\xc3", b"\xa9\x08\xed\x95", b"\x9cx"];
+    let whole = by_runs(20, 3, &whole);
+    assert_eq!(crate::parity_support::screen(&whole)[0], "ab\u{d55c} x");
+    assert_same("split after the first byte", &by_runs(20, 3, &split), &whole);
+}
+
 #[test]
 fn rep_repeats_the_last_character_of_a_run() {
     check("REP", 20, 3, &["abc\x1b[3b"], &[Text("abcccc")]);
@@ -236,9 +247,9 @@ fn a_run_under_dec_line_drawing() {
     );
 }
 
-/// Random mixes of runs, wide and combining characters, motion, erases,
-/// modes and charsets, fed in random chunks. The chunks end on character
-/// boundaries; `a_run_after_a_partial_utf8_sequence` splits one.
+/// Random mixes of runs, wide characters and combining characters, motion,
+/// erases, modes and charsets, fed in random chunks that can split a
+/// character.
 #[test]
 fn random_mixes_match_input() {
     const STEPS: &[Step] = &[
@@ -285,21 +296,17 @@ fn random_mixes_match_input() {
     };
     for case in 0..400 {
         let steps: Vec<Step> = (0..40).map(|_| STEPS[next(STEPS.len())]).collect();
-        let text: String = steps
+        let bytes: Vec<u8> = steps
             .iter()
-            .map(|step| match step {
-                Text(s) | Bytes(s) => *s,
+            .flat_map(|step| match step {
+                Text(s) | Bytes(s) => s.bytes(),
             })
             .collect();
         let mut chunks: Vec<&[u8]> = Vec::new();
-        let mut rest = &text[..];
+        let mut rest = &bytes[..];
         while !rest.is_empty() {
-            let mut at = 1 + next(rest.len().min(24));
-            while !rest.is_char_boundary(at) {
-                at += 1;
-            }
-            let (chunk, tail) = rest.split_at(at);
-            chunks.push(chunk.as_bytes());
+            let (chunk, tail) = rest.split_at(1 + next(rest.len().min(24)));
+            chunks.push(chunk);
             rest = tail;
         }
         assert_same(&format!("mix {case}"), &by_runs(10, 4, &chunks), &by_chars(10, 4, &steps));
