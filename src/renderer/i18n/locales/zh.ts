@@ -2612,6 +2612,8 @@ export const zh = {
   'settings.factory.addBotRecipeOwnClient': "需要你自己的 OAuth 客户端。",
   'settings.factory.addBotRecipePlatform': "仅限 macOS 和 Linux：在 Windows 上机器人的工作者暂时无法使用连接。",
   'settings.factory.addBotRecipeSetup': "这里不会连接任何东西：添加后，机器人的资料会列出需要在 插件 › 连接器 中设置的内容。",
+  'settings.factory.addBotRecipeSkill': "附带 {skills} 技能；添加后在它的卡片上批准。",
+  'settings.factory.addBotRecipeSkills': "附带 {skills} 技能；添加后在各自的卡片上逐一批准。",
   'settings.factory.addBotJob': "职责",
   'settings.factory.addBotJobHint': "用你的话写下这个机器人做什么。可选：也可以在聊天中告诉它。",
   'settings.factory.addBotNamePlaceholder': "例如 Wmux Dev",

@@ -2071,6 +2071,8 @@ export const ko = {
   'settings.factory.addBotRecipeOwnClient': "내 OAuth 클라이언트가 필요해요.",
   'settings.factory.addBotRecipePlatform': "macOS와 Linux 전용: Windows에서는 봇 워커가 아직 연결을 쓸 수 없어요.",
   'settings.factory.addBotRecipeSetup': "여기서 연결되는 건 없어요. 추가한 뒤 봇 프로필에 플러그인 › 커넥터에서 할 일이 나와요.",
+  'settings.factory.addBotRecipeSkill': "{skills} 스킬이 함께 와요. 추가한 뒤 카드에서 승인해요.",
+  'settings.factory.addBotRecipeSkills': "{skills} 스킬이 함께 와요. 추가한 뒤 각각 카드에서 승인해요.",
   'settings.factory.addBotJob': "업무",
   'settings.factory.addBotJobHint': "이 봇이 할 일을 내 말로 적어요. 선택 사항: 채팅에서 알려줘도 돼요.",
   'settings.factory.addBotNamePlaceholder': "예: Wmux Dev",

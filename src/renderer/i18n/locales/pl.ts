@@ -2596,6 +2596,8 @@ export const pl = {
   'settings.factory.addBotRecipeOwnClient': "Wymaga własnego klienta OAuth.",
   'settings.factory.addBotRecipePlatform': "Tylko macOS i Linux: na Windows workery botów nie mogą jeszcze używać połączeń.",
   'settings.factory.addBotRecipeSetup': "Nic nie zostaje tu połączone: po dodaniu profil bota pokaże, co ustawić w Wtyczki › Łączniki.",
+  'settings.factory.addBotRecipeSkill': "Zawiera umiejętność {skills}; zatwierdzasz ją na jej karcie po dodaniu.",
+  'settings.factory.addBotRecipeSkills': "Zawiera umiejętności {skills}; każdą zatwierdzasz na jej karcie po dodaniu.",
   'settings.factory.addBotJob': "Zadanie",
   'settings.factory.addBotJobHint': "Co robi ten bot, twoimi słowami. Opcjonalnie: możesz mu to też powiedzieć na czacie.",
   'settings.factory.addBotNamePlaceholder': "np. Wmux Dev",
