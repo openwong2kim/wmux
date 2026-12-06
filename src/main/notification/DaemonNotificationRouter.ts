@@ -43,6 +43,9 @@ import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { agentDisplayToSlug } from '../pty/AgentDetector';
 import type { ChannelMessage } from '../../shared/channels';
 import type { ShellPromptChange } from '../../shared/shellPrompt';
+import type { ChatV2Agent } from '../../shared/chatv2/ipc';
+import { CHATV2_PANE_STATES_RPC, chatStatusAnnounced, type ChatPaneState } from '../../shared/chatv2/paneState';
+import { agentRow } from '../../shared/agentIdentity';
 import { noteShellPrompt } from '../shellPrompt/shellPromptMirror';
 
 // Mirrors PTYBridge.AGENT_EVENT_SUPPRESSION_MS — same dedup semantics across
@@ -70,6 +73,27 @@ const AT_PROMPT_MARKERS: ReadonlySet<string> = new Set([
 // The F5 rule (which statuses a settle edge must never overwrite) and the
 // settle itself live in turnSettle.ts, shared with the interrupt edge in
 // PTYBridge so the two cannot drift apart.
+
+/** #3275 — a chat pane's notification body, by status: a terminal agent's words, and a failed turn said plainly. */
+const CHAT_NOTIFICATION_BODY: Partial<Record<AgentStatus, string>> = {
+  awaiting_input: 'Awaiting input',
+  complete: 'Task finished',
+  error: 'The turn ended on an error',
+};
+
+/** #3275 — a chat pane's state, as the daemon's chat host publishes it (`source: 'chat'`). */
+interface ChatAgentEvent {
+  agent: string;
+  status: AgentStatus;
+  message?: string;
+  decision?: string;
+  chatAgent?: unknown;
+  chatHolds?: unknown;
+}
+
+function isChatAgent(value: unknown): value is ChatV2Agent {
+  return value === 'claude' || value === 'codex';
+}
 
 interface AgentEventPayload {
   agent: string;
@@ -242,6 +266,75 @@ export class DaemonNotificationRouter {
    * row even when a transcript line was already on the wire.
    */
   private readonly hookActivityPanes = new Set<string>();
+  /**
+   * #3275 — panes a chat-v2 chat holds, as its pane state says. Their anchor
+   * shell idles at its prompt the whole time: its byte, prompt and process
+   * edges are not the chat's, and must not settle or clear what it reports.
+   */
+  private readonly chatHeldPanes = new Set<string>();
+
+  /** Whether a chat-v2 chat holds the pane (its pane state). */
+  isChatHeld(ptyId: string): boolean {
+    return this.chatHeldPanes.has(ptyId);
+  }
+
+  /**
+   * #3275 — one chat pane's state into pane metadata (sidebar, Fleet, the tab),
+   * the way a terminal agent's status reaches it, and, for a change into
+   * needs-you, finished or error, the notification path under the same rules
+   * and settings (`announce`). A chat that lets go of the pane clears it.
+   */
+  private applyChatPaneState(ptyId: string, state: Omit<ChatPaneState, 'paneId'>, announce: { message: string } | null): void {
+    const win = this.getWindow();
+    const name = agentRow(state.agent)?.display ?? state.agent;
+    if (state.holds) this.chatHeldPanes.add(ptyId);
+    else this.chatHeldPanes.delete(ptyId);
+    this.forgetEndedTurn(ptyId);
+    broadcastMetadataUpdate(win, {
+      ptyId,
+      agentStatus: state.holds ? state.status : 'idle',
+      ...(state.holds ? { agentName: name, agentSlug: state.agent } : {}),
+      chatHolds: state.holds ? state.agent : '',
+      daemonTurnOpen: state.holds && state.status === 'running',
+    });
+    if (state.holds) this.lastAgentNameByPty.set(ptyId, name);
+    if (!announce || !state.holds || !chatStatusAnnounced(state.status)) return;
+    this.lastAgentEventAt.set(ptyId, Date.now());
+    dispatchNotification(
+      win,
+      ptyId,
+      {
+        type: 'agent',
+        title: `${name}: ${announce.message}`,
+        body: CHAT_NOTIFICATION_BODY[state.status] ?? '',
+        category: state.status === 'awaiting_input' ? 'approval' : 'agent-turn',
+      },
+      { ptyId },
+    );
+  }
+
+  /**
+   * #3275 — every pane a chat holds, read from the daemon on connect and when
+   * the renderer loads: metadata only, never a notification. A pane this
+   * router last saw held that the daemon no longer reports is let go of.
+   */
+  async replayChatPaneStates(): Promise<void> {
+    let panes: ChatPaneState[];
+    try {
+      const reply = (await this.daemonClient.rpc(CHATV2_PANE_STATES_RPC, {}, { timeoutMs: 5_000 })) as { ok?: unknown; panes?: unknown } | null;
+      if (!reply || reply.ok !== true || !Array.isArray(reply.panes)) return;
+      panes = reply.panes.filter((p): p is ChatPaneState => !!p && typeof p === 'object'
+        && typeof (p as ChatPaneState).paneId === 'string' && isChatAgent((p as ChatPaneState).agent)
+        && typeof (p as ChatPaneState).status === 'string' && (p as ChatPaneState).holds === true);
+    } catch {
+      return;
+    }
+    const held = new Set(panes.map((p) => p.paneId));
+    for (const ptyId of [...this.chatHeldPanes]) {
+      if (!held.has(ptyId)) this.applyChatPaneState(ptyId, { agent: 'claude', status: 'idle', holds: false }, null);
+    }
+    for (const pane of panes) this.applyChatPaneState(pane.paneId, pane, null);
+  }
   /**
    * #2673 — panes whose daemon turn ended while they were still printing. The
    * turn end could not settle them then (the tail would re-light the pane), so
@@ -740,6 +833,19 @@ export class DaemonNotificationRouter {
         const ev = payload.event as AgentEventPayload;
         if (!ev || typeof ev !== 'object') return;
 
+        // #3275 — a chat pane's state, from the daemon's chat host: presented as
+        // it is, without the hook/detector arbitration below (a chat has none).
+        if ((ev as { source?: unknown }).source === 'chat') {
+          const chat = ev as unknown as ChatAgentEvent;
+          if (!isChatAgent(chat.chatAgent) || typeof chat.status !== 'string') return;
+          this.applyChatPaneState(
+            payload.sessionId,
+            { agent: chat.chatAgent, status: chat.status, holds: chat.chatHolds === true },
+            chat.decision === 'emit' ? { message: typeof chat.message === 'string' ? chat.message : '' } : null,
+          );
+          return;
+        }
+
         // M1 replay — the metadata-only hook kinds (`decision:'activity'`).
         // None of them are emit-class: no toast, no lifecycle tee, no dedup
         // ledger, only the metadata funnel the renderer already consumes. Main's
@@ -1176,6 +1282,8 @@ export class DaemonNotificationRouter {
     // byte-offset log; this is the parallel projection for
     // workspaceId-scoped poll consumers).
     const onPrompt = (payload: { sessionId: string; event: unknown }) => {
+      // A chat's anchor shell sits at its prompt the whole time: no settle from its markers.
+      if (this.chatHeldPanes.has(payload.sessionId)) return;
       try {
         const ev = payload.event as { type?: string; exitCode?: number } | null;
         if (!ev || typeof ev !== 'object') return;
@@ -1253,6 +1361,8 @@ export class DaemonNotificationRouter {
 
     const onActive = (payload: { sessionId: string; agentName?: string }) => {
       noteByteActivity(payload.sessionId, false);
+      // A chat's anchor shell: its bytes are not the chat's turn.
+      if (this.chatHeldPanes.has(payload.sessionId)) return;
       try {
         // Daemon-mode twin of the PTYBridge.onActive gate: a pane whose bridge
         // reports turn starts has a better answer than this burst does, and an
@@ -1286,6 +1396,7 @@ export class DaemonNotificationRouter {
 
     const onIdle = (payload: { sessionId: string; preTurn?: boolean; agentMidTurn?: boolean }) => {
       noteByteActivity(payload.sessionId, true);
+      if (this.chatHeldPanes.has(payload.sessionId)) return;
       // Byte silence cannot end a daemon-owned agent turn. Also repair a
       // missed start edge instead of relying on the activity freshness TTL.
       // The turn's own end settles the pane if no output follows (onAgentTurn).
@@ -1476,6 +1587,7 @@ export class DaemonNotificationRouter {
       // The agent whose hooks owned the line is gone; the next one (a hookless
       // Codex in the same pane) may report from its transcript.
       this.hookActivityPanes.delete(payload.sessionId);
+      if (this.chatHeldPanes.has(payload.sessionId)) return;
       try {
         if (!payload.slug) return;
         const paneName = this.lastAgentNameByPty.get(payload.sessionId);
@@ -1499,6 +1611,7 @@ export class DaemonNotificationRouter {
     // Escape (recorded by PTYBridge.noteInterruptInput) as an interrupt; with
     // no recent Escape it is an old turn's row, reprinted by a redraw.
     const onAgentInterrupted = (payload: { sessionId: string }) => {
+      if (this.chatHeldPanes.has(payload.sessionId)) return;
       try {
         if (!recentlyEscaped(payload.sessionId, ESC_INTERRUPT_CONFIRM_MS, this.now())) return;
         clearEscapeKey(payload.sessionId);
@@ -1515,6 +1628,7 @@ export class DaemonNotificationRouter {
     // sidebar dot when the user closed a terminal intentionally (Codex P2).
     const onSessionEnd = (payload: { sessionId: string }) => {
       this.hookActivityPanes.delete(payload.sessionId);
+      this.chatHeldPanes.delete(payload.sessionId);
       this.forgetEndedTurn(payload.sessionId);
       try {
         broadcastMetadataUpdate(this.getWindow(), {

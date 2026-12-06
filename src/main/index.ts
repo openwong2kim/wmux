@@ -3259,6 +3259,8 @@ app.on('ready', async () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('daemon:connected', { replaced });
       }
+      // #3275 — what each chat holds, from the daemon (a restart included): metadata only.
+      void daemonNotificationRouter?.replayChatPaneStates();
       // Phase A — A7. Run the one-time legacy scrollback migration on
       // the first daemon-healthy transition. Idempotent — subsequent
       // calls (e.g. after respawn) return status=already-migrated and
@@ -3879,6 +3881,8 @@ function adoptMainWindow(win: BrowserWindow): void {
   win.webContents.on('did-finish-load', () => {
     didFailLoadCount = 0; // 로드 성공 — 백오프 카운터 리셋
     console.log('[Main] Page loaded successfully');
+    // #3275 — a reloaded renderer starts with empty pane maps: the chats' states again.
+    void daemonNotificationRouter?.replayChatPaneStates();
   });
 }
 
