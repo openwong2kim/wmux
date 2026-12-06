@@ -2569,7 +2569,10 @@ registerLeaseTool(server, {
 // wmux_search_history: turns of this workspace's panes (src/mcp/historySearch.ts).
 registerHistorySearchTool(server, {
   sendRpc: (method, params) => sendRpc(method, params),
-  resolveWorkspaceId: requireWorkspaceId,
+  // Only identities main can verify install a claim here (a walk hit, or a
+  // WSL pane main attested); claim:false never creates a workspace for a
+  // caller outside every pane, which main then refuses.
+  resolveWorkspaceId: () => requireBrowserWorkspaceId({ claim: false }),
   // The workspace is the claim's, so a call the server cannot tie to its pane
   // (a shared Codex server without thread attribution) must not search it.
   refuseUnattributed: () =>

@@ -26,15 +26,19 @@ function session(id: string, opts: { state?: string; createdAt?: string; cwd?: s
 const user = (id: string, text: string, ts = NOW - 1000): TurnEvent => ({ kind: 'user_text', id, text, ts } as TurnEvent);
 const said = (id: string, text: string, ts = NOW - 900): TurnEvent => ({ kind: 'assistant_text', id, text, ts } as TurnEvent);
 
-/** A transcript read newest page first, one event per line, line ends 100 apart. */
-function fileSource(events: TurnEvent[], pageSize = 1000): TurnSource {
+/**
+ * A transcript read newest page first, one event per line, line ends 100
+ * apart. `before` starts the read there, as the projector's window does.
+ */
+function fileSource(events: TurnEvent[], pageSize = 1000, before?: number): TurnSource {
   const ends = events.map((_, i) => (i + 1) * 100);
-  let upto = events.length;
+  let upto = before === undefined ? events.length : ends.filter((end) => end <= before).length;
+  const readableEnd = events.length * 100;
   return {
     kind: 'file',
     next: () => {
       const from = Math.max(0, upto - pageSize);
-      const page = { events: events.slice(from, upto), lineEnds: ends.slice(from, upto), bytes: (upto - from) * 100, done: from === 0 };
+      const page = { events: events.slice(from, upto), lineEnds: ends.slice(from, upto), bytes: (upto - from) * 100, done: from === 0, readableEnd };
       upto = from;
       return page;
     },
@@ -49,7 +53,7 @@ function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcript
   const refs = over.refs ?? createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW);
   const handle = createHistorySearch({
     sessions: () => sessions,
-    turns: async (id, window) => { over.windows?.push(window); return transcripts[id] ? fileSource(transcripts[id]) : { kind: 'skip', reason: 'none' }; },
+    turns: async (id, window) => { over.windows?.push(window); return transcripts[id] ? fileSource(transcripts[id], 1000, window?.before) : { kind: 'skip', reason: 'none' }; },
     ...(over.destroyed ? { destroyed: over.destroyed } : {}),
     destroyedTurns: async (id) => {
       over.reads?.push(id);
@@ -183,6 +187,25 @@ describe('history refs', () => {
     windows.length = 0;
     await handle({ ...scopeA, ref });
     expect(windows).toEqual([{ before: 400 + 256 * 1024 }]);
+  });
+
+  it("reads forward for a turn's tail that lies past the first window", async () => {
+    const tools = Array.from({ length: 3000 }, (_, i) => ({ kind: 'tool_use', id: `t${i}`, name: 'Read', input: {} } as unknown as TurnEvent));
+    const long = [user('u1', 'find the needle'), said('n1', 'looking for the needle'), ...tools, said('done', 'here is the answer'), user('u2', 'next')];
+    const { handle } = setup({ sessions, transcripts: { a1: long } });
+    const turn = (await handle({ ...scopeA, ref: await refFor(handle, 'looking for the needle') })) as HistoryTurnAnswer;
+    expect(turn.messages.map((m) => m.text)).toEqual(['find the needle', 'looking for the needle', 'here is the answer']);
+    expect(turn.truncated).toBe(false);
+  });
+
+  it('budgets turn text by its escaped size, keeping a cut message', async () => {
+    const heavy = [user('u1', 'needle please'), said('a1', '\\\n'.repeat(15_000))]; // 30 kB raw: fits, but twice that once escaped
+    const { handle } = setup({ sessions, transcripts: { a1: heavy } });
+    const turn = (await handle({ ...scopeA, ref: await refFor(handle, 'needle please') })) as HistoryTurnAnswer;
+    expect(turn.truncated).toBe(true);
+    expect(turn.messages).toHaveLength(2);
+    const escaped = turn.messages.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m.text), 'utf8') - 2, 0);
+    expect(escaped).toBeLessThanOrEqual(HISTORY_TURN_BYTES);
   });
 
   it('cuts a long turn at the byte cap on a code point boundary', async () => {
@@ -319,6 +342,26 @@ describe('closed panes whose session was destroyed', () => {
     const { handle } = setup({ sessions: [session('z')], destroyed: records(), history: () => history });
     const r = asSearch(await handle({ workspaceId: 'ws-a', live: ['z'], closed: ['no-record'], query: 'billing tables', scope: 'sessions' }));
     expect(r.results.map((h) => [h.paneId, h.alive])).toEqual([['no-record', false]]);
+  });
+
+  it("drops a closed pane's hits when its file turns out to be replaced mid-read", async () => {
+    const pages = [
+      { events: [user('late', 'rotate-zebra late')], lineEnds: [300], bytes: 100, done: false },
+      { events: [], lineEnds: [], bytes: 0, done: true, replaced: true as const },
+    ];
+    const handle = createHistorySearch({
+      sessions: () => [session('z')],
+      turns: async () => ({ kind: 'skip', reason: 'none' }),
+      destroyed: records(),
+      destroyedTurns: async () => ({ kind: 'file', next: () => pages.shift() ?? null }),
+      slots: new SearchSlots(),
+      admission: new SearchAdmission(() => NOW, 100, 1, 4),
+      refs: createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW),
+      now: () => NOW,
+    });
+    const r = asSearch(await handle({ ...scopeZ, query: 'rotate-zebra' }));
+    expect(r.results).toEqual([]);
+    expect(r.truncated).toBe(true);
   });
 
   it('refuses a ref whose createdAt does not match the record', async () => {

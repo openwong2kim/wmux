@@ -480,6 +480,10 @@ const searchSlots = new SearchSlots();
 // Panes closed while this daemon runs, for wmux_search_history (in memory only).
 const destroyedSessions = new DestroyedSessions();
 let destroyedTranscripts: TranscriptProjector | null = null;
+// The transcript binding a pane closing over RPC had before its Codex relay
+// was retired (the relay's selection is gone by the time the session is).
+const closingBindings = new Map<string, ResumeBinding>();
+let currentTranscriptBinding: ((id: string) => ResumeBinding | undefined) | null = null;
 function recordHistory(work: (store: RunHistoryStore) => void): void {
   try { work(getRunHistory()); }
   catch (error) { log('warn', 'Phone run history could not be saved:', error); }
@@ -3110,6 +3114,8 @@ function registerRpcHandlers(
     // emits nothing — drop any pending supervised restart explicitly.
     paneSupervisor.disarm(p.id);
 
+    const closing = currentTranscriptBinding?.(p.id);
+    if (closing) closingBindings.set(p.id, closing);
     await codexPaneRelays.retire(p.id);
     let captured: CapturedTree | null = null;
     const live = p.killTree === true ? sessionManager.getSession(p.id)?.meta : undefined;
@@ -3123,6 +3129,8 @@ function registerRpcHandlers(
       // Nothing killed: the captured tree runs on (POSIX: thawed).
       captured?.release();
       throw err;
+    } finally {
+      closingBindings.delete(p.id);
     }
     const tree = p.killTree === true ? (captured ? await captured.kill() : { ok: true as const, killed: [] }) : undefined;
 
@@ -4892,6 +4900,7 @@ function registerRpcHandlers(
     });
     // A4 — subscriptions are keyed by (clientId, sessionId), so a renderer that
     // reloads without unsubscribing must not leave its watchers behind.
+    currentTranscriptBinding = resolveTranscriptBinding;
     const projectorForClose = transcriptProjector;
     pipeServer.onClientClose((clientId) => projectorForClose.dropClient(clientId));
     // A closed pane's transcript binding, taken while its session is still held.
@@ -4903,7 +4912,7 @@ function registerRpcHandlers(
     const recordDestroyedSession = (id: string): void => {
       const managed = sessionManager.getSession(id);
       if (!managed || isBrainPty({ id, env: managed.meta.env })) return;
-      const binding = resolveTranscriptBinding(id);
+      const binding = closingBindings.get(id) ?? resolveTranscriptBinding(id);
       if (!binding?.transcriptPath) return;
       let size: number;
       try { size = fs.statSync(binding.transcriptPath).size; } catch { return; }

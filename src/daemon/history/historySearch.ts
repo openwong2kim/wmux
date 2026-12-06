@@ -230,6 +230,20 @@ function saidText(event: TurnEvent): HistoryTurnMessage | null {
   return null;
 }
 
+/** UTF-8 bytes of `text` once JSON-escaped, without the quotes. */
+function escapedBytes(text: string): number {
+  return utf8Bytes(JSON.stringify(text)) - 2;
+}
+
+/** The longest prefix of `text` whose escaped size fits `budget`, never splitting a code point. */
+function fitEscaped(text: string, budget: number): string {
+  let cut = truncateUtf8(text, budget);
+  for (let size = escapedBytes(cut); size > budget && cut; size = escapedBytes(cut)) {
+    cut = truncateUtf8(cut, Math.max(0, Math.floor((utf8Bytes(cut) * budget) / size) - 1));
+  }
+  return cut;
+}
+
 export function createHistorySearch(deps: HistorySearchDeps) {
   const limits = deps.limits ?? SEARCH_LIMITS;
   // runSearch needs a cursor codec; this answer never pages, so its cursors are dropped.
@@ -314,7 +328,7 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       results,
       // A pane with no conversation to read (a plain shell) is not a gap.
       truncated: cut || response.truncated || response.nextCursor !== null
-        || response.coverage.skippedSessions.some((s) => s.reason === 'budget' || s.reason === 'unreadable'),
+        || response.coverage.skippedSessions.some((s) => s.reason === 'budget' || s.reason === 'unreadable' || s.reason === 'replaced'),
       searchedPanes: response.coverage.searchedSessions,
       skippedCount: response.coverage.skippedSessions.length,
     };
@@ -329,14 +343,15 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     let events: TurnEvent[] = [];
     let ends: number[] = [];
     let complete = true;
+    const deadline = deps.now() + limits.budgetMs;
+    let read = 0;
+    let readableEnd: number | undefined;
     if (source.kind === 'page') {
       events = source.events;
       ends = events.map(() => -1);
     } else {
       // Pages arrive newest first; they are joined once at the end.
       const pages: TurnPage[] = [];
-      const deadline = deps.now() + limits.budgetMs;
-      let read = 0;
       let found = false;
       complete = false;
       for (let first = true; ; first = false) {
@@ -344,9 +359,10 @@ export function createHistorySearch(deps: HistorySearchDeps) {
         if (!first) await yieldToLoop();
         let page: TurnPage | null;
         try { page = await source.next(); } catch { page = null; }
-        if (!page) return historyError('STALE_REF', "that pane's conversation cannot be read now");
+        if (!page || page.replaced) return historyError('STALE_REF', "that pane's conversation cannot be read now");
         pages.push(page);
         read += page.bytes;
+        readableEnd ??= page.readableEnd;
         if (page.done) { complete = true; break; }
         const at = page.events.findIndex((event, i) => event.id === ref.e && page.lineEnds[i] === ref.p);
         if (at !== -1) found = true;
@@ -360,6 +376,31 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     }
     const target = events.findIndex((event, i) => event.id === ref.e && (ref.p === -1 || ends[i] === ref.p));
     if (target === -1) return historyError('STALE_REF', 'that turn is no longer where the ref points; search again');
+    // The turn's tail may lie past the first window (long tool output before
+    // the answer): read forward a page at a time until the next user message,
+    // the end of what may be read, or the read budget.
+    let tailCut = false;
+    if (source.kind === 'file' && ref.p >= 0) {
+      const reader = readerFor(destroyedIds);
+      let upper = ref.p + TAIL_BYTES;
+      const nextUser = () => events.slice(target + 1).some((event) => event.kind === 'user_text');
+      while (!nextUser() && readableEnd !== undefined && upper < readableEnd) {
+        if (read >= limits.sessionBytes || deps.now() >= deadline) { tailCut = true; break; }
+        await yieldToLoop();
+        upper += TAIL_BYTES;
+        const more = await reader(pane.sessionId, { before: upper }).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
+        if (more.kind !== 'file') { tailCut = true; break; }
+        let page: TurnPage | null;
+        try { page = await more.next(); } catch { page = null; }
+        if (!page) { tailCut = true; break; }
+        if (page.replaced) return historyError('STALE_REF', "that pane's conversation cannot be read now");
+        read += page.bytes;
+        const last = ends[ends.length - 1] ?? ref.p;
+        page.events.forEach((event, i) => {
+          if (page.lineEnds[i] > last) { events.push(event); ends.push(page.lineEnds[i]); }
+        });
+      }
+    }
     let start = target;
     while (start > 0 && events[start].kind !== 'user_text') start -= 1;
     const startsEarlier = events[start].kind !== 'user_text' && !complete;
@@ -367,13 +408,14 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     while (end < events.length && events[end].kind !== 'user_text') end += 1;
     const messages: HistoryTurnMessage[] = [];
     let budget = HISTORY_TURN_BYTES;
-    let truncated = false;
+    let truncated = tailCut;
     for (const event of events.slice(start, end)) {
       const message = saidText(event);
       if (!message) continue;
-      const size = utf8Bytes(message.text);
+      // Counted as it goes on the wire: JSON escaping can double a text's size.
+      const size = escapedBytes(message.text);
       if (size > budget) {
-        const text = truncateUtf8(message.text, budget);
+        const text = fitEscaped(message.text, budget);
         if (text) messages.push({ ...message, text });
         truncated = true;
         break;

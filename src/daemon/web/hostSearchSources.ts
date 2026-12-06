@@ -174,9 +174,14 @@ export async function resolveTurnSource(
       pending = null;
       if (!read.ok) return null;
       const { page, lineEnds } = read;
+      // Checked on every page, not only the first: the file may shrink between them.
+      if (window.endAt !== undefined && page.cursor.fileSize < window.endAt) {
+        return { events: [], lineEnds: [], bytes: 0, done: true, replaced: true };
+      }
       const bytes = Math.max(0, before - page.cursor.headOffset);
       before = page.cursor.headOffset;
-      return { events: page.events, lineEnds, bytes, done: page.cursor.headOffset <= 0 };
+      const readableEnd = window.endAt === undefined ? page.cursor.fileSize : Math.min(window.endAt, page.cursor.fileSize);
+      return { events: page.events, lineEnds, bytes, done: page.cursor.headOffset <= 0, readableEnd };
     },
     // `dir=back` from here answers the window ending just past the hit's line.
     cursorFor: (lineEnd) => cursorFor(lineEnd, fileSize),

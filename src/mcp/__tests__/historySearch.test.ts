@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { runHistorySearchTool } from '../historySearch';
 
 describe('wmux_search_history tool', () => {
@@ -23,5 +25,13 @@ describe('wmux_search_history tool', () => {
     const r = await runHistorySearchTool({ query: 'jwt' }, { sendRpc, refuseUnattributed: async () => { throw new Error('shared server'); } });
     expect(r.isError).toBe(true);
     expect(sendRpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('wmux_search_history registration', () => {
+  it('resolves identity like the browser tools: an attested WSL claim is installed, no workspace is created', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'index.ts'), 'utf8');
+    const block = src.slice(src.indexOf('registerHistorySearchTool(server, {'), src.indexOf('registerHistorySearchTool(server, {') + 900);
+    expect(block).toMatch(/resolveWorkspaceId: \(\) => requireBrowserWorkspaceId\(\{ claim: false \}\)/);
   });
 });
