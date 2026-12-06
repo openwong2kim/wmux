@@ -5452,6 +5452,8 @@ export const zh = {
   'botReach.reachProgramDetail': "在工作者的命令沙箱之外。",
   'botReach.reachNetwork': "把工作者交给它的内容发送到 {host}",
   'botReach.reachKey': "使用你为它保存的密钥",
+  'botReach.reachNetworkUnknown': "通过网络发送工作者交给它的内容",
+  'botReach.refused': "无法打开。请重试。",
   'botReach.reachSignedIn': "以你的身份在 {service} 上操作",
   'botReach.reachToolsOpen': "除你屏蔽的之外的所有工具，包括以后新增的",
   'botReach.reachToolsListed': "仅限你选择的工具（{count} 个）",

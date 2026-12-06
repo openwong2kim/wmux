@@ -6670,6 +6670,8 @@ export const pl = {
   'botReach.reachProgramDetail': "Poza piaskownicą poleceń workerów.",
   'botReach.reachNetwork': "Wysyła to, co przekażą mu workerzy, do {host}",
   'botReach.reachKey': "Działa z kluczami, które dla niego zapisałeś",
+  'botReach.reachNetworkUnknown': "Wysyła przez sieć to, co przekażą mu workerzy",
+  'botReach.refused': "Nie udało się go włączyć. Spróbuj ponownie.",
   'botReach.reachSignedIn': "Działa jako Ty w {service}",
   'botReach.reachToolsOpen': "Każde narzędzie poza zablokowanymi, także te dodane później",
   'botReach.reachToolsListed': "Tylko wybrane narzędzia ({count})",

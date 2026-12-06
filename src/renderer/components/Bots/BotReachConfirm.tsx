@@ -31,15 +31,18 @@ export function tickNeedsConfirm(c: ReachConnector): boolean {
 function rowText(line: BotReachLine, t: T, bot: string): { title: string; detail?: string } {
   const { id, values } = botReachLineCopy(line);
   const vars = { ...values, bot };
-  const title = t(`botReach.${id}`, vars);
+  // A remote whose URL names no host still says it sends over the network.
+  const title = line.kind === 'network' && !line.host ? t('botReach.reachNetworkUnknown') : t(`botReach.${id}`, vars);
   return line.kind === 'program' ? { title, detail: t('botReach.reachProgramDetail') } : { title };
 }
 
-export function BotReachConfirm({ t, connector, connectionName, botName, onConfirm, onCancel, onEdit }: {
+export function BotReachConfirm({ t, connector, connectionName, botName, refused, onConfirm, onCancel, onEdit }: {
   t: T;
   connector: ReachConnector;
   connectionName: string;
   botName: string;
+  /** Why the last Turn on was refused (the dialog stays open). */
+  refused?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
   /** Open the connection's own dialog (offered with the advice). */
@@ -68,6 +71,7 @@ export function BotReachConfirm({ t, connector, connectionName, botName, onConfi
               );
             })}
           </ul>
+          {refused && <p role="alert" data-testid="bot-reach-refused" className="m-0 text-[12px] text-[var(--text-sub)]">{refused}</p>}
           {advice.open && advice.fixes.length > 0 && (
             <div className="flex flex-col gap-1" data-testid="bot-reach-advice">
               <span className="text-[13px] font-medium text-[var(--text-main)]">{t('botReach.adviceHeading')}</span>

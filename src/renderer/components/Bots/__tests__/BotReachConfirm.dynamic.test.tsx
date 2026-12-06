@@ -10,6 +10,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { loadLocale, t } from '../../../i18n';
 import { en } from '../../../i18n/locales/en';
 import { ko } from '../../../i18n/locales/ko';
+import { pl } from '../../../i18n/locales/pl';
+import { zh } from '../../../i18n/locales/zh';
 import { CONNECTOR_PRESETS } from '../../../../shared/botConnectorPresets';
 import type { ConnectorView } from '../../../../shared/botConnector';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
@@ -107,9 +109,24 @@ describe('the reach confirm on a connection tick', () => {
     expect(port.save).toHaveBeenCalledTimes(1);
   });
 
-  it('has its words in en and ko', () => {
+  it('keeps the dialog open with the reason when Turn on is refused', async () => {
+    port.setOffForBot.mockResolvedValueOnce({ ok: false, code: 'invalid', message: 'refused by main' });
+    await render();
+    await act(async () => box('ca').click());
+    await act(async () => (document.querySelector('[data-testid="bot-reach-confirm-on"]') as HTMLElement).click());
+    expect(dialog()).not.toBeNull();
+    expect(document.querySelector('[data-testid="bot-reach-refused"]')?.textContent).toBe('refused by main');
+  });
+
+  it('has its words, with the same placeholders, in en, ko, pl and zh', () => {
+    const holes = (v: string) => [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
     const keys = Object.keys(en).filter((k) => k.startsWith('botReach.'));
     expect(keys.length).toBeGreaterThan(10);
-    for (const k of keys) expect((ko as Record<string, string>)[k], k).toBeTruthy();
+    for (const [loc, dict] of Object.entries({ ko, pl, zh }) as [string, Record<string, string>][]) {
+      for (const k of keys) {
+        expect(dict[k], `${loc} ${k}`).toBeTruthy();
+        expect(holes(dict[k]), `${loc} ${k}`).toBe(holes((en as Record<string, string>)[k]));
+      }
+    }
   });
 });

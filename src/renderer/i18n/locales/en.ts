@@ -6742,6 +6742,8 @@ export const en = {
   'botReach.reachProgramDetail': "Outside the workers' command sandbox.",
   'botReach.reachNetwork': "Sends what the workers give it to {host}",
   'botReach.reachKey': "Acts with the keys you stored for it",
+  'botReach.reachNetworkUnknown': "Sends what the workers give it over the network",
+  'botReach.refused': "It could not be turned on. Try again.",
   'botReach.reachSignedIn': "Acts as you on {service}",
   'botReach.reachToolsOpen': "Every tool except the ones you blocked, and any it adds later",
   'botReach.reachToolsListed': "Only the tools you picked ({count})",

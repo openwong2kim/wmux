@@ -6323,6 +6323,8 @@ export const ko = {
   'botReach.reachProgramDetail': "워커의 명령 샌드박스 밖에서요.",
   'botReach.reachNetwork': "워커가 넘긴 내용을 {host}(으)로 보내요",
   'botReach.reachKey': "이 연결에 저장한 키로 동작해요",
+  'botReach.reachNetworkUnknown': "워커가 넘긴 내용을 네트워크로 보내요",
+  'botReach.refused': "켜지 못했어요. 다시 시도해 주세요.",
   'botReach.reachSignedIn': "{service}에서 나로서 동작해요",
   'botReach.reachToolsOpen': "막아 둔 것을 뺀 모든 도구, 나중에 추가되는 도구까지",
   'botReach.reachToolsListed': "고른 도구만 ({count}개)",
