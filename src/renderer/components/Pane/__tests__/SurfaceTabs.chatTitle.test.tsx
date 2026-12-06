@@ -69,7 +69,27 @@ describe('SurfaceTabs — a chat tab is named after its agent', () => {
       return container.querySelector('input');
     };
     act(() => setKnownBinding(PTY, binding({ agent: 'codex' })));
-    expect(renameField()?.value).toBe(agentRow('codex')!.display);
+    // Left unchanged, the agent's name is not written as the tab's own (it would stop following the chat);
+    // an edited name is.
+    const renamed: string[] = [];
+    const realRename = useStore.getState().renameSurface;
+    act(() => useStore.setState({ renameSurface: (_id: string, name: string) => { renamed.push(name); } }));
+    try {
+      const field = renameField()!;
+      expect(field.value).toBe(agentRow('codex')!.display);
+      act(() => { field.blur(); });
+      expect(container.querySelector('input')).toBeNull();
+      expect(renamed).toEqual([]);
+      const edited = renameField()!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(edited, 'my chat');
+        edited.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => { edited.blur(); });
+      expect(renamed).toEqual(['my chat']);
+    } finally {
+      act(() => useStore.setState({ renameSurface: realRename }));
+    }
     act(() => { root.unmount(); });
     container.remove();
     act(() => setKnownBinding(PTY, binding({ status: 'handed-off' })));

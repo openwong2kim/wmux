@@ -683,12 +683,16 @@ export default function SurfaceTabs({
     }
   }, [editingId]);
 
+  /** The chat's agent name a rename started from, when it did: committed unchanged, it is no name of the person's. */
+  const chatPrefillRef = useRef<string | null>(null);
   const startRename = useCallback((s: Surface) => {
     // Suppress the rename that a double-click would trigger right after a drag.
     if (Date.now() - dragStartTimeRef.current < 300) return;
     tabRenameCancelRef.current = false;
     // What the tab shows: a chat's agent name while it holds the tab, not its anchor shell's title (#3275).
-    setEditName(chatTabLabel(s, chatViewEnabled) ?? (s.title || ''));
+    const chatLabel = chatTabLabel(s, chatViewEnabled);
+    chatPrefillRef.current = chatLabel ?? null;
+    setEditName(chatLabel ?? (s.title || ''));
     setEditingId(s.id);
   }, [chatViewEnabled]);
 
@@ -699,6 +703,11 @@ export default function SurfaceTabs({
       return;
     }
     const trimmed = editName.trim();
+    // The chat's own label left as it was: the tab keeps following the chat, not frozen on that agent.
+    if (chatPrefillRef.current !== null && trimmed === chatPrefillRef.current) {
+      setEditingId(null);
+      return;
+    }
     if (trimmed) renameSurface(surfaceId, trimmed);
     else resetSurfaceTitle(surfaceId);
     setEditingId(null);
