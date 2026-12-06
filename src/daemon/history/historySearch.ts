@@ -433,13 +433,16 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     let tailCut = false;
     if (source.kind === 'file' && ref.p >= 0) {
       const reader = readerFor([pane], destroyedIds);
-      let upper = ref.p + TAIL_BYTES;
       const nextUser = () => events.slice(target + 1).some((event) => event.kind === 'user_text');
-      while (!nextUser() && readableEnd !== undefined && upper < readableEnd) {
+      const lastEnd = () => ends[ends.length - 1] ?? ref.p;
+      while (!nextUser() && readableEnd !== undefined && lastEnd() < readableEnd) {
         if (read >= limits.sessionBytes || deps.now() >= deadline) { tailCut = true; break; }
         await yieldToLoop();
-        upper += TAIL_BYTES;
-        const reopened = await inTime(reader(pane.sessionId, { before: upper }).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' })));
+        // Each window starts one byte before the last line already read: the
+        // reader drops a window's first (partial) line, which is then only
+        // that line's newline, so no line falls between two windows.
+        const last = lastEnd();
+        const reopened = await inTime(reader(pane.sessionId, { before: last - 1 + TAIL_BYTES }).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' })));
         if (!reopened || reopened.value.kind !== 'file') { tailCut = true; break; }
         const more = reopened.value;
         const next = await inTime(Promise.resolve().then(() => more.next()).catch(() => null));
@@ -447,10 +450,11 @@ export function createHistorySearch(deps: HistorySearchDeps) {
         if (!page) { tailCut = true; break; }
         if (page.replaced) return historyError('STALE_REF', "that pane's conversation cannot be read now");
         read += page.bytes;
-        const last = ends[ends.length - 1] ?? ref.p;
         page.events.forEach((event, i) => {
           if (page.lineEnds[i] > last) { events.push(event); ends.push(page.lineEnds[i]); }
         });
+        // A record longer than a window completes no line in it: stop and say so.
+        if (lastEnd() === last) { tailCut = true; break; }
       }
     }
     let start = target;

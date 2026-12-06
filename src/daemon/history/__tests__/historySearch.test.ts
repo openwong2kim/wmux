@@ -453,3 +453,58 @@ describe('closed-pane record identity, the turn cap and the read deadline', () =
     expect(await handle({ workspaceId: 'ws-a', live: ['a1'], closed: [], ref: r.results[0].ref })).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
   });
 });
+
+/**
+ * A transcript of byte-sized lines read like the projector reads it: a window
+ * of TAIL bytes ending at `before`, its first line dropped unless it starts at
+ * 0 (the seek lands inside a line), and a line that crosses `before` dropped.
+ */
+function byteSource(lines: Array<{ event: TurnEvent; bytes: number }>, before?: number): TurnSource {
+  const TAIL = 256 * 1024;
+  const starts: number[] = [];
+  let total = 0;
+  for (const line of lines) { starts.push(total); total += line.bytes; }
+  let cur = before === undefined ? total : Math.min(before, total);
+  return {
+    kind: 'file',
+    next: () => {
+      const winStart = Math.max(0, cur - TAIL);
+      const picked = lines.map((line, i) => ({ line, start: starts[i], end: starts[i] + line.bytes }))
+        .filter((l) => (winStart === 0 ? l.start >= 0 : l.start > winStart) && l.end <= cur);
+      const head = picked.length ? picked[0].start : winStart;
+      const page = { events: picked.map((l) => l.line.event), lineEnds: picked.map((l) => l.end), bytes: cur - head, done: winStart === 0, readableEnd: total };
+      cur = head;
+      return page;
+    },
+  };
+}
+
+describe("a turn's tail read across window edges", () => {
+  it('keeps a line that crosses the edge between two forward windows', async () => {
+    const TAIL = 256 * 1024;
+    const tool = (i: number) => ({ kind: 'tool_use', id: `t${i}`, name: 'Read', input: {} } as unknown as TurnEvent);
+    // The answer line starts 50 bytes before the first window's end (ref + TAIL).
+    const lines = [
+      { event: user('u1', 'find the needle'), bytes: 100 },
+      { event: said('n1', 'looking for the needle'), bytes: 100 },
+      ...Array.from({ length: 262 }, (_, i) => ({ event: tool(i), bytes: 1000 })),
+      { event: tool(999), bytes: 94 },
+      { event: said('done', 'here is the answer'), bytes: 100 },
+      { event: user('u2', 'next question'), bytes: 100 },
+      // More conversation after, so no window is clamped to the end of the file.
+      ...Array.from({ length: 300 }, (_, i) => ({ event: tool(2000 + i), bytes: 1000 })),
+    ];
+    expect(lines.reduce((n, l) => n + l.bytes, 0)).toBeGreaterThan(200 + TAIL);
+    const handle = createHistorySearch({
+      sessions: () => [session('a1')],
+      turns: async (_id, window) => byteSource(lines, window?.before),
+      slots: new SearchSlots(), admission: new SearchAdmission(() => NOW, 100, 1, 4),
+      refs: createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW), now: () => NOW,
+    });
+    const scope = { workspaceId: 'ws-a', live: ['a1'], closed: [] };
+    const r = asSearch(await handle({ ...scope, query: 'looking for the needle' }));
+    const turn = (await handle({ ...scope, ref: r.results[0].ref })) as HistoryTurnAnswer;
+    expect(turn.messages.map((m) => m.text)).toEqual(['find the needle', 'looking for the needle', 'here is the answer']);
+    expect(turn.truncated).toBe(false);
+  });
+});
