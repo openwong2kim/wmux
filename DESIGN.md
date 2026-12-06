@@ -737,7 +737,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
   Switch "Tidy its notes at night" (on by default for the subscription,
   off for a Claude API key), a muted hint (the 3–6 AM window, one short
-  call, rules and approved notes never touched, every tidy-up undoable;
+  call, rules and approved notes never touched, the latest tidy-up undoable;
   after auto-off, a muted line saying so instead), then a muted "Last
   tidied {time} · N changes" with a muted Review text button, and a
   secondary "Tidy now" ("Tidying…" while it runs). An applied tidy-up is

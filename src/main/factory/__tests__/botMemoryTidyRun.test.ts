@@ -178,6 +178,36 @@ describe('a tidy-up run', () => {
   });
 });
 
+describe('the undo row as written', () => {
+  it('counts only once the notes read as the run left them, and undoes only the reviewed run', async () => {
+    writeNotes(NOTES);
+    const rowFile = tidyRowFile(dir, BOT)!;
+    // A run stopped between its row and its notes: the notes never changed.
+    fs.writeFileSync(rowFile, JSON.stringify({ at: 5, ops: [{ kind: 'merge', originals: ['x a', 'y b'], text: 'The owner reviews in the morning.' }], pending: 'not-these-notes' }));
+    expect(readTidyRow(dir, BOT)).toBeNull();
+    expect(undoTidyRun(dir, BOT)).toMatchObject({ ok: false });
+    expect(notes()).toEqual(NOTES);
+    await runner().r.runNow(BOT);
+    const row = readTidyRow(dir, BOT)!;
+    expect(row).not.toHaveProperty('pending');
+    expect(undoTidyRun(dir, BOT, row.at + 1)).toMatchObject({ ok: false });
+    expect(undoTidyRun(dir, BOT, row.at)).toMatchObject({ ok: true, undone: 1 });
+  });
+
+  it('records nothing for a bot deleted during the call, and skips a bot that woke meanwhile', async () => {
+    writeNotes(NOTES);
+    const h = runner();
+    h.r = new TidyRunner({ ...((h.r as unknown as { deps: TidyRunDeps }).deps), ask: async () => { h.setBot(null); return 'not json'; } });
+    await h.r.run(BOT, 'n');
+    expect(fs.existsSync(path.join(dir, 'factory', 'memory-tidy.json'))).toBe(false);
+    let woke = false;
+    let asked = 0;
+    const w = runner({ launch: async () => { woke = true; return { kind: 'run', env: {}, accountId: null }; }, busy: () => woke, ask: async () => { asked += 1; return MERGE; } });
+    await w.r.run(BOT, 'n');
+    expect(asked).toBe(0);
+  });
+});
+
 describe('the nightly pass', () => {
   it('runs a due bot once a night, catches up once, and leaves unchanged notes alone', async () => {
     writeNotes(NOTES);

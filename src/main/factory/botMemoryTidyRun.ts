@@ -254,14 +254,14 @@ export class TidyRunner {
     if (!dir) return { ok: false, error: 'The memory is not running yet.' };
     this.runningIds.add(botId);
     this.deps.changed(botId);
-    const record = (outcome: TidyOutcome, seenHash?: string): TidyRunResult => {
+    const record = (outcome: TidyOutcome, seenHash?: string, counted = !manual): TidyRunResult => {
+      // A bot deleted meanwhile: its state is gone, and stays gone.
+      const bot = this.deps.bot(botId);
+      if (!bot) return { ok: true, outcome: 'skipped' };
       try {
         // Only a nightly run's call or answer failing counts toward auto-off.
-        const turnedOff = recordTidyOutcome(dir, botId, outcome, this.deps.now(), night, seenHash, !manual);
-        if (turnedOff) {
-          const bot = this.deps.bot(botId);
-          if (bot) this.deps.post(bot, { title: 'Stopped tidying its notes after several failed nights; turn it on again in Memory upkeep.', notice: { code: 'memory.tidyOff', args: {} } });
-        }
+        const turnedOff = recordTidyOutcome(dir, botId, outcome, this.deps.now(), night, seenHash, counted);
+        if (turnedOff) this.deps.post(bot, { title: 'Stopped tidying its notes after several failed runs; turn it on again in Memory upkeep.', notice: { code: 'memory.tidyOff', args: {} } });
       } catch (err) {
         console.warn(`[factory] memory tidy-up: the outcome of ${botId} not recorded: ${String(err)}`);
       }
@@ -287,7 +287,8 @@ export class TidyRunner {
         ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
         cwd: path.join(dir, 'factory'),
       };
-      if (!this.deps.factoryOn()) return record('skipped');
+      // The bot may have started a wake while the account was resolved.
+      if (!this.deps.factoryOn() || this.deps.busy(botId)) return record('skipped');
       let text: string;
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), this.deps.timeoutMs ?? MEMORY_TIDY_LIMITS.TIMEOUT_MS);
@@ -305,7 +306,8 @@ export class TidyRunner {
       if (!parsed) return record('failed');
       // A plan the rules refuse is the model's slip, not a failure of the
       // run: nothing changes and the next night tries again.
-      const plan = planTidy(shown, parsed, keep);
+      // Approvals read again: one may have come in while the call ran.
+      const plan = planTidy(shown, parsed, new Set([...keep, ...approvedKeys(dir, botId, shown)]));
       if (!plan.ok) return record('refused');
       if (plan.ops.length === 0) return record('unchanged', notesHash(input.snapshot));
       for (const op of plan.ops) {
@@ -338,8 +340,9 @@ export class TidyRunner {
       }
       return out;
     } catch (err) {
+      // Setup or storage, not the model: never toward auto-off.
       console.warn(`[factory] memory tidy-up of ${botId} failed: ${String(err)}`);
-      return record('failed');
+      return record('failed', undefined, false);
     } finally {
       this.runningIds.delete(botId);
       this.deps.changed(botId);

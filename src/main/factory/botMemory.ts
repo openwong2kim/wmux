@@ -27,6 +27,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { BOT_ID_RE, type BotBinding } from '../../shared/bot';
 import {
   MEMORY_ACTIONS,
@@ -328,10 +329,33 @@ export function readTidyRow(wmuxDir: string, botId: string): TidyRow | null {
   try {
     const st = fs.lstatSync(file);
     if (!st.isFile() || st.size > READ_MAX_BYTES) return null;
-    const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return isTidyRow(raw) ? raw : null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as (TidyRow & { pending?: unknown }) | null;
+    if (!isTidyRow(raw)) return null;
+    const { pending, ...row } = raw;
+    // Written before the notes: it counts only once the notes read as the
+    // run left them (a run stopped between the two writes never applied).
+    if (pending !== undefined) {
+      const notes = memoryFile(wmuxDir, 'memory', botId);
+      if (typeof pending !== 'string' || notesDigest(serializeEntries(readStored(notes))) !== pending) return null;
+    }
+    return row;
   } catch {
     return null;
+  }
+}
+
+function notesDigest(snapshot: string): string {
+  return createHash('sha256').update(snapshot).digest('hex');
+}
+
+function writeRowFile(rowFile: string, data: unknown): void {
+  const tmp = `${rowFile}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, rowFile);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* the write already failed */ }
+    throw err;
   }
 }
 
@@ -372,14 +396,9 @@ export function commitTidy(wmuxDir: string, botId: string, snapshot: string, nex
   } catch {
     /* no earlier run */
   }
-  const tmp = `${rowFile}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(row), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, rowFile);
-  } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* the write already failed */ }
-    throw err;
-  }
+  // The row first, marked pending on the notes it expects; then the notes;
+  // then the row unmarked.
+  writeRowFile(rowFile, { ...row, pending: notesDigest(serializeEntries(next)) });
   try {
     writeStored(file, next);
   } catch (err) {
@@ -390,16 +409,21 @@ export function commitTidy(wmuxDir: string, botId: string, snapshot: string, nex
     } catch { /* the row's undo then finds nothing to change */ }
     throw err;
   }
+  try {
+    writeRowFile(rowFile, row);
+  } catch { /* still pending on notes that now match: it reads as applied */ }
   return { ok: true };
 }
 
-/** Undo the last run against the notes as they are now; the row goes. */
-export function undoTidyRun(wmuxDir: string, botId: string): { ok: true; undone: number; left: number } | { ok: false; error: string } {
+/** Undo the run of `at` (the one the owner reviewed) against the notes as
+ *  they are now; the row goes. Refused when the last run is another. */
+export function undoTidyRun(wmuxDir: string, botId: string, at?: number): { ok: true; undone: number; left: number } | { ok: false; error: string } {
   const file = memoryFile(wmuxDir, 'memory', botId);
   const row = readTidyRow(wmuxDir, botId);
   if (!file || !row) return { ok: false, error: 'There is no tidy-up to undo.' };
+  if (at !== undefined && row.at !== at) return { ok: false, error: 'A newer tidy-up ran since; review that one to undo it.' };
   const res = undoTidy(readStored(file), row);
-  if (entriesUsage(res.entries) > memoryLimit('memory')) return { ok: false, error: 'Undoing would overfill the notes; remove an entry first.' };
+  if (entriesUsage(res.entries) > memoryLimit('memory')) return { ok: false, error: 'Undoing would overfill its notes, so nothing changed.' };
   if (res.undone > 0) writeStored(file, res.entries);
   removeTidyRow(wmuxDir, botId);
   return { ok: true, undone: res.undone, left: res.left };

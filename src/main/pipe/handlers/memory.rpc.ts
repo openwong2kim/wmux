@@ -272,6 +272,16 @@ export function registerMemoryHandlers(router: Pick<FactoryRouter, 'register'>, 
   router.register(BOT_MEMORY_RPC.update, async (raw, ctx?: RpcContext) => handleMemoryUpdate(raw, ctx, deps));
 }
 
+/** The approval of a removed entry (or all, on Clear) goes; the removal
+ *  already happened, so a state file that cannot be read only logs. */
+function forgetApproval(dir: string, botId: string, text?: string): void {
+  try {
+    forgetApprovedEntry(dir, botId, text);
+  } catch (err) {
+    console.warn(`[factory] memory: the approval of ${botId}'s removed entry not forgotten: ${String(err)}`);
+  }
+}
+
 /** The owner's read, remove and clear, for the main window. Never throws. */
 export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'>): () => void {
   const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC)];
@@ -305,7 +315,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (typeof p.botId !== 'string' || !isTarget(p.target)) return { ok: false, error: 'botId and target are required' };
     try {
       const res = removeMemoryEntry(dir, p.target, p.botId, p.index, p.text);
-      if (res.ok && p.target === 'memory' && typeof p.text === 'string') forgetApprovedEntry(dir, p.botId, p.text);
+      if (res.ok && p.target === 'memory' && typeof p.text === 'string') forgetApproval(dir, p.botId, p.text);
       if (res.ok) changed(p.botId);
       return res;
     } catch {
@@ -320,7 +330,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (typeof p.botId !== 'string' || !isTarget(p.target)) return { ok: false, error: 'botId and target are required' };
     try {
       const res = clearMemory(dir, p.target, p.botId);
-      if (res.ok && p.target === 'memory') forgetApprovedEntry(dir, p.botId);
+      if (res.ok && p.target === 'memory') forgetApproval(dir, p.botId);
       if (res.ok) changed(p.botId);
       return res;
     } catch {
@@ -352,7 +362,9 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     const botId = botOf(req);
     if (!botId) return { ok: false, error: 'botId is required' };
     try {
-      const res = undoTidyRun(dir, botId);
+      const at = obj(req).at;
+      if (!Number.isSafeInteger(at)) return { ok: false, error: 'at is required' };
+      const res = undoTidyRun(dir, botId, at as number);
       if (res.ok) {
         // Not tidied again until the notes change.
         const input = readTidyInput(dir, botId);

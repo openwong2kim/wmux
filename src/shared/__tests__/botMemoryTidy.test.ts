@@ -34,6 +34,8 @@ describe('mergeRefusal', () => {
     expect(mergeRefusal(['Alice is the admin.', 'Bob is a guest.'], 'Alice is a guest; Bob is the admin.')).toMatch(/drops, moves or reorders/);
     expect(mergeRefusal(['likes tea and coffee', 'likes tea'], 'likes tea and coffee')).toMatch(/removal/);
     expect(mergeRefusal(['Staging host is 10.0.0.1', 'Prod host is 192.168.1.5'], 'Staging host 10.0.0.1 Prod 192.168.1.5 10.168.0.5')).not.toBeNull();
+    expect(mergeRefusal(['Alice follows Bob.', 'Bob follows Alice.'], 'Alice follows Bob; Alice follows Bob.')).not.toBeNull();
+    expect(mergeRefusal(['Alice likes tea.', 'Alice likes coffee.'], 'Alice likes tea and coffee.')).toBeNull();
     expect(mergeRefusal(['a b c'], 'a b c')).toMatch(/two or more/);
     expect(mergeRefusal(['short', 'tiny'], 'short tiny short tiny short')).toMatch(/longer/);
   });
@@ -65,6 +67,8 @@ describe('planTidy', () => {
 
   it('counts a removal as a duplicate only on whole words and the same exact tokens', () => {
     expect(planTidy(['Server port 80.', 'Server port 8080.', 'x', 'y'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":1}]}')!)).toMatchObject({ ok: false });
+    expect(planTidy(['API path /srv/app', 'API path /srv/app/cache', 'x', 'y'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":1}]}')!)).toMatchObject({ ok: false });
+    expect(planTidy(['value 1', 'value 1.5', 'x', 'y'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":1}]}')!)).toMatchObject({ ok: false });
     expect(planTidy(['likes coffee', 'dislikes coffee', 'x', 'y'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":1}]}')!)).toMatchObject({ ok: false });
   });
 

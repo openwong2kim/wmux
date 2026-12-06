@@ -31,7 +31,7 @@ import { createHash } from 'node:crypto';
 import { BOT_ID_RE } from '../../shared/bot';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { entryKey, MEMORY_TIDY_LIMITS, type TidyOutcome, type TidyStatus } from '../../shared/botMemoryTidy';
-import { readTidyRow } from './botMemory';
+import { readTidyInput, readTidyRow } from './botMemory';
 
 export const MEMORY_TIDY_FILENAME = 'memory-tidy.json';
 
@@ -52,7 +52,6 @@ interface TidyFile {
   bots: Record<string, BotTidyState>;
 }
 
-const MAX_APPROVED = 64;
 /** How long a skipped bot waits before its next nightly try. */
 export const TIDY_SKIP_BACKOFF_MS = 60 * 60_000;
 
@@ -143,7 +142,9 @@ function approvedHash(text: string): string {
  *  as a hash, so no text the owner later removes stays here. */
 export function recordApprovedEntry(wmuxDir: string, botId: string, text: string): void {
   updateTidyState(wmuxDir, botId, (s) => {
-    const keys = [...new Set([...(s.approved ?? []), approvedHash(text)])].slice(-MAX_APPROVED);
+    // Kept for every note still there; a hash whose note is gone goes.
+    const live = new Set((readTidyInput(wmuxDir, botId)?.entries ?? []).map(approvedHash));
+    const keys = [...new Set([...(s.approved ?? []).filter((h) => live.has(h)), approvedHash(text)])];
     return { ...s, approved: keys };
   });
 }

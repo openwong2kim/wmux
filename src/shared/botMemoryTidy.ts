@@ -26,7 +26,7 @@
 export const MEMORY_TIDY_IPC = {
   /** One bot's tidy-up state and last run (TidyReadRequest → TidyReadResult). */
   read: 'factory:memory:tidy:read',
-  /** Undo the last run (TidyBotRequest → TidyUndoResult). */
+  /** Undo the last run (TidyUndoRequest → TidyUndoResult). */
   undo: 'factory:memory:tidy:undo',
   /** The bot's Memory upkeep switch (TidySetEnabledRequest → TidySimpleResult). */
   setEnabled: 'factory:memory:tidy:setEnabled',
@@ -74,6 +74,8 @@ export interface TidyStatus {
 export interface TidyBotRequest { botId: string; }
 export type TidyReadRequest = TidyBotRequest;
 export type TidyReadResult = { ok: true; status: TidyStatus } | { ok: false; error: string };
+/** `at`: the run the owner reviewed; a newer one is not undone. */
+export interface TidyUndoRequest { botId: string; at: number; }
 export interface TidySetEnabledRequest { botId: string; enabled: boolean; }
 export type TidySimpleResult = { ok: true } | { ok: false; error: string };
 /** `left`: ops whose result had changed since, so they were left as they are. */
@@ -91,6 +93,11 @@ const RULE_WORDS_RE = /\b(never|not|no|don'?t|do not|doesn'?t|cannot|can'?t|won'
 
 /** Tokens a merge must keep verbatim: numbers, paths, links, identifiers. */
 const EXACT_TOKEN_RE = /https?:\/\/\S+|[\w.-]*[/\\][\w./\\-]+|`[^`]+`|\b[\w-]*\d[\w.-]*\b|\b[a-z]+[A-Z][\w]*\b|\b[\w]+_[\w]+\b/g;
+
+/** The exact tokens of a text, a sentence's closing dot not counted. */
+function exactTokens(s: string): string[] {
+  return (s.match(EXACT_TOKEN_RE) ?? []).map((t) => t.replace(/\.+$/, '')).filter(Boolean);
+}
 
 function words(s: string): string[] {
   return s.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}'_-]+/gu) ?? [];
@@ -126,20 +133,29 @@ export function mergeRefusal(originals: readonly string[], text: string): string
   // note's fact to another's.
   const content = (s: string) => words(s).filter((w) => !JOINING_WORDS.has(w));
   const firsts = (ws: string[]) => ws.filter((w, i) => ws.indexOf(w) === i);
-  if (firsts(content(text)).join(' ') !== firsts(originals.flatMap(content)).join(' ')) return 'a merged entry drops, moves or reorders words of its entries';
-  // No word more often than the entries hold it (a repeat recombined into a
-  // new fact).
+  const merged = content(text);
+  if (firsts(merged).join(' ') !== firsts(originals.flatMap(content)).join(' ')) return 'a merged entry drops, moves or reorders words of its entries';
+  // Each entry's words in their own order within the merged text ("Bob
+  // follows Alice" never becomes "Alice follows Bob").
+  for (const o of originals) {
+    let at = 0;
+    for (const w of firsts(content(o))) {
+      at = merged.indexOf(w, at);
+      if (at < 0) return 'a merged entry reorders the words of one of its entries';
+      at += 1;
+    }
+  }
+  // No content word more often than the entries hold it (a repeat
+  // recombined into a new fact); joining words are bound by the length.
   const count = (ws: string[]) => ws.reduce((m, w) => m.set(w, (m.get(w) ?? 0) + 1), new Map<string, number>());
-  const have2 = count(originals.flatMap(words));
-  for (const [w, n] of count(words(text))) if (n > (have2.get(w) ?? 0)) return `a merged entry repeats "${w}" more than its entries do`;
-  // Every number, path, link and identifier in the merged text is one of its
-  // entries', verbatim.
-  for (const token of text.match(EXACT_TOKEN_RE) ?? []) {
-    if (!originals.some((o) => o.includes(token))) return `a merged entry makes up "${token}"`;
-  }
-  for (const token of joined.match(EXACT_TOKEN_RE) ?? []) {
-    if (!text.includes(token)) return `a merged entry drops or changes "${token}"`;
-  }
+  const have2 = count(originals.flatMap(content));
+  for (const [w, n] of count(merged)) if (n > (have2.get(w) ?? 0)) return `a merged entry repeats "${w}" more than its entries do`;
+  // Every number, path, link and identifier: whole, verbatim, both ways.
+  const tokens = exactTokens;
+  const inOriginals = new Set(originals.flatMap(tokens));
+  const inText = new Set(tokens(text));
+  for (const token of inText) if (!inOriginals.has(token)) return `a merged entry makes up "${token}"`;
+  for (const token of inOriginals) if (!inText.has(token)) return `a merged entry drops or changes "${token}"`;
   if (originals.some((o) => RULE_WORDS_RE.test(o)) && !RULE_WORDS_RE.test(text)) return 'a merged entry drops a negation or rule word';
   return null;
 }
@@ -212,7 +228,8 @@ export function planTidy(
       const keptIn = entries[p.keptIn];
       // Whole words only ("port 80" is not in "port 8080"), and every exact
       // token of the removed entry in the one that keeps it.
-      const holds = ` ${normalized(keptIn)} `.includes(` ${normalized(e)} `) && (e.match(EXACT_TOKEN_RE) ?? []).every((tok) => keptIn.includes(tok));
+      const keeperTokens = new Set(exactTokens(keptIn));
+      const holds = ` ${normalized(keptIn)} `.includes(` ${normalized(e)} `) && exactTokens(e).every((tok) => keeperTokens.has(tok));
       if (!holds) return { ok: false, reason: `entry ${p.ref} is not a duplicate of entry ${p.keptIn}` };
       keepers.add(p.keptIn);
       ops.push({ kind: 'remove', original: e, keptIn });

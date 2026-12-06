@@ -16,14 +16,14 @@ import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import Switch from '../ui/Switch';
 import { getFactoryBotPort } from '../Room/factoryPorts';
-import type { TidyReadResult, TidyRow, TidySetEnabledRequest, TidySimpleResult, TidyStatus, TidyUndoResult } from '../../../shared/botMemoryTidy';
+import type { TidyReadResult, TidyRow, TidySetEnabledRequest, TidySimpleResult, TidyStatus, TidyUndoRequest, TidyUndoResult } from '../../../shared/botMemoryTidy';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
 export interface BotMemoryTidyPort {
   readonly available: boolean;
   read(botId: string): Promise<TidyReadResult>;
-  undo(botId: string): Promise<TidyUndoResult>;
+  undo(req: TidyUndoRequest): Promise<TidyUndoResult>;
   setEnabled(req: TidySetEnabledRequest): Promise<TidySimpleResult>;
   runNow(botId: string): Promise<TidySimpleResult>;
 }
@@ -36,7 +36,7 @@ function bridgePort(): BotMemoryTidyPort {
   return {
     available: !!b?.read && !!b.undo && !!b.setEnabled && !!b.runNow,
     read: (botId) => b?.read?.(botId) ?? Promise.resolve(UNAVAILABLE),
-    undo: (botId) => b?.undo?.(botId) ?? Promise.resolve(UNAVAILABLE),
+    undo: (req) => b?.undo?.(req) ?? Promise.resolve(UNAVAILABLE),
     setEnabled: (req) => b?.setEnabled?.(req) ?? Promise.resolve(UNAVAILABLE),
     runNow: (botId) => b?.runNow?.(botId) ?? Promise.resolve(UNAVAILABLE),
   };
@@ -54,20 +54,25 @@ export function setBotMemoryTidyPort(next: BotMemoryTidyPort | null): void {
   port = next;
 }
 
-/** One bot's tidy-up state, read again on every bot event. */
-export function useTidyStatus(botId: string | null, p: BotMemoryTidyPort = getBotMemoryTidyPort()): TidyStatus | null {
+/** One bot's tidy-up state, read again on every bot event; `error` when
+ *  the last read failed. */
+export function useTidyStatus(botId: string | null, p: BotMemoryTidyPort = getBotMemoryTidyPort()): { status: TidyStatus | null; error: string | null } {
   const [status, setStatus] = useState<TidyStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const reload = useCallback(() => {
     if (!p.available || !botId) return;
     p.read(botId).then((r) => {
-      if (r?.ok) setStatus(r.status);
-    }, () => undefined);
+      if (r?.ok) {
+        setStatus(r.status);
+        setError(null);
+      } else setError(r?.error ?? 'The tidy-up could not be read.');
+    }, () => setError('The tidy-up could not be read.'));
   }, [p, botId]);
   useEffect(() => {
     reload();
     return getFactoryBotPort().subscribe(reload);
   }, [reload]);
-  return status;
+  return { status, error };
 }
 
 function clock(at: number): string {
@@ -76,19 +81,20 @@ function clock(at: number): string {
 
 /** The Memory & skills row. */
 export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { botId: string; t: T; port?: BotMemoryTidyPort }): ReactElement | null {
-  const status = useTidyStatus(botId, p);
+  const { status } = useTidyStatus(botId, p);
   // The run the review opened on, kept while it is open: an Undo (or a new
   // run) changes the live status under it.
   const [reviewRow, setReviewRow] = useState<TidyRow | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [tidying, setTidying] = useState(false);
   if (!p.available || !status) return null;
-  const act = (run: () => Promise<TidySimpleResult>) => {
+  const act = (run: () => Promise<TidySimpleResult>, setBusy: (v: boolean) => void) => {
     setError(null);
     setBusy(true);
     void run().then((r) => { if (!r.ok) setError(r.error); }, () => setError(t('bots.memoryTidy.failed'))).finally(() => setBusy(false));
   };
-  const running = status.running || busy;
+  const running = status.running || tidying;
   return (
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-memory-upkeep>
       <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.memoryTidy.label')}</span>
@@ -98,7 +104,8 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
             checked={status.enabled}
             aria-label={t('bots.memoryTidy.switch')}
             data-testid="bot-memory-tidy-switch"
-            onCheckedChange={(v) => act(() => p.setEnabled({ botId, enabled: v }))}
+            disabled={saving}
+            onCheckedChange={(v) => act(() => p.setEnabled({ botId, enabled: v }), setSaving)}
           />
           <span>{t('bots.memoryTidy.switch')}</span>
         </label>
@@ -111,7 +118,7 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
               <span aria-hidden="true">·</span>
             </>
           )}
-          <Button size="sm" variant="secondary" data-testid="bot-memory-tidy-now" disabled={running} onClick={() => act(() => p.runNow(botId))}>
+          <Button size="sm" variant="secondary" data-testid="bot-memory-tidy-now" disabled={running} onClick={() => act(() => p.runNow(botId), setTidying)}>
             {running ? t('bots.memoryTidy.running') : t('bots.memoryTidy.now')}
           </Button>
         </div>
@@ -125,22 +132,22 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
 /** The bot's chat line's Review: the dialog for the bot's last run, read
  *  when it opens. Nothing when there is no run to show. */
 export function TidyReviewFromChat({ botId, t, onClose, port: p = getBotMemoryTidyPort() }: { botId: string; t: T; onClose: () => void; port?: BotMemoryTidyPort }): ReactElement | null {
-  const status = useTidyStatus(botId, p);
+  const { status, error } = useTidyStatus(botId, p);
   // The run as it read when the dialog opened, kept until Done.
   const [opened, setOpened] = useState<TidyRow | 'gone' | null>(null);
   useEffect(() => {
     if (opened === null && status) setOpened(status.row ?? 'gone');
   }, [status, opened]);
-  if (opened === null) return null;
+  if (opened === null) return error ? <TidyGone t={t} onClose={onClose} text={error} /> : null;
   if (opened === 'gone') return <TidyGone t={t} onClose={onClose} />;
   return <TidyReview botId={botId} row={opened} t={t} port={p} onClose={onClose} />;
 }
 
-function TidyGone({ t, onClose }: { t: T; onClose: () => void }): ReactElement {
+function TidyGone({ t, onClose, text }: { t: T; onClose: () => void; text?: string }): ReactElement {
   return (
     <Dialog width={420} onClose={onClose} data-testid="bot-memory-tidy-review">
       <DialogHeader title={t('bots.memoryTidy.title')} />
-      <DialogBody><p className="m-0 text-[13px] text-[var(--text-sub)]">{t('bots.memoryTidy.gone')}</p></DialogBody>
+      <DialogBody><p className="m-0 text-[13px] text-[var(--text-sub)]">{text ?? t('bots.memoryTidy.gone')}</p></DialogBody>
       <DialogFooter><Button size="md" variant="primary" onClick={onClose}>{t('bots.memoryTidy.done')}</Button></DialogFooter>
     </Dialog>
   );
@@ -152,7 +159,7 @@ function TidyReview({ botId, row, t, port: p, onClose }: { botId: string; row: T
   const [busy, setBusy] = useState(false);
   const undo = () => {
     setBusy(true);
-    void p.undo(botId).then((r) => {
+    void p.undo({ botId, at: row.at }).then((r) => {
       setResult(r.ok ? (r.left > 0 ? t('bots.memoryTidy.undoneLeft', { count: r.left }) : t('bots.memoryTidy.undone')) : r.error);
     }, () => setResult(t('bots.memoryTidy.failed'))).finally(() => setBusy(false));
   };

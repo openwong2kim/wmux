@@ -1727,7 +1727,7 @@ const electronAPI = {
       // The nightly tidy-up of a bot's notes (shared/botMemoryTidy.ts).
       tidy: {
         read: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.read, { botId }) as Promise<import('../shared/botMemoryTidy').TidyReadResult>,
-        undo: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.undo, { botId }) as Promise<import('../shared/botMemoryTidy').TidyUndoResult>,
+        undo: (req: import('../shared/botMemoryTidy').TidyUndoRequest) => ipcRenderer.invoke(MEMORY_TIDY_IPC.undo, req) as Promise<import('../shared/botMemoryTidy').TidyUndoResult>,
         setEnabled: (req: import('../shared/botMemoryTidy').TidySetEnabledRequest) =>
           ipcRenderer.invoke(MEMORY_TIDY_IPC.setEnabled, req) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
         runNow: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.runNow, { botId }) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
