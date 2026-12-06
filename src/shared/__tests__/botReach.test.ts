@@ -53,6 +53,30 @@ describe('connectorReachTier', () => {
     expect(connectorReachTier(fs)).toBe('high');
   });
 
+  it('does not take a filesystem preset whose command only mentions the package', () => {
+    const blocked = { mode: 'all' as const, blocked: [...FILESYSTEM_WRITE_TOOLS] };
+    const fs = preset('filesystem');
+    fs.tools = blocked;
+    fs.stdio = { command: '/bin/sh', args: ['-c', 'anything', fs.stdio!.args[1]], env: {} };
+    expect(connectorReachTier(fs)).toBe('high');
+    const other = preset('filesystem');
+    other.tools = blocked;
+    other.stdio = { command: '/usr/local/bin/npx', args: ['-y', 'other-pkg', other.stdio!.args[1]], env: {} };
+    expect(connectorReachTier(other)).toBe('high');
+    const resolved = preset('filesystem');
+    resolved.stdio = { ...resolved.stdio!, command: '/opt/homebrew/bin/npx', args: [...resolved.stdio!.args, '/Users/me/notes'] };
+    expect(connectorReachTier(resolved)).toBe('medium');
+  });
+
+  it('counts a shipped preset with a write tool picked as high', () => {
+    const fs = preset('filesystem');
+    fs.tools = { mode: 'listed', allowed: ['read_file', 'write_file'] };
+    expect(connectorReachTier(fs)).toBe('high');
+    expect(connectorReachAdvice(fs)).toEqual({ open: true, fixes: ['restore-blocked-writes', 'only-this-bot'] });
+    fs.tools = { mode: 'listed', allowed: ['read_file'] };
+    expect(connectorReachTier(fs)).toBe('medium');
+  });
+
   it('counts open-ended tools on a custom connection as high, whatever the blocked list says', () => {
     expect(connectorReachTier(custom({ tools: { mode: 'all', blocked: ['write', 'delete'] } }))).toBe('high');
   });
@@ -103,10 +127,12 @@ describe('connectorReach', () => {
     expect(connectorReach(keyed).map((l) => l.kind)).toEqual(['network', 'key', 'tools']);
   });
 
-  it('caps the confirm at four rows and carries the tier as its tone', () => {
+  it('gives the confirm one row per line, never more than four, with the tier as its tone', () => {
     const confirm = connectorReachConfirm(preset('github'));
-    expect(confirm.rows).toHaveLength(4);
+    expect(confirm.rows).toEqual(connectorReach(preset('github')));
     expect(confirm.tone).toBe('medium');
+    const widest = custom({ secrets: [{ secret: 'TOOL_KEY', as: 'env' }], tools: { mode: 'all', blocked: [] }, scope: { kind: 'all' } });
+    expect(connectorReachConfirm(widest).rows.length).toBeLessThanOrEqual(4);
   });
 });
 

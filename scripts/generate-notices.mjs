@@ -762,6 +762,12 @@ const BORROWED_SOURCES = [
     repo: 'https://github.com/stablyai/orca',
     copyright: 'Copyright (c) 2026 Lovecast Inc.',
     what:
+      'Ideas reimplemented in wmux: rebuilding the terminal glyph atlas at wake\n' +
+      'and visibility boundaries, a 30-minute staleness window for hook-reported\n' +
+      'agent status, a larger write budget for a visible pane\'s queued output,\n' +
+      'settings search that matches words typed in another language, icon tabs\n' +
+      'in the deck header, and quiet navigation for task records.\n' +
+      '\n' +
       'Adapted from its source at commit 0d01757c8:\n' +
       '- From src/shared/bots/bot-access-reach.ts and\n' +
       '  src/shared/bots/bot-access-copy.ts: what a bot reaches as ordered,\n' +
@@ -860,16 +866,6 @@ const INSPIRED_BY = [
     repo: 'https://github.com/mosonlab/anneal',
     what: 'A mechanical, model-free merge step and a review that does not see the\n' +
       'earlier review.',
-  },
-  {
-    name: 'Orca',
-    license: 'MIT License',
-    repo: 'https://github.com/stablyai/orca',
-    what: 'Rebuilding the terminal glyph atlas at wake and visibility boundaries, a\n' +
-      '30-minute staleness window for hook-reported agent status, a larger write\n' +
-      'budget for a visible pane\'s queued output, settings search that matches\n' +
-      'words typed in another language, icon tabs in the deck header, and quiet\n' +
-      'navigation for task records.',
   },
   {
     name: 'cmux',

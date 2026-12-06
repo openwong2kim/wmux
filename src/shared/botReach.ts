@@ -8,7 +8,10 @@
 // from what the connection record itself says: never from tool names (a
 // name does not say whether a tool reads or writes), never from runtime
 // state (main gates signed-in connections per turn, workerGateway.ts).
-// Anything this cannot read counts as reaching far.
+// An open-ended tool list counts as reaching far unless it is a shipped
+// read-only preset this can vouch for; tools the owner picked one by one
+// are their own choice, and a picked write tool of a shipped preset is
+// known to write.
 //
 // Ordinary terminal access (connectorAccess.ts) is left out: it is a grant
 // of its own, independent of which bots a connection reaches.
@@ -67,18 +70,29 @@ function hostOf(url: string | undefined): string {
   }
 }
 
-/** A shipped preset still as shipped (its server unchanged), and whether all
- *  of that preset's write tools are still blocked; null for a custom
- *  connection or a preset whose server was changed. The preset id alone is a
- *  display label, so the server is checked too. */
+/** npx as `commandRefusal` leaves it and main resolves it: a bare name or
+ *  an absolute path, `.cmd`/`.exe` on Windows. */
+function isNpx(command: string): boolean {
+  return /^npx(\.(cmd|exe))?$/i.test(command.split(/[\\/]/).pop() ?? '');
+}
+
+/** A shipped preset still as shipped (its server unchanged), and whether
+ *  every one of that preset's write tools is kept from workers (blocked, or
+ *  not picked); null for a custom connection or a preset whose server was
+ *  changed. The preset id alone is a display label, so the server is checked
+ *  too. */
 function presetWrites(c: ReachConnector): { blocked: boolean } | null {
-  if (c.tools.mode !== 'all') return null;
   let writes: readonly string[];
   if (c.preset === 'github' && c.transport === 'http' && c.remote?.url === GITHUB_MCP_URL) writes = GITHUB_WRITE_TOOLS;
-  else if (c.preset === 'filesystem' && c.transport === 'stdio' && c.stdio?.args.includes(FILESYSTEM_MCP_PACKAGE)) writes = FILESYSTEM_WRITE_TOOLS;
+  else if (c.preset === 'filesystem' && c.transport === 'stdio' && c.stdio && isNpx(c.stdio.command)
+    && c.stdio.args[0] === '-y' && c.stdio.args[1] === FILESYSTEM_MCP_PACKAGE) writes = FILESYSTEM_WRITE_TOOLS;
   else return null;
-  const blocked = new Set(c.tools.blocked);
-  return { blocked: writes.every((tool) => blocked.has(tool)) };
+  if (c.tools.mode === 'all') {
+    const blocked = new Set(c.tools.blocked);
+    return { blocked: writes.every((tool) => blocked.has(tool)) };
+  }
+  const allowed = new Set(c.tools.allowed);
+  return { blocked: !writes.some((tool) => allowed.has(tool)) };
 }
 
 function toolsLine(c: ReachConnector): Extract<BotReachLine, { kind: 'tools' }> {
@@ -88,7 +102,9 @@ function toolsLine(c: ReachConnector): Extract<BotReachLine, { kind: 'tools' }> 
 }
 
 /** What ticking `c` lets a bot's workers reach, in order: where it runs,
- *  whose account it acts with, which tools, and who else gets it. Pure. */
+ *  whose account it acts with, which tools, and who else gets it. For the
+ *  connections a bot's Connections list shows (profileConnections), whose
+ *  every-bot ones may still be switched off for some bots. Pure. */
 export function connectorReach(c: ReachConnector): BotReachLine[] {
   const lines: BotReachLine[] = [];
   if (c.transport === 'stdio') lines.push({ kind: 'program' });
@@ -103,27 +119,29 @@ export function connectorReach(c: ReachConnector): BotReachLine[] {
 
 /** How far `c` reaches. High when its tools are open-ended (unless it is a
  *  shipped read-only preset with every write tool still blocked), when a
- *  local program holds a key, or when it is a signed-in messaging service.
- *  Pure. */
+ *  shipped preset's write tool was picked, when a local program holds a
+ *  key, or when it is a signed-in messaging service. Pure. */
 export function connectorReachTier(c: ReachConnector): BotReachTier {
   const tools = toolsLine(c);
   if (tools.tools === 'none') return 'none';
-  if (tools.tools === 'open' && !presetWrites(c)?.blocked) return 'high';
+  const preset = presetWrites(c);
+  if (tools.tools === 'open' && !preset?.blocked) return 'high';
+  if (preset && !preset.blocked) return 'high';
   if (c.transport === 'stdio' && c.secrets.length > 0) return 'high';
   const service = signedInService(c);
   if (service && MESSAGING_SERVICES.has(service.id)) return 'high';
   return 'medium';
 }
 
-export const BOT_REACH_CONFIRM_ROWS = 4;
-
-/** The tick's confirm: its tone and at most four rows, one per reach line. */
+/** The tick's confirm: its tone and one row per reach line, at most four
+ *  (one per kind of question connectorReach answers, so none is dropped). */
 export function connectorReachConfirm(c: ReachConnector): { tone: BotReachTier; rows: BotReachLine[] } {
-  return { tone: connectorReachTier(c), rows: connectorReach(c).slice(0, BOT_REACH_CONFIRM_ROWS) };
+  return { tone: connectorReachTier(c), rows: connectorReach(c) };
 }
 
 /** `pick-tools`: pick the tools instead of all but the blocked ones.
- *  `restore-blocked-writes`: block the preset's write tools again.
+ *  `restore-blocked-writes`: keep the preset's write tools from workers
+ *  again (block them, or unpick them).
  *  `only-this-bot`: give it to the bots picked instead of every bot. */
 export type BotReachFix = 'pick-tools' | 'restore-blocked-writes' | 'only-this-bot';
 
@@ -134,7 +152,9 @@ export type BotReachAdvice = {
 };
 
 /** Advice only once the connection reaches far, each fix only where it
- *  narrows something this connection has. Pure. */
+ *  narrows something this connection has. `open` with no fix is a reach the
+ *  connection has by what it is (a signed-in mailbox, a program holding a
+ *  key): the surface says so instead of offering a change. Pure. */
 export function connectorReachAdvice(c: ReachConnector): BotReachAdvice {
   if (connectorReachTier(c) !== 'high') return { open: false, fixes: [] };
   const fixes: BotReachFix[] = [];

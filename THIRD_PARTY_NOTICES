@@ -21096,6 +21096,12 @@ Repository: https://github.com/stablyai/orca
 
 Copyright (c) 2026 Lovecast Inc.
 
+Ideas reimplemented in wmux: rebuilding the terminal glyph atlas at wake
+and visibility boundaries, a 30-minute staleness window for hook-reported
+agent status, a larger write budget for a visible pane's queued output,
+settings search that matches words typed in another language, icon tabs
+in the deck header, and quiet navigation for task records.
+
 Adapted from its source at commit 0d01757c8:
 - From src/shared/bots/bot-access-reach.ts and
   src/shared/bots/bot-access-copy.ts: what a bot reaches as ordered,
@@ -21148,13 +21154,6 @@ A dedicated merge step that lands agent work in order.
 Anneal (MIT License) - https://github.com/mosonlab/anneal
 A mechanical, model-free merge step and a review that does not see the
 earlier review.
-
-Orca (MIT License) - https://github.com/stablyai/orca
-Rebuilding the terminal glyph atlas at wake and visibility boundaries, a
-30-minute staleness window for hook-reported agent status, a larger write
-budget for a visible pane's queued output, settings search that matches
-words typed in another language, icon tabs in the deck header, and quiet
-navigation for task records.
 
 cmux (GNU General Public License v3.0 or later) - https://github.com/manaflow-ai/cmux
 Keeping the notification panel's scroll position across close and
