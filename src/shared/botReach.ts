@@ -1,0 +1,187 @@
+// Adapted from stablyai/orca@0d01757c8 (src/shared/bots/bot-access-reach.ts, src/shared/bots/bot-access-copy.ts), MIT
+//
+// ─── What ticking a connection lets a bot reach ────────────────────────────
+//
+// One owner for the words a bot's Connections tick shows before it acts:
+// what the connection reaches through the bot's workers, how far that goes
+// (a tier), and what the owner can change to narrow it. Pure, and built only
+// from what the connection record itself says: never from tool names (a
+// name does not say whether a tool reads or writes), never from runtime
+// state (main gates signed-in connections per turn, workerGateway.ts).
+// Anything this cannot read counts as reaching far.
+//
+// Ordinary terminal access (connectorAccess.ts) is left out: it is a grant
+// of its own, independent of which bots a connection reaches.
+//
+// Each line maps to a copy id; the renderer words it from the i18n key
+// `botReach.<id>` with the values the line carries.
+
+import type { Connector } from './botConnector';
+import { CONNECTOR_SERVICES, isSignInService } from './connectorServices';
+import {
+  FILESYSTEM_MCP_PACKAGE,
+  FILESYSTEM_WRITE_TOOLS,
+  GITHUB_MCP_URL,
+  GITHUB_WRITE_TOOLS,
+} from './botConnectorPresets';
+
+/** The connection fields reach is read from. */
+export type ReachConnector = Pick<Connector, 'transport' | 'stdio' | 'remote' | 'secrets' | 'tools' | 'preset' | 'scope'>;
+
+export type BotReachLine =
+  /** stdio: a program on this computer, run as the owner, outside the
+   *  workers' command sandbox. */
+  | { kind: 'program' }
+  /** http/sse: what the worker sends goes to this host. */
+  | { kind: 'network'; host: string }
+  /** It holds stored keys and acts with them. */
+  | { kind: 'key'; count: number }
+  /** A catalogue service the owner signed in to: it acts as them there. */
+  | { kind: 'signed-in'; serviceId: string; service: string }
+  /** `open`: every tool but the blocked ones, so tools the server adds later
+   *  too; `listed`: only the `count` tools the owner picked; `none`: none
+   *  picked yet, so it reaches nothing. */
+  | { kind: 'tools'; tools: 'open' | 'listed' | 'none'; count: number }
+  /** Every bot gets it, not only this one. */
+  | { kind: 'every-bot' };
+
+/** `none`: no tool picked, it reaches nothing yet. `high`: it can act far
+ *  as the owner, or this cannot tell how far. `medium`: the rest. */
+export type BotReachTier = 'none' | 'medium' | 'high';
+
+/** Signed-in services that read and send the owner's messages. */
+const MESSAGING_SERVICES: ReadonlySet<string> = new Set(['gmail', 'google-chat', 'slack']);
+
+/** The catalogue service a signed-in connection is, or null. */
+function signedInService(c: ReachConnector): { id: string; name: string } | null {
+  if (!isSignInService(c)) return null;
+  const service = CONNECTOR_SERVICES.find((s) => s.url === c.remote?.url);
+  return service ? { id: service.id, name: service.name } : null;
+}
+
+function hostOf(url: string | undefined): string {
+  try {
+    return url ? new URL(url).host : '';
+  } catch {
+    return '';
+  }
+}
+
+/** A shipped preset still as shipped (its server unchanged), and whether all
+ *  of that preset's write tools are still blocked; null for a custom
+ *  connection or a preset whose server was changed. The preset id alone is a
+ *  display label, so the server is checked too. */
+function presetWrites(c: ReachConnector): { blocked: boolean } | null {
+  if (c.tools.mode !== 'all') return null;
+  let writes: readonly string[];
+  if (c.preset === 'github' && c.transport === 'http' && c.remote?.url === GITHUB_MCP_URL) writes = GITHUB_WRITE_TOOLS;
+  else if (c.preset === 'filesystem' && c.transport === 'stdio' && c.stdio?.args.includes(FILESYSTEM_MCP_PACKAGE)) writes = FILESYSTEM_WRITE_TOOLS;
+  else return null;
+  const blocked = new Set(c.tools.blocked);
+  return { blocked: writes.every((tool) => blocked.has(tool)) };
+}
+
+function toolsLine(c: ReachConnector): Extract<BotReachLine, { kind: 'tools' }> {
+  if (c.tools.mode === 'all') return { kind: 'tools', tools: 'open', count: 0 };
+  const count = c.tools.allowed.length;
+  return { kind: 'tools', tools: count === 0 ? 'none' : 'listed', count };
+}
+
+/** What ticking `c` lets a bot's workers reach, in order: where it runs,
+ *  whose account it acts with, which tools, and who else gets it. Pure. */
+export function connectorReach(c: ReachConnector): BotReachLine[] {
+  const lines: BotReachLine[] = [];
+  if (c.transport === 'stdio') lines.push({ kind: 'program' });
+  else lines.push({ kind: 'network', host: hostOf(c.remote?.url) });
+  const service = signedInService(c);
+  if (service) lines.push({ kind: 'signed-in', serviceId: service.id, service: service.name });
+  else if (c.secrets.length > 0) lines.push({ kind: 'key', count: c.secrets.length });
+  lines.push(toolsLine(c));
+  if (c.scope.kind === 'all') lines.push({ kind: 'every-bot' });
+  return lines;
+}
+
+/** How far `c` reaches. High when its tools are open-ended (unless it is a
+ *  shipped read-only preset with every write tool still blocked), when a
+ *  local program holds a key, or when it is a signed-in messaging service.
+ *  Pure. */
+export function connectorReachTier(c: ReachConnector): BotReachTier {
+  const tools = toolsLine(c);
+  if (tools.tools === 'none') return 'none';
+  if (tools.tools === 'open' && !presetWrites(c)?.blocked) return 'high';
+  if (c.transport === 'stdio' && c.secrets.length > 0) return 'high';
+  const service = signedInService(c);
+  if (service && MESSAGING_SERVICES.has(service.id)) return 'high';
+  return 'medium';
+}
+
+export const BOT_REACH_CONFIRM_ROWS = 4;
+
+/** The tick's confirm: its tone and at most four rows, one per reach line. */
+export function connectorReachConfirm(c: ReachConnector): { tone: BotReachTier; rows: BotReachLine[] } {
+  return { tone: connectorReachTier(c), rows: connectorReach(c).slice(0, BOT_REACH_CONFIRM_ROWS) };
+}
+
+/** `pick-tools`: pick the tools instead of all but the blocked ones.
+ *  `restore-blocked-writes`: block the preset's write tools again.
+ *  `only-this-bot`: give it to the bots picked instead of every bot. */
+export type BotReachFix = 'pick-tools' | 'restore-blocked-writes' | 'only-this-bot';
+
+export type BotReachAdvice = {
+  /** The connection reaches far (tier high). */
+  open: boolean;
+  fixes: BotReachFix[];
+};
+
+/** Advice only once the connection reaches far, each fix only where it
+ *  narrows something this connection has. Pure. */
+export function connectorReachAdvice(c: ReachConnector): BotReachAdvice {
+  if (connectorReachTier(c) !== 'high') return { open: false, fixes: [] };
+  const fixes: BotReachFix[] = [];
+  const preset = presetWrites(c);
+  if (c.tools.mode === 'all' && !preset?.blocked) fixes.push('pick-tools');
+  if (preset && !preset.blocked) fixes.push('restore-blocked-writes');
+  if (c.scope.kind === 'all') fixes.push('only-this-bot');
+  return { open: true, fixes };
+}
+
+export type BotReachCopyId =
+  | 'reachProgram'
+  | 'reachNetwork'
+  | 'reachKey'
+  | 'reachSignedIn'
+  | 'reachToolsOpen'
+  | 'reachToolsListed'
+  | 'reachToolsNone'
+  | 'reachEveryBot'
+  | 'fixPickTools'
+  | 'fixRestoreBlockedWrites'
+  | 'fixOnlyThisBot';
+
+export const BOT_REACH_FIX_COPY: Record<BotReachFix, BotReachCopyId> = {
+  'pick-tools': 'fixPickTools',
+  'restore-blocked-writes': 'fixRestoreBlockedWrites',
+  'only-this-bot': 'fixOnlyThisBot',
+};
+
+/** One reach line as an i18n key under `botReach.` and the values it fills. */
+export function botReachLineCopy(line: BotReachLine): { id: BotReachCopyId; values: Record<string, string | number> } {
+  switch (line.kind) {
+    case 'program':
+      return { id: 'reachProgram', values: {} };
+    case 'network':
+      return { id: 'reachNetwork', values: { host: line.host } };
+    case 'key':
+      return { id: 'reachKey', values: { count: line.count } };
+    case 'signed-in':
+      return { id: 'reachSignedIn', values: { service: line.service } };
+    case 'tools':
+      return line.tools === 'open'
+        ? { id: 'reachToolsOpen', values: {} }
+        : line.tools === 'listed'
+          ? { id: 'reachToolsListed', values: { count: line.count } }
+          : { id: 'reachToolsNone', values: {} };
+    case 'every-bot':
+      return { id: 'reachEveryBot', values: {} };
+  }
+}

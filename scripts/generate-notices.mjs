@@ -756,6 +756,20 @@ const BORROWED_SOURCES = [
       'wmux file: src/shared/claudeConfigLock.ts (it carries a header naming its\n' +
       'source).',
   },
+  {
+    name: 'Orca',
+    license: 'MIT License',
+    repo: 'https://github.com/stablyai/orca',
+    copyright: 'Copyright (c) 2026 Lovecast Inc.',
+    what:
+      'Adapted from its source at commit 0d01757c8:\n' +
+      '- From src/shared/bots/bot-access-reach.ts and\n' +
+      '  src/shared/bots/bot-access-copy.ts: what a bot reaches as ordered,\n' +
+      '  typed lines, a confirm of at most four rows with a tone, advice as a\n' +
+      '  list of fixes, a copy id per line, and counting what cannot be read as\n' +
+      '  reaching far. Retargeted onto connections ticked for a bot. wmux file:\n' +
+      '  src/shared/botReach.ts (it carries a header naming its source).',
+  },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');
 lines.push('');
