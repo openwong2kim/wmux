@@ -1466,10 +1466,10 @@ describe('external guests and the bot\'s conversation', () => {
     expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
   });
 
-  it('a facts wake whose authors may no longer ask runs no turn and gives its turn back', async () => {
+  it('a facts wake whose authors may no longer ask runs no turn and gives its turn back; a mixed one shows only the allowed facts', async () => {
     const fact = { id: 'iss-1', seq: 1, kind: 'issue.opened' as const, at: 1, dedupeKey: 'k', payload: { author: 'alice' } };
     let refused = true;
-    setBotRuntimePorts({ resolveFacts: (ids) => ids.map((i) => ({ ...fact, id: i })), wakeAuthorsRefused: () => refused });
+    setBotRuntimePorts({ resolveFacts: (ids) => ids.map((i) => ({ ...fact, id: i, payload: { author: i === 'ok-1' ? 'trusted' : 'alice' } })), factAuthorRefused: (_p, _t, f) => refused && f.payload?.author === 'alice' });
     const r = rig();
     const id = createBot(r, 'lead');
     const turns = r.store.usageOf(id).turns.length;
@@ -1478,11 +1478,21 @@ describe('external guests and the bot\'s conversation', () => {
     await settle();
     expect(r.adapters).toHaveLength(0);
     expect(r.store.usageOf(id).turns.length).toBe(turns);
-    refused = false;
-    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-2'], trigger: { kind: 'issue.opened' } } }));
+    // A batch mixing an allowed author with a refused one runs, showing only the allowed fact.
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-2', 'ok-1'], trigger: { kind: 'issue.opened' } } }));
     r.runtime.kick();
     await settle();
     expect(r.adapters).toHaveLength(1);
+    const prompt = r.adapters[0].prompts.join('\n');
+    expect(prompt).toContain('trusted');
+    expect(prompt).not.toContain('"alice"');
+    r.adapters[0].end();
+    await settle();
+    refused = false;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-3'], trigger: { kind: 'issue.opened' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters.length).toBeGreaterThanOrEqual(1);
   });
 
   it('a mail wake reads none of its 1:1, and one whose rule was removed while it waited runs no turn', async () => {

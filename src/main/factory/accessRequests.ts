@@ -13,6 +13,8 @@
 // starts empty. Only main writes it; only the operator reads it.
 
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { FACT_KINDS, type FactKind } from '../../shared/facts';
 import { normalizeRepoKey } from '../../shared/repoKey';
 import { askerIdentity } from '../../shared/botAskers';
@@ -117,7 +119,14 @@ export class AccessRequestStore {
     try {
       raw = readVersionedFile(this.file, FILE_VERSION);
     } catch (err) {
-      this.log('the file is unreadable; starting empty', err);
+      // Set aside, never overwritten: it may hold denials.
+      const aside = `${this.file}.unreadable-${this.now()}`;
+      try {
+        fs.renameSync(this.file, aside);
+        this.log(`the file is unreadable; kept as ${path.basename(aside)}, starting empty`, err);
+      } catch (renameErr) {
+        this.log('the file is unreadable and could not be set aside; starting empty', renameErr);
+      }
     }
     const list = Array.isArray(raw?.requests) ? (raw?.requests as unknown[]) : [];
     const seen = new Set<string>();
@@ -136,6 +145,14 @@ export class AccessRequestStore {
   note(drop: AskerDrop): AccessNoteResult {
     const now = this.now();
     this.sweep();
+    // The bot acts on the drop's repository now: its open asks about another
+    // one are gone, so they hold no place under its cap.
+    for (const r of this.records) {
+      if (r.botId === drop.botId && r.state === 'open' && r.repoKey !== drop.repoKey) {
+        r.state = 'gone';
+        r.decidedAt = now;
+      }
+    }
     const same = this.records.filter((r) => r.botId === drop.botId && r.identity === drop.identity);
     const open = same.find((r) => r.state === 'open');
     if (open) {
@@ -147,8 +164,9 @@ export class AccessRequestStore {
       this.changed();
       return 'bumped';
     }
-    const denied = same.find((r) => r.state === 'denied' && (r.decidedAt ?? 0) + ACCESS_REQUEST_LIMITS.DENY_MS > now);
-    const quiet = same.find((r) => r.state === 'dismissed' && (r.decidedAt ?? 0) + ACCESS_REQUEST_LIMITS.QUIET_MS > now);
+    // A Deny or Not now answers that person for that repository.
+    const denied = same.find((r) => r.state === 'denied' && r.repoKey === drop.repoKey && (r.decidedAt ?? 0) + ACCESS_REQUEST_LIMITS.DENY_MS > now);
+    const quiet = same.find((r) => r.state === 'dismissed' && r.repoKey === drop.repoKey && (r.decidedAt ?? 0) + ACCESS_REQUEST_LIMITS.QUIET_MS > now);
     if (denied || quiet) return 'suppressed';
     const openCount = this.records.filter((r) => r.state === 'open').length;
     const botOpen = this.records.filter((r) => r.state === 'open' && r.botId === drop.botId).length;
@@ -173,6 +191,7 @@ export class AccessRequestStore {
   }
 
   get(id: string): AccessRequest | null {
+    this.sweep();
     const rec = this.records.find((r) => r.id === id);
     return rec ? { ...rec, ref: { ...rec.ref } } : null;
   }
@@ -191,8 +210,14 @@ export class AccessRequestStore {
     return this.overflow.get(botId) ?? 0;
   }
 
+  /** Every bot with asks past its cap, and how many. */
+  overflows(): Record<string, number> {
+    return Object.fromEntries(this.overflow);
+  }
+
   /** Close an open record; false when it is not open. */
   decide(id: string, state: 'allowed' | 'denied' | 'dismissed' | 'gone'): boolean {
+    this.sweep();
     const rec = this.records.find((r) => r.id === id);
     if (!rec || rec.state !== 'open') return false;
     rec.state = state;

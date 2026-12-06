@@ -52,11 +52,8 @@ export function handleAccessList(deps: AccessRpcDeps, params: Record<string, unk
   reconcile(requests, bots);
   const botId = typeof params.botId === 'string' ? params.botId : undefined;
   const list = requests.list({ ...(botId ? { botId } : {}), open: params.open === true });
-  const overflow: Record<string, number> = {};
-  for (const id of new Set(list.map((r) => r.botId))) {
-    const n = requests.overflowOf(id);
-    if (n > 0) overflow[id] = n;
-  }
+  const all = requests.overflows();
+  const overflow: Record<string, number> = botId ? (all[botId] ? { [botId]: all[botId] } : {}) : all;
   return { ok: true, requests: list, overflow };
 }
 

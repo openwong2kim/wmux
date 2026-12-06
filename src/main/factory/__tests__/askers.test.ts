@@ -56,6 +56,15 @@ describe('the gate', () => {
     expect(filterMatches(undefined, issue(null), b, trust)).toBe(false);
   });
 
+  it('counts the owner whatever the Verifier setting, and records no ask while the owner\'s login is unknown', () => {
+    const verifierOff: FactoryTrustApi = { trustedAuthors: () => [], ownerLogin: () => null, ownLogin: () => 'owner' };
+    const onlyMe = bot({ askers: { mode: 'only-me' } });
+    expect(filterMatches(undefined, issue('owner'), onlyMe, verifierOff)).toBe(true);
+    const unknown: FactoryTrustApi = { trustedAuthors: () => [], ownerLogin: () => null, ownLogin: () => null };
+    expect(askerDrop(bot(), issue('owner'), unknown)).toBeNull();
+    expect(askerDrop(bot(), issue('alice'), unknown)).toBeNull();
+  });
+
   it('a grant lets its person through for its own repository only, and never a same-named GitLab user', () => {
     const these = bot({ askers: { mode: 'these', people: [alice()] } });
     expect(filterMatches(undefined, issue('alice'), these, trust)).toBe(true);
@@ -89,6 +98,11 @@ describe('a dropped ask', () => {
     expect(parseFactDraft({ kind: 'issue.opened', actor: { kind: 'github', id: 'alice' }, payload: { author: 'alice' } }, 0)).toMatchObject({ ok: false });
   });
 
+  it('is raised only by the author\'s own ask: a label, CI run or merge on their issue raises none', () => {
+    const labelled = bot({ triggers: [{ kind: 'issue.labelled', filter: { authorTrusted: true } }] });
+    expect(askerDrop(labelled, issue('alice', { kind: 'issue.labelled', ref: { issue: 7, label: 'bug' } }), trust)).toBeNull();
+  });
+
   it('is recorded by the trigger engine, never woken', () => {
     const noted: unknown[] = [];
     const enqueued: unknown[] = [];
@@ -100,11 +114,13 @@ describe('a dropped ask', () => {
     expect(noted).toHaveLength(1);
   });
 
-  it('a queued wake whose authors may no longer ask is refused', () => {
+  it('a queued wake whose authors may no longer ask is refused; a bot on the default list runs what it queued; none is refused while the owner is unknown', () => {
     const trigger: BotTrigger = { kind: 'issue.opened' };
     expect(wakeAuthorsRefused(bot({ askers: { mode: 'only-me' } }), trigger, [issue('alice')], trust)).toBe(true);
-    expect(wakeAuthorsRefused(bot(), trigger, [issue('alice')], trust)).toBe(false);
+    expect(wakeAuthorsRefused(bot(), { kind: 'issue.opened', filter: { authorTrusted: true } }, [issue('alice')], trust)).toBe(false);
     expect(wakeAuthorsRefused(bot({ askers: { mode: 'only-me' } }), trigger, [], trust)).toBe(false);
+    const unknown: FactoryTrustApi = { trustedAuthors: () => [], ownerLogin: () => null, ownLogin: () => null };
+    expect(wakeAuthorsRefused(bot({ askers: { mode: 'only-me' } }), trigger, [issue('alice')], unknown)).toBe(false);
   });
 });
 
@@ -166,11 +182,35 @@ describe('the store', () => {
     expect(s.note(drop('alice'))).toBe('suppressed');
   });
 
-  it('starts empty from an unreadable file', () => {
+  it('a Deny answers that person for that repository only', () => {
+    const s = make();
+    s.note(drop('alice'));
+    s.decide(s.list()[0].id, 'denied');
+    expect(s.note({ ...drop('alice'), repoKey: 'github.com/acme/other' })).toBe('opened');
+  });
+
+  it('an open request past its expiry cannot be decided, even unread', () => {
+    const s = make();
+    s.note(drop('alice'));
+    const id = s.list()[0].id;
+    clock += ACCESS_REQUEST_LIMITS.OPEN_TTL_MS;
+    expect(s.get(id)?.state).toBe('expired');
+    expect(s.decide(id, 'allowed')).toBe(false);
+  });
+
+  it('asks about the bot\'s old repository hold no place once it acts on another', () => {
+    const s = make();
+    for (let i = 0; i < ACCESS_REQUEST_LIMITS.OPEN_PER_BOT; i += 1) s.note(drop(`u${i}`));
+    expect(s.note({ ...drop('newcomer'), repoKey: 'github.com/acme/other' })).toBe('opened');
+    expect(s.list({ open: true })).toHaveLength(1);
+  });
+
+  it('starts empty from an unreadable file, setting it aside rather than overwriting it', () => {
     fs.writeFileSync(path.join(dir, 'access-requests.json'), '{not json');
     const s = make();
     s.load();
     expect(s.list()).toEqual([]);
+    expect(fs.readdirSync(dir).some((f) => f.startsWith('access-requests.json.unreadable-'))).toBe(true);
   });
 });
 
@@ -192,6 +232,12 @@ describe('the profile field', () => {
     expect(again.update(a.bot.id, { askers: null })).toMatchObject({ ok: true });
     expect(again.get(a.bot.id)?.askers).toBeUndefined();
     await again.flush();
+  });
+
+  it('a field this build does not know, in the list or a grant, reads as only the owner', () => {
+    const grantWithLimit = { ...alice(), expiresAt: 5 };
+    expect(parseBotProfile(JSON.parse(JSON.stringify({ ...bot(), askers: { mode: 'these', people: [grantWithLimit] } })))?.askers).toEqual({ mode: 'only-me' });
+    expect(parseBotProfile(JSON.parse(JSON.stringify({ ...bot(), askers: { mode: 'everyone-trusted', exclude: ['github.com/bob'] } })))?.askers).toEqual({ mode: 'only-me' });
   });
 
   it('a stored list this build cannot read is read as only the owner', () => {
@@ -258,6 +304,14 @@ describe('the owner\'s answer', () => {
     await bots.flush();
   });
 
+  it('lists every bot\'s asks past its cap, even with nothing open to show', async () => {
+    const { deps, bots, requests, botId } = rig();
+    for (let i = 0; i < ACCESS_REQUEST_LIMITS.OPEN_PER_BOT + 2; i += 1) requests.note({ botId, workspaceId: 'ws-1', identity: `github.com/u${i}`, repoKey: REPO, kind: 'issue.opened', ref: {} });
+    expect(handleAccessList(deps, { botId: 'bot-0000ffff' }, OPERATOR)).toMatchObject({ ok: true, requests: [], overflow: {} });
+    expect(handleAccessList(deps, {}, OPERATOR)).toMatchObject({ ok: true, overflow: { [botId]: 3 } });
+    await bots.flush();
+  });
+
   it('Deny and Not now close it without touching the bot', async () => {
     const { deps, bots, botId, reqId } = rig();
     expect(handleAccessDecide(deps, { id: reqId, decision: 'deny' }, OPERATOR)).toEqual({ ok: true, state: 'denied' });
@@ -266,11 +320,20 @@ describe('the owner\'s answer', () => {
   });
 });
 
+describe('the pre-run check', () => {
+  it('is wired when the trigger module is made, before any module starts', async () => {
+    const { createTriggerModule } = await import('../triggerEngine');
+    const { __botRuntimePortsForTesting } = await import('../BotRuntime');
+    createTriggerModule({ wmuxDir: () => '/nonexistent' }, () => null);
+    expect(typeof __botRuntimePortsForTesting().factAuthorRefused).toBe('function');
+  });
+});
+
 describe('a queued wake after the list narrows', () => {
   it('is checked against the profile it would run with', () => {
     const item: Pick<WakeItem, 'reason'> = { reason: { kind: 'facts', factIds: ['f1'], trigger: { kind: 'issue.opened', filter: { authorTrusted: true } } } };
     const trigger = (item.reason as { trigger: BotTrigger }).trigger;
-    expect(wakeAuthorsRefused(bot(), trigger, [issue('trusted')], trust)).toBe(false);
+    expect(wakeAuthorsRefused(bot({ askers: { mode: 'these', people: [alice()] } }), trigger, [issue('alice')], trust)).toBe(false);
     expect(wakeAuthorsRefused(bot({ askers: { mode: 'only-me' } }), trigger, [issue('trusted')], trust)).toBe(true);
   });
 });

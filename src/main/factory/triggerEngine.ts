@@ -33,7 +33,7 @@
 
 import { setBotRuntimePorts } from './BotRuntime';
 import { ACCESS_REQUESTS_FILENAME, AccessRequestStore, getAccessRequestStore, setAccessRequestStore } from './accessRequests';
-import { askerGranted, askerIdentity, askersGateEveryAuthor } from '../../shared/botAskers';
+import { askerGranted, askerIdentity, askersGateEveryAuthor, isDefaultAskers } from '../../shared/botAskers';
 import { GOOGLE_RULE_BATCH, heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
@@ -80,6 +80,12 @@ export interface FactoryTrustApi {
   ownerLogin(): string | null;
   /** The owner's login on a GitLab host, or null when unknown (missing: none). */
   ownerLoginOn?(host: string): string | null;
+  /** The signed-in owner's login for who-can-ask (botAskers.ts), whatever the
+   *  Verifier setting that hides it from the trusted authors; null while it
+   *  is not known yet. Missing: ownerLogin. */
+  ownLogin?(): string | null;
+  /** The same on a GitLab host. Missing: ownerLoginOn. */
+  ownLoginOn?(host: string): string | null;
 }
 
 export interface FactoryTriggerPorts {
@@ -170,17 +176,27 @@ export function authorIsTrusted(fact: Fact, trust: FactoryTrustApi | undefined):
   return trusted.includes(author.toLowerCase());
 }
 
+/** The signed-in owner's login on the fact's forge for who-can-ask, or
+ *  null while it is not known. */
+function ownLoginFor(fact: Fact, trust: FactoryTrustApi | undefined): string | null {
+  if (!trust) return null;
+  try {
+    const key = normalizeRepoKey(fact.repoKey);
+    if (key && isGitlabRepoKey(key)) {
+      const host = key.split('/')[0];
+      return (trust.ownLoginOn ?? trust.ownerLoginOn)?.(host) ?? null;
+    }
+    return (trust.ownLogin ?? trust.ownerLogin)() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether the fact's author is the signed-in owner on its forge. */
 function authorIsOwner(fact: Fact, trust: FactoryTrustApi | undefined): boolean {
   const author = fact.payload?.author;
-  if (!trust || typeof author !== 'string' || !author) return false;
-  try {
-    const key = normalizeRepoKey(fact.repoKey);
-    const owner = key && isGitlabRepoKey(key) ? trust.ownerLoginOn?.(key.split('/')[0]) ?? null : trust.ownerLogin();
-    return !!owner && owner.toLowerCase() === author.toLowerCase();
-  } catch {
-    return false;
-  }
+  const owner = ownLoginFor(fact, trust);
+  return typeof author === 'string' && !!author && !!owner && owner.toLowerCase() === author.toLowerCase();
 }
 
 /** A fact a forge author brought in: the repo watch's (actor github), or one
@@ -243,6 +259,9 @@ export function filterMatches(filter: FactFilter | undefined, fact: Fact, bot: P
   return filterVerdict(filter, fact, bot, trust) === 'match';
 }
 
+/** The fact kinds whose author is the one asking: they opened it. */
+const ASK_KINDS: ReadonlySet<Fact['kind']> = new Set<Fact['kind']>(['issue.opened', 'pr.opened']);
+
 /** What a dropped ask is recorded as (accessRequests.ts). */
 export interface AskerDrop {
   botId: string;
@@ -260,6 +279,8 @@ export interface AskerDrop {
  * the author) count, so a fact written by hand never raises one. Pure.
  */
 export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | undefined): AskerDrop | null {
+  // Only an ask its author made: a label, CI run or merge is someone else's act.
+  if (!ASK_KINDS.has(fact.kind)) return null;
   if (!bot.enabled || isGoogleFactKind(fact.kind) || !botSeesFact(bot, fact)) return null;
   const author = fact.payload?.author;
   if (fact.actor?.kind !== 'github' || typeof author !== 'string' || fact.actor.id !== author) return null;
@@ -267,6 +288,8 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
   if (!repoKey || repoKey !== normalizeRepoKey(bot.repo?.repoKey)) return null;
   const identity = askerIdentity(repoKey, author);
   if (!identity) return null;
+  // Until the owner's login is known an ask may be their own: none is recorded.
+  if (ownLoginFor(fact, trust) === null) return null;
   let asker = false;
   for (const trigger of bot.triggers ?? []) {
     if (trigger.kind !== fact.kind) continue;
@@ -281,14 +304,22 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
   return { botId: bot.id, workspaceId: bot.workspaceId, identity, repoKey, kind: fact.kind, ref };
 }
 
-/**
- * Whether a queued facts wake is no longer the bot's to take: every fact of
- * its trigger's kind now fails the asker check alone (the owner narrowed who
- * can ask while it waited). Facts that cannot be read: not refused. Pure.
- */
+/** Whether one fact of a queued facts wake is no longer the bot's to take:
+ *  it is of the trigger's kind and now fails the asker check alone (the
+ *  owner narrowed who can ask while it waited). Pure. */
+export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+  // A bot on the default list runs what it queued, as it always did; and no
+  // fact is refused while the owner's login is not known yet.
+  if (isDefaultAskers(bot.askers) || ownLoginFor(fact, trust) === null) return false;
+  return fact.kind === trigger.kind && filterVerdict(trigger.filter, fact, bot, trust) === 'asker';
+}
+
+/** Whether a queued facts wake is no longer the bot's to take: every fact of
+ *  its trigger's kind is refused (factAuthorRefused). Facts that cannot be
+ *  read: not refused. Pure. */
 export function wakeAuthorsRefused(bot: Pick<BotProfile, 'id' | 'askers'>, trigger: BotTrigger, facts: readonly Fact[], trust: FactoryTrustApi | undefined): boolean {
   const own = facts.filter((f) => f.kind === trigger.kind);
-  return own.length > 0 && own.every((f) => filterVerdict(trigger.filter, f, bot, trust) === 'asker');
+  return own.length > 0 && own.every((f) => factAuthorRefused(bot, trigger, f, trust));
 }
 
 /**
@@ -427,6 +458,10 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
   let engine: TriggerEngine | null = null;
   let watch: RepoWatch | null = null;
   let disposed = false;
+  // A queued wake whose authors may no longer ask runs no turn. Wired when
+  // the module is made, before any module starts, so no wake the runtime
+  // takes at launch goes unchecked; the trust is read at each check.
+  setBotRuntimePorts({ factAuthorRefused: (profile, trigger, fact) => factAuthorRefused(profile, trigger, fact, resolve()?.trust) });
   return {
     async start(): Promise<void> {
       if (engine || disposed) return;
@@ -443,8 +478,6 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
       setAccessRequestStore(asks);
       engine = new TriggerEngine({ ...ports, asks });
       engine.start();
-      // A queued wake whose authors may no longer ask runs no turn.
-      setBotRuntimePorts({ wakeAuthorsRefused: (profile, trigger, facts) => wakeAuthorsRefused(profile, trigger, facts, resolve()?.trust) });
       watch = new RepoWatch({
         facts: ports.factLog,
         bots: ports.bots,

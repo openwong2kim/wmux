@@ -72,14 +72,19 @@ export function askerIdentity(repoKey: string | undefined, login: unknown): stri
   return identity.length <= ASKER_LIMITS.IDENTITY_MAX ? identity : null;
 }
 
+const GRANT_KEYS = new Set(['identity', 'repoKey', 'at']);
+const ASKERS_KEYS = new Set(['mode', 'extra', 'people']);
+
 function sanitizeGrant(raw: unknown): AskerGrant | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
+  // A field this build does not know may narrow the grant: refuse rather than drop it.
+  if (Object.keys(r).some((k) => !GRANT_KEYS.has(k))) return null;
   if (typeof r.identity !== 'string' || r.identity.length > ASKER_LIMITS.IDENTITY_MAX || !IDENTITY_RE.test(r.identity)) return null;
   if (typeof r.repoKey !== 'string' || r.repoKey.length > ASKER_LIMITS.REPO_KEY_MAX || normalizeRepoKey(r.repoKey) !== r.repoKey) return null;
   if (!Number.isSafeInteger(r.at) || (r.at as number) < 0) return null;
-  // The forge of a grant is its repository's.
-  if (r.identity.split('/')[0] !== r.repoKey.split('/')[0]) return null;
+  // The identity is one its repository's forge would give.
+  if (askerIdentity(r.repoKey, r.identity.split('/').slice(1).join('/')) !== r.identity) return null;
   return { identity: r.identity, repoKey: r.repoKey, at: r.at as number };
 }
 
@@ -108,6 +113,7 @@ export function sanitizeBotAskers(raw: unknown, opts: { read?: boolean } = {}): 
   const fail = opts.read ? { ...CLOSED } : null;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail;
   const r = raw as Record<string, unknown>;
+  if (Object.keys(r).some((k) => !ASKERS_KEYS.has(k))) return fail;
   if (!(BOT_ASKER_MODES as readonly unknown[]).includes(r.mode)) return fail;
   const extra = sanitizeGrants(r.extra);
   const people = sanitizeGrants(r.people);
