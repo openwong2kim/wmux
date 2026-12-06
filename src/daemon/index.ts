@@ -365,6 +365,7 @@ import { UsageLimitRegistry } from './usageLimit/UsageLimitRegistry';
 import type { SessionPromptScheduleResult } from '../shared/sessionPromptSchedule';
 import { claudeUsageLimitFromStopFailure, USAGE_LIMIT_CONTINUE_PROMPT, type PaneUsageLimitPatch } from '../shared/usageLimit';
 import { chatAgentStatus, confirmedStopAt, transcriptTurnEnd, transcriptTurnState } from './transcript/chatAgentStatus';
+import { chatDriverAgentState } from './chat/v2/agentState';
 import { DaemonPTYBridge } from './DaemonPTYBridge';
 import { shellChildAgent } from './shellChildAgent';
 import { createCodexSharedRuntime, runCodexDaemon } from './transcript/codexSharedRuntime';
@@ -6655,23 +6656,10 @@ function registerRpcHandlers(
     const live = { ...readDaemonAgentState(id),
       ...(keyed ? { keyInputQuiet: keyed.isKeyInputQuiet(), keyInputRevision: keyed.getKeyInputRevision() } : {}) };
     // A chat-v2 driver reports its own run state from its stream, not from
-    // hooks or the screen.
-    const driverStatus = chatV2Host?.statusForPane(id);
-    if (driverStatus === 'starting' || driverStatus === 'idle' || driverStatus === 'running' || driverStatus === 'needs-input') {
-      const session = chatV2Host?.sessionForPane(id);
-      const user = session ? [...session.blocks].reverse().find((block) => block.role === 'user') : undefined;
-      const agentStatus: AgentStatus = driverStatus === 'running' ? 'running' : driverStatus === 'needs-input' ? 'awaiting_input' : 'idle';
-      return {
-        ...live,
-        agentName: 'Claude Code',
-        agentStatus,
-        turn: {
-          id: `c2:${session?.id ?? ''}:${user?.id ?? '0'}`,
-          state: agentStatus === 'idle' ? 'idle' as const : 'running' as const,
-          ...(user?.startedAt !== undefined ? { startedAt: user.startedAt } : {}),
-        },
-      };
-    }
+    // hooks or the screen, under the agent its record runs (Codex or Claude).
+    const chatBinding = chatV2Host?.bindingForPane(id);
+    const driven = chatBinding ? chatDriverAgentState(chatBinding.status, chatBinding.agent, chatV2Host?.sessionForPane(id)) : null;
+    if (driven) return { ...live, ...driven };
     const bridge = sessionManager.getSession(id)?.bridge;
     if (['Claude Code', 'Codex CLI'].includes(live.agentName ?? '') && bridge && live.agentStatus !== 'awaiting_input') {
       const events = projector.snapshot(id)?.events;

@@ -687,9 +687,10 @@ export default function SurfaceTabs({
     // Suppress the rename that a double-click would trigger right after a drag.
     if (Date.now() - dragStartTimeRef.current < 300) return;
     tabRenameCancelRef.current = false;
-    setEditName(s.title || '');
+    // What the tab shows: a chat's agent name while it holds the tab, not its anchor shell's title (#3275).
+    setEditName(chatTabLabel(s, chatViewEnabled) ?? (s.title || ''));
     setEditingId(s.id);
-  }, []);
+  }, [chatViewEnabled]);
 
   const commitRename = (surfaceId: string) => {
     if (tabRenameCancelRef.current) {

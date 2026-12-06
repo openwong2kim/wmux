@@ -60,4 +60,20 @@ describe('SurfaceTabs — a chat tab is named after its agent', () => {
     act(() => setKnownBinding(PTY, binding({ status: 'handed-off' })));
     expect(tabText()).toBe('Zsh');
   });
+
+  it('a rename starts from the name the tab shows: the agent while a chat holds it, else its title', () => {
+    act(() => useStore.getState().setChatViewEnabled(true));
+    mount([chatSurface()]);
+    const renameField = (): HTMLInputElement | null => {
+      act(() => { container.querySelector('.wmux-surface-tab')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+      return container.querySelector('input');
+    };
+    act(() => setKnownBinding(PTY, binding({ agent: 'codex' })));
+    expect(renameField()?.value).toBe(agentRow('codex')!.display);
+    act(() => { root.unmount(); });
+    container.remove();
+    act(() => setKnownBinding(PTY, binding({ status: 'handed-off' })));
+    mount([chatSurface()]);
+    expect(renameField()?.value).toBe('Zsh');
+  });
 });
