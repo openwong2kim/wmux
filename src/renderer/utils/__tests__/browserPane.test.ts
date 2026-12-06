@@ -393,6 +393,25 @@ describe('openUrlInBrowserPaneImpl', () => {
       expect(splitShownTerminal(getLeafPanes(activeWs(store).rootPane)[0])?.id).toBe(user.id);
     });
 
+    it('never moves the column away from a terminal the person is typing in (#3123)', () => {
+      const { deps } = makeDeps(store);
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addSurface(rootId, 'pty-user', 'zsh', '/w');
+      store.getState().addSurface(rootId, 'pty-agent', 'zsh', '/w');
+      store.getState().addBrowserSurface(rootId, 'https://old.example');
+      const leafNow = () => getLeafPanes(activeWs(store).rootPane)[0];
+      const [user, agent] = leafNow().surfaces.filter((s) => s.surfaceType !== 'browser');
+      store.getState().setActiveSurface(rootId, user.id);
+      // The person typed into their shown terminal just now.
+      const typing = { ...deps, typedIntoRecently: (ptyId: string) => ptyId === 'pty-user' };
+      openUrlInBrowserPaneImpl('http://localhost:3000', { focusPane: false, sourcePtyId: 'pty-agent' }, typing);
+      expect(splitShownTerminal(leafNow())?.id).toBe(user.id);
+      // Not typing (the window passed): the agent's tab, as approved.
+      store.getState().setActiveSurface(rootId, user.id);
+      openUrlInBrowserPaneImpl('http://localhost:3001', { focusPane: false, sourcePtyId: 'pty-agent' }, { ...deps, typedIntoRecently: () => false });
+      expect(splitShownTerminal(leafNow())?.id).toBe(agent.id);
+    });
+
     it('a background new tab from an agent leaves the terminal column as the person had it (#3123)', () => {
       const { deps } = makeDeps(store);
       const rootId = activeWs(store).rootPane.id;

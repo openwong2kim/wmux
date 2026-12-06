@@ -10,6 +10,7 @@
 
 import type { Pane, PaneLeaf, Surface } from '../../shared/types';
 import { isPrivateBrowserPartition, isPrivateBrowserSurface } from '../../shared/privateBrowser';
+import { splitShownTerminal } from '../components/Pane/surfaceKinds';
 
 /** CustomEvent name BrowserPanel listens on for imperative navigation. */
 export const BROWSER_NAVIGATE_EVENT = 'wmux:browser-navigate';
@@ -109,6 +110,8 @@ export interface BrowserPaneStoreApi {
 export interface BrowserPaneDeps {
   getState: () => BrowserPaneStoreApi;
   dispatchNavigate: (detail: BrowserNavigateDetail) => void;
+  /** #3123 — the person typed into this pty's terminal just now (terminalTyping). */
+  typedIntoRecently?: (ptyId: string) => boolean;
 }
 
 export interface OpenUrlOptions {
@@ -210,9 +213,13 @@ export function openUrlInBrowserPaneImpl(
     if (existing) {
       const { paneId } = existing;
       let surface = existing.surface;
-      // The asking agent's own terminal tab in that leaf, if it is one (activateSurface checks the kind).
-      const sourceSurfaceId = opts.sourcePtyId
-        ? findLeafById(ws.rootPane, paneId)?.surfaces.find((s) => s.ptyId === opts.sourcePtyId)?.id
+      // The asking agent's own terminal tab in that leaf, if it is one (activateSurface checks the kind),
+      // unless the person is typing in the terminal the column shows now: never moved away from under them.
+      const sourceLeaf = opts.sourcePtyId ? findLeafById(ws.rootPane, paneId) : null;
+      const shownPty = sourceLeaf ? splitShownTerminal(sourceLeaf)?.ptyId : undefined;
+      const typing = !!shownPty && shownPty !== opts.sourcePtyId && deps.typedIntoRecently?.(shownPty) === true;
+      const sourceSurfaceId = sourceLeaf && !typing
+        ? sourceLeaf.surfaces.find((s) => s.ptyId === opts.sourcePtyId)?.id
         : undefined;
       const source = sourceSurfaceId ? { sourceSurfaceId } : undefined;
       if (opts.newTab) {
