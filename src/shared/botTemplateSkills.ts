@@ -5,8 +5,9 @@
 // Data only. A recipe (shared/botRecipes.ts) names the skills that suit its
 // job; each is a procedure in the shape a bot's own skill has (shared/
 // botSkill.ts: front matter of exactly name, description and version, then
-// the procedure). Nothing here loads into a bot: a skill reaches a bot only
-// as a proposal the owner approves on its card, like one the bot wrote.
+// the procedure). Nothing here gives a skill to a bot. Whatever does must
+// offer it as a proposal the owner approves on its card, like one the bot
+// wrote.
 //
 // Every procedure keeps to the recipes' rule: read and report, and draft in
 // the chat whatever would be written or sent anywhere else.
@@ -116,7 +117,7 @@ A release is ready when nothing on this list is open. Keep the list short and cu
 
 - Group by the four kinds above, with links.
 - For each item: who owns it and how long it has been waiting.
-- First line: blocked or ready, and the single biggest blocker.
+- First line: blocked or looks ready, and the single biggest blocker.
 - Leave out anything that does not block.
 
 ## Keep it honest
@@ -202,13 +203,13 @@ version: 1.0.0
 
 ## For each theme
 
-- How many people, and whether that grew since last time.
+- How many people raised it.
 - One or two short quotes, as written, with a link.
 - The existing issue it matches, if there is one; otherwise say there is none.
 
 ## Report
 
-Biggest theme first. Then a short "new this time" line for themes that were not there before. Keep it to what fits on one screen.
+Biggest theme first. If an earlier digest is in this chat, add a short line on themes that were not in it. Keep it to what fits on one screen.
 `,
 
   'incident-timeline': `---
@@ -263,17 +264,17 @@ version: 1.0.0
 
   'status-brief': `---
 name: status-brief
-description: Write a short status brief, what changed, what is blocked, what needs a decision, in under ten lines.
+description: Write a short status brief, what changed, what is blocked and what needs a decision.
 version: 1.0.0
 ---
 
 # Status brief
 
-A brief is read in under a minute. Under ten lines, always.
+A brief is read in a minute. Keep it short; list items one by one only where your job asks for each.
 
 ## Three parts
 
-1. **Changed:** what moved since the last brief. Merged pull requests, closed issues, finished work. Group small items ("6 issues closed").
+1. **Changed:** what moved in the period your job names. Merged pull requests, closed issues, finished work. Group small items ("6 issues closed") unless your job asks for each one.
 2. **Blocked:** what cannot move, and on whom or what. Include how long it has been blocked.
 3. **Needs a decision:** questions only a person can answer, with a link to where the question is.
 
@@ -281,7 +282,7 @@ A brief is read in under a minute. Under ten lines, always.
 
 - Lead with the part that needs action, if there is one.
 - Links instead of descriptions. Numbers instead of adjectives.
-- Leave out anything unchanged since the last brief.
+- Leave out anything that did not change in the period.
 - If nothing changed, say so in one line.
 `,
 };
