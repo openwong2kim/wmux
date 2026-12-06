@@ -75,7 +75,7 @@ export const BOT_RECIPES: readonly BotRecipe[] = [
   recipe('figmaHandoff', ['figma']),
   recipe('canvaCopyCheck', ['canva']),
   recipe('linearStandup', ['linear'], ['status-brief']),
-  recipe('backlogCleanup', ['linear'], ['issue-triage']),
+  recipe('backlogCleanup', ['linear']),
   recipe('atlassianSprint', ['atlassian']),
   recipe('asanaDueSoon', ['asana']),
   recipe('githubWeek', ['github'], ['status-brief']),

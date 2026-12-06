@@ -5522,7 +5522,7 @@ export const zh = {
   'botRecipes.bugIntake.job': "如果我没说大家在哪些 Slack 频道报告缺陷、归哪个 Linear 团队，先问我。阅读上一个工作日以来的报告。对每条报告，先在 Linear 中查找症状相同的议题；如果有，附上链接。否则在这个聊天中起草一个 Linear 议题：标题、复现步骤、预期结果和实际结果，以及仍缺少的信息。绝不创建议题。",
   'botRecipes.feedbackDigest.title': "反馈汇总",
   'botRecipes.feedbackDigest.hint': "把本周 Slack 上的反馈按主题归类，附人数和引用，并关联 Linear 议题。",
-  'botRecipes.feedbackDigest.job': "如果我没说反馈在哪些 Slack 频道、要对照哪个 Linear 团队，先问我。阅读过去七天的内容，在这个聊天中把反馈按主题归类：每个主题写明提出的人数、一两条附链接的简短引用，以及对应的 Linear 议题或说明没有。最大的主题在前，最后写本周新出现的。",
+  'botRecipes.feedbackDigest.job': "如果我没说反馈在哪些 Slack 频道、要对照哪个 Linear 团队，先问我。阅读过去七天的内容，在这个聊天中把反馈按主题归类：每个主题写明提出的人数、一两条附链接的简短引用，以及对应的 Linear 议题或说明没有。最大的主题在前。",
   'botRecipes.repliesOwed.title': "待回复消息",
   'botRecipes.repliesOwed.hint': "列出仍在等待你回复的 Slack 消息和 Linear 评论。",
   'botRecipes.repliesOwed.job': "如果我没说要看哪些 Slack 频道，先问我。找出过去七天里向我提问或提到我、而我还没有回复的 Slack 消息和 Linear 评论。在这个聊天中从最早的开始报告，每条写明谁问的、需要什么和链接，并为每条起草回复。绝不发布。",

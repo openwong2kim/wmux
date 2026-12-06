@@ -6393,7 +6393,7 @@ export const ko = {
   'botRecipes.bugIntake.job': "사람들이 어떤 Slack 채널에 버그를 제보하는지, 어느 Linear 팀 소관인지 내가 말하지 않았으면 물어봐요. 지난 근무일 이후의 제보를 읽어요. 제보마다 같은 증상의 Linear 이슈가 있는지 확인하고, 있으면 링크해요. 없으면 이 채팅에 Linear 이슈 초안을 써요: 제목, 재현 단계, 기대한 결과와 실제 결과, 아직 빠진 정보. 이슈는 절대 만들지 않아요.",
   'botRecipes.feedbackDigest.title': "피드백 요약",
   'botRecipes.feedbackDigest.hint': "이번 주 Slack 피드백을 주제별로 묶어 인원수·인용과 함께 Linear 이슈에 연결해요.",
-  'botRecipes.feedbackDigest.job': "어떤 Slack 채널에 피드백이 오는지, 어느 Linear 팀과 맞출지 내가 말하지 않았으면 물어봐요. 지난 7일을 읽고 피드백을 주제별로 묶어 이 채팅에 보고해요: 주제마다 말한 사람 수, 링크를 붙인 짧은 인용 한두 개, 맞는 Linear 이슈 또는 없음. 가장 큰 주제부터, 끝에 이번 주 새로 나온 것.",
+  'botRecipes.feedbackDigest.job': "어떤 Slack 채널에 피드백이 오는지, 어느 Linear 팀과 맞출지 내가 말하지 않았으면 물어봐요. 지난 7일을 읽고 피드백을 주제별로 묶어 이 채팅에 보고해요: 주제마다 말한 사람 수, 링크를 붙인 짧은 인용 한두 개, 맞는 Linear 이슈 또는 없음. 가장 큰 주제부터.",
   'botRecipes.repliesOwed.title': "밀린 답장",
   'botRecipes.repliesOwed.hint': "아직 내 답을 기다리는 Slack 메시지와 Linear 댓글을 모아요.",
   'botRecipes.repliesOwed.job': "어떤 Slack 채널을 볼지 내가 말하지 않았으면 물어봐요. 지난 7일 동안 나에게 묻거나 나를 멘션했는데 내가 답하지 않은 Slack 메시지와 Linear 댓글을 찾아요. 오래된 것부터 이 채팅에 보고해요: 누가 물었는지, 무엇이 필요한지, 링크, 그리고 답장 초안. 직접 올리지 않아요.",
