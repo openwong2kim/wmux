@@ -3,8 +3,10 @@
 // Every enabled connection in the shared library, ticked where this bot's
 // workers get it: an every-bot one unticked is turned off for this bot alone,
 // one picked for some bots is ticked by adding this bot to its scope. A tick
-// acts at once. Add connection opens the dialog with the scope set to this
-// bot; the library itself is edited in Settings › Bots › Connections.
+// that gives the bot a connection which reaches anything asks first
+// (BotReachConfirm); an untick, or a connection with no tool picked, acts at
+// once. Add connection opens the dialog with the scope set to this bot; the
+// library itself is edited in Settings › Bots › Connections.
 import { useState } from 'react';
 import Checkbox from '../ui/Checkbox';
 import Button from '../ui/Button';
@@ -13,6 +15,7 @@ import { useFactoryBots } from '../Room/useFactoryBots';
 import { getBotConnectorPort, useBotConnectors, type BotConnectorPort } from '../Room/botConnectors';
 import type { ConnectorView } from '../../../shared/botConnector';
 import { ConnectionDialog } from '../Settings/ConnectionDialog';
+import { BotReachConfirm, tickNeedsConfirm } from './BotReachConfirm';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -33,6 +36,10 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
   const { connectors } = useBotConnectors(port);
   const bots = useFactoryBots(null);
   const [adding, setAdding] = useState(false);
+  // The connection whose tick waits on the reach confirm, and the one being
+  // edited from it.
+  const [asking, setAsking] = useState<{ c: ConnectorView; source: 'all' | 'bot' } | null>(null);
+  const [editing, setEditing] = useState<ConnectorView | null>(null);
   if (!port.available) return null;
   const botId = row.bot.id;
   const list = profileConnections(connectors, botId);
@@ -44,6 +51,12 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
     const others = c.scope.botIds.filter((id) => id !== botId);
     void port.save({ connector: { ...draft, scope: { kind: 'bots', botIds: on ? [...others, botId] : others } } });
   };
+  const turn = (c: ConnectorView, source: 'all' | 'bot', on: boolean) =>
+    (source === 'all' ? void port.setOffForBot({ id: c.id, botId, off: !on }) : setPicked(c, on));
+  const tick = (c: ConnectorView, source: 'all' | 'bot', on: boolean) => {
+    if (on && tickNeedsConfirm(c)) setAsking({ c, source });
+    else turn(c, source, on);
+  };
   return (
     <div className="flex flex-col gap-2 text-[12px]" data-bots-profile-connections>
       <p className="text-[var(--text-muted)]">{t('botsPage.profile.connectionsEmpty')}</p>
@@ -54,7 +67,7 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
               checked={on}
               aria-label={t('botsPage.profile.connectionOnForBot', { name: c.name })}
               data-testid={`bot-connection-on-${c.name}`}
-              onCheckedChange={(v) => (source === 'all' ? void port.setOffForBot({ id: c.id, botId, off: !v }) : setPicked(c, v))}
+              onCheckedChange={(v) => tick(c, source, v)}
             />
             <span className={`min-w-0 flex-1 truncate ${on ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`}>
               {c.name}
@@ -68,6 +81,18 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
         <Button size="sm" variant="secondary" data-testid="bot-connection-add" onClick={() => setAdding(true)}>{t('settings.factory.connections.add')}</Button>
       </div>
       {adding && <ConnectionDialog t={t} bots={bots} presetBotId={botId} onClose={() => setAdding(false)} port={port} />}
+      {asking && (
+        <BotReachConfirm
+          t={t}
+          connector={asking.c}
+          connectionName={asking.c.name}
+          botName={row.bot.name}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => { turn(asking.c, asking.source, true); setAsking(null); }}
+          onEdit={() => { setEditing(asking.c); setAsking(null); }}
+        />
+      )}
+      {editing && <ConnectionDialog t={t} bots={bots} editing={editing} onClose={() => setEditing(null)} port={port} />}
     </div>
   );
 }

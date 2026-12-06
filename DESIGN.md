@@ -630,8 +630,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
   an engine error keeping its Fix), **Connections** (every enabled library
-  connection with a checkbox, ticked where its workers get it; a tick acts
-  at once; Add connection opens the dialog scoped to this bot; the recipe's
+  connection with a checkbox, ticked where its workers get it; a tick that
+  gives the bot a connection which reaches anything first asks in a quiet
+  alert dialog: one grouped row per thing it reaches, and where it reaches
+  far, a muted "This connection reaches far." and what to narrow, with Edit
+  connection… (words only, no tone colour); an untick, or a connection with
+  no tool picked, acts at once; Add connection opens the dialog scoped to
+  this bot; the recipe's
   checklist), **Memory & skills** (Skills and Memory, below), **What it can
   do** (by engine, below) and **Stop or remove** (New conversation, Stop,
   Delete bot, below). A My Hermes bot shows no Work or
