@@ -24,6 +24,11 @@ export const HISTORY_REF_TTL_MS = 24 * 60 * 60 * 1000;
 /** Longest title and cwd a hit carries (both can come from the pane itself). */
 export const HISTORY_TITLE_CHARS = 200;
 export const HISTORY_CWD_CHARS = 512;
+/**
+ * How long a closed pane stays searchable: main's record of the workspace it
+ * closed in and the daemon's record of its transcript expire together.
+ */
+export const HISTORY_CLOSED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Ids main may send in one call. */
 export const HISTORY_MAX_LIVE_PANES = 2048;
 export const HISTORY_MAX_CLOSED_PANES = 512;

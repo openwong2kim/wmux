@@ -1,6 +1,7 @@
 // daemon.history.search: which panes a workspace's search reaches, the caps, and refs.
 import { describe, it, expect } from 'vitest';
 import { createHistoryRefCodec, createHistorySearch, type HistorySearchDeps } from '../historySearch';
+import { DestroyedSessions } from '../destroyedSessions';
 import { createSearchCursorCodec, SearchAdmission, SearchSlots, type HistoryEntry, type TurnSource } from '../../web/hostSearch';
 import { HISTORY_RESULT_BYTES, HISTORY_TURN_BYTES, type HistoryAnswer, type HistorySearchAnswer, type HistoryTurnAnswer } from '../../../shared/historySearch';
 import type { ManagedSession } from '../../DaemonSessionManager';
@@ -41,7 +42,7 @@ function fileSource(events: TurnEvent[], pageSize = 1000): TurnSource {
   };
 }
 
-function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcripts?: Record<string, TurnEvent[]>; sessions?: ManagedSession[] } = {}) {
+function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcripts?: Record<string, TurnEvent[]>; sessions?: ManagedSession[]; closedTranscripts?: Record<string, TurnEvent[]>; reads?: string[] } = {}) {
   const transcripts = over.transcripts ?? {};
   const sessions = over.sessions ?? [];
   const slots = over.slots ?? new SearchSlots();
@@ -49,6 +50,12 @@ function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcript
   const handle = createHistorySearch({
     sessions: () => sessions,
     turns: async (id) => (transcripts[id] ? fileSource(transcripts[id]) : { kind: 'skip', reason: 'none' }),
+    ...(over.destroyed ? { destroyed: over.destroyed } : {}),
+    destroyedTurns: async (id) => {
+      over.reads?.push(id);
+      const events = over.closedTranscripts?.[id];
+      return events ? fileSource(events) : { kind: 'skip', reason: 'none' };
+    },
     history: over.history,
     slots,
     admission: over.admission ?? new SearchAdmission(() => NOW, 100, 1, 4),
@@ -241,3 +248,63 @@ describe('history search admission', () => {
   });
 });
 
+
+describe('closed panes whose session was destroyed', () => {
+  const CREATED = Date.parse('2026-12-06T09:00:00Z');
+  const TRANSCRIPT_PATH = '/accounts/a/projects/-w/11111111-2222-4333-8444-555566667777.jsonl';
+  const conversation = [user('u1', 'how do we rotate the signing key?'), said('a1', 'Rotate it with wmux keys rotate-zebra'), user('u2', 'thanks')];
+  function records() {
+    const r = new DestroyedSessions(() => NOW);
+    for (const id of ['x-closed', 'other-ws-closed']) {
+      r.record({ sessionId: id, createdAt: CREATED, agent: 'claude', cwd: '/work', at: NOW - 1000, env: { CLAUDE_CONFIG_DIR: '/accounts/a' },
+        binding: { agent: 'claude', sessionId: '11111111-2222-4333-8444-555566667777', cwd: '/work', ts: 1, transcriptPath: TRANSCRIPT_PATH } });
+    }
+    return r;
+  }
+  const closedTranscripts = { 'x-closed': conversation, 'other-ws-closed': conversation };
+  const scopeZ = { workspaceId: 'ws-a', live: ['z'], closed: ['x-closed'] };
+
+  it('finds a closed pane from another pane of its workspace, alive false, and its ref reads the turn', async () => {
+    const reads: string[] = [];
+    const { handle } = setup({ sessions: [session('z')], destroyed: records(), closedTranscripts, reads });
+    const r = asSearch(await handle({ ...scopeZ, query: 'rotate-zebra' }));
+    expect(r.results).toHaveLength(1);
+    expect(r.results[0]).toMatchObject({ kind: 'turn', paneId: 'x-closed', alive: false, agent: 'claude' });
+    const turn = (await handle({ ...scopeZ, ref: r.results[0].ref })) as HistoryTurnAnswer;
+    expect(turn).toMatchObject({ ok: true, mode: 'turn', paneId: 'x-closed', alive: false });
+    expect(turn.messages.map((m) => m.text)).toEqual(['how do we rotate the signing key?', 'Rotate it with wmux keys rotate-zebra']);
+    expect(reads.every((id) => id === 'x-closed')).toBe(true);
+    // Neither answer carries the transcript path or the account folder.
+    for (const body of [JSON.stringify(r), JSON.stringify(turn)]) {
+      expect(body).not.toContain(TRANSCRIPT_PATH);
+      expect(body).not.toContain('/accounts/a');
+    }
+    // Nor does the ref.
+    expect(Buffer.from(r.results[0].ref!.split('.')[1], 'base64url').toString('utf8')).not.toContain('accounts');
+  });
+
+  it('never reads a record main did not send as closed in the caller workspace', async () => {
+    const reads: string[] = [];
+    const { handle } = setup({ sessions: [session('z')], destroyed: records(), closedTranscripts, reads });
+    const r = asSearch(await handle({ workspaceId: 'ws-a', live: ['z'], closed: [], query: 'rotate-zebra' }));
+    expect(r.results).toEqual([]);
+    expect(reads).toEqual([]);
+    const forged = createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW).encode({ w: 'ws-a', s: 'other-ws-closed', c: CREATED, e: 'a1', p: 200 });
+    expect(await handle({ ...scopeZ, ref: forged })).toMatchObject({ ok: false, error: { code: 'NOT_IN_SCOPE' } });
+    expect(reads).toEqual([]);
+  });
+
+  it('does not use a record for an id the session manager holds again', async () => {
+    const reads: string[] = [];
+    const { handle } = setup({ sessions: [session('z'), session('x-closed')], destroyed: records(), closedTranscripts, reads });
+    const r = asSearch(await handle({ ...scopeZ, query: 'rotate-zebra' }));
+    expect(r.results).toEqual([]);
+    expect(reads).toEqual([]);
+  });
+
+  it('refuses a ref whose createdAt does not match the record', async () => {
+    const { handle, refs } = setup({ sessions: [session('z')], destroyed: records(), closedTranscripts });
+    const stale = refs.encode({ w: 'ws-a', s: 'x-closed', c: CREATED + 1, e: 'a1', p: 200 });
+    expect(await handle({ ...scopeZ, ref: stale })).toMatchObject({ ok: false, error: { code: 'NOT_IN_SCOPE' } });
+  });
+});

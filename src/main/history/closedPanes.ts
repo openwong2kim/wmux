@@ -10,14 +10,14 @@
 // is not reported.
 //
 // Bounded: the newest CLOSED_PANES_CAP entries, each for CLOSED_PANES_TTL_MS.
-// Snapshots taken before the saved session was restored, and snapshots from a
+// Snapshots taken before the startup session load settled, and snapshots from a
 // renderer that does not report every workspace's ptyIds, are not compared.
 
 import type { WorkspaceListEntry } from '../../shared/workspaceMirror';
-import { HISTORY_MAX_CLOSED_PANES } from '../../shared/historySearch';
+import { HISTORY_CLOSED_TTL_MS, HISTORY_MAX_CLOSED_PANES } from '../../shared/historySearch';
 
 export const CLOSED_PANES_CAP = HISTORY_MAX_CLOSED_PANES;
-export const CLOSED_PANES_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const CLOSED_PANES_TTL_MS = HISTORY_CLOSED_TTL_MS;
 
 export class ClosedPanes {
   /** pty → its workspace in the last snapshot compared. */
@@ -27,8 +27,8 @@ export class ClosedPanes {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  observe(entries: readonly WorkspaceListEntry[] | null, restored: boolean): void {
-    if (!entries || !restored) return;
+  observe(entries: readonly WorkspaceListEntry[] | null, settled: boolean): void {
+    if (!entries || !settled) return;
     const next = new Map<string, string>();
     for (const entry of entries) {
       if (!Array.isArray(entry.ptyIds)) return;

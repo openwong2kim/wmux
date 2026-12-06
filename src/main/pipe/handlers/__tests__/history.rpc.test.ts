@@ -34,7 +34,7 @@ beforeEach(() => {
     getDaemonClient: () => daemon as never,
     mirror: {
       getEntries: () => entries,
-      isSessionRestored: () => restored,
+      isSessionLoadSettled: () => restored,
       onSnapshot: (l) => { listeners.push(l); return () => undefined; },
     },
     closedPanes: new ClosedPanes(() => 1_000),
@@ -82,7 +82,7 @@ describe('history.search caller', () => {
     expect(daemon.rpc).not.toHaveBeenCalled();
   });
 
-  it('answers UNAVAILABLE while the mirror is empty or the session is not restored', async () => {
+  it('answers UNAVAILABLE while the mirror is empty or the session load has not settled', async () => {
     expect(await call({ query: 'jwt' })).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
     push([ws('ws-a', ['pty-a'])], false);
     expect(await call({ query: 'jwt' })).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });

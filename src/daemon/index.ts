@@ -60,6 +60,7 @@ import { isNativeDecision } from './approvals/types';
 import { SCROLLBACK_ROWS, joinWrappedRows, SearchAdmission, SearchSlots } from './web/hostSearch';
 import { resolveTurnSource } from './web/hostSearchSources';
 import { createHistoryRefCodec, createHistorySearch } from './history/historySearch';
+import { DestroyedSessions, transcriptEnv } from './history/destroyedSessions';
 import { DAEMON_HISTORY_SEARCH } from '../shared/historySearch';
 import { recoveryCwd, isWslShell, isWslCwdMissingError, type WslTarget } from '../shared/wsl';
 import { isUncOrDevicePath } from '../shared/cwdShape';
@@ -476,6 +477,9 @@ function getRunHistory(): RunHistoryStore {
 }
 // One count of running searches for the web route and the MCP history search.
 const searchSlots = new SearchSlots();
+// Panes closed while this daemon runs, for wmux_search_history (in memory only).
+const destroyedSessions = new DestroyedSessions();
+let destroyedTranscripts: TranscriptProjector | null = null;
 function recordHistory(work: (store: RunHistoryStore) => void): void {
   try { work(getRunHistory()); }
   catch (error) { log('warn', 'Phone run history could not be saved:', error); }
@@ -4890,6 +4894,33 @@ function registerRpcHandlers(
     // reloads without unsubscribing must not leave its watchers behind.
     const projectorForClose = transcriptProjector;
     pipeServer.onClientClose((clientId) => projectorForClose.dropClient(clientId));
+    // A closed pane's transcript binding, taken while its session is still held.
+    sessionManager.on('session:destroying', ({ id }: { id: string }) => {
+      const managed = sessionManager.getSession(id);
+      if (!managed || isBrainPty({ id, env: managed.meta.env })) return;
+      const binding = resolveTranscriptBinding(id);
+      if (!binding?.transcriptPath) return;
+      const createdAt = Date.parse(managed.meta.createdAt);
+      const agent = managed.meta.agent?.displayName ?? managed.meta.lastDetectedAgent;
+      destroyedSessions.record({
+        sessionId: id,
+        createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+        ...(agent ? { agent } : {}),
+        ...(managed.meta.cwd ? { cwd: managed.meta.cwd } : {}),
+        binding,
+        env: transcriptEnv(managed.meta.env),
+        at: Date.now(),
+      });
+    });
+    // Reads only those records, and only for the history search: no other
+    // route ever resolves a destroyed pane's transcript.
+    destroyedTranscripts = new TranscriptProjector({
+      getResumeBinding: (id) => destroyedSessions.get(id)?.binding,
+      getSessionEnv: (id) => destroyedSessions.get(id)?.env,
+      isPaneAlive: () => false,
+      emitAppend: () => undefined,
+      log: (level, message) => log(level, message),
+    });
   }
   const projector = transcriptProjector;
   // A Claude turn that died on an API error, on an install without the
@@ -5244,6 +5275,8 @@ function registerRpcHandlers(
   const historySearch = createHistorySearch({
     sessions: () => sessionManager.listManagedSessions(),
     turns: (id) => resolveTurnSource(id, chatBridge, transcriptProjector),
+    destroyed: destroyedSessions,
+    destroyedTurns: (id) => resolveTurnSource(id, null, destroyedTranscripts),
     history: () => getRunHistory().list(0, 1000).entries,
     slots: searchSlots,
     admission: new SearchAdmission(() => Date.now()),

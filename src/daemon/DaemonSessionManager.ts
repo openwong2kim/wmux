@@ -276,6 +276,7 @@ export const SESSION_MANAGER_MAX_LISTENERS = 24;
  *
  * Events:
  *  - 'session:created'      → { session: DaemonSession }
+ *  - 'session:destroying'   → { id: string } (just before; the session is still held)
  *  - 'session:destroyed'    → { id: string }
  *  - 'session:died'         → { id: string, exitCode: number | null }
  *  - 'session:interrupted'  → { id, exitCode, signal, cmd, lastActivityMsAgo }
@@ -1451,6 +1452,8 @@ export class DaemonSessionManager extends EventEmitter {
     if (pending) this.emit('session:destroyed', { id });
     const managed = this.sessions.get(id);
     if (!managed) return;
+    // Still held here: a listener can read the session it is about to lose.
+    this.emit('session:destroying', { id });
 
     managed.bridge.cleanup();
     try {

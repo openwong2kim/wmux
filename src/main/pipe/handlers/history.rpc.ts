@@ -9,8 +9,8 @@
 //
 // Main then sends the daemon the panes in scope: the workspace's live ptys
 // from the mirror and the ptys main saw close while in that workspace
-// (ClosedPanes). Until the mirror holds a restored session the call is
-// refused, since neither list can be trusted before that.
+// (ClosedPanes). Until the renderer's startup session load has settled the
+// call is refused, since neither list can be trusted before that.
 
 import type { RpcRouter } from '../RpcRouter';
 import type { RpcContext } from '../../../shared/rpc';
@@ -31,7 +31,7 @@ export interface HistoryRpcDeps {
   /** Injected in tests; default the workspace mirror. */
   mirror?: {
     getEntries(): WorkspaceListEntry[] | null;
-    isSessionRestored(): boolean;
+    isSessionLoadSettled(): boolean;
     onSnapshot(listener: () => void): () => void;
   };
   closedPanes?: ClosedPanes;
@@ -53,14 +53,14 @@ function claimedPane(ctx: RpcContext | undefined): { workspaceId: string; ptyId:
 export function registerHistoryRpc(router: RpcRouter, deps: HistoryRpcDeps): void {
   const mirror = deps.mirror ?? getWorkspaceMirror();
   const closedPanes = deps.closedPanes ?? new ClosedPanes();
-  closedPanes.observe(mirror.getEntries(), mirror.isSessionRestored());
-  mirror.onSnapshot(() => closedPanes.observe(mirror.getEntries(), mirror.isSessionRestored()));
+  closedPanes.observe(mirror.getEntries(), mirror.isSessionLoadSettled());
+  mirror.onSnapshot(() => closedPanes.observe(mirror.getEntries(), mirror.isSessionLoadSettled()));
 
   router.register(HISTORY_RPC.search, async (params, ctx) => {
     const caller = claimedPane(ctx);
     if ('ok' in caller) return caller;
     const entries = mirror.getEntries();
-    if (!entries || !mirror.isSessionRestored()) {
+    if (!entries || !mirror.isSessionLoadSettled()) {
       return historyError('UNAVAILABLE', `${HISTORY_RPC.search}: the workspace list is not ready yet; retry shortly`);
     }
     const workspace = entries.find((entry) => entry.id === caller.workspaceId);

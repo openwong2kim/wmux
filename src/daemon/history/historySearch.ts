@@ -4,10 +4,11 @@
  *
  * Main decides which panes are the caller's workspace and sends their ids:
  * `live` (the workspace's panes now) and `closed` (panes main saw leave that
- * workspace without reappearing anywhere). A live id is searched in any state;
- * a closed id only while its session is a dead-session tombstone. Every other
- * pane the daemon holds is out of scope, as is run history of panes outside
- * that set.
+ * workspace without reappearing anywhere). A live id is searched in any state.
+ * A closed id is searched while its session is a dead-session tombstone, or,
+ * once its session was destroyed, through the record this daemon kept of it
+ * (destroyedSessions.ts). Every other pane and record is out of scope, as is
+ * run history of panes outside that set.
  *
  * Two modes. A search returns bounded snippets; a turn hit carries a `ref`,
  * signed with a daemon-level key and bound to the workspace, the pane (id and
@@ -52,6 +53,7 @@ import {
   type TurnSource,
 } from '../web/hostSearch';
 import { listReadableSearchPanes } from '../web/hostSearchSources';
+import { destroyedSearchPane, type DestroyedSession } from './destroyedSessions';
 
 // --- the ref ----------------------------------------------------------------
 
@@ -131,28 +133,57 @@ function clampChars(text: string, max: number): string {
  * pane's spawn env are dropped: they name the workspace it started in, which
  * is not always the one it belongs to now, and every pane here is the
  * caller's own workspace anyway.
+ *
+ * A closed id whose session is gone is looked up in the destroyed-session
+ * record; an id the session manager still holds never is (a live or restored
+ * session under that id is another pane).
  */
-export function scopedSearchPanes(sessions: Iterable<ManagedSession>, scope: HistoryScopeIds): SearchPane[] {
+export function scopedSearchPanes(
+  sessions: Iterable<ManagedSession>,
+  scope: HistoryScopeIds,
+  destroyed?: DestroyedReader,
+): { panes: SearchPane[]; destroyedIds: Set<string> } {
   const picked: ManagedSession[] = [];
+  const held = new Set<string>();
   for (const managed of sessions) {
     const id = managed.meta.id;
+    held.add(id);
     if (scope.live.has(id) || (scope.closed.has(id) && !isLive(managed))) picked.push(managed);
   }
-  return listReadableSearchPanes(picked).map((pane) => {
+  const panes = listReadableSearchPanes(picked).map((pane) => {
     const rest: SearchPane = { ...pane };
     delete rest.workspaceId;
     delete rest.workspace;
-    if (rest.cwd) rest.cwd = clampChars(rest.cwd, HISTORY_CWD_CHARS);
     return rest;
   });
+  const destroyedIds = new Set<string>();
+  if (destroyed) {
+    for (const id of scope.closed) {
+      if (held.has(id)) continue;
+      const entry = destroyed.get(id);
+      if (!entry) continue;
+      destroyedIds.add(id);
+      panes.push(destroyedSearchPane(entry));
+    }
+  }
+  for (const pane of panes) if (pane.cwd) pane.cwd = clampChars(pane.cwd, HISTORY_CWD_CHARS);
+  return { panes, destroyedIds };
 }
 
 // --- the handler ------------------------------------------------------------
+
+export interface DestroyedReader {
+  get(sessionId: string, createdAt?: number): DestroyedSession | undefined;
+}
 
 export interface HistorySearchDeps {
   sessions: () => Iterable<ManagedSession>;
   /** The reader `/turns` would pick for a pane (resolveTurnSource). */
   turns: (sessionId: string) => Promise<TurnSource>;
+  /** Panes closed while this daemon ran (destroyedSessions.ts). */
+  destroyed?: DestroyedReader;
+  /** The transcript reader for a destroyed pane's record, with the same bounds as `turns`. */
+  destroyedTurns?: (sessionId: string) => Promise<TurnSource>;
   history?: () => HistoryEntry[];
   slots: SearchSlots;
   admission: SearchAdmission;
@@ -212,7 +243,16 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     }
   }
 
-  async function search(scope: HistoryScopeIds, panes: SearchPane[], query: string, limit: number, which: HistoryScope): Promise<HistoryAnswer> {
+  /** The reader for one pane in scope: a destroyed pane's record, or its live session. */
+  function readerFor(destroyedIds: ReadonlySet<string>): (id: string) => Promise<TurnSource> {
+    return (id) => {
+      if (!destroyedIds.has(id)) return deps.turns(id);
+      return deps.destroyedTurns ? deps.destroyedTurns(id) : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
+    };
+  }
+
+  async function search(scope: HistoryScopeIds, panes: SearchPane[], destroyedIds: ReadonlySet<string>, query: string, limit: number, which: HistoryScope): Promise<HistoryAnswer> {
+    const turns = readerFor(destroyedIds);
     const ids = new Set(panes.map((p) => p.sessionId));
     const createdAt = new Map(panes.map((p) => [p.sessionId, p.createdAt]));
     const history = deps.history;
@@ -223,7 +263,7 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       ...(history ? { history: () => history().filter((entry) => ids.has(entry.sessionId)) } : {}),
       // The hit's place is its line end: the ref keeps it to find the turn again.
       turns: async (id) => {
-        const source = await deps.turns(id);
+        const source = await turns(id);
         return source.kind === 'file' ? { ...source, cursorFor: (lineEnd: number) => String(lineEnd) } : source;
       },
       now: deps.now,
@@ -271,8 +311,8 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     };
   }
 
-  async function readTurn(pane: SearchPane, ref: HistoryRef): Promise<HistoryAnswer> {
-    const source = await deps.turns(pane.sessionId).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
+  async function readTurn(pane: SearchPane, destroyedIds: ReadonlySet<string>, ref: HistoryRef): Promise<HistoryAnswer> {
+    const source = await readerFor(destroyedIds)(pane.sessionId).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
     if (source.kind === 'skip') return historyError('STALE_REF', `that pane's conversation cannot be read now (${source.reason})`);
     let events: TurnEvent[] = [];
     let ends: number[] = [];
@@ -347,9 +387,10 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       const ref = deps.refs.decode(rawRef);
       if (!ref) return historyError('STALE_REF', 'that ref is not valid here (expired, from before a daemon restart, or not from this tool); search again');
       if (ref.w !== workspaceId) return historyError('NOT_IN_SCOPE', 'that ref belongs to another workspace');
-      const pane = scopedSearchPanes(deps.sessions(), scope).find((p) => p.sessionId === ref.s);
+      const { panes, destroyedIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
+      const pane = panes.find((p) => p.sessionId === ref.s);
       if (!pane || pane.createdAt !== ref.c) return historyError('NOT_IN_SCOPE', "that ref's pane is not in this workspace's history");
-      return admitted(workspaceId, () => readTurn(pane, ref));
+      return admitted(workspaceId, () => readTurn(pane, destroyedIds, ref));
     }
 
     const text = (query ?? '').trim();
@@ -359,7 +400,7 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     const which = HISTORY_SCOPES.includes(params.scope as HistoryScope) ? params.scope as HistoryScope : 'all';
     const rawLimit = typeof params.limit === 'number' && Number.isFinite(params.limit) ? Math.floor(params.limit) : HISTORY_DEFAULT_LIMIT;
     const limit = Math.min(HISTORY_MAX_LIMIT, Math.max(1, rawLimit));
-    const panes = scopedSearchPanes(deps.sessions(), scope);
-    return admitted(workspaceId, () => search(scope, panes, text, limit, which));
+    const { panes, destroyedIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
+    return admitted(workspaceId, () => search(scope, panes, destroyedIds, text, limit, which));
   };
 }

@@ -14,7 +14,7 @@ describe('ClosedPanes', () => {
     expect(panes.closedIn('a')).toEqual([]);
   });
 
-  it('compares nothing before the session is restored or when a workspace lacks ptyIds', () => {
+  it('compares nothing before the session load settles or when a workspace lacks ptyIds', () => {
     const panes = new ClosedPanes(() => 0);
     panes.observe([ws('a', ['p1'])], false);
     panes.observe([ws('a', [])], true);
