@@ -12,6 +12,7 @@ import { FOCUS_RING } from '../focusRing';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { InlineConfirm } from './InlineConfirm';
+import { MemoryUpkeep } from './BotMemoryTidy';
 import type { MemoryClearRequest, MemoryReadResult, MemoryRemoveRequest, MemorySimpleResult, MemoryTarget, MemoryView } from '../../../shared/botMemory';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -142,6 +143,7 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort() }: { row: Facto
   };
   const clear = (target: MemoryTarget) => () => act(() => p.clear({ botId, target }), t('bots.memory.clearFailed'));
   return (
+    <>
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-memory>
       <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.memory.label')}</span>
       <div className="min-w-0 flex-1 space-y-1.5">
@@ -151,5 +153,7 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort() }: { row: Facto
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>
     </div>
+    <MemoryUpkeep botId={botId} t={t} />
+    </>
   );
 }

@@ -187,6 +187,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['handoff.sent', false], ['thread.finished', false], ['thread.stopped', false],
   ['bot.error', false], ['worker.startFailed', false],
   ['skill.archived', true],
+  ['memory.tidied', false],
   ['secret.deleted', true],
   ['worker.reportAfterEnd', true],
   // A bot on My Hermes (main/factory/myHermesTurn.ts, myHermesHost.ts).

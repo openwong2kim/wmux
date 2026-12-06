@@ -35,6 +35,7 @@ import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
+import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
 import { BOT_FOLDER_IPC } from '../shared/botFolder';
@@ -1723,6 +1724,14 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_MEMORY_IPC.remove, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
       clear: (req: import('../shared/botMemory').MemoryClearRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.clear, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
+      // The nightly tidy-up of a bot's notes (shared/botMemoryTidy.ts).
+      tidy: {
+        read: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.read, { botId }) as Promise<import('../shared/botMemoryTidy').TidyReadResult>,
+        undo: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.undo, { botId }) as Promise<import('../shared/botMemoryTidy').TidyUndoResult>,
+        setEnabled: (req: import('../shared/botMemoryTidy').TidySetEnabledRequest) =>
+          ipcRenderer.invoke(MEMORY_TIDY_IPC.setEnabled, req) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
+        runNow: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.runNow, { botId }) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
+      },
     },
     // A bot's commands (renderer/components/Bots/BotCommands.tsx): the
     // owner's switch, the decision log, Always allow and the rules; changes

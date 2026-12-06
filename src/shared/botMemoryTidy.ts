@@ -160,7 +160,7 @@ export function planTidy(
   entries: readonly string[],
   parsed: NonNullable<ReturnType<typeof parseTidyReply>>,
   approved: ReadonlySet<string> = new Set(),
-): { ok: true; ops: TidyOp[]; entries: string[] } | { ok: false; reason: string } {
+): { ok: true; ops: TidyOp[]; entries: string[]; byIndex: (string | null)[] } | { ok: false; reason: string } {
   // `used`: entries an op merges or removes; `keepers`: entries that keep a
   // removed duplicate (they stay, and may keep more than one).
   const used = new Set<number>();
@@ -197,9 +197,11 @@ export function planTidy(
       replaced.set(p.ref, null);
     }
   }
-  const after = entries.flatMap((e, i) => (replaced.has(i) ? (replaced.get(i) === null ? [] : [replaced.get(i) as string]) : [e]));
+  // What each given entry becomes: itself, a merge's text, or null (gone).
+  const byIndex = entries.map((e, i) => (replaced.has(i) ? replaced.get(i) ?? null : e));
+  const after = byIndex.filter((e): e is string => e !== null);
   if (entries.length - after.length > Math.floor(entries.length / 2)) return { ok: false, reason: 'more than half the entries would leave' };
-  return { ok: true, ops, entries: after };
+  return { ok: true, ops, entries: after, byIndex };
 }
 
 /** Undo a run against the notes as they are now: a merge whose text is
