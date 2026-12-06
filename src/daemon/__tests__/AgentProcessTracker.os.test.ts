@@ -832,6 +832,11 @@ describe('AgentProcessTracker', () => {
     // Its ACP server is another script, and a user's own file or a positional is not Vibe.
     expect(resolveAgentSlug(`${env}/python3 ${env}/vibe-acp`)).toBeUndefined();
     expect(resolveAgentSlug('python3 vibe.py')).toBeUndefined();
+    // Nor a `.py` file named like it at any path: a Python agent runs from its extensionless script.
+    for (const own of ['python3 /tmp/vibe.py', 'python3 ./vibe.py', 'python3 /home/u/x/vibe.pyw', 'python3 /tmp/hermes.py', 'python /tmp/aider.py']) {
+      expect(resolveAgentSlug(own), own).toBeUndefined();
+    }
+    expect(selectAgentProcess([entry(200, SHELL, '/usr/bin/python3', 'python3 /tmp/vibe.py')], SHELL)?.slug).toBeUndefined();
     expect(resolveAgentSlug('python3 /tmp/demo.py vibe')).toBeUndefined();
     // The Windows console-script launcher is an image named for the script.
     expect(selectAgentProcess([entry(200, SHELL, 'vibe.exe')], SHELL)).toEqual({ pid: 200, slug: 'vibe' });

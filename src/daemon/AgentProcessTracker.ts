@@ -226,6 +226,9 @@ export function resolveAgentSlug(cmdline: string | undefined): AgentSlug | undef
       continue;
     }
     const form = lookupForm(c);
+    // A Python-hosted agent runs from its extensionless console script (or
+    // `python -m`): a `.py` file named like it, at any path, is the user's own.
+    if (/\.pyw?$/i.test(c) && PYTHON_PACKAGES[form as AgentSlug] !== undefined) continue;
     if (AGENT_SLUG_SET.has(form)) return form as AgentSlug;
     const alias = ALIAS_TO_SLUG.get(form);
     if (alias) return alias;
