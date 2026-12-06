@@ -28,7 +28,9 @@ export type FactKind =
   | 'bot.refused' | 'bot.budget_exhausted' | 'bot.error'
   | 'bot.workers_full'                           // a fan-out waits for a worker slot (not a budget limit)
   | 'bot.notice'                                 // main tells one bot what became of its work (BotNoticePayload)
-  | 'schedule.fired';                            // the one timer-origin fact (morning wake)
+  | 'schedule.fired'                             // the one timer-origin fact (morning wake)
+  | 'mail.received'                              // a Google rule matched a new mail (googleTriggers.ts)
+  | 'calendar.starting_soon';                    // a Google rule's meeting is about to start
 
 export const FACT_KINDS: readonly FactKind[] = [
   'pr.opened', 'pr.head_moved', 'pr.closed', 'pr.merged', 'pr.labelled', 'pr.review_requested_changes',
@@ -44,6 +46,8 @@ export const FACT_KINDS: readonly FactKind[] = [
   'bot.workers_full',
   'bot.notice',
   'schedule.fired',
+  'mail.received',
+  'calendar.starting_soon',
 ];
 
 export function isFactKind(value: unknown): value is FactKind {
@@ -79,10 +83,12 @@ export interface FactRef {
  *  main only, in main's words; `detail` may quote a tool's error output and
  *  is shown to the bot as data. */
 export interface BotNoticePayload {
-  /** `wake.refused`: a bot on My Hermes was not sent a wake (myHermesTurn.ts).
+  /** `google.paused`: a Google account's rules stopped listening until it is
+   *  signed in again (one notice per pause: its messageId names the pause).
+   *  `wake.refused`: a bot on My Hermes was not sent a wake (myHermesTurn.ts).
    *  `turn.unsettled`: its cancelled turn did not end in time and wmux closed
    *  its own Hermes ACP process (myHermesHost.ts). */
-  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled';
+  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused';
   /** One line, main's words. */
   title: string;
   /** More of main's words (optional). */
@@ -103,7 +109,8 @@ export interface BotNoticePayload {
   notice?: CardNotice;
 }
 
-export type FactActor = { kind: 'system' | 'bot' | 'human' | 'github'; id?: string };
+/** `google`: a Google account's mail or calendar (id = the account), outside text. */
+export type FactActor = { kind: 'system' | 'bot' | 'human' | 'github' | 'google'; id?: string };
 
 export interface Fact<K extends FactKind = FactKind> {
   id: string;            // ulid
@@ -122,7 +129,7 @@ export interface Fact<K extends FactKind = FactKind> {
  *  delivery or refusal of a handoff, the owner's message to a bot, a
  *  schedule's firing for a bot, a notice to a bot. Only that bot is woken by
  *  one (triggerEngine.ts) or reads one (fact.poll). */
-export const DIRECTED_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(['handoff.received', 'handoff.refused', 'human.message', 'schedule.fired', 'bot.notice']);
+export const DIRECTED_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(['handoff.received', 'handoff.refused', 'human.message', 'schedule.fired', 'bot.notice', 'mail.received', 'calendar.starting_soon']);
 
 /** The bot a fact is addressed to, or null when it is for its scope. Pure. */
 export function factAddressee(f: Pick<Fact, 'kind' | 'ref'>): string | null {
@@ -184,6 +191,12 @@ function join(kind: FactKind, ...parts: Array<string | number | null | undefined
 
 /** A payload value as an optional key part: one refusal reason cannot
  *  swallow another's fact (absent: no part). */
+/** A required key part from the payload: a bounded string or a finite number, else null. */
+function keyPart(v: unknown): string | number | null {
+  if (typeof v === 'string') return v.length > 0 && v.length <= 256 ? v : null;
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
 function payloadPart(v: unknown): string[] {
   return typeof v === 'string' && v.length > 0 && v.length <= 64 ? [v] : [];
 }
@@ -217,6 +230,9 @@ function payloadPart(v: unknown): string[] {
  *   bot.error                  bot.error:<botId>:<epochMinute>
  *   bot.notice                 bot.notice:<botId>:<messageId>
  *   schedule.fired             schedule.fired:<scheduleId>:<epochDay>
+ *   mail.received              mail.received:<botId>:<account>:<messageId>
+ *   calendar.starting_soon     calendar.starting_soon:<botId>:<account>:<calendarId>:<eventId>:<startMs>:<minutesBefore>
+ *                              (both directed: no botId, no key, so never written to everyone)
  */
 export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' | 'ref' | 'workspaceId'> & { payload?: Record<string, unknown> }): string | null {
   const { kind, at, repoKey } = draft;
@@ -276,6 +292,11 @@ export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' |
       return join(kind, ref.botId, ref.messageId);
     case 'schedule.fired':
       return join(kind, ref.scheduleId, Math.floor(at / DAY_MS));
+    case 'mail.received':
+      return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.messageId));
+    case 'calendar.starting_soon':
+      return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.calendarId), keyPart(draft.payload?.eventId),
+        keyPart(draft.payload?.startMs), keyPart(draft.payload?.minutesBefore));
     default: {
       const unknownKind: never = kind;
       void unknownKind;

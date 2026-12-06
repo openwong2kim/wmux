@@ -59,6 +59,7 @@
 // guest-sourced (and tainted). An unreadable file starts empty: every
 // unmarked bot handoff then reads as tainted and of unknown provenance.
 
+import { isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
@@ -72,7 +73,7 @@ import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
 import { conversationMarks, conversationTainted } from './conversationMarks';
 
-/** Facts whose payload is GitHub-authored text. */
+/** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
   'pr.opened', 'pr.head_moved', 'pr.closed', 'pr.merged', 'pr.labelled', 'pr.review_requested_changes',
   // A check's result carries the PR's title, branch and labels.
@@ -80,6 +81,8 @@ export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(
   'issue.opened', 'issue.labelled', 'issue.closed',
   // A verdict's summary is a reviewer's reading of the PR.
   'verdict.recorded',
+  // Someone else's mail or meeting (googleTriggers.ts), verified sender or not.
+  'mail.received', 'calendar.starting_soon',
 ]);
 
 /** Facts about a fan-out task: as tainted as the task's dispatch. */
@@ -244,6 +247,10 @@ export class WakeTaint {
       return id ? this.handoffGuest(id) : 'unknown';
     }
     if (f.kind === 'bot.notice') return guestOfRecord(f.payload?.guest, f.payload?.tainted === true);
+    // Someone's mail or meeting is handled as a guest's words: its wake runs
+    // in a conversation of its own, what it writes or starts carries that,
+    // and the bot's own conversation never reads it back.
+    if (isGoogleFactKind(f.kind)) return true;
     // GitHub's words and main's own facts are no guest's.
     return false;
   }
@@ -716,7 +723,7 @@ export function factVisibleToBot(botId: string): (f: Fact) => boolean {
   const c = current;
   // No tracker where one is expected (its module not started, or failed):
   // only facts that never carry a bot's or a guest's words.
-  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' : () => true;
+  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' && !isGoogleFactKind(f.kind) : () => true;
   // The island first: a bot sees no fact across a guest workspace's
   // boundary, whatever its wake (a bot that cannot be found sees none).
   const ws = c.taint.botWorkspace(botId);

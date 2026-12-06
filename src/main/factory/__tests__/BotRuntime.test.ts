@@ -1437,6 +1437,59 @@ describe('external guests and the bot\'s conversation', () => {
     expect(r.adapters[2].prompts.join('\n')).not.toContain('GUEST-WORDS');
   });
 
+  it('a mail wake runs in a conversation of its own, tainted and never saved; the owner\'s conversation resumes clean after it', async () => {
+    setBotRuntimePorts({ wakeTainted: (item) => item.reason.kind === 'facts' });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { text: 'hello' });
+    await settle();
+    r.adapters[0].end();
+    await settle();
+    expect(r.sessions.get(id)?.sessionId).toBe('sess-1');
+    must(r.queue.enqueue({
+      botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`,
+      reason: { kind: 'facts', factIds: ['mail-1'], trigger: { kind: 'mail.received' } },
+    }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters[0].disposed).toBe(true);
+    expect(r.adapters[1].started?.resumeSessionId).toBeUndefined();
+    expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
+    r.adapters[1].end([{ type: 'turn-end', sessionId: 'sess-mail' }]);
+    await settle();
+    expect(r.adapters[1].disposed).toBe(true);
+    expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-1' });
+    expect(r.sessions.get(id)?.tainted).not.toBe(true);
+    r.runtime.wake(id, { text: 'what came in?' });
+    await settle();
+    expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+  });
+
+  it('a mail wake reads none of its 1:1, and one whose rule was removed while it waited runs no turn', async () => {
+    const tails: unknown[] = [];
+    const fact = { id: 'mail-1', seq: 1, kind: 'mail.received' as const, at: 1, dedupeKey: 'k', payload: { account: 'me@example.com', ruleId: 'r1' } };
+    setBotRuntimePorts({ resolveFacts: (ids) => ids.map((i) => ({ ...fact, id: i })), readThreadTail: (_ws, t) => { tails.push(t); return { cards: [], truncated: false }; } });
+    const r = rig();
+    const id = createBot(r, 'lead');
+    expect(r.store.update(id, { googleRules: [{ id: 'r1', source: 'gmail', event: 'new_email', account: 'me@example.com' }] })).toMatchObject({ ok: true });
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'facts', factIds: ['mail-1'], trigger: { kind: 'mail.received' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    expect(tails).toEqual([]);
+    r.adapters[0].end([{ type: 'turn-end', sessionId: 'sess-mail' }]);
+    await settle();
+    expect(r.store.update(id, { googleRules: null })).toMatchObject({ ok: true });
+    const turns = r.store.usageOf(id).turns.length;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'facts', factIds: ['mail-2'], trigger: { kind: 'mail.received' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    // Nothing ran, so no turn is charged.
+    expect(r.store.usageOf(id).turns.length).toBe(turns);
+  });
+
   it('a wake derived from a guest\'s message (here a relay dispatch) runs ephemeral and sees guest cards; the owner\'s conversation resumes after it', async () => {
     const r = rig();
     const id = createBot(r);

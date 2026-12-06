@@ -108,7 +108,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
     case 'facts': {
       if (!Array.isArray(r.factIds) || r.factIds.length === 0 || r.factIds.length > FACT_IDS_MAX) return null;
       if (!r.factIds.every(boundedId)) return null;
-      const triggers = sanitizeTriggers([r.trigger]);
+      const triggers = sanitizeTriggers([r.trigger], { wake: true });
       if (!triggers) return null;
       return { kind: 'facts', factIds: [...new Set(r.factIds as string[])], trigger: triggers[0] };
     }

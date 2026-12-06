@@ -38,6 +38,7 @@ import {
   GENERAL_THREAD,
   ROOM_LIMITS,
   dmThreadBot,
+  dmThreadId,
   groupThreadGroup,
   parseThreadId,
   issueThreadId,
@@ -1260,6 +1261,11 @@ export function factThreadId(fact: Fact): ThreadId {
   if (k.startsWith('issue.')) return issueThread(fact);
   if (k.startsWith('task.') || k.startsWith('pane.')) return taskThread(fact);
   if (k.startsWith('handoff.') || k.startsWith('human.')) return parseThreadId(fact.payload?.threadId) ?? GENERAL_THREAD;
+  // A Google fact is its bot's own (directed): its 1:1, never the shared room.
+  if (k === 'mail.received' || k === 'calendar.starting_soon') {
+    const botId = fact.ref?.botId;
+    return typeof botId === 'string' && BOT_ID_RE.test(botId) ? dmThreadId(botId) : GENERAL_THREAD;
+  }
   return GENERAL_THREAD;
 }
 

@@ -17,6 +17,7 @@
 // for that one spawn, not in the environment — see
 // main/factory/botTokenHandoff.ts and src/mcp/botTokenHandoff.ts).
 
+import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
 import type { FactFilter, FactKind } from './facts';
 
@@ -289,6 +290,11 @@ export interface BotProfile {
   /** `until`: an error park at the provider's usage limit, lifted by
    *  itself then (an older build reads it as a plain error park). */
   parked?: { reason: 'budget' | 'error' | 'human'; at: number; until?: number };
+  /** The Gmail and Calendar rules it listens with (googleTriggers.ts): only
+   *  these wake it on `mail.received` / `calendar.starting_soon`. Its own
+   *  field, not a trigger kind, so a build without it keeps the bot and drops
+   *  the rules. Set by the owner only (bot.update); hidden from other bots. */
+  googleRules?: GoogleRule[];
   createdAt: number;
   updatedAt: number;
 }

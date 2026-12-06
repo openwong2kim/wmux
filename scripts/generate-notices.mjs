@@ -789,7 +789,11 @@ const BORROWED_SOURCES = [
       '  is reached as short rows under one warning line), its advice block\n' +
       '  and the style of its words, retargeted onto the confirm a connection\n' +
       '  tick shows; the colour tones were not taken. wmux file:\n' +
-      '  src/renderer/components/Bots/BotReachConfirm.tsx.',
+      '  src/renderer/components/Bots/BotReachConfirm.tsx.\n' +
+      '- From src/shared/automation-google-triggers.ts: the Gmail and Calendar\n' +
+      '  rule shape and its filter limits, held as a bot\'s own rules. wmux\n' +
+      '  file: src/shared/googleTriggers.ts (it carries a header naming its\n' +
+      '  source).',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

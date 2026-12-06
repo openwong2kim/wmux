@@ -44,6 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
+import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage } from '../../shared/bot';
@@ -382,7 +383,7 @@ export function notifyBotRemoved(botId: string): void {
 
 const CLEAN_MARKS: ConversationMarks = { tainted: false, signedIn: false };
 const UNKNOWN_MARKS: ConversationMarks = { tainted: true, signedIn: true };
-/** A guest's conversation of its own: tainted, and not signed in until a
+/** A guest's conversation of its own (and a mail or calendar wake's): tainted, and not signed in until a
  *  wake run in it carries a signed-in task's fact (one of unknown
  *  provenance can). */
 const GUEST_MARKS: ConversationMarks = { tainted: true, signedIn: false };
@@ -850,6 +851,37 @@ export class BotRuntime {
     }
   }
 
+  /**
+   * Whether a wake carries a Google account's mail or calendar
+   * (googleTriggers.ts): its trigger is a Google rule's, or one of its facts
+   * is a Google kind (facts that cannot be read: yes). Such a wake runs in a
+   * conversation of its own, as a guest's does (the taint module also reads
+   * it as guest-sourced, wakeTaint.ts factGuest), so the mail never enters
+   * the conversation the owner's clean turns continue.
+   */
+  private googleWake(item: WakeItem): boolean {
+    if (item.reason.kind !== 'facts') return false;
+    if (isGoogleFactKind(item.reason.trigger.kind)) return true;
+    try {
+      return ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).some((f) => isGoogleFactKind(f.kind));
+    } catch {
+      return true;
+    }
+  }
+
+  /** A Google rule's wake none of whose facts' rules the bot still holds
+   *  (removed or moved while it waited): it runs no turn. Facts that cannot
+   *  be read: not stale. */
+  private googleWakeStale(profile: BotProfile, item: WakeItem): boolean {
+    if (item.reason.kind !== 'facts' || !isGoogleFactKind(item.reason.trigger.kind)) return false;
+    try {
+      const facts = (this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? null;
+      return facts !== null && facts.length > 0 && !facts.some((f) => heldGoogleRule(profile.googleRules, f) !== null);
+    } catch {
+      return false;
+    }
+  }
+
   private wakeGuest(item: WakeItem): boolean | 'unknown' {
     if (!ports.wakeGuest) return item.reason.kind === 'guest';
     try {
@@ -1223,7 +1255,9 @@ export class BotRuntime {
     let routine: WakeRoutineSummary | null = null;
     let thread: WakePromptThread | null = null;
     try {
-      if (item.threadId) {
+      // A mail or calendar wake is shown none of the 1:1 it lands in: its
+      // turn starts from someone else's words.
+      if (item.threadId && !this.googleWake(item)) {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         if (tail) thread = { threadId: item.threadId, cards: tail.cards.slice(-WAKE_THREAD_TAIL_CARDS), truncated: tail.truncated, ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
@@ -1231,7 +1265,9 @@ export class BotRuntime {
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
         // prompt, whichever path queued the wake (a trigger, the gardener).
-        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id));
+        // A Google fact whose rule was removed or moved while it waited is left out.
+        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id)
+          && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
         if (taskIds.length > 0) tasks = (this.deps.resolveTasks?.(taskIds) ?? []).map((t) => ({ ...t, ...taskFiles.get(t.taskId) }));
         const parentId = ports.taskHandoff?.(item);
@@ -1272,17 +1308,25 @@ export class BotRuntime {
     // (LiveSession.ephemeral): the bot's own conversation never holds a
     // guest's words.
     const guestWake = this.wakeGuest(item) !== false;
+    // So does a wake that carries someone's mail or meeting (googleWake).
+    const ownConversation = guestWake || this.googleWake(item);
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
-      if (guestWake && !botEngineGatesTools(profile.engine)) {
+      if ((guestWake || ownConversation) && !botEngineGatesTools(profile.engine)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
         outcome = 'done';
         return;
       }
-      const s = this.session(profile, { ephemeral: guestWake });
+      if (this.googleWakeStale(profile, item)) {
+        // Nothing ran: the turn pump() counted is given back.
+        if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
+        outcome = 'done';
+        return;
+      }
+      const s = this.session(profile, { ephemeral: ownConversation });
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
         outcome = 'engine';
