@@ -1094,6 +1094,10 @@ describe('template skills offered when the owner adds a bot from a recipe', () =
     expect(card).toMatchObject({ kind: 'approval', title: 'Add the skill pr-review-checklist 1.0.0?' });
     expect(card?.origin).toBeUndefined();
     expect(card?.replyTo).toBeUndefined();
+    // The owner's Add bot offered it: the card does not say the bot asked.
+    expect(card?.body?.startsWith('This skill comes with the recipe you picked.')).toBe(true);
+    expect(card?.body).not.toContain('asks:');
+    expect(req.skill?.template).toBe(true);
     expect(r.skills.list(A)).toMatchObject([{ name: 'pr-review-checklist', state: 'proposed' }]);
     // Nothing loads before Approve.
     expect(wakeSkills({ skills: () => r.skills } as never, profile(A))).toEqual([]);
@@ -1125,9 +1129,25 @@ describe('template skills offered when the owner adds a bot from a recipe', () =
     expect(r.svc.proposeTemplateSkill({ ...binding(A), workspaceId: 'ws-2' }, { name: 'pr-review-checklist', hash: 'h'.repeat(64), version: '1.0.0', diff: '--- SKILL.md\n+ x' }))
       .toMatchObject({ ok: false, code: 'not_bot' });
     for (let i = 0; i < 20; i++) {
-      expect(r.svc.proposeTemplateSkill(binding(A), { name: `s${i}`, hash: String(i).padStart(64, '0'), version: '1.0.0', diff: '--- SKILL.md\n+ x' })).toMatchObject({ ok: true });
+      expect(r.svc.proposeSkill(binding(A), { name: `s${i}`, hash: String(i).padStart(64, '0'), version: '1.0.0', update: false, diff: '--- SKILL.md\n+ x', reason: 'r' })).toMatchObject({ ok: true });
     }
     expect(offer(r, 'prReview')).toBe(0);
     expect(r.skills.list(A)).toEqual([]);
+  });
+
+  it('takes only a bundled template skill, exactly as bundled, and returns the waiting request on a repeat', () => {
+    const r = approvalRig();
+    r.wakes.delete(A);
+    const hash = skillHash({ content: BOT_TEMPLATE_SKILLS['status-brief'], references: [] });
+    const input = { name: 'status-brief', hash, version: '1.0.0', diff: '--- SKILL.md\n+ x' };
+    expect(r.svc.proposeTemplateSkill(binding(A), { ...input, name: 'report' })).toMatchObject({ ok: false, code: 'invalid' });
+    expect(r.svc.proposeTemplateSkill(binding(A), { ...input, name: 'constructor' })).toMatchObject({ ok: false, code: 'invalid' });
+    expect(r.svc.proposeTemplateSkill(binding(A), { ...input, hash: 'h'.repeat(64) })).toMatchObject({ ok: false, code: 'invalid' });
+    const first = r.svc.proposeTemplateSkill(binding(A), input);
+    const again = r.svc.proposeTemplateSkill(binding(A), input);
+    expect(first).toMatchObject({ ok: true });
+    expect(again).toMatchObject({ ok: true, request: { requestId: (first as { request: { requestId: string } }).request.requestId } });
+    expect(r.svc.listForOperator(WS)).toHaveLength(1);
+    expect(r.writer.read(WS).cards.filter((c) => c.kind === 'approval')).toHaveLength(1);
   });
 });

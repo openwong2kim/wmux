@@ -216,25 +216,36 @@ export function offerTemplateSkills(
   const recipe = botRecipe(recipeId);
   const store = deps.store();
   const approvals = deps.approvals();
-  if (!recipe || recipe.skills.length === 0 || !store || !approvals) return 0;
+  if (!recipe || recipe.skills.length === 0) return 0;
+  if (!store || !approvals) {
+    console.warn(`[factory] skills: the template skills of ${recipe.id} were not offered to ${bot.botId}: skills are not running`);
+    return 0;
+  }
   const has = new Set(store.list(bot.botId).map((s) => s.name));
   let offered = 0;
   for (const name of recipe.skills) {
     if (has.has(name)) continue;
-    const prep = store.prepareProposal(bot.botId, { name, content: BOT_TEMPLATE_SKILLS[name], reason: `From the ${recipe.id} recipe.` });
+    const prep = store.prepareProposal(bot.botId, { name, content: BOT_TEMPLATE_SKILLS[name], reason: 'Comes with the recipe the owner picked.' });
     if (!prep.ok || prep.duplicate) continue;
     const req = approvals.proposeTemplateSkill(bot, { name, hash: prep.hash, version: prep.version, diff: prep.diff });
     if (!req.ok) {
       console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${req.message}`);
       continue;
     }
-    const res = store.writeProposal(bot.botId, prep);
-    if (!res.ok) {
-      approvals.withdraw(req.request.requestId);
-      continue;
+    // A card without its files is withdrawn, whatever stopped the write.
+    try {
+      const res = store.writeProposal(bot.botId, prep);
+      if (!res.ok) throw new Error(res.message);
+      if (!store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId)) throw new Error('the proposal changed before its card was attached');
+      offered += 1;
+    } catch (err) {
+      console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${String(err)}`);
+      try {
+        approvals.withdraw(req.request.requestId);
+      } catch (e) {
+        console.warn(`[factory] skills: the card of ${name} could not be withdrawn: ${String(e)}`);
+      }
     }
-    store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId);
-    offered += 1;
   }
   if (offered > 0) {
     try {

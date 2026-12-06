@@ -118,6 +118,8 @@ import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
+import { skillHash } from './botSkills';
+import { BOT_TEMPLATE_SKILLS, type BotTemplateSkillName } from '../../shared/botTemplateSkills';
 import type { BotNoticeInput } from './botNotices';
 import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
@@ -784,12 +786,18 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
   return lines;
 }
 
-/** The first line of an approval card's body. */
-/** The ask line of a template skill's card (proposeTemplateSkill). */
+/** The first line of a template skill's card (proposeTemplateSkill): the
+ *  owner's own Add bot asked, not the bot. */
 const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Nothing loads until you approve it.';
 
+/** The first line of an approval card's body. */
 function askLine(profile: BotProfile, reason: string): string {
   return `${profile.name || 'A bot'} asks: ${reason}`;
+}
+
+/** A card's first line: a template skill's says what offered it. */
+function firstLine(r: Pick<StoredApproval, 'skill' | 'reason'>, profile: BotProfile): string {
+  return r.skill?.template ? r.reason : askLine(profile, r.reason);
 }
 
 export class ApprovalService {
@@ -1271,11 +1279,18 @@ export class ApprovalService {
       profile = null;
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
+    // Only a bundled template skill, exactly as bundled: no caller passes
+    // other text through this untainted, wake-free path.
+    const bundled = Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, input.name) ? BOT_TEMPLATE_SKILLS[input.name as BotTemplateSkillName] : null;
+    if (!bundled || skillHash({ content: bundled, references: [] }) !== input.hash) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
+    const clientRequestId = `skill:${input.name}:${input.hash}`;
+    const waiting = [...this.requests.values()].find((r) => r.botId === bot.botId && r.state === 'pending' && r.clientRequestId === clientRequestId);
+    if (waiting) return { ok: true, request: approvalView(waiting) };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
     const reason = TEMPLATE_SKILL_REASON;
-    const skillLines = skillCardLines(false, input.diff, ROOM_LIMITS.CARD_BODY_MAX - askLine(profile, reason).length - 1);
-    const posted = skillLines ? redactStoredSecrets([askLine(profile, reason), ...skillLines].join('\n')) : '';
+    const skillLines = skillCardLines(false, input.diff, ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
+    const posted = skillLines ? redactStoredSecrets([reason, ...skillLines].join('\n')) : '';
     if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
     const at = this.now();
     const record: StoredApproval = {
@@ -1283,7 +1298,7 @@ export class ApprovalService {
       action: 'skill',
       repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
       repoPath: '',
-      skill: { name: input.name, hash: input.hash, version: input.version, update: false },
+      skill: { name: input.name, hash: input.hash, version: input.version, update: false, template: true },
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: dmThreadId(bot.botId),
@@ -1291,7 +1306,7 @@ export class ApprovalService {
       tainted: false,
       guest: false,
       state: 'pending',
-      clientRequestId: `skill:${input.name}:${input.hash}`,
+      clientRequestId,
       createdAt: at,
       updatedAt: at,
     };
@@ -1758,6 +1773,7 @@ export class ApprovalService {
         this.changed(next.workspaceId);
         // A native tool hears the answer in its own turn.
         if (next.action === 'native_tool') this.answerNativeTool(next, false);
+        else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with your recipe.`, 'Do not propose it yourself unless the owner asks for it.');
         else this.tellDecided(next, `The owner denied: ${ACTION_TITLE[next.action]} ${subject(next)}.`, 'Do not ask for it again unless the owner says so.');
         return { ok: true, request: approvalView(next) };
       }
@@ -1867,7 +1883,7 @@ export class ApprovalService {
     this.changed(next.workspaceId);
     // A merge is told once it ran (merged, or refused); any other act now.
     if (next.action === 'skill') {
-      this.tellDecided(next, `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
+      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} that came with your recipe.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
     } else if (next.action === 'owner_profile') {
       this.tellDecided(next, 'The owner approved the change to their profile.', 'Every bot\'s next session starts with it.');
     } else if (next.action === 'bot_memory') {
@@ -2551,7 +2567,7 @@ export class ApprovalService {
       : `${ACTION_TITLE[r.action]} ${subject(r)}${r.headSha ? ` at ${r.headSha.slice(0, 7)}` : ''}?`;
     const subjectThread = r.prNumber !== undefined ? prThreadId(r.repoKey, r.prNumber) : r.issueNumber !== undefined ? issueThreadId(r.repoKey, r.issueNumber) : null;
     const lines = [
-      askLine(profile, r.reason),
+      firstLine(r, profile),
       // "Started from outside text" is the card's own line, from the
       // request's `tainted` (ApprovalAnswers, the phone): not in the body.
       ...(r.action === 'merge' || r.act || CARD_ONLY_ACTIONS.has(r.action) ? [] : ['wmux records your answer; it does not carry this act out yet.']),

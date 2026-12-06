@@ -464,8 +464,11 @@ export function factoryBotCreateHandler(
     const r = await createBotFromFolder(store, req, deps);
     if (r.ok) {
       if (r.bot.recipe) {
-        await (deps.offerSkills ?? ((bot: BotProfile) => offerAddedBotSkills(bot, getWindow)))(r.bot)
-          .catch((err: unknown) => console.warn(`[factory] template skills not offered to ${r.bot.id}: ${String(err)}`));
+        try {
+          await (deps.offerSkills ?? ((bot: BotProfile) => offerAddedBotSkills(bot, getWindow)))(r.bot);
+        } catch (err) {
+          console.warn(`[factory] template skills not offered to ${r.bot.id}: ${String(err)}`);
+        }
       }
       (deps.greet ?? greetAddedBot)(r.bot);
     }
