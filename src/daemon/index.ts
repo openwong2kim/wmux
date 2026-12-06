@@ -109,6 +109,7 @@ import { AwaitingScreenVerifier, AWAITING_NARROW_DIALOG_COLS, questionInFlight, 
 import { screenBlocksChatSend, screenShowsAgentDialog, screenShowsActiveDialog, screenShowsPermissionDialog, screenShowsRunningTurn, titleShowsRunningTurn } from './transcript/chatScreenGate';
 import { claudeComposerEmpty, claudeComposerUnseen, claudeComposerVisible } from './transcript/deliverChatPrompt';
 import { CHATV2_LAUNCH_ALLOWED_RPC } from '../shared/chatv2/ipc';
+import { CHATV2_PANE_STATES_RPC } from '../shared/chatv2/paneState';
 import { isPaneMoving } from './chat/v2/paneClaims';
 import { ApprovalPushRouter } from './push/approvalPushRouter';
 import { BotApprovalPushRouter } from './push/botApprovalPush';
@@ -519,6 +520,15 @@ let chatQueue: ChatQueueStore | null | undefined;
 let chatSessions: ChatSessionService | null = null;
 // Chat v2: daemon-owned agent drivers bound to an anchor pane (src/shared/chatv2/ipc.ts).
 let chatV2Host: ChatV2Host | null = null;
+
+/** What a chat pane's toast says after its agent's name, by status. */
+const CHAT_PANE_MESSAGE: Partial<Record<AgentStatus, string>> = {
+  running: 'Working',
+  awaiting_input: 'Waiting for your answer',
+  complete: 'Turn finished',
+  error: 'The turn failed',
+  idle: 'Ready',
+};
 /** Pane → whether the capture that started its pending transcript search was pane-exact (#2730). */
 const discoveryPaneExact = new Map<string, boolean>();
 let terminalChat: TerminalChatService | null = null;
@@ -5386,9 +5396,37 @@ function registerRpcHandlers(
     });
     chatV2Host = host;
     pipeServer.onClientClose((clientId) => host.clientGone(clientId));
+    // #3275 — a chat's state as its pane's agent state, on the channel terminal
+    // agents use (shared/chatv2/paneState.ts), whether or not a view shows it.
+    // Only a change into needs-you, finished or error is announced (`decision: 'emit'`), as a terminal
+    // agent's turn is; `source: 'chat'` tells main to present it without its hook/detector arbitration.
+    host.onPaneState((state, edge) => {
+      const status: AgentStatus = state.holds ? state.status : 'idle';
+      const agent = agentRow(state.agent)?.display ?? state.agent;
+      pipeServer.broadcast({ type: 'agent.event', sessionId: state.paneId, data: {
+        agent,
+        status,
+        message: CHAT_PANE_MESSAGE[status] ?? '',
+        source: 'chat',
+        decision: edge.announce ? 'emit' : 'internal',
+        chatAgent: state.agent,
+        ...(state.pending ? { chatPending: state.pending } : {}),
+        chatHolds: state.holds,
+      } });
+      // The phone's header reads a status it does not know as working: a resting or released chat is settled.
+      webTerminalServer?.emitAgentLiveness(deriveAgentLiveness(state.paneId, { agent, status: status === 'idle' ? 'complete' : status }, Date.now()));
+    });
     void host.start().catch((err) => log('error', `[chatv2] start failed: ${String(err)}`));
   }
   registerChatV2Rpc((method, handler) => pipeServer.onRpc(method, handler), chatV2Host, firstPartyOnly);
+  // #3275 — main's replay on connect and on a renderer load: metadata only.
+  pipeServer.onRpc(CHATV2_PANE_STATES_RPC, async (_params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, CHATV2_PANE_STATES_RPC)) return { ok: false, error: 'not allowed' };
+    // A chat whose anchor pane was destroyed holds nothing the app shows: not replayed.
+    const anchored = (id: string) => !!sessionManager.getSession(id) || !!sessionManager.getPendingRecovery(id)
+      || diskOnlySessions.some((s) => s.id === id);
+    return { ok: true, panes: chatV2Host ? (await chatV2Host.paneStates()).filter((p) => anchored(p.paneId)) : [] };
+  });
   // main asks before it types a line that starts an agent (the Resume pill,
   // auto-resume): refused while chat v2 owns the pane, a move holds it, or the
   // line names a conversation an active chat holds (in any pane).

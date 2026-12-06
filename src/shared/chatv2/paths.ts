@@ -41,3 +41,23 @@ export function displayPath(path: string, cwd?: string): string {
   }
   return normalized;
 }
+
+/**
+ * A title or command with the chat's own directory left out of the paths in it
+ * ("src/a.ts", not "/repo/src/a.ts"). On Windows either separator matches, and
+ * the drive letter in either case; a drive root (C:\) is no prefix to drop,
+ * and a UNC share (\\srv\share\repo) keeps its leading \\.
+ */
+export function relativeToCwd(text: string, cwd: string): string {
+  const base = cwd.replace(/[\\/]+$/, '');
+  if (!base || base === '~' || /^[A-Za-z]:$/.test(base)) return text;
+  const escape = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const drive = /^([A-Za-z]):/.exec(base);
+  // A UNC share (\\srv\share) keeps its two leading separators.
+  const unc = /^[\\/]{2}(?![\\/])/.test(base);
+  const parts = (unc ? base.slice(2) : base).split(/[\\/]+/).map((part, index) =>
+    index === 0 && drive ? `[${drive[1].toLowerCase()}${drive[1].toUpperCase()}]:` : escape(part)).join('[\\\\/]');
+  const pattern = unc ? `[\\\\/]{2}${parts}` : parts;
+  // Only where a path starts (line start, after a space, quote, = or paren): "/var/tmp/x" stays whole under "/tmp".
+  return text.replace(new RegExp(`(^|[\\s'"=(:])${pattern}[\\\\/]`, 'g'), '$1');
+}

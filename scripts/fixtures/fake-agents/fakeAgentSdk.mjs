@@ -20,6 +20,12 @@
 // FAKE_AGENT_LOG: the bot's answer reaches its room as the turn's closing
 // text (BotRuntime postTurnText).
 //
+// FAKE_SDK_DELAY_MS (runFakeSdk): a turn's frames come that much later.
+// `ask` (FAKE_SDK_ASK=1 in runFakeSdk): each turn first calls a Write tool and
+// asks for it with a `can_use_tool` control_request, then answers once the
+// client's control_response for it arrives. Nothing is written either way: a
+// chat's waiting card for a live dogfood (#3275).
+//
 // createSdkSession is pure (lines in, frames out) for
 // scripts/__tests__/fakeAgentCli.test.mjs; runFakeSdk is the stdio loop.
 
@@ -51,11 +57,13 @@ function promptText(content) {
  * the `[event, fields]` pairs to log. Unknown or malformed lines produce
  * nothing (the real CLI ignores what it does not know as well).
  */
-export function createSdkSession(sdk, { cwd = '/', newId = randomUUID } = {}) {
+export function createSdkSession(sdk, { cwd = '/', newId = randomUUID, ask = false } = {}) {
   const sessionId = sdk.sessionId || newId();
   let initSent = false;
   let turns = 0;
   let sdkMcpServers = [];
+  /** `ask`: the turn waiting on the client's answer to its tool request. */
+  let asking = null;
 
   const initFrame = () => ({
     type: 'system',
@@ -92,13 +100,32 @@ export function createSdkSession(sdk, { cwd = '/', newId = randomUUID } = {}) {
   function onUser(msg) {
     if (msg.shouldQuery === false) return { out: [], logs: [] };
     const prompt = promptText(msg.message?.content);
-    const text = fakeAnswer(prompt);
     turns += 1;
     const out = [];
     if (!initSent) {
       initSent = true;
       out.push(initFrame());
     }
+    if (ask) {
+      const toolUseId = `toolu_fake_${turns}`;
+      const input = { file_path: `${cwd}/fake-${turns}.txt`, content: 'fake' };
+      asking = { requestId: `req_fake_${turns}`, prompt };
+      out.push({
+        type: 'assistant',
+        message: { id: `msg_fake_tool_${turns}`, type: 'message', role: 'assistant', model: sdk.model || 'fake-model', content: [{ type: 'tool_use', id: toolUseId, name: 'Write', input }] },
+        parent_tool_use_id: null,
+        uuid: newId(),
+        session_id: sessionId,
+      });
+      out.push({ type: 'control_request', request_id: asking.requestId, request: { subtype: 'can_use_tool', tool_name: 'Write', input, tool_use_id: toolUseId } });
+      return { out, logs: [['sdk-prompt', { sessionId, prompt }], ['sdk-ask', { sessionId, requestId: asking.requestId }]] };
+    }
+    return answer(prompt, out);
+  }
+
+  /** The turn's answer and its result, after `out`. */
+  function answer(prompt, out = []) {
+    const text = fakeAnswer(prompt);
     out.push({
       type: 'assistant',
       message: {
@@ -147,6 +174,11 @@ export function createSdkSession(sdk, { cwd = '/', newId = randomUUID } = {}) {
         return { out: [], logs: [] };
       }
       if (msg?.type === 'control_request') return onControl(msg);
+      if (msg?.type === 'control_response' && asking && msg.response?.request_id === asking.requestId) {
+        const { prompt } = asking;
+        asking = null;
+        return answer(prompt);
+      }
       if (msg?.type === 'user') return onUser(msg);
       return { out: [], logs: [] };
     },
@@ -155,14 +187,19 @@ export function createSdkSession(sdk, { cwd = '/', newId = randomUUID } = {}) {
 
 /** Run the session over this process's stdin and stdout until stdin ends. */
 export function runFakeSdk(sdk, log) {
-  const session = createSdkSession(sdk, { cwd: process.cwd() });
+  const session = createSdkSession(sdk, { cwd: process.cwd(), ask: process.env.FAKE_SDK_ASK === '1' });
   log('sdk-start', { sessionId: session.sessionId, resume: sdk.resume ?? null, mcpServers: sdk.mcpServers, cwd: process.cwd() });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     if (!line.trim()) return;
     const { out, logs } = session.handle(line);
     for (const [event, fields] of logs) log(event, fields);
-    for (const frame of out) process.stdout.write(`${JSON.stringify(frame)}\n`);
+    const write = () => { for (const frame of out) process.stdout.write(`${JSON.stringify(frame)}\n`); };
+    // FAKE_SDK_DELAY_MS: a turn's frames come that much later (control answers at once), so a
+    // dogfood can step away from the chat before it asks.
+    const delay = Number(process.env.FAKE_SDK_DELAY_MS) || 0;
+    if (delay > 0 && out.some((frame) => frame.type !== 'control_response')) setTimeout(write, delay);
+    else write();
   });
   rl.on('close', () => {
     log('sdk-end', { sessionId: session.sessionId });
