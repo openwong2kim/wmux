@@ -2652,6 +2652,8 @@ export const en = {
   'settings.factory.addBotRecipeOwnClient': "Needs your own OAuth client.",
   'settings.factory.addBotRecipePlatform': "macOS and Linux only: bot workers can't use connections on Windows yet.",
   'settings.factory.addBotRecipeSetup': "Nothing is connected by this: after Add, the bot's profile shows what to set up in Plugins › Connectors.",
+  'settings.factory.addBotRecipeSkill': "Comes with the {skills} skill; you approve it on its card after Add.",
+  'settings.factory.addBotRecipeSkills': "Comes with the {skills} skills; you approve each on its card after Add.",
   'settings.factory.addBotJob': "Job",
   'settings.factory.addBotJobHint': "What this bot does, in your words. Optional: you can also tell it in chat.",
   'settings.factory.addBotNamePlaceholder': "e.g. Wmux Dev",

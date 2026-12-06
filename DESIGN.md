@@ -736,7 +736,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   own prefill); a chip pressed after it clears it. Under it one muted line:
   what it does, which services it reads, "needs your own OAuth client"
   where it does, "macOS and Linux only" on Windows, and that nothing is
-  connected by it. It grants nothing. A bot made from one has a Recipe row
+  connected by it. A recipe that comes with template skills ends that line
+  by naming them: each is offered after Add as a skill proposal in the
+  bot's 1:1, approved on its own card like one the bot wrote. It grants nothing. A bot made from one has a Recipe row
   on its settings page, in Connections: the recipe's name in the main
   text, then one line per service it needs — the name (main text once
   ready, muted otherwise) and its state as a muted text button (Checking…
