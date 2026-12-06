@@ -118,7 +118,8 @@ import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
-import { skillHash } from './botSkills';
+import { skillFilesDiff, skillHash } from './botSkills';
+import { parseSkillFrontmatter } from './skillFrontmatter';
 import { BOT_TEMPLATE_SKILLS, type BotTemplateSkillName } from '../../shared/botTemplateSkills';
 import type { BotNoticeInput } from './botNotices';
 import type { BotDirectoryApi } from './triggerEngine';
@@ -1271,7 +1272,7 @@ export class ApprovalService {
    *  no wake behind it. The text is wmux's own (shared/botTemplateSkills.ts),
    *  so the request is never tainted or guest; the same per-bot cap and card
    *  size apply, and no rule ever approves it. */
-  proposeTemplateSkill(bot: Pick<BotBinding, 'botId' | 'workspaceId'>, input: Omit<SkillApprovalInput, 'reason' | 'update'>): { ok: true; request: ApprovalView } | Refusal {
+  proposeTemplateSkill(bot: Pick<BotBinding, 'botId' | 'workspaceId'>, input: Pick<SkillApprovalInput, 'name' | 'hash'>): { ok: true; request: ApprovalView } | Refusal {
     let profile: BotProfile | null = null;
     try {
       profile = this.ports.bots()?.get(bot.botId) ?? null;
@@ -1281,15 +1282,19 @@ export class ApprovalService {
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // Only a bundled template skill, exactly as bundled: no caller passes
     // other text through this untainted, wake-free path.
+    // The card's diff and version come from that text too, never a caller.
     const bundled = Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, input.name) ? BOT_TEMPLATE_SKILLS[input.name as BotTemplateSkillName] : null;
-    if (!bundled || skillHash({ content: bundled, references: [] }) !== input.hash) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
+    const files = bundled === null ? null : { content: bundled, references: [] };
+    const fm = bundled === null ? null : parseSkillFrontmatter(bundled);
+    if (!files || !fm?.ok || skillHash(files) !== input.hash) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
+    const version = fm.frontmatter.version;
     const clientRequestId = `skill:${input.name}:${input.hash}`;
     const waiting = [...this.requests.values()].find((r) => r.botId === bot.botId && r.state === 'pending' && r.clientRequestId === clientRequestId);
     if (waiting) return { ok: true, request: approvalView(waiting) };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
     const reason = TEMPLATE_SKILL_REASON;
-    const skillLines = skillCardLines(false, input.diff, ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
+    const skillLines = skillCardLines(false, skillFilesDiff(null, files), ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
     const posted = skillLines ? redactStoredSecrets([reason, ...skillLines].join('\n')) : '';
     if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
     const at = this.now();
@@ -1298,7 +1303,7 @@ export class ApprovalService {
       action: 'skill',
       repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
       repoPath: '',
-      skill: { name: input.name, hash: input.hash, version: input.version, update: false, template: true },
+      skill: { name: input.name, hash: input.hash, version, update: false, template: true },
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: dmThreadId(bot.botId),

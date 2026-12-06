@@ -226,18 +226,27 @@ export function offerTemplateSkills(
   for (const name of recipe.skills) {
     if (has.has(name)) continue;
     const prep = store.prepareProposal(bot.botId, { name, content: BOT_TEMPLATE_SKILLS[name], reason: 'Comes with the recipe the owner picked.' });
-    if (!prep.ok || prep.duplicate) continue;
-    const req = approvals.proposeTemplateSkill(bot, { name, hash: prep.hash, version: prep.version, diff: prep.diff });
+    if (!prep.ok) {
+      console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${prep.message}`);
+      continue;
+    }
+    if (prep.duplicate) continue;
+    const req = approvals.proposeTemplateSkill(bot, { name, hash: prep.hash });
     if (!req.ok) {
       console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${req.message}`);
       continue;
     }
-    // A card without its files is withdrawn, whatever stopped the write.
+    // A card without its files is withdrawn, whatever stopped the write. The
+    // attach only links the card for the profile: Approve and Deny find the
+    // proposal by its hash, so a failed attach keeps the card (as
+    // skill.propose does).
     try {
       const res = store.writeProposal(bot.botId, prep);
       if (!res.ok) throw new Error(res.message);
-      if (!store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId)) throw new Error('the proposal changed before its card was attached');
       offered += 1;
+      if (!store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId)) {
+        console.warn(`[factory] skills: the card of template skill ${name} is not linked on ${bot.botId}'s profile`);
+      }
     } catch (err) {
       console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${String(err)}`);
       try {

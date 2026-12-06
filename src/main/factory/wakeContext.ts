@@ -58,7 +58,7 @@ export interface WakeContextPorts {
   /** The workspace's approval requests, newest first. */
   approvals?: (workspaceId: string) => ReadonlyArray<{
     action: string; prNumber?: number; issueNumber?: number; repoKey: string; state: string;
-    skill?: { name: string; version: string; hash?: string };
+    skill?: { name: string; version: string; hash?: string; template?: true };
     botId: string; createdAt: number; updatedAt: number; refusal?: string;
     /** An act main carries out (approvals.ts `act`). */
     act?: unknown;
@@ -227,7 +227,8 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         what: `${ACTION_WORDS[r.action] ?? r.action} ${subject}`,
         state: r.state,
         action: r.action,
-        askedBy: r.botId === profile.id ? 'you' : ports.botName(r.botId) ?? r.botId,
+        // A template skill came with the recipe the owner picked: nobody asked.
+        askedBy: r.skill?.template ? 'your recipe' : r.botId === profile.id ? 'you' : ports.botName(r.botId) ?? r.botId,
         at: r.updatedAt,
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),

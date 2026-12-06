@@ -11,6 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }));
 
 import { BotStore, botsFilePath } from '../botStore';
+import { BotSkillStore, getBotSkillStore, setBotSkillStore } from '../botSkills';
+import { ApprovalService, getApprovalService, setApprovalService } from '../approvals';
+import { RoomWriter } from '../roomWriter';
+import { dmThreadId } from '../../../shared/room';
+import { BOT_EVENT } from '../../../shared/bot';
 import { botRepoFromFolder, createBotFromFolder, createTeamFromFolder, greetNewBot, homeShortPath, recordWorkspaceRepo, resolveBotRepo, suggestBotRepo, workspaceFolderList, workspaceFolders, workspaceRepo } from '../botCreate';
 import { WorkspaceRepoStore, workspaceReposPath } from '../workspaceRepos';
 import { persisterWritesSettled } from '../versionedFile';
@@ -772,6 +777,42 @@ describe('factoryBotCreateHandler: a recipe\'s template skills', () => {
     const failing = factoryBotCreateHandler(() => win, { store: () => store, offerSkills: async () => { throw new Error('skills off'); }, greet: () => undefined });
     expect(await failing(e, { workspaceId: 'ws-1', name: 'Second', template: 'custom', recipe: 'prReview' })).toMatchObject({ ok: true });
     expect(store.list()).toHaveLength(3);
+  });
+});
+
+describe('factoryBotCreateHandler: the real template skill offer', () => {
+  afterEach(() => {
+    setBotSkillStore(null);
+    setApprovalService(null);
+  });
+
+  it('a recipe bot gets its template skill as a pending, untainted card in its 1:1', async () => {
+    const mainFrame = { id: 'top' };
+    const webContents = { mainFrame, send: vi.fn() };
+    const win = { isDestroyed: () => false, webContents } as unknown as Electron.BrowserWindow;
+    const writer = new RoomWriter({ dir: path.join(dir, 'rooms') });
+    setBotSkillStore(new BotSkillStore({ wmuxDir: path.join(dir, 'wmux') }));
+    setApprovalService(new ApprovalService({
+      file: path.join(dir, 'approvals.json'),
+      bots: () => ({ listEnabled: () => store.list(), get: (id: string) => store.get(id) ?? null }),
+      runningWake: () => null,
+      readPr: async () => { throw new Error('no PR'); },
+      ghLogin: async () => null,
+      rooms: () => writer,
+      merge: () => null,
+      notice: () => undefined,
+      now: () => 5_000,
+      log: () => undefined,
+    } as never));
+    const handler = factoryBotCreateHandler(() => win, { store: () => store, greet: () => undefined });
+    const made = await handler({ sender: webContents, senderFrame: mainFrame }, { workspaceId: 'ws-1', name: 'Reviewer', template: 'custom', recipe: 'prReview' });
+    expect(made).toMatchObject({ ok: true });
+    const id = (made as { bot: { id: string } }).bot.id;
+    expect(getApprovalService()?.listForOperator('ws-1')).toMatchObject([
+      { action: 'skill', state: 'pending', botId: id, tainted: false, threadId: dmThreadId(id), skill: { name: 'pr-review-checklist', template: true } },
+    ]);
+    expect(getBotSkillStore()?.list(id)).toMatchObject([{ name: 'pr-review-checklist', state: 'proposed' }]);
+    expect(webContents.send).toHaveBeenCalledWith(BOT_EVENT, { type: 'skills-changed', botId: id });
   });
 });
 

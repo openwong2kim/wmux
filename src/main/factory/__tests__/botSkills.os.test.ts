@@ -1126,7 +1126,7 @@ describe('template skills offered when the owner adds a bot from a recipe', () =
     expect(offer(gone, 'prReview')).toBe(0);
     expect(gone.skills.list(A)).toEqual([]);
     const r = approvalRig();
-    expect(r.svc.proposeTemplateSkill({ ...binding(A), workspaceId: 'ws-2' }, { name: 'pr-review-checklist', hash: 'h'.repeat(64), version: '1.0.0', diff: '--- SKILL.md\n+ x' }))
+    expect(r.svc.proposeTemplateSkill({ ...binding(A), workspaceId: 'ws-2' }, { name: 'pr-review-checklist', hash: 'h'.repeat(64) }))
       .toMatchObject({ ok: false, code: 'not_bot' });
     for (let i = 0; i < 20; i++) {
       expect(r.svc.proposeSkill(binding(A), { name: `s${i}`, hash: String(i).padStart(64, '0'), version: '1.0.0', update: false, diff: '--- SKILL.md\n+ x', reason: 'r' })).toMatchObject({ ok: true });
@@ -1139,7 +1139,7 @@ describe('template skills offered when the owner adds a bot from a recipe', () =
     const r = approvalRig();
     r.wakes.delete(A);
     const hash = skillHash({ content: BOT_TEMPLATE_SKILLS['status-brief'], references: [] });
-    const input = { name: 'status-brief', hash, version: '1.0.0', diff: '--- SKILL.md\n+ x' };
+    const input = { name: 'status-brief', hash };
     expect(r.svc.proposeTemplateSkill(binding(A), { ...input, name: 'report' })).toMatchObject({ ok: false, code: 'invalid' });
     expect(r.svc.proposeTemplateSkill(binding(A), { ...input, name: 'constructor' })).toMatchObject({ ok: false, code: 'invalid' });
     expect(r.svc.proposeTemplateSkill(binding(A), { ...input, hash: 'h'.repeat(64) })).toMatchObject({ ok: false, code: 'invalid' });
