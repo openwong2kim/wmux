@@ -118,6 +118,15 @@ export function listReadableSearchPanes(
 }
 
 /**
+ * Where a transcript read starts and how far it may reach, in bytes.
+ * `before`: the backward read starts here instead of at the end of the file.
+ * `endAt`: nothing at or past this offset is read, and a file shorter than
+ * this answers `skip` (`replaced`). Both are ignored for a page the reader
+ * holds whole.
+ */
+export interface TurnWindow { before?: number; endAt?: number }
+
+/**
  * Where the `turns` scope reads a pane's conversation: the reader `/turns`
  * would pick. With the chat bridge wired, its resolution decides — an
  * OpenCode or managed page it already holds is searched as is, a transcript
@@ -128,6 +137,7 @@ export async function resolveTurnSource(
   sessionId: string,
   chat: ChatBridge | null,
   projector: TranscriptProjector | null,
+  window: TurnWindow = {},
 ): Promise<TurnSource> {
   let cursorFor: (head: number, fileSize: number) => string;
   if (chat) {
@@ -148,11 +158,15 @@ export async function resolveTurnSource(
   await projector.ready?.(sessionId);
   // The first page is read here so an unresolvable pane is skipped with the
   // resolver's own reason, not a generic one.
-  const first = projector.searchPage(sessionId);
+  const start = window.endAt === undefined ? window.before
+    : Math.min(window.before ?? window.endAt, window.endAt);
+  const first = projector.searchPage(sessionId, start);
   if (!first.ok) return { kind: 'skip', reason: first.reason };
   const fileSize = first.page.cursor.fileSize;
+  // A file now shorter than the part this read is bounded to is another file.
+  if (window.endAt !== undefined && fileSize < window.endAt) return { kind: 'skip', reason: 'replaced' };
   let pending: typeof first | null = first;
-  let before = fileSize;
+  let before = start === undefined ? fileSize : Math.min(start, fileSize);
   return {
     kind: 'file',
     next: (): TurnPage | null => {

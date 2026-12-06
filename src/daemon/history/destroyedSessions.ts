@@ -8,6 +8,8 @@
  * same lifetime as main's record of the workspace a pane closed in). Only a
  * session with a transcript binding is recorded, and never a brain pane.
  *
+ * A read never goes past the transcript's size at the close.
+ *
  * Nothing but the history search reads a record, and it reads one only for a
  * pane id main sent as closed in the caller's workspace. The transcript path
  * and the environment kept for its containment check never leave this module
@@ -28,6 +30,12 @@ export interface DestroyedSession {
   agent?: string;
   cwd?: string;
   binding: ResumeBinding;
+  /**
+   * The transcript's size when the pane closed. Reads stop here: the same
+   * agent session resumed in another pane, maybe another workspace, writes
+   * on into the same file, and those turns are not this pane's.
+   */
+  size: number;
   /** Only TRANSCRIPT_ENV_KEYS, for the reader's containment check. */
   env: Record<string, string>;
   /** Epoch ms it was destroyed. */

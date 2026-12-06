@@ -4896,10 +4896,17 @@ function registerRpcHandlers(
     pipeServer.onClientClose((clientId) => projectorForClose.dropClient(clientId));
     // A closed pane's transcript binding, taken while its session is still held.
     sessionManager.on('session:destroying', ({ id }: { id: string }) => {
+      try { recordDestroyedSession(id); } catch (err) {
+        log('warn', `[history] could not record closed pane ${id}: ${String(err)}`);
+      }
+    });
+    const recordDestroyedSession = (id: string): void => {
       const managed = sessionManager.getSession(id);
       if (!managed || isBrainPty({ id, env: managed.meta.env })) return;
       const binding = resolveTranscriptBinding(id);
       if (!binding?.transcriptPath) return;
+      let size: number;
+      try { size = fs.statSync(binding.transcriptPath).size; } catch { return; }
       const createdAt = Date.parse(managed.meta.createdAt);
       const agent = managed.meta.agent?.displayName ?? managed.meta.lastDetectedAgent;
       destroyedSessions.record({
@@ -4908,10 +4915,11 @@ function registerRpcHandlers(
         ...(agent ? { agent } : {}),
         ...(managed.meta.cwd ? { cwd: managed.meta.cwd } : {}),
         binding,
+        size,
         env: transcriptEnv(managed.meta.env),
         at: Date.now(),
       });
-    });
+    };
     // Reads only those records, and only for the history search: no other
     // route ever resolves a destroyed pane's transcript.
     destroyedTranscripts = new TranscriptProjector({
@@ -5274,9 +5282,14 @@ function registerRpcHandlers(
   // caller's workspace and sends the pane ids in it; only main may call.
   const historySearch = createHistorySearch({
     sessions: () => sessionManager.listManagedSessions(),
-    turns: (id) => resolveTurnSource(id, chatBridge, transcriptProjector),
+    turns: (id, window) => resolveTurnSource(id, chatBridge, transcriptProjector, window),
     destroyed: destroyedSessions,
-    destroyedTurns: (id) => resolveTurnSource(id, null, destroyedTranscripts),
+    destroyedTurns: (id, window) => {
+      const record = destroyedSessions.get(id);
+      return record
+        ? resolveTurnSource(id, null, destroyedTranscripts, { ...window, endAt: record.size })
+        : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
+    },
     history: () => getRunHistory().list(0, 1000).entries,
     slots: searchSlots,
     admission: new SearchAdmission(() => Date.now()),

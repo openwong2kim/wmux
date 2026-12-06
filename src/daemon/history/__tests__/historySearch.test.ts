@@ -42,14 +42,14 @@ function fileSource(events: TurnEvent[], pageSize = 1000): TurnSource {
   };
 }
 
-function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcripts?: Record<string, TurnEvent[]>; sessions?: ManagedSession[]; closedTranscripts?: Record<string, TurnEvent[]>; reads?: string[] } = {}) {
+function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcripts?: Record<string, TurnEvent[]>; sessions?: ManagedSession[]; closedTranscripts?: Record<string, TurnEvent[]>; reads?: string[]; windows?: unknown[] } = {}) {
   const transcripts = over.transcripts ?? {};
   const sessions = over.sessions ?? [];
   const slots = over.slots ?? new SearchSlots();
   const refs = over.refs ?? createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW);
   const handle = createHistorySearch({
     sessions: () => sessions,
-    turns: async (id) => (transcripts[id] ? fileSource(transcripts[id]) : { kind: 'skip', reason: 'none' }),
+    turns: async (id, window) => { over.windows?.push(window); return transcripts[id] ? fileSource(transcripts[id]) : { kind: 'skip', reason: 'none' }; },
     ...(over.destroyed ? { destroyed: over.destroyed } : {}),
     destroyedTurns: async (id) => {
       over.reads?.push(id);
@@ -176,6 +176,15 @@ describe('history refs', () => {
     ]);
   });
 
+  it("starts a ref's read one page past the turn's place, not at the end of the file", async () => {
+    const windows: unknown[] = [];
+    const { handle } = setup({ sessions, transcripts: { a1: conversation }, windows });
+    const ref = await refFor(handle, 'wmux keys rotate');
+    windows.length = 0;
+    await handle({ ...scopeA, ref });
+    expect(windows).toEqual([{ before: 400 + 256 * 1024 }]);
+  });
+
   it('cuts a long turn at the byte cap on a code point boundary', async () => {
     const long = [user('u1', 'tell me'), said('a1', `needle ${'😀'.repeat(HISTORY_TURN_BYTES)}`)];
     const { handle } = setup({ sessions, transcripts: { a1: long } });
@@ -257,7 +266,7 @@ describe('closed panes whose session was destroyed', () => {
     const r = new DestroyedSessions(() => NOW);
     for (const id of ['x-closed', 'other-ws-closed']) {
       r.record({ sessionId: id, createdAt: CREATED, agent: 'claude', cwd: '/work', at: NOW - 1000, env: { CLAUDE_CONFIG_DIR: '/accounts/a' },
-        binding: { agent: 'claude', sessionId: '11111111-2222-4333-8444-555566667777', cwd: '/work', ts: 1, transcriptPath: TRANSCRIPT_PATH } });
+        binding: { agent: 'claude', sessionId: '11111111-2222-4333-8444-555566667777', cwd: '/work', ts: 1, transcriptPath: TRANSCRIPT_PATH }, size: 300 });
     }
     return r;
   }
@@ -300,6 +309,16 @@ describe('closed panes whose session was destroyed', () => {
     const r = asSearch(await handle({ ...scopeZ, query: 'rotate-zebra' }));
     expect(r.results).toEqual([]);
     expect(reads).toEqual([]);
+  });
+
+  it("keeps a closed pane's run history even without a transcript record, never another pane's", async () => {
+    const history: HistoryEntry[] = [
+      { id: 'r1', sessionId: 'no-record', workspace: 'A', agent: 'opencode', at: NOW, summary: 'migrated the billing tables' },
+      { id: 'r2', sessionId: 'elsewhere', workspace: 'B', agent: 'codex', at: NOW, summary: 'migrated the billing tables' },
+    ];
+    const { handle } = setup({ sessions: [session('z')], destroyed: records(), history: () => history });
+    const r = asSearch(await handle({ workspaceId: 'ws-a', live: ['z'], closed: ['no-record'], query: 'billing tables', scope: 'sessions' }));
+    expect(r.results.map((h) => [h.paneId, h.alive])).toEqual([['no-record', false]]);
   });
 
   it('refuses a ref whose createdAt does not match the record', async () => {

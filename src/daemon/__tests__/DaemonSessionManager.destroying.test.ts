@@ -35,4 +35,15 @@ describe("DaemonSessionManager 'session:destroying'", () => {
     manager.destroySession('shell-1');
     expect(seen).toEqual(['destroying:shell-1:held', 'destroyed:shell-1:gone']);
   });
+
+  it('still tears the session down when a listener throws', async () => {
+    manager = new DaemonSessionManager();
+    await manager.createSessionAsync({ id: 'shell-2', cmd: '/bin/bash', cwd: os.tmpdir(), env: { PATH: '/usr/bin' }, cols: 80, rows: 24 });
+    let destroyed = false;
+    manager.on('session:destroying', () => { throw new Error('boom'); });
+    manager.on('session:destroyed', () => { destroyed = true; });
+    expect(() => manager.destroySession('shell-2')).not.toThrow();
+    expect(manager.getSession('shell-2')).toBeUndefined();
+    expect(destroyed).toBe(true);
+  });
 });

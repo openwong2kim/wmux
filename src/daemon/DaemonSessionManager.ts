@@ -1453,7 +1453,12 @@ export class DaemonSessionManager extends EventEmitter {
     const managed = this.sessions.get(id);
     if (!managed) return;
     // Still held here: a listener can read the session it is about to lose.
-    this.emit('session:destroying', { id });
+    // A listener that throws must not stop the teardown below.
+    try {
+      this.emit('session:destroying', { id });
+    } catch (err) {
+      console.warn(`[DaemonSessionManager] session:destroying listener threw for ${id}: ${String(err)}`);
+    }
 
     managed.bridge.cleanup();
     try {

@@ -4,7 +4,7 @@ import { HISTORY_CLOSED_TTL_MS, HISTORY_MAX_CLOSED_PANES } from '../../../shared
 import { CLOSED_PANES_TTL_MS } from '../../../main/history/closedPanes';
 
 const entry = (id: string, at = 0): DestroyedSession => ({
-  sessionId: id, createdAt: 100, binding: { agent: 'claude', sessionId: 's', cwd: '/w', ts: 1, transcriptPath: '/t/s.jsonl' }, env: {}, at,
+  sessionId: id, createdAt: 100, binding: { agent: 'claude', sessionId: 's', cwd: '/w', ts: 1, transcriptPath: '/t/s.jsonl' }, size: 10, env: {}, at,
 });
 
 describe('DestroyedSessions', () => {

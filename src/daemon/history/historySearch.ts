@@ -50,9 +50,12 @@ import {
   type SearchPane,
   type SearchScope,
   type SearchSlots,
+  type TurnPage,
   type TurnSource,
+  yieldToLoop,
 } from '../web/hostSearch';
-import { listReadableSearchPanes } from '../web/hostSearchSources';
+import { listReadableSearchPanes, type TurnWindow } from '../web/hostSearchSources';
+import { TAIL_BYTES } from '../transcript/readTail';
 import { destroyedSearchPane, type DestroyedSession } from './destroyedSessions';
 
 // --- the ref ----------------------------------------------------------------
@@ -142,7 +145,7 @@ export function scopedSearchPanes(
   sessions: Iterable<ManagedSession>,
   scope: HistoryScopeIds,
   destroyed?: DestroyedReader,
-): { panes: SearchPane[]; destroyedIds: Set<string> } {
+): { panes: SearchPane[]; destroyedIds: Set<string>; historyIds: Set<string> } {
   const picked: ManagedSession[] = [];
   const held = new Set<string>();
   for (const managed of sessions) {
@@ -167,7 +170,11 @@ export function scopedSearchPanes(
     }
   }
   for (const pane of panes) if (pane.cwd) pane.cwd = clampChars(pane.cwd, HISTORY_CWD_CHARS);
-  return { panes, destroyedIds };
+  // Run history: the panes above, and every closed id no session holds now,
+  // with or without a transcript record.
+  const historyIds = new Set(panes.map((p) => p.sessionId));
+  for (const id of scope.closed) if (!held.has(id)) historyIds.add(id);
+  return { panes, destroyedIds, historyIds };
 }
 
 // --- the handler ------------------------------------------------------------
@@ -179,11 +186,14 @@ export interface DestroyedReader {
 export interface HistorySearchDeps {
   sessions: () => Iterable<ManagedSession>;
   /** The reader `/turns` would pick for a pane (resolveTurnSource). */
-  turns: (sessionId: string) => Promise<TurnSource>;
+  turns: (sessionId: string, window?: TurnWindow) => Promise<TurnSource>;
   /** Panes closed while this daemon ran (destroyedSessions.ts). */
   destroyed?: DestroyedReader;
-  /** The transcript reader for a destroyed pane's record, with the same bounds as `turns`. */
-  destroyedTurns?: (sessionId: string) => Promise<TurnSource>;
+  /**
+   * The transcript reader for a destroyed pane's record, with the same bounds
+   * as `turns`, never past the transcript's size when the pane closed.
+   */
+  destroyedTurns?: (sessionId: string, window?: TurnWindow) => Promise<TurnSource>;
   history?: () => HistoryEntry[];
   slots: SearchSlots;
   admission: SearchAdmission;
@@ -244,23 +254,22 @@ export function createHistorySearch(deps: HistorySearchDeps) {
   }
 
   /** The reader for one pane in scope: a destroyed pane's record, or its live session. */
-  function readerFor(destroyedIds: ReadonlySet<string>): (id: string) => Promise<TurnSource> {
-    return (id) => {
-      if (!destroyedIds.has(id)) return deps.turns(id);
-      return deps.destroyedTurns ? deps.destroyedTurns(id) : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
+  function readerFor(destroyedIds: ReadonlySet<string>): (id: string, window?: TurnWindow) => Promise<TurnSource> {
+    return (id, window) => {
+      if (!destroyedIds.has(id)) return deps.turns(id, window);
+      return deps.destroyedTurns ? deps.destroyedTurns(id, window) : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
     };
   }
 
-  async function search(scope: HistoryScopeIds, panes: SearchPane[], destroyedIds: ReadonlySet<string>, query: string, limit: number, which: HistoryScope): Promise<HistoryAnswer> {
+  async function search(scope: HistoryScopeIds, panes: SearchPane[], destroyedIds: ReadonlySet<string>, historyIds: ReadonlySet<string>, query: string, limit: number, which: HistoryScope): Promise<HistoryAnswer> {
     const turns = readerFor(destroyedIds);
-    const ids = new Set(panes.map((p) => p.sessionId));
     const createdAt = new Map(panes.map((p) => [p.sessionId, p.createdAt]));
     const history = deps.history;
     const response = await runSearch({ query, scopes: SCOPES[which], limit, cursor: null }, null, {
       panes,
       scrollbackPanes: [],
       allowTranscript: true,
-      ...(history ? { history: () => history().filter((entry) => ids.has(entry.sessionId)) } : {}),
+      ...(history ? { history: () => history().filter((entry) => historyIds.has(entry.sessionId)) } : {}),
       // The hit's place is its line end: the ref keeps it to find the turn again.
       turns: async (id) => {
         const source = await turns(id);
@@ -312,7 +321,10 @@ export function createHistorySearch(deps: HistorySearchDeps) {
   }
 
   async function readTurn(pane: SearchPane, destroyedIds: ReadonlySet<string>, ref: HistoryRef): Promise<HistoryAnswer> {
-    const source = await readerFor(destroyedIds)(pane.sessionId).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
+    // The ref names the turn's place: the read starts one page past it, so
+    // what was written since does not decide whether it can be found.
+    const window = ref.p >= 0 ? { before: ref.p + TAIL_BYTES } : {};
+    const source = await readerFor(destroyedIds)(pane.sessionId, window).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
     if (source.kind === 'skip') return historyError('STALE_REF', `that pane's conversation cannot be read now (${source.reason})`);
     let events: TurnEvent[] = [];
     let ends: number[] = [];
@@ -321,22 +333,30 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       events = source.events;
       ends = events.map(() => -1);
     } else {
+      // Pages arrive newest first; they are joined once at the end.
+      const pages: TurnPage[] = [];
       const deadline = deps.now() + limits.budgetMs;
       let read = 0;
+      let found = false;
       complete = false;
-      for (;;) {
-        let page;
+      for (let first = true; ; first = false) {
+        // Each page is parsed synchronously: let the daemon breathe between them.
+        if (!first) await yieldToLoop();
+        let page: TurnPage | null;
         try { page = await source.next(); } catch { page = null; }
         if (!page) return historyError('STALE_REF', "that pane's conversation cannot be read now");
-        events = [...page.events, ...events];
-        ends = [...page.lineEnds, ...ends];
+        pages.push(page);
         read += page.bytes;
         if (page.done) { complete = true; break; }
-        const at = events.findIndex((event, i) => event.id === ref.e && ends[i] === ref.p);
+        const at = page.events.findIndex((event, i) => event.id === ref.e && page.lineEnds[i] === ref.p);
+        if (at !== -1) found = true;
         // Read on until the turn's first user message is in hand.
-        if (at !== -1 && events.slice(0, at + 1).some((event) => event.kind === 'user_text')) break;
+        if (found && (at === -1 ? page.events : page.events.slice(0, at + 1)).some((event) => event.kind === 'user_text')) break;
         if (read >= limits.sessionBytes || deps.now() >= deadline) break;
       }
+      pages.reverse();
+      events = pages.flatMap((page) => page.events);
+      ends = pages.flatMap((page) => page.lineEnds);
     }
     const target = events.findIndex((event, i) => event.id === ref.e && (ref.p === -1 || ends[i] === ref.p));
     if (target === -1) return historyError('STALE_REF', 'that turn is no longer where the ref points; search again');
@@ -400,7 +420,7 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     const which = HISTORY_SCOPES.includes(params.scope as HistoryScope) ? params.scope as HistoryScope : 'all';
     const rawLimit = typeof params.limit === 'number' && Number.isFinite(params.limit) ? Math.floor(params.limit) : HISTORY_DEFAULT_LIMIT;
     const limit = Math.min(HISTORY_MAX_LIMIT, Math.max(1, rawLimit));
-    const { panes, destroyedIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
-    return admitted(workspaceId, () => search(scope, panes, destroyedIds, text, limit, which));
+    const { panes, destroyedIds, historyIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
+    return admitted(workspaceId, () => search(scope, panes, destroyedIds, historyIds, text, limit, which));
   };
 }

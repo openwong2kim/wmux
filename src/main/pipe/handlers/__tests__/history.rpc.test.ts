@@ -70,6 +70,12 @@ describe('history.search caller', () => {
     expect(daemon.rpc).not.toHaveBeenCalled();
   });
 
+  it('words a missing claim so the MCP client re-walks its identity and retries', async () => {
+    push([ws('ws-a', ['pty-a'])]);
+    const r = (await call({ query: 'jwt' }, { origin: 'local' } as RpcContext)) as { error?: { message: string } };
+    expect(r.error?.message).toMatch(/carries no verified workspace/);
+  });
+
   it("a claim for workspace A with B's senderPtyId searches A only", async () => {
     push([ws('ws-a', ['pty-a']), ws('ws-b', ['pty-b'])]);
     await call({ query: 'jwt', senderPtyId: 'pty-b' });

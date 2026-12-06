@@ -4137,7 +4137,10 @@ export class WebTerminalServer {
     if (!admitted.ok) {
       return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': String(admitted.retryAfterSec) });
     }
-    slots.take();
+    if (!slots.take()) {
+      this.searchAdmission.release(caller);
+      return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': '1' });
+    }
     // Before the answer, a close means the phone gave up: stop reading.
     let gone = false;
     res.on('close', () => { gone = true; });

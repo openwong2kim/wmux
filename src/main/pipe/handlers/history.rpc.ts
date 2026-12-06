@@ -44,7 +44,9 @@ function claimedPane(ctx: RpcContext | undefined): { workspaceId: string; ptyId:
   if (ctx?.origin !== 'local') return historyError('NOT_AUTHORIZED', `${method} is local-origin only`);
   const claim = ctx.workspaceClaim;
   if (claim?.kind === 'stale') return historyError('NOT_AUTHORIZED', `${method}: the workspace you claimed is gone; run the command again`);
-  if (claim?.kind !== 'bound' || !claim.ptyId || claim.browserOnly) {
+  // No claim at all: worded so the MCP client re-walks its identity and retries once.
+  if (!claim) return historyError('NOT_A_PANE', `${method}: this call carries no verified workspace; only an agent running in a wmux pane can search its workspace's history`);
+  if (claim.kind !== 'bound' || !claim.ptyId || claim.browserOnly) {
     return historyError('NOT_A_PANE', `${method}: only an agent running in a wmux pane can search its workspace's history`);
   }
   return { workspaceId: claim.workspaceId, ptyId: claim.ptyId };
