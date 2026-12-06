@@ -1489,10 +1489,14 @@ describe('external guests and the bot\'s conversation', () => {
     r.adapters[0].end();
     await settle();
     refused = false;
+    const before = r.adapters.reduce((n, a) => n + a.prompts.length, 0);
     must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-3'], trigger: { kind: 'issue.opened' } } }));
     r.runtime.kick();
     await settle();
-    expect(r.adapters.length).toBeGreaterThanOrEqual(1);
+    const prompts = r.adapters.flatMap((a) => a.prompts);
+    expect(prompts).toHaveLength(before + 1);
+    // Now allowed again, alice's issue is in the new prompt.
+    expect(prompts[prompts.length - 1]).toContain('"alice"');
   });
 
   it('a mail wake reads none of its 1:1, and one whose rule was removed while it waited runs no turn', async () => {

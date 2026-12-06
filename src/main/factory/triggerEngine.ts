@@ -288,8 +288,10 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
   if (!repoKey || repoKey !== normalizeRepoKey(bot.repo?.repoKey)) return null;
   const identity = askerIdentity(repoKey, author);
   if (!identity) return null;
-  // Until the owner's login is known an ask may be their own: none is recorded.
-  if (ownLoginFor(fact, trust) === null) return null;
+  // Until the owner's login is known an ask may be their own: none is
+  // recorded; and the owner's own ask never is (in the default mode the
+  // Verifier setting can leave them out of the trusted authors).
+  if (ownLoginFor(fact, trust) === null || authorIsOwner(fact, trust)) return null;
   let asker = false;
   for (const trigger of bot.triggers ?? []) {
     if (trigger.kind !== fact.kind) continue;

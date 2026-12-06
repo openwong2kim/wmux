@@ -175,7 +175,7 @@ export class AccessRequestStore {
       return 'over_cap';
     }
     // A Not now whose quiet period passed opens again, its history kept.
-    const reopen = same.find((r) => r.state === 'dismissed' || r.state === 'expired');
+    const reopen = same.find((r) => r.repoKey === drop.repoKey && (r.state === 'dismissed' || r.state === 'expired'));
     if (reopen) {
       Object.assign(reopen, { state: 'open', lastAt: now, count: reopen.count + 1, kind: drop.kind, ref: { ...drop.ref }, repoKey: drop.repoKey, workspaceId: drop.workspaceId });
       delete reopen.decidedAt;

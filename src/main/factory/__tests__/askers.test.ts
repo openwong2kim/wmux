@@ -63,6 +63,9 @@ describe('the gate', () => {
     const unknown: FactoryTrustApi = { trustedAuthors: () => [], ownerLogin: () => null, ownLogin: () => null };
     expect(askerDrop(bot(), issue('owner'), unknown)).toBeNull();
     expect(askerDrop(bot(), issue('alice'), unknown)).toBeNull();
+    // With the Verifier off for their PRs the owner is not a trusted author,
+    // yet their own issue never becomes an access request.
+    expect(askerDrop(bot(), issue('owner'), verifierOff)).toBeNull();
   });
 
   it('a grant lets its person through for its own repository only, and never a same-named GitLab user', () => {
@@ -180,6 +183,14 @@ describe('the store', () => {
     }
     expect(s.list().some((r) => r.identity === 'github.com/alice' && r.state === 'denied')).toBe(true);
     expect(s.note(drop('alice'))).toBe('suppressed');
+  });
+
+  it('a Not now on one repository is not reopened by an ask on another', () => {
+    const s = make();
+    s.note(drop('alice'));
+    s.decide(s.list()[0].id, 'dismissed');
+    expect(s.note({ ...drop('alice'), repoKey: 'github.com/acme/other' })).toBe('opened');
+    expect(s.list().filter((r) => r.identity === 'github.com/alice').map((r) => [r.repoKey, r.state]).sort()).toEqual([['github.com/acme/app', 'dismissed'], ['github.com/acme/other', 'open']]);
   });
 
   it('a Deny answers that person for that repository only', () => {
