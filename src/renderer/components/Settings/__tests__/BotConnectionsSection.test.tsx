@@ -122,7 +122,7 @@ describe('a bot\'s settings page: its connections', () => {
     expect(profileConnections(lib, A).map((x) => [x.c.name, x.source, x.on])).toEqual([['all', 'all', false], ['mine', 'bot', true], ['theirs', 'bot', false]]);
   });
 
-  it('a tick acts at once: an every-bot one is switched off for this bot alone; a picked one gains or loses this bot in its scope', async () => {
+  it('an untick acts at once and a tick on asks first: an every-bot one is switched off for this bot alone; a picked one gains or loses this bot in its scope', async () => {
     const port = fakePort([
       view({ name: 'all' }),
       view({ id: 'con-00000002', name: 'mine', scope: { kind: 'bots', botIds: [A, 'bot-0000000b'] } }),
@@ -138,6 +138,8 @@ describe('a bot\'s settings page: its connections', () => {
     expect(removed.connector).toMatchObject({ id: 'con-00000002', scope: { kind: 'bots', botIds: ['bot-0000000b'] } });
     expect('missingKeys' in removed.connector).toBe(false);
     await act(async () => { q('[data-testid="bot-connection-on-theirs"]')!.click(); });
+    expect(port.save).toHaveBeenCalledTimes(1);
+    await act(async () => { (document.querySelector('[data-testid="bot-reach-confirm-on"]') as HTMLElement).click(); });
     expect(port.save.mock.calls[1][0].connector).toMatchObject({ id: 'con-00000003', scope: { kind: 'bots', botIds: ['bot-0000000b', A] } });
   });
 });

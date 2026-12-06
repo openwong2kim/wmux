@@ -21118,6 +21118,12 @@ Adapted from its source at commit 0d01757c8:
 - From src/main/bots/bot-template-skills/*.ts: nine of its template
   skills, reworded so that anything written or sent is drafted in the
   chat. wmux file: src/shared/botTemplateSkills.ts.
+- From src/shared/bots/bot-access-reach.ts and
+  src/shared/bots/bot-access-copy.ts: the access confirm's layout (what
+  is reached as short rows under one warning line), its advice block
+  and the style of its words, retargeted onto the confirm a connection
+  tick shows; the colour tones were not taken. wmux file:
+  src/renderer/components/Bots/BotReachConfirm.tsx.
 - From src/shared/automation-google-triggers.ts: the Gmail and Calendar
   rule shape and its filter limits, held as a bot's own rules. wmux
   file: src/shared/googleTriggers.ts (it carries a header naming its
