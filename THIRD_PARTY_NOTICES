@@ -21109,6 +21109,15 @@ Adapted from its source at commit 0d01757c8:
   id per line, and counting what cannot be read as reaching far.
   Retargeted onto connections ticked for a bot. wmux file:
   src/shared/botReach.ts (it carries a header naming its source).
+- From src/shared/bots/bot-templates.ts and
+  src/shared/bots/bot-template-catalog/*.ts: thirteen of its bot
+  templates, retargeted as read-and-report recipes with the template
+  skills that suit each. wmux files: src/shared/botRecipes.ts, and the
+  recipe text in src/renderer/i18n/locales/en.ts, ko.ts, pl.ts and
+  zh.ts (the Korean, Polish and Chinese written for wmux).
+- From src/main/bots/bot-template-skills/*.ts: nine of its template
+  skills, reworded so that anything written or sent is drafted in the
+  chat. wmux file: src/shared/botTemplateSkills.ts.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

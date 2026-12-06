@@ -1,3 +1,5 @@
+// Adapted from stablyai/orca@0d01757c8 (src/shared/bots/bot-templates.ts, src/shared/bots/bot-template-catalog/*.ts), MIT
+//
 // ─── Bot recipes — data only, each a read-and-report job ───────────────────
 //
 // A recipe is a starting point for "Add bot": it prefills the job text and
@@ -18,6 +20,9 @@
 // with its write tools blocked. A recipe never mixes it with a sign-in
 // service, since a task with a signed-in connection carries no other kind.
 //
+// A recipe may name template skills (shared/botTemplateSkills.ts) that suit
+// its job. That is data only: nothing gives them to the bot here.
+//
 // No recipe offers a schedule yet: a signed-in task's result marks the bot's
 // conversation as having taken in outside text, and the gateway then refuses
 // the next signed-in task in it, so a routine would run once.
@@ -26,6 +31,7 @@ import type { BotTemplate } from './bot';
 import type { Connector, ConnectorPresetId } from './botConnector';
 import { connectorsForBot } from './botConnector';
 import { CONNECTOR_SERVICES, isSignInService } from './connectorServices';
+import type { BotTemplateSkillName } from './botTemplateSkills';
 
 /** A connection a recipe needs: a CONNECTOR_SERVICES id, or a preset id. */
 export type BotRecipeConnector = string;
@@ -44,9 +50,11 @@ export interface BotRecipe {
   template: BotTemplate;
   /** The connections it needs, in the order they are listed. */
   connectors: readonly BotRecipeConnector[];
+  /** Template skills that suit its job (data only). */
+  skills: readonly BotTemplateSkillName[];
 }
 
-function recipe(id: string, connectors: readonly BotRecipeConnector[]): BotRecipe {
+function recipe(id: string, connectors: readonly BotRecipeConnector[], skills: readonly BotTemplateSkillName[] = []): BotRecipe {
   return {
     id,
     titleKey: `botRecipes.${id}.title`,
@@ -55,6 +63,7 @@ function recipe(id: string, connectors: readonly BotRecipeConnector[]): BotRecip
     // Custom: no template default moves the bot's model or grants a power.
     template: 'custom',
     connectors,
+    skills,
   };
 }
 
@@ -65,10 +74,17 @@ export const BOT_RECIPES: readonly BotRecipe[] = [
   recipe('notionStalePages', ['notion']),
   recipe('figmaHandoff', ['figma']),
   recipe('canvaCopyCheck', ['canva']),
-  recipe('linearStandup', ['linear']),
+  recipe('linearStandup', ['linear'], ['status-brief']),
+  recipe('backlogCleanup', ['linear']),
   recipe('atlassianSprint', ['atlassian']),
   recipe('asanaDueSoon', ['asana']),
-  recipe('githubWeek', ['github']),
+  recipe('githubWeek', ['github'], ['status-brief']),
+  recipe('prReview', ['github'], ['pr-review-checklist']),
+  recipe('securityReview', ['github'], ['security-checklist']),
+  recipe('releaseReadiness', ['github'], ['release-readiness']),
+  recipe('releaseNotes', ['github'], ['release-notes-style']),
+  recipe('issueTriage', ['github'], ['issue-triage']),
+  recipe('docsUpkeep', ['github']),
   recipe('gmailTriage', ['gmail']),
   recipe('meetingPrep', ['google-calendar', 'gmail']),
   recipe('freeSlots', ['google-calendar']),
@@ -76,6 +92,12 @@ export const BOT_RECIPES: readonly BotRecipe[] = [
   recipe('driveStaleFiles', ['google-drive']),
   recipe('slackCatchUp', ['slack']),
   recipe('slackDecisions', ['slack']),
+  recipe('incidentNotes', ['slack'], ['incident-timeline']),
+  recipe('supportTriage', ['slack', 'linear'], ['issue-triage']),
+  recipe('bugIntake', ['slack', 'linear'], ['issue-triage']),
+  recipe('feedbackDigest', ['slack', 'linear'], ['feedback-themes']),
+  recipe('repliesOwed', ['slack', 'linear']),
+  recipe('specDrafts', ['slack', 'google-docs'], ['spec-format']),
 ];
 
 /** The shape of a recipe id as a profile stores it. An id of this shape
