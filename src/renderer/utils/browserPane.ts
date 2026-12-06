@@ -219,7 +219,8 @@ export function openUrlInBrowserPaneImpl(
         // The tab the user is on, which need not be the first browser tab.
         const priorActiveId = findLeafById(ws.rootPane, paneId)?.activeSurfaceId ?? surface.id;
         // The new tab keeps the pane's session unless the caller named one.
-        state.addBrowserSurface(paneId, targetUrl, opts.partition ?? surface.browserPartition, targetWsId, source);
+        // A background tab (focusPane:false) leaves the person's view alone, its terminal column included.
+        state.addBrowserSurface(paneId, targetUrl, opts.partition ?? surface.browserPartition, targetWsId, focusPane ? source : undefined);
         const ws2 = deps.getState().workspaces.find((w) => w.id === targetWsId);
         const leaf = ws2 ? findLeafById(ws2.rootPane, paneId) : null;
         const added = leaf?.surfaces.find((s) => s.id === leaf.activeSurfaceId);

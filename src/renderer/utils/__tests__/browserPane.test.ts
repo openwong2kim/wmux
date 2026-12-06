@@ -393,6 +393,23 @@ describe('openUrlInBrowserPaneImpl', () => {
       expect(splitShownTerminal(getLeafPanes(activeWs(store).rootPane)[0])?.id).toBe(user.id);
     });
 
+    it('a background new tab from an agent leaves the terminal column as the person had it (#3123)', () => {
+      const { deps } = makeDeps(store);
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addSurface(rootId, 'pty-user', 'zsh', '/w');
+      store.getState().addSurface(rootId, 'pty-agent', 'zsh', '/w');
+      store.getState().addBrowserSurface(rootId, 'https://old.example');
+      const leafNow = () => getLeafPanes(activeWs(store).rootPane)[0];
+      const [user] = leafNow().surfaces.filter((s) => s.surfaceType !== 'browser');
+      const browserId = firstBrowser(activeWs(store)).surface.id;
+      // The person looks at the browser with their own terminal beside it.
+      store.getState().setActiveSurface(rootId, user.id);
+      store.getState().setActiveSurface(rootId, browserId);
+      openUrlInBrowserPaneImpl('http://localhost:3000', { newTab: true, focusPane: false, sourcePtyId: 'pty-agent' }, deps);
+      expect(leafNow().activeSurfaceId).toBe(browserId);
+      expect(splitShownTerminal(leafNow())?.id).toBe(user.id);
+    });
+
     it('newTab adds a tab to the existing browser pane and leaves its tab alone (#2140)', () => {
       const { deps, dispatched } = makeDeps(store);
       const rootId = activeWs(store).rootPane.id;
