@@ -117,9 +117,26 @@ export function mergeRefusal(originals: readonly string[], text: string): string
   const joined = originals.join('\n');
   if (!text.trim()) return 'a merge needs its text';
   if (text.length > joined.length) return 'a merged entry is longer than the entries it merges';
+  if (originals.some((o) => o.trim() === text.trim())) return 'a merged entry equal to one of its entries is a removal';
   const have = new Set(words(joined));
   const added = words(text).filter((w) => !have.has(w) && !JOINING_WORDS.has(w));
   if (added.length > 0) return `a merged entry adds words its entries do not hold (${added.slice(0, 3).join(', ')})`;
+  // The originals' words, in refs order, each note's in its own order,
+  // repeats dropped: a merge joins notes, it never moves a word from one
+  // note's fact to another's.
+  const content = (s: string) => words(s).filter((w) => !JOINING_WORDS.has(w));
+  const firsts = (ws: string[]) => ws.filter((w, i) => ws.indexOf(w) === i);
+  if (firsts(content(text)).join(' ') !== firsts(originals.flatMap(content)).join(' ')) return 'a merged entry drops, moves or reorders words of its entries';
+  // No word more often than the entries hold it (a repeat recombined into a
+  // new fact).
+  const count = (ws: string[]) => ws.reduce((m, w) => m.set(w, (m.get(w) ?? 0) + 1), new Map<string, number>());
+  const have2 = count(originals.flatMap(words));
+  for (const [w, n] of count(words(text))) if (n > (have2.get(w) ?? 0)) return `a merged entry repeats "${w}" more than its entries do`;
+  // Every number, path, link and identifier in the merged text is one of its
+  // entries', verbatim.
+  for (const token of text.match(EXACT_TOKEN_RE) ?? []) {
+    if (!originals.some((o) => o.includes(token))) return `a merged entry makes up "${token}"`;
+  }
   for (const token of joined.match(EXACT_TOKEN_RE) ?? []) {
     if (!text.includes(token)) return `a merged entry drops or changes "${token}"`;
   }
@@ -193,7 +210,10 @@ export function planTidy(
       const e = take(p.ref);
       if (e === null) return { ok: false, reason: `entry ${p.ref} is missing, protected or in two ops` };
       const keptIn = entries[p.keptIn];
-      if (!normalized(keptIn).includes(normalized(e))) return { ok: false, reason: `entry ${p.ref} is not a duplicate of entry ${p.keptIn}` };
+      // Whole words only ("port 80" is not in "port 8080"), and every exact
+      // token of the removed entry in the one that keeps it.
+      const holds = ` ${normalized(keptIn)} `.includes(` ${normalized(e)} `) && (e.match(EXACT_TOKEN_RE) ?? []).every((tok) => keptIn.includes(tok));
+      if (!holds) return { ok: false, reason: `entry ${p.ref} is not a duplicate of entry ${p.keptIn}` };
       keepers.add(p.keptIn);
       ops.push({ kind: 'remove', original: e, keptIn });
       replaced.set(p.ref, null);
@@ -218,7 +238,8 @@ export function undoTidy(current: readonly string[], row: TidyRow): { entries: s
     if (op.kind === 'merge') {
       const at = out.indexOf(op.text);
       if (at < 0) { left += 1; continue; }
-      out.splice(at, 1, ...op.originals.filter((o) => !out.includes(o)));
+      const rest = out.filter((_, i) => i !== at);
+      out.splice(at, 1, ...op.originals.filter((o) => !rest.includes(o)));
       undone += 1;
     } else {
       if (out.includes(op.original)) { undone += 1; continue; }

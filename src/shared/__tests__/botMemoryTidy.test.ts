@@ -29,7 +29,11 @@ describe('mergeRefusal', () => {
   it('refuses a merge that adds a word, changes a number or path, or drops a negation', () => {
     expect(mergeRefusal(['Releases happen on Fridays.', 'The owner reviews in the morning.'], 'Owner reviews Mondays.')).toMatch(/adds words/);
     expect(mergeRefusal(['Port 8080 serves the API.', 'The API lives in src/api.'], 'Port 8081 serves the API in src/api.')).toMatch(/8080|adds words/);
-    expect(mergeRefusal(['Do not deploy on Friday.', 'Deploys go through CI.'], 'Deploy on Friday through CI.')).toMatch(/negation|rule/);
+    expect(mergeRefusal(['Do not deploy on Friday.', 'Deploys go through CI.'], 'Deploy on Friday through CI.')).toMatch(/negation|rule|drops/);
+    expect(mergeRefusal(['Alice is the admin.', 'Bob is a guest.'], 'Bob is the admin.')).toMatch(/drops, moves or reorders/);
+    expect(mergeRefusal(['Alice is the admin.', 'Bob is a guest.'], 'Alice is a guest; Bob is the admin.')).toMatch(/drops, moves or reorders/);
+    expect(mergeRefusal(['likes tea and coffee', 'likes tea'], 'likes tea and coffee')).toMatch(/removal/);
+    expect(mergeRefusal(['Staging host is 10.0.0.1', 'Prod host is 192.168.1.5'], 'Staging host 10.0.0.1 Prod 192.168.1.5 10.168.0.5')).not.toBeNull();
     expect(mergeRefusal(['a b c'], 'a b c')).toMatch(/two or more/);
     expect(mergeRefusal(['short', 'tiny'], 'short tiny short tiny short')).toMatch(/longer/);
   });
@@ -59,6 +63,11 @@ describe('planTidy', () => {
     expect(planTidy(['x y', 'x y z', 'x y z w'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":2},{"op":"remove","ref":1,"keptIn":2}]}')!)).toMatchObject({ ok: false, reason: expect.stringContaining('half') });
   });
 
+  it('counts a removal as a duplicate only on whole words and the same exact tokens', () => {
+    expect(planTidy(['Server port 80.', 'Server port 8080.', 'x', 'y'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":1}]}')!)).toMatchObject({ ok: false });
+    expect(planTidy(['likes coffee', 'dislikes coffee', 'x', 'y'], parseTidyReply('{"ops":[{"op":"remove","ref":0,"keptIn":1}]}')!)).toMatchObject({ ok: false });
+  });
+
   it('never touches an entry the owner approved on a card', () => {
     const approved = new Set([entryKey('Run pnpm test before a PR.')]);
     expect(isProtectedEntry('Run pnpm test before a PR.', approved)).toBe(true);
@@ -76,6 +85,11 @@ describe('undoTidy', () => {
     const back = undoTidy(plan.entries, row);
     expect(back).toMatchObject({ undone: 2, left: 0 });
     expect([...back.entries].sort()).toEqual([...notes].sort());
+  });
+
+  it('never drops an original that reads like the merged text', () => {
+    const back = undoTidy(['likes tea and coffee'], { at: 1, ops: [{ kind: 'merge', originals: ['likes tea and coffee', 'likes tea'], text: 'likes tea and coffee' }] });
+    expect([...back.entries].sort()).toEqual(['likes tea', 'likes tea and coffee']);
   });
 
   it('still works after a later write, and leaves an op whose result changed', () => {

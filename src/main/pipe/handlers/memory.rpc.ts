@@ -46,12 +46,12 @@ import { dmThreadId } from '../../../shared/room';
 import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
 import { botClaudeAuthMode } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
-import { forgetTidyStateOfRemovedBots, getTidyRunner, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
+import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
 import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_TARGETS, type MemoryChange, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { applyMemoryChange, clearMemory, forgetMemoryOfRemovedBots, planMemoryChange, readMemoryView, removeMemoryEntry, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { applyMemoryChange, clearMemory, forgetMemoryOfRemovedBots, planMemoryChange, readMemoryView, readTidyInput, removeMemoryEntry, removeTidyRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
@@ -244,10 +244,16 @@ export function ownerProfileApprovalHost(wmuxDir: () => string | null, emit: (pa
       if (!change) return 'the request names no change';
       const res = applyMemoryChange(dir, r.action === 'bot_memory' ? 'memory' : 'user', r.botId, change);
       if (!res.ok) return res.message;
-      // An entry the owner approved on a card is never tidied (D6).
-      if (r.action === 'bot_memory' && change.text) {
+      // An entry the owner approved on a card is never tidied (D6); one the
+      // owner approved removing or replacing takes its approval and the
+      // tidy-up's undo row with it.
+      if (r.action === 'bot_memory') {
         try {
-          recordApprovedEntry(dir, r.botId, change.text);
+          if (change.action !== 'add' && change.old) {
+            forgetApprovedEntry(dir, r.botId, change.old);
+            removeTidyRow(dir, r.botId);
+          }
+          if (change.action !== 'remove' && change.text) recordApprovedEntry(dir, r.botId, change.text);
         } catch (err) {
           console.warn(`[factory] memory: approved entry of ${r.botId} not recorded for the tidy-up: ${String(err)}`);
         }
@@ -299,6 +305,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (typeof p.botId !== 'string' || !isTarget(p.target)) return { ok: false, error: 'botId and target are required' };
     try {
       const res = removeMemoryEntry(dir, p.target, p.botId, p.index, p.text);
+      if (res.ok && p.target === 'memory' && typeof p.text === 'string') forgetApprovedEntry(dir, p.botId, p.text);
       if (res.ok) changed(p.botId);
       return res;
     } catch {
@@ -313,6 +320,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (typeof p.botId !== 'string' || !isTarget(p.target)) return { ok: false, error: 'botId and target are required' };
     try {
       const res = clearMemory(dir, p.target, p.botId);
+      if (res.ok && p.target === 'memory') forgetApprovedEntry(dir, p.botId);
       if (res.ok) changed(p.botId);
       return res;
     } catch {
@@ -345,7 +353,12 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (!botId) return { ok: false, error: 'botId is required' };
     try {
       const res = undoTidyRun(dir, botId);
-      if (res.ok) changed(botId);
+      if (res.ok) {
+        // Not tidied again until the notes change.
+        const input = readTidyInput(dir, botId);
+        if (input) markNotesSeen(dir, botId, input.snapshot);
+        changed(botId);
+      }
       return res;
     } catch {
       return { ok: false, error: 'The tidy-up could not be undone.' };
@@ -395,6 +408,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
         if (!dir) return;
         try {
           clearMemory(dir, 'memory', botId);
+          forgetTidyStateOf(dir, botId);
         } catch (err) {
           console.warn(`[factory] memory: the notes of removed bot ${botId} not deleted: ${String(err)}`);
         }

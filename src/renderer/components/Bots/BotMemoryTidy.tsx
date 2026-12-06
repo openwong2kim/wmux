@@ -77,7 +77,9 @@ function clock(at: number): string {
 /** The Memory & skills row. */
 export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { botId: string; t: T; port?: BotMemoryTidyPort }): ReactElement | null {
   const status = useTidyStatus(botId, p);
-  const [reviewing, setReviewing] = useState(false);
+  // The run the review opened on, kept while it is open: an Undo (or a new
+  // run) changes the live status under it.
+  const [reviewRow, setReviewRow] = useState<TidyRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!p.available || !status) return null;
@@ -105,7 +107,7 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
           {status.row && (
             <>
               <span data-testid="bot-memory-tidy-last">{t('bots.memoryTidy.last', { time: clock(status.row.at), count: status.row.ops.length })}</span>
-              <button type="button" data-testid="bot-memory-tidy-review" onClick={() => setReviewing(true)} className="text-[var(--text-sub)] underline-offset-2 hover:underline">{t('bots.memoryTidy.review')}</button>
+              <button type="button" data-testid="bot-memory-tidy-review" onClick={() => setReviewRow(status.row ?? null)} className="text-[var(--text-sub)] underline-offset-2 hover:underline">{t('bots.memoryTidy.review')}</button>
               <span aria-hidden="true">·</span>
             </>
           )}
@@ -115,7 +117,7 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
         </div>
         {error && <p role="alert" className="m-0 text-[11px] text-[var(--text-sub)]">{error}</p>}
       </div>
-      {reviewing && status.row && <TidyReview botId={botId} row={status.row} t={t} port={p} onClose={() => setReviewing(false)} />}
+      {reviewRow && <TidyReview botId={botId} row={reviewRow} t={t} port={p} onClose={() => setReviewRow(null)} />}
     </div>
   );
 }
@@ -124,9 +126,14 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
  *  when it opens. Nothing when there is no run to show. */
 export function TidyReviewFromChat({ botId, t, onClose, port: p = getBotMemoryTidyPort() }: { botId: string; t: T; onClose: () => void; port?: BotMemoryTidyPort }): ReactElement | null {
   const status = useTidyStatus(botId, p);
-  if (!status) return null;
-  if (!status.row) return <TidyGone t={t} onClose={onClose} />;
-  return <TidyReview botId={botId} row={status.row} t={t} port={p} onClose={onClose} />;
+  // The run as it read when the dialog opened, kept until Done.
+  const [opened, setOpened] = useState<TidyRow | 'gone' | null>(null);
+  useEffect(() => {
+    if (opened === null && status) setOpened(status.row ?? 'gone');
+  }, [status, opened]);
+  if (opened === null) return null;
+  if (opened === 'gone') return <TidyGone t={t} onClose={onClose} />;
+  return <TidyReview botId={botId} row={opened} t={t} port={p} onClose={onClose} />;
 }
 
 function TidyGone({ t, onClose }: { t: T; onClose: () => void }): ReactElement {

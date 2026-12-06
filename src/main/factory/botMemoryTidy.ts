@@ -14,9 +14,12 @@
 //               night (or its catch-up) runs once
 //   seenHash    the notes as the last run saw them: unchanged notes are not
 //               tidied again
-//   failures    real failures in a row (a usage limit or sign-in failure is
-//               a skip, never counted)
-//   approved    keys of entries the owner approved on a card: never touched
+//   failures    real failures in a row of nightly runs (a usage limit or
+//               sign-in failure is a skip, never counted)
+//   skipUntil   after a skip, no nightly try before this (an hour)
+//   approved    hashes of entries the owner approved on a card: never
+//               touched; the hash goes when the owner removes the entry or
+//               clears the notes, and the bot's state when it is deleted
 //
 // A run (runTidy) is one isolated model call over the bot's notes only; it
 // never reads or resumes a conversation, so it neither reads nor sets a
@@ -40,6 +43,7 @@ interface BotTidyState {
   lastOutcome?: TidyOutcome;
   seenHash?: string;
   failures?: number;
+  skipUntil?: number;
   approved?: string[];
 }
 
@@ -49,19 +53,26 @@ interface TidyFile {
 }
 
 const MAX_APPROVED = 64;
+/** How long a skipped bot waits before its next nightly try. */
+export const TIDY_SKIP_BACKOFF_MS = 60 * 60_000;
 
 function stateFile(wmuxDir: string): string {
   return path.join(wmuxDir, 'factory', MEMORY_TIDY_FILENAME);
 }
 
+/** The state file. Missing: no state yet. Unreadable or not one: throws, so
+ *  nothing writes an empty state over the owner's switches. */
 function readFile(wmuxDir: string): TidyFile {
+  let text: string;
   try {
-    const raw = JSON.parse(fs.readFileSync(stateFile(wmuxDir), 'utf8')) as TidyFile;
-    if (raw && raw.version === 1 && raw.bots && typeof raw.bots === 'object' && !Array.isArray(raw.bots)) return raw;
-  } catch {
-    /* missing or unreadable: no state yet */
+    text = fs.readFileSync(stateFile(wmuxDir), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, bots: {} };
+    throw err;
   }
-  return { version: 1, bots: {} };
+  const raw = JSON.parse(text) as TidyFile;
+  if (raw && raw.version === 1 && raw.bots && typeof raw.bots === 'object' && !Array.isArray(raw.bots)) return raw;
+  throw new Error(`${MEMORY_TIDY_FILENAME} is not a tidy-up state file`);
 }
 
 function writeFile(wmuxDir: string, data: TidyFile): void {
@@ -124,16 +135,43 @@ export function setTidyEnabled(wmuxDir: string, botId: string, enabled: boolean)
   });
 }
 
-/** An entry the owner approved on a card (`bot_memory`): never tidied. */
+function approvedHash(text: string): string {
+  return createHash('sha256').update(entryKey(text)).digest('hex');
+}
+
+/** An entry the owner approved on a card (`bot_memory`): never tidied. Kept
+ *  as a hash, so no text the owner later removes stays here. */
 export function recordApprovedEntry(wmuxDir: string, botId: string, text: string): void {
   updateTidyState(wmuxDir, botId, (s) => {
-    const keys = [...new Set([...(s.approved ?? []), entryKey(text)])].slice(-MAX_APPROVED);
+    const keys = [...new Set([...(s.approved ?? []), approvedHash(text)])].slice(-MAX_APPROVED);
     return { ...s, approved: keys };
   });
 }
 
-export function approvedKeys(wmuxDir: string, botId: string): Set<string> {
-  return new Set(botState(wmuxDir, botId).approved ?? []);
+/** The owner removed one entry (`text`) or cleared the notes (none): its
+ *  approval goes with it. */
+export function forgetApprovedEntry(wmuxDir: string, botId: string, text?: string): void {
+  const s = botState(wmuxDir, botId);
+  if (!s.approved?.length) return;
+  updateTidyState(wmuxDir, botId, (cur) => {
+    const { approved, ...rest } = cur;
+    const keep = text === undefined ? [] : (approved ?? []).filter((h) => h !== approvedHash(text));
+    return keep.length > 0 ? { ...rest, approved: keep } : rest;
+  });
+}
+
+/** The keys (entryKey) of those `entries` the owner approved on a card. */
+export function approvedKeys(wmuxDir: string, botId: string, entries: readonly string[]): Set<string> {
+  const stored = new Set(botState(wmuxDir, botId).approved ?? []);
+  return new Set(entries.filter((e) => stored.has(approvedHash(e))).map(entryKey));
+}
+
+/** Forget one deleted bot's state. */
+export function forgetTidyStateOf(wmuxDir: string, botId: string): void {
+  const data = readFile(wmuxDir);
+  if (!(botId in data.bots)) return;
+  delete data.bots[botId];
+  writeFile(wmuxDir, data);
 }
 
 /** The notes' hash, as a run records what it saw. */
@@ -141,18 +179,19 @@ export function notesHash(snapshot: string): string {
   return createHash('sha256').update(snapshot).digest('hex');
 }
 
-/** Record how a run ended. A real failure adds to the streak and, at
- *  FAILURES_OFF, turns the bot's tidy-up off (`true` returned then); a skip
- *  never counts; any other outcome clears the streak. */
-export function recordTidyOutcome(wmuxDir: string, botId: string, outcome: TidyOutcome, at: number, night: string, seenHash?: string): boolean {
+/** Record how a run ended. A real failure of a nightly run (`counted`) adds
+ *  to the streak and, at FAILURES_OFF, turns the bot's tidy-up off (`true`
+ *  returned then); a skip never counts and holds the next nightly try off
+ *  for an hour; an applied or unchanged run clears the streak. */
+export function recordTidyOutcome(wmuxDir: string, botId: string, outcome: TidyOutcome, at: number, night: string, seenHash?: string, counted = true): boolean {
   let turnedOff = false;
   updateTidyState(wmuxDir, botId, (s) => {
-    const failures = outcome === 'failed' ? (s.failures ?? 0) + 1 : outcome === 'skipped' ? s.failures ?? 0 : 0;
-    turnedOff = outcome === 'failed' && failures >= MEMORY_TIDY_LIMITS.FAILURES_OFF && !s.autoOff;
-    const { failures: _f, ...rest } = s;
+    const failures = outcome === 'failed' ? (s.failures ?? 0) + (counted ? 1 : 0) : outcome === 'applied' || outcome === 'unchanged' ? 0 : s.failures ?? 0;
+    turnedOff = outcome === 'failed' && counted && failures >= MEMORY_TIDY_LIMITS.FAILURES_OFF && !s.autoOff;
+    const { failures: _f, skipUntil: _s, ...rest } = s;
     return {
       ...rest,
-      ...(outcome === 'skipped' ? {} : { lastNight: night }),
+      ...(outcome === 'skipped' ? { skipUntil: at + TIDY_SKIP_BACKOFF_MS } : { lastNight: night }),
       lastRunAt: at,
       lastOutcome: outcome,
       ...(seenHash ? { seenHash } : {}),
@@ -164,9 +203,15 @@ export function recordTidyOutcome(wmuxDir: string, botId: string, outcome: TidyO
 }
 
 /** The state a scheduler reads for one bot. */
-export function tidyScheduleState(wmuxDir: string, botId: string): Pick<BotTidyState, 'lastNight' | 'seenHash'> {
+export function tidyScheduleState(wmuxDir: string, botId: string): Pick<BotTidyState, 'lastNight' | 'seenHash' | 'skipUntil'> {
   const s = botState(wmuxDir, botId);
-  return { ...(s.lastNight ? { lastNight: s.lastNight } : {}), ...(s.seenHash ? { seenHash: s.seenHash } : {}) };
+  return { ...(s.lastNight ? { lastNight: s.lastNight } : {}), ...(s.seenHash ? { seenHash: s.seenHash } : {}), ...(s.skipUntil !== undefined ? { skipUntil: s.skipUntil } : {}) };
+}
+
+/** The notes as they are now count as seen: an Undo is not tidied again
+ *  until they change. */
+export function markNotesSeen(wmuxDir: string, botId: string, snapshot: string): void {
+  updateTidyState(wmuxDir, botId, (s) => ({ ...s, seenHash: notesHash(snapshot) }));
 }
 
 /** Forget the state of bots that no longer exist. */

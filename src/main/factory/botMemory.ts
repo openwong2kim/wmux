@@ -349,7 +349,9 @@ export function readTidyInput(wmuxDir: string, botId: string): { snapshot: strin
   const file = memoryFile(wmuxDir, 'memory', botId);
   if (!file || !BOT_ID_RE.test(botId)) return null;
   const entries = readStored(file);
-  const shown = entries.flatMap((e, i) => (memoryTextThreat(e) ? [] : [i]));
+  // Shown only as a session would load it unchanged: no threat, and no
+  // value masked since it was saved (a masked entry stays, unshown).
+  const shown = entries.flatMap((e, i) => (memoryTextThreat(e) || redactStoredSecrets(e) !== e || e.split('\n').some((l) => secretValueKind(l) !== null) ? [] : [i]));
   return { snapshot: serializeEntries(entries), entries, shown };
 }
 
@@ -364,6 +366,12 @@ export function commitTidy(wmuxDir: string, botId: string, snapshot: string, nex
   if (entriesUsage(next) > memoryLimit('memory')) return { ok: false, code: 'too_large' };
   assertNotLiveWmuxPath(rowFile);
   fs.mkdirSync(path.dirname(rowFile), { recursive: true, mode: 0o700 });
+  let previous: string | null = null;
+  try {
+    previous = fs.readFileSync(rowFile, 'utf8');
+  } catch {
+    /* no earlier run */
+  }
   const tmp = `${rowFile}.${process.pid}.${Date.now()}.tmp`;
   try {
     fs.writeFileSync(tmp, JSON.stringify(row), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
@@ -372,7 +380,16 @@ export function commitTidy(wmuxDir: string, botId: string, snapshot: string, nex
     try { fs.rmSync(tmp, { force: true }); } catch { /* the write already failed */ }
     throw err;
   }
-  writeStored(file, next);
+  try {
+    writeStored(file, next);
+  } catch (err) {
+    // The notes stay as they were: so does the last run's row.
+    try {
+      if (previous === null) fs.rmSync(rowFile, { force: true });
+      else fs.writeFileSync(rowFile, previous, { encoding: 'utf8', mode: 0o600 });
+    } catch { /* the row's undo then finds nothing to change */ }
+    throw err;
+  }
   return { ok: true };
 }
 

@@ -8,9 +8,9 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import { MEMORY_TIDY_LIMITS } from '../../../shared/botMemoryTidy';
-import { clearMemory, forgetMemoryOfRemovedBots, memoryFile, parseEntries, readTidyRow, removeMemoryEntry, serializeEntries, tidyRowFile, undoTidyRun, updateMemory } from '../botMemory';
-import { readTidyStatus, recordApprovedEntry } from '../botMemoryTidy';
-import { TidyRunner, TidySkip, tidyDue, tidyQueryOptions, type TidyRunDeps } from '../botMemoryTidyRun';
+import { clearMemory, forgetMemoryOfRemovedBots, memoryFile, parseEntries, readTidyInput, readTidyRow, removeMemoryEntry, serializeEntries, tidyRowFile, undoTidyRun, updateMemory } from '../botMemory';
+import { approvedKeys, forgetApprovedEntry, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../botMemoryTidy';
+import { TidyRunner, TidySkip, tidyDue, tidyQueryOptions, unfenced, type TidyRunDeps } from '../botMemoryTidyRun';
 import { claudeTurnEnv } from '../../deck/ClaudeSdkAdapter';
 
 const BOT = 'bot-0a1b2c3d';
@@ -112,6 +112,28 @@ describe('a tidy-up run', () => {
     expect(notes()).toEqual(NOTES);
   });
 
+  it('keeps approvals as hashes, gone when the owner removes the entry or clears', () => {
+    recordApprovedEntry(dir, BOT, 'Run pnpm test before a PR.');
+    expect(fs.readFileSync(path.join(dir, 'factory', 'memory-tidy.json'), 'utf8')).not.toContain('pnpm');
+    expect(approvedKeys(dir, BOT, NOTES).size).toBe(1);
+    forgetApprovedEntry(dir, BOT, 'Run pnpm test before a PR.');
+    expect(approvedKeys(dir, BOT, NOTES).size).toBe(0);
+    recordApprovedEntry(dir, BOT, 'Never force-push main.');
+    forgetApprovedEntry(dir, BOT);
+    expect(approvedKeys(dir, BOT, NOTES).size).toBe(0);
+  });
+
+  it('takes an answer in one code fence, and writes nothing when the switch goes off during a nightly call', async () => {
+    expect(unfenced('```json\n{"ops":[]}\n```')).toBe('{"ops":[]}');
+    writeNotes(NOTES);
+    const fenced = runner({ ask: async () => '```json\n' + MERGE + '\n```' });
+    expect(await fenced.r.runNow(BOT)).toEqual({ ok: true });
+    writeNotes(NOTES);
+    const off = runner({ ask: async () => { setTidyEnabled(dir, BOT, false); return MERGE; } });
+    await off.r.run(BOT, 'n');
+    expect(notes()).toEqual(NOTES);
+  });
+
   it('counts a bad answer as a failure and a usage limit as a skip, turning off after FAILURES_OFF failures', async () => {
     writeNotes(NOTES);
     const limited = runner({ ask: async () => { throw new TidySkip('rate_limit'); } });
@@ -166,6 +188,32 @@ describe('the nightly pass', () => {
     expect(calls).toBe(1);
     expect(tidyDue(BOT, new Date(2026, 11, 7, 14, 0), '2026-12-06')).toBe('2026-12-07');
     expect(tidyDue(BOT, new Date(2026, 11, 7, 2, 0), '2026-12-06')).toBeNull();
+  });
+});
+
+describe('the nightly pass after a skip or an undo', () => {
+  it('waits an hour after a skip, and does not tidy an undone run again', async () => {
+    writeNotes(NOTES);
+    let calls = 0;
+    const skip = runner({ ask: async () => { calls += 1; throw new TidySkip('rate_limit'); } });
+    await skip.r.tick();
+    await skip.r.tick();
+    expect(calls).toBe(1);
+    const h = runner();
+    await h.r.runNow(BOT);
+    undoTidyRun(dir, BOT);
+    markNotesSeen(dir, BOT, readTidyInput(dir, BOT)!.snapshot);
+    let again = 0;
+    const later = runner({ ask: async () => { again += 1; return MERGE; }, now: () => new Date(2026, 11, 8, 12, 0).getTime() });
+    await later.r.tick();
+    expect(again).toBe(0);
+  });
+
+  it('refuses to write over a state file it cannot read', () => {
+    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'factory', 'memory-tidy.json'), '{not json');
+    expect(() => setTidyEnabled(dir, BOT, false)).toThrow();
+    expect(fs.readFileSync(path.join(dir, 'factory', 'memory-tidy.json'), 'utf8')).toBe('{not json');
   });
 });
 
