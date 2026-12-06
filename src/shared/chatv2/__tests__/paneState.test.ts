@@ -49,6 +49,7 @@ describe('chatPaneStatus', () => {
     const approval = { requestId: 'r1', requestedAt: 1 };
     const block = (patch: Record<string, unknown>) => ({ id: 'b', kind: 'tool', text: '', ...patch }) as never;
     expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Write /repo/notes.txt' }, approval })] })).toBe('Waiting for approval: Write notes.txt');
+    expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Write', preview: { kind: 'write', path: '/repo/notes/a.txt' } }, approval })] })).toBe('Waiting for approval: Write notes/a.txt');
     expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Bash', preview: { command: 'rm  -r\nbuild' } }, approval })] })).toBe('Waiting for approval: rm -r build');
     expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Write a' }, approval: { ...approval, decided: 'allow' } })] })).toBe('Waiting for your answer');
     expect(chatPendingSummary({ cwd: '/repo', blocks: [], pendingQuestion: { requestId: 'q', requestedAt: 1, questions: [{ id: 'a', header: 'Pick a branch', prompt: 'Which?' }] } as never })).toBe('Waiting for your answer: Pick a branch');

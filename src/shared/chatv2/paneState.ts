@@ -42,7 +42,10 @@ export function chatPendingSummary(session: Pick<Session, 'blocks' | 'pendingQue
     text = `Waiting for your answer: ${question.title || questionPromptTitle(question.questions)}`;
   } else {
     const block = session.blocks.find((b) => b.approval && !b.approval.decided);
-    const raw = (block?.tool?.preview?.command ?? block?.tool?.title ?? block?.text ?? '').trim();
+    const preview = block?.tool?.preview;
+    let raw = (preview?.command ?? block?.tool?.title ?? block?.text ?? '').trim();
+    // A title that is only the tool's name ("Write"): the file it acts on, as the chat shows it.
+    if (!preview?.command && preview?.path && !raw.includes(preview.path)) raw = `${raw} ${preview.path}`.trim();
     text = block ? (raw ? `Waiting for approval: ${relativeToCwd(raw, session.cwd)}` : 'Waiting for approval') : 'Waiting for your answer';
   }
   text = text.replace(/\s+/g, ' ');
