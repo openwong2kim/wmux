@@ -198,6 +198,7 @@ export const pl = {
   'plugins.page.cap.agentStateAll': "Odczytuje nazwy agentów, etykiety paneli i stan we wszystkich obszarach roboczych",
   'plugins.page.cap.paneRead': "Odczytuje szczegóły paneli i przełącza na panel",
   'plugins.page.cap.terminalRead': "Odczytuje zawartość terminala",
+  'plugins.page.cap.historyRead': "Odczytuje rozmowy w Twoim obszarze roboczym, także z zamkniętych paneli",
   'plugins.page.cap.noTerminal': "Brak dostępu do zawartości terminala",
   'plugins.page.readme': "README",
   'plugins.page.noResults': "Brak pasujących wtyczek",

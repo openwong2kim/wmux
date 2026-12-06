@@ -3,7 +3,7 @@
   "profiles": {
     "full": {
       "maxListBytes": 84000,
-      "wireResultSha256": "dcaf903378bc50309bd2e3d9d17c3a1959dfef1cb22d58a52f111c9c0f85fe7c",
+      "wireResultSha256": "a0ff364d6577039a67f80a56b37f2ac9c32ae4c9c8e611fbfbc768ea9dd05394",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -80,6 +80,7 @@
         "task_push",
         "task_fetch",
         "lease",
+        "wmux_search_history",
         "automation_propose",
         "automation_list",
         "automation_runs",
@@ -97,7 +98,7 @@
     },
     "core": {
       "maxListBytes": 53000,
-      "wireResultSha256": "3fedc3c21a54def21e07c541681d40f81095aa2b48d6802db78e5fc0a0447e87",
+      "wireResultSha256": "148e541892a03b7a8e3ff92ad91a58a4405f289b265cf4906ca5dd935ebf20c4",
       "instructionSha256": "4a87aa8208502b84c23fd41c6c2594b91c7e368ad187f14d4905164448548f4a",
       "toolNames": [
         "terminal_read",
@@ -142,6 +143,7 @@
         "task_push",
         "task_fetch",
         "lease",
+        "wmux_search_history",
         "automation_propose",
         "automation_list",
         "automation_runs",

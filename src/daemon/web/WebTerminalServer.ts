@@ -28,7 +28,6 @@ import { listFolders, FolderBrowseError, homeIsBrowsable } from './phoneFolders'
 import {
   createSearchCursorCodec,
   joinWrappedRows,
-  MAX_CONCURRENT_SEARCHES,
   parseSearchRequest,
   runSearch,
   ScrollbackExtractions,
@@ -36,13 +35,14 @@ import {
   SearchAdmission,
   SearchError,
   searchForbidden,
+  SearchSlots,
   type SearchPane,
   type SearchRequest,
   type SearchScope,
   type SearchAfter,
-  type TurnPage,
   type TurnSource,
 } from './hostSearch';
+import { cwdLeafOf, encodeTurnCursor, listReadableSearchPanes, newestFirst, resolveTurnSource, searchPaneOf, workspaceIdOf, workspaceLabelOf } from './hostSearchSources';
 import http from 'node:http';
 import { InboundCounter, isLoopbackHost, OwnAddresses } from '../net/inboundSeen';
 import { decideTrustedProxy, type TrustedProxyConfig, type TrustedProxyRefusal } from './trustedProxy';
@@ -221,22 +221,6 @@ import type { ChannelMentionNotification, ChannelPhoneApi } from './channelsApi'
 
 /** Why a phone or web launch line is refused in a person's fenced pane. */
 const PANE_FENCE_WEB_REFUSAL = 'worker fence: this pane starts its agent inside the worker fence, which only the desktop app can put around it';
-
-/**
- * Opaque cursor for `/api/sessions/:id/turns` (#782). Encodes head+tail offsets
- * plus the fileSize `delta()` shrink-checks for a replaced transcript, so the
- * phone holds an opaque string and never has to understand the byte model.
- * base64url keeps it URL-safe without percent-encoding the JSON braces.
- *
- * mtimeMs is deliberately NOT carried: it moves on every append, so no reset
- * check can use it (see `TranscriptProjector.delta`). An older cursor that
- * still holds the field decodes fine — the extra key is ignored.
- */
-function encodeTurnCursor(c: { headOffset: number; tailOffset: number; fileSize: number }): string {
-  return Buffer.from(
-    JSON.stringify({ head: c.headOffset, tail: c.tailOffset, fileSize: c.fileSize }),
-  ).toString('base64url');
-}
 
 function decodeTurnCursor(
   s: string | null,
@@ -951,6 +935,12 @@ interface WebTerminalServerDeps {
    */
   gateConfig?: () => { gatedTools: string[] };
   /**
+   * The daemon-wide search slots, shared with the MCP history search so the
+   * two together never run more than MAX_CONCURRENT_SEARCHES. Absent → this
+   * server counts its own.
+   */
+  searchSlots?: SearchSlots;
+  /**
    * Phone channel Inbox (contract §9) — the daemon's channel service, adapted to the
    * phone projection. Optional like `approvals`: a daemon that did not wire it
    * (or a unit test that does not care) still serves every other route, and
@@ -1609,7 +1599,7 @@ export class WebTerminalServer {
   private readonly scrollbackText = new ScrollbackTextCache();
   private readonly scrollbackExtractions = new ScrollbackExtractions();
   private readonly searchAdmission = new SearchAdmission(() => this.now());
-  private searchesInFlight = 0;
+  private readonly ownSearchSlots = new SearchSlots();
   /** Last GOOD desktop sidebar snapshot and when it was taken. */
   private desktopSidebarCache: { at: number; value: PhoneSidebarSnapshot } | null = null;
   /** The one background refresh in flight, and when it started. */
@@ -4133,7 +4123,8 @@ export class WebTerminalServer {
     }
     const allowTranscript = this.opts?.allowTranscript === true;
     if (searchForbidden(request.scopes, allowTranscript)) return this.json(res, 403, { error: 'transcript-disabled' }, noStore);
-    if (this.searchesInFlight >= MAX_CONCURRENT_SEARCHES) {
+    const slots = this.deps.searchSlots ?? this.ownSearchSlots;
+    if (slots.inFlight >= slots.max) {
       return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': '1' });
     }
     // Take the slots only after the synchronous pane listing: a throw there
@@ -4146,7 +4137,10 @@ export class WebTerminalServer {
     if (!admitted.ok) {
       return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': String(admitted.retryAfterSec) });
     }
-    this.searchesInFlight += 1;
+    if (!slots.take()) {
+      this.searchAdmission.release(caller);
+      return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': '1' });
+    }
     // Before the answer, a close means the phone gave up: stop reading.
     let gone = false;
     res.on('close', () => { gone = true; });
@@ -4192,7 +4186,7 @@ export class WebTerminalServer {
       .then((body) => { if (!gone) this.json(res, 200, body, noStore); })
       .catch((err: unknown) => this.failRequest(res, err))
       .finally(() => {
-        this.searchesInFlight -= 1;
+        slots.release();
         this.searchAdmission.release(caller);
       });
   }
@@ -4206,34 +4200,17 @@ export class WebTerminalServer {
   private searchPanes(principal: WebPrincipal): { readable: SearchPane[]; attachable: SearchPane[] } {
     const sidebar = this.cachedDesktopSidebar();
     const titles = new Map((sidebar?.panes ?? []).map((pane) => [pane.ptyId, pane.surfaceTitle]));
-    const readable: SearchPane[] = [];
+    const sessions = this.deps.sessionManager.listManagedSessions();
     const attachable: SearchPane[] = [];
     const held = new Set<string>();
-    for (const managed of this.deps.sessionManager.listManagedSessions()) {
-      const meta = managed.meta;
-      held.add(meta.id);
-      const agent = meta.agent?.displayName ?? meta.lastDetectedAgent;
-      const surfaceTitle = titles.get(meta.id);
-      const recency = Date.parse(meta.lastActivity);
-      const createdAt = Date.parse(meta.createdAt);
-      const pane: SearchPane = {
-        sessionId: meta.id,
-        ...workspaceIdOf(meta.env),
-        ...workspaceLabelOf(meta.env),
-        ...(agent ? { agent } : {}),
-        ...(meta.cwd ? { cwd: meta.cwd } : {}),
-        ...cwdLeafOf(meta.cwd),
-        ...(surfaceTitle ? { surfaceTitle } : {}),
-        alive: meta.state === 'attached' || meta.state === 'detached',
-        recency: Number.isFinite(recency) ? recency : 0,
-        createdAt: Number.isFinite(createdAt) ? createdAt : 0,
-      };
-      if (this.readableSession(meta.id) === managed) readable.push(pane);
-      if (this.attachableSession(principal, meta.id) === managed) attachable.push(pane);
+    for (const managed of sessions) {
+      held.add(managed.meta.id);
+      if (this.attachableSession(principal, managed.meta.id) === managed) {
+        attachable.push(searchPaneOf(managed, titles.get(managed.meta.id)));
+      }
     }
     this.scrollbackText.retain(held);
-    const newestFirst = (a: SearchPane, b: SearchPane) => b.recency - a.recency || (a.sessionId < b.sessionId ? -1 : 1);
-    return { readable: readable.sort(newestFirst), attachable: attachable.sort(newestFirst) };
+    return { readable: listReadableSearchPanes(sessions, titles), attachable: attachable.sort(newestFirst) };
   }
 
   /** The sidebar snapshot already held, or null. Never starts a refresh. */
@@ -4250,47 +4227,8 @@ export class WebTerminalServer {
    * file is paged backward through the projector. The page a hit opens on is
    * named by `turnCursor`, in the cursor format `/turns` reads right now.
    */
-  private async searchTurnSource(sessionId: string): Promise<TurnSource> {
-    const chat = this.deps.chat?.() ?? null;
-    let cursorFor: (head: number, fileSize: number) => string;
-    if (chat) {
-      const resolution = await chat.resolve(sessionId);
-      if (resolution.source === 'none') return { kind: 'skip', reason: resolution.status.reason || 'unavailable' };
-      if (resolution.source === 'tui') return { kind: 'page', events: resolution.page.events };
-      if (resolution.source === 'managed') {
-        const page = chat.managedSnapshot(sessionId);
-        return page ? { kind: 'page', events: page.events } : { kind: 'skip', reason: 'unreadable' };
-      }
-      const a = resolutionAgentSessionId(resolution) ?? '';
-      const e = resolutionEpoch(resolution) ?? '';
-      cursorFor = (head, fileSize) => encodeChatCursor({ v: 2, src: 'file', a, e, head, fileSize });
-    } else {
-      cursorFor = (head, fileSize) => encodeTurnCursor({ headOffset: head, tailOffset: head, fileSize });
-    }
-    const projector = this.deps.projector?.() ?? null;
-    if (!projector) return { kind: 'skip', reason: 'unavailable' };
-    await projector.ready?.(sessionId);
-    // The first page is read here so an unresolvable pane is skipped with the
-    // resolver's own reason, not a generic one.
-    const first = projector.searchPage(sessionId);
-    if (!first.ok) return { kind: 'skip', reason: first.reason };
-    const fileSize = first.page.cursor.fileSize;
-    let pending: typeof first | null = first;
-    let before = fileSize;
-    return {
-      kind: 'file',
-      next: (): TurnPage | null => {
-        const read = pending ?? projector.searchPage(sessionId, before);
-        pending = null;
-        if (!read.ok) return null;
-        const { page, lineEnds } = read;
-        const bytes = Math.max(0, before - page.cursor.headOffset);
-        before = page.cursor.headOffset;
-        return { events: page.events, lineEnds, bytes, done: page.cursor.headOffset <= 0 };
-      },
-      // `dir=back` from here answers the window ending just past the hit's line.
-      cursorFor: (lineEnd) => cursorFor(lineEnd, fileSize),
-    };
+  private searchTurnSource(sessionId: string): Promise<TurnSource> {
+    return resolveTurnSource(sessionId, this.deps.chat?.() ?? null, this.deps.projector?.() ?? null);
   }
 
   // --- pane diff (read-only git) -------------------------------------------
@@ -11255,18 +11193,6 @@ export function newWorkspaceName(value: unknown): string | undefined {
   return name || undefined;
 }
 
-/** The pane's workspace id from its spawn env, bounded like every id on the wire. */
-function workspaceIdOf(env: Record<string, string> | undefined): { workspaceId?: string } {
-  const value = env?.[ENV_KEYS.WORKSPACE_ID];
-  return typeof value === 'string' && value.length > 0 && value.length <= 128 ? { workspaceId: value } : {};
-}
-
-function workspaceLabelOf(env: Record<string, string> | undefined): { workspace?: string } {
-  const value = env?.[ENV_KEYS.WORKSPACE_NAME];
-  const workspace = typeof value === 'string' ? value.trim() : '';
-  return workspace ? { workspace } : {};
-}
-
 /** `spawnCwd` for a session row: present only when it is a usable path. */
 function spawnCwdOf(spawnCwd: string | undefined): { spawnCwd?: string } {
   return typeof spawnCwd === 'string' && spawnCwd ? { spawnCwd } : {};
@@ -11292,42 +11218,6 @@ async function cwdUnusable(requested: string): Promise<boolean> {
     if (process.platform !== 'win32') await fs.promises.access(dir, fs.constants.X_OK);
     return false;
   } catch { return true; }
-}
-
-/**
- * The last segment of a pane's working directory — the label of last resort
- * (#1319).
- *
- * The phone's chip falls back `agent -> shell -> cwd leaf -> "pane"`, and it
- * used to compute that leaf itself from `cwd`. Doing it here costs one string
- * split and means every client agrees on what the leaf is instead of each one
- * re-deriving it from a path whose separator depends on the host.
- *
- * Leaks strictly less than the row already carries: `cwd` is served in full
- * one field over. It is the OSC 7 cwd, so it is whatever the pane's own
- * process last claimed — a label, never a directory to act on (see
- * `DaemonSession.cwd`). Both separators are split on because a Windows daemon
- * can hold a pane whose shell reports a POSIX path (WSL, git-bash), and a
- * trailing separator must not yield an empty leaf.
- *
- * Three inputs have no leaf and get the field withheld rather than a label a
- * human cannot read:
- *
- *   - A ROOT. `/` has always had none; `C:\` — which is exactly what OSC 7
- *     `/C:/` parses to on the daemon's primary platform — must behave the same,
- *     or a pane sitting at a drive root renders a chip reading "C:".
- *   - WHITESPACE. A segment of spaces is an invisible chip. `cwd` is whatever
- *     the pane's own process claimed, so degenerate values are a thing that
- *     happens rather than a hypothetical.
- *   - Nothing at all (absent, empty).
- */
-function cwdLeafOf(cwd: string | undefined): { cwdLeaf?: string } {
-  if (typeof cwd !== 'string') return {};
-  const segments = cwd.split(/[\\/]/).filter((segment) => segment.trim().length > 0);
-  const leaf = segments[segments.length - 1]?.trim() ?? '';
-  // A bare drive letter is the Windows spelling of `/` — a root, not a folder.
-  if (!leaf || /^[A-Za-z]:$/.test(leaf)) return {};
-  return { cwdLeaf: leaf };
 }
 
 /**

@@ -686,6 +686,10 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'lease.release': { capability: 'lease.write', riskClass: 'a2a' },
   'lease.list':    { capability: 'lease.read',  riskClass: 'a2a' },
 
+  // --- wmux_search_history (pipe/handlers/history.rpc.ts) --- turns and run
+  // history of the calling pane's own workspace, live and closed panes.
+  'history.search': { capability: 'history.read', riskClass: 'agent-state' },
+
   // pr_verdict (pipe/handlers/verify.rpc.ts). Only the bundled server calls
   // it (first-party lane); no plugin may declare it. The principal is stamped
   // from senderPtyId or the bot token.
@@ -879,6 +883,8 @@ export const CAPABILITY_RISK_CLASS: Record<string, RiskClass> = {
   // renders real copy instead of fallback text.
   'ui.rail-page':       'ui',
   'agent.state.read':   'agent-state',
+  // What agents said in the caller's workspace, closed panes included.
+  'history.read':       'agent-state',
   'agent.state.read.all': 'agent-state-all',
   'ui.sidebar':         'ui',
   'ui.statusbar':       'ui',
@@ -978,6 +984,7 @@ export const CAPABILITY_EFFECT: Record<string, 'read' | 'write'> = {
   // completeness test covers the whole vocabulary.
   'ui.rail-page':       'read',
   'agent.state.read':   'read',
+  'history.read':       'read',
   'agent.state.read.all': 'read',
   'ui.sidebar':         'read',
   'ui.statusbar':       'read',
