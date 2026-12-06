@@ -4904,6 +4904,8 @@ function registerRpcHandlers(
     const projectorForClose = transcriptProjector;
     pipeServer.onClientClose((clientId) => projectorForClose.dropClient(clientId));
     // A closed pane's transcript binding, taken while its session is still held.
+    // A new session under a closed pane's id is another pane: forget the record.
+    sessionManager.on('session:created', ({ session }: { session: { id: string } }) => destroyedSessions.drop(session.id));
     sessionManager.on('session:destroying', ({ id }: { id: string }) => {
       try { recordDestroyedSession(id); } catch (err) {
         log('warn', `[history] could not record closed pane ${id}: ${String(err)}`);
@@ -5293,8 +5295,11 @@ function registerRpcHandlers(
     sessions: () => sessionManager.listManagedSessions(),
     turns: (id, window) => resolveTurnSource(id, chatBridge, transcriptProjector, window),
     destroyed: destroyedSessions,
-    destroyedTurns: (id, window) => {
-      const record = destroyedSessions.get(id);
+    // What a held session's reader would use, or its stored binding: both
+    // count for the shared-transcript rule.
+    bindingOf: (id) => currentTranscriptBinding?.(id) ?? sessionManager.getSession(id)?.meta.resumeBinding,
+    destroyedTurns: (id, window, createdAt) => {
+      const record = destroyedSessions.get(id, createdAt);
       return record
         ? resolveTurnSource(id, null, destroyedTranscripts, { ...window, endAt: record.size })
         : Promise.resolve({ kind: 'skip', reason: 'unavailable' });

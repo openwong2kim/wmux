@@ -42,6 +42,10 @@ const DAEMON_TIMEOUT_MS = 10_000;
 function claimedPane(ctx: RpcContext | undefined): { workspaceId: string; ptyId: string } | HistoryAnswer {
   const method = HISTORY_RPC.search;
   if (ctx?.origin !== 'local') return historyError('NOT_AUTHORIZED', `${method} is local-origin only`);
+  // A bot or a commander acts for a workspace, not from a pane in it, even
+  // when its call also carries a pane claim.
+  if (ctx.bot) return historyError('NOT_A_PANE', `${method}: a bot has no pane to search from`);
+  if (ctx.commanderWorkspace) return historyError('NOT_A_PANE', `${method}: a commander has no pane to search from`);
   const claim = ctx.workspaceClaim;
   if (claim?.kind === 'stale') return historyError('NOT_AUTHORIZED', `${method}: the workspace you claimed is gone; run the command again`);
   // No claim at all: worded so the MCP client re-walks its identity and retries once.

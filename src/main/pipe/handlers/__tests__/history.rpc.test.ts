@@ -70,6 +70,18 @@ describe('history.search caller', () => {
     expect(daemon.rpc).not.toHaveBeenCalled();
   });
 
+  it('refuses a bot and a commander even when the call carries a pane claim', async () => {
+    push([ws('ws-a', ['pty-a'])]);
+    const bound = { kind: 'bound', workspaceId: 'ws-a', ptyId: 'pty-a' };
+    for (const ctx of [
+      { origin: 'local', workspaceClaim: bound, commanderWorkspace: 'ws-a' },
+      { origin: 'local', workspaceClaim: bound, bot: { botId: 'b' } },
+    ] as RpcContext[]) {
+      expect(await call({ query: 'jwt' }, ctx)).toMatchObject({ ok: false, error: { code: 'NOT_A_PANE' } });
+    }
+    expect(daemon.rpc).not.toHaveBeenCalled();
+  });
+
   it('words a missing claim so the MCP client re-walks its identity and retries', async () => {
     push([ws('ws-a', ['pty-a'])]);
     const r = (await call({ query: 'jwt' }, { origin: 'local' } as RpcContext)) as { error?: { message: string } };

@@ -192,6 +192,7 @@ export const en = {
   'plugins.page.cap.agentStateAll': "Read agent names, pane labels and status in every workspace",
   'plugins.page.cap.paneRead': "Read pane details and focus a pane",
   'plugins.page.cap.terminalRead': "Read terminal content",
+  'plugins.page.cap.historyRead': "Read conversations in your workspace, closed panes included",
   'plugins.page.cap.noTerminal': "No access to terminal content",
   'plugins.page.readme': "README",
   'plugins.page.noResults': "No plugins match",

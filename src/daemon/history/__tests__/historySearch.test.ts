@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { createHistoryRefCodec, createHistorySearch, type HistorySearchDeps } from '../historySearch';
 import { DestroyedSessions } from '../destroyedSessions';
-import { createSearchCursorCodec, SearchAdmission, SearchSlots, type HistoryEntry, type TurnSource } from '../../web/hostSearch';
+import { createSearchCursorCodec, SEARCH_LIMITS, SearchAdmission, SearchSlots, type HistoryEntry, type TurnSource } from '../../web/hostSearch';
 import { HISTORY_RESULT_BYTES, HISTORY_TURN_BYTES, type HistoryAnswer, type HistorySearchAnswer, type HistoryTurnAnswer } from '../../../shared/historySearch';
 import type { ManagedSession } from '../../DaemonSessionManager';
 import type { TurnEvent } from '../../../shared/transcript/turnEvents';
@@ -288,8 +288,10 @@ describe('closed panes whose session was destroyed', () => {
   function records() {
     const r = new DestroyedSessions(() => NOW);
     for (const id of ['x-closed', 'other-ws-closed']) {
+      // Each closed pane had its own conversation file.
+      const file = id === 'x-closed' ? TRANSCRIPT_PATH : TRANSCRIPT_PATH.replace('/-w/', '/-other/');
       r.record({ sessionId: id, createdAt: CREATED, agent: 'claude', cwd: '/work', at: NOW - 1000, env: { CLAUDE_CONFIG_DIR: '/accounts/a' },
-        binding: { agent: 'claude', sessionId: '11111111-2222-4333-8444-555566667777', cwd: '/work', ts: 1, transcriptPath: TRANSCRIPT_PATH }, size: 300 });
+        binding: { agent: 'claude', sessionId: '11111111-2222-4333-8444-555566667777', cwd: '/work', ts: 1, transcriptPath: file }, size: 300 });
     }
     return r;
   }
@@ -368,5 +370,86 @@ describe('closed panes whose session was destroyed', () => {
     const { handle, refs } = setup({ sessions: [session('z')], destroyed: records(), closedTranscripts });
     const stale = refs.encode({ w: 'ws-a', s: 'x-closed', c: CREATED + 1, e: 'a1', p: 200 });
     expect(await handle({ ...scopeZ, ref: stale })).toMatchObject({ ok: false, error: { code: 'NOT_IN_SCOPE' } });
+  });
+});
+
+describe('a transcript shared with a pane outside the workspace', () => {
+  const FILE = '/accounts/a/projects/-w/11111111-2222-4333-8444-555566667777.jsonl';
+  // P in A ran the session; the user resumed it in Q in B, which wrote on.
+  const shared = [user('u1', 'p asked in A'), said('a1', 'p answer in A'), user('u2', 'q asks in B'), said('a2', 'the b-secret is 42')];
+  const bindings: Record<string, { transcriptPath: string; ts: number }> = { p: { transcriptPath: FILE, ts: 1 }, q: { transcriptPath: FILE, ts: 2 } };
+  const make = (over: Partial<HistorySearchDeps> = {}) => createHistorySearch({
+    sessions: () => [session('p'), session('q'), session('z')],
+    turns: async (id) => (id === 'z' ? { kind: 'skip', reason: 'none' } : fileSource(shared)),
+    bindingOf: (id) => bindings[id],
+    slots: new SearchSlots(),
+    admission: new SearchAdmission(() => NOW, 100, 1, 4),
+    refs: createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW),
+    now: () => NOW,
+    ...over,
+  });
+  const scopeA = { workspaceId: 'ws-a', live: ['p', 'z'], closed: [] };
+  const forgedRef = (s: string) => createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW)
+    .encode({ w: 'ws-a', s, c: Date.parse('2026-12-06T10:00:00Z'), e: 'a2', p: 400 });
+
+  it('never returns what the other pane wrote, by snippet or by ref', async () => {
+    const handle = make();
+    const r = asSearch(await handle({ ...scopeA, query: 'b-secret' }));
+    expect(JSON.stringify(r)).not.toContain('b-secret');
+    expect(r.skippedCount).toBeGreaterThanOrEqual(1);
+    expect(await handle({ ...scopeA, ref: forgedRef('p') })).toMatchObject({ ok: false, error: { code: 'NOT_IN_SCOPE' } });
+  });
+
+  it('also when the other pane has closed, and when this pane has', async () => {
+    const records = new DestroyedSessions(() => NOW);
+    records.record({ sessionId: 'q-closed', createdAt: 1, binding: { agent: 'claude', sessionId: 's', cwd: '/w', ts: 5, transcriptPath: FILE }, size: 400, env: {}, at: NOW });
+    records.record({ sessionId: 'p-closed', createdAt: 1, binding: { agent: 'claude', sessionId: 's', cwd: '/w', ts: 3, transcriptPath: FILE }, size: 400, env: {}, at: NOW });
+    const handle = make({ sessions: () => [session('z')], destroyed: records, destroyedTurns: async () => fileSource(shared), bindingOf: () => undefined });
+    const r = asSearch(await handle({ workspaceId: 'ws-a', live: ['z'], closed: ['p-closed'], query: 'b-secret' }));
+    expect(JSON.stringify(r)).not.toContain('b-secret');
+  });
+
+  it('a pane whose transcript no one else bound is read as before', async () => {
+    const handle = make({ bindingOf: (id) => (id === 'p' ? bindings.p : undefined) });
+    const r = asSearch(await handle({ ...scopeA, query: 'p answer' }));
+    expect(r.results.map((h) => h.paneId)).toEqual(['p']);
+  });
+});
+
+describe('closed-pane record identity, the turn cap and the read deadline', () => {
+  it('reads a closed pane only through the record taken from that pane', async () => {
+    const calls: Array<number | undefined> = [];
+    const records = new DestroyedSessions(() => NOW);
+    records.record({ sessionId: 'x', createdAt: 77, binding: { agent: 'claude', sessionId: 's', cwd: '/w', ts: 1, transcriptPath: '/t.jsonl' }, size: 400, env: {}, at: NOW });
+    const handle = createHistorySearch({
+      sessions: () => [], turns: async () => ({ kind: 'skip', reason: 'none' }), destroyed: records,
+      destroyedTurns: async (_id, _w, createdAt) => { calls.push(createdAt); return fileSource([user('u', 'needle')]); },
+      slots: new SearchSlots(), admission: new SearchAdmission(() => NOW, 100, 1, 4), refs: createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW), now: () => NOW,
+    });
+    await handle({ workspaceId: 'ws-a', live: [], closed: ['x'], query: 'needle' });
+    expect(calls).toEqual([77]);
+  });
+
+  it('charges each whole message, so many short messages stay within the cap', async () => {
+    const chatter = [user('u1', 'needle start'), ...Array.from({ length: 3000 }, (_, i) => said(`a${i}`, 'x'))];
+    const { handle } = setup({ sessions: [session('a1')], transcripts: { a1: chatter } });
+    const r = asSearch(await handle({ workspaceId: 'ws-a', live: ['a1'], closed: [], query: 'needle start' }));
+    const turn = (await handle({ workspaceId: 'ws-a', live: ['a1'], closed: [], ref: r.results[0].ref })) as HistoryTurnAnswer;
+    expect(turn.truncated).toBe(true);
+    const charged = turn.messages.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m), 'utf8') + 1, 0);
+    expect(charged).toBeLessThanOrEqual(HISTORY_TURN_BYTES);
+  });
+
+  it('gives up on a ref read that outlasts the read budget', async () => {
+    let stall = false;
+    const handle = createHistorySearch({
+      sessions: () => [session('a1')],
+      turns: async () => (stall ? new Promise<TurnSource>(() => undefined) : fileSource([user('u', 'needle'), said('a', 'answer')])),
+      slots: new SearchSlots(), admission: new SearchAdmission(() => NOW, 100, 1, 4), refs: createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW),
+      now: () => Date.now(), limits: { ...SEARCH_LIMITS, budgetMs: 40 },
+    });
+    const r = asSearch(await handle({ workspaceId: 'ws-a', live: ['a1'], closed: [], query: 'needle' }));
+    stall = true;
+    expect(await handle({ workspaceId: 'ws-a', live: ['a1'], closed: [], ref: r.results[0].ref })).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
   });
 });

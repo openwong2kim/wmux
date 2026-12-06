@@ -82,6 +82,20 @@ export class DestroyedSessions {
     return entry;
   }
 
+  /** Every record still within its lifetime. */
+  *entries(): Iterable<DestroyedSession> {
+    const cutoff = this.now() - this.ttlMs;
+    for (const entry of [...this.records.values()]) {
+      if (entry.at < cutoff) { this.records.delete(entry.sessionId); continue; }
+      yield entry;
+    }
+  }
+
+  /** A new session took this id: the old pane's record no longer names it. */
+  drop(sessionId: string): void {
+    this.records.delete(sessionId);
+  }
+
   get size(): number { return this.records.size; }
 }
 

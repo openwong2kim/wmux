@@ -17,6 +17,7 @@
  * its lifetime is refused.
  */
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type { ManagedSession } from '../DaemonSessionManager';
 import { truncateUtf8, utf8Bytes } from '../../shared/chatv2/limits';
 import type { TurnEvent } from '../../shared/transcript/turnEvents';
@@ -53,6 +54,7 @@ import {
   type TurnPage,
   type TurnSource,
   yieldToLoop,
+  beforeDeadline,
 } from '../web/hostSearch';
 import { listReadableSearchPanes, type TurnWindow } from '../web/hostSearchSources';
 import { TAIL_BYTES } from '../transcript/readTail';
@@ -181,6 +183,45 @@ export function scopedSearchPanes(
 
 export interface DestroyedReader {
   get(sessionId: string, createdAt?: number): DestroyedSession | undefined;
+  /** Every record still kept. */
+  entries(): Iterable<DestroyedSession>;
+}
+
+/** What the shared-transcript rule needs of a binding. */
+export interface TranscriptBindingFact { transcriptPath?: string; ts: number }
+
+/** Two spellings of one transcript path compare equal (case-folded where the file system folds). */
+function transcriptKey(file: string): string {
+  const normal = path.normalize(file);
+  return process.platform === 'darwin' || process.platform === 'win32' ? normal.toLowerCase() : normal;
+}
+
+/**
+ * The panes in scope whose transcript a session outside the scope bound at
+ * the same time or later: the same agent conversation, resumed in a pane of
+ * another workspace (or one no workspace claims now), writes on into the
+ * file. Such a pane is not read at all, so nothing written there can reach
+ * this workspace. Live and held sessions and kept closed-pane records count.
+ */
+export function sharedTranscriptPanes(
+  panes: readonly SearchPane[],
+  bindingOf: (sessionId: string) => TranscriptBindingFact | undefined,
+  outside: Iterable<[string, TranscriptBindingFact | undefined]>,
+): Set<string> {
+  const latest = new Map<string, number>();
+  for (const [, binding] of outside) {
+    if (!binding?.transcriptPath) continue;
+    const key = transcriptKey(binding.transcriptPath);
+    latest.set(key, Math.max(latest.get(key) ?? -Infinity, binding.ts));
+  }
+  const shared = new Set<string>();
+  for (const pane of panes) {
+    const binding = bindingOf(pane.sessionId);
+    if (!binding?.transcriptPath) continue;
+    const other = latest.get(transcriptKey(binding.transcriptPath));
+    if (other !== undefined && other >= binding.ts) shared.add(pane.sessionId);
+  }
+  return shared;
 }
 
 export interface HistorySearchDeps {
@@ -189,11 +230,13 @@ export interface HistorySearchDeps {
   turns: (sessionId: string, window?: TurnWindow) => Promise<TurnSource>;
   /** Panes closed while this daemon ran (destroyedSessions.ts). */
   destroyed?: DestroyedReader;
+  /** The transcript binding a held session's reader uses now, live agent or not. */
+  bindingOf?: (sessionId: string) => TranscriptBindingFact | undefined;
   /**
    * The transcript reader for a destroyed pane's record, with the same bounds
    * as `turns`, never past the transcript's size when the pane closed.
    */
-  destroyedTurns?: (sessionId: string, window?: TurnWindow) => Promise<TurnSource>;
+  destroyedTurns?: (sessionId: string, window?: TurnWindow, createdAt?: number) => Promise<TurnSource>;
   history?: () => HistoryEntry[];
   slots: SearchSlots;
   admission: SearchAdmission;
@@ -268,15 +311,17 @@ export function createHistorySearch(deps: HistorySearchDeps) {
   }
 
   /** The reader for one pane in scope: a destroyed pane's record, or its live session. */
-  function readerFor(destroyedIds: ReadonlySet<string>): (id: string, window?: TurnWindow) => Promise<TurnSource> {
+  function readerFor(panes: readonly SearchPane[], destroyedIds: ReadonlySet<string>): (id: string, window?: TurnWindow) => Promise<TurnSource> {
+    const createdAt = new Map(panes.map((p) => [p.sessionId, p.createdAt]));
     return (id, window) => {
       if (!destroyedIds.has(id)) return deps.turns(id, window);
-      return deps.destroyedTurns ? deps.destroyedTurns(id, window) : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
+      // A record is read only for the pane it was taken from.
+      return deps.destroyedTurns ? deps.destroyedTurns(id, window, createdAt.get(id)) : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
     };
   }
 
-  async function search(scope: HistoryScopeIds, panes: SearchPane[], destroyedIds: ReadonlySet<string>, historyIds: ReadonlySet<string>, query: string, limit: number, which: HistoryScope): Promise<HistoryAnswer> {
-    const turns = readerFor(destroyedIds);
+  async function search(scope: HistoryScopeIds, panes: SearchPane[], destroyedIds: ReadonlySet<string>, historyIds: ReadonlySet<string>, query: string, limit: number, which: HistoryScope, sharedCount = 0): Promise<HistoryAnswer> {
+    const turns = readerFor(panes, destroyedIds);
     const createdAt = new Map(panes.map((p) => [p.sessionId, p.createdAt]));
     const history = deps.history;
     const response = await runSearch({ query, scopes: SCOPES[which], limit, cursor: null }, null, {
@@ -330,7 +375,7 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       truncated: cut || response.truncated || response.nextCursor !== null
         || response.coverage.skippedSessions.some((s) => s.reason === 'budget' || s.reason === 'unreadable' || s.reason === 'replaced'),
       searchedPanes: response.coverage.searchedSessions,
-      skippedCount: response.coverage.skippedSessions.length,
+      skippedCount: response.coverage.skippedSessions.length + sharedCount,
     };
   }
 
@@ -338,12 +383,17 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     // The ref names the turn's place: the read starts one page past it, so
     // what was written since does not decide whether it can be found.
     const window = ref.p >= 0 ? { before: ref.p + TAIL_BYTES } : {};
-    const source = await readerFor(destroyedIds)(pane.sessionId, window).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
+    const deadline = deps.now() + limits.budgetMs;
+    const late = () => historyError('UNAVAILABLE', 'reading that turn took too long; retry shortly');
+    /** `work`, or undefined once the read's 3 s budget is spent (the work is not cancelled). */
+    const inTime = <T,>(work: Promise<T>) => beforeDeadline(work, deadline - deps.now());
+    const opened = await inTime(readerFor([pane], destroyedIds)(pane.sessionId, window).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' })));
+    if (!opened) return late();
+    const source = opened.value;
     if (source.kind === 'skip') return historyError('STALE_REF', `that pane's conversation cannot be read now (${source.reason})`);
     let events: TurnEvent[] = [];
     let ends: number[] = [];
     let complete = true;
-    const deadline = deps.now() + limits.budgetMs;
     let read = 0;
     let readableEnd: number | undefined;
     if (source.kind === 'page') {
@@ -357,8 +407,9 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       for (let first = true; ; first = false) {
         // Each page is parsed synchronously: let the daemon breathe between them.
         if (!first) await yieldToLoop();
-        let page: TurnPage | null;
-        try { page = await source.next(); } catch { page = null; }
+        const next = await inTime(Promise.resolve().then(() => source.next()).catch(() => null));
+        if (!next) return late();
+        const page = next.value;
         if (!page || page.replaced) return historyError('STALE_REF', "that pane's conversation cannot be read now");
         pages.push(page);
         read += page.bytes;
@@ -381,17 +432,18 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     // the end of what may be read, or the read budget.
     let tailCut = false;
     if (source.kind === 'file' && ref.p >= 0) {
-      const reader = readerFor(destroyedIds);
+      const reader = readerFor([pane], destroyedIds);
       let upper = ref.p + TAIL_BYTES;
       const nextUser = () => events.slice(target + 1).some((event) => event.kind === 'user_text');
       while (!nextUser() && readableEnd !== undefined && upper < readableEnd) {
         if (read >= limits.sessionBytes || deps.now() >= deadline) { tailCut = true; break; }
         await yieldToLoop();
         upper += TAIL_BYTES;
-        const more = await reader(pane.sessionId, { before: upper }).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' }));
-        if (more.kind !== 'file') { tailCut = true; break; }
-        let page: TurnPage | null;
-        try { page = await more.next(); } catch { page = null; }
+        const reopened = await inTime(reader(pane.sessionId, { before: upper }).catch((): TurnSource => ({ kind: 'skip', reason: 'unreadable' })));
+        if (!reopened || reopened.value.kind !== 'file') { tailCut = true; break; }
+        const more = reopened.value;
+        const next = await inTime(Promise.resolve().then(() => more.next()).catch(() => null));
+        const page = next?.value ?? null;
         if (!page) { tailCut = true; break; }
         if (page.replaced) return historyError('STALE_REF', "that pane's conversation cannot be read now");
         read += page.bytes;
@@ -412,15 +464,16 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     for (const event of events.slice(start, end)) {
       const message = saidText(event);
       if (!message) continue;
-      // Counted as it goes on the wire: JSON escaping can double a text's size.
-      const size = escapedBytes(message.text);
-      if (size > budget) {
-        const text = fitEscaped(message.text, budget);
+      // Counted as it goes on the wire: the whole message, JSON-escaped, and its separator.
+      const cost = utf8Bytes(JSON.stringify(message)) + 1;
+      if (cost > budget) {
+        const overhead = utf8Bytes(JSON.stringify({ ...message, text: '' })) + 1;
+        const text = budget > overhead ? fitEscaped(message.text, budget - overhead) : '';
         if (text) messages.push({ ...message, text });
         truncated = true;
         break;
       }
-      budget -= size;
+      budget -= cost;
       messages.push(message);
     }
     return {
@@ -433,6 +486,25 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       truncated,
       startsEarlier,
     };
+  }
+
+  /** The panes in scope, less those whose transcript went on outside it. */
+  function scope_(scope: HistoryScopeIds) {
+    const { panes, destroyedIds, historyIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
+    const inScope = new Set(panes.map((p) => p.sessionId));
+    const bindingOf = (id: string): TranscriptBindingFact | undefined =>
+      destroyedIds.has(id) ? deps.destroyed?.get(id)?.binding : deps.bindingOf?.(id);
+    function* outside(): Iterable<[string, TranscriptBindingFact | undefined]> {
+      for (const managed of deps.sessions()) {
+        const id = managed.meta.id;
+        if (!inScope.has(id)) yield [id, deps.bindingOf?.(id)];
+      }
+      for (const entry of deps.destroyed?.entries() ?? []) {
+        if (!inScope.has(entry.sessionId)) yield [entry.sessionId, entry.binding];
+      }
+    }
+    const shared = sharedTranscriptPanes(panes, bindingOf, outside());
+    return { panes: panes.filter((p) => !shared.has(p.sessionId)), destroyedIds, historyIds, shared };
   }
 
   return async function handle(params: Record<string, unknown>): Promise<HistoryAnswer> {
@@ -449,7 +521,8 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       const ref = deps.refs.decode(rawRef);
       if (!ref) return historyError('STALE_REF', 'that ref is not valid here (expired, from before a daemon restart, or not from this tool); search again');
       if (ref.w !== workspaceId) return historyError('NOT_IN_SCOPE', 'that ref belongs to another workspace');
-      const { panes, destroyedIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
+      const { panes, destroyedIds, shared } = scope_(scope);
+      if (shared.has(ref.s)) return historyError('NOT_IN_SCOPE', "that pane's conversation went on in a pane outside this workspace");
       const pane = panes.find((p) => p.sessionId === ref.s);
       if (!pane || pane.createdAt !== ref.c) return historyError('NOT_IN_SCOPE', "that ref's pane is not in this workspace's history");
       return admitted(workspaceId, () => readTurn(pane, destroyedIds, ref));
@@ -462,7 +535,7 @@ export function createHistorySearch(deps: HistorySearchDeps) {
     const which = HISTORY_SCOPES.includes(params.scope as HistoryScope) ? params.scope as HistoryScope : 'all';
     const rawLimit = typeof params.limit === 'number' && Number.isFinite(params.limit) ? Math.floor(params.limit) : HISTORY_DEFAULT_LIMIT;
     const limit = Math.min(HISTORY_MAX_LIMIT, Math.max(1, rawLimit));
-    const { panes, destroyedIds, historyIds } = scopedSearchPanes(deps.sessions(), scope, deps.destroyed);
-    return admitted(workspaceId, () => search(scope, panes, destroyedIds, historyIds, text, limit, which));
+    const { panes, destroyedIds, historyIds, shared } = scope_(scope);
+    return admitted(workspaceId, () => search(scope, panes, destroyedIds, historyIds, text, limit, which, shared.size));
   };
 }

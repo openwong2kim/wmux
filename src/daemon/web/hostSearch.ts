@@ -584,7 +584,7 @@ export function yieldToLoop(): Promise<void> {
 }
 
 /** `work`, or `undefined` once `ms` has passed. The work itself is not cancelled. */
-async function beforeDeadline<T>(work: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
+export async function beforeDeadline<T>(work: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
   if (ms <= 0) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {

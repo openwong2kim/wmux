@@ -198,6 +198,7 @@ export const ko = {
   'plugins.page.cap.agentStateAll': "모든 워크스페이스의 에이전트 이름, 판 이름표와 상태 읽기",
   'plugins.page.cap.paneRead': "판 세부 정보 읽기와 판으로 이동",
   'plugins.page.cap.terminalRead': "터미널 내용 읽기",
+  'plugins.page.cap.historyRead': "작업공간의 대화 읽기(닫은 판 포함)",
   'plugins.page.cap.noTerminal': "터미널 내용에 접근하지 않음",
   'plugins.page.readme': "README",
   'plugins.page.noResults': "일치하는 플러그인이 없습니다",

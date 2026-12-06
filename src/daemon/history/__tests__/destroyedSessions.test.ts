@@ -28,6 +28,18 @@ describe('DestroyedSessions', () => {
     expect(records.size).toBe(0);
   });
 
+  it('forgets a record when a new session takes its id, and lists only live records', () => {
+    let now = 0;
+    const records = new DestroyedSessions(() => now);
+    records.record(entry('p1'));
+    records.record(entry('p2', 5));
+    records.drop('p1');
+    expect(records.get('p1')).toBeUndefined();
+    expect([...records.entries()].map((e) => e.sessionId)).toEqual(['p2']);
+    now = HISTORY_CLOSED_TTL_MS + 6;
+    expect([...records.entries()]).toEqual([]);
+  });
+
   it('keeps only the environment keys the transcript readers consult', () => {
     expect(transcriptEnv({ CLAUDE_CONFIG_DIR: '/c', GH_TOKEN: 'placeholder', PATH: '/bin', CODEX_HOME: '' })).toEqual({ CLAUDE_CONFIG_DIR: '/c' });
   });
