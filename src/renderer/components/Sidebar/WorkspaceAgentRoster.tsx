@@ -11,6 +11,8 @@ import {
 } from '../../stores/selectors/workspaceAgentRoster';
 import { focusNotificationTarget, focusPaneByPtyId } from '../../hooks/useNotificationListener';
 import { useT } from '../../hooks/useT';
+import { LeaseMarker, leaseTitle } from '../LeaseMarker';
+import { paneLeasesOf, type PaneLeases } from '../../stores/slices/leasesSlice';
 import { IconEye, IconEyeOff, IconChevron, IconExternalLink, IconFanOut } from '../icons';
 import { FOCUS_RING } from '../focusRing';
 import { HIT_TARGET_24_ROW } from '../hitArea';
@@ -28,6 +30,8 @@ import { computePaneAutoName, paneDisplayName } from '../../utils/paneNaming';
 import type { Workspace } from '../../../shared/types';
 import { selectWorkspaceExternalSessions } from '../../stores/selectors/externalSessions';
 import ExternalSessionRow from './ExternalSessionRow';
+
+const NO_LEASES: Record<string, PaneLeases> = {};
 
 /**
  * The roster row's `@`: insert this agent's reference into the focused agent's
@@ -408,6 +412,9 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
   const unseenByPtyId = useRowStore(useShallow(selectSidebarUnseen));
   // Panes whose Claude turn the daemon reads as stuck (StallWatch).
   const stalledAtByPtyId = useRowStore((s) => s.surfaceStalledAt);
+  // Named resource leases each pane holds or waits for (shared/leases); a
+  // projected host row store has none.
+  const leasesByPty = useRowStore((s) => s.leasesByPty) ?? NO_LEASES;
   // Browser mirror (wmux web /app): a stashed row cannot be brought back from here.
   const readOnly = useRowStore((s) => s.readOnly);
   // 2026-09-27 — this workspace's tasks, filed under the requesting pane.
@@ -488,6 +495,8 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
             const subagentLabel = row.subagents
               ? (row.subagents === 1 ? t('roster.subagentsOne') : t('roster.subagents', { count: row.subagents }))
               : undefined;
+            const rowLeases = paneLeasesOf(leasesByPty, [row.ptyId]);
+            const leaseAria = leaseTitle(rowLeases);
             const elapsedMs = row.ptyId && (!row.remote || hostView) ? fleetIdleForMs(row.ptyId, stampCtx) : undefined;
             const elapsed = elapsedMs !== undefined && elapsedMs >= IDLE_SHOW_AFTER_MS ? formatIdle(elapsedMs) : undefined;
             const agentLabel = row.agentName || t('surface.terminal');
@@ -500,7 +509,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
               ? (exited ? t('roster.recoverAction') : t('roster.unstashAction'))
               : undefined;
             const stashedAgo = row.stashedAt ? timeAgo(row.stashedAt) : undefined;
-            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, stashedAgo, detail, verb]
+            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, leaseAria, stashedAgo, detail, verb]
               .filter(Boolean)
               .join(', ');
             const rowTaskIds = firstRowOfPane.get(row.paneId) === index ? taskSplit.byPane.get(row.paneId) : undefined;
@@ -663,6 +672,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
                         </span>
                       </>
                     )}
+                    <LeaseMarker leases={rowLeases} />
                   </span>
                   {row.stashed && (
                     // The ICON is the verb slot: eye-off at rest ("not on your

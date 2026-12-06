@@ -943,6 +943,11 @@ export const en = {
   // The muted trailer on a roster row whose agent has subagents running.
   'roster.subagentsOne': '1 subagent',
   'roster.subagents': '{count} subagents',
+  'lease.holds': 'holds {name}',
+  'lease.holdsMore': 'holds {name} +{count}',
+  'lease.waits': 'waits for {name}',
+  'lease.holdsAll': 'Holds {names}',
+  'lease.waitsAll': 'Waits for {names}',
   'workspace.close': 'Close workspace',
   'workspace.copyInfo': 'Copy session info',
   'workspace.copied': 'Copied!',

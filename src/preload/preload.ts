@@ -96,6 +96,7 @@ import type { AgentMarkerEntry } from '../shared/computer/agentMarker';
 import type { QuickLaunchSettingsPayload } from '../shared/quickLaunch';
 import type { ResumeBinding } from '../shared/agentResume';
 import type { PaneUsageLimit, PaneUsageLimitPatch, PaneUsageWindow } from '../shared/usageLimit';
+import type { LeaseRow } from '../shared/leases';
 import type { AuthLostEntry } from '../shared/agentAuthLost';
 import type { DictationAssetsResult, DictationMicAccess, DictationModelState } from '../shared/dictation';
 import type { PreviewChangedEvent, PreviewLinkEvent, PreviewOpenResult } from '../shared/filePreview';
@@ -2347,6 +2348,17 @@ const electronAPI = {
     },
     loginState: (key: string) =>
       ipcRenderer.invoke(IPC.AGENT_AUTH_LOGIN_STATE, key) as Promise<{ known: false } | { known: true; signedIn: boolean | null }>,
+  },
+  // Named resource leases (shared/leases), display only: `list` hydrates on
+  // boot and reconnect, `onChanged` streams one name at a time (row null =
+  // the name is free).
+  leases: {
+    list: () => ipcRenderer.invoke(IPC.LEASE_LIST) as Promise<LeaseRow[]>,
+    onChanged: (callback: (payload: { name: string; row: LeaseRow | null }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { name: string; row: LeaseRow | null }) => callback(payload);
+      ipcRenderer.on(IPC.LEASE_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.LEASE_CHANGED, listener); };
+    },
   },
   // Pane usage-limit pause (shared/usageLimit). The daemon owns the state;
   // `list` hydrates on boot, `onChanged` streams per-pane changes (null =
