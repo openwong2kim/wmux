@@ -13,7 +13,7 @@
 // MultiEdit, NotebookEdit, Glob, Grep) included: they run in claude's own
 // process, outside the sandbox.
 //
-// The hook runs as `ELECTRON_RUN_AS_NODE=1 "<wmux>" "<script>" || exit 2`, so
+// The hook runs as `ELECTRON_RUN_AS_NODE=1 '<wmux>' '<script>' || exit 2`, so
 // a gate that cannot run refuses. A hook that outlives its timeout does not
 // block the call (measured on claude 2.1.305), so the gate does no I/O but
 // reading the call, and its timeout is generous
@@ -21,6 +21,8 @@
 //
 // The script is plain JavaScript main writes per launch, content-named under
 // `<wmuxDir>/factory/worker-hooks/`, with its allowlist in it.
+
+import { shellQuote } from '../../shared/resumeShell';
 
 /** The built-in tools a gated worker may call. */
 export const WORKER_GATE_BUILTIN_TOOLS: readonly string[] = ['Bash', 'TodoWrite'];
@@ -59,10 +61,14 @@ process.stdin.on('end', () => {
 }
 
 /** The gate's hook command: this process's runtime by its absolute path, as
- *  node, so the worker's PATH does not choose it. Null when either path
- *  cannot be quoted safely. Pure. */
+ *  node, so the worker's PATH does not choose it. Each path is single-quoted
+ *  for the POSIX shell that runs the hook (signed-in connections do not reach
+ *  Windows workers: workerGateway.ts), so any character but a control one
+ *  (NUL, a newline) is written as it is: `@`, parentheses, a quote, non-ASCII
+ *  (#3269). Null for a relative path or one with a control character. Pure. */
 export function workerToolGateCommand(runtime: string, gate: string): string | null {
-  const plain = (p: string) => /^\/[A-Za-z0-9._/ -]+$/.test(p);
-  if (!plain(runtime) || !plain(gate)) return null;
-  return `ELECTRON_RUN_AS_NODE=1 "${runtime}" "${gate}" || exit 2`;
+  // eslint-disable-next-line no-control-regex -- a control character is what cannot be carried
+  const writable = (p: string) => p.startsWith('/') && !/[\x00-\x1f\x7f]/.test(p);
+  if (!writable(runtime) || !writable(gate)) return null;
+  return `ELECTRON_RUN_AS_NODE=1 ${shellQuote(runtime)} ${shellQuote(gate)} || exit 2`;
 }
