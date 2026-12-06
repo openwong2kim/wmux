@@ -783,7 +783,13 @@ const BORROWED_SOURCES = [
       '  zh.ts (the Korean, Polish and Chinese written for wmux).\n' +
       '- From src/main/bots/bot-template-skills/*.ts: nine of its template\n' +
       '  skills, reworded so that anything written or sent is drafted in the\n' +
-      '  chat. wmux file: src/shared/botTemplateSkills.ts.',
+      '  chat. wmux file: src/shared/botTemplateSkills.ts.\n' +
+      '- From src/shared/bots/bot-access-reach.ts and\n' +
+      '  src/shared/bots/bot-access-copy.ts: the access confirm\'s layout (what\n' +
+      '  is reached as short rows under one warning line), its advice block\n' +
+      '  and the style of its words, retargeted onto the confirm a connection\n' +
+      '  tick shows; the colour tones were not taken. wmux file:\n' +
+      '  src/renderer/components/Bots/BotReachConfirm.tsx.',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');
