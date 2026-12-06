@@ -751,6 +751,30 @@ describe('factoryBotCreateHandler (IPC guard)', () => {
   });
 });
 
+describe('factoryBotCreateHandler: a recipe\'s template skills', () => {
+  const mainFrame = { id: 'top' };
+  const webContents = { mainFrame };
+  const win = { isDestroyed: () => false, webContents } as unknown as Electron.BrowserWindow;
+  const e = { sender: webContents, senderFrame: mainFrame };
+
+  it('offers them only for a bot made from a recipe, before its greeting, and a failed offer keeps the bot', async () => {
+    const order: string[] = [];
+    const offerSkills = vi.fn(async (bot: { id: string }) => { order.push(`offer ${bot.id}`); });
+    const greet = vi.fn((bot: { id: string }) => { order.push(`greet ${bot.id}`); });
+    const handler = factoryBotCreateHandler(() => win, { store: () => store, offerSkills, greet });
+    const made = await handler(e, { workspaceId: 'ws-1', name: 'Reviewer', template: 'custom', recipe: 'prReview' });
+    expect(made).toMatchObject({ ok: true, bot: { recipe: 'prReview' } });
+    const id = (made as { bot: { id: string } }).bot.id;
+    expect(offerSkills).toHaveBeenCalledTimes(1);
+    expect(order).toEqual([`offer ${id}`, `greet ${id}`]);
+    expect(await handler(e, { workspaceId: 'ws-1', name: 'Plain' })).toMatchObject({ ok: true });
+    expect(offerSkills).toHaveBeenCalledTimes(1);
+    const failing = factoryBotCreateHandler(() => win, { store: () => store, offerSkills: async () => { throw new Error('skills off'); }, greet: () => undefined });
+    expect(await failing(e, { workspaceId: 'ws-1', name: 'Second', template: 'custom', recipe: 'prReview' })).toMatchObject({ ok: true });
+    expect(store.list()).toHaveLength(3);
+  });
+});
+
 describe('factorySettingsSetHandler (IPC guard)', () => {
   it('writes only for the main window\'s top frame', async () => {
     const mainFrame = { id: 'top' };

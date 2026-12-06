@@ -785,6 +785,9 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
 }
 
 /** The first line of an approval card's body. */
+/** The ask line of a template skill's card (proposeTemplateSkill). */
+const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Nothing loads until you approve it.';
+
 function askLine(profile: BotProfile, reason: string): string {
   return `${profile.name || 'A bot'} asks: ${reason}`;
 }
@@ -1249,6 +1252,54 @@ export class ApprovalService {
     if (!this.put({ ...record, cardId: card.id })) {
       this.closeCard({ ...record, cardId: card.id });
       return refuse('write_failed', 'the request could not be stored; propose the skill again');
+    }
+    this.changed(record.workspaceId);
+    return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
+  }
+
+  /** A template skill offered when the owner adds a bot from a recipe
+   *  (skill.rpc.ts offerTemplateSkills, from the main window's Add bot
+   *  only): one `skill` request in the bot's 1:1, like proposeSkill's, with
+   *  no wake behind it. The text is wmux's own (shared/botTemplateSkills.ts),
+   *  so the request is never tainted or guest; the same per-bot cap and card
+   *  size apply, and no rule ever approves it. */
+  proposeTemplateSkill(bot: Pick<BotBinding, 'botId' | 'workspaceId'>, input: Omit<SkillApprovalInput, 'reason' | 'update'>): { ok: true; request: ApprovalView } | Refusal {
+    let profile: BotProfile | null = null;
+    try {
+      profile = this.ports.bots()?.get(bot.botId) ?? null;
+    } catch {
+      profile = null;
+    }
+    if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
+    const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
+    if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
+    const reason = TEMPLATE_SKILL_REASON;
+    const skillLines = skillCardLines(false, input.diff, ROOM_LIMITS.CARD_BODY_MAX - askLine(profile, reason).length - 1);
+    const posted = skillLines ? redactStoredSecrets([askLine(profile, reason), ...skillLines].join('\n')) : '';
+    if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
+    const at = this.now();
+    const record: StoredApproval = {
+      requestId: newRequestId(),
+      action: 'skill',
+      repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
+      repoPath: '',
+      skill: { name: input.name, hash: input.hash, version: input.version, update: false },
+      botId: bot.botId,
+      workspaceId: bot.workspaceId,
+      threadId: dmThreadId(bot.botId),
+      reason,
+      tainted: false,
+      guest: false,
+      state: 'pending',
+      clientRequestId: `skill:${input.name}:${input.hash}`,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const card = this.postCard(record, profile, null, skillLines);
+    if (!card) return refuse('write_failed', 'the approval card could not be posted');
+    if (!this.put({ ...record, cardId: card.id })) {
+      this.closeCard({ ...record, cardId: card.id });
+      return refuse('write_failed', 'the request could not be stored');
     }
     this.changed(record.workspaceId);
     return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
@@ -2484,7 +2535,9 @@ export class ApprovalService {
 
   // ── cards ──
 
-  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake, changeLines?: readonly string[]): RoomCard | null {
+  /** `wake` null: a request the owner's own act made, with no bot turn
+   *  behind it (proposeTemplateSkill): no reply-to, never guest. */
+  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake | null, changeLines?: readonly string[]): RoomCard | null {
     const writer = this.ports.rooms();
     if (!writer) return null;
     const replyTo = wakeReplyTo(writer, wake, r.workspaceId, r.threadId);
@@ -2521,7 +2574,7 @@ export class ApprovalService {
       state: 'open',
       ...(replyTo ? { replyTo } : {}),
       clientPostId: `approval:${r.requestId}`,
-      ...(guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
+      ...(wake && guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
     });
     return res.ok ? res.card : null;
   }

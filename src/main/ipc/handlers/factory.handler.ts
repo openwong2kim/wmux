@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import { dialog, ipcMain, nativeImage, type BrowserWindow, type OpenDialogOptions } from 'electron';
 import { IPC } from '../../../shared/constants';
-import { BOT_ID_RE, HERMES_BOT_ENGINE, MY_HERMES_DEFAULT_PROFILE, isCoordinatorBot, myHermesEngine, ownHermesProfile, type BotProfile, type BotStatus } from '../../../shared/bot';
+import { BOT_EVENT, BOT_ID_RE, HERMES_BOT_ENGINE, MY_HERMES_DEFAULT_PROFILE, isCoordinatorBot, myHermesEngine, ownHermesProfile, type BotProfile, type BotStatus } from '../../../shared/bot';
 import { wrapHandler } from '../wrapHandler';
 import { getBotStore } from '../../factory/botStore';
 import { getBotRuntime, type BotRuntime } from '../../factory/BotRuntime';
@@ -422,11 +422,29 @@ function greetAddedBot(bot: BotProfile): void {
   if (greetNewBot(bot, queue ? (input) => queue.enqueue(input) : null)) getBotRuntime()?.kick();
 }
 
-/** FACTORY_BOT_CREATE's body: the sender check, the store's create, then the
- *  new bot's greeting wake. */
+/** A bot just added from a recipe: its template skills offered as proposals
+ *  (skill.rpc.ts offerTemplateSkills). Best effort: the bot exists either
+ *  way. Only this handler offers them, so only the owner's Add bot does. */
+async function offerAddedBotSkills(bot: BotProfile, getWindow: () => BrowserWindow | null): Promise<void> {
+  try {
+    const [{ offerTemplateSkills }, { getBotSkillStore }, { getApprovalService }] = await Promise.all([
+      import('../../pipe/handlers/skill.rpc'), import('../../factory/botSkills'), import('../../factory/approvals'),
+    ]);
+    const emit = (payload: Parameters<Parameters<typeof offerTemplateSkills>[0]['emit']>[0]): void => {
+      const win = getWindow();
+      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
+    };
+    offerTemplateSkills({ store: getBotSkillStore, approvals: getApprovalService, emit }, { botId: bot.id, workspaceId: bot.workspaceId }, bot.recipe);
+  } catch (err) {
+    console.warn(`[factory] template skills not offered to ${bot.id}: ${String(err)}`);
+  }
+}
+
+/** FACTORY_BOT_CREATE's body: the sender check, the store's create, the
+ *  recipe's template skills offered, then the new bot's greeting wake. */
 export function factoryBotCreateHandler(
   getWindow: () => BrowserWindow | null,
-  deps: BotRepoDeps & MyHermesHandlerDeps & { store?: typeof getBotStore; greet?: (bot: BotProfile) => void } = {},
+  deps: BotRepoDeps & MyHermesHandlerDeps & { store?: typeof getBotStore; greet?: (bot: BotProfile) => void; offerSkills?: (bot: BotProfile) => Promise<void> } = {},
 ): (e: { sender?: unknown; senderFrame?: unknown }, req: unknown) => Promise<FactoryBotCreateResult> {
   return async (e, req) => {
     if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
@@ -444,7 +462,13 @@ export function factoryBotCreateHandler(
       }
     }
     const r = await createBotFromFolder(store, req, deps);
-    if (r.ok) (deps.greet ?? greetAddedBot)(r.bot);
+    if (r.ok) {
+      if (r.bot.recipe) {
+        await (deps.offerSkills ?? ((bot: BotProfile) => offerAddedBotSkills(bot, getWindow)))(r.bot)
+          .catch((err: unknown) => console.warn(`[factory] template skills not offered to ${r.bot.id}: ${String(err)}`));
+      }
+      (deps.greet ?? greetAddedBot)(r.bot);
+    }
     return r;
   };
 }

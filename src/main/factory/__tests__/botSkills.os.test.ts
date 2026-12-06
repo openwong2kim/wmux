@@ -30,7 +30,8 @@ import { en } from '../../../renderer/i18n/locales/en';
 import { ko } from '../../../renderer/i18n/locales/ko';
 import { buildWakePrompt, skillIndexText } from '../wakePrompt';
 import { excludeLineOnce } from '../../git/infoExclude';
-import { forgetSkillsOfRemovedBots, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
+import { forgetSkillsOfRemovedBots, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
+import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
 import { dmThreadId } from '../../../shared/room';
 import { handlePhoneBotApprovalCommand } from '../../phone/PhoneBotApprovals';
 import { PHONE_BOT_APPROVAL_COMMAND, PHONE_BOT_APPROVAL_DECIDE_COMMAND } from '../../../shared/phoneBotApprovals';
@@ -1074,5 +1075,59 @@ describe('a worker gets the approved skills, out of git', () => {
     s.approve(A, 'report', propose(s, A, 'report').hash);
     await expect(installWorkerSkills(s.approved(A), notRepo, { git: realGit, exclude: excludeLineOnce })).rejects.toThrow(/info\/exclude/);
     expect(fs.existsSync(path.join(notRepo, '.claude'))).toBe(false);
+  });
+});
+
+describe('template skills offered when the owner adds a bot from a recipe', () => {
+  const offer = (r: ReturnType<typeof approvalRig>, recipe: string | undefined) =>
+    offerTemplateSkills({ store: () => r.skills, approvals: () => r.svc, emit: (e) => r.events.push(e.type) }, { botId: A, workspaceId: WS }, recipe);
+
+  it('offers each of the recipe\'s skills with no running wake: one untainted card each, in the bot\'s 1:1, the bundled text hashed', () => {
+    const r = approvalRig();
+    r.wakes.delete(A);
+    expect(offer(r, 'prReview')).toBe(1);
+    const [req] = r.svc.listForOperator(WS);
+    expect(req.guest).not.toBe(true);
+    expect(req).toMatchObject({ action: 'skill', state: 'pending', tainted: false, threadId: dmThreadId(A), skill: { name: 'pr-review-checklist', version: '1.0.0', update: false } });
+    expect(req.skill?.hash).toBe(skillHash({ content: BOT_TEMPLATE_SKILLS['pr-review-checklist'], references: [] }));
+    const card = r.writer.get(WS, req.cardId as string);
+    expect(card).toMatchObject({ kind: 'approval', title: 'Add the skill pr-review-checklist 1.0.0?' });
+    expect(card?.origin).toBeUndefined();
+    expect(card?.replyTo).toBeUndefined();
+    expect(r.skills.list(A)).toMatchObject([{ name: 'pr-review-checklist', state: 'proposed' }]);
+    // Nothing loads before Approve.
+    expect(wakeSkills({ skills: () => r.skills } as never, profile(A))).toEqual([]);
+    expect(r.events).toContain('skills-changed');
+  });
+
+  it('offers nothing twice, and nothing for a recipe without skills or an unknown one', () => {
+    const r = approvalRig();
+    expect(offer(r, 'prReview')).toBe(1);
+    expect(offer(r, 'prReview')).toBe(0);
+    expect(offer(r, 'docsUpkeep')).toBe(0);
+    expect(offer(r, 'noSuchRecipe')).toBe(0);
+    expect(offer(r, undefined)).toBe(0);
+    expect(r.svc.listForOperator(WS)).toHaveLength(1);
+  });
+
+  it('leaves alone a skill the bot already has, in any state', () => {
+    const r = approvalRig();
+    propose(r.skills, A, 'pr-review-checklist', skillMd('pr-review-checklist'));
+    expect(offer(r, 'prReview')).toBe(0);
+    expect(r.svc.listForOperator(WS)).toHaveLength(0);
+  });
+
+  it('refuses a bot that is gone or in another workspace, and honours the per-bot pending cap', () => {
+    const gone = approvalRig(undefined, new Set([A]));
+    expect(offer(gone, 'prReview')).toBe(0);
+    expect(gone.skills.list(A)).toEqual([]);
+    const r = approvalRig();
+    expect(r.svc.proposeTemplateSkill({ ...binding(A), workspaceId: 'ws-2' }, { name: 'pr-review-checklist', hash: 'h'.repeat(64), version: '1.0.0', diff: '--- SKILL.md\n+ x' }))
+      .toMatchObject({ ok: false, code: 'not_bot' });
+    for (let i = 0; i < 20; i++) {
+      expect(r.svc.proposeTemplateSkill(binding(A), { name: `s${i}`, hash: String(i).padStart(64, '0'), version: '1.0.0', diff: '--- SKILL.md\n+ x' })).toMatchObject({ ok: true });
+    }
+    expect(offer(r, 'prReview')).toBe(0);
+    expect(r.skills.list(A)).toEqual([]);
   });
 });

@@ -1,7 +1,9 @@
 // ─── Bot recipes: the Add bot picker and the profile's checklist ───────────
 //
 // A recipe (shared/botRecipes.ts) prefills a new bot's job and names the
-// connections that job needs; it grants nothing. Add bot shows a Recipe
+// connections that job needs; it grants nothing. Its template skills are
+// offered after Add as proposals the owner approves one by one, and the note
+// line names them. Add bot shows a Recipe
 // select over the template chips, with one muted line on what the recipe
 // reads and what it needs. The bot keeps the recipe's id, and its profile
 // lists each of those connections with where it stands — checking, sign in
@@ -92,6 +94,7 @@ export function RecipePicker({ value, onChange, t, platform }: {
           {platform === 'win32' && ` ${t('settings.factory.addBotRecipePlatform')}`}
           {' '}
           {t('settings.factory.addBotRecipeSetup')}
+          {picked.skills.length > 0 && ` ${t(picked.skills.length === 1 ? 'settings.factory.addBotRecipeSkill' : 'settings.factory.addBotRecipeSkills', { skills: picked.skills.join(', ') })}`}
         </div>
       )}
     </>

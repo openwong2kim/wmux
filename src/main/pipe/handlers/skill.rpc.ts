@@ -31,6 +31,8 @@ import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore 
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from '../../factory/conversationMarks';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
+import { botRecipe } from '../../../shared/botRecipes';
+import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
 
 type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized'; message: string };
 
@@ -195,6 +197,53 @@ export function skillApprovalHost(store: () => BotSkillStore | null, emit: (payl
       emit({ type: 'skills-changed', botId: r.botId });
     },
   };
+}
+
+/** A bot the owner just added from a recipe: each of the recipe's template
+ *  skills (shared/botTemplateSkills.ts) offered as a proposal with its own
+ *  approval card, in the bot's 1:1. Called only by the main window's Add bot
+ *  (factory.handler.ts factoryBotCreateHandler), so the text is always
+ *  wmux's own: nothing here takes skill text or names from a caller. A
+ *  skill the bot already has, in any state, is left alone, so a second call
+ *  offers nothing twice. The card first, then the files, as skill.propose
+ *  does. Returns how many were offered; a refusal skips that one skill and
+ *  never throws. */
+export function offerTemplateSkills(
+  deps: { store: () => BotSkillStore | null; approvals: () => Pick<ApprovalService, 'proposeTemplateSkill' | 'withdraw'> | null; emit: (payload: BotEventPayload) => void },
+  bot: { botId: string; workspaceId: string },
+  recipeId: string | undefined,
+): number {
+  const recipe = botRecipe(recipeId);
+  const store = deps.store();
+  const approvals = deps.approvals();
+  if (!recipe || recipe.skills.length === 0 || !store || !approvals) return 0;
+  const has = new Set(store.list(bot.botId).map((s) => s.name));
+  let offered = 0;
+  for (const name of recipe.skills) {
+    if (has.has(name)) continue;
+    const prep = store.prepareProposal(bot.botId, { name, content: BOT_TEMPLATE_SKILLS[name], reason: `From the ${recipe.id} recipe.` });
+    if (!prep.ok || prep.duplicate) continue;
+    const req = approvals.proposeTemplateSkill(bot, { name, hash: prep.hash, version: prep.version, diff: prep.diff });
+    if (!req.ok) {
+      console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${req.message}`);
+      continue;
+    }
+    const res = store.writeProposal(bot.botId, prep);
+    if (!res.ok) {
+      approvals.withdraw(req.request.requestId);
+      continue;
+    }
+    store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId);
+    offered += 1;
+  }
+  if (offered > 0) {
+    try {
+      deps.emit({ type: 'skills-changed', botId: bot.botId });
+    } catch {
+      /* the profile re-reads on its next event */
+    }
+  }
+  return offered;
 }
 
 let approvalHost: ApprovalSkillHost | null = null;
