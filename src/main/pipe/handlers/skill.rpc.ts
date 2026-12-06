@@ -249,11 +249,15 @@ export function offerTemplateSkills(
       }
     } catch (err) {
       console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${String(err)}`);
+      // A card left open here cannot load anything: Approve finds no
+      // proposal with its hash, and the card expires with the others.
+      let withdrawn = false;
       try {
-        approvals.withdraw(req.request.requestId);
+        withdrawn = approvals.withdraw(req.request.requestId);
       } catch (e) {
         console.warn(`[factory] skills: the card of ${name} could not be withdrawn: ${String(e)}`);
       }
+      if (!withdrawn) console.warn(`[factory] skills: the card of template skill ${name} stays open on ${bot.botId} with no proposal behind it`);
     }
   }
   if (offered > 0) {

@@ -228,7 +228,9 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         state: r.state,
         action: r.action,
         // A template skill came with the recipe the owner picked: nobody asked.
-        askedBy: r.skill?.template ? 'your recipe' : r.botId === profile.id ? 'you' : ports.botName(r.botId) ?? r.botId,
+        askedBy: r.botId === profile.id
+          ? (r.skill?.template ? 'your recipe' : 'you')
+          : `${ports.botName(r.botId) ?? r.botId}${r.skill?.template ? '\'s recipe' : ''}`,
         at: r.updatedAt,
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),
