@@ -60,4 +60,40 @@ describe('SurfaceTabs — a chat tab is named after its agent', () => {
     act(() => setKnownBinding(PTY, binding({ status: 'handed-off' })));
     expect(tabText()).toBe('Zsh');
   });
+
+  it('a rename starts from the name the tab shows: the agent while a chat holds it, else its title', () => {
+    act(() => useStore.getState().setChatViewEnabled(true));
+    mount([chatSurface()]);
+    const renameField = (): HTMLInputElement | null => {
+      act(() => { container.querySelector('.wmux-surface-tab')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+      return container.querySelector('input');
+    };
+    act(() => setKnownBinding(PTY, binding({ agent: 'codex' })));
+    // Left unchanged, the agent's name is not written as the tab's own (it would stop following the chat);
+    // an edited name is.
+    const renamed: string[] = [];
+    const realRename = useStore.getState().renameSurface;
+    act(() => useStore.setState({ renameSurface: (_id: string, name: string) => { renamed.push(name); } }));
+    try {
+      const field = renameField()!;
+      expect(field.value).toBe(agentRow('codex')!.display);
+      act(() => { field.blur(); });
+      expect(container.querySelector('input')).toBeNull();
+      expect(renamed).toEqual([]);
+      const edited = renameField()!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(edited, 'my chat');
+        edited.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => { edited.blur(); });
+      expect(renamed).toEqual(['my chat']);
+    } finally {
+      act(() => useStore.setState({ renameSurface: realRename }));
+    }
+    act(() => { root.unmount(); });
+    container.remove();
+    act(() => setKnownBinding(PTY, binding({ status: 'handed-off' })));
+    mount([chatSurface()]);
+    expect(renameField()?.value).toBe('Zsh');
+  });
 });
