@@ -823,6 +823,20 @@ describe('AgentProcessTracker', () => {
     expect(meta.lastDetectedAgent).toBe('hermes');
   });
 
+  it('names Mistral Vibe by its own uv tool script only', () => {
+    // `uv tool install --python 3.14 mistral-vibe`: the tool environment's interpreter runs its `vibe` script.
+    const env = '/Users/u/.local/share/uv/tools/mistral-vibe/bin';
+    expect(resolveAgentSlug(`${env}/python3 ${env}/vibe`)).toBe('vibe');
+    expect(resolveAgentSlug(`${env}/python ${env}/vibe --resume`)).toBe('vibe');
+    expect(selectAgentProcess([entry(200, SHELL, `${env}/python3.14`, `${env}/python3.14 ${env}/vibe`)], SHELL)).toEqual({ pid: 200, slug: 'vibe' });
+    // Its ACP server is another script, and a user's own file or a positional is not Vibe.
+    expect(resolveAgentSlug(`${env}/python3 ${env}/vibe-acp`)).toBeUndefined();
+    expect(resolveAgentSlug('python3 vibe.py')).toBeUndefined();
+    expect(resolveAgentSlug('python3 /tmp/demo.py vibe')).toBeUndefined();
+    // The Windows console-script launcher is an image named for the script.
+    expect(selectAgentProcess([entry(200, SHELL, 'vibe.exe')], SHELL)).toEqual({ pid: 200, slug: 'vibe' });
+  });
+
   it('names Hermes by its own script only', () => {
     expect(resolveAgentSlug('/Users/u/.hermes/hermes-agent/venv/bin/python3 /Users/u/.hermes/hermes-agent/venv/bin/hermes --tui')).toBe('hermes');
     expect(resolveAgentSlug('python3 /home/u/.local/share/uv/tools/hermes-agent/bin/hermes chat')).toBe('hermes');

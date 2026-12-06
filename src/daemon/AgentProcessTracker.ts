@@ -728,7 +728,7 @@ const AGENT_PACKAGES: ReadonlyMap<AgentSlug, ReadonlySet<string>> = new Map(
 );
 
 /** Python packages a python-hosted agent ships in (`site-packages/aider`). */
-const PYTHON_PACKAGES: Partial<Record<AgentSlug, string>> = { aider: 'aider', hermes: 'hermes_cli' };
+const PYTHON_PACKAGES: Partial<Record<AgentSlug, string>> = { aider: 'aider', hermes: 'hermes_cli', vibe: 'vibe' };
 
 /** Python distributions whose `<name>-<version>.dist-info` in an environment
  *  also proves the agent is installed there. An editable install (Hermes'
