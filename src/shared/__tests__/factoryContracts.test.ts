@@ -93,7 +93,9 @@ describe('factDedupeKey', () => {
   it('has a key rule for every kind', () => {
     const full = { pr: 1, issue: 1, headSha: 's', taskId: 't', botId: 'b', handoffId: 'h', ptyId: 'p', label: 'l', scheduleId: 's', method: 'm', messageId: 'x' };
     for (const kind of FACT_KINDS) {
-      expect(factDedupeKey({ kind, at: AT, repoKey: 'a/b', ref: full }), kind).toMatch(new RegExp(`^${kind.replace('.', '\\.')}:`));
+      // The Google kinds key on their payload too (account, message or event).
+      const payload = { account: 'a', messageId: 'm', eventId: 'e', startMs: 1, minutesBefore: 5 };
+      expect(factDedupeKey({ kind, at: AT, repoKey: 'a/b', ref: full, payload }), kind).toMatch(new RegExp(`^${kind.replace('.', '\\.')}:`));
     }
     expect(isFactKind('pr.opened')).toBe(true);
     expect(isFactKind('pr.reopened' as FactKind)).toBe(false);

@@ -72,7 +72,7 @@ import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
 import { conversationMarks, conversationTainted } from './conversationMarks';
 
-/** Facts whose payload is GitHub-authored text. */
+/** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
   'pr.opened', 'pr.head_moved', 'pr.closed', 'pr.merged', 'pr.labelled', 'pr.review_requested_changes',
   // A check's result carries the PR's title, branch and labels.
@@ -80,6 +80,8 @@ export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(
   'issue.opened', 'issue.labelled', 'issue.closed',
   // A verdict's summary is a reviewer's reading of the PR.
   'verdict.recorded',
+  // Someone else's mail or meeting (googleTriggers.ts), verified sender or not.
+  'mail.received', 'calendar.starting_soon',
 ]);
 
 /** Facts about a fan-out task: as tainted as the task's dispatch. */

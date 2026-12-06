@@ -38,6 +38,7 @@
 // taken out of the Bots page's Archive) is dropped by an older build on its
 // next write, so after a downgrade those 1:1s show in the Archive again.
 
+import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -202,14 +203,17 @@ function sanitizeFilter(raw: unknown): FactFilter | null {
   return out;
 }
 
-/** Well-formed triggers (fresh objects), or null when any one is malformed. */
-export function sanitizeTriggers(raw: unknown): BotTrigger[] | null {
+/** Well-formed triggers (fresh objects), or null when any one is malformed.
+ *  A profile's triggers never name a Google kind (those wake only through
+ *  googleRules); a queued wake's trigger may (`wake`). */
+export function sanitizeTriggers(raw: unknown, opts: { wake?: boolean } = {}): BotTrigger[] | null {
   if (!Array.isArray(raw) || raw.length > TRIGGERS_MAX) return null;
   const out: BotTrigger[] = [];
   for (const t of raw) {
     if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const r = t as Record<string, unknown>;
-    if (!isFactKind(r.kind)) return null;
+    // A Google kind wakes only through the bot's own rules (googleRules).
+    if (!isFactKind(r.kind) || (!opts.wake && isGoogleFactKind(r.kind))) return null;
     const filter = sanitizeFilter(r.filter);
     if (!filter) return null;
     const trigger: BotTrigger = { kind: r.kind };
@@ -318,6 +322,8 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
   const triggers = sanitizeTriggers(r.triggers);
   const budget = sanitizeBudget(r.budget, DEFAULT_BOT_BUDGETS[r.role], { read: true });
   if (!name || !engine || !triggers || !budget || typeof r.enabled !== 'boolean') return null;
+  // Malformed rules (a newer build's shape) are dropped; the bot is kept.
+  const googleRules = r.googleRules === undefined ? undefined : sanitizeGoogleRules(r.googleRules);
   const repo = r.repo === undefined ? undefined : sanitizeRepo(r.repo);
   const parked = r.parked === undefined ? undefined : sanitizeParked(r.parked);
   if (repo === null || parked === null) return null;
@@ -351,6 +357,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     enabled: r.enabled,
     ...(r.firstRun === true ? { firstRun: true as const } : {}),
     ...(parked ? { parked } : {}),
+    ...(googleRules?.length ? { googleRules } : {}),
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
   };
@@ -431,6 +438,8 @@ export interface BotCreateInput {
   budget?: unknown;
   repo?: unknown;
   enabled?: unknown;
+  /** Gmail and Calendar rules (update only; null clears them). */
+  googleRules?: unknown;
   /** Settings' Add bot only (botCreate.ts); bot.create never passes it. */
   avatar?: unknown;
   /** Add bot's recipe (shared/botRecipes.ts), display only; Add bot only. */
@@ -443,7 +452,7 @@ export interface BotCreateInput {
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -825,6 +834,16 @@ export class BotStore implements BotDirectoryApi {
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
       next.enabled = patch.enabled;
+    }
+    if (patch.googleRules !== undefined) {
+      if (patch.googleRules === null) {
+        delete next.googleRules;
+      } else {
+        const rules = sanitizeGoogleRules(patch.googleRules);
+        if (!rules) return refuse('invalid_argument', `googleRules are malformed (at most ${MAX_GOOGLE_RULES}, each naming its account)`);
+        if (rules.length > 0) next.googleRules = rules;
+        else delete next.googleRules;
+      }
     }
     const guestRule = this.guestRuleRefusal(next, cur);
     if (guestRule) return refuse('invalid_argument', guestRule);

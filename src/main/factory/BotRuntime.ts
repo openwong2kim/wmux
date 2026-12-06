@@ -44,6 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
+import { isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage } from '../../shared/bot';
@@ -382,7 +383,7 @@ export function notifyBotRemoved(botId: string): void {
 
 const CLEAN_MARKS: ConversationMarks = { tainted: false, signedIn: false };
 const UNKNOWN_MARKS: ConversationMarks = { tainted: true, signedIn: true };
-/** A guest's conversation of its own: tainted, and not signed in until a
+/** A guest's conversation of its own (and a mail or calendar wake's): tainted, and not signed in until a
  *  wake run in it carries a signed-in task's fact (one of unknown
  *  provenance can). */
 const GUEST_MARKS: ConversationMarks = { tainted: true, signedIn: false };
@@ -850,6 +851,23 @@ export class BotRuntime {
     }
   }
 
+  /**
+   * Whether a wake carries a Google account's mail or calendar
+   * (googleTriggers.ts): its trigger is a Google rule's, or one of its facts
+   * is a Google kind. Such a wake runs in a conversation of its own, as a
+   * guest's does, so the mail never enters the conversation the owner's
+   * clean turns continue.
+   */
+  private googleWake(item: WakeItem): boolean {
+    if (item.reason.kind !== 'facts') return false;
+    if (isGoogleFactKind(item.reason.trigger.kind)) return true;
+    try {
+      return ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).some((f) => isGoogleFactKind(f.kind));
+    } catch {
+      return false;
+    }
+  }
+
   private wakeGuest(item: WakeItem): boolean | 'unknown' {
     if (!ports.wakeGuest) return item.reason.kind === 'guest';
     try {
@@ -1272,6 +1290,8 @@ export class BotRuntime {
     // (LiveSession.ephemeral): the bot's own conversation never holds a
     // guest's words.
     const guestWake = this.wakeGuest(item) !== false;
+    // So does a wake that carries someone's mail or meeting (googleWake).
+    const ownConversation = guestWake || this.googleWake(item);
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
     try {
@@ -1282,7 +1302,7 @@ export class BotRuntime {
         outcome = 'done';
         return;
       }
-      const s = this.session(profile, { ephemeral: guestWake });
+      const s = this.session(profile, { ephemeral: ownConversation });
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
         outcome = 'engine';

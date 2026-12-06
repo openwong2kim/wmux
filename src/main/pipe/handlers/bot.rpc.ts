@@ -106,10 +106,12 @@ export function statusFor(caller: Caller, status: BotStatus | null): BotStatus |
   return out;
 }
 
-/** A profile as the pipe answers it: without the picture. */
-export function pipeProfile(bot: BotProfile): BotProfile {
+/** A profile as the pipe answers it: without the picture, and for a bot
+ *  caller without the Google rules (an account address and what it watches). */
+export function pipeProfile(bot: BotProfile, opts: { forBot?: boolean } = {}): BotProfile {
   const out = { ...bot };
   delete out.avatar;
+  if (opts.forBot) delete out.googleRules;
   return out;
 }
 
@@ -250,7 +252,7 @@ export function registerBotRpcHandlers(
       && (caller.kind !== 'bot' || (ownWs !== null && !crossesGuestBoundary(ownWs, b.workspaceId))));
     return {
       ok: true,
-      bots: bots.map((bot) => ({ bot: pipeProfile(bot), status: statusFor(caller, l.runtime.status(bot.id)) })),
+      bots: bots.map((bot) => ({ bot: pipeProfile(bot, { forBot: caller.kind === 'bot' }), status: statusFor(caller, l.runtime.status(bot.id)) })),
     };
   });
 
@@ -322,7 +324,7 @@ export function registerBotRpcHandlers(
         ...(ownerCardId ? { replyTo: ownerCardId } : {}),
       });
     }
-    return { ok: true, bot: pipeProfile(r.bot), previous: r.previous, ...(next === r.previous ? { unchanged: true } : {}) };
+    return { ok: true, bot: pipeProfile(r.bot, { forBot: caller.kind === 'bot' }), previous: r.previous, ...(next === r.previous ? { unchanged: true } : {}) };
   });
 
   // A bot's ACP engine (Hermes, or any ACP command) is picked by the owner in

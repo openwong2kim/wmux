@@ -783,7 +783,11 @@ const BORROWED_SOURCES = [
       '  zh.ts (the Korean, Polish and Chinese written for wmux).\n' +
       '- From src/main/bots/bot-template-skills/*.ts: nine of its template\n' +
       '  skills, reworded so that anything written or sent is drafted in the\n' +
-      '  chat. wmux file: src/shared/botTemplateSkills.ts.',
+      '  chat. wmux file: src/shared/botTemplateSkills.ts.\n' +
+      '- From src/shared/automation-google-triggers.ts: the Gmail and Calendar\n' +
+      '  rule shape and its filter limits, held as a bot\'s own rules. wmux\n' +
+      '  file: src/shared/googleTriggers.ts (it carries a header naming its\n' +
+      '  source).',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

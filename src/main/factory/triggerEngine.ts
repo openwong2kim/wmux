@@ -31,6 +31,7 @@
 // ports, resolved when the module starts (setFactoryTriggerPorts); with any of
 // the first three missing, start does nothing.
 
+import { GOOGLE_FACT_KIND, GOOGLE_RULE_BATCH, isGoogleFactKind } from '../../shared/googleTriggers';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
 import { factAddressee, type Fact, type FactDraft, type FactFilter, type FactKind } from '../../shared/facts';
@@ -188,9 +189,23 @@ export function filterMatches(filter: FactFilter | undefined, fact: Fact, bot: P
   return true;
 }
 
+/**
+ * A Google fact's trigger: only for the bot it is addressed to, and only
+ * while that bot still holds the rule the fact names (a rule removed since
+ * wakes nothing). Batched, so a burst of mail is one turn. Pure.
+ */
+export function googleTrigger(bot: Pick<BotProfile, 'googleRules'>, fact: Fact): BotTrigger | null {
+  const ruleId = fact.payload?.ruleId;
+  const rule = typeof ruleId === 'string' ? bot.googleRules?.find((r) => r.id === ruleId) : undefined;
+  if (!rule || GOOGLE_FACT_KIND[rule.source] !== fact.kind) return null;
+  return { kind: fact.kind, batch: { ...GOOGLE_RULE_BATCH } };
+}
+
 /** The bot's first trigger this fact matches, or null. */
 export function matchingTrigger(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | undefined): BotTrigger | null {
   if (!bot.enabled || !botSeesFact(bot, fact)) return null;
+  // A Google fact wakes through the bot's rules, never a plain trigger.
+  if (isGoogleFactKind(fact.kind)) return googleTrigger(bot, fact);
   for (const trigger of bot.triggers ?? []) {
     if (trigger.kind === fact.kind && filterMatches(trigger.filter, fact, bot, trust)) return trigger;
   }
