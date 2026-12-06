@@ -46,6 +46,21 @@ describe('activateSurface', () => {
     activateSurface(l, 'web2');
     expect(l.splitTerminalId).toBe('t2');
   });
+
+  it('a work tab an agent in a background terminal tab asked for keeps that tab beside it (#3123)', () => {
+    const l = leaf({ activeSurfaceId: 't1' });
+    activateSurface(l, 'web', 't2');
+    expect(l).toMatchObject({ activeSurfaceId: 'web', splitTerminalId: 't2' });
+    expect(splitShownTerminal(l)?.id).toBe('t2');
+  });
+
+  it('a source that is not a terminal tab of the leaf changes nothing (#3123)', () => {
+    for (const source of ['gone', 'web', undefined]) {
+      const l = leaf({ activeSurfaceId: 't1' });
+      activateSurface(l, 'web', source);
+      expect(l.splitTerminalId).toBe('t1');
+    }
+  });
 });
 
 describe('the store records the terminal a file was opened from', () => {
