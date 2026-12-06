@@ -18,6 +18,8 @@ import { agentRow } from '../../../../shared/agentIdentity';
 import type { ChatV2Agent } from '../../../../shared/chatv2/ipc';
 import type { AgentStatus, MetadataUpdatePayload, Pane, Surface, Workspace } from '../../../../shared/types';
 import { chatHoldsPane, chatTabLabel } from '../status';
+import { useShowsChatV2 } from '../ChatSurface';
+import { forgetKnownBinding, setKnownBinding } from '../controller';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -165,5 +167,32 @@ describe('a chat pane\'s state from the daemon', () => {
     push(released());
     expect(chatTabLabel(surface(), true)).toBeUndefined();
     expect(state().workspaces[0].rootPane).toMatchObject({ surfaces: [{ title: 'Zsh' }] });
+  });
+
+  it('a new chat\'s state landing before its binding keeps the chat view (the first message is not dropped)', () => {
+    let shows: boolean | undefined;
+    const viewRoot = createRoot(document.createElement('div'));
+    function View(): null {
+      shows = useShowsChatV2(PTY, true, 'chat');
+      return null;
+    }
+    // No OSC 133 from the anchor shell (no shell integration): nothing says its prompt is idle.
+    useStore.setState({ commandRunningByPtyId: {} });
+    // The pane's host said "no record": the empty chat composer, which creates the chat on send.
+    act(() => setKnownBinding(PTY, null));
+    act(() => { viewRoot.render(React.createElement(View)); });
+    expect(shows).toBe(true);
+    // The daemon publishes the new chat before the composer's controller hears of its binding.
+    push(held('running'));
+    expect(shows).toBe(true);
+    // A TUI agent someone started in the pane (no chat holds it) still takes the view.
+    push(released());
+    act(() => {
+      state().setSurfaceAgent(PTY, CLAUDE, 'running');
+      useStore.setState({ commandRunningByPtyId: { [PTY]: true }, agentAliveByPtyId: { [PTY]: true } });
+    });
+    expect(shows).toBe(false);
+    act(() => { viewRoot.unmount(); });
+    forgetKnownBinding(PTY);
   });
 });
