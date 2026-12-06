@@ -154,7 +154,7 @@ function TidyReview({ botId, row, t, port: p, onClose }: { botId: string; row: T
       <DialogHeader title={t('bots.memoryTidy.title')} description={t('bots.memoryTidy.subtitle', { time: clock(row.at), count: row.ops.length })} />
       <DialogBody>
         <div className="flex flex-col gap-3">
-          <ul className="m-0 list-none rounded-[12px] border border-[var(--line)] p-0" data-testid="bot-memory-tidy-ops">
+          <ul className="m-0 list-none rounded-[12px] border border-[var(--line)] p-0 text-left" data-testid="bot-memory-tidy-ops">
             {row.ops.map((op, i) => (
               <li key={i} data-op={op.kind} className={`flex flex-col gap-1 px-3 py-2 ${i > 0 ? 'border-t border-[var(--line)]' : ''}`}>
                 <span className="text-[13px] text-[var(--text-main)]">
@@ -169,7 +169,7 @@ function TidyReview({ botId, row, t, port: p, onClose }: { botId: string; row: T
               </li>
             ))}
           </ul>
-          <p className="m-0 text-[11px] text-[var(--text-muted)]">{t('bots.memoryTidy.undoNote')}</p>
+          <p className="m-0 text-left text-[11px] text-[var(--text-muted)]">{t('bots.memoryTidy.undoNote')}</p>
           {result && <p role="status" data-testid="bot-memory-tidy-result" className="m-0 text-[12px] text-[var(--text-sub)]">{result}</p>}
         </div>
       </DialogBody>
