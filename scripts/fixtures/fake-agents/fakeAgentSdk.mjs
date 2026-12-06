@@ -20,6 +20,7 @@
 // FAKE_AGENT_LOG: the bot's answer reaches its room as the turn's closing
 // text (BotRuntime postTurnText).
 //
+// FAKE_SDK_DELAY_MS (runFakeSdk): a turn's frames come that much later.
 // `ask` (FAKE_SDK_ASK=1 in runFakeSdk): each turn first calls a Write tool and
 // asks for it with a `can_use_tool` control_request, then answers once the
 // client's control_response for it arrives. Nothing is written either way: a
@@ -193,7 +194,12 @@ export function runFakeSdk(sdk, log) {
     if (!line.trim()) return;
     const { out, logs } = session.handle(line);
     for (const [event, fields] of logs) log(event, fields);
-    for (const frame of out) process.stdout.write(`${JSON.stringify(frame)}\n`);
+    const write = () => { for (const frame of out) process.stdout.write(`${JSON.stringify(frame)}\n`); };
+    // FAKE_SDK_DELAY_MS: a turn's frames come that much later (control answers at once), so a
+    // dogfood can step away from the chat before it asks.
+    const delay = Number(process.env.FAKE_SDK_DELAY_MS) || 0;
+    if (delay > 0 && out.some((frame) => frame.type !== 'control_response')) setTimeout(write, delay);
+    else write();
   });
   rl.on('close', () => {
     log('sdk-end', { sessionId: session.sessionId });
