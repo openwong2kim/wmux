@@ -27,10 +27,18 @@ export const DEVICE_GRANT_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * wmux_search_history's daemon half: it searches the panes of whichever
+ * workspace main names, so only main may call it.
+ */
+export const HISTORY_SEARCH_METHODS: ReadonlySet<string> = new Set([
+  'daemon.history.search',
+]);
+
+/**
  * Daemon methods the daemon answers only on the app's own connection: A2A
  * tasks, channels, principals and remote links, fan-out task missions and the
  * pane delivery lock, which act for whichever workspace or pane the call
- * names, and a device's grant. The exceptions are listed in DaemonPipeServer:
+ * names, a device's grant, and the history search. The exceptions are listed in DaemonPipeServer:
  * the channel calls a pane's own tools make, and the pairing calls of
  * `wmux remote` on a host the app does not use.
  */
@@ -39,7 +47,8 @@ export function isAppOnlyDaemonMethod(method: string): boolean {
     method.startsWith('a2a.') ||
     method.startsWith('task.mission.') ||
     PANE_DELIVERY_LOCK_METHODS.has(method) ||
-    DEVICE_GRANT_METHODS.has(method)
+    DEVICE_GRANT_METHODS.has(method) ||
+    HISTORY_SEARCH_METHODS.has(method)
   );
 }
 

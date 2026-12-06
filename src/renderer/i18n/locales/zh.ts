@@ -198,6 +198,7 @@ export const zh = {
   'plugins.page.cap.agentStateAll': "读取所有工作区的智能体名称、窗格标签和状态",
   'plugins.page.cap.paneRead': "读取窗格详情并切换到窗格",
   'plugins.page.cap.terminalRead': "读取终端内容",
+  'plugins.page.cap.historyRead': "读取工作区中的对话（包括已关闭的窗格）",
   'plugins.page.cap.noTerminal': "无法访问终端内容",
   'plugins.page.readme': "README",
   'plugins.page.noResults': "没有匹配的插件",

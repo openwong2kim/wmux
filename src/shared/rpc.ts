@@ -816,6 +816,9 @@ export type RpcMethod =
   | 'lease.claim'
   | 'lease.release'
   | 'lease.list'
+  // wmux_search_history (pipe/handlers/history.rpc.ts, shared/historySearch.ts):
+  // the host search over the calling pane's own workspace, claim-resolved.
+  | 'history.search'
   // A verifier's PASS/FAIL on one PR head (pipe/handlers/verify.rpc.ts,
   // shared/prVerdict.ts); the principal is stamped from senderPtyId.
   | 'verify.recordVerdict'
@@ -1184,6 +1187,7 @@ export const ALL_RPC_METHODS = [
   'lease.claim',
   'lease.release',
   'lease.list',
+  'history.search',
   'verify.recordVerdict',
   'fact.poll',
   'fact.emit',

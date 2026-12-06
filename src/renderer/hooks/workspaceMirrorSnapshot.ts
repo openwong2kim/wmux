@@ -36,6 +36,7 @@ import { selectFleetPanes, surfaceAttentionStatus, type FleetPane, type FleetSel
 export type MirrorSnapshotState = FleetSnapshotState & {
   orchestratorRoleBindings?: StoreState['orchestratorRoleBindings'];
   sessionRestored?: StoreState['sessionRestored'];
+  sessionLoadSettled?: StoreState['sessionLoadSettled'];
   sidebarPinnedIds?: StoreState['sidebarPinnedIds'];
   activeWorkspaceId?: StoreState['activeWorkspaceId'];
   surfaceGitBranch?: StoreState['surfaceGitBranch'];
@@ -391,6 +392,7 @@ export function buildWorkspaceMirrorPayload(
     paneIds: buildPaneIds(state.workspaces),
     paneTags: buildPaneTags(state.workspaces),
     sessionRestored: state.sessionRestored === true,
+    sessionLoadSettled: state.sessionLoadSettled === true,
     pinnedIds: [...(state.sidebarPinnedIds ?? [])],
     viewed: buildViewed(state),
     // The worker the Bots page shows beside its chat, while Bots is the page.

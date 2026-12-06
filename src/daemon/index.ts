@@ -57,7 +57,11 @@ import { MOA_PROMPTS_FILE, parseNotedPrompts, type NotedPrompt } from '../shared
 import { coercePhoneDecisions } from './approvals/decisionConfig';
 import { createOpenCodeDecisions } from './approvals/openCodeDecisions';
 import { isNativeDecision } from './approvals/types';
-import { SCROLLBACK_ROWS, joinWrappedRows } from './web/hostSearch';
+import { SCROLLBACK_ROWS, joinWrappedRows, SearchAdmission, SearchSlots } from './web/hostSearch';
+import { resolveTurnSource } from './web/hostSearchSources';
+import { createHistoryRefCodec, createHistorySearch } from './history/historySearch';
+import { DestroyedSessions, transcriptEnv } from './history/destroyedSessions';
+import { DAEMON_HISTORY_SEARCH } from '../shared/historySearch';
 import { recoveryCwd, isWslShell, isWslCwdMissingError, type WslTarget } from '../shared/wsl';
 import { isUncOrDevicePath } from '../shared/cwdShape';
 import fs from 'node:fs';
@@ -273,7 +277,7 @@ import { createPromoteOnce, type PromoteResult } from './promoteOnce';
 import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
 import { isWslDistroSpawnArgs } from '../shared/wslDistro';
 import { gitDirMapperFor, gitWatchCwdFor } from './gitWatchCwd';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { monitorEventLoopDelay, performance as nodePerformance } from 'node:perf_hooks';
 import { DAEMON_EXIT_ALREADY_RUNNING, ENV_KEYS, dataSuffix, getWmuxHomeDir, isBrainPty } from '../shared/constants';
 import { toResumeCommand, resumeGrammarFor, resumeOfferForRecovered, mergeResumeBinding, isProvisionalCapture, hasAuthoritativeTranscript, transcriptRelocated, normalizeResumeCwd, isUsableResumeBinding, isPlausibleResumeSessionId } from '../shared/agentResume';
@@ -471,6 +475,15 @@ function phoneDecisionForms(): DecisionFormKind[] {
 function getRunHistory(): RunHistoryStore {
   return runHistory ??= new RunHistoryStore(getWmuxDir());
 }
+// One count of running searches for the web route and the MCP history search.
+const searchSlots = new SearchSlots();
+// Panes closed while this daemon runs, for wmux_search_history (in memory only).
+const destroyedSessions = new DestroyedSessions();
+let destroyedTranscripts: TranscriptProjector | null = null;
+// The transcript binding a pane closing over RPC had before its Codex relay
+// was retired (the relay's selection is gone by the time the session is).
+const closingBindings = new Map<string, ResumeBinding>();
+let currentTranscriptBinding: ((id: string) => ResumeBinding | undefined) | null = null;
 function recordHistory(work: (store: RunHistoryStore) => void): void {
   try { work(getRunHistory()); }
   catch (error) { log('warn', 'Phone run history could not be saved:', error); }
@@ -1154,6 +1167,7 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         // Guest bots: injected at both construction sites, like the roster.
         guests: getGuestBotStore(),
         runHistory: getRunHistory,
+        searchSlots,
         turnFailure: (id) => sessionManager.getSession(id)?.bridge.getLastFailure(),
         inputReceipts: getInputReceipts,
         phoneWorktrees: () => getPhoneWorktrees(sessionManager),
@@ -3100,6 +3114,8 @@ function registerRpcHandlers(
     // emits nothing — drop any pending supervised restart explicitly.
     paneSupervisor.disarm(p.id);
 
+    const closing = currentTranscriptBinding?.(p.id);
+    if (closing) closingBindings.set(p.id, closing);
     await codexPaneRelays.retire(p.id);
     let captured: CapturedTree | null = null;
     const live = p.killTree === true ? sessionManager.getSession(p.id)?.meta : undefined;
@@ -3113,6 +3129,8 @@ function registerRpcHandlers(
       // Nothing killed: the captured tree runs on (POSIX: thawed).
       captured?.release();
       throw err;
+    } finally {
+      closingBindings.delete(p.id);
     }
     const tree = p.killTree === true ? (captured ? await captured.kill() : { ok: true as const, killed: [] }) : undefined;
 
@@ -4166,6 +4184,7 @@ function registerRpcHandlers(
       // Guest bots: injected at both construction sites, like the roster.
       guests: getGuestBotStore(),
       runHistory: getRunHistory,
+      searchSlots,
       turnFailure: (id) => sessionManager.getSession(id)?.bridge.getLastFailure(),
       inputReceipts: getInputReceipts,
       phoneWorktrees: () => getPhoneWorktrees(sessionManager),
@@ -4881,8 +4900,46 @@ function registerRpcHandlers(
     });
     // A4 — subscriptions are keyed by (clientId, sessionId), so a renderer that
     // reloads without unsubscribing must not leave its watchers behind.
+    currentTranscriptBinding = resolveTranscriptBinding;
     const projectorForClose = transcriptProjector;
     pipeServer.onClientClose((clientId) => projectorForClose.dropClient(clientId));
+    // A closed pane's transcript binding, taken while its session is still held.
+    // A new session under a closed pane's id is another pane: forget the record.
+    sessionManager.on('session:created', ({ session }: { session: { id: string } }) => destroyedSessions.drop(session.id));
+    sessionManager.on('session:destroying', ({ id }: { id: string }) => {
+      try { recordDestroyedSession(id); } catch (err) {
+        log('warn', `[history] could not record closed pane ${id}: ${String(err)}`);
+      }
+    });
+    const recordDestroyedSession = (id: string): void => {
+      const managed = sessionManager.getSession(id);
+      if (!managed || isBrainPty({ id, env: managed.meta.env })) return;
+      const binding = closingBindings.get(id) ?? resolveTranscriptBinding(id);
+      if (!binding?.transcriptPath) return;
+      let size: number;
+      try { size = fs.statSync(binding.transcriptPath).size; } catch { return; }
+      const createdAt = Date.parse(managed.meta.createdAt);
+      const agent = managed.meta.agent?.displayName ?? managed.meta.lastDetectedAgent;
+      destroyedSessions.record({
+        sessionId: id,
+        createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+        ...(agent ? { agent } : {}),
+        ...(managed.meta.cwd ? { cwd: managed.meta.cwd } : {}),
+        binding,
+        size,
+        env: transcriptEnv(managed.meta.env),
+        at: Date.now(),
+      });
+    };
+    // Reads only those records, and only for the history search: no other
+    // route ever resolves a destroyed pane's transcript.
+    destroyedTranscripts = new TranscriptProjector({
+      getResumeBinding: (id) => destroyedSessions.get(id)?.binding,
+      getSessionEnv: (id) => destroyedSessions.get(id)?.env,
+      isPaneAlive: () => false,
+      emitAppend: () => undefined,
+      log: (level, message) => log(level, message),
+    });
   }
   const projector = transcriptProjector;
   // A Claude turn that died on an API error, on an install without the
@@ -5230,6 +5287,32 @@ function registerRpcHandlers(
     const token = typeof params['token'] === 'string' ? params['token'] : '';
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
     return { ok: unsentPasteHolds?.record(id, 'main delivery') === true };
+  });
+
+  // wmux_search_history (history/historySearch.ts): main resolves the
+  // caller's workspace and sends the pane ids in it; only main may call.
+  const historySearch = createHistorySearch({
+    sessions: () => sessionManager.listManagedSessions(),
+    turns: (id, window) => resolveTurnSource(id, chatBridge, transcriptProjector, window),
+    destroyed: destroyedSessions,
+    // What a held session's reader would use, or its stored binding: both
+    // count for the shared-transcript rule.
+    bindingOf: (id) => currentTranscriptBinding?.(id) ?? sessionManager.getSession(id)?.meta.resumeBinding,
+    destroyedTurns: (id, window, createdAt) => {
+      const record = destroyedSessions.get(id, createdAt);
+      return record
+        ? resolveTurnSource(id, null, destroyedTranscripts, { ...window, endAt: record.size })
+        : Promise.resolve({ kind: 'skip', reason: 'unavailable' });
+    },
+    history: () => getRunHistory().list(0, 1000).entries,
+    slots: searchSlots,
+    admission: new SearchAdmission(() => Date.now()),
+    refs: createHistoryRefCodec(randomBytes(32)),
+    now: () => Date.now(),
+  });
+  pipeServer.onRpc(DAEMON_HISTORY_SEARCH, async (params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, DAEMON_HISTORY_SEARCH)) return { ok: false, error: { code: 'NOT_AUTHORIZED', message: 'not allowed' } };
+    return historySearch(params);
   });
 
   desktopPhoneBridge ??= new DesktopPhoneBridge((id,event) => pipeServer.sendTo(id,event));
