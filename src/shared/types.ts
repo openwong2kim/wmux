@@ -14,6 +14,7 @@ import type { StarPromptState } from './starPrompt';
 import type { AgentSignalKind, TurnStopper } from './hooks/signal-types';
 import type { DeadPaneRecovery } from './ptyRecovery';
 import type { ShellPromptSignal } from './shellPrompt';
+import type { ChatV2Agent } from './chatv2/ipc';
 import type { WorkspaceCompany } from './company';
 
 /** BYOB M0 — which runtime serves as a workspace's orchestrator brain.
@@ -596,6 +597,13 @@ export interface MetadataUpdatePayload {
    * payload to workspace metadata. 0 clears.
    */
   subagents?: number;
+  /**
+   * #3275 — the chat-v2 agent whose chat holds this pane, or '' once none does
+   * (closed, handed off). Published by the daemon's chat host (chatv2/paneState):
+   * while set, the pane's anchor shell idling at its prompt is not "the agent
+   * left", and its tab is named for the agent. Per-ptyId only, like `subagents`.
+   */
+  chatHolds?: ChatV2Agent | '';
   /**
    * A pane with no agent whose command waits on stdin (daemon/shellPrompt):
    * the prompt, or null to clear. Per-ptyId only, like `subagents`. A `secret`

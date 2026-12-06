@@ -1,0 +1,58 @@
+// #3275: a chat-v2 chat's state as its pane's agent state, published by the
+// daemon's chat host through the channel terminal agents use (an
+// `agent.event` stamped `source: 'chat'`), so the sidebar, Fleet, the tab and
+// the notification path read a chat as they read a terminal agent, whether or
+// not its view is showing.
+
+import type { AgentStatus } from '../types';
+import type { ChatV2Agent, ChatV2Binding } from './ipc';
+
+/**
+ * One pane's chat state. `holds`: a live chat record (not a tombstone) holds
+ * the pane; false once it is closed, handed off or gone, and then `status` is
+ * `idle` and `agent` is the one that held it.
+ */
+export interface ChatPaneState {
+  paneId: string;
+  agent: ChatV2Agent;
+  status: AgentStatus;
+  holds: boolean;
+}
+
+/**
+ * Main → daemon, first-party: every pane a chat holds, with its state
+ * (`{}` → `{ ok: true, panes: ChatPaneState[] }`). Main replays it into pane
+ * metadata on connect and when the renderer loads, never as a notification.
+ */
+export const CHATV2_PANE_STATES_RPC = 'daemon.chatv2.paneStates';
+
+/**
+ * A held chat's agent status, or null when no live record holds the pane.
+ * Running while a turn runs (or the driver starts), needs-you while an
+ * approval or question waits; a turn that ran (or waited on the person) and
+ * is over reads as finished until the next turn, as a terminal agent's Stop
+ * does, and one that failed reads as an error. A resting chat (a restored one
+ * included: no driver until the next send) is idle. Pure.
+ */
+export function chatPaneStatus(binding: ChatV2Binding | null | undefined, prev: AgentStatus | undefined): AgentStatus | null {
+  if (!binding) return null;
+  let status: AgentStatus;
+  switch (binding.status) {
+    case 'starting':
+    case 'running': status = 'running'; break;
+    case 'needs-input': status = 'awaiting_input'; break;
+    case 'failed': status = 'error'; break;
+    case 'stopped': status = binding.error ? 'error' : 'idle'; break;
+    case 'idle': status = 'idle'; break;
+    case 'handed-off': return null;
+  }
+  if (status === 'idle' && (prev === 'running' || prev === 'awaiting_input' || prev === 'complete')) status = 'complete';
+  // The host drops the outcome when the next turn starts.
+  if (binding.lastOutcome === 'failed' && (status === 'complete' || (status === 'idle' && prev === 'error'))) status = 'error';
+  return status;
+}
+
+/** The statuses whose arrival is announced (toast, sound, OS notification), as a terminal agent's are. */
+export function chatStatusAnnounced(status: AgentStatus): boolean {
+  return status === 'awaiting_input' || status === 'complete' || status === 'error';
+}
