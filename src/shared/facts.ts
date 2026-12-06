@@ -231,7 +231,7 @@ function payloadPart(v: unknown): string[] {
  *   bot.notice                 bot.notice:<botId>:<messageId>
  *   schedule.fired             schedule.fired:<scheduleId>:<epochDay>
  *   mail.received              mail.received:<botId>:<account>:<messageId>
- *   calendar.starting_soon     calendar.starting_soon:<botId>:<account>:<eventId>:<startMs>:<minutesBefore>
+ *   calendar.starting_soon     calendar.starting_soon:<botId>:<account>:<calendarId>:<eventId>:<startMs>:<minutesBefore>
  *                              (both directed: no botId, no key, so never written to everyone)
  */
 export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' | 'ref' | 'workspaceId'> & { payload?: Record<string, unknown> }): string | null {
@@ -295,7 +295,7 @@ export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' |
     case 'mail.received':
       return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.messageId));
     case 'calendar.starting_soon':
-      return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.eventId),
+      return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.calendarId), keyPart(draft.payload?.eventId),
         keyPart(draft.payload?.startMs), keyPart(draft.payload?.minutesBefore));
     default: {
       const unknownKind: never = kind;

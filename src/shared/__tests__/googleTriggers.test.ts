@@ -65,6 +65,14 @@ describe('Google fact payloads', () => {
     expect(mailReceivedPayload({ account: 'a\ud800b', messageId: 'm', gmailThreadId: 't', from: 'f', fromVerified: false, to: [], subject: 's', labels: [], mailDate: 1, ruleId: 'r' }).account).toBe('a\ufffdb');
   });
 
+  it('keeps a rule id and an account at their full rule length, so the fact still names its rule', () => {
+    const ruleId = 'r'.repeat(40);
+    const account = `${'a'.repeat(188)}@example.com`;
+    const out = mailReceivedPayload({ account, messageId: 'm', gmailThreadId: 't', from: 'f', fromVerified: false, to: [], subject: 's', labels: [], mailDate: 1, ruleId });
+    expect(out.ruleId).toBe(ruleId);
+    expect(out.account).toBe(account);
+  });
+
   it('strips controls and keeps only a Google Meet link', () => {
     const payload = calendarStartingSoonPayload({
       account: 'me@example.com', calendarId: 'primary', eventId: 'e1', startMs: 1000, minutesBefore: 5,
@@ -88,8 +96,10 @@ describe('Google fact kinds', () => {
     expect(factDedupeKey({ ...mail, ref: {} })).toBeNull();
     expect(factDedupeKey({ ...mail, payload: { account: 'me@example.com' } })).toBeNull();
     expect(factAddressee({ kind: 'mail.received', ref: { botId: 'bot-00000001' } })).toBe('bot-00000001');
-    const cal = { kind: 'calendar.starting_soon' as const, at: 1, ref: { botId: 'bot-00000001' }, payload: { account: 'a', eventId: 'e', startMs: 10, minutesBefore: 5 } };
-    expect(factDedupeKey(cal)).toBe('calendar.starting_soon:bot-00000001:a:e:10:5');
+    const cal = { kind: 'calendar.starting_soon' as const, at: 1, ref: { botId: 'bot-00000001' }, payload: { account: 'a', calendarId: 'primary', eventId: 'e', startMs: 10, minutesBefore: 5 } };
+    expect(factDedupeKey(cal)).toBe('calendar.starting_soon:bot-00000001:a:primary:e:10:5');
+    // Event ids are unique within one calendar only.
+    expect(factDedupeKey({ ...cal, payload: { ...cal.payload, calendarId: 'team' } })).not.toBe(factDedupeKey(cal));
     expect(factDedupeKey({ ...cal, payload: { ...cal.payload, startMs: 11 } })).not.toBe(factDedupeKey(cal));
   });
 });

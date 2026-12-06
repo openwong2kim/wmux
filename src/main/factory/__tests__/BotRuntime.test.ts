@@ -1481,10 +1481,13 @@ describe('external guests and the bot\'s conversation', () => {
     r.adapters[0].end([{ type: 'turn-end', sessionId: 'sess-mail' }]);
     await settle();
     expect(r.store.update(id, { googleRules: null })).toMatchObject({ ok: true });
+    const turns = r.store.usageOf(id).turns.length;
     must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'facts', factIds: ['mail-2'], trigger: { kind: 'mail.received' } } }));
     r.runtime.kick();
     await settle();
     expect(r.adapters).toHaveLength(1);
+    // Nothing ran, so no turn is charged.
+    expect(r.store.usageOf(id).turns.length).toBe(turns);
   });
 
   it('a wake derived from a guest\'s message (here a relay dispatch) runs ephemeral and sees guest cards; the owner\'s conversation resumes after it', async () => {

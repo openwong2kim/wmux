@@ -193,9 +193,9 @@ function clip(s: string, max: number): string {
   return Array.from(s.replace(LONE_SURROGATE, '\ufffd').replace(CONTROLS, ' ').trim()).slice(0, max).join('');
 }
 
-/** `clip`, then shortened until its JSON form takes at most `maxBytes` UTF-8 bytes. */
+/** `clip`, then shortened until its JSON form, without the quotes, takes at most `maxBytes` UTF-8 bytes. */
 function clipBytes(s: string, maxBytes: number): string {
-  return shrink(clip(s, maxBytes), (c) => bytes(c) <= maxBytes);
+  return shrink(clip(s, maxBytes), (c) => bytes(c) - 2 <= maxBytes);
 }
 
 /** Drops the end of `s` a code point at a time until `fits()` holds. */

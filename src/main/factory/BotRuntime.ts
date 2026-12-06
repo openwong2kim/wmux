@@ -1265,7 +1265,9 @@ export class BotRuntime {
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
         // prompt, whichever path queued the wake (a trigger, the gardener).
-        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id));
+        // A Google fact whose rule was removed or moved while it waited is left out.
+        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id)
+          && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
         if (taskIds.length > 0) tasks = (this.deps.resolveTasks?.(taskIds) ?? []).map((t) => ({ ...t, ...taskFiles.get(t.taskId) }));
         const parentId = ports.taskHandoff?.(item);
@@ -1319,6 +1321,8 @@ export class BotRuntime {
         return;
       }
       if (this.googleWakeStale(profile, item)) {
+        // Nothing ran: the turn pump() counted is given back.
+        if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
         outcome = 'done';
         return;
       }
