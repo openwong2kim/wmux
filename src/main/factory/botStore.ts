@@ -52,6 +52,7 @@ import {
   isBotRole,
   isBotTemplate,
   normalizeBotJob,
+  botEngineGatesTools,
   normalizeBotName,
   storedBotName,
   templateOfRole,
@@ -322,8 +323,9 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
   const triggers = sanitizeTriggers(r.triggers);
   const budget = sanitizeBudget(r.budget, DEFAULT_BOT_BUDGETS[r.role], { read: true });
   if (!name || !engine || !triggers || !budget || typeof r.enabled !== 'boolean') return null;
-  // Malformed rules (a newer build's shape) are dropped; the bot is kept.
-  const googleRules = r.googleRules === undefined ? undefined : sanitizeGoogleRules(r.googleRules);
+  // A rule this build cannot read (a newer build's shape) is dropped; the
+  // others and the bot are kept.
+  const googleRules = r.googleRules === undefined ? undefined : sanitizeGoogleRules(r.googleRules, { read: true });
   const repo = r.repo === undefined ? undefined : sanitizeRepo(r.repo);
   const parked = r.parked === undefined ? undefined : sanitizeParked(r.parked);
   if (repo === null || parked === null) return null;
@@ -844,6 +846,11 @@ export class BotStore implements BotDirectoryApi {
         if (rules.length > 0) next.googleRules = rules;
         else delete next.googleRules;
       }
+    }
+    // A mail or calendar wake is handled as a guest's: only an engine that
+    // holds its tools back per call takes one.
+    if (next.googleRules?.length && !botEngineGatesTools(next.engine) && (patch.googleRules !== undefined || patch.engine !== undefined)) {
+      return refuse('invalid_argument', 'Gmail and Calendar rules need a bot on an engine that holds its tools back for outside messages (Claude SDK)');
     }
     const guestRule = this.guestRuleRefusal(next, cur);
     if (guestRule) return refuse('invalid_argument', guestRule);

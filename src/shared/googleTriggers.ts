@@ -69,6 +69,18 @@ export function isGoogleFactKind(kind: unknown): boolean {
   return typeof kind === 'string' && GOOGLE_FACT_KINDS.has(kind as FactKind);
 }
 
+/**
+ * The rule of `rules` a Google fact names, when it is still held: same id,
+ * same kind, same account (a rule removed or moved since holds nothing). Pure.
+ */
+export function heldGoogleRule(rules: readonly GoogleRule[] | undefined, fact: { kind: string; payload?: Record<string, unknown> }): GoogleRule | null {
+  const ruleId = fact.payload?.ruleId;
+  const account = fact.payload?.account;
+  if (typeof ruleId !== 'string' || typeof account !== 'string') return null;
+  const rule = rules?.find((r) => r.id === ruleId);
+  return rule && GOOGLE_FACT_KIND[rule.source] === fact.kind && rule.account === account.toLowerCase() ? rule : null;
+}
+
 /** How a burst of matches becomes one wake: within five minutes, ten at most. */
 export const GOOGLE_RULE_BATCH = { windowMs: 5 * 60_000, max: 10 } as const;
 
@@ -137,13 +149,20 @@ export function sanitizeGoogleRule(raw: unknown): GoogleRule | null {
   return rule;
 }
 
-/** Well-formed rules with distinct ids, or null when any is malformed or there are too many. Pure. */
-export function sanitizeGoogleRules(raw: unknown): GoogleRule[] | null {
-  if (!Array.isArray(raw) || raw.length > MAX_GOOGLE_RULES) return null;
+/**
+ * Well-formed rules with distinct ids, or null when any is malformed or there
+ * are too many. `read` (a stored profile): a rule that is malformed or
+ * repeats an id is skipped and the rest kept, so a newer build's rule costs
+ * this one only that rule. Pure.
+ */
+export function sanitizeGoogleRules(raw: unknown, opts: { read?: boolean } = {}): GoogleRule[] | null {
+  if (!Array.isArray(raw) || (!opts.read && raw.length > MAX_GOOGLE_RULES)) return null;
   const out: GoogleRule[] = [];
   const ids = new Set<string>();
   for (const item of raw) {
+    if (out.length === MAX_GOOGLE_RULES) break;
     const rule = sanitizeGoogleRule(item);
+    if (opts.read && (!rule || ids.has(rule.id))) continue;
     if (!rule || ids.has(rule.id)) return null;
     ids.add(rule.id);
     out.push(rule);
@@ -156,6 +175,9 @@ export function sanitizeGoogleRules(raw: unknown): GoogleRule[] | null {
 /** UTF-8 bytes a Google fact's payload may take, well under the fact log's cap. */
 export const GOOGLE_PAYLOAD_BUDGET = 2048;
 const SUBJECT_CHARS = 200;
+/** JSON bytes an address or id may take: with every other field at its cap,
+ *  the fixed fields still fit the budget, so only the free text is cut. */
+const ID_BYTES = 200;
 const MAX_LABELS = 20;
 
 const encoder = new TextEncoder();
@@ -163,9 +185,17 @@ const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 // eslint-disable-next-line no-control-regex
 const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
-/** At most `max` code points of `s`, controls replaced by spaces. */
+// A lone surrogate would serialise as a six-byte escape.
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/** At most `max` code points of `s`, controls replaced by spaces, a lone surrogate by U+FFFD. */
 function clip(s: string, max: number): string {
-  return Array.from(s.replace(CONTROLS, ' ').trim()).slice(0, max).join('');
+  return Array.from(s.replace(LONE_SURROGATE, '\ufffd').replace(CONTROLS, ' ').trim()).slice(0, max).join('');
+}
+
+/** `clip`, then shortened until its JSON form takes at most `maxBytes` UTF-8 bytes. */
+function clipBytes(s: string, maxBytes: number): string {
+  return shrink(clip(s, maxBytes), (c) => bytes(c) <= maxBytes);
 }
 
 /** Drops the end of `s` a code point at a time until `fits()` holds. */
@@ -198,16 +228,16 @@ export interface MailReceivedInput {
  */
 export function mailReceivedPayload(input: MailReceivedInput): Record<string, unknown> {
   const out = {
-    account: clip(input.account, MAX_FILTER_LENGTH),
-    messageId: clip(input.messageId, 128),
-    gmailThreadId: clip(input.gmailThreadId, 128),
-    from: clip(input.from, MAX_FILTER_LENGTH),
+    account: clipBytes(input.account, ID_BYTES),
+    messageId: clipBytes(input.messageId, 128),
+    gmailThreadId: clipBytes(input.gmailThreadId, 128),
+    from: clipBytes(input.from, ID_BYTES),
     fromVerified: input.fromVerified === true,
-    to: input.to.slice(0, MAX_ADDRESSES).map((a) => clip(a, MAX_FILTER_LENGTH)),
+    to: input.to.slice(0, MAX_ADDRESSES).map((a) => clipBytes(a, ID_BYTES)),
     subject: clip(input.subject, SUBJECT_CHARS),
     labels: input.labels.slice(0, MAX_LABELS).map((l) => clip(l, 64)),
     mailDate: Number.isFinite(input.mailDate) ? input.mailDate : 0,
-    ruleId: clip(input.ruleId, 40),
+    ruleId: clipBytes(input.ruleId, 40),
   };
   while (bytes(out) > GOOGLE_PAYLOAD_BUDGET && out.labels.length > 0) out.labels.pop();
   while (bytes(out) > GOOGLE_PAYLOAD_BUDGET && out.to.length > 0) out.to.pop();
@@ -238,17 +268,17 @@ export interface CalendarStartingSoonInput {
 export function calendarStartingSoonPayload(input: CalendarStartingSoonInput): Record<string, unknown> {
   const meet = typeof input.meetUrl === 'string' && /^https:\/\/meet\.google\.com\/[A-Za-z0-9-]{1,64}$/.test(input.meetUrl) ? input.meetUrl : undefined;
   const out: Record<string, unknown> & { title: string; location?: string } = {
-    account: clip(input.account, MAX_FILTER_LENGTH),
-    calendarId: clip(input.calendarId, MAX_FILTER_LENGTH),
-    eventId: clip(input.eventId, 256),
+    account: clipBytes(input.account, ID_BYTES),
+    calendarId: clipBytes(input.calendarId, ID_BYTES),
+    eventId: clipBytes(input.eventId, ID_BYTES),
     startMs: Number.isFinite(input.startMs) ? input.startMs : 0,
-    minutesBefore: input.minutesBefore,
+    minutesBefore: Number.isInteger(input.minutesBefore) && input.minutesBefore >= 0 ? input.minutesBefore : 0,
     title: clip(input.title, SUBJECT_CHARS),
     ...(input.location ? { location: clip(input.location, SUBJECT_CHARS) } : {}),
-    ...(input.organizer ? { organizer: clip(input.organizer, MAX_FILTER_LENGTH) } : {}),
+    ...(input.organizer ? { organizer: clipBytes(input.organizer, ID_BYTES) } : {}),
     attendeeCount: Number.isInteger(input.attendeeCount) && input.attendeeCount > 0 ? input.attendeeCount : 0,
     ...(meet ? { meetUrl: meet } : {}),
-    ruleId: clip(input.ruleId, 40),
+    ruleId: clipBytes(input.ruleId, 40),
   };
   if (bytes(out) > GOOGLE_PAYLOAD_BUDGET && out.location !== undefined) {
     out.location = shrink(out.location, (s) => bytes({ ...out, location: s }) <= GOOGLE_PAYLOAD_BUDGET);

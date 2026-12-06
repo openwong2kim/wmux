@@ -59,6 +59,7 @@
 // guest-sourced (and tainted). An unreadable file starts empty: every
 // unmarked bot handoff then reads as tainted and of unknown provenance.
 
+import { isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
@@ -246,6 +247,10 @@ export class WakeTaint {
       return id ? this.handoffGuest(id) : 'unknown';
     }
     if (f.kind === 'bot.notice') return guestOfRecord(f.payload?.guest, f.payload?.tainted === true);
+    // Someone's mail or meeting is handled as a guest's words: its wake runs
+    // in a conversation of its own, what it writes or starts carries that,
+    // and the bot's own conversation never reads it back.
+    if (isGoogleFactKind(f.kind)) return true;
     // GitHub's words and main's own facts are no guest's.
     return false;
   }
@@ -718,7 +723,7 @@ export function factVisibleToBot(botId: string): (f: Fact) => boolean {
   const c = current;
   // No tracker where one is expected (its module not started, or failed):
   // only facts that never carry a bot's or a guest's words.
-  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' : () => true;
+  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' && !isGoogleFactKind(f.kind) : () => true;
   // The island first: a bot sees no fact across a guest workspace's
   // boundary, whatever its wake (a bot that cannot be found sees none).
   const ws = c.taint.botWorkspace(botId);

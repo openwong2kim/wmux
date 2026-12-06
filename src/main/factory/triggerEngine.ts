@@ -31,7 +31,7 @@
 // ports, resolved when the module starts (setFactoryTriggerPorts); with any of
 // the first three missing, start does nothing.
 
-import { GOOGLE_FACT_KIND, GOOGLE_RULE_BATCH, isGoogleFactKind } from '../../shared/googleTriggers';
+import { GOOGLE_RULE_BATCH, heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
 import { factAddressee, type Fact, type FactDraft, type FactFilter, type FactKind } from '../../shared/facts';
@@ -191,14 +191,14 @@ export function filterMatches(filter: FactFilter | undefined, fact: Fact, bot: P
 
 /**
  * A Google fact's trigger: only for the bot it is addressed to, and only
- * while that bot still holds the rule the fact names (a rule removed since
- * wakes nothing). Batched, so a burst of mail is one turn. Pure.
+ * while that bot still holds the rule the fact names, on the same account (a
+ * rule removed or moved since wakes nothing). Mail is batched, so a burst is
+ * one turn; a meeting wakes at once. Pure.
  */
 export function googleTrigger(bot: Pick<BotProfile, 'googleRules'>, fact: Fact): BotTrigger | null {
-  const ruleId = fact.payload?.ruleId;
-  const rule = typeof ruleId === 'string' ? bot.googleRules?.find((r) => r.id === ruleId) : undefined;
-  if (!rule || GOOGLE_FACT_KIND[rule.source] !== fact.kind) return null;
-  return { kind: fact.kind, batch: { ...GOOGLE_RULE_BATCH } };
+  const rule = heldGoogleRule(bot.googleRules, fact);
+  if (!rule) return null;
+  return rule.source === 'gmail' ? { kind: fact.kind, batch: { ...GOOGLE_RULE_BATCH } } : { kind: fact.kind };
 }
 
 /** The bot's first trigger this fact matches, or null. */

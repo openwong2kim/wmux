@@ -35,6 +35,8 @@ describe('Google rules', () => {
     expect(sanitizeGoogleRules([gmail, gmail])).toBeNull();
     expect(sanitizeGoogleRules(Array.from({ length: MAX_GOOGLE_RULES + 1 }, (_, i) => ({ ...gmail, id: `r${i}` })))).toBeNull();
     expect(sanitizeGoogleRules([])).toEqual([]);
+    // Reading a stored profile skips what it cannot read and keeps the rest.
+    expect(sanitizeGoogleRules([{ ...gmail, event: 'new_v2' }, gmail, gmail], { read: true })).toEqual([sanitizeGoogleRule(gmail)]);
   });
 });
 
@@ -50,6 +52,17 @@ describe('Google fact payloads', () => {
     expect(payload).not.toHaveProperty('threadId');
     expect((payload.subject as string).startsWith('제목')).toBe(true);
     expect(payload.subject).not.toMatch(/[\ud800-\udbff]$/);
+  });
+
+  it('caps addresses and ids by bytes too, so the fixed fields alone always fit', () => {
+    const wide = '\u{1F600}'.repeat(300);
+    const quoted = '"\\'.repeat(300);
+    const mailOut = mailReceivedPayload({ account: wide, messageId: quoted, gmailThreadId: wide, from: quoted, fromVerified: false, to: [wide], subject: wide, labels: [], mailDate: 1, ruleId: 'r1' });
+    expect(bytes(mailOut)).toBeLessThanOrEqual(GOOGLE_PAYLOAD_BUDGET);
+    expect((mailOut.account as string).length).toBeLessThanOrEqual(256);
+    const cal = calendarStartingSoonPayload({ account: wide, calendarId: quoted, eventId: wide, startMs: 1, minutesBefore: 5, title: wide, location: quoted, organizer: wide, attendeeCount: 1, ruleId: 'c1' });
+    expect(bytes(cal)).toBeLessThanOrEqual(GOOGLE_PAYLOAD_BUDGET);
+    expect(mailReceivedPayload({ account: 'a\ud800b', messageId: 'm', gmailThreadId: 't', from: 'f', fromVerified: false, to: [], subject: 's', labels: [], mailDate: 1, ruleId: 'r' }).account).toBe('a\ufffdb');
   });
 
   it('strips controls and keeps only a Google Meet link', () => {

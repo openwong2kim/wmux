@@ -57,6 +57,14 @@ describe('waking on a Google fact', () => {
     expect(matchingTrigger(bot(BOT, { googleRules: [{ id: 'r1', source: 'calendar', event: 'starting_soon', account: 'me@example.com', minutesBefore: 5 }] }), mail(), undefined)).toBeNull();
     // A plain trigger of a Google kind never wakes it.
     expect(matchingTrigger(bot(BOT, { triggers: [{ kind: 'mail.received' }] }), mail(), undefined)).toBeNull();
+    // A rule moved to another account since wakes nothing on the old one's facts.
+    expect(matchingTrigger(bot(BOT, { googleRules: [{ ...MAIL_RULE, account: 'other@example.com' }] }), mail(), undefined)).toBeNull();
+  });
+
+  it('a meeting wakes at once, not after the mail batch window', () => {
+    const cal: Fact = { ...mail({ id: 'cal-1' }), kind: 'calendar.starting_soon', payload: { account: 'me@example.com', eventId: 'e', startMs: 10, minutesBefore: 2, ruleId: 'c1' } };
+    const holder = bot(BOT, { googleRules: [{ id: 'c1', source: 'calendar', event: 'starting_soon', account: 'me@example.com', minutesBefore: 2 }] });
+    expect(matchingTrigger(holder, cal, undefined)).toEqual({ kind: 'calendar.starting_soon' });
   });
 
   it('a Google fact never lands in the shared room thread', () => {
@@ -74,6 +82,17 @@ describe('a Google fact is outside text', () => {
       for (const id of ['mail-1', 'mail-2', 'cal-1']) {
         expect(t.reasonTainted({ kind: 'facts', factIds: [id], trigger: { kind: 'mail.received' } }), id).toBe(true);
       }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is a guest\'s words for provenance, so what its turn writes is never read back by a clean wake', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-gguest-'));
+    try {
+      const t = new WakeTaint({ facts: (ids) => (ids.includes('mail-1') ? [mail()] : []), handoff: () => null, taskRow: () => null, runningWake: () => null, file: path.join(dir, 'taint.json'), log: () => undefined });
+      expect(t.factGuest(mail())).toBe(true);
+      expect(t.wakeGuest({ botId: BOT, workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['mail-1'], trigger: { kind: 'mail.received' } } })).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -111,11 +130,19 @@ describe('storing the rules', () => {
     await reread.flush();
   });
 
-  it('a profile whose rules this build cannot read keeps the bot and drops the rules', () => {
-    const raw = { ...bot(BOT), googleRules: [{ id: 'r9', source: 'gmail', event: 'new_thread_v2', account: 'me@example.com' }] };
+  it('a profile with a rule this build cannot read keeps the bot and its other rules', () => {
+    const raw = { ...bot(BOT), googleRules: [{ id: 'r9', source: 'gmail', event: 'new_thread_v2', account: 'me@example.com' }, { ...MAIL_RULE }] };
     const parsed = parseBotProfile(JSON.parse(JSON.stringify(raw)));
     expect(parsed?.id).toBe(BOT);
-    expect(parsed?.googleRules).toBeUndefined();
+    expect(parsed?.googleRules).toEqual([MAIL_RULE]);
+  });
+
+  it('rules need an engine that holds its tools back for outside messages', async () => {
+    const store = new BotStore(botsFilePath(dir));
+    const a = store.create({ workspaceId: 'ws-1', name: 'Alpha', engine: { kind: 'claude-pty' } });
+    if (!a.ok) throw new Error('create');
+    expect(store.update(a.bot.id, { googleRules: [{ ...MAIL_RULE }] })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    await store.flush();
   });
 
   it('a Google kind is never a plain trigger', () => {

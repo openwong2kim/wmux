@@ -44,7 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
-import { isGoogleFactKind } from '../../shared/googleTriggers';
+import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage } from '../../shared/bot';
@@ -854,15 +854,29 @@ export class BotRuntime {
   /**
    * Whether a wake carries a Google account's mail or calendar
    * (googleTriggers.ts): its trigger is a Google rule's, or one of its facts
-   * is a Google kind. Such a wake runs in a conversation of its own, as a
-   * guest's does, so the mail never enters the conversation the owner's
-   * clean turns continue.
+   * is a Google kind (facts that cannot be read: yes). Such a wake runs in a
+   * conversation of its own, as a guest's does (the taint module also reads
+   * it as guest-sourced, wakeTaint.ts factGuest), so the mail never enters
+   * the conversation the owner's clean turns continue.
    */
   private googleWake(item: WakeItem): boolean {
     if (item.reason.kind !== 'facts') return false;
     if (isGoogleFactKind(item.reason.trigger.kind)) return true;
     try {
       return ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).some((f) => isGoogleFactKind(f.kind));
+    } catch {
+      return true;
+    }
+  }
+
+  /** A Google rule's wake none of whose facts' rules the bot still holds
+   *  (removed or moved while it waited): it runs no turn. Facts that cannot
+   *  be read: not stale. */
+  private googleWakeStale(profile: BotProfile, item: WakeItem): boolean {
+    if (item.reason.kind !== 'facts' || !isGoogleFactKind(item.reason.trigger.kind)) return false;
+    try {
+      const facts = (this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? null;
+      return facts !== null && facts.length > 0 && !facts.some((f) => heldGoogleRule(profile.googleRules, f) !== null);
     } catch {
       return false;
     }
@@ -1241,7 +1255,9 @@ export class BotRuntime {
     let routine: WakeRoutineSummary | null = null;
     let thread: WakePromptThread | null = null;
     try {
-      if (item.threadId) {
+      // A mail or calendar wake is shown none of the 1:1 it lands in: its
+      // turn starts from someone else's words.
+      if (item.threadId && !this.googleWake(item)) {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         if (tail) thread = { threadId: item.threadId, cards: tail.cards.slice(-WAKE_THREAD_TAIL_CARDS), truncated: tail.truncated, ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
@@ -1297,8 +1313,12 @@ export class BotRuntime {
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
-      if (guestWake && !botEngineGatesTools(profile.engine)) {
+      if ((guestWake || ownConversation) && !botEngineGatesTools(profile.engine)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
+        outcome = 'done';
+        return;
+      }
+      if (this.googleWakeStale(profile, item)) {
         outcome = 'done';
         return;
       }
