@@ -102,6 +102,16 @@ describe('the reach confirm on a connection tick', () => {
     expect(document.querySelector('[data-testid="bot-reach-edit"]')).not.toBeNull();
   });
 
+  it('starts on Cancel, and Edit connection closes the confirm without turning anything on', async () => {
+    await render();
+    await act(async () => box('cb').click());
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('bot-reach-cancel');
+    await act(async () => (document.querySelector('[data-testid="bot-reach-edit"]') as HTMLElement).click());
+    expect(dialog()).toBeNull();
+    expect(port.setOffForBot).not.toHaveBeenCalled();
+    expect(port.save).not.toHaveBeenCalled();
+  });
+
   it('acts at once on a connection with no tool picked', async () => {
     await render();
     await act(async () => box('cc').click());

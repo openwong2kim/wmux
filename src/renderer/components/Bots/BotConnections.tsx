@@ -7,7 +7,7 @@
 // (BotReachConfirm); an untick, or a connection with no tool picked, acts at
 // once. Add connection opens the dialog with the scope set to this bot; the
 // library itself is edited in Settings › Bots › Connections.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Checkbox from '../ui/Checkbox';
 import Button from '../ui/Button';
 import type { FactoryBotRow } from '../Room/factoryPorts';
@@ -37,17 +37,22 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
   const bots = useFactoryBots(null);
   const [adding, setAdding] = useState(false);
   // The tick waiting on the reach confirm, by connection id: the confirm
-  // always shows, and turns on, the library's current record. `editing`:
-  // the confirm is set aside while that connection's dialog is open, and
-  // comes back with what the edit saved.
-  const [asking, setAsking] = useState<{ id: string; source: 'all' | 'bot' } | null>(null);
-  const [editing, setEditing] = useState(false);
+  // always shows, and turns on, the library's current record, by its
+  // current scope. Edit connection closes the confirm and opens that
+  // connection's dialog; the owner ticks again on what the edit saved.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const current = asking ? connectors.find((c) => c.id === asking.id && c.enabled) ?? null : null;
-  // A connection removed or switched off while asked about: nothing to ask.
+  // Each Turn on's answer applies only while its own confirm is still open.
+  const request = useRef(0);
+  const live = (id: string | null) => (id ? connectors.find((c) => c.id === id && c.enabled) ?? null : null);
+  const current = live(asking);
+  const edited = live(editingId);
+  // A connection removed or switched off meanwhile: nothing to ask or edit.
   useEffect(() => {
-    if (asking && !current && !editing) setAsking(null);
-  }, [asking, current, editing]);
+    if (asking && !current) setAsking(null);
+    if (editingId && !edited) setEditingId(null);
+  }, [asking, current, editingId, edited]);
   if (!port.available) return null;
   const botId = row.bot.id;
   const list = profileConnections(connectors, botId);
@@ -61,16 +66,22 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
   };
   const turn = (c: ConnectorView, source: 'all' | 'bot', on: boolean): Promise<{ ok: boolean; message?: string }> =>
     (source === 'all' ? port.setOffForBot({ id: c.id, botId, off: !on }) : setPicked(c, on));
+  const ask = (id: string | null) => {
+    request.current += 1;
+    setRefused(null);
+    setAsking(id);
+  };
   const tick = (c: ConnectorView, source: 'all' | 'bot', on: boolean) => {
-    if (on && tickNeedsConfirm(c)) {
-      setRefused(null);
-      setAsking({ id: c.id, source });
-    } else void turn(c, source, on);
+    if (on && tickNeedsConfirm(c)) ask(c.id);
+    else void turn(c, source, on);
   };
   const confirm = async () => {
-    if (!asking || !current) return;
-    const res = await turn(current, asking.source, true).catch((err: unknown) => ({ ok: false, message: String(err) }));
-    if (res.ok) setAsking(null);
+    if (!current) return;
+    const mine = request.current;
+    const res = await turn(current, current.scope.kind === 'all' ? 'all' : 'bot', true)
+      .catch((err: unknown) => ({ ok: false, message: String(err) }));
+    if (request.current !== mine) return;
+    if (res.ok) ask(null);
     else setRefused(res.message ?? t('botReach.refused'));
   };
   return (
@@ -97,19 +108,19 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
         <Button size="sm" variant="secondary" data-testid="bot-connection-add" onClick={() => setAdding(true)}>{t('settings.factory.connections.add')}</Button>
       </div>
       {adding && <ConnectionDialog t={t} bots={bots} presetBotId={botId} onClose={() => setAdding(false)} port={port} />}
-      {asking && current && !editing && (
+      {current && (
         <BotReachConfirm
           t={t}
           connector={current}
           connectionName={current.name}
           botName={row.bot.name}
           refused={refused}
-          onCancel={() => setAsking(null)}
+          onCancel={() => ask(null)}
           onConfirm={() => void confirm()}
-          onEdit={() => setEditing(true)}
+          onEdit={() => { setEditingId(current.id); ask(null); }}
         />
       )}
-      {asking && current && editing && <ConnectionDialog t={t} bots={bots} editing={current} onClose={() => setEditing(false)} port={port} />}
+      {edited && <ConnectionDialog t={t} bots={bots} editing={edited} onClose={() => setEditingId(null)} port={port} />}
     </div>
   );
 }

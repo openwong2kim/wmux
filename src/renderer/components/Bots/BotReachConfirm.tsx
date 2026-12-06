@@ -50,16 +50,17 @@ export function BotReachConfirm({ t, connector, connectionName, botName, refused
 }): ReactElement {
   const { tone, rows } = connectorReachConfirm(connector);
   const advice = connectorReachAdvice(connector);
-  // Focus lands on the text, not a button: a stray Enter turns nothing on.
-  const textRef = useRef<HTMLDivElement>(null);
+  // Focus lands on Cancel: a stray Enter turns nothing on, and the focus
+  // trap's tab cycle starts from a control inside the dialog.
+  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <Dialog role="alertdialog" width={460} onClose={onCancel} initialFocusRef={textRef} data-testid="bot-reach-confirm">
+    <Dialog role="alertdialog" width={460} onClose={onCancel} initialFocusRef={cancelRef} data-testid="bot-reach-confirm">
       <DialogHeader
         title={t('botReach.title', { connection: connectionName, bot: botName })}
         description={tone === 'high' ? t('botReach.reachesFar') : undefined}
       />
       <DialogBody>
-        <div ref={textRef} tabIndex={-1} className="flex flex-col gap-3 outline-none">
+        <div className="flex flex-col gap-3">
           <ul className="m-0 list-none rounded-[12px] border border-[var(--line)] p-0" data-testid="bot-reach-rows">
             {rows.map((line, i) => {
               const { title, detail } = rowText(line, t, botName);
@@ -86,7 +87,7 @@ export function BotReachConfirm({ t, connector, connectionName, botName, refused
         {advice.open && advice.fixes.length > 0 && onEdit && (
           <Button size="md" variant="ghost" data-testid="bot-reach-edit" onClick={onEdit}>{t('botReach.edit')}</Button>
         )}
-        <Button size="md" variant="secondary" data-testid="bot-reach-cancel" onClick={onCancel}>{t('botReach.cancel')}</Button>
+        <Button ref={cancelRef} size="md" variant="secondary" data-testid="bot-reach-cancel" onClick={onCancel}>{t('botReach.cancel')}</Button>
         <Button size="md" variant="primary" data-testid="bot-reach-confirm-on" onClick={onConfirm}>{t('botReach.confirm', { bot: botName })}</Button>
       </DialogFooter>
     </Dialog>
