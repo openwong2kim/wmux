@@ -774,7 +774,16 @@ const BORROWED_SOURCES = [
       '  typed lines, a confirm with a tone, advice as a list of fixes, a copy\n' +
       '  id per line, and counting what cannot be read as reaching far.\n' +
       '  Retargeted onto connections ticked for a bot. wmux file:\n' +
-      '  src/shared/botReach.ts (it carries a header naming its source).',
+      '  src/shared/botReach.ts (it carries a header naming its source).\n' +
+      '- From src/shared/bots/bot-templates.ts and\n' +
+      '  src/shared/bots/bot-template-catalog/*.ts: thirteen of its bot\n' +
+      '  templates, retargeted as read-and-report recipes with the template\n' +
+      '  skills that suit each. wmux files: src/shared/botRecipes.ts, and the\n' +
+      '  recipe text in src/renderer/i18n/locales/en.ts, ko.ts, pl.ts and\n' +
+      '  zh.ts (the Korean, Polish and Chinese written for wmux).\n' +
+      '- From src/main/bots/bot-template-skills/*.ts: nine of its template\n' +
+      '  skills, reworded so that anything written or sent is drafted in the\n' +
+      '  chat. wmux file: src/shared/botTemplateSkills.ts.',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');
