@@ -59,6 +59,7 @@ import { registerRemoteAnswerTool, registerRemoteApproveTool, registerRemoteSpaw
 import { registerHandOutTools } from './handOut';
 import { registerLedgerUpdateTool, registerLedgerListTool, registerLedgerBrainUpdateTool } from './ledger';
 import { registerLeaseTool } from './leases';
+import { registerHistorySearchTool } from './historySearch';
 import { registerTaskFetchTool, registerTaskPushTool } from './taskPush';
 import { registerWorktaskTools } from './worktask';
 import { registerGitTools } from './git';
@@ -2563,6 +2564,16 @@ registerLeaseTool(server, {
   // pane (a shared Codex server without thread attribution) must not hold one.
   refuseUnattributed: () =>
     refuseUnattributedRemoteTaskCall('lease', 'it could hold or release a lease as another pane', 'use an agent that runs in this pane'),
+});
+
+// wmux_search_history: turns of this workspace's panes (src/mcp/historySearch.ts).
+registerHistorySearchTool(server, {
+  sendRpc: (method, params) => sendRpc(method, params),
+  resolveWorkspaceId: requireWorkspaceId,
+  // The workspace is the claim's, so a call the server cannot tie to its pane
+  // (a shared Codex server without thread attribution) must not search it.
+  refuseUnattributed: () =>
+    refuseUnattributedRemoteTaskCall('wmux_search_history', "it could read another pane's workspace history", 'use an agent that runs in this pane'),
 });
 
 // === Scheduled runs (src/mcp/automation.ts) — draft-only propose + redacted

@@ -13,7 +13,7 @@ export const PLUGIN_MANAGEMENT_IPC = {
  * over it, notifications carrying it, or screenshots. A plugin declaring none
  * of them cannot read terminal content.
  */
-export const TERMINAL_CONTENT_CAPABILITIES: readonly string[] = ['terminal.read', 'pane.search', 'notifications.read', 'computer.observe'];
+export const TERMINAL_CONTENT_CAPABILITIES: readonly string[] = ['terminal.read', 'pane.search', 'notifications.read', 'computer.observe', 'history.read'];
 
 /** Glyphs a catalog entry may name for its rail item and Plugins page tile. */
 export type UiPluginGlyph = 'office' | 'pulse' | 'files';

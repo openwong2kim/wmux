@@ -1,0 +1,229 @@
+// daemon.history.search: which panes a workspace's search reaches, the caps, and refs.
+import { describe, it, expect } from 'vitest';
+import { createHistoryRefCodec, createHistorySearch, type HistorySearchDeps } from '../historySearch';
+import { createSearchCursorCodec, SearchAdmission, SearchSlots, type HistoryEntry, type TurnSource } from '../../web/hostSearch';
+import { HISTORY_RESULT_BYTES, HISTORY_TURN_BYTES, type HistoryAnswer, type HistorySearchAnswer, type HistoryTurnAnswer } from '../../../shared/historySearch';
+import type { ManagedSession } from '../../DaemonSessionManager';
+import type { TurnEvent } from '../../../shared/transcript/turnEvents';
+
+const NOW = Date.parse('2026-12-06T12:00:00Z');
+
+function session(id: string, opts: { state?: string; createdAt?: string; cwd?: string; agent?: string; env?: Record<string, string> } = {}): ManagedSession {
+  return {
+    meta: {
+      id,
+      state: opts.state ?? 'attached',
+      env: opts.env ?? {},
+      lastActivity: '2026-12-06T11:00:00Z',
+      createdAt: opts.createdAt ?? '2026-12-06T10:00:00Z',
+      ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      lastDetectedAgent: opts.agent ?? 'claude',
+    },
+  } as unknown as ManagedSession;
+}
+
+const user = (id: string, text: string, ts = NOW - 1000): TurnEvent => ({ kind: 'user_text', id, text, ts } as TurnEvent);
+const said = (id: string, text: string, ts = NOW - 900): TurnEvent => ({ kind: 'assistant_text', id, text, ts } as TurnEvent);
+
+/** A transcript read newest page first, one event per line, line ends 100 apart. */
+function fileSource(events: TurnEvent[], pageSize = 1000): TurnSource {
+  const ends = events.map((_, i) => (i + 1) * 100);
+  let upto = events.length;
+  return {
+    kind: 'file',
+    next: () => {
+      const from = Math.max(0, upto - pageSize);
+      const page = { events: events.slice(from, upto), lineEnds: ends.slice(from, upto), bytes: (upto - from) * 100, done: from === 0 };
+      upto = from;
+      return page;
+    },
+    cursorFor: (lineEnd) => `web-cursor-${lineEnd}`,
+  };
+}
+
+function setup(over: Omit<Partial<HistorySearchDeps>, 'sessions'> & { transcripts?: Record<string, TurnEvent[]>; sessions?: ManagedSession[] } = {}) {
+  const transcripts = over.transcripts ?? {};
+  const sessions = over.sessions ?? [];
+  const slots = over.slots ?? new SearchSlots();
+  const refs = over.refs ?? createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW);
+  const handle = createHistorySearch({
+    sessions: () => sessions,
+    turns: async (id) => (transcripts[id] ? fileSource(transcripts[id]) : { kind: 'skip', reason: 'none' }),
+    history: over.history,
+    slots,
+    admission: over.admission ?? new SearchAdmission(() => NOW, 100, 1, 4),
+    refs,
+    now: () => NOW,
+  });
+  return { handle, slots, refs, sessions };
+}
+
+const scopeA = { workspaceId: 'ws-a', live: ['a1', 'brain-1'], closed: ['a-closed', 'b-live'] };
+const asSearch = (r: HistoryAnswer) => { expect(r.ok).toBe(true); return r as HistorySearchAnswer; };
+
+describe('history search scope', () => {
+  const sessions = [
+    session('a1'),
+    session('a-closed', { state: 'dead' }),
+    session('b-live'),
+    session('b1'),
+    session('brain-1'),
+  ];
+  const transcripts = Object.fromEntries(['a1', 'a-closed', 'b-live', 'b1', 'brain-1'].map((id) => [id, [user(`${id}-u`, `deploy token from ${id}`)]]));
+
+  it('reaches live panes and closed tombstones of the workspace, never another workspace or a brain pane', async () => {
+    const { handle } = setup({ sessions, transcripts });
+    const r = asSearch(await handle({ ...scopeA, query: 'deploy token', scope: 'turns' }));
+    expect(r.results.map((h) => h.paneId).sort()).toEqual(['a-closed', 'a1']);
+    // A "closed" id whose session is still live is somebody else's live pane.
+    expect(r.results.find((h) => h.paneId === 'b-live')).toBeUndefined();
+  });
+
+  it('a closed pane hit carries alive=false and a ref', async () => {
+    const { handle } = setup({ sessions, transcripts });
+    const r = asSearch(await handle({ ...scopeA, query: 'from a-closed' }));
+    expect(r.results).toHaveLength(1);
+    expect(r.results[0]).toMatchObject({ kind: 'turn', paneId: 'a-closed', alive: false });
+    expect(r.results[0].ref).toMatch(/^h1\./);
+  });
+
+  it("never returns another workspace's run history", async () => {
+    const history: HistoryEntry[] = [
+      { id: 'r1', sessionId: 'b1', workspace: 'B', agent: 'codex', at: NOW, summary: 'secret rollout plan' },
+      { id: 'r2', sessionId: 'a1', workspace: 'A', agent: 'claude', at: NOW, summary: 'rollout plan for A' },
+    ];
+    const { handle } = setup({ sessions, transcripts, history: () => history });
+    const r = asSearch(await handle({ ...scopeA, query: 'rollout plan', scope: 'sessions' }));
+    expect(r.results.map((h) => h.paneId)).toEqual(['a1']);
+  });
+
+  it('caps the count and the UTF-8 bytes, with long cwds and multibyte snippets', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => session(`m${i}`, { cwd: `/${'디렉터리'.repeat(400)}/${'😀'.repeat(300)}${i}`, agent: '에이전트'.repeat(100) }));
+    const big = Object.fromEntries(many.map((s) => [s.meta.id, [user(`${s.meta.id}-u`, `${'한글 😀 '.repeat(60)}needle ${'한글 😀 '.repeat(60)}`)]]));
+    const { handle } = setup({ sessions: many, transcripts: big });
+    const ids = many.map((s) => s.meta.id);
+    const capped = asSearch(await handle({ workspaceId: 'ws-a', live: ids, closed: [], query: 'needle', limit: 50 }));
+    // Twenty hits of this size exceed the byte cap, so fewer come back.
+    expect(capped.results.length).toBeLessThan(20);
+    expect(capped.results.length).toBeGreaterThan(0);
+    expect(capped.truncated).toBe(true);
+    const bytes = Buffer.byteLength(JSON.stringify(capped), 'utf8');
+    expect(bytes).toBeLessThanOrEqual(HISTORY_RESULT_BYTES);
+    for (const hit of capped.results) {
+      expect(hit.cwd!.length).toBeLessThanOrEqual(512);
+      expect(hit.title.length).toBeLessThanOrEqual(200);
+      expect(Buffer.from(hit.snippet, 'utf8').toString('utf8')).toBe(hit.snippet);
+    }
+    const few = asSearch(await handle({ workspaceId: 'ws-a', live: ids, closed: [], query: 'needle', limit: 3 }));
+    expect(few.results).toHaveLength(3);
+  });
+
+  it('refuses a malformed scope and a call with both or neither of query and ref', async () => {
+    const { handle } = setup({ sessions, transcripts });
+    expect(await handle({ workspaceId: 'ws-a', live: 'a1', query: 'xx' })).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+    expect(await handle({ ...scopeA })).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+    expect(await handle({ ...scopeA, query: 'xx', ref: 'h1.x.y' })).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+  });
+});
+
+describe('history refs', () => {
+  const conversation = [
+    user('u1', 'first question'),
+    said('a1', 'first answer'),
+    user('u2', 'how do we rotate the signing key?'),
+    said('a2', 'Rotate it with\nwmux keys rotate'),
+    said('a3', 'then restart the daemon'),
+    user('u3', 'thanks'),
+  ];
+  const sessions = [session('a1'), session('a-closed', { state: 'dead' })];
+
+  async function refFor(handle: ReturnType<typeof setup>['handle'], query: string) {
+    const r = asSearch(await handle({ ...scopeA, query, scope: 'turns' }));
+    expect(r.results[0]?.ref).toBeDefined();
+    return r.results[0].ref!;
+  }
+
+  it('reads the whole turn back, from its user message to the next one, line breaks kept', async () => {
+    const { handle } = setup({ sessions, transcripts: { 'a-closed': conversation } });
+    const ref = await refFor(handle, 'wmux keys rotate');
+    const turn = (await handle({ ...scopeA, ref })) as HistoryTurnAnswer;
+    expect(turn).toMatchObject({ ok: true, mode: 'turn', paneId: 'a-closed', alive: false, truncated: false, startsEarlier: false });
+    expect(turn.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'how do we rotate the signing key?'],
+      ['assistant', 'Rotate it with\nwmux keys rotate'],
+      ['assistant', 'then restart the daemon'],
+    ]);
+  });
+
+  it('cuts a long turn at the byte cap on a code point boundary', async () => {
+    const long = [user('u1', 'tell me'), said('a1', `needle ${'😀'.repeat(HISTORY_TURN_BYTES)}`)];
+    const { handle } = setup({ sessions, transcripts: { a1: long } });
+    const turn = (await handle({ ...scopeA, ref: await refFor(handle, 'needle') })) as HistoryTurnAnswer;
+    expect(turn.truncated).toBe(true);
+    const total = turn.messages.reduce((n, m) => n + Buffer.byteLength(m.text, 'utf8'), 0);
+    expect(total).toBeLessThanOrEqual(HISTORY_TURN_BYTES);
+    expect(turn.messages[1].text.endsWith('\ud83d')).toBe(false);
+  });
+
+  it('refuses a ref used from another workspace', async () => {
+    const { handle } = setup({ sessions, transcripts: { a1: conversation } });
+    const ref = await refFor(handle, 'wmux keys rotate');
+    expect(await handle({ workspaceId: 'ws-b', live: ['a1'], closed: [], ref })).toMatchObject({ ok: false, error: { code: 'NOT_IN_SCOPE' } });
+  });
+
+  it('refuses a ref signed with another key, a forged one, an expired one and a web search cursor', async () => {
+    const { handle } = setup({ sessions, transcripts: { a1: conversation } });
+    const other = createHistoryRefCodec(Buffer.alloc(32, 2), () => NOW);
+    const foreign = other.encode({ w: 'ws-a', s: 'a1', c: Date.parse('2026-12-06T10:00:00Z'), e: 'a2', p: 400 });
+    const expired = createHistoryRefCodec(Buffer.alloc(32, 1), () => NOW - 25 * 60 * 60 * 1000)
+      .encode({ w: 'ws-a', s: 'a1', c: Date.parse('2026-12-06T10:00:00Z'), e: 'a2', p: 400 });
+    const genuine = await refFor(handle, 'wmux keys rotate');
+    const [, payload, mac] = genuine.split('.');
+    const edited = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    edited.w = 'ws-a';
+    edited.s = 'a-closed';
+    const forged = `h1.${Buffer.from(JSON.stringify(edited)).toString('base64url')}.${mac}`;
+    const webCodec = createSearchCursorCodec(Buffer.alloc(32, 1));
+    const webCursor = webCodec.encode({ query: 'rotate', scopes: ['turns'], limit: 10, cursor: null },
+      { at: NOW, order: 0, sessionId: 'a1', kind: 'turn', pos: 400, id: 'a2' });
+    for (const ref of [foreign, expired, forged, webCursor, `h1.${webCursor}`, 'x'.repeat(2000)]) {
+      expect(await handle({ ...scopeA, ref })).toMatchObject({ ok: false, error: { code: 'STALE_REF' } });
+    }
+  });
+
+  it('refuses a ref whose pane id now names a new pane', async () => {
+    const first = setup({ sessions: [session('a1', { createdAt: '2026-12-06T10:00:00Z' })], transcripts: { a1: conversation } });
+    const ref = await refFor(first.handle, 'wmux keys rotate');
+    const again = setup({ sessions: [session('a1', { createdAt: '2026-12-06T11:30:00Z' })], transcripts: { a1: conversation }, refs: first.refs });
+    expect(await again.handle({ ...scopeA, ref })).toMatchObject({ ok: false, error: { code: 'NOT_IN_SCOPE' } });
+  });
+
+  it('answers stale-ref when the turn moved', async () => {
+    const transcripts: Record<string, TurnEvent[]> = { a1: conversation };
+    const { handle } = setup({ sessions, transcripts });
+    const ref = await refFor(handle, 'wmux keys rotate');
+    transcripts.a1 = [user('u0', 'inserted'), ...conversation];
+    expect(await handle({ ...scopeA, ref })).toMatchObject({ ok: false, error: { code: 'STALE_REF' } });
+  });
+});
+
+describe('history search admission', () => {
+  it('shares the daemon-wide slots with the web search: two running web searches leave none', async () => {
+    const slots = new SearchSlots();
+    const { handle } = setup({ sessions: [session('a1')], transcripts: { a1: [user('u', 'needle')] }, slots });
+    expect(slots.take()).toBe(true);
+    expect(slots.take()).toBe(true);
+    expect(await handle({ ...scopeA, query: 'needle' })).toMatchObject({ ok: false, error: { code: 'BUSY' } });
+    slots.release();
+    expect(asSearch(await handle({ ...scopeA, query: 'needle' })).results).toHaveLength(1);
+    expect(slots.inFlight).toBe(1);
+  });
+
+  it('limits how often one workspace searches', async () => {
+    const { handle } = setup({ sessions: [session('a1')], transcripts: { a1: [user('u', 'needle')] }, admission: new SearchAdmission(() => NOW, 1, 60_000, 1) });
+    expect((await handle({ ...scopeA, query: 'needle' })).ok).toBe(true);
+    expect(await handle({ ...scopeA, query: 'needle' })).toMatchObject({ ok: false, error: { code: 'BUSY' } });
+    expect((await handle({ workspaceId: 'ws-b', live: ['a1'], closed: [], query: 'needle' })).ok).toBe(true);
+  });
+});
+

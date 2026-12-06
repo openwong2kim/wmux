@@ -361,6 +361,8 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'lease.claim',
   'lease.release',
   'lease.list',
+  // wmux_search_history (full + core): the workspace comes from the pane claim.
+  'history.search',
   // task_push (every profile): a worker publishes its own task branch; the
   // handler resolves task, branch and remote from the caller's pane.
   'task.push',

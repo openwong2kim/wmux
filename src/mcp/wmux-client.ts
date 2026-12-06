@@ -209,6 +209,8 @@ const IDENTITY_FREE_BROWSER_METHODS: ReadonlySet<string> = new Set(['browser.nav
  *   (remoteTaskCaller.ts), before anything reaches the daemon.
  * - `lease.claim`, `lease.release`: `holderOf` (lease.rpc.ts), before
  *   anything reaches the daemon.
+ * - `history.search`: `claimedPane` (history.rpc.ts), before anything
+ *   reaches the daemon.
  * Methods that never read the claim (`channel.*`, `ledger.*`, …) are never
  * refused for one, so they are not here.
  */
@@ -216,6 +218,7 @@ const CLAIM_GATED_METHODS: ReadonlySet<string> = new Set([
   'a2a.task.query', 'a2a.task.update', 'a2a.task.send', 'a2a.task.cancel', 'a2a.broadcast',
   'a2a.remote.answer', 'a2a.remote.approve',
   'lease.claim', 'lease.release',
+  'history.search',
 ]);
 
 /** Whether main refuses `method` for a dead claim before it acts (see above). */

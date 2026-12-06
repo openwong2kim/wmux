@@ -28,7 +28,6 @@ import { listFolders, FolderBrowseError, homeIsBrowsable } from './phoneFolders'
 import {
   createSearchCursorCodec,
   joinWrappedRows,
-  MAX_CONCURRENT_SEARCHES,
   parseSearchRequest,
   runSearch,
   ScrollbackExtractions,
@@ -36,6 +35,7 @@ import {
   SearchAdmission,
   SearchError,
   searchForbidden,
+  SearchSlots,
   type SearchPane,
   type SearchRequest,
   type SearchScope,
@@ -935,6 +935,12 @@ interface WebTerminalServerDeps {
    */
   gateConfig?: () => { gatedTools: string[] };
   /**
+   * The daemon-wide search slots, shared with the MCP history search so the
+   * two together never run more than MAX_CONCURRENT_SEARCHES. Absent → this
+   * server counts its own.
+   */
+  searchSlots?: SearchSlots;
+  /**
    * Phone channel Inbox (contract §9) — the daemon's channel service, adapted to the
    * phone projection. Optional like `approvals`: a daemon that did not wire it
    * (or a unit test that does not care) still serves every other route, and
@@ -1593,7 +1599,7 @@ export class WebTerminalServer {
   private readonly scrollbackText = new ScrollbackTextCache();
   private readonly scrollbackExtractions = new ScrollbackExtractions();
   private readonly searchAdmission = new SearchAdmission(() => this.now());
-  private searchesInFlight = 0;
+  private readonly ownSearchSlots = new SearchSlots();
   /** Last GOOD desktop sidebar snapshot and when it was taken. */
   private desktopSidebarCache: { at: number; value: PhoneSidebarSnapshot } | null = null;
   /** The one background refresh in flight, and when it started. */
@@ -4117,7 +4123,8 @@ export class WebTerminalServer {
     }
     const allowTranscript = this.opts?.allowTranscript === true;
     if (searchForbidden(request.scopes, allowTranscript)) return this.json(res, 403, { error: 'transcript-disabled' }, noStore);
-    if (this.searchesInFlight >= MAX_CONCURRENT_SEARCHES) {
+    const slots = this.deps.searchSlots ?? this.ownSearchSlots;
+    if (slots.inFlight >= slots.max) {
       return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': '1' });
     }
     // Take the slots only after the synchronous pane listing: a throw there
@@ -4130,7 +4137,7 @@ export class WebTerminalServer {
     if (!admitted.ok) {
       return this.json(res, 429, { error: 'search-busy' }, { ...noStore, 'Retry-After': String(admitted.retryAfterSec) });
     }
-    this.searchesInFlight += 1;
+    slots.take();
     // Before the answer, a close means the phone gave up: stop reading.
     let gone = false;
     res.on('close', () => { gone = true; });
@@ -4176,7 +4183,7 @@ export class WebTerminalServer {
       .then((body) => { if (!gone) this.json(res, 200, body, noStore); })
       .catch((err: unknown) => this.failRequest(res, err))
       .finally(() => {
-        this.searchesInFlight -= 1;
+        slots.release();
         this.searchAdmission.release(caller);
       });
   }

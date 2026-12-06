@@ -57,7 +57,10 @@ import { MOA_PROMPTS_FILE, parseNotedPrompts, type NotedPrompt } from '../shared
 import { coercePhoneDecisions } from './approvals/decisionConfig';
 import { createOpenCodeDecisions } from './approvals/openCodeDecisions';
 import { isNativeDecision } from './approvals/types';
-import { SCROLLBACK_ROWS, joinWrappedRows } from './web/hostSearch';
+import { SCROLLBACK_ROWS, joinWrappedRows, SearchAdmission, SearchSlots } from './web/hostSearch';
+import { resolveTurnSource } from './web/hostSearchSources';
+import { createHistoryRefCodec, createHistorySearch } from './history/historySearch';
+import { DAEMON_HISTORY_SEARCH } from '../shared/historySearch';
 import { recoveryCwd, isWslShell, isWslCwdMissingError, type WslTarget } from '../shared/wsl';
 import { isUncOrDevicePath } from '../shared/cwdShape';
 import fs from 'node:fs';
@@ -273,7 +276,7 @@ import { createPromoteOnce, type PromoteResult } from './promoteOnce';
 import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
 import { isWslDistroSpawnArgs } from '../shared/wslDistro';
 import { gitDirMapperFor, gitWatchCwdFor } from './gitWatchCwd';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { monitorEventLoopDelay, performance as nodePerformance } from 'node:perf_hooks';
 import { DAEMON_EXIT_ALREADY_RUNNING, ENV_KEYS, dataSuffix, getWmuxHomeDir, isBrainPty } from '../shared/constants';
 import { toResumeCommand, resumeGrammarFor, resumeOfferForRecovered, mergeResumeBinding, isProvisionalCapture, hasAuthoritativeTranscript, transcriptRelocated, normalizeResumeCwd, isUsableResumeBinding, isPlausibleResumeSessionId } from '../shared/agentResume';
@@ -471,6 +474,8 @@ function phoneDecisionForms(): DecisionFormKind[] {
 function getRunHistory(): RunHistoryStore {
   return runHistory ??= new RunHistoryStore(getWmuxDir());
 }
+// One count of running searches for the web route and the MCP history search.
+const searchSlots = new SearchSlots();
 function recordHistory(work: (store: RunHistoryStore) => void): void {
   try { work(getRunHistory()); }
   catch (error) { log('warn', 'Phone run history could not be saved:', error); }
@@ -1154,6 +1159,7 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         // Guest bots: injected at both construction sites, like the roster.
         guests: getGuestBotStore(),
         runHistory: getRunHistory,
+        searchSlots,
         turnFailure: (id) => sessionManager.getSession(id)?.bridge.getLastFailure(),
         inputReceipts: getInputReceipts,
         phoneWorktrees: () => getPhoneWorktrees(sessionManager),
@@ -4166,6 +4172,7 @@ function registerRpcHandlers(
       // Guest bots: injected at both construction sites, like the roster.
       guests: getGuestBotStore(),
       runHistory: getRunHistory,
+      searchSlots,
       turnFailure: (id) => sessionManager.getSession(id)?.bridge.getLastFailure(),
       inputReceipts: getInputReceipts,
       phoneWorktrees: () => getPhoneWorktrees(sessionManager),
@@ -5230,6 +5237,22 @@ function registerRpcHandlers(
     const token = typeof params['token'] === 'string' ? params['token'] : '';
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
     return { ok: unsentPasteHolds?.record(id, 'main delivery') === true };
+  });
+
+  // wmux_search_history (history/historySearch.ts): main resolves the
+  // caller's workspace and sends the pane ids in it; only main may call.
+  const historySearch = createHistorySearch({
+    sessions: () => sessionManager.listManagedSessions(),
+    turns: (id) => resolveTurnSource(id, chatBridge, transcriptProjector),
+    history: () => getRunHistory().list(0, 1000).entries,
+    slots: searchSlots,
+    admission: new SearchAdmission(() => Date.now()),
+    refs: createHistoryRefCodec(randomBytes(32)),
+    now: () => Date.now(),
+  });
+  pipeServer.onRpc(DAEMON_HISTORY_SEARCH, async (params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, DAEMON_HISTORY_SEARCH)) return { ok: false, error: { code: 'NOT_AUTHORIZED', message: 'not allowed' } };
+    return historySearch(params);
   });
 
   desktopPhoneBridge ??= new DesktopPhoneBridge((id,event) => pipeServer.sendTo(id,event));

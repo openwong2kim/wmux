@@ -312,6 +312,24 @@ export class SearchAdmission {
   get size(): number { return this.callers.size; }
 }
 
+/**
+ * The daemon-wide count of searches running at once, shared by every caller
+ * that runs one (the web route and the MCP history search), so neither can
+ * hold more than MAX_CONCURRENT_SEARCHES between them.
+ */
+export class SearchSlots {
+  private running = 0;
+  constructor(readonly max = MAX_CONCURRENT_SEARCHES) {}
+  /** Takes a slot; false when every slot is in use. */
+  take(): boolean {
+    if (this.running >= this.max) return false;
+    this.running += 1;
+    return true;
+  }
+  release(): void { this.running = Math.max(0, this.running - 1); }
+  get inFlight(): number { return this.running; }
+}
+
 // --- ordering and the cursor ------------------------------------------------
 
 /**
