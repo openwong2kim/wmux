@@ -35,7 +35,7 @@ import type { ProcessTreeEntry } from '../../AgentProcessTracker';
 import type { AgentStopResult } from '../../agentStop';
 import type { ResumeBinding } from '../../../shared/agentResume';
 import type { ChatSkillCatalog } from '../../../shared/transcript/chatSkills';
-import type { ChatPaneState } from '../../../shared/chatv2/paneState';
+import type { ChatPaneEdge, ChatPaneState } from '../../../shared/chatv2/paneState';
 
 /** The push's DaemonEvent type, checked against the union in shared/rpc.ts. */
 export const CHATV2_DAEMON_EVENT: DaemonEvent['type'] = CHATV2_PUSH_EVENT;
@@ -320,7 +320,7 @@ export interface ChatV2HostDeps {
 
 export interface ChatV2Host {
   /** #3275 — each pane's chat state as it changes (and while a turn runs); see host.ts onPaneState. */
-  onPaneState(listener: (state: ChatPaneState, changed: boolean) => void): () => void;
+  onPaneState(listener: (state: ChatPaneState, edge: ChatPaneEdge) => void): () => void;
   /** #3275 — every pane a live chat holds, with its state, once the records are loaded. */
   paneStates(): Promise<ChatPaneState[]>;
   /** Run one first-party RPC. Params are already validated by `parseChatV2Params`. */

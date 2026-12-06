@@ -261,7 +261,7 @@ import { raceDaemonShutdown } from './daemonShutdownRace';
 import { migrateScrollbackOnce } from './scrollback/legacyMigration';
 import { DaemonNotificationRouter } from './notification/DaemonNotificationRouter';
 import { resyncAfterResubscribe, serialResync, type DaemonSessionRow } from './notification/resubscribeResync';
-import { markRendererNotificationListenerNotReady } from './notification/rendererNotificationReadiness';
+import { markRendererNotificationListenerNotReady, onRendererNotificationListenerReady } from './notification/rendererNotificationReadiness';
 import { RemoteInboxBridge } from './lanlink/RemoteInboxBridge';
 import { RemoteA2aBridge, rendererReadyProbe } from './a2a/RemoteA2aBridge';
 import { CompanyReleaseBridge, CompanySlotGate, readCompanyWorkingSeats, type CompanyReleaseMark } from './a2a/CompanyReleaseBridge';
@@ -3613,6 +3613,9 @@ app.on('ready', async () => {
     }
   };
   pushHydratedPaneLabels();
+  // #3275 — a (re)loaded renderer starts with empty pane maps: the chats' states again, once its
+  // metadata listener is live (it confirms in the same effect that subscribes).
+  onRendererNotificationListenerReady(() => { void daemonNotificationRouter?.replayChatPaneStates(); });
   mainWindow.webContents.once('did-finish-load', pushHydratedPaneLabels);
 
   // Final-review follow-up (P0-1): wire pane lifecycle into MetadataStore.
@@ -3881,8 +3884,6 @@ function adoptMainWindow(win: BrowserWindow): void {
   win.webContents.on('did-finish-load', () => {
     didFailLoadCount = 0; // 로드 성공 — 백오프 카운터 리셋
     console.log('[Main] Page loaded successfully');
-    // #3275 — a reloaded renderer starts with empty pane maps: the chats' states again.
-    void daemonNotificationRouter?.replayChatPaneStates();
   });
 }
 

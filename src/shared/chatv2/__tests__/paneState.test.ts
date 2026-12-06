@@ -32,7 +32,16 @@ describe('chatPaneStatus', () => {
     expect(chatPaneStatus(binding({ status: 'idle' }), 'idle')).toBe('idle');
   });
 
-  it('announces needs-you, finished and error only', () => {
-    expect(['running', 'idle', 'awaiting_input', 'complete', 'error'].filter((s) => chatStatusAnnounced(s as never))).toEqual(['awaiting_input', 'complete', 'error']);
+  it('a turn the person stopped settles at rest, as a terminal agent\'s interrupt does', () => {
+    expect(chatPaneStatus(binding({ status: 'idle', lastOutcome: 'interrupted' }), 'running')).toBe('idle');
+  });
+
+  it('announces needs-you, and the end of a turn that ran or waited; not a driver failing outside a turn', () => {
+    expect(['running', 'idle', 'awaiting_input', 'complete', 'error'].filter((s) => chatStatusAnnounced(s as never, 'running'))).toEqual(['awaiting_input', 'complete', 'error']);
+    expect(chatStatusAnnounced('error', 'awaiting_input')).toBe(true);
+    expect(chatStatusAnnounced('error', 'idle')).toBe(false);
+    expect(chatStatusAnnounced('error', undefined)).toBe(false);
+    expect(chatStatusAnnounced('error', 'complete')).toBe(false);
+    expect(chatStatusAnnounced('awaiting_input', undefined)).toBe(true);
   });
 });

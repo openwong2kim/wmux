@@ -88,6 +88,32 @@ describe('DaemonNotificationRouter — a chat pane\'s state (#3275)', () => {
     expect(mocks.dispatchNotification).toHaveBeenCalledTimes(1);
   });
 
+  it('a replay brings back what holds the pane, not a finished turn\'s attention; a chat that waits still does', async () => {
+    const { router } = routerRig({ ok: true, panes: [
+      { paneId: PTY, agent: 'codex', status: 'complete', holds: true },
+      { paneId: 'chat-pane-3', agent: 'claude', status: 'awaiting_input', holds: true },
+    ] });
+    await router.replayChatPaneStates();
+    const all = mocks.broadcastMetadataUpdate.mock.calls.map(([, p]) => p as Record<string, unknown>);
+    expect(all).toEqual([
+      { ptyId: PTY, agentStatus: 'idle', agentName: 'Codex CLI', agentSlug: 'codex', chatHolds: 'codex', daemonTurnOpen: false },
+      { ptyId: 'chat-pane-3', agentStatus: 'awaiting_input', agentName: 'Claude Code', agentSlug: 'claude', chatHolds: 'claude', daemonTurnOpen: false },
+    ]);
+    expect(mocks.dispatchNotification).not.toHaveBeenCalled();
+  });
+
+  it('a replay answer older than a live event that landed meanwhile is not applied', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { router, daemon, chat } = routerRig();
+    (daemon.rpc as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    chat('running');
+    const replay = router.replayChatPaneStates();
+    chat('complete', { decision: 'emit' });
+    answer({ ok: true, panes: [{ paneId: PTY, agent: 'codex', status: 'running', holds: true }] });
+    await replay;
+    expect(patches().map((p) => p.agentStatus)).toEqual(['running', 'complete']);
+  });
+
   it('the replay is metadata only, and lets go of a pane the daemon no longer reports', async () => {
     const { router, daemon, chat } = routerRig({ ok: true, panes: [{ paneId: 'chat-pane-2', agent: 'claude', status: 'idle', holds: true }] });
     chat('running');

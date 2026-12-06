@@ -19,6 +19,12 @@ export interface ChatPaneState {
   holds: boolean;
 }
 
+/** What a published pane state is: a change (`changed`), and whether it is announced. */
+export interface ChatPaneEdge {
+  changed: boolean;
+  announce: boolean;
+}
+
 /**
  * Main → daemon, first-party: every pane a chat holds, with its state
  * (`{}` → `{ ok: true, panes: ChatPaneState[] }`). Main replays it into pane
@@ -46,13 +52,21 @@ export function chatPaneStatus(binding: ChatV2Binding | null | undefined, prev: 
     case 'idle': status = 'idle'; break;
     case 'handed-off': return null;
   }
+  // A turn the person stopped settles, as a terminal agent's interrupt does: nothing to announce.
+  if (status === 'idle' && binding.lastOutcome === 'interrupted') return 'idle';
   if (status === 'idle' && (prev === 'running' || prev === 'awaiting_input' || prev === 'complete')) status = 'complete';
   // The host drops the outcome when the next turn starts.
   if (binding.lastOutcome === 'failed' && (status === 'complete' || (status === 'idle' && prev === 'error'))) status = 'error';
   return status;
 }
 
-/** The statuses whose arrival is announced (toast, sound, OS notification), as a terminal agent's are. */
-export function chatStatusAnnounced(status: AgentStatus): boolean {
-  return status === 'awaiting_input' || status === 'complete' || status === 'error';
+/**
+ * Whether a change from `prev` to `status` is announced (toast, sound, OS
+ * notification), as a terminal agent's turn is: needs-you, and the end of a
+ * turn that ran or waited (finished, or failed). A driver failing to start or
+ * exiting between turns is no turn's end. Pure.
+ */
+export function chatStatusAnnounced(status: AgentStatus, prev: AgentStatus | undefined): boolean {
+  if (status === 'awaiting_input') return true;
+  return (status === 'complete' || status === 'error') && (prev === 'running' || prev === 'awaiting_input');
 }

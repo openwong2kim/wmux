@@ -109,7 +109,7 @@ import { AwaitingScreenVerifier, AWAITING_NARROW_DIALOG_COLS, questionInFlight, 
 import { screenBlocksChatSend, screenShowsAgentDialog, screenShowsActiveDialog, screenShowsPermissionDialog, screenShowsRunningTurn, titleShowsRunningTurn } from './transcript/chatScreenGate';
 import { claudeComposerEmpty, claudeComposerUnseen, claudeComposerVisible } from './transcript/deliverChatPrompt';
 import { CHATV2_LAUNCH_ALLOWED_RPC } from '../shared/chatv2/ipc';
-import { CHATV2_PANE_STATES_RPC, chatStatusAnnounced } from '../shared/chatv2/paneState';
+import { CHATV2_PANE_STATES_RPC } from '../shared/chatv2/paneState';
 import { isPaneMoving } from './chat/v2/paneClaims';
 import { ApprovalPushRouter } from './push/approvalPushRouter';
 import { BotApprovalPushRouter } from './push/botApprovalPush';
@@ -5400,7 +5400,7 @@ function registerRpcHandlers(
     // agents use (shared/chatv2/paneState.ts), whether or not a view shows it.
     // Only a change into needs-you, finished or error is announced (`decision: 'emit'`), as a terminal
     // agent's turn is; `source: 'chat'` tells main to present it without its hook/detector arbitration.
-    host.onPaneState((state, changed) => {
+    host.onPaneState((state, edge) => {
       const status: AgentStatus = state.holds ? state.status : 'idle';
       const agent = agentRow(state.agent)?.display ?? state.agent;
       pipeServer.broadcast({ type: 'agent.event', sessionId: state.paneId, data: {
@@ -5408,7 +5408,7 @@ function registerRpcHandlers(
         status,
         message: CHAT_PANE_MESSAGE[status] ?? '',
         source: 'chat',
-        decision: changed && state.holds && chatStatusAnnounced(status) ? 'emit' : 'internal',
+        decision: edge.announce ? 'emit' : 'internal',
         chatAgent: state.agent,
         chatHolds: state.holds,
       } });

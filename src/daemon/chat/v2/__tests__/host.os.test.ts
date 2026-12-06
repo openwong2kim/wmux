@@ -1112,12 +1112,13 @@ describe('chat v2 host: Stop always ends the turn', () => {
 });
 
 describe('chat v2 host: pane state (#3275)', () => {
-  type Seen = ChatPaneState & { changed: boolean };
+  type Seen = ChatPaneState & { changed: boolean; announce: boolean };
   const watch = (r: Rig): Seen[] => {
     const seen: Seen[] = [];
-    r.host.onPaneState((state, changed) => { seen.push({ ...state, changed }); });
+    r.host.onPaneState((state, edge) => { seen.push({ ...state, ...edge }); });
     return seen;
   };
+  const announced = (seen: Seen[]) => seen.filter((s) => s.announce).map((s) => s.status);
   const changes = (seen: Seen[]) => seen.filter((s) => s.changed).map((s) => `${s.status}${s.holds ? '' : ':released'}`);
 
   it('publishes each change of a turn once: idle, running, needs-you, finished', async () => {
@@ -1133,6 +1134,7 @@ describe('chat v2 host: pane state (#3275)', () => {
     await tick(150);
     // The card is settled as the turn ends, a moment before the turn's own end.
     expect(changes(seen)).toEqual(['idle', 'running', 'awaiting_input', 'running', 'complete']);
+    expect(announced(seen)).toEqual(['awaiting_input', 'complete']);
     expect(seen.every((s) => s.paneId === PANE && s.agent === 'claude' && s.holds)).toBe(true);
     expect(await r.host.paneStates()).toEqual([{ paneId: PANE, agent: 'claude', status: 'complete', holds: true }]);
     await r.host.dispose();
@@ -1150,7 +1152,23 @@ describe('chat v2 host: pane state (#3275)', () => {
     r.clock.now += CHATV2_RUNNING_REFRESH_MS + 1;
     delta('b');
     await tick(150);
-    expect(seen.slice(before)).toEqual([{ paneId: PANE, agent: 'claude', status: 'running', holds: true, changed: false }]);
+    expect(seen.slice(before)).toEqual([{ paneId: PANE, agent: 'claude', status: 'running', holds: true, changed: false, announce: false }]);
+    await r.host.dispose();
+  });
+
+  it('a driver that dies after its turn ended is an error at rest, not announced as a failed turn', async () => {
+    const r = rig();
+    const seen = watch(r);
+    await created(r);
+    await sent(r);
+    r.fake().result();
+    await until(() => r.host.statusForPane(PANE) === 'idle');
+    await tick(150);
+    await r.fake().exit(1, null);
+    await until(() => r.host.statusForPane(PANE) === 'stopped');
+    await tick(50);
+    expect(changes(seen)).toEqual(['idle', 'running', 'complete', 'error']);
+    expect(announced(seen)).toEqual(['complete']);
     await r.host.dispose();
   });
 

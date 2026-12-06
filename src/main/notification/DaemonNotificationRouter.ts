@@ -44,7 +44,7 @@ import { agentDisplayToSlug } from '../pty/AgentDetector';
 import type { ChannelMessage } from '../../shared/channels';
 import type { ShellPromptChange } from '../../shared/shellPrompt';
 import type { ChatV2Agent } from '../../shared/chatv2/ipc';
-import { CHATV2_PANE_STATES_RPC, chatStatusAnnounced, type ChatPaneState } from '../../shared/chatv2/paneState';
+import { CHATV2_PANE_STATES_RPC, type ChatPaneState } from '../../shared/chatv2/paneState';
 import { agentRow } from '../../shared/agentIdentity';
 import { noteShellPrompt } from '../shellPrompt/shellPromptMirror';
 
@@ -272,6 +272,8 @@ export class DaemonNotificationRouter {
    * edges are not the chat's, and must not settle or clear what it reports.
    */
   private readonly chatHeldPanes = new Set<string>();
+  /** #3275 — live chat events per pane: a replay answer older than one of them is not applied. */
+  private readonly chatEventCount = new Map<string, number>();
 
   /** Whether a chat-v2 chat holds the pane (its pane state). */
   isChatHeld(ptyId: string): boolean {
@@ -284,21 +286,26 @@ export class DaemonNotificationRouter {
    * needs-you, finished or error, the notification path under the same rules
    * and settings (`announce`). A chat that lets go of the pane clears it.
    */
-  private applyChatPaneState(ptyId: string, state: Omit<ChatPaneState, 'paneId'>, announce: { message: string } | null): void {
+  private applyChatPaneState(ptyId: string, state: Omit<ChatPaneState, 'paneId'>, announce: { message: string } | null, replayed = false): void {
     const win = this.getWindow();
     const name = agentRow(state.agent)?.display ?? state.agent;
+    // A replay restores what holds the pane and its turn, not a turn's end the person may have seen already:
+    // finished or failed reads as at rest. A chat that waits on them still does.
+    const status: AgentStatus = !state.holds ? 'idle'
+      : replayed && (state.status === 'complete' || state.status === 'error') ? 'idle' : state.status;
     if (state.holds) this.chatHeldPanes.add(ptyId);
     else this.chatHeldPanes.delete(ptyId);
     this.forgetEndedTurn(ptyId);
     broadcastMetadataUpdate(win, {
       ptyId,
-      agentStatus: state.holds ? state.status : 'idle',
+      agentStatus: status,
       ...(state.holds ? { agentName: name, agentSlug: state.agent } : {}),
       chatHolds: state.holds ? state.agent : '',
-      daemonTurnOpen: state.holds && state.status === 'running',
+      daemonTurnOpen: state.holds && status === 'running',
     });
     if (state.holds) this.lastAgentNameByPty.set(ptyId, name);
-    if (!announce || !state.holds || !chatStatusAnnounced(state.status)) return;
+    // The daemon decided (ChatPaneEdge.announce): needs-you, or the end of a turn that ran or waited.
+    if (!announce || !state.holds || !CHAT_NOTIFICATION_BODY[state.status]) return;
     this.lastAgentEventAt.set(ptyId, Date.now());
     dispatchNotification(
       win,
@@ -320,6 +327,9 @@ export class DaemonNotificationRouter {
    */
   async replayChatPaneStates(): Promise<void> {
     let panes: ChatPaneState[];
+    // A live event that lands while the answer is on its way is newer than it (both can arrive in one read).
+    const seen = new Map(this.chatEventCount);
+    const newer = (ptyId: string): boolean => (this.chatEventCount.get(ptyId) ?? 0) !== (seen.get(ptyId) ?? 0);
     try {
       const reply = (await this.daemonClient.rpc(CHATV2_PANE_STATES_RPC, {}, { timeoutMs: 5_000 })) as { ok?: unknown; panes?: unknown } | null;
       if (!reply || reply.ok !== true || !Array.isArray(reply.panes)) return;
@@ -331,9 +341,9 @@ export class DaemonNotificationRouter {
     }
     const held = new Set(panes.map((p) => p.paneId));
     for (const ptyId of [...this.chatHeldPanes]) {
-      if (!held.has(ptyId)) this.applyChatPaneState(ptyId, { agent: 'claude', status: 'idle', holds: false }, null);
+      if (!held.has(ptyId) && !newer(ptyId)) this.applyChatPaneState(ptyId, { agent: 'claude', status: 'idle', holds: false }, null, true);
     }
-    for (const pane of panes) this.applyChatPaneState(pane.paneId, pane, null);
+    for (const pane of panes) if (!newer(pane.paneId)) this.applyChatPaneState(pane.paneId, pane, null, true);
   }
   /**
    * #2673 — panes whose daemon turn ended while they were still printing. The
@@ -838,6 +848,7 @@ export class DaemonNotificationRouter {
         if ((ev as { source?: unknown }).source === 'chat') {
           const chat = ev as unknown as ChatAgentEvent;
           if (!isChatAgent(chat.chatAgent) || typeof chat.status !== 'string') return;
+          this.chatEventCount.set(payload.sessionId, (this.chatEventCount.get(payload.sessionId) ?? 0) + 1);
           this.applyChatPaneState(
             payload.sessionId,
             { agent: chat.chatAgent, status: chat.status, holds: chat.chatHolds === true },
@@ -1629,6 +1640,7 @@ export class DaemonNotificationRouter {
     const onSessionEnd = (payload: { sessionId: string }) => {
       this.hookActivityPanes.delete(payload.sessionId);
       this.chatHeldPanes.delete(payload.sessionId);
+      this.chatEventCount.delete(payload.sessionId);
       this.forgetEndedTurn(payload.sessionId);
       try {
         broadcastMetadataUpdate(this.getWindow(), {
@@ -1728,6 +1740,8 @@ export class DaemonNotificationRouter {
     // gets no idle edge of its own; a hook-governed pane is the hook's to end.
     const onAgentTurn = (payload: { sessionId: string; running: boolean; afterAnswer?: boolean }) => {
       const id = payload.sessionId;
+      // A chat's turn latch is its pane state's, not the anchor shell's.
+      if (this.chatHeldPanes.has(id)) return;
       if (payload.running) {
         this.forgetEndedTurn(id);
         if (payload.afterAnswer) broadcastMetadataUpdate(this.getWindow(), { ptyId: id, daemonTurnOpen: true, agentStatus: 'running' });
@@ -1744,6 +1758,7 @@ export class DaemonNotificationRouter {
 
     // StallWatch's verdict for the pane's Claude turn, relayed as it is.
     const onAgentStall = (payload: { sessionId: string; stalledSince: number | null; compactions?: number }) => {
+      if (this.chatHeldPanes.has(payload.sessionId)) return;
       broadcastMetadataUpdate(this.getWindow(), {
         ptyId: payload.sessionId, stalledSince: payload.stalledSince,
         ...(payload.compactions !== undefined ? { stallCompactions: payload.compactions } : {}),

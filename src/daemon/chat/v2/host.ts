@@ -33,7 +33,7 @@ import {
   truncateUtf8,
   utf8Bytes,
 } from '../../../shared/chatv2/limits';
-import { chatPaneStatus, type ChatPaneState } from '../../../shared/chatv2/paneState';
+import { chatPaneStatus, chatStatusAnnounced, type ChatPaneEdge, type ChatPaneState } from '../../../shared/chatv2/paneState';
 import { agentExecEnv } from '../../../shared/execEnv';
 import { newChatSession, sessionNeedsInput, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
 import { CHAT_IMAGE_EXTENSIONS, CHAT_IMAGE_MAX_BYTES } from '../../../shared/transcript/chatAttachments';
@@ -279,9 +279,11 @@ class Host implements ChatV2Host {
   private readonly reserved = new Set<string>();
   private readonly subscribers = new Map<string, Set<string>>();
   private readonly pushListeners = new Set<(push: ChatV2EventsPush) => void>();
-  private readonly paneStateListeners = new Set<(state: ChatPaneState, changed: boolean) => void>();
+  private readonly paneStateListeners = new Set<(state: ChatPaneState, edge: ChatPaneEdge) => void>();
   /** #3275 — each pane's chat state as last published, and when. */
   private readonly published = new Map<string, { state: ChatPaneState; at: number }>();
+  /** #3275 — while a pane's turn runs: its refresh, which a quiet turn (a long tool, silent reasoning) also gets. */
+  private readonly refreshTimers = new Map<string, ReturnType<typeof setInterval>>();
   private started: Promise<void> | null = null;
   private disposed = false;
   /** Work started without an await (a terminal takeover, decisions expiring) that dispose() still waits for. */
@@ -361,6 +363,8 @@ class Host implements ChatV2Host {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    for (const timer of this.refreshTimers.values()) clearInterval(timer);
+    this.refreshTimers.clear();
     const lives = [...this.byPane.values()];
     const stops = (async () => {
       await Promise.all(lives.map(async (live) => {
@@ -461,11 +465,12 @@ class Host implements ChatV2Host {
 
   /**
    * #3275 — a pane's chat state, each time it changes (`changed`), and again
-   * while a turn runs at most every CHATV2_RUNNING_REFRESH_MS (`changed`
-   * false), so a long turn is still heard from. A pane the chat lets go of
-   * (closed, handed off, gone) is published once with `holds: false`.
+   * every CHATV2_RUNNING_REFRESH_MS while a turn runs (`changed` false), so a
+   * long turn is still heard from. `announce`: a change into needs-you, or the
+   * end of a turn that ran or waited (chatStatusAnnounced). A pane the chat
+   * lets go of (closed, handed off, gone) is published once with `holds: false`.
    */
-  onPaneState(listener: (state: ChatPaneState, changed: boolean) => void): () => void {
+  onPaneState(listener: (state: ChatPaneState, edge: ChatPaneEdge) => void): () => void {
     this.paneStateListeners.add(listener);
     return () => { this.paneStateListeners.delete(listener); };
   }
@@ -496,10 +501,26 @@ class Host implements ChatV2Host {
     if (!next.holds && !prev) return;
     const changed = !prev || prev.state.status !== next.status || prev.state.agent !== next.agent || prev.state.holds !== next.holds;
     const now = this.deps.now();
+    this.armRefresh(live, next);
     if (!changed && !(next.holds && next.status === 'running' && now - prev.at >= CHATV2_RUNNING_REFRESH_MS)) return;
     if (next.holds) this.published.set(next.paneId, { state: next, at: now });
     else this.published.delete(next.paneId);
-    this.emitPaneState(next, changed);
+    const announce = changed && next.holds && chatStatusAnnounced(next.status, prev?.state.holds ? prev.state.status : undefined);
+    this.emitPaneState(next, { changed, announce });
+  }
+
+  /** A running turn's refresh timer, armed while it runs and cleared otherwise. */
+  private armRefresh(live: Live, state: ChatPaneState): void {
+    const timer = this.refreshTimers.get(state.paneId);
+    if (state.holds && state.status === 'running' && !this.disposed) {
+      if (timer) return;
+      const next = setInterval(() => this.publishPaneState(live), CHATV2_RUNNING_REFRESH_MS);
+      next.unref?.();
+      this.refreshTimers.set(state.paneId, next);
+    } else if (timer) {
+      clearInterval(timer);
+      this.refreshTimers.delete(state.paneId);
+    }
   }
 
   /** A record left the pane (closed, or removed after a failed start): let go of it once. */
@@ -507,13 +528,16 @@ class Host implements ChatV2Host {
     const prev = this.published.get(paneId);
     if (!prev || this.byPane.has(paneId)) return;
     this.published.delete(paneId);
-    this.emitPaneState({ paneId, agent: prev.state.agent, status: 'idle', holds: false }, true);
+    const timer = this.refreshTimers.get(paneId);
+    if (timer) clearInterval(timer);
+    this.refreshTimers.delete(paneId);
+    this.emitPaneState({ paneId, agent: prev.state.agent, status: 'idle', holds: false }, { changed: true, announce: false });
   }
 
-  private emitPaneState(state: ChatPaneState, changed: boolean): void {
+  private emitPaneState(state: ChatPaneState, edge: ChatPaneEdge): void {
     for (const listener of this.paneStateListeners) {
       try {
-        listener(state, changed);
+        listener(state, edge);
       } catch (error) {
         this.deps.log('warn', `[chatv2] pane state listener failed: ${String(error)}`);
       }
