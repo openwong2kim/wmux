@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import type { ChatPaneState } from '../../../../shared/chatv2/paneState';
+import { CHATV2_RUNNING_REFRESH_MS } from '../../../../shared/chatv2/limits';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -1106,5 +1108,81 @@ describe('chat v2 host: Stop always ends the turn', () => {
     expect(r.fake().kills).toBe(kills + 1);
     expect(r.host.statusForPane(PANE)).toBe('stopped');
     await r.host.dispose();
+  });
+});
+
+describe('chat v2 host: pane state (#3275)', () => {
+  type Seen = ChatPaneState & { changed: boolean };
+  const watch = (r: Rig): Seen[] => {
+    const seen: Seen[] = [];
+    r.host.onPaneState((state, changed) => { seen.push({ ...state, changed }); });
+    return seen;
+  };
+  const changes = (seen: Seen[]) => seen.filter((s) => s.changed).map((s) => `${s.status}${s.holds ? '' : ':released'}`);
+
+  it('publishes each change of a turn once: idle, running, needs-you, finished', async () => {
+    const r = rig();
+    const seen = watch(r);
+    await created(r);
+    await sent(r);
+    r.fake().toolUse('toolu_1', 'Write', { file_path: `${dir}/a.txt`, content: 'a' });
+    r.fake().canUseTool('req-1', 'Write', { file_path: `${dir}/a.txt`, content: 'a' }, 'toolu_1');
+    await until(() => r.host.statusForPane(PANE) === 'needs-input');
+    r.fake().result();
+    await until(() => r.host.statusForPane(PANE) === 'idle');
+    await tick(150);
+    // The card is settled as the turn ends, a moment before the turn's own end.
+    expect(changes(seen)).toEqual(['idle', 'running', 'awaiting_input', 'running', 'complete']);
+    expect(seen.every((s) => s.paneId === PANE && s.agent === 'claude' && s.holds)).toBe(true);
+    expect(await r.host.paneStates()).toEqual([{ paneId: PANE, agent: 'claude', status: 'complete', holds: true }]);
+    await r.host.dispose();
+  });
+
+  it('a long turn is published again while it runs, not as a change', async () => {
+    const r = rig();
+    const seen = watch(r);
+    await created(r);
+    await sent(r);
+    const delta = (text: string) => r.fake().out({ type: 'stream_event', session_id: 's', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } });
+    delta('a');
+    await tick(150);
+    const before = seen.length;
+    r.clock.now += CHATV2_RUNNING_REFRESH_MS + 1;
+    delta('b');
+    await tick(150);
+    expect(seen.slice(before)).toEqual([{ paneId: PANE, agent: 'claude', status: 'running', holds: true, changed: false }]);
+    await r.host.dispose();
+  });
+
+  it('lets go of the pane once when the chat closes or hands off to the terminal', async () => {
+    const closing = rig();
+    const closed = watch(closing);
+    const b = await created(closing);
+    expect(await closing.host.call('close', { paneId: PANE, chatSessionId: b.chatSessionId }, 'main')).toMatchObject({ ok: true });
+    expect(changes(closed)).toEqual(['idle', 'idle:released']);
+    expect(await closing.host.paneStates()).toEqual([]);
+    await closing.host.dispose();
+
+    const handing = rig();
+    const handed = watch(handing);
+    const h = await created(handing);
+    expect(await handing.host.call('toTerminal', { paneId: PANE, chatSessionId: h.chatSessionId }, 'main')).toEqual({ ok: true });
+    await tick(50);
+    expect(changes(handed)).toEqual(['idle', 'idle:released']);
+    expect(await handing.host.paneStates()).toEqual([]);
+    await handing.host.dispose();
+  });
+
+  it('a chat restored after a daemon restart holds its pane, idle, for the replay', async () => {
+    const first = rig();
+    await created(first);
+    await sent(first);
+    // The daemon dies mid-turn without disposing.
+    const restored = rig();
+    const seen = watch(restored);
+    expect(await restored.host.paneStates()).toEqual([{ paneId: PANE, agent: 'claude', status: 'idle', holds: true }]);
+    expect(changes(seen)).toEqual(['idle']);
+    await first.fake().exit(0, null);
+    await restored.host.dispose();
   });
 });
