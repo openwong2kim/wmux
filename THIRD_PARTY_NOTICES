@@ -21128,6 +21128,19 @@ Adapted from its source at commit 0d01757c8:
   rule shape and its filter limits, held as a bot's own rules. wmux
   file: src/shared/googleTriggers.ts (it carries a header naming its
   source).
+- From src/shared/bots/bot-tidy-up.ts, src/main/bots/bot-memory-tidy-up.ts,
+  src/main/bots/bot-memory-ops.ts and src/main/bots/bot-memory-record.ts:
+  the nightly memory tidy-up: a night window with a per-bot offset from
+  a hash of its id and one catch-up, an idle gate, merge and remove ops
+  with no add, a cap on what leaves, a newer edit winning over the run,
+  one undo row per run reverting only what nothing later changed, and
+  auto-off after repeated failures. Retargeted onto a bot's single notes
+  file, read alone. wmux files: src/shared/botMemoryTidy.ts and
+  src/main/factory/botMemoryTidyRun.ts.
+- From src/renderer/src/components/bots/use-bot-tidy-up.ts and
+  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up
+  (its changes, Undo, focus on Done) and the style of its words. wmux
+  file: src/renderer/components/Bots/BotMemoryTidy.tsx.
 - From src/shared/bots/bot-access-request.ts: how granting a request
   changes who can ask a bot, with its outcomes (added, already listed,
   full), retargeted onto forge identities per repository. wmux file:

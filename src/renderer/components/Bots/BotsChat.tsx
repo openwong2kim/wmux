@@ -54,6 +54,7 @@
 // main reads only the field). The picks reset after each send. Typing `@`
 // in a group suggests its bots.
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { TidyReviewFromChat } from './BotMemoryTidy';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
@@ -1184,6 +1185,9 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const [expanded, setExpanded] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
+  // A memory tidy-up's line opens its review (BotMemoryTidy.tsx).
+  const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
+  const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
@@ -1204,8 +1208,13 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply) && (
+        {(foldable || chip || onResume || onApply || tidyBot) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {tidyBot && (
+              <button type="button" data-bots-tidy-review onClick={() => setReviewing(true)} className={`text-[11px] text-[var(--text-sub)] underline-offset-2 hover:underline ${FOCUS_RING}`}>
+                {t('bots.memoryTidy.review')}
+              </button>
+            )}
             {onApply && <ApplyButton run={onApply} t={t} onResult={setApplied} />}
             {onResume && (
               <Button
@@ -1230,6 +1239,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
+        {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>
   );
