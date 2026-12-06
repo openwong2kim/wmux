@@ -176,3 +176,52 @@ export function resolveWebGitWriteLogin(
   if (live) return live.gitWriteLogin;
   return previous.enabled ? previous.gitWriteLogin : undefined;
 }
+
+/**
+ * Why a web server must not start with these options, or null.
+ *
+ * With input on, the operator token types into every pane and spawns shells.
+ * On a network bind without native TLS it crosses the network in cleartext on
+ * every request (and inside every `?token=` URL), so anyone who can watch the
+ * network can take the machine. Pairing already refuses that transport for
+ * the weaker device credential (`mintRefusal`); this closes the same gap for
+ * the operator token, on every path that starts a server: the CLI, the
+ * desktop popover and a boot restore.
+ *
+ * `allowPlaintextInput` is the operator's explicit statement that HTTPS is
+ * terminated in front of this port (`wmux web --allow-plaintext-input`, the
+ * Docker image behind its reverse proxy). Nothing sets it implicitly.
+ */
+export function plaintextNetworkInputRefusal(o: {
+  host: string;
+  tls: WebTlsConfig | undefined;
+  allowInput: boolean;
+  allowPlaintextInput: boolean;
+}): string | null {
+  if (!o.allowInput) return null;
+  if (webHostIsLoopback(o.host)) return null;
+  if (o.tls) return null;
+  if (o.allowPlaintextInput) return null;
+  return (
+    `refusing to enable input on ${o.host} over plain HTTP: the operator token would cross the network ` +
+    'in cleartext, and anyone who reads it can run commands on this machine. Use native HTTPS ' +
+    '(`--tls-cert`/`--tls-key`), or Tailscale without exposing the port, or turn input off. If a reverse ' +
+    'proxy in front of this port already terminates HTTPS, start it with `wmux web --allow-plaintext-input`.'
+  );
+}
+
+/**
+ * The plaintext-input opt-in for one daemon.web.start. A setting, like
+ * `gitWriteLogin`: a start that does not say keeps the running server's,
+ * else the still-enabled persisted record's, so an option-only re-run of a
+ * proxied server keeps working. An explicit `false` turns it off.
+ */
+export function resolveWebAllowPlaintextInput(
+  explicit: unknown,
+  live: { allowPlaintextInput?: boolean } | undefined,
+  previous: WebPersistedState,
+): boolean {
+  if (typeof explicit === 'boolean') return explicit;
+  if (live) return live.allowPlaintextInput === true;
+  return previous.enabled && previous.allowPlaintextInput === true;
+}

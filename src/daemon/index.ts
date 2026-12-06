@@ -73,6 +73,7 @@ import {
   readLeaseLimits,
   DAEMON_SUPERVISED_ENV,
 } from './config';
+import { tightenWmuxDirMode } from './wmuxDirMode';
 import { createDaemonLogWriter } from './logWriter';
 import { DaemonSessionManager, type ManagedSession } from './DaemonSessionManager';
 import { PaneSupervisor } from './PaneSupervisor';
@@ -90,7 +91,7 @@ import {
   coerceWebTlsConfig,
 } from './web/webStateStore';
 import { stopWebServerDurably } from './web/webStop';
-import { decideWebStartPolicy, resolveWebGitWriteLogin, resolveWebInlineImages, resolveWebStartGrants } from './web/webStartPolicy';
+import { decideWebStartPolicy, plaintextNetworkInputRefusal, resolveWebAllowPlaintextInput, resolveWebGitWriteLogin, resolveWebInlineImages, resolveWebStartGrants } from './web/webStartPolicy';
 import { loadWebPrefs, saveWebPrefs } from './web/webPrefsStore';
 import { scheduleTokenFileReHarden } from '../shared/security';
 import { applyTaskQueryView } from '../shared/a2aTaskQueryView';
@@ -1079,6 +1080,7 @@ function persistWebState(
       allowTranscript: info.allowTranscript === true,
       ...(info.allowDangerousLaunch === true ? { allowDangerousLaunch: true } : {}),
       ...(info.allowGitWrite === true ? { allowGitWrite: true } : {}),
+      ...(info.allowPlaintextInput === true ? { allowPlaintextInput: true } : {}),
       ...(info.gitWriteLogin ? { gitWriteLogin: info.gitWriteLogin } : {}),
       ...(info.tls === true && tls ? { tls } : {}),
       allowedHosts,
@@ -1233,14 +1235,28 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         },
       });
     }
+    // A record written before input over plain HTTP on a network bind was
+    // refused (or one whose opt-in was never given) comes back read-only
+    // rather than not at all: paired phones can still watch, and the record
+    // is rewritten below so the next boot agrees.
+    const plaintextRefusal = plaintextNetworkInputRefusal({
+      host: state.host,
+      tls: state.tls,
+      allowInput: state.allowInput,
+      allowPlaintextInput: state.allowPlaintextInput === true,
+    });
+    if (plaintextRefusal) {
+      log('warn', `[web] restoring read-only: ${plaintextRefusal}`);
+    }
     const info = await webTerminalServer.start({
       port: state.port,
       host: state.host,
-      allowInput: state.allowInput,
+      allowInput: state.allowInput && !plaintextRefusal,
       allowUpload: state.allowUpload,
       allowTranscript: state.allowTranscript,
       allowDangerousLaunch: state.allowDangerousLaunch === true,
       allowGitWrite: state.allowGitWrite === true,
+      ...(state.allowPlaintextInput === true ? { allowPlaintextInput: true } : {}),
       ...(state.gitWriteLogin ? { gitWriteLogin: state.gitWriteLogin } : {}),
       inlineImages: loadWebPrefs(wmuxDir).inlineImages,
       ...(state.tls ? { tls: state.tls } : {}),
@@ -2082,6 +2098,12 @@ async function acquireLock(): Promise<boolean> {
   if (!fs.existsSync(dir)) {
     // Note: mode is no-op on Windows; use icacls for NTFS ACLs
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  // The directory may predate this daemon (created by the CLI or the desktop
+  // app under a looser umask); keep it private either way.
+  const dirMode = tightenWmuxDirMode(dir);
+  if (dirMode === 'tightened' || dirMode === 'failed' || dirMode === 'foreign-owner') {
+    log(dirMode === 'tightened' ? 'info' : 'warn', `[security] wmux data directory permissions: ${dirMode}`);
   }
 
   // Attempt exclusive lock file creation to prevent race conditions
@@ -4259,6 +4281,7 @@ function registerRpcHandlers(
       allowTranscript?: boolean;
       allowDangerousLaunch?: boolean;
       allowGitWrite?: boolean;
+      allowPlaintextInput?: boolean;
       gitWriteLogin?: unknown;
       inlineImages?: boolean;
       inheritUnsetGrants?: boolean;
@@ -4307,6 +4330,11 @@ function registerRpcHandlers(
       loadedPrevious.state,
     );
     const gitWriteLogin = resolveWebGitWriteLogin(p.gitWriteLogin, webServer.currentStartState, loadedPrevious.state);
+    const allowPlaintextInput = resolveWebAllowPlaintextInput(
+      p.allowPlaintextInput,
+      webServer.currentStartState,
+      loadedPrevious.state,
+    );
     const inlineImages = resolveWebInlineImages(
       p.inlineImages,
       webServer.currentStartState,
@@ -4336,6 +4364,7 @@ function registerRpcHandlers(
         allowTranscript,
         allowDangerousLaunch,
         allowGitWrite,
+        ...(allowPlaintextInput ? { allowPlaintextInput: true } : {}),
         ...(gitWriteLogin ? { gitWriteLogin } : {}),
         inlineImages,
         allowedHosts,
