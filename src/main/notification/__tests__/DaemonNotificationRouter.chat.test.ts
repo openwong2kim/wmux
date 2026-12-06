@@ -50,10 +50,14 @@ describe('DaemonNotificationRouter — a chat pane\'s state (#3275)', () => {
 
   it('a chat that needs you: the pane reads needs-you under its agent, and the approval notification fires', () => {
     const { chat } = routerRig();
-    chat('awaiting_input', { decision: 'emit' });
-    expect(patches()).toEqual([{ ptyId: PTY, agentStatus: 'awaiting_input', agentName: 'Codex CLI', agentSlug: 'codex', chatHolds: 'codex', daemonTurnOpen: false }]);
+    chat('awaiting_input', { decision: 'emit', chatPending: 'Waiting for approval: Write notes.txt' });
+    expect(patches()).toEqual([{ ptyId: PTY, agentStatus: 'awaiting_input', agentName: 'Codex CLI', agentSlug: 'codex', chatHolds: 'codex', daemonTurnOpen: false, pendingQuestion: 'Waiting for approval: Write notes.txt' }]);
     expect(mocks.dispatchNotification).toHaveBeenCalledTimes(1);
-    expect(mocks.dispatchNotification.mock.calls[0][2]).toEqual({ type: 'agent', title: 'Codex CLI: Waiting for your answer', body: 'Awaiting input', category: 'approval' });
+    // The body says what it waits for (the panel's needs-you line reads the same pendingQuestion), never "see its terminal".
+    expect(mocks.dispatchNotification.mock.calls[0][2]).toEqual({ type: 'agent', title: 'Codex CLI: Waiting for your answer', body: 'Waiting for approval: Write notes.txt', category: 'approval' });
+    // Answered: running again clears it.
+    chat('running');
+    expect(patches()[1]).toMatchObject({ agentStatus: 'running', pendingQuestion: '' });
   });
 
   it('a running chat opens the turn latch and announces nothing; a finished turn is an agent-turn notification', () => {
@@ -77,7 +81,7 @@ describe('DaemonNotificationRouter — a chat pane\'s state (#3275)', () => {
     fire('session:idle', { sessionId: PTY });
     expect(patches()).toEqual([]);
     chat('idle', { chatHolds: false });
-    expect(patches()).toEqual([{ ptyId: PTY, agentStatus: 'idle', chatHolds: '', daemonTurnOpen: false }]);
+    expect(patches()).toEqual([{ ptyId: PTY, agentStatus: 'idle', chatHolds: '', daemonTurnOpen: false, settled: true, pendingQuestion: '' }]);
     expect(router.isChatHeld(PTY)).toBe(false);
   });
 
@@ -91,13 +95,13 @@ describe('DaemonNotificationRouter — a chat pane\'s state (#3275)', () => {
   it('a replay brings back what holds the pane, not a finished turn\'s attention; a chat that waits still does', async () => {
     const { router } = routerRig({ ok: true, panes: [
       { paneId: PTY, agent: 'codex', status: 'complete', holds: true },
-      { paneId: 'chat-pane-3', agent: 'claude', status: 'awaiting_input', holds: true },
+      { paneId: 'chat-pane-3', agent: 'claude', status: 'awaiting_input', holds: true, pending: 'Waiting for approval: Write a.txt' },
     ] });
     await router.replayChatPaneStates();
     const all = mocks.broadcastMetadataUpdate.mock.calls.map(([, p]) => p as Record<string, unknown>);
     expect(all).toEqual([
-      { ptyId: PTY, agentStatus: 'idle', agentName: 'Codex CLI', agentSlug: 'codex', chatHolds: 'codex', daemonTurnOpen: false },
-      { ptyId: 'chat-pane-3', agentStatus: 'awaiting_input', agentName: 'Claude Code', agentSlug: 'claude', chatHolds: 'claude', daemonTurnOpen: false },
+      { ptyId: PTY, agentStatus: 'idle', agentName: 'Codex CLI', agentSlug: 'codex', chatHolds: 'codex', daemonTurnOpen: false, settled: true, pendingQuestion: '' },
+      { ptyId: 'chat-pane-3', agentStatus: 'awaiting_input', agentName: 'Claude Code', agentSlug: 'claude', chatHolds: 'claude', daemonTurnOpen: false, pendingQuestion: 'Waiting for approval: Write a.txt' },
     ]);
     expect(mocks.dispatchNotification).not.toHaveBeenCalled();
   });
@@ -122,10 +126,38 @@ describe('DaemonNotificationRouter — a chat pane\'s state (#3275)', () => {
     expect(daemon.rpc).toHaveBeenCalledWith('daemon.chatv2.paneStates', {}, { timeoutMs: 5_000 });
     const all = mocks.broadcastMetadataUpdate.mock.calls.map(([, p]) => p as Record<string, unknown>);
     expect(all).toEqual([
-      { ptyId: PTY, agentStatus: 'idle', chatHolds: '', daemonTurnOpen: false },
-      { ptyId: 'chat-pane-2', agentStatus: 'idle', agentName: 'Claude Code', agentSlug: 'claude', chatHolds: 'claude', daemonTurnOpen: false },
+      { ptyId: PTY, agentStatus: 'idle', chatHolds: '', daemonTurnOpen: false, settled: true, pendingQuestion: '' },
+      { ptyId: 'chat-pane-2', agentStatus: 'idle', agentName: 'Claude Code', agentSlug: 'claude', chatHolds: 'claude', daemonTurnOpen: false, settled: true, pendingQuestion: '' },
     ]);
     expect(mocks.dispatchNotification).not.toHaveBeenCalled();
     expect(router.isChatHeld('chat-pane-2')).toBe(true);
+  });
+
+  it('a chat at rest settles the pane (the activity stamp goes too)', () => {
+    const { chat } = routerRig();
+    chat('running');
+    chat('idle');
+    expect(patches()[1]).toMatchObject({ agentStatus: 'idle', settled: true, daemonTurnOpen: false });
+  });
+
+  it('a terminal-agent event for a pane a chat holds is ignored', () => {
+    const { chat, fire } = routerRig();
+    chat('awaiting_input');
+    mocks.broadcastMetadataUpdate.mockClear();
+    fire('session:agent', { sessionId: PTY, event: { agent: 'Claude Code', status: 'running', message: '', source: 'detector' } });
+    expect(patches()).toEqual([]);
+    expect(mocks.dispatchNotification).not.toHaveBeenCalled();
+  });
+
+  it('a replay answer read before the pane\'s session ended does not bring the pane back', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { router, daemon, fire } = routerRig();
+    (daemon.rpc as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const replay = router.replayChatPaneStates();
+    fire('session:died', { sessionId: PTY, exitCode: 0 });
+    answer({ ok: true, panes: [{ paneId: PTY, agent: 'codex', status: 'idle', holds: true }] });
+    await replay;
+    expect(router.isChatHeld(PTY)).toBe(false);
+    expect(patches().filter((p) => p.chatHolds === 'codex')).toEqual([]);
   });
 });

@@ -27,6 +27,7 @@ import type { FanoutOrigin } from '../../shared/fanoutOrigin';
 import type { BotsWorkerPanel } from '../stores/slices/roomSlice';
 import { notePanePr } from './fanoutCallerNudge';
 import { t } from '../i18n';
+import { isChatV2Agent } from '../../shared/chatv2/ipc';
 
 /**
  * J3 §4 — cwd가 태스크 worktree 경계 안인지(best-effort, OSC 협조 기반). 정규화
@@ -910,7 +911,7 @@ export function useNotificationListener() {
             state.setSurfaceChatHolds(ptyId, null);
             state.clearSurfaceAgent(ptyId);
           }
-        } else if (chatHolds === 'claude' || chatHolds === 'codex') {
+        } else if (isChatV2Agent(chatHolds)) {
           state.setSurfaceChatHolds(ptyId, chatHolds);
         }
         // Fleet View per-pane activity line: store the (already main-side

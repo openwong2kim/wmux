@@ -6,6 +6,9 @@
 
 import type { AgentStatus } from '../types';
 import type { ChatV2Agent, ChatV2Binding } from './ipc';
+import type { Session } from './session';
+import { questionPromptTitle } from './userQuestion';
+import { relativeToCwd } from './paths';
 
 /**
  * One pane's chat state. `holds`: a live chat record (not a tombstone) holds
@@ -17,6 +20,33 @@ export interface ChatPaneState {
   agent: ChatV2Agent;
   status: AgentStatus;
   holds: boolean;
+  /**
+   * While it waits on the person (`awaiting_input`): what it waits for, never
+   * empty (chatPendingSummary). The notification body and the needs-you line.
+   */
+  pending?: string;
+}
+
+/** The longest pending summary sent. */
+export const CHAT_PENDING_MAX = 200;
+
+/**
+ * What a chat waits on the person for: its question's title, or the oldest
+ * undecided approval's call ("Waiting for approval: Write notes.txt", paths
+ * shortened to the chat's directory as the chat shows them). Never empty. Pure.
+ */
+export function chatPendingSummary(session: Pick<Session, 'blocks' | 'pendingQuestion' | 'cwd'>): string {
+  let text: string;
+  const question = session.pendingQuestion;
+  if (question) {
+    text = `Waiting for your answer: ${question.title || questionPromptTitle(question.questions)}`;
+  } else {
+    const block = session.blocks.find((b) => b.approval && !b.approval.decided);
+    const raw = (block?.tool?.preview?.command ?? block?.tool?.title ?? block?.text ?? '').trim();
+    text = block ? (raw ? `Waiting for approval: ${relativeToCwd(raw, session.cwd)}` : 'Waiting for approval') : 'Waiting for your answer';
+  }
+  text = text.replace(/\s+/g, ' ');
+  return text.length > CHAT_PENDING_MAX ? `${text.slice(0, CHAT_PENDING_MAX - 1)}…` : text;
 }
 
 /** What a published pane state is: a change (`changed`), and whether it is announced. */

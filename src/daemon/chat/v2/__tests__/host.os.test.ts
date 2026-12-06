@@ -1135,6 +1135,9 @@ describe('chat v2 host: pane state (#3275)', () => {
     // The card is settled as the turn ends, a moment before the turn's own end.
     expect(changes(seen)).toEqual(['idle', 'running', 'awaiting_input', 'running', 'complete']);
     expect(announced(seen)).toEqual(['awaiting_input', 'complete']);
+    // What it waits for rides with needs-you (the notification body), and only with it.
+    expect(seen.find((st) => st.status === 'awaiting_input')?.pending).toMatch(/^Waiting for approval/);
+    expect(seen.filter((st) => st.status !== 'awaiting_input' && st.pending !== undefined)).toEqual([]);
     expect(seen.every((s) => s.paneId === PANE && s.agent === 'claude' && s.holds)).toBe(true);
     expect(await r.host.paneStates()).toEqual([{ paneId: PANE, agent: 'claude', status: 'complete', holds: true }]);
     await r.host.dispose();

@@ -5410,6 +5410,7 @@ function registerRpcHandlers(
         source: 'chat',
         decision: edge.announce ? 'emit' : 'internal',
         chatAgent: state.agent,
+        ...(state.pending ? { chatPending: state.pending } : {}),
         chatHolds: state.holds,
       } });
       // The phone's header reads a status it does not know as working: a resting or released chat is settled.
@@ -5421,7 +5422,10 @@ function registerRpcHandlers(
   // #3275 — main's replay on connect and on a renderer load: metadata only.
   pipeServer.onRpc(CHATV2_PANE_STATES_RPC, async (_params, ctx) => {
     if (!firstPartyOnly(ctx.clientId, CHATV2_PANE_STATES_RPC)) return { ok: false, error: 'not allowed' };
-    return { ok: true, panes: chatV2Host ? await chatV2Host.paneStates() : [] };
+    // A chat whose anchor pane was destroyed holds nothing the app shows: not replayed.
+    const anchored = (id: string) => !!sessionManager.getSession(id) || !!sessionManager.getPendingRecovery(id)
+      || diskOnlySessions.some((s) => s.id === id);
+    return { ok: true, panes: chatV2Host ? (await chatV2Host.paneStates()).filter((p) => anchored(p.paneId)) : [] };
   });
   // main asks before it types a line that starts an agent (the Resume pill,
   // auto-resume): refused while chat v2 owns the pane, a move holds it, or the

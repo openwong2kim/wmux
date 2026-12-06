@@ -3356,7 +3356,8 @@ app.on('ready', async () => {
     },
     // #2263 — correct the panes once the daemon ACCEPTED the resubscribe,
     // one pass at a time (resyncSerial above).
-    onEventsResubscribed: (client) => { void resyncSerial(client); },
+    // #3275 — a chat that changed while the subscription was gone: its state again, after the terminals'.
+    onEventsResubscribed: (client) => { void resyncSerial(client).catch(() => undefined).then(() => daemonNotificationRouter?.replayChatPaneStates()); },
     logger: {
       info: (msg) => { logLine('info', 'daemon-respawn', msg); },
       warn: (msg) => { logLine('warn', 'daemon-respawn', msg); },

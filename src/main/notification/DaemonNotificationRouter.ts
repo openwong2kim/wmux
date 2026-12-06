@@ -43,8 +43,8 @@ import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { agentDisplayToSlug } from '../pty/AgentDetector';
 import type { ChannelMessage } from '../../shared/channels';
 import type { ShellPromptChange } from '../../shared/shellPrompt';
-import type { ChatV2Agent } from '../../shared/chatv2/ipc';
-import { CHATV2_PANE_STATES_RPC, type ChatPaneState } from '../../shared/chatv2/paneState';
+import { isChatV2Agent } from '../../shared/chatv2/ipc';
+import { CHAT_PENDING_MAX, CHATV2_PANE_STATES_RPC, type ChatPaneState } from '../../shared/chatv2/paneState';
 import { agentRow } from '../../shared/agentIdentity';
 import { noteShellPrompt } from '../shellPrompt/shellPromptMirror';
 
@@ -89,10 +89,8 @@ interface ChatAgentEvent {
   decision?: string;
   chatAgent?: unknown;
   chatHolds?: unknown;
-}
-
-function isChatAgent(value: unknown): value is ChatV2Agent {
-  return value === 'claude' || value === 'codex';
+  /** While it waits on the person: what for (ChatPaneState.pending). */
+  chatPending?: unknown;
 }
 
 interface AgentEventPayload {
@@ -293,6 +291,7 @@ export class DaemonNotificationRouter {
     // finished or failed reads as at rest. A chat that waits on them still does.
     const status: AgentStatus = !state.holds ? 'idle'
       : replayed && (state.status === 'complete' || state.status === 'error') ? 'idle' : state.status;
+    const pending = status === 'awaiting_input' && state.pending ? state.pending : '';
     if (state.holds) this.chatHeldPanes.add(ptyId);
     else this.chatHeldPanes.delete(ptyId);
     this.forgetEndedTurn(ptyId);
@@ -302,6 +301,10 @@ export class DaemonNotificationRouter {
       ...(state.holds ? { agentName: name, agentSlug: state.agent } : {}),
       chatHolds: state.holds ? state.agent : '',
       daemonTurnOpen: state.holds && status === 'running',
+      // The daemon knows the chat is at rest: a settle, so the activity stamp goes with the latch.
+      ...(status === 'idle' ? { settled: true } : {}),
+      // What it waits on: the needs-you line (Fleet, the notification panel); '' clears once it no longer waits.
+      pendingQuestion: pending,
     });
     if (state.holds) this.lastAgentNameByPty.set(ptyId, name);
     // The daemon decided (ChatPaneEdge.announce): needs-you, or the end of a turn that ran or waited.
@@ -313,7 +316,7 @@ export class DaemonNotificationRouter {
       {
         type: 'agent',
         title: `${name}: ${announce.message}`,
-        body: CHAT_NOTIFICATION_BODY[state.status] ?? '',
+        body: pending || (CHAT_NOTIFICATION_BODY[state.status] ?? ''),
         category: state.status === 'awaiting_input' ? 'approval' : 'agent-turn',
       },
       { ptyId },
@@ -334,7 +337,7 @@ export class DaemonNotificationRouter {
       const reply = (await this.daemonClient.rpc(CHATV2_PANE_STATES_RPC, {}, { timeoutMs: 5_000 })) as { ok?: unknown; panes?: unknown } | null;
       if (!reply || reply.ok !== true || !Array.isArray(reply.panes)) return;
       panes = reply.panes.filter((p): p is ChatPaneState => !!p && typeof p === 'object'
-        && typeof (p as ChatPaneState).paneId === 'string' && isChatAgent((p as ChatPaneState).agent)
+        && typeof (p as ChatPaneState).paneId === 'string' && isChatV2Agent((p as ChatPaneState).agent)
         && typeof (p as ChatPaneState).status === 'string' && (p as ChatPaneState).holds === true);
     } catch {
       return;
@@ -847,15 +850,21 @@ export class DaemonNotificationRouter {
         // it is, without the hook/detector arbitration below (a chat has none).
         if ((ev as { source?: unknown }).source === 'chat') {
           const chat = ev as unknown as ChatAgentEvent;
-          if (!isChatAgent(chat.chatAgent) || typeof chat.status !== 'string') return;
+          if (!isChatV2Agent(chat.chatAgent) || typeof chat.status !== 'string') return;
           this.chatEventCount.set(payload.sessionId, (this.chatEventCount.get(payload.sessionId) ?? 0) + 1);
           this.applyChatPaneState(
             payload.sessionId,
-            { agent: chat.chatAgent, status: chat.status, holds: chat.chatHolds === true },
+            {
+              agent: chat.chatAgent, status: chat.status, holds: chat.chatHolds === true,
+              ...(typeof chat.chatPending === 'string' && chat.chatPending ? { pending: chat.chatPending.slice(0, CHAT_PENDING_MAX) } : {}),
+            },
             chat.decision === 'emit' ? { message: typeof chat.message === 'string' ? chat.message : '' } : null,
           );
           return;
         }
+        // A chat holds this pane: its state comes from the chat branch above (a detector event
+        // queued before the chat took the pane included).
+        if (this.chatHeldPanes.has(payload.sessionId)) return;
 
         // M1 replay — the metadata-only hook kinds (`decision:'activity'`).
         // None of them are emit-class: no toast, no lifecycle tee, no dedup
@@ -1640,7 +1649,8 @@ export class DaemonNotificationRouter {
     const onSessionEnd = (payload: { sessionId: string }) => {
       this.hookActivityPanes.delete(payload.sessionId);
       this.chatHeldPanes.delete(payload.sessionId);
-      this.chatEventCount.delete(payload.sessionId);
+      // A generation, not a delete: a replay answer read before the session ended is older than this.
+      this.chatEventCount.set(payload.sessionId, (this.chatEventCount.get(payload.sessionId) ?? 0) + 1);
       this.forgetEndedTurn(payload.sessionId);
       try {
         broadcastMetadataUpdate(this.getWindow(), {

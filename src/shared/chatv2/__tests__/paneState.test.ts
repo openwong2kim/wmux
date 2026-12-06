@@ -1,6 +1,6 @@
 // #3275: a chat binding read as its pane's agent status.
 import { describe, expect, it } from 'vitest';
-import { chatPaneStatus, chatStatusAnnounced } from '../paneState';
+import { chatPaneStatus, chatPendingSummary, chatStatusAnnounced } from '../paneState';
 import type { ChatV2Binding } from '../ipc';
 
 const binding = (patch: Partial<ChatV2Binding>): ChatV2Binding => ({
@@ -43,5 +43,15 @@ describe('chatPaneStatus', () => {
     expect(chatStatusAnnounced('error', undefined)).toBe(false);
     expect(chatStatusAnnounced('error', 'complete')).toBe(false);
     expect(chatStatusAnnounced('awaiting_input', undefined)).toBe(true);
+  });
+
+  it('says what a waiting chat waits for, paths as the chat shows them, never empty', () => {
+    const approval = { requestId: 'r1', requestedAt: 1 };
+    const block = (patch: Record<string, unknown>) => ({ id: 'b', kind: 'tool', text: '', ...patch }) as never;
+    expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Write /repo/notes.txt' }, approval })] })).toBe('Waiting for approval: Write notes.txt');
+    expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Bash', preview: { command: 'rm  -r\nbuild' } }, approval })] })).toBe('Waiting for approval: rm -r build');
+    expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'Write a' }, approval: { ...approval, decided: 'allow' } })] })).toBe('Waiting for your answer');
+    expect(chatPendingSummary({ cwd: '/repo', blocks: [], pendingQuestion: { requestId: 'q', requestedAt: 1, questions: [{ id: 'a', header: 'Pick a branch', prompt: 'Which?' }] } as never })).toBe('Waiting for your answer: Pick a branch');
+    expect(chatPendingSummary({ cwd: '/repo', blocks: [block({ tool: { title: 'x'.repeat(400) }, approval })] })).toHaveLength(200);
   });
 });
