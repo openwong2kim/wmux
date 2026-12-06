@@ -793,7 +793,11 @@ const BORROWED_SOURCES = [
       '- From src/shared/automation-google-triggers.ts: the Gmail and Calendar\n' +
       '  rule shape and its filter limits, held as a bot\'s own rules. wmux\n' +
       '  file: src/shared/googleTriggers.ts (it carries a header naming its\n' +
-      '  source).',
+      '  source).\n' +
+      '- From src/shared/bots/bot-access-request.ts: how granting a request\n' +
+      '  changes who can ask a bot, with its outcomes (added, already listed,\n' +
+      '  full), retargeted onto forge identities per repository. wmux file:\n' +
+      '  src/shared/botAskers.ts (it carries a header naming its source).',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

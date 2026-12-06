@@ -11,6 +11,7 @@ import '../pipe/handlers/botSecret.rpc';
 import '../pipe/handlers/connector.rpc';
 import '../pipe/handlers/fact.rpc';
 import '../pipe/handlers/bot.rpc';
+import '../pipe/handlers/access.rpc';
 import './factoryWiring';
 import './triggerEngine';
 import './wakeTaintModule';

@@ -17,6 +17,7 @@
 // for that one spawn, not in the environment — see
 // main/factory/botTokenHandoff.ts and src/mcp/botTokenHandoff.ts).
 
+import type { BotAskers } from './botAskers';
 import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
 import type { FactFilter, FactKind } from './facts';
@@ -295,6 +296,11 @@ export interface BotProfile {
    *  field, not a trigger kind, so a build without it keeps the bot and drops
    *  the rules. Set by the owner only (bot.update); hidden from other bots. */
   googleRules?: GoogleRule[];
+  /** Whose GitHub or GitLab activity may wake it (botAskers.ts); absent:
+   *  the factory's trusted authors and the owner, as before. Its own field,
+   *  so a build without it keeps the bot. Set by the owner only (bot.update);
+   *  hidden from bots. */
+  askers?: BotAskers;
   createdAt: number;
   updatedAt: number;
 }

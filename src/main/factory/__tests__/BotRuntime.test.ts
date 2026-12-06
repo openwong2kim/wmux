@@ -1466,6 +1466,25 @@ describe('external guests and the bot\'s conversation', () => {
     expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
   });
 
+  it('a facts wake whose authors may no longer ask runs no turn and gives its turn back', async () => {
+    const fact = { id: 'iss-1', seq: 1, kind: 'issue.opened' as const, at: 1, dedupeKey: 'k', payload: { author: 'alice' } };
+    let refused = true;
+    setBotRuntimePorts({ resolveFacts: (ids) => ids.map((i) => ({ ...fact, id: i })), wakeAuthorsRefused: () => refused });
+    const r = rig();
+    const id = createBot(r, 'lead');
+    const turns = r.store.usageOf(id).turns.length;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-1'], trigger: { kind: 'issue.opened' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(0);
+    expect(r.store.usageOf(id).turns.length).toBe(turns);
+    refused = false;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-2'], trigger: { kind: 'issue.opened' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+  });
+
   it('a mail wake reads none of its 1:1, and one whose rule was removed while it waited runs no turn', async () => {
     const tails: unknown[] = [];
     const fact = { id: 'mail-1', seq: 1, kind: 'mail.received' as const, at: 1, dedupeKey: 'k', payload: { account: 'me@example.com', ruleId: 'r1' } };

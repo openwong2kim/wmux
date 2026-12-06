@@ -828,6 +828,8 @@ export type RpcMethod =
   // A bot token reaches only the methods on its role surface.
   | 'fact.poll'
   | 'fact.emit'
+  | 'access.list'
+  | 'access.decide'
   | 'bot.list'
   | 'bot.create'
   | 'bot.update'
@@ -1191,6 +1193,8 @@ export const ALL_RPC_METHODS = [
   'verify.recordVerdict',
   'fact.poll',
   'fact.emit',
+  'access.list',
+  'access.decide',
   'bot.list',
   'bot.create',
   'bot.update',

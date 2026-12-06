@@ -178,6 +178,9 @@ export function parseFactDraft(raw: Record<string, unknown>, now: number): { ok:
   let actor: FactActor = { kind: 'human' };
   if (raw.actor !== undefined) {
     const a = raw.actor;
+    // Only the repo watch writes as a forge author (accessRequests.ts counts
+    // its facts alone).
+    if (isRecord(a) && a.kind === 'github') return { ok: false, message: 'a github actor is written by wmux only' };
     if (!isRecord(a) || !ACTOR_KINDS.has(a.kind as FactActor['kind']) || (a.id !== undefined && !isId(a.id))
       || Object.keys(a).some((k) => k !== 'kind' && k !== 'id')) {
       return { ok: false, message: 'actor is not valid' };

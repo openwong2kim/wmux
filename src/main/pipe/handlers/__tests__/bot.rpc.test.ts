@@ -144,6 +144,11 @@ describe('bot.list and Gmail/Calendar rules', () => {
     const asBot = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId: a.bot.id, role: 'lead' } } as RpcContext;
     expect(await rules(OPERATOR)).toEqual([rule]);
     expect(await rules(asBot)).toBeUndefined();
+    // Who can ask it is hidden from bots too.
+    expect(store.update(a.bot.id, { askers: { mode: 'only-me' } })).toMatchObject({ ok: true });
+    const askers = async (ctx: RpcContext) => ((await (handlers.get('bot.list') as Handler)({}, ctx)) as { bots: Array<{ bot: { askers?: unknown } }> }).bots[0].bot.askers;
+    expect(await askers(OPERATOR)).toEqual({ mode: 'only-me' });
+    expect(await askers(asBot)).toBeUndefined();
   });
 });
 
