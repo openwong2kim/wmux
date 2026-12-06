@@ -74,6 +74,38 @@ export function clearedForBotApiKey(name: string): boolean {
   return BOT_API_KEY_CLEARED_NAMES.includes(upper) || BOT_API_KEY_CLEARED_PREFIXES.some((p) => upper.startsWith(p));
 }
 
+/** The env one claude spawn runs on: the inherited env with the sign-in
+ *  applied. A Claude API key (a bot the owner set to one) clears every
+ *  inherited provider, endpoint and credential variable and runs on wmux's
+ *  own config folder; anything else drops an ambient ANTHROPIC_API_KEY so
+ *  the session stays on the subscription. `launchEnv` (the account the turn
+ *  runs on) goes on top. A bot's turn and its memory tidy-up
+ *  (factory/botMemoryTidyRun.ts) both build theirs here. Pure. */
+export function claudeTurnEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  auth: { mode: 'subscription' } | { mode: 'apiKey'; apiKey: string },
+  launchEnv: Readonly<Record<string, string>>,
+  configDir: string | null,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...base };
+  if (auth.mode === 'apiKey') {
+    // The owner's key goes to Anthropic's own API only: nothing inherited
+    // that could pick another provider, endpoint or credential survives.
+    for (const name of Object.keys(env)) if (clearedForBotApiKey(name)) delete env[name];
+  } else {
+    // Zero-API: never let an ambient key flip the session onto metered API auth.
+    delete env.ANTHROPIC_API_KEY;
+  }
+  Object.assign(env, launchEnv);
+  if (auth.mode === 'apiKey') {
+    // wmux's own config folder, over any account's: accounts are
+    // subscription sign-ins.
+    if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
+    env.ANTHROPIC_API_KEY = auth.apiKey;
+  }
+  return env;
+}
+
 /** The claude config folder a bot on an API key runs on: wmux's own, empty
  *  of the owner's config. claude reads its global config (and its `env`
  *  block, applied after ours) from `<CLAUDE_CONFIG_DIR>/.claude.json` when
@@ -963,32 +995,17 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    * gets the saved key instead (this turn's `_turnAuth`); nothing else does.
    */
   private buildEnv(launch: Extract<BackgroundLaunch, { kind: 'run' }>): Record<string, string | undefined> {
-    const env: Record<string, string | undefined> = { ...process.env };
-    const apiKeyBot = !!this.bot && this._turnAuth.mode === 'apiKey';
-    if (apiKeyBot) {
-      // The owner's key goes to Anthropic's own API only: nothing inherited
-      // that could pick another provider, endpoint or credential survives.
-      for (const name of Object.keys(env)) if (clearedForBotApiKey(name)) delete env[name];
-    } else {
-      // Zero-API: never let an ambient key flip the session onto metered API auth.
-      delete env.ANTHROPIC_API_KEY;
-    }
+    const auth = this.bot && this._turnAuth.mode === 'apiKey' ? this._turnAuth : { mode: 'subscription' as const };
     // Multi-account (M0): the orchestrator brain is a claude spawn that bypasses
     // the PTY path, so it applies the account send() resolved for this turn
     // (the binding, or the account quota rotation chose) — otherwise it
     // silently runs on the default account (Codex 3-way review P1).
-    Object.assign(env, launch.env);
+    const env = claudeTurnEnv(process.env, auth, launch.env, this._turnConfigDir);
     // Capture the account the session ACTUALLY launches on for this turn — null
     // when no account env was applied (default credential). Used to stamp limit
     // events (M3 §1a).
     this._launchAccountId = launch.accountId;
-    if (apiKeyBot && this._turnAuth.mode === 'apiKey') {
-      // wmux's own config folder, over any account's: accounts are
-      // subscription sign-ins.
-      if (this._turnConfigDir) env.CLAUDE_CONFIG_DIR = this._turnConfigDir;
-      env.ANTHROPIC_API_KEY = this._turnAuth.apiKey;
-      return env;
-    }
+    if (auth.mode === 'apiKey') return env;
     if (this.profile?.baseUrl) env.ANTHROPIC_BASE_URL = this.profile.baseUrl;
     if (this.profile?.authToken) env.ANTHROPIC_AUTH_TOKEN = this.profile.authToken;
     return env;

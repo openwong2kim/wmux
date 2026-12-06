@@ -34,15 +34,27 @@
 
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotBinding, type BotEventPayload } from '../../../shared/bot';
+import { TidyRunner, sdkTidyAsk } from '../../factory/botMemoryTidyRun';
+import { getBotDirectory } from '../../factory/botStore';
+import { resolveBotClaudeAuth } from '../../factory/claudeApiKey';
+import { currentWakeItem } from '../../factory/wakeQueue';
+import { getRoomWriter } from '../../factory/roomWriter';
+import { loadSdkQueryFn } from '../../deck/ClaudeSdkAdapter';
+import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
+import { resolveBackgroundLaunch } from '../../account/backgroundLaunchAccount';
+import { dmThreadId } from '../../../shared/room';
+import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
+import { botClaudeAuthMode } from '../../../shared/factorySettings';
+import { getFactorySettings } from '../../factory/factorySettings';
+import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
 import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_TARGETS, type MemoryChange, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { applyMemoryChange, clearMemory, forgetMemoryOfRemovedBots, planMemoryChange, readMemoryView, removeMemoryEntry, updateMemory } from '../../factory/botMemory';
+import { applyMemoryChange, clearMemory, forgetMemoryOfRemovedBots, planMemoryChange, readMemoryView, readTidyInput, removeMemoryEntry, removeTidyRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
-import { currentWakeItem } from '../../factory/wakeQueue';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { conversationMarks, conversationSignedIn, type ConversationMarks } from '../../factory/conversationMarks';
 import { summarizeHandoff } from '../../factory/handoffRouter';
@@ -232,6 +244,20 @@ export function ownerProfileApprovalHost(wmuxDir: () => string | null, emit: (pa
       if (!change) return 'the request names no change';
       const res = applyMemoryChange(dir, r.action === 'bot_memory' ? 'memory' : 'user', r.botId, change);
       if (!res.ok) return res.message;
+      // An entry the owner approved on a card is never tidied (D6); one the
+      // owner approved removing or replacing takes its approval and the
+      // tidy-up's undo row with it.
+      if (r.action === 'bot_memory') {
+        try {
+          if (change.action !== 'add' && change.old) {
+            forgetApprovedEntry(dir, r.botId, change.old);
+            removeTidyRow(dir, r.botId);
+          }
+          if (change.action !== 'remove' && change.text) recordApprovedEntry(dir, r.botId, change.text);
+        } catch (err) {
+          console.warn(`[factory] memory: approved entry of ${r.botId} not recorded for the tidy-up: ${String(err)}`);
+        }
+      }
       try {
         emit({ type: 'memory-changed', botId: r.botId });
       } catch {
@@ -246,9 +272,19 @@ export function registerMemoryHandlers(router: Pick<FactoryRouter, 'register'>, 
   router.register(BOT_MEMORY_RPC.update, async (raw, ctx?: RpcContext) => handleMemoryUpdate(raw, ctx, deps));
 }
 
+/** The approval of a removed entry (or all, on Clear) goes; the removal
+ *  already happened, so a state file that cannot be read only logs. */
+function forgetApproval(dir: string, botId: string, text?: string): void {
+  try {
+    forgetApprovedEntry(dir, botId, text);
+  } catch (err) {
+    console.warn(`[factory] memory: the approval of ${botId}'s removed entry not forgotten: ${String(err)}`);
+  }
+}
+
 /** The owner's read, remove and clear, for the main window. Never throws. */
 export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'>): () => void {
-  const channels = Object.values(BOT_MEMORY_IPC);
+  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC)];
   for (const c of channels) ipcMain.removeHandler(c);
   const denied = { ok: false, error: 'only the wmux window may do this' } as const;
   const notRunning = { ok: false, error: 'memory is not running yet' } as const;
@@ -279,6 +315,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (typeof p.botId !== 'string' || !isTarget(p.target)) return { ok: false, error: 'botId and target are required' };
     try {
       const res = removeMemoryEntry(dir, p.target, p.botId, p.index, p.text);
+      if (res.ok && p.target === 'memory' && typeof p.text === 'string') forgetApproval(dir, p.botId, p.text);
       if (res.ok) changed(p.botId);
       return res;
     } catch {
@@ -293,11 +330,74 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (typeof p.botId !== 'string' || !isTarget(p.target)) return { ok: false, error: 'botId and target are required' };
     try {
       const res = clearMemory(dir, p.target, p.botId);
+      if (res.ok && p.target === 'memory') forgetApproval(dir, p.botId);
       if (res.ok) changed(p.botId);
       return res;
     } catch {
       return { ok: false, error: 'The memory could not be cleared.' };
     }
+  });
+  // The tidy-up (shared/botMemoryTidy.ts): its state, Undo, the switch, Tidy now.
+  const auth = () => botClaudeAuthMode(getFactorySettings());
+  const botOf = (req: unknown): string | null => {
+    const id = obj(req).botId;
+    return typeof id === 'string' && /^bot-[0-9a-f]{8}$/.test(id) ? id : null;
+  };
+  ipcMain.handle(MEMORY_TIDY_IPC.read, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const dir = deps.wmuxDir();
+    if (!dir) return notRunning;
+    const botId = botOf(req);
+    if (!botId) return { ok: false, error: 'botId is required' };
+    try {
+      return { ok: true, status: readTidyStatus(dir, botId, auth(), getTidyRunner()?.running(botId) ?? false) };
+    } catch {
+      return { ok: false, error: 'The tidy-up could not be read.' };
+    }
+  });
+  ipcMain.handle(MEMORY_TIDY_IPC.undo, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const dir = deps.wmuxDir();
+    if (!dir) return notRunning;
+    const botId = botOf(req);
+    if (!botId) return { ok: false, error: 'botId is required' };
+    try {
+      const at = obj(req).at;
+      if (!Number.isSafeInteger(at)) return { ok: false, error: 'at is required' };
+      const res = undoTidyRun(dir, botId, at as number);
+      if (res.ok) {
+        // Not tidied again until the notes change.
+        const input = readTidyInput(dir, botId);
+        if (input) markNotesSeen(dir, botId, input.snapshot);
+        changed(botId);
+      }
+      return res;
+    } catch {
+      return { ok: false, error: 'The tidy-up could not be undone.' };
+    }
+  });
+  ipcMain.handle(MEMORY_TIDY_IPC.setEnabled, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const dir = deps.wmuxDir();
+    if (!dir) return notRunning;
+    const botId = botOf(req);
+    const enabled = obj(req).enabled;
+    if (!botId || typeof enabled !== 'boolean') return { ok: false, error: 'botId and enabled are required' };
+    try {
+      setTidyEnabled(dir, botId, enabled);
+      changed(botId);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'The setting could not be saved.' };
+    }
+  });
+  ipcMain.handle(MEMORY_TIDY_IPC.runNow, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const botId = botOf(req);
+    if (!botId) return { ok: false, error: 'botId is required' };
+    const run = getTidyRunner();
+    if (!run) return { ok: false, error: 'The tidy-up is not running yet.' };
+    return run.run(botId);
   });
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
@@ -307,9 +407,12 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
 export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>, state: { dir: string | null }, emit: (payload: BotEventPayload) => void): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
   let offRemoved: (() => void) | null = null;
+  let tidy: TidyRunner | null = null;
   return {
     start() {
       state.dir = deps.wmuxDir();
+      tidy = createTidyRunner(() => state.dir, emit);
+      tidy.start();
       offIpc = registerMemoryIpc(deps.getMainWindow, { wmuxDir: () => state.dir, emit });
       profileHost = ownerProfileApprovalHost(() => state.dir, emit);
       offRemoved = onBotRemoved((botId) => {
@@ -317,6 +420,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
         if (!dir) return;
         try {
           clearMemory(dir, 'memory', botId);
+          forgetTidyStateOf(dir, botId);
         } catch (err) {
           console.warn(`[factory] memory: the notes of removed bot ${botId} not deleted: ${String(err)}`);
         }
@@ -327,10 +431,13 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
         const dir = state.dir;
         if (!bots || !dir) return;
         const n = forgetMemoryOfRemovedBots(dir, (id) => !!bots.get(id));
+        forgetTidyStateOfRemovedBots(dir, (id) => !!bots.get(id));
         if (n > 0) console.log(`[factory] memory: the notes of ${n} deleted bot(s) removed`);
       }).catch((err) => console.warn(`[factory] memory: deleted bots not checked: ${String(err)}`));
     },
     dispose() {
+      tidy?.dispose();
+      tidy = null;
       offIpc?.();
       offIpc = null;
       offRemoved?.();
@@ -339,6 +446,33 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       state.dir = null;
     },
   };
+}
+
+/** The nightly tidy-up over the app's own sign-in, bots, wakes and room. */
+function createTidyRunner(wmuxDir: () => string | null, emit: (payload: BotEventPayload) => void): TidyRunner {
+  return new TidyRunner({
+    wmuxDir,
+    bot: (botId) => getBotDirectory()?.get(botId) ?? null,
+    bots: () => getBotDirectory()?.listEnabled() ?? [],
+    factoryOn: () => getFactorySettings().enabled,
+    auth: () => resolveBotClaudeAuth(),
+    authMode: () => botClaudeAuthMode(getFactorySettings()),
+    launch: (workspaceId) => resolveBackgroundLaunch(workspaceId, 'claude', { resuming: false, conversationAccountId: undefined, checkQuota: true }),
+    busy: (botId) => currentWakeItem(botId) !== null,
+    ask: async (prompt, base, signal) => sdkTidyAsk(await loadSdkQueryFn(), prompt, base, signal),
+    claudeExecutable: () => resolveClaudeExecutable(),
+    post: (bot, card) => {
+      getRoomWriter()?.append({ workspaceId: bot.workspaceId, threadId: dmThreadId(bot.id), kind: 'fact', actor: { kind: 'system' }, title: card.title, notice: card.notice });
+    },
+    changed: (botId) => {
+      try {
+        emit({ type: 'memory-changed', botId });
+      } catch {
+        /* the profile re-reads on its next event */
+      }
+    },
+    now: () => Date.now(),
+  });
 }
 
 registerFactoryRpcModule('memory', (router, deps) => {

@@ -793,7 +793,20 @@ const BORROWED_SOURCES = [
       '- From src/shared/automation-google-triggers.ts: the Gmail and Calendar\n' +
       '  rule shape and its filter limits, held as a bot\'s own rules. wmux\n' +
       '  file: src/shared/googleTriggers.ts (it carries a header naming its\n' +
-      '  source).',
+      '  source).\n' +
+      '- From src/shared/bots/bot-tidy-up.ts, src/main/bots/bot-memory-tidy-up.ts,\n' +
+      '  src/main/bots/bot-memory-ops.ts and src/main/bots/bot-memory-record.ts:\n' +
+      '  the nightly memory tidy-up: a night window with a per-bot offset from\n' +
+      '  a hash of its id and one catch-up, an idle gate, merge and remove ops\n' +
+      '  with no add, a cap on what leaves, a newer edit winning over the run,\n' +
+      '  one undo row per run reverting only what nothing later changed, and\n' +
+      '  auto-off after repeated failures. Retargeted onto a bot\'s single notes\n' +
+      '  file, read alone. wmux files: src/shared/botMemoryTidy.ts and\n' +
+      '  src/main/factory/botMemoryTidyRun.ts.\n' +
+      '- From src/renderer/src/components/bots/use-bot-tidy-up.ts and\n' +
+      '  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up\n' +
+      '  (its changes, Undo, focus on Done) and the style of its words. wmux\n' +
+      '  file: src/renderer/components/Bots/BotMemoryTidy.tsx.',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

@@ -27,6 +27,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { BOT_ID_RE, type BotBinding } from '../../shared/bot';
 import {
   MEMORY_ACTIONS,
@@ -39,6 +40,7 @@ import {
   type MemoryUpdateResult,
   type MemoryView,
 } from '../../shared/botMemory';
+import { undoTidy, type TidyRow } from '../../shared/botMemoryTidy';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { fenceFor } from '../../shared/markdownFence';
 import { secretValueKind } from '../../shared/secretGuard';
@@ -51,7 +53,7 @@ export const OWNER_PROFILE_FILENAME = 'owner.txt';
 /** A file larger than this is not read (each store holds a few KB). */
 const READ_MAX_BYTES = 64 * 1024;
 const JOIN = `\n${MEMORY_DELIMITER}\n`;
-const BOT_FILE_RE = /^(bot-[0-9a-f]{8})\.txt$/;
+const BOT_FILE_RE = /^(bot-[0-9a-f]{8})\.(txt|tidy\.json)$/;
 
 type Refusal = Extract<MemoryUpdateResult, { ok: false }>;
 
@@ -286,6 +288,8 @@ export function removeMemoryEntry(wmuxDir: string, target: MemoryTarget, botId: 
     return { ok: false, error: 'That entry changed; the list is read again.' };
   }
   writeStored(file, entries.filter((_, i) => i !== index));
+  // What the owner removes is gone from disk: the tidy-up's undo row goes too.
+  if (target === 'memory') removeTidyRow(wmuxDir, botId);
   return { ok: true };
 }
 
@@ -295,7 +299,134 @@ export function clearMemory(wmuxDir: string, target: MemoryTarget, botId: string
   if (!file) return { ok: false, error: 'not a bot' };
   assertNotLiveWmuxPath(file);
   fs.rmSync(file, { force: true });
+  if (target === 'memory') removeTidyRow(wmuxDir, botId);
   return { ok: true };
+}
+
+// ── The tidy-up (shared/botMemoryTidy.ts) ──────────────────────────────────
+//
+// One undo row per bot, `<botId>.tidy.json` beside its notes: the last
+// applied run only. It holds only text the notes held, and goes with them:
+// on undo, on the owner's Remove or Clear, and when the bot is deleted.
+
+/** The undo row's file, or null for a bot id that is not one. */
+export function tidyRowFile(wmuxDir: string, botId: string): string | null {
+  return BOT_ID_RE.test(botId) ? path.join(botMemoryDir(wmuxDir), `${botId}.tidy.json`) : null;
+}
+
+function isTidyRow(v: unknown): v is TidyRow {
+  const r = v as TidyRow | null;
+  const str = (x: unknown): x is string => typeof x === 'string';
+  return !!r && typeof r === 'object' && Number.isSafeInteger(r.at) && Array.isArray(r.ops) && r.ops.every((o) =>
+    (o?.kind === 'merge' && Array.isArray(o.originals) && o.originals.every(str) && str(o.text))
+    || (o?.kind === 'remove' && str(o.original) && str(o.keptIn)));
+}
+
+/** The bot's undo row, or null (none, unreadable, or not one). */
+export function readTidyRow(wmuxDir: string, botId: string): TidyRow | null {
+  const file = tidyRowFile(wmuxDir, botId);
+  if (!file) return null;
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > READ_MAX_BYTES) return null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as (TidyRow & { pending?: unknown }) | null;
+    if (!isTidyRow(raw)) return null;
+    const { pending, ...row } = raw;
+    // Written before the notes: it counts only once the notes read as the
+    // run left them (a run stopped between the two writes never applied).
+    if (pending !== undefined) {
+      const notes = memoryFile(wmuxDir, 'memory', botId);
+      if (typeof pending !== 'string' || notesDigest(serializeEntries(readStored(notes))) !== pending) return null;
+    }
+    return row;
+  } catch {
+    return null;
+  }
+}
+
+function notesDigest(snapshot: string): string {
+  return createHash('sha256').update(snapshot).digest('hex');
+}
+
+function writeRowFile(rowFile: string, data: unknown): void {
+  const tmp = `${rowFile}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, rowFile);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* the write already failed */ }
+    throw err;
+  }
+}
+
+export function removeTidyRow(wmuxDir: string, botId: string): void {
+  const file = tidyRowFile(wmuxDir, botId);
+  if (!file) return;
+  assertNotLiveWmuxPath(file);
+  fs.rmSync(file, { force: true });
+}
+
+/** What a tidy-up reads: the notes file as it is (the snapshot apply checks
+ *  against), and the entries the model may see, with their place in the
+ *  file. An entry the threat check refuses is never shown and stays. */
+export function readTidyInput(wmuxDir: string, botId: string): { snapshot: string; entries: string[]; shown: number[] } | null {
+  const file = memoryFile(wmuxDir, 'memory', botId);
+  if (!file || !BOT_ID_RE.test(botId)) return null;
+  const entries = readStored(file);
+  // Shown only as a session would load it unchanged: no threat, and no
+  // value masked since it was saved (a masked entry stays, unshown).
+  const shown = entries.flatMap((e, i) => (memoryTextThreat(e) || redactStoredSecrets(e) !== e || e.split('\n').some((l) => secretValueKind(l) !== null) ? [] : [i]));
+  return { snapshot: serializeEntries(entries), entries, shown };
+}
+
+/** Write a planned run, in one synchronous step: refused unless the notes
+ *  still read as `snapshot`. The undo row is written first, so a crash
+ *  between the two leaves a row whose undo finds nothing to change. */
+export function commitTidy(wmuxDir: string, botId: string, snapshot: string, next: readonly string[], row: TidyRow): { ok: true } | { ok: false; code: 'changed' | 'invalid' | 'too_large' } {
+  const file = memoryFile(wmuxDir, 'memory', botId);
+  const rowFile = tidyRowFile(wmuxDir, botId);
+  if (!file || !rowFile) return { ok: false, code: 'invalid' };
+  if (serializeEntries(readStored(file)) !== snapshot) return { ok: false, code: 'changed' };
+  if (entriesUsage(next) > memoryLimit('memory')) return { ok: false, code: 'too_large' };
+  assertNotLiveWmuxPath(rowFile);
+  fs.mkdirSync(path.dirname(rowFile), { recursive: true, mode: 0o700 });
+  let previous: string | null = null;
+  try {
+    previous = fs.readFileSync(rowFile, 'utf8');
+  } catch {
+    /* no earlier run */
+  }
+  // The row first, marked pending on the notes it expects; then the notes;
+  // then the row unmarked.
+  writeRowFile(rowFile, { ...row, pending: notesDigest(serializeEntries(next)) });
+  try {
+    writeStored(file, next);
+  } catch (err) {
+    // The notes stay as they were: so does the last run's row.
+    try {
+      if (previous === null) fs.rmSync(rowFile, { force: true });
+      else fs.writeFileSync(rowFile, previous, { encoding: 'utf8', mode: 0o600 });
+    } catch { /* the row's undo then finds nothing to change */ }
+    throw err;
+  }
+  try {
+    writeRowFile(rowFile, row);
+  } catch { /* still pending on notes that now match: it reads as applied */ }
+  return { ok: true };
+}
+
+/** Undo the run of `at` (the one the owner reviewed) against the notes as
+ *  they are now; the row goes. Refused when the last run is another. */
+export function undoTidyRun(wmuxDir: string, botId: string, at?: number): { ok: true; undone: number; left: number } | { ok: false; error: string } {
+  const file = memoryFile(wmuxDir, 'memory', botId);
+  const row = readTidyRow(wmuxDir, botId);
+  if (!file || !row) return { ok: false, error: 'There is no tidy-up to undo.' };
+  if (at !== undefined && row.at !== at) return { ok: false, error: 'A newer tidy-up ran since; review that one to undo it.' };
+  const res = undoTidy(readStored(file), row);
+  if (entriesUsage(res.entries) > memoryLimit('memory')) return { ok: false, error: 'Undoing would overfill its notes, so nothing changed.' };
+  if (res.undone > 0) writeStored(file, res.entries);
+  removeTidyRow(wmuxDir, botId);
+  return { ok: true, undone: res.undone, left: res.left };
 }
 
 /** The entries a session loads: each one checked again and masked for the
@@ -361,9 +492,10 @@ export function forgetMemoryOfRemovedBots(wmuxDir: string, has: (botId: string) 
   }
   let n = 0;
   for (const name of names) {
-    const id = BOT_FILE_RE.exec(name)?.[1];
+    const m = BOT_FILE_RE.exec(name);
+    const id = m?.[1];
     if (!id || has(id)) continue;
-    const file = memoryFile(wmuxDir, 'memory', id);
+    const file = m[2] === 'txt' ? memoryFile(wmuxDir, 'memory', id) : tidyRowFile(wmuxDir, id);
     if (!file) continue;
     assertNotLiveWmuxPath(file);
     fs.rmSync(file, { force: true });

@@ -734,6 +734,20 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   profile?", "Change this in your profile?" or "Remove this from your
   profile?", the exact entry fenced, replace showing Now and Becomes),
   approved on the card only, as a skill is.
+- **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
+  Switch "Tidy its notes at night" (on by default for the subscription,
+  off for a Claude API key), a muted hint (the 3–6 AM window, one short
+  call, rules and approved notes never touched, the latest tidy-up undoable;
+  after auto-off, a muted line saying so instead), then a muted "Last
+  tidied {time} · N changes" with a muted Review text button, and a
+  secondary "Tidy now" ("Tidying…" while it runs). An applied tidy-up is
+  one centred system line in the bot's 1:1, "Tidied its notes · N
+  changes", with the same muted Review. Review opens a Dialog "Last
+  tidy-up": each change whole and left-aligned, its muted kind (merged,
+  removed a duplicate), muted Before / After (or Already in) labels over
+  main-text notes, a muted note on what Undo keeps, then the secondary
+  "Undo tidy-up" and the primary Done, with focus on Done. No colour: the
+  change is words.
 - **Recipes (2026-10-21):** Add bot has a Recipe row above "Start from": a
   native Select (None, then the recipes in three groups — sign in with one
   click, an access token, your own OAuth client). A recipe sets the Custom
