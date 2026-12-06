@@ -2257,6 +2257,7 @@ export const ko = {
   'bots.memoryTidy.undone': "되돌렸어요.",
   'bots.memoryTidy.undoneLeft': "되돌렸어요. 그사이 바뀐 {count}개는 빼고요.",
   'bots.memoryTidy.gone': "검토할 정리가 없어요. 이미 되돌렸거나, 그 뒤로 메모를 지우거나 고쳤어요.",
+  'room.notice.memory.tidyOff': "여러 밤 연속 실패해서 메모 정리를 멈췄어요. 메모 정리에서 다시 켤 수 있어요.",
   'room.notice.memory.tidied': "메모를 정리했어요 · 변경 {count}개",
   'room.notice.skill.archived': "스킬 보관됨: {skill}",
   'room.notice.skill.archived.body': "이 봇과 워커에서 더 이상 불러오지 않아요. 봇의 다음 깨우기에 이 스킬을 적용하지 말라고 알려요.",

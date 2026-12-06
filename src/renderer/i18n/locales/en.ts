@@ -2837,6 +2837,7 @@ export const en = {
   'bots.memoryTidy.undone': "Undone.",
   'bots.memoryTidy.undoneLeft': "Undone, except {count} that changed since.",
   'bots.memoryTidy.gone': "There is nothing to review: the tidy-up was undone, or its notes were cleared or edited since.",
+  'room.notice.memory.tidyOff': "Stopped tidying its notes after several failed nights; turn it on again in Memory upkeep.",
   'room.notice.memory.tidied': "Tidied its notes · {count} changes",
   'room.notice.skill.archived': "Skill archived: {skill}",
   'room.notice.skill.archived.body': "It no longer loads for this bot or its workers; the bot's next wake says not to apply it.",

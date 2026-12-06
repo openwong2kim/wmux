@@ -34,6 +34,15 @@
 
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotBinding, type BotEventPayload } from '../../../shared/bot';
+import { TidyRunner, sdkTidyAsk } from '../../factory/botMemoryTidyRun';
+import { getBotDirectory } from '../../factory/botStore';
+import { resolveBotClaudeAuth } from '../../factory/claudeApiKey';
+import { currentWakeItem } from '../../factory/wakeQueue';
+import { getRoomWriter } from '../../factory/roomWriter';
+import { loadSdkQueryFn } from '../../deck/ClaudeSdkAdapter';
+import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
+import { resolveBackgroundLaunch } from '../../account/backgroundLaunchAccount';
+import { dmThreadId } from '../../../shared/room';
 import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
 import { botClaudeAuthMode } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
@@ -46,7 +55,6 @@ import { applyMemoryChange, clearMemory, forgetMemoryOfRemovedBots, planMemoryCh
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
-import { currentWakeItem } from '../../factory/wakeQueue';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { conversationMarks, conversationSignedIn, type ConversationMarks } from '../../factory/conversationMarks';
 import { summarizeHandoff } from '../../factory/handoffRouter';
@@ -374,9 +382,12 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
 export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>, state: { dir: string | null }, emit: (payload: BotEventPayload) => void): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
   let offRemoved: (() => void) | null = null;
+  let tidy: TidyRunner | null = null;
   return {
     start() {
       state.dir = deps.wmuxDir();
+      tidy = createTidyRunner(() => state.dir, emit);
+      tidy.start();
       offIpc = registerMemoryIpc(deps.getMainWindow, { wmuxDir: () => state.dir, emit });
       profileHost = ownerProfileApprovalHost(() => state.dir, emit);
       offRemoved = onBotRemoved((botId) => {
@@ -399,6 +410,8 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       }).catch((err) => console.warn(`[factory] memory: deleted bots not checked: ${String(err)}`));
     },
     dispose() {
+      tidy?.dispose();
+      tidy = null;
       offIpc?.();
       offIpc = null;
       offRemoved?.();
@@ -407,6 +420,33 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       state.dir = null;
     },
   };
+}
+
+/** The nightly tidy-up over the app's own sign-in, bots, wakes and room. */
+function createTidyRunner(wmuxDir: () => string | null, emit: (payload: BotEventPayload) => void): TidyRunner {
+  return new TidyRunner({
+    wmuxDir,
+    bot: (botId) => getBotDirectory()?.get(botId) ?? null,
+    bots: () => getBotDirectory()?.listEnabled() ?? [],
+    factoryOn: () => getFactorySettings().enabled,
+    auth: () => resolveBotClaudeAuth(),
+    authMode: () => botClaudeAuthMode(getFactorySettings()),
+    launch: (workspaceId) => resolveBackgroundLaunch(workspaceId, 'claude', { resuming: false, conversationAccountId: undefined, checkQuota: true }),
+    busy: (botId) => currentWakeItem(botId) !== null,
+    ask: async (prompt, base, signal) => sdkTidyAsk(await loadSdkQueryFn(), prompt, base, signal),
+    claudeExecutable: () => resolveClaudeExecutable(),
+    post: (bot, card) => {
+      getRoomWriter()?.append({ workspaceId: bot.workspaceId, threadId: dmThreadId(bot.id), kind: 'fact', actor: { kind: 'system' }, title: card.title, notice: card.notice });
+    },
+    changed: (botId) => {
+      try {
+        emit({ type: 'memory-changed', botId });
+      } catch {
+        /* the profile re-reads on its next event */
+      }
+    },
+    now: () => Date.now(),
+  });
 }
 
 registerFactoryRpcModule('memory', (router, deps) => {

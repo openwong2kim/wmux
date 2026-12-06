@@ -97,6 +97,11 @@ export function tidyEnabled(s: BotTidyState, auth: 'subscription' | 'apiKey'): b
   return s.enabled ?? auth === 'subscription';
 }
 
+/** Whether one bot's tidy-up is on (tidyEnabled over its stored state). */
+export function tidyEnabledFor(wmuxDir: string, botId: string, auth: 'subscription' | 'apiKey'): boolean {
+  return tidyEnabled(botState(wmuxDir, botId), auth);
+}
+
 /** One bot's state as the owner's views read it. */
 export function readTidyStatus(wmuxDir: string, botId: string, auth: 'subscription' | 'apiKey', running = false): TidyStatus {
   const s = botState(wmuxDir, botId);

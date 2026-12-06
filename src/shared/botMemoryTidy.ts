@@ -1,3 +1,5 @@
+// Adapted from stablyai/orca@0d01757c8 (src/shared/bots/bot-tidy-up.ts, src/main/bots/bot-memory-ops.ts, src/main/bots/bot-memory-record.ts), MIT
+//
 // ─── Bot memory tidy-up — merging and dropping duplicate notes, with undo ──
 //
 // Contract for main/factory/botMemoryTidy.ts (the run, its state and its undo

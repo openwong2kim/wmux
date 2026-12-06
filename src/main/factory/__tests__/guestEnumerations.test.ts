@@ -47,6 +47,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/BotRuntime.ts#BotRuntime.prompt': { kind: 'one-workspace', why: 'the roster of the woken bot\'s own workspace' },
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepBudgetParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepLimitParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
+  'src/main/pipe/handlers/memory.rpc.ts#createTidyRunner': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s tidy-up reads only its own notes' },
   'src/main/factory/approvals.ts#ApprovalService.noRule': { kind: 'closed', why: 'reviewers on a repository; a guest workspace has none' },
   'src/main/factory/approvals.ts#ApprovalService.onMerged': { kind: 'guest-skip', why: 'repo-keyed watchers skip guest workspaces' },
   'src/main/factory/approvals.ts#ApprovalService.onOwnerCard': { kind: 'closed', why: 'the room\'s own bots, of a request no guest wake can make' },

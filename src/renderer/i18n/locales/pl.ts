@@ -2782,6 +2782,7 @@ export const pl = {
   'bots.memoryTidy.undone': "Cofnięto.",
   'bots.memoryTidy.undoneLeft': "Cofnięto, poza zmienionymi w międzyczasie ({count}).",
   'bots.memoryTidy.gone': "Nie ma czego przeglądać: porządki cofnięto albo notatki wyczyszczono lub zmieniono.",
+  'room.notice.memory.tidyOff': "Przestał porządkować notatki po kilku nieudanych nocach; włącz to ponownie w Porządkach w notatkach.",
   'room.notice.memory.tidied': "Uporządkowano notatki · zmiany: {count}",
   'room.notice.skill.archived': "Umiejętność zarchiwizowana: {skill}",
   'room.notice.skill.archived.body': "Nie jest już wczytywana dla tego bota ani jego workerów; przy następnym wybudzeniu bot dowie się, by jej nie stosować.",

@@ -2794,6 +2794,7 @@ export const zh = {
   'bots.memoryTidy.undone': "已撤销。",
   'bots.memoryTidy.undoneLeft': "已撤销，之后改过的 {count} 条除外。",
   'bots.memoryTidy.gone': "没有可查看的整理：它已被撤销，或笔记之后被清空或修改。",
+  'room.notice.memory.tidyOff': "连续几晚失败后已停止整理笔记；可在笔记整理中重新打开。",
   'room.notice.memory.tidied': "整理了笔记 · {count} 处更改",
   'room.notice.skill.archived': "技能已归档：{skill}",
   'room.notice.skill.archived.body': "此机器人及其工作者不再加载它；机器人下次唤醒时会被告知不要再应用它。",
