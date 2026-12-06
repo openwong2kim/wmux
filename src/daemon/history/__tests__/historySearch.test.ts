@@ -87,6 +87,20 @@ describe('history search scope', () => {
     expect(r.results[0].ref).toMatch(/^h1\./);
   });
 
+  it('a plain shell pane with no conversation does not make the answer truncated', async () => {
+    const { handle } = setup({ sessions: [...sessions, session('shell')], transcripts });
+    const r = asSearch(await handle({ ...scopeA, live: ['a1', 'shell'], query: 'deploy token', scope: 'turns' }));
+    expect(r.skippedCount).toBe(1);
+    expect(r.truncated).toBe(false);
+  });
+
+  it('leaves out a ref that would be longer than a ref may be', async () => {
+    const { handle } = setup({ sessions, transcripts: { a1: [user('x'.repeat(1200), 'deploy token')] } });
+    const r = asSearch(await handle({ ...scopeA, query: 'deploy token' }));
+    expect(r.results).toHaveLength(1);
+    expect(r.results[0].ref).toBeUndefined();
+  });
+
   it("never returns another workspace's run history", async () => {
     const history: HistoryEntry[] = [
       { id: 'r1', sessionId: 'b1', workspace: 'B', agent: 'codex', at: NOW, summary: 'secret rollout plan' },

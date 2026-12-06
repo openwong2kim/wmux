@@ -68,7 +68,7 @@ export function registerHistoryRpc(router: RpcRouter, deps: HistoryRpcDeps): voi
       return historyError('UNAVAILABLE', `${HISTORY_RPC.search}: the workspace's panes are not known yet; retry shortly`);
     }
     if (!workspace.ptyIds.includes(caller.ptyId)) {
-      return historyError('NOT_AUTHORIZED', `${HISTORY_RPC.search}: your pane is no longer in the workspace you claimed; run the command again`);
+      return historyError('NOT_AUTHORIZED', `${HISTORY_RPC.search}: your workspace claim is no longer valid (your pane is in another workspace now); run the command again`);
     }
     const daemon = deps.getDaemonClient();
     if (!daemon?.isConnected) return historyError('UNAVAILABLE', 'wmux daemon unavailable');

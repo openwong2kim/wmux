@@ -236,14 +236,16 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       if (result.kind === 'scrollback') continue;
       const pane = panes.find((p) => p.sessionId === result.sessionId);
       const pos = result.turnCursor !== undefined ? Number(result.turnCursor) : -1;
+      // A ref longer than a ref may be (an unusually long event id) would only be refused.
+      const ref = result.kind === 'turn' && result.turnEventId !== undefined
+        ? deps.refs.encode({
+          w: scope.workspaceId, s: result.sessionId, c: createdAt.get(result.sessionId) ?? 0,
+          e: result.turnEventId, p: Number.isFinite(pos) ? pos : -1,
+        })
+        : undefined;
       const hit: HistoryHit = {
         kind: result.kind,
-        ...(result.kind === 'turn' && result.turnEventId !== undefined ? {
-          ref: deps.refs.encode({
-            w: scope.workspaceId, s: result.sessionId, c: createdAt.get(result.sessionId) ?? 0,
-            e: result.turnEventId, p: Number.isFinite(pos) ? pos : -1,
-          }),
-        } : {}),
+        ...(ref !== undefined && ref.length <= HISTORY_REF_MAX_CHARS ? { ref } : {}),
         paneId: result.sessionId,
         title: clampChars(result.title, HISTORY_TITLE_CHARS),
         ...(pane?.agent ? { agent: clampChars(pane.agent, HISTORY_TITLE_CHARS) } : {}),
@@ -261,7 +263,9 @@ export function createHistorySearch(deps: HistorySearchDeps) {
       ok: true,
       mode: 'search',
       results,
-      truncated: cut || response.truncated || response.nextCursor !== null || response.coverage.skippedSessions.length > 0,
+      // A pane with no conversation to read (a plain shell) is not a gap.
+      truncated: cut || response.truncated || response.nextCursor !== null
+        || response.coverage.skippedSessions.some((s) => s.reason === 'budget' || s.reason === 'unreadable'),
       searchedPanes: response.coverage.searchedSessions,
       skippedCount: response.coverage.skippedSessions.length,
     };
