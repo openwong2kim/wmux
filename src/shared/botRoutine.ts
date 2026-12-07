@@ -31,11 +31,11 @@ export const ROUTINE_RPC = {
    *  one, or change one the owner wrote (routineId). It runs in the bot's
    *  1:1 chat. */
   ownerSet: 'routine.ownerSet',
-  /** The owner pauses or resumes one of a My Hermes bot's routines (operator only). */
+  /** The owner pauses or resumes one of a bot's routines (operator only); the bot cannot resume what the owner paused. */
   ownerPause: 'routine.ownerPause',
-  /** The owner deletes one of a My Hermes bot's routines (operator only). */
+  /** The owner deletes one of a bot's routines (operator only). */
   ownerRemove: 'routine.ownerRemove',
-  /** The owner runs one of their own routines of a My Hermes bot now (operator only). */
+  /** The owner runs one of a bot's routines now, as its slot would (operator only); on My Hermes, only one the owner wrote. */
   ownerRun: 'routine.ownerRun',
 } as const;
 
