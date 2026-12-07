@@ -2783,7 +2783,6 @@ export const zh = {
   'room.access.mentioned': "在评论中提到了它：",
   'botsPage.askers.mention': "在仓库的评论里这样提到它：",
   'botsPage.askers.noHandle.no-repo': "有仓库后才能在评论中提到它。",
-  'botsPage.askers.noHandle.forge': "无法在评论中提到它：wmux 只读取 GitHub 仓库的评论。",
   'botsPage.askers.noHandle.engine': "无法在评论中提到它：它的引擎无法对外部文本暂停工具。",
   'botsPage.askers.noHandle.no-slug': "无法在评论中提到它：名称中没有可生成句柄的字母或数字。",
   'botsPage.askers.noHandle.clash': "无法在评论中提到它：此仓库中更早的机器人用了同一句柄。请重命名其中一个。",

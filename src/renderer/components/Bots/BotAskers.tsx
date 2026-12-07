@@ -117,11 +117,13 @@ export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date
           {error && <p role="alert" className="text-[11px] text-[var(--accent-red)]">{error}</p>}
         </div>
       )}
-      {handle && (
+      {/* Off GitHub by name the page cannot tell a GitLab host from a GitHub
+          Enterprise one gh is signed in to (the watch can): it says nothing. */}
+      {handle && !(handle.kind === 'none' && handle.reason === 'forge') && (
         <p data-bot-askers-handle={handle.kind === 'handle' ? handle.handle : handle.reason} className="text-[12px] leading-snug text-[var(--text-sub)]">
           {handle.kind === 'handle'
             ? <>{t('botsPage.askers.mention')} <code className="font-mono">{`/wmux ${handle.handle} …`}</code></>
-            : t(`botsPage.askers.noHandle.${handle.reason}`)}
+            : t(`botsPage.askers.noHandle.${handle.reason as Exclude<typeof handle.reason, 'forge'>}`)}
         </p>
       )}
       <p data-bot-askers-notes className="text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.askers.notes')}</p>

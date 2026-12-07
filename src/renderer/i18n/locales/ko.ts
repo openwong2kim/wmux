@@ -2067,7 +2067,6 @@ export const ko = {
   'room.access.mentioned': "가 댓글에서 부름:",
   'botsPage.askers.mention': "저장소 댓글에서 이렇게 부르세요:",
   'botsPage.askers.noHandle.no-repo': "저장소가 생기면 댓글로 부를 수 있습니다.",
-  'botsPage.askers.noHandle.forge': "댓글로 부를 수 없습니다: wmux는 GitHub 저장소의 댓글만 읽습니다.",
   'botsPage.askers.noHandle.engine': "댓글로 부를 수 없습니다: 엔진이 외부 텍스트에 대해 도구를 막아 두지 못합니다.",
   'botsPage.askers.noHandle.no-slug': "댓글로 부를 수 없습니다: 이름에 핸들을 만들 영문자나 숫자가 없습니다.",
   'botsPage.askers.noHandle.clash': "댓글로 부를 수 없습니다: 이 저장소의 더 오래된 봇이 같은 핸들을 씁니다. 하나의 이름을 바꾸세요.",

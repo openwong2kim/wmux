@@ -2647,7 +2647,6 @@ export const en = {
   'room.access.mentioned': "named it in a comment on",
   'botsPage.askers.mention': "Name it in a comment on its repository with",
   'botsPage.askers.noHandle.no-repo': "Comments can name it once it has a repository.",
-  'botsPage.askers.noHandle.forge': "Comments cannot name it: wmux reads comments on GitHub repositories only.",
   'botsPage.askers.noHandle.engine': "Comments cannot name it: its engine cannot hold its tools back for outside text.",
   'botsPage.askers.noHandle.no-slug': "Comments cannot name it: its name has no letters or digits to make a handle from.",
   'botsPage.askers.noHandle.clash': "Comments cannot name it: an older bot on this repository has the same handle. Rename one of them.",
