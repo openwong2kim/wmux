@@ -369,6 +369,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
     ...(r.firstRun === true ? { firstRun: true as const } : {}),
+    ...(r.fromFile === true && r.enabled === false ? { fromFile: true as const } : {}),
     ...(parked ? { parked } : {}),
     ...(googleRules?.length ? { googleRules } : {}),
     ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
@@ -462,13 +463,16 @@ export interface BotCreateInput {
   recipe?: unknown;
   /** The first run's bot (BotProfile.firstRun); the first run only. */
   firstRun?: unknown;
+  /** Added from a file (BotProfile.fromFile); botPackage.ts only, with
+   *  `enabled: false`. */
+  fromFile?: unknown;
 }
 
 /** The fields `update` may change (identity — id, workspace, role — never).
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'fromFileConfirmed'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -770,6 +774,7 @@ export class BotStore implements BotDirectoryApi {
       ...(hue !== undefined ? { hue } : {}),
       enabled: input.enabled ?? true,
       ...(input.firstRun === true ? { firstRun: true as const } : {}),
+      ...(input.fromFile === true && input.enabled === false ? { fromFile: true as const } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -849,7 +854,12 @@ export class BotStore implements BotDirectoryApi {
     }
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
+      // A bot added from a file is turned on only through the confirm that
+      // lists what wakes it (BotFirstOnConfirm), which says so.
+      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file: turn it on from its settings, which first lists what wakes it.');
       next.enabled = patch.enabled;
+      // Turned on: no longer a bot that has never run since its file.
+      if (patch.enabled) delete next.fromFile;
     }
     if (patch.googleRules !== undefined) {
       if (patch.googleRules === null) {

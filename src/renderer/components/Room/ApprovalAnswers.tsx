@@ -70,7 +70,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   return (
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
       {req?.tainted && (
-        <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{t('room.approval.outside')}</p>
+        <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{t(req.skill?.imported ? 'room.approval.outsideFile' : 'room.approval.outside')}</p>
       )}
       {phase.phase === 'pending' && req?.ruleSkipped && (req.ruleSkippedCondition || req.ruleSkippedText?.trim()) && (
         <p data-approval-rule-skipped className="text-[11px] text-[var(--text-muted)]">

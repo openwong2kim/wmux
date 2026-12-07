@@ -563,6 +563,13 @@ export const IPC = {
   // Settings › Factory's "Add bot" (shared/botCreate.ts); main window only.
   FACTORY_BOT_CREATE: 'factory:bot:create',
   FACTORY_BOT_CREATE_TEAM: 'factory:bot:create-team',
+  // A bot as a file (shared/botPackage.ts): the export preview and save,
+  // and "Add from a file…" (pick = main's open dialog and the preview;
+  // import = the owner's Add); main window only.
+  FACTORY_BOT_EXPORT_PREVIEW: 'factory:bot:exportPreview',
+  FACTORY_BOT_EXPORT: 'factory:bot:export',
+  FACTORY_BOT_IMPORT_PICK: 'factory:bot:importPick',
+  FACTORY_BOT_IMPORT: 'factory:bot:import',
   // A bot's picture (shared/botCreate.ts): pick = main's open dialog, set =
   // save or clear; main window only.
   FACTORY_BOT_PICK_AVATAR: 'factory:bot:pickAvatar',

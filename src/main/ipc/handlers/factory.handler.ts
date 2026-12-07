@@ -35,6 +35,7 @@ import type {
 import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
 import { BOT_AVATAR_EXTENSIONS, pickBotAvatar, type BotAvatarPickerDeps } from '../../factory/botAvatar';
 import { isMainWindowSender } from '../mainWindowSender';
+import { createBotPackageHandlers } from './botPackage.handler';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import { applyTaskToCheckout, getTaskApplyPorts, type TaskApplyPorts } from '../../factory/taskApply';
 import { cleanTaskFolders, getTaskFolderPorts, taskFolderUsage } from '../../factory/taskFolderCleanup';
@@ -685,6 +686,10 @@ export function registerFactoryHandlers(
     IPC.FACTORY_SETTINGS_SET,
     IPC.FACTORY_BOT_CREATE,
     IPC.FACTORY_BOT_CREATE_TEAM,
+    IPC.FACTORY_BOT_EXPORT_PREVIEW,
+    IPC.FACTORY_BOT_EXPORT,
+    IPC.FACTORY_BOT_IMPORT_PICK,
+    IPC.FACTORY_BOT_IMPORT,
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
@@ -736,6 +741,12 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_CREATE, wrapHandler(IPC.FACTORY_BOT_CREATE, factoryBotCreateHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_CREATE_TEAM, wrapHandler(IPC.FACTORY_BOT_CREATE_TEAM, factoryBotCreateTeamHandler(getWindow)));
+
+  const pkg = createBotPackageHandlers(getWindow);
+  ipcMain.handle(IPC.FACTORY_BOT_EXPORT_PREVIEW, wrapHandler(IPC.FACTORY_BOT_EXPORT_PREVIEW, pkg.exportPreview));
+  ipcMain.handle(IPC.FACTORY_BOT_EXPORT, wrapHandler(IPC.FACTORY_BOT_EXPORT, pkg.exportBot));
+  ipcMain.handle(IPC.FACTORY_BOT_IMPORT_PICK, wrapHandler(IPC.FACTORY_BOT_IMPORT_PICK, pkg.importPick));
+  ipcMain.handle(IPC.FACTORY_BOT_IMPORT, wrapHandler(IPC.FACTORY_BOT_IMPORT, pkg.importBot));
 
   ipcMain.handle(IPC.FACTORY_BOT_PICK_AVATAR, wrapHandler(IPC.FACTORY_BOT_PICK_AVATAR, factoryBotPickAvatarHandler(getWindow)));
 

@@ -270,6 +270,61 @@ export function offerTemplateSkills(
   return offered;
 }
 
+/** The skills of a bot file the owner added (main/factory/botPackage.ts):
+ *  each written as a proposal behind its own tainted approval card naming
+ *  the file. Returns how many were offered. */
+export function offerImportedSkills(
+  deps: { store: () => BotSkillStore | null; approvals: () => Pick<ApprovalService, 'proposeImportedSkill' | 'withdraw'> | null; emit: (payload: BotEventPayload) => void },
+  bot: { botId: string; workspaceId: string },
+  skills: ReadonlyArray<{ name: string; content: string; references: Array<{ name: string; content: string }> }>,
+  fileName: string,
+): number {
+  const store = deps.store();
+  const approvals = deps.approvals();
+  if (skills.length === 0) return 0;
+  if (!store || !approvals) {
+    console.warn(`[factory] skills: the skills of ${fileName} were not offered to ${bot.botId}: skills are not running`);
+    return 0;
+  }
+  let offered = 0;
+  for (const s of skills) {
+    const prep = store.prepareProposal(bot.botId, { name: s.name, content: s.content, references: s.references, reason: `Came with the file ${fileName} the owner added.` });
+    if (!prep.ok) {
+      console.warn(`[factory] skills: imported skill ${s.name} not offered to ${bot.botId}: ${prep.message}`);
+      continue;
+    }
+    if (prep.duplicate) continue;
+    const req = approvals.proposeImportedSkill(bot, { name: s.name, hash: prep.hash, version: prep.version, files: prep.prepared.files, fileName });
+    if (!req.ok) {
+      console.warn(`[factory] skills: imported skill ${s.name} not offered to ${bot.botId}: ${req.message}`);
+      continue;
+    }
+    try {
+      const res = store.writeProposal(bot.botId, prep);
+      if (!res.ok) throw new Error(res.message);
+      offered += 1;
+      if (!store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId)) {
+        console.warn(`[factory] skills: the card of imported skill ${s.name} is not linked on ${bot.botId}'s profile`);
+      }
+    } catch (err) {
+      console.warn(`[factory] skills: imported skill ${s.name} not offered to ${bot.botId}: ${String(err)}`);
+      try {
+        approvals.withdraw(req.request.requestId);
+      } catch (e) {
+        console.warn(`[factory] skills: the card of ${s.name} could not be withdrawn: ${String(e)}`);
+      }
+    }
+  }
+  if (offered > 0) {
+    try {
+      deps.emit({ type: 'skills-changed', botId: bot.botId });
+    } catch {
+      /* the profile re-reads on its next event */
+    }
+  }
+  return offered;
+}
+
 let approvalHost: ApprovalSkillHost | null = null;
 
 /** The host the approval store calls, once the module started. */

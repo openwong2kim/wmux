@@ -1611,6 +1611,15 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_CREATE, req) as Promise<import('../shared/botCreate').FactoryBotCreateResult>,
     createBotTeam: (req: import('../shared/botCreate').FactoryBotCreateTeamRequest) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_CREATE_TEAM, req) as Promise<import('../shared/botCreate').FactoryBotCreateTeamResult>,
+    // A bot as a file (shared/botPackage.ts).
+    botExportPreview: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_EXPORT_PREVIEW, { botId }) as Promise<import('../shared/botPackage').BotExportPreviewResult>,
+    exportBot: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_EXPORT, { botId }) as Promise<import('../shared/botPackage').BotExportResult>,
+    pickBotFile: () =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_PICK) as Promise<import('../shared/botPackage').BotImportPickResult>,
+    importBot: (req: import('../shared/botPackage').BotImportRequest) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT, req) as Promise<import('../shared/botPackage').BotImportResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>

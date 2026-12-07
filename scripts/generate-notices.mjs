@@ -810,7 +810,20 @@ const BORROWED_SOURCES = [
       '- From src/shared/bots/bot-access-request.ts: how granting a request\n' +
       '  changes who can ask a bot, with its outcomes (added, already listed,\n' +
       '  full), retargeted onto forge identities per repository. wmux file:\n' +
-      '  src/shared/botAskers.ts (it carries a header naming its source).',
+      '  src/shared/botAskers.ts (it carries a header naming its source).\n' +
+      '- From src/shared/bots/bot-text-scan.ts: the scan of bot text for keys,\n' +
+      '  a download piped into a shell, sudo, curl sending a local file and\n' +
+      '  hidden characters, with only a key refusing. wmux file:\n' +
+      '  src/shared/botTextScan.ts.\n' +
+      '- From src/shared/bots/bot-package.ts,\n' +
+      '  src/main/bots/sharing/bot-package-export.ts and\n' +
+      '  src/main/bots/bot-package-apply.ts: a bot as one versioned package with\n' +
+      '  every part declared, unknown root and bot keys dropped and listed,\n' +
+      '  unknown engine keys dropped, a key refusing\n' +
+      '  the export, the file read back before it is kept, and a bot added from\n' +
+      '  one arriving with nothing attached and its automations off.\n' +
+      '  Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and\n' +
+      '  src/main/factory/botPackage.ts.',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

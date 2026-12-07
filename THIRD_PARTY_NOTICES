@@ -21145,6 +21145,19 @@ Adapted from its source at commit 0d01757c8:
   changes who can ask a bot, with its outcomes (added, already listed,
   full), retargeted onto forge identities per repository. wmux file:
   src/shared/botAskers.ts (it carries a header naming its source).
+- From src/shared/bots/bot-text-scan.ts: the scan of bot text for keys,
+  a download piped into a shell, sudo, curl sending a local file and
+  hidden characters, with only a key refusing. wmux file:
+  src/shared/botTextScan.ts.
+- From src/shared/bots/bot-package.ts,
+  src/main/bots/sharing/bot-package-export.ts and
+  src/main/bots/bot-package-apply.ts: a bot as one versioned package with
+  every part declared, unknown root and bot keys dropped and listed,
+  unknown engine keys dropped, a key refusing
+  the export, the file read back before it is kept, and a bot added from
+  one arriving with nothing attached and its automations off.
+  Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and
+  src/main/factory/botPackage.ts.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
