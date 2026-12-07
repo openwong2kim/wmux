@@ -458,19 +458,26 @@ jobs:
   # (scripts/check-release-bundle.mjs): the release installers come from the
   # same packaging config.
   first-run-e2e:
-    name: first-run e2e (windows-latest)
+    # One-entry matrices here and in first-run-e2e-macos: a job skipped on a
+    # draft PR reports its name unexpanded, so the draft run leaves no skipped
+    # check under the required name for the ready run's check to compete with
+    # (a skipped required check reads as passed).
+    name: first-run e2e (${{ matrix.os }})
     # See validate for the needs/if pair.
     needs: native-core
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    runs-on: windows-latest
-    env:
-      FIRST_RUN_APP: out/wmux-win32-x64/wmux.exe
+    runs-on: ${{ matrix.os }}
     # `npm ci` and `npm run package` run installed code: give it a read-only
     # token, and keep the token out of the checkout.
     permissions:
       contents: read
     # The cap only stops a hang.
     timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            app: out/wmux-win32-x64/wmux.exe
     steps: &first-run-steps
       # Only the macOS job sets MACOS_CORE (see first-run-e2e-macos).
       - name: Require the macOS terminal core
@@ -520,18 +527,18 @@ jobs:
         run: node scripts/check-release-bundle.mjs out
 
       - name: First-run scenario
-        run: npm run e2e:first-run -- --app ${{ env.FIRST_RUN_APP }}
+        run: npm run e2e:first-run -- --app ${{ matrix.app }}
 
       - name: Upload first-run evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: first-run-e2e-${{ runner.os }}
+          name: first-run-e2e-${{ matrix.os }}
           path: e2e/artifacts/first-run/
           if-no-files-found: ignore
 
   first-run-e2e-macos:
-    name: first-run e2e (macos-15)
+    name: first-run e2e (${{ matrix.os }})
     # Runs when native-core-macos failed or was cancelled too (GitHub cancels a
     # job no hosted runner picked up), and then fails at its first step, on a
     # Linux runner so a missing core does not wait for a macOS runner to fail:
@@ -540,7 +547,6 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ${{ needs.native-core-macos.result == 'success' && 'macos-15' || 'ubuntu-latest' }}
     env:
-      FIRST_RUN_APP: out/wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux
       MACOS_CORE: ${{ needs.native-core-macos.result }}
     # `npm ci` and `npm run package` run installed code: give it a read-only
     # token, and keep the token out of the checkout.
@@ -548,4 +554,9 @@ jobs:
       contents: read
     # The cap only stops a hang.
     timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            app: out/wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux
     steps: *first-run-steps
