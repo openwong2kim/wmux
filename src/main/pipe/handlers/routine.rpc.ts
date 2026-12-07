@@ -61,7 +61,7 @@ import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } fr
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory } from '../../factory/botStore';
-import { getWakeQueue, currentWakeItem } from '../../factory/wakeQueue';
+import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo } from '../../factory/roomWriter';
 import { getFactorySettings, onFactorySettingsChanged } from '../../factory/factorySettings';
@@ -377,7 +377,10 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         else store.pauseFor(undefined, 'off');
       };
       syncSwitch();
-      off = onFactorySettingsChanged(syncSwitch);
+      const offSwitch = onFactorySettingsChanged(syncSwitch);
+      // A routine wake the queue dropped by its own rule gets its card.
+      const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
+      off = () => { offSwitch(); offDropped(); };
       store.start();
     },
     dispose() {

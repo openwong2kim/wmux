@@ -62,6 +62,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
+import { WAKE_LIMITS, type WakeItem } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
 export const ROUTINES_FILENAME = 'routines.json';
@@ -306,6 +307,9 @@ export class RoutineStore {
   private readonly clearTimer: (handle: unknown) => void;
   private readonly log: (msg: string) => void;
   private timer: unknown = null;
+  /** One-time routines whose slot met a full queue this tick: their
+   *  "Couldn't start" card stands in for "Routine missed". */
+  private readonly notStarted = new Set<string>();
   private running = false;
 
   constructor(private readonly deps: RoutineStoreDeps) {
@@ -634,7 +638,7 @@ export class RoutineStore {
       const q = this.deps.wakes();
       if (!q?.list || !q.drop) return 0;
       for (const w of q.list({ botId: r.botId, states: ['queued', 'parked'] })) {
-        if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'expired')) n++;
+        if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'withdrawn')) n++;
       }
     } catch (err) {
       this.log(`routine ${r.id}: queued wake not dropped: ${String(err)}`);
@@ -751,7 +755,7 @@ export class RoutineStore {
         if (ok) {
           r.lastFiredAt = now;
           fired.push(r.id);
-        } else {
+        } else if (!this.notStarted.delete(r.id)) {
           this.card(r, { kind: 'system' }, 'Routine missed');
         }
         continue;
@@ -812,6 +816,36 @@ export class RoutineStore {
       return this.deps.bots()?.get(botId) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /** The queue dropped a wake of a routine by its own rule (past its time,
+   *  or the bot's queue full): one text card in the routine's thread says it
+   *  did not run. A one-time routine whose slot met a full queue gets this
+   *  card instead of "Routine missed". */
+  couldNotStart(item: WakeItem): void {
+    if (item.reason.kind !== 'routine' || item.state !== 'dropped') return;
+    const code = item.dropped?.code;
+    if (code !== 'expired' && code !== 'queue_full') return;
+    const r = this.routines.find((x) => x.id === (item.reason as { routineId: string }).routineId);
+    if (!r || r.botId !== item.botId) return;
+    if (code === 'queue_full' && r.schedule.kind === 'once') this.notStarted.add(r.id);
+    const why = code === 'queue_full'
+      ? "The bot's queue was full, so this run was not queued."
+      : `It waited more than ${Math.round(WAKE_LIMITS.FACT_TTL_MS / 3_600_000)} h while the bot was busy, parked or out of turns, so it did not run.`;
+    try {
+      const threadId = (r.threadId ?? GENERAL_THREAD) as ThreadId;
+      this.deps.rooms()?.append({
+        workspaceId: r.workspaceId,
+        threadId,
+        kind: 'routine',
+        actor: { kind: 'system' },
+        title: `Couldn't start: ${r.title}`,
+        body: why,
+        refs: { routineId: r.id, botId: r.botId },
+      });
+    } catch (err) {
+      this.log(`routine card not written: ${String(err)}`);
     }
   }
 
