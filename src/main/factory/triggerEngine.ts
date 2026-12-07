@@ -312,9 +312,10 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
  *  it is of the trigger's kind and now fails the asker check alone (the
  *  owner narrowed who can ask while it waited). Pure. */
 export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
-  if (ownLoginFor(fact, trust) === null) return false;
-  // A comment that named the bot is checked again in every mode, the default too.
+  // A comment that named the bot is checked again in every mode, the default
+  // too; with the owner's login unknown only its asker check can let it run.
   if (fact.kind === 'mention.received') return trigger.kind === fact.kind && !mentionAllowed(bot, fact, trust);
+  if (ownLoginFor(fact, trust) === null) return false;
   // A bot on the default list runs what it queued, as it always did; and no
   // fact is refused while the owner's login is not known yet.
   if (isDefaultAskers(bot.askers)) return false;
@@ -596,7 +597,7 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
         allBots: () => getBotStore()?.listOutsideGuest() ?? [],
         trust: ports.trust,
         asks,
-        read: (repoPath, key, since, perPage) => ghPrReviewService.watchComments(repoPath, key, since, perPage),
+        read: (repoPath, key, since, perPage, page) => ghPrReviewService.watchComments(repoPath, key, since, perPage, page),
         stateFile: path.join(deps.wmuxDir(), 'factory', MENTION_WATCH_FILENAME),
         ...(ports.factoryEnabled ? { enabled: ports.factoryEnabled } : {}),
       });

@@ -28,6 +28,10 @@ export const MENTION_LIMITS = {
   SEEN: 2000,
   /** How far back each read reaches before the cursor. */
   OVERLAP_MS: 2 * 60_000,
+  /** Pages one read follows while each comes back full. */
+  PAGES: 10,
+  /** A comment older than this never wakes a bot (wmux was closed, or bots off). */
+  MAX_AGE_MS: 60 * 60_000,
 } as const;
 
 /** One thread's mentions wake a bot once in this window (per thread). */
@@ -37,7 +41,7 @@ const HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
 /** The ASCII slug of a bot's name, or null when it yields none. Pure. */
 export function handleSlug(name: string): string | null {
-  const slug = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MENTION_LIMITS.HANDLE_MAX).replace(/-+$/g, '');
+  const slug = name.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MENTION_LIMITS.HANDLE_MAX).replace(/-+$/g, '');
   return HANDLE_RE.test(slug) ? slug : null;
 }
 
@@ -78,16 +82,22 @@ export function botHandles(bots: readonly HandleBot[]): Map<string, HandleState>
  *  and quoted lines never count. Pure. */
 export function parseMentions(body: string): Array<{ handle: string; ask: string }> {
   const out: Array<{ handle: string; ask: string }> = [];
-  let fence: string | null = null;
+  // An open code fence (CommonMark): its character and length.
+  let fence: { ch: string; len: number } | null = null;
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.replace(/^ {0,3}/, '');
-    const f = /^(`{3,}|~{3,})/.exec(line);
-    if (f) {
-      if (fence === null) fence = f[1][0];
-      else if (f[1][0] === fence) fence = null;
+    if (fence) {
+      const close = /^(`+|~+)[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
       continue;
     }
-    if (fence !== null || line.startsWith('>')) continue;
+    const open = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    // A backtick fence's info string has no backtick (else it is inline code).
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fence = { ch: open[1][0], len: open[1].length };
+      continue;
+    }
+    if (line.startsWith('>')) continue;
     const m = /^\/wmux[ \t]+([A-Za-z0-9-]{1,40})(?:[ \t]+(.*))?$/.exec(line.trimEnd());
     if (!m) continue;
     const handle = m[1].toLowerCase();

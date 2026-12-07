@@ -8,8 +8,9 @@
 // access requests noted for the rest (no text), and the cursor saved in
 // `<wmuxDir>/factory/mention-watch.json`.
 //
-// A repository without a cursor (a new watch, or the first run of this
-// version) takes a baseline: the cursor is set to now and nothing is emitted.
+// A repository without a cursor (a new watch, the first run of this version,
+// or bots turned on again) takes a baseline: nothing created before it counts.
+// Facts are written before the cursor moves; a failed write reads the page again.
 // While the owner's own login is not known yet nothing is read, so an ask of
 // the owner's is never refused for want of it. GitLab repositories are not
 // read (a GitLab bot has no handle).
@@ -17,6 +18,9 @@
 import fs from 'node:fs';
 import type { BotProfile } from '../../shared/bot';
 import { MENTION_LIMITS, botHandles } from '../../shared/githubMention';
+import type { FactDraft } from '../../shared/facts';
+import { normalizeRepoKey } from '../../shared/repoKey';
+import type { FactAppendResult } from './factLog';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { mentionPoll, mentionSince, parseComment, type MentionCursor } from './githubMentionCore';
@@ -32,7 +36,7 @@ export interface MentionWatchPorts {
   allBots: () => BotProfile[];
   trust: FactoryTrustApi | undefined;
   asks: { note(drop: AskerDrop): unknown } | null;
-  read: (repoPath: string, repoKey: string, sinceIso: string, perPage: number) => Promise<{ ok: true; value: unknown } | { ok: false }>;
+  read: (repoPath: string, repoKey: string, sinceIso: string, perPage: number, page: number) => Promise<{ ok: true; value: unknown } | { ok: false }>;
   stateFile: string;
   enabled?: () => boolean;
   now?: () => number;
@@ -44,7 +48,8 @@ function okCursor(raw: unknown): MentionCursor | null {
   const o = raw as Record<string, unknown>;
   if (typeof o.at !== 'string' || !Number.isFinite(Date.parse(o.at)) || !Number.isSafeInteger(o.id)) return null;
   const seen = Array.isArray(o.seen) ? o.seen.filter((n): n is number => Number.isSafeInteger(n) && (n as number) > 0).slice(-MENTION_LIMITS.SEEN) : [];
-  return { at: o.at, id: o.id as number, seen };
+  const floor = typeof o.floor === 'string' && Number.isFinite(Date.parse(o.floor)) ? { floor: o.floor } : {};
+  return { at: o.at, id: o.id as number, seen, ...floor };
 }
 
 export class MentionWatch {
@@ -101,7 +106,11 @@ export class MentionWatch {
   }
 
   private async pass(): Promise<void> {
-    if (this.ports.enabled && !this.ports.enabled()) return;
+    if (this.ports.enabled && !this.ports.enabled()) {
+      // Bots off: every repository starts from a new baseline when they come back.
+      if (this.cursors.size > 0) { this.cursors.clear(); this.save(); }
+      return;
+    }
     // The owner's own login decides whether an ask is theirs: wait for it.
     if (!this.ports.trust?.ownLogin?.()) return;
     const all = this.ports.allBots();
@@ -110,36 +119,64 @@ export class MentionWatch {
     let changed = false;
     const live = new Set<string>();
     for (const repo of watched) {
+      if (this.stopped) return;
       if (isGitlabRepoKey(repo.repoKey)) continue;
-      const bots = all.filter((b) => b.repo && b.repo.repoKey && repo.repoKey === b.repo.repoKey.toLowerCase().replace(/\.git$/, ''));
+      const bots = all.filter((b) => normalizeRepoKey(b.repo?.repoKey) === repo.repoKey);
       if (!bots.some((b) => b.enabled && handles.get(b.id)?.kind === 'handle')) continue;
       live.add(repo.repoKey);
       const cursor = this.cursors.get(repo.repoKey);
       if (!cursor) {
-        // A baseline: nothing that came before is announced.
-        this.cursors.set(repo.repoKey, { at: new Date(this.now()).toISOString(), id: 0, seen: [] });
+        // A baseline: nothing created before it is ever announced.
+        const at = new Date(this.now()).toISOString();
+        this.cursors.set(repo.repoKey, { at, id: 0, seen: [], floor: at });
         changed = true;
         continue;
       }
-      const r = await this.ports.read(repo.repoPath, repo.repoKey, mentionSince(cursor), MENTION_LIMITS.PAGE);
-      if (!r.ok || !Array.isArray(r.value)) continue;
-      const comments = r.value.map(parseComment).filter((c): c is NonNullable<typeof c> => c !== null);
-      const res = mentionPoll({ repoKey: repo.repoKey, bots, comments, cursor, full: r.value.length >= MENTION_LIMITS.PAGE, trust: this.ports.trust, now: this.now() });
-      // Refused ids are in the cursor's seen set before any note: a replay never bumps a request twice.
+      const raw = await this.readAll(repo.repoPath, repo.repoKey, mentionSince(cursor));
+      if (this.stopped) return;
+      if (!raw) continue;
+      const comments = raw.map(parseComment).filter((c): c is NonNullable<typeof c> => c !== null);
+      const res = mentionPoll({ repoKey: repo.repoKey, bots, comments, cursor, trust: this.ports.trust, now: this.now() });
+      // Facts first: a replay is dropped by their dedupe key, so the cursor
+      // moves only once each is written (or was already).
+      if (!res.facts.every((f) => this.write(repo.repoKey, f))) continue;
+      // Refused ids are in the saved cursor before any note: a replay never bumps a request twice.
       this.cursors.set(repo.repoKey, res.cursor);
       this.save();
+      changed = false;
       for (const d of res.drops) {
         try { this.ports.asks?.note(d); } catch (err) { this.log('access request not noted', err); }
       }
-      for (const f of res.facts) {
-        const out = this.ports.facts.append(f);
-        if (!out) this.log(`mention on ${repo.repoKey} not written (refused by the fact log)`);
-      }
-      changed = false;
     }
     // A repository no bot can be mentioned on any more starts from a new baseline later.
     for (const k of [...this.cursors.keys()]) if (!live.has(k)) { this.cursors.delete(k); changed = true; }
     if (changed) this.save();
+  }
+
+  /** Every page of one read while each comes back full (at most PAGES); null when a page fails. */
+  private async readAll(repoPath: string, repoKey: string, since: string): Promise<unknown[] | null> {
+    const out: unknown[] = [];
+    for (let page = 1; page <= MENTION_LIMITS.PAGES; page += 1) {
+      const r = await this.ports.read(repoPath, repoKey, since, MENTION_LIMITS.PAGE, page);
+      if (!r.ok || !Array.isArray(r.value)) return null;
+      out.push(...r.value);
+      if (r.value.length < MENTION_LIMITS.PAGE || this.stopped) break;
+    }
+    return out;
+  }
+
+  /** Whether a fact is in the log (written now or before). */
+  private write(repoKey: string, f: FactDraft): boolean {
+    const facts = this.ports.facts as MentionWatchPorts['facts'] & { appendResult?: (d: FactDraft) => FactAppendResult };
+    if (typeof facts.appendResult === 'function') {
+      const r = facts.appendResult(f);
+      if (r.ok || r.code === 'duplicate') return true;
+      this.log(`mention on ${repoKey} not written (${r.code})`);
+      // A refusal of the fact itself will not pass on a retry either.
+      return r.code === 'invalid' || r.code === 'too_large';
+    }
+    facts.append(f);
+    return true;
   }
 
   private save(): void {

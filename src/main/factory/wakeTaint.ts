@@ -737,7 +737,7 @@ export function factVisibleToBot(botId: string): (f: Fact) => boolean {
   const c = current;
   // No tracker where one is expected (its module not started, or failed):
   // only facts that never carry a bot's or a guest's words.
-  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' && !isGoogleFactKind(f.kind) : () => true;
+  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' && !isGoogleFactKind(f.kind) && f.kind !== 'mention.received' : () => true;
   // The island first: a bot sees no fact across a guest workspace's
   // boundary, whatever its wake (a bot that cannot be found sees none).
   const ws = c.taint.botWorkspace(botId);

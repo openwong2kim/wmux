@@ -28,7 +28,7 @@ const comment = (id: number, over: Partial<RawComment> = {}): RawComment => ({
   htmlUrl: `https://github.com/acme/widgets/issues/7#issuecomment-${id}`, author: 'trusty', userType: 'User', viaApp: false, ...over,
 });
 const cursor: MentionCursor = { at: iso(T0), id: 0, seen: [] };
-const poll = (comments: RawComment[], c = cursor, bots = [bot()]) => mentionPoll({ repoKey: REPO, bots, comments, cursor: c, full: false, trust, now: T0 + 99_000 });
+const poll = (comments: RawComment[], c = cursor, bots = [bot()]) => mentionPoll({ repoKey: REPO, bots, comments, cursor: c, trust, now: T0 + 99_000 });
 
 describe('parseMentions and handles', () => {
   it('takes a line that starts with /wmux <handle>, outside fences and quotes, at most three', () => {
@@ -37,9 +37,15 @@ describe('parseMentions and handles', () => {
     ]);
     expect(parseMentions('see /wmux reviewer inline')).toEqual([]);
   });
+  it('follows CommonMark fences: a shorter fence inside a longer one does not close it; inline ``` code opens none', () => {
+    expect(parseMentions('````\n```\n/wmux hidden\n````\n/wmux shown')).toEqual([{ handle: 'shown', ask: '' }]);
+    expect(parseMentions('```js` inline\n/wmux shown')).toEqual([{ handle: 'shown', ask: '' }]);
+    expect(parseMentions('~~~\n```\n/wmux hidden\n~~~')).toEqual([]);
+  });
   it('slugs names to ASCII and gives a clash to the oldest bot on the repository, disabled or not', () => {
     expect(handleSlug('Code Reviewer!')).toBe('code-reviewer');
     expect(handleSlug('리뷰어')).toBeNull();
+    expect(handleSlug('Résumé')).toBe('resume');
     const old = bot({ id: 'bot-00000001', name: 'Reviewer', createdAt: 1, enabled: false });
     const young = bot({ id: 'bot-00000002', name: 'reviewer', createdAt: 2 });
     const pty = bot({ id: 'bot-00000003', name: 'Builder', engine: { kind: 'claude-pty' } });
@@ -87,6 +93,15 @@ describe('mentionPoll', () => {
     const again = poll([comment(1)], { at: iso(T0), id: 0, seen: [1] });
     expect(again.facts).toEqual([]);
   });
+  it('never counts a comment from before the baseline, one already edited when first read, or one past the age cap', () => {
+    const base = { at: iso(T0), id: 0, seen: [], floor: iso(T0) };
+    expect(poll([comment(20, { createdAt: iso(T0 - 30_000), updatedAt: iso(T0 - 30_000) })], base).facts).toEqual([]);
+    expect(poll([comment(21, { updatedAt: iso(T0 + 30_000) })]).facts).toEqual([]);
+    const late = mentionPoll({ repoKey: REPO, bots: [bot()], comments: [comment(22)], cursor, trust, now: T0 + MENTION_LIMITS.MAX_AGE_MS + 60_000 });
+    expect(late.facts).toEqual([]);
+    expect(late.cursor.floor).toBeUndefined();
+    expect(poll([comment(23)], base).cursor.floor).toBe(iso(T0));
+  });
   it('takes two comments of the same second, and an overlap read never repeats one', () => {
     const same = iso(T0 + 5000);
     const r = poll([comment(10, { createdAt: same, updatedAt: same }), comment(11, { createdAt: same, updatedAt: same })]);
@@ -124,6 +139,9 @@ describe('the gate', () => {
     const narrowed: FactoryTrustApi = { ...trust, trustedAuthors: () => [] };
     expect(factAuthorRefused(bot(), trigger, fact('trusty'), narrowed)).toBe(true);
     expect(factAuthorRefused(bot(), trigger, fact('me'), narrowed)).toBe(false);
+    // With the owner's login unknown, only the asker check can let it run.
+    const unknown: FactoryTrustApi = { trustedAuthors: () => [], ownerLogin: () => null, ownLogin: () => null };
+    expect(factAuthorRefused(bot(), trigger, fact('trusty'), unknown)).toBe(true);
   });
   it('is written by wmux only: fact.emit and profile triggers refuse the kind; a queued wake keeps it', () => {
     expect(parseFactDraft({ kind: 'mention.received', workspaceId: 'ws-1', actor: { kind: 'human' }, payload: {} }, T0)).toMatchObject({ ok: false });
