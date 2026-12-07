@@ -13,7 +13,10 @@ import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import {
+  DEFAULT_MACHINE_HEALTH_AUTO_PAUSE,
   DEFAULT_MACHINE_HEALTH_SPAWN_POLICY,
+  isMachineHealthAutoPause,
+  type MachineHealthAutoPause,
   isMachineHealthSpawnPolicy,
   machineHealthFacts,
   type MachineHealthSnapshot,
@@ -44,11 +47,31 @@ export function loadMachineHealthSpawnPolicy(dir?: string): MachineHealthSpawnPo
   return readPolicyFile(file) ?? readPolicyFile(`${file}.bak`) ?? DEFAULT_MACHINE_HEALTH_SPAWN_POLICY;
 }
 
-/** Persist the policy; an unknown value writes nothing. Returns what is in force. */
+/** Persist the policy; an unknown value writes nothing. Returns what is in force.
+ *  The auto-pause setting in the same file is kept. */
 export async function setMachineHealthSpawnPolicy(value: unknown, dir?: string): Promise<MachineHealthSpawnPolicy> {
   if (!isMachineHealthSpawnPolicy(value)) return loadMachineHealthSpawnPolicy(dir);
-  await atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: value });
+  await atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: value, autoPause: loadMachineHealthAutoPause(dir) });
   return value;
+}
+
+function readAutoPause(file: string): MachineHealthAutoPause | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { autoPause?: unknown };
+    return isMachineHealthAutoPause(raw.autoPause) ? raw.autoPause : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * machineHealth.autoPause, read by the daemon on each critical sample: 'off'
+ * (the default, warn only) or 'pause-top'. Read like the spawn policy, with
+ * the `.bak` fallback; a missing or unreadable value is 'off'.
+ */
+export function loadMachineHealthAutoPause(dir?: string): MachineHealthAutoPause {
+  const file = getMachineHealthPolicyPath(dir);
+  return readAutoPause(file) ?? readAutoPause(`${file}.bak`) ?? DEFAULT_MACHINE_HEALTH_AUTO_PAUSE;
 }
 
 export type SpawnGateVerdict =

@@ -54,6 +54,8 @@ export interface PausedRecord {
   rootPid: number;
   rootStartKernel: string;
   at: number;
+  /** Paused by auto-pause (autoPausePolicy.ts), not by the owner. */
+  by?: 'auto';
   /** In pause order: the shell first, then top-down, then detached processes. */
   entries: PausedEntry[];
 }

@@ -265,12 +265,16 @@ import { CommitOriginCapture } from './commitOrigin/CommitOriginCapture';
 import { CommitOriginStore } from './commitOrigin/CommitOriginStore';
 import { SHA_RE } from '../shared/commitOrigin';
 import { PortWatcher } from '../main/pty/portWatch';
-import { fakeReadingPath } from '../main/health/machineHealth';
+import { fakeReadingPath, isSystemDaemonHog } from '../main/health/machineHealth';
+import { loadMachineHealthAutoPause } from '../main/health/spawnGate';
+import { formatMemoryBytes } from '../shared/machineHealth';
+import { AUTO_PAUSE_MIN_BYTES, INITIAL_AUTO_PAUSE_STATE, confirmCandidate, evaluateAutoPause, markPaused } from './health/autoPausePolicy';
 import { memoryPressureLevel } from '../shared/daemon/daemonProgress';
-import { fakePressure, PaneTreeHealth, procUid, readTreeTable } from './health/paneTreeHealth';
+import { compareWithMachine, fakePressure, PaneTreeHealth, procUid, readTreeTable } from './health/paneTreeHealth';
 import { fileStore as pausedTreeFileStore, PaneTreePauses, type PaneTreeActionResult } from './health/paneTreePauses';
 import { processState } from './health/processState';
-import { PANE_TREE_RPC, type PaneTreePausedEvent } from '../shared/paneTreeUsage';
+import { PANE_TREE_RPC, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
+import type { PaneTree } from './health/paneTreeUsage';
 import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './util/logSink';
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
@@ -7127,20 +7131,23 @@ function registerRpcHandlers(
     log: (line) => log('info', line),
   });
   const leases = leaseService;
-  let lapsedNudges: Promise<void> = Promise.resolve();
+  // One queue per pane: a pane that stays busy delays only its own notes.
+  const lapsedNudges = new Map<string, Promise<void>>();
   leasePauseHooks = {
     held: (ptyId) => leases.list().rows.filter((row) => row.holder?.ptyId === ptyId).map((row) => row.name),
-    // One at a time: each nudge waits for the pane's composer the one before
-    // used. A pane not ready yet (working, typed into, held) is asked again,
+    // One at a time per pane: each nudge waits for the composer the one
+    // before used. A pane not ready yet (working, typed into, held) is asked again,
     // for a while; a note already pasted is never written twice.
     tellLapsed: (ptyId, name) => {
-      lapsedNudges = lapsedNudges.then(async () => {
+      const queued = (lapsedNudges.get(ptyId) ?? Promise.resolve()).then(async () => {
         for (let attempt = 0; attempt < LAPSED_NUDGE_ATTEMPTS; attempt++) {
           if (attempt > 0) await new Promise<void>((resolve) => { setTimeout(resolve, LAPSED_NUDGE_RETRY_MS).unref?.(); });
           if (treePaused(ptyId)) continue;
           if (await leaseNudge(ptyId, buildLeasePausedNudge(name), () => true) !== 'held') return;
         }
       }).then(() => undefined, () => undefined);
+      lapsedNudges.set(ptyId, queued);
+      void queued.then(() => { if (lapsedNudges.get(ptyId) === queued) lapsedNudges.delete(ptyId); });
     },
   };
   sessionManager.on('session:died', (payload: { id: string }) => leases.paneGone(payload.id));
@@ -9681,7 +9688,65 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
       const event: DaemonEvent = { type: 'health.paneTrees', sessionId: '', data: snapshot };
       pipeServer.broadcast(event);
     },
+    onTrees: (snapshot, trees) => autoPause(snapshot, trees),
   });
+
+  // Auto-pause (health/autoPausePolicy.ts): off unless machine-health.json
+  // says 'pause-top'. The size floor can be lowered only in an isolated
+  // instance or under tests, the gate the fake reading uses.
+  const testFloor = process.env.WMUX_DATA_SUFFIX || process.env.VITEST ? Number(process.env.WMUX_AUTO_PAUSE_MIN_BYTES) : NaN;
+  const minBytes = Number.isFinite(testFloor) && testFloor > 0 ? testFloor : AUTO_PAUSE_MIN_BYTES;
+  const ownUid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let autoState = INITIAL_AUTO_PAUSE_STATE;
+  let autoInFlight = false;
+  const autoPause = (snapshot: PaneTreeUsageSnapshot, trees: PaneTree[]): void => {
+    const decision = evaluateAutoPause(autoState, {
+      at: snapshot.sampledAt,
+      pressure: snapshot.pressure,
+      panes: trees.map((t) => ({ sessionId: t.usage.sessionId, bytes: t.usage.bytes })),
+    }, {
+      enabled: snapshot.pressure === 'critical' && loadMachineHealthAutoPause() === 'pause-top',
+      minBytes,
+      // Never a pane someone typed into in the last minute (they are watching
+      // it), one whose tree is unproven, or one already paused.
+      exempt: (id) => trees.find((t) => t.usage.sessionId === id)?.usage.unverifiedRoot !== undefined
+        || treePaused(id)
+        || (sessionManager.getSession(id)?.bridge.keyInputIdleMs() ?? 0) < 60_000,
+    });
+    autoState = decision.state;
+    const candidate = decision.candidate;
+    if (!candidate || autoInFlight) return;
+    const tree = trees.find((t) => t.usage.sessionId === candidate.sessionId);
+    if (!tree) return;
+    autoInFlight = true;
+    void (async () => {
+      try {
+        const cmp = await compareWithMachine(tree.pids, new Set(trees.flatMap((t) => t.pids)), ownUid, isSystemDaemonHog);
+        if (!confirmCandidate(cmp)) {
+          log('info', `[paneTree] auto-pause: ${candidate.sessionId} is not the largest holder on this machine; warning only`);
+          return;
+        }
+        const result = await paneTreePausesRef?.pause(candidate.sessionId, 'auto');
+        if (!result?.ok) {
+          log('warn', `[paneTree] auto-pause of ${candidate.sessionId} refused: ${result ? result.code : 'not ready'}`);
+          return;
+        }
+        autoState = markPaused(autoState, candidate.sessionId);
+        const size = formatMemoryBytes(candidate.bytes);
+        log('warn', `[paneTree] auto-paused ${candidate.sessionId} (${size}) at critical memory pressure`);
+        pipeServer.broadcast({ type: 'notification.event', sessionId: candidate.sessionId, data: {
+          source: 'security',
+          title: 'Paused a pane at critical memory pressure',
+          body: `Its processes held ${size}. Resume or stop it in the pane.`,
+          ts: Date.now(),
+        } });
+      } catch (err) {
+        log('warn', `[paneTree] auto-pause failed: ${String(err)}`);
+      } finally {
+        autoInFlight = false;
+      }
+    })();
+  };
   pipeServer.onRpc('health.paneTrees', async () => {
     if (!supported) return { ok: false, code: 'unsupported' };
     try {

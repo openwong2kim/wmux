@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { footprintAvailable, processFootprint } from '../processFootprint';
-import { readTreeTable } from '../paneTreeHealth';
+import { compareWithMachine, readTreeTable } from '../paneTreeHealth';
 
 describe.runIf(process.platform === 'darwin')('processFootprint (macOS)', () => {
   it('reads this process, refuses another user\'s and a bad pid', () => {
@@ -25,5 +25,14 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('r
     } finally {
       child.kill('SIGKILL');
     }
+  });
+});
+
+describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('compareWithMachine', () => {
+  it('measures the tree and the rest of this user\'s processes in resident size', async () => {
+    const cmp = await compareWithMachine([process.pid], new Set([process.pid]), process.getuid?.() ?? null, (name) => name === 'never-a-name');
+    expect(cmp?.paneBytes).toBeGreaterThan(1024 * 1024);
+    expect(cmp?.largestOtherBytes).toBeGreaterThan(0);
+    expect(cmp?.systemDaemonHog).toBe(false);
   });
 });

@@ -30,6 +30,7 @@ import {
   parsePsTreeRows,
   selfAndAncestors,
   type PaneRoot,
+  type PaneTree,
   type TreeRow,
 } from './paneTreeUsage';
 
@@ -58,6 +59,8 @@ export interface PaneTreeHealthDeps {
   /** A process's uid when the table row carries none. */
   uidOf?: (pid: number) => number | null;
   broadcast: (snapshot: PaneTreeUsageSnapshot) => void;
+  /** Each tick's sample with its trees (none while pressure is not raised), before it is broadcast. */
+  onTrees?: (snapshot: PaneTreeUsageSnapshot, trees: PaneTree[]) => void;
   now?: () => number;
 }
 
@@ -163,7 +166,9 @@ export class PaneTreeHealth {
     const pressure = await this.deps.pressure().catch((): MemoryPressureLevel => 'unknown');
     const sampledAt = this.now();
     if (!force && !raised(pressure)) {
-      return { pressure, metric: prev?.metric ?? 'rss', panes: [], sampledAt };
+      const calm: Sample = { pressure, metric: prev?.metric ?? 'rss', panes: [], sampledAt };
+      try { this.deps.onTrees?.(calm, []); } catch { /* the hook is best-effort */ }
+      return calm;
     }
     const table = await this.deps.readTable().catch(() => null);
     if (!table) {
@@ -177,13 +182,17 @@ export class PaneTreeHealth {
       ownUid: this.deps.ownUid,
       ...(this.deps.uidOf ? { uidOf: this.deps.uidOf } : {}),
     });
-    return {
+    const sample: Sample = {
       pressure,
       metric: table.metric,
       panes: trees.slice(0, PANE_TREE_TOP_COUNT).map((t) => t.usage),
       sampledAt,
       treesReadAt: sampledAt,
     };
+    if (!force) {
+      try { this.deps.onTrees?.(strip(sample), trees); } catch { /* the hook is best-effort */ }
+    }
+    return sample;
   }
 }
 
@@ -232,6 +241,49 @@ export async function readTreeTable(): Promise<TreeTable | null> {
     return { rows, metric: 'footprint', memoryOf: (row) => processFootprint(row.pid) };
   }
   return { rows, metric: 'rss', memoryOf: (row) => (typeof row.rssBytes === 'number' ? row.rssBytes : null) };
+}
+
+/**
+ * The candidate tree against the rest of the machine, all in resident size
+ * from one `ps` (macOS refuses other users' footprints, so footprint cannot
+ * be compared fairly): the tree's bytes, the largest same-user process-name
+ * group outside every pane tree, and whether a known OS daemon is over the
+ * hog size. null when `ps` cannot be read. Run only for a candidate.
+ */
+export async function compareWithMachine(
+  panePids: readonly number[],
+  allPanePids: ReadonlySet<number>,
+  ownUid: number | null,
+  isHog: (name: string, rssBytes: number) => boolean,
+): Promise<{ paneBytes: number; largestOtherBytes: number; systemDaemonHog: boolean } | null> {
+  const ps = ['/bin/ps', '/usr/bin/ps'].find((p) => fs.existsSync(p));
+  if (!ps) return null;
+  const out = await new Promise<string | null>((resolve) => {
+    execFile(ps, ['-A', '-o', 'pid=,uid=,rss=,comm='],
+      { encoding: 'utf8', timeout: PS_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } },
+      (err, stdout) => resolve(err ? null : stdout));
+  });
+  if (out === null) return null;
+  const mine = new Set(panePids);
+  let paneBytes = 0;
+  const groups = new Map<string, number>();
+  const everyone = new Map<string, number>();
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const bytes = Number(m[3]) * 1024;
+    const name = m[4].slice(m[4].lastIndexOf('/') + 1);
+    everyone.set(name, (everyone.get(name) ?? 0) + bytes);
+    if (mine.has(pid)) { paneBytes += bytes; continue; }
+    if (allPanePids.has(pid) || (ownUid !== null && Number(m[2]) !== ownUid)) continue;
+    groups.set(name, (groups.get(name) ?? 0) + bytes);
+  }
+  return {
+    paneBytes,
+    largestOtherBytes: Math.max(0, ...groups.values()),
+    systemDaemonHog: [...everyone].some(([name, bytes]) => isHog(name, bytes)),
+  };
 }
 
 /** A process's effective uid from its /proc directory's owner (Linux), null when unreadable. */

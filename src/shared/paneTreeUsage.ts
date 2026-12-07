@@ -47,7 +47,7 @@ export const PANE_TREE_RPC = {
 
 /** `session.treePaused` event data: the pane's tree was paused, or no longer
  *  is (`resumed` by the owner, `stopped` by Stop, `ended` with its pane). */
-export type PaneTreePausedEvent = { paused: { at: number } } | { paused: null; reason: 'resumed' | 'stopped' | 'ended' };
+export type PaneTreePausedEvent = { paused: { at: number; by?: 'auto' } } | { paused: null; reason: 'resumed' | 'stopped' | 'ended' };
 
 /** How many pane trees a snapshot carries. */
 export const PANE_TREE_TOP_COUNT = 5;
