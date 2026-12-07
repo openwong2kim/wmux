@@ -751,6 +751,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'skill.propose':       { capability: 'wmux.internal' },
   'skill.read':          { capability: 'wmux.internal' },
   'memory.update':       { capability: 'wmux.internal' },
+  'look.suggest':        { capability: 'wmux.internal' },
 
   // --- Task lifecycle (pipe/handlers/worktask.rpc.ts) ---
   // The reads answer "what did this task produce"; the writes run the task's

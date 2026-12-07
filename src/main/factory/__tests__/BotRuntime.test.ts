@@ -1551,6 +1551,110 @@ describe('external guests and the bot\'s conversation', () => {
     expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
   });
 
+  it('a look around runs in a conversation of its own, gets its context, is reported when it ends, and the owner\'s conversation resumes after it', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: Array<[string, string]> = [];
+    setBotRuntimePorts({
+      wakeGuest: () => false,
+      lookContext: () => ({ focus: 'PRs waiting on me', listed: ['Old step'], started: [], dismissed: [] }),
+      lookEnded: (botId, item, outcome) => { ended.push([botId, outcome]); expect(item.reason.kind).toBe('look'); },
+    });
+    r.runtime.wake(id, { text: 'hello' });
+    await settle();
+    r.adapters[0].end();
+    await settle();
+    expect(r.sessions.get(id)?.sessionId).toBe('sess-1');
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters[1].started?.resumeSessionId).toBeUndefined();
+    const prompt = r.adapters[1].prompts.join('\n');
+    expect(prompt).toContain('Look around: this turn only reads');
+    expect(prompt).toContain('PRs waiting on me');
+    expect(prompt).toContain('Old step');
+    r.adapters[1].end([{ type: 'turn-end', sessionId: 'sess-look' }]);
+    await settle();
+    expect(r.adapters[1].disposed).toBe(true);
+    expect(ended).toEqual([[id, 'done']]);
+    expect(r.sessions.get(id)?.sessionId).toBe('sess-1');
+    r.runtime.wake(id, { text: 'status?' });
+    await settle();
+    expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
+  });
+
+  it('the owner\'s message stops a running look; the look is reported interrupted and the message runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    r.runtime.wake(id, { text: 'are you there?' });
+    await settle();
+    // The fake adapter's interrupt ends the turn at once.
+    expect(r.adapters[0].interrupted).toBe(1);
+    await settle();
+    expect(ended).toEqual(['interrupted']);
+    expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('are you there?');
+  });
+
+  it('a bot looks again at the next slot: a finished look does not swallow the next one', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, i) => { ended.push(String(i.reason.kind === 'look' && i.reason.slot)); } });
+    for (const slot of [1, 2]) {
+      const item = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot } }));
+      expect(item.state).toBe('queued');
+      r.runtime.kick();
+      await settle();
+      r.adapters.at(-1)!.end();
+      await settle();
+    }
+    expect(ended).toEqual(['1', '2']);
+    // The same slot again is the wake already run.
+    expect(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 2 } })?.state).toBe('done');
+  });
+
+  it('a failed look ends its wake: no retry, no park, the owner\'s next message runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    const look = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    r.adapters[0].end([{ type: 'error', message: 'boom' }]);
+    await settle();
+    expect(ended).toEqual(['failed']);
+    expect(r.queue.get(look.id)?.state).toBe('done');
+    expect(r.store.get(id)?.parked).toBeUndefined();
+    expect(r.adapters).toHaveLength(1);
+    r.runtime.wake(id, { text: 'still there?' });
+    await settle();
+    expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('still there?');
+    vi.restoreAllMocks();
+  });
+
+  it('a look on an engine that cannot hold its tools back never runs, and is not recorded', async () => {
+    const r = rig();
+    const res = r.store.create({ workspaceId: 'ws-1', role: 'verifier', engine: { kind: 'acp', command: 'agent', args: [] } });
+    if (!res.ok) throw new Error(res.message);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(0);
+    expect(ended).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
   it('a failed turn in a conversation of its own leaves the bot\'s saved conversation in place', async () => {
     const r = rig();
     const id = createBot(r);

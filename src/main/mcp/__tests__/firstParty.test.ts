@@ -202,6 +202,8 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'skill.read',
       // A bot's own notes and the owner's profile: gated by the wake.
       'memory.update',
+      // A look around's suggestion: a look turn only (lookGate).
+      'look.suggest',
       // `company.a2a.*` was here for the six company_a2a_* tools; both the
       // tools and the grants are gone (the least-privilege assertion below is
       // what would have caught them lingering).

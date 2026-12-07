@@ -1,0 +1,167 @@
+// ─── Look around in main (shared/botLookAround.ts, factory/lookAround.ts) ──
+//
+// The `look` factory module:
+//   look.suggest  a bot, in a look turn only (wakeTaint.ts lookGate): one
+//                 suggestion, kept for the look's end;
+//   the schedule  once a minute, a `look` wake for each bot whose slot is
+//                 due and that can look (a Claude bot with a repository,
+//                 not in a guest workspace, on and not parked);
+//   the runtime   a look's prompt context and its end (BotRuntime ports).
+// The owner's settings, Look now, Dismiss and Start reach the store through
+// getLookAround() (the renderer's IPC, a separate change).
+
+import path from 'node:path';
+import { botEngineGatesTools, type BotProfile } from '../../../shared/bot';
+import { LOOK_RPC, type LookSuggestResult, type LookView } from '../../../shared/botLookAround';
+import type { RpcContext } from '../../../shared/rpc';
+import { dmThreadId } from '../../../shared/room';
+import type { WakeItem } from '../../../shared/wake';
+import { getBotDirectory } from '../../factory/botStore';
+import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/BotRuntime';
+import { getFactLog } from '../../factory/factLog';
+import { getFactorySettings } from '../../factory/factorySettings';
+import { isGuestWorkspace } from '../../factory/guestWorkspaces';
+import { LookAroundStore } from '../../factory/lookAround';
+import { noticeBot } from '../../factory/botNotices';
+import { currentWakeId, getWakeQueue } from '../../factory/wakeQueue';
+import { lookGate } from '../../factory/wakeTaint';
+import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/factoryHost';
+
+/** How often the schedule looks for a due slot. */
+const TICK_MS = 60_000;
+
+let store: LookAroundStore | null = null;
+
+/** The store, once the module started. */
+export function getLookAround(): LookAroundStore | null {
+  return store;
+}
+
+/** Why `bot` cannot look around, or null. Pure. */
+export function lookUnavailable(bot: Pick<BotProfile, 'engine' | 'repo' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace): LookView['unavailable'] {
+  if (!botEngineGatesTools(bot.engine)) return 'engine';
+  if (!bot.repo?.repoKey) return 'no_repo';
+  if (guestWorkspace(bot.workspaceId) !== false) return 'guest';
+  return null;
+}
+
+export interface LookDeps {
+  store: () => LookAroundStore | null;
+  bot: (botId: string) => BotProfile | null;
+  wakeId: (botId: string) => string | null;
+  isLook: (botId: string) => boolean;
+}
+
+/** look.suggest: a bot, in its own look turn, keeps one suggestion. */
+export function handleLookSuggest(raw: unknown, ctx: RpcContext | undefined, deps: LookDeps): LookSuggestResult {
+  if (!ctx?.bot) return { ok: false, code: 'not_bot', message: 'a bot suggests in its own look' };
+  const botId = ctx.bot.botId;
+  if (!deps.isLook(botId)) return { ok: false, code: 'not_a_look', message: 'look_suggest works only while you look around' };
+  const wakeId = deps.wakeId(botId);
+  const s = deps.store();
+  const bot = deps.bot(botId);
+  if (!wakeId || !s || !bot) return { ok: false, code: 'not_a_look', message: 'look_suggest works only while you look around' };
+  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey);
+}
+
+export function registerLookHandlers(router: Pick<FactoryRouter, 'register'>, deps: LookDeps): void {
+  router.register(LOOK_RPC.suggest, async (raw, ctx?: RpcContext) => handleLookSuggest(raw, ctx, deps));
+}
+
+/** Queue a look for each bot whose slot is due now. Never throws. */
+export function tickLooks(s: LookAroundStore, bots: (id: string) => BotProfile | null, enqueue: (bot: BotProfile, slot: number) => boolean, factoryOn: () => boolean): number {
+  if (!factoryOn()) return 0;
+  let queued = 0;
+  for (const botId of s.botsOn()) {
+    try {
+      const bot = bots(botId);
+      if (!bot || !bot.enabled || bot.parked || lookUnavailable(bot) !== null) continue;
+      const slot = s.due(botId);
+      if (slot === null) continue;
+      // The slot is spent whether or not the wake was taken (one per slot).
+      s.markSlot(botId, slot);
+      if (enqueue(bot, slot)) queued += 1;
+    } catch (err) {
+      console.warn(`[factory] look around: ${botId} not checked: ${String(err)}`);
+    }
+  }
+  return queued;
+}
+
+/** Queue a look wake for `bot` (a slot, or the owner's Look now). */
+export function queueLook(bot: BotProfile, slot: number, now = false): boolean {
+  const item = getWakeQueue()?.enqueue({
+    botId: bot.id,
+    workspaceId: bot.workspaceId,
+    reason: { kind: 'look', slot, ...(now ? { now: true as const } : {}) },
+    priority: 2,
+    threadId: dmThreadId(bot.id),
+  });
+  // A slot already queued or run returns that wake: nothing new.
+  const queued = item?.state === 'queued' && item.reason.kind === 'look' && item.reason.slot === slot && item.attempts === 0;
+  if (queued) getBotRuntime()?.kick();
+  return queued;
+}
+
+function lookEnded(botId: string, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number): void {
+  const s = store;
+  if (!s) return;
+  if (!s.ended(botId, item.id, outcome, startedAt)) return;
+  // Turned off after failing again and again: one quiet card in its chat.
+  const bot = getBotDirectory()?.get(botId);
+  if (!bot) return;
+  noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, {
+    quiet: true,
+    card: true,
+    botId,
+    workspaceId: bot.workspaceId,
+    key: `look-off:${botId}:${Date.now()}`,
+    topic: 'look.off',
+    title: 'Look around is off: its last looks failed. Turn it on again in the bot\'s settings.',
+    threadId: dmThreadId(botId),
+  });
+}
+
+registerFactoryRpcModule('look', (router, deps) => {
+  registerLookHandlers(router, {
+    store: () => store,
+    bot: (botId) => getBotDirectory()?.get(botId) ?? null,
+    wakeId: currentWakeId,
+    isLook: lookGate,
+  });
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let offRemoved: (() => void) | null = null;
+  return {
+    start() {
+      const dir = deps.wmuxDir();
+      const s = new LookAroundStore({ file: path.join(dir, 'factory', 'look-around.json') });
+      try {
+        s.load();
+      } catch (err) {
+        console.warn(`[factory] look around: the file could not be read; starting empty: ${String(err)}`);
+      }
+      store = s;
+      setBotRuntimePorts({
+        lookEnded,
+        lookContext: (botId) => store?.context(botId) ?? null,
+        lookRefused: (profile) => lookUnavailable(profile),
+      });
+      offRemoved = onBotRemoved((botId) => store?.forget(botId));
+      const tick = (): void => {
+        const cur = store;
+        if (cur) tickLooks(cur, (id) => getBotDirectory()?.get(id) ?? null, (bot, slot) => queueLook(bot, slot), () => getFactorySettings().enabled);
+      };
+      timer = setInterval(tick, TICK_MS);
+      timer.unref?.();
+    },
+    async dispose() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      offRemoved?.();
+      offRemoved = null;
+      const s = store;
+      store = null;
+      await s?.flush();
+    },
+  };
+});

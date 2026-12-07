@@ -88,7 +88,7 @@ export interface BotNoticePayload {
    *  `wake.refused`: a bot on My Hermes was not sent a wake (myHermesTurn.ts).
    *  `turn.unsettled`: its cancelled turn did not end in time and wmux closed
    *  its own Hermes ACP process (myHermesHost.ts). */
-  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused';
+  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off';
   /** One line, main's words. */
   title: string;
   /** More of main's words (optional). */

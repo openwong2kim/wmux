@@ -194,6 +194,9 @@ export class WakeTaint {
 
   private reasonGuest(reason: WakeReason): GuestProvenance {
     switch (reason.kind) {
+      // A look reads its own repository: not a guest's words. It is
+      // tainted (reasonTainted) and never attended.
+      case 'look':
       case 'human':
       case 'manual':
       case 'schedule':
@@ -311,7 +314,13 @@ export class WakeTaint {
 
   reasonTainted(reason: WakeReason): boolean {
     switch (reason.kind) {
+      // The owner sent a look-around suggestion's words: they came from
+      // what the bot read (PR and issue text), so they are outside text.
       case 'human':
+        return reason.suggestion !== undefined;
+      // What a look reads is outside text.
+      case 'look':
+        return true;
       case 'manual':
       case 'schedule':
       case 'routine':
@@ -776,6 +785,21 @@ export function untrackedGuest(): GuestProvenance {
  *  wake is guest-sourced, or its provenance is not known. */
 export function guestTurnRefusal(wakeId: string): string | null {
   return guestOfWake(wakeId) !== false ? GUEST_TURN_STARTS_NO_WORKERS : null;
+}
+
+/** Whether the wake `botId` is running now is a look around: a read-only
+ *  turn (shared/botLookAround.ts). RpcRouter, ClaudeSdkAdapter's tool gate
+ *  and look.suggest read it. False without a tracker or a running wake (the
+ *  guest gate already refuses a wake it cannot tell); true when the running
+ *  wake cannot be read. */
+export function lookGate(botId: string): boolean {
+  const c = current;
+  if (!c) return false;
+  try {
+    return c.runningWake(botId)?.item.reason.kind === 'look';
+  } catch {
+    return true;
+  }
 }
 
 /** Whether the wake `botId` is running now is tainted; true when it cannot
