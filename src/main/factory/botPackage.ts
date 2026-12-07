@@ -16,7 +16,7 @@
 // skill on its own tainted approval card. Nothing is ticked.
 
 import { randomUUID } from 'node:crypto';
-import { BOT_TEMPLATES, HERMES_BOT_ENGINE, isHermesEngine, normalizeBotJob, normalizeBotName, type BotBudget, type BotEngine, type BotProfile, type BotTemplate } from '../../shared/bot';
+import { BOT_TEMPLATES, HERMES_BOT_ENGINE, isHermesEngine, normalizeBotJob, normalizeBotName, type BotEngine, type BotProfile, type BotTemplate } from '../../shared/bot';
 import { connectorsForBot, CONNECTOR_NAME_RE, type Connector } from '../../shared/botConnector';
 import {
   BOT_PACKAGE_FORMAT,
@@ -33,7 +33,7 @@ import {
 } from '../../shared/botPackage';
 import { scanBotText, withoutHiddenText } from '../../shared/botTextScan';
 import { botRecipe } from '../../shared/botRecipes';
-import { sanitizeBotEngine, sanitizeBudget, sanitizeTriggers, type BotStore } from './botStore';
+import { sanitizeBotEngine, sanitizeTriggers, type BotStore } from './botStore';
 import { validateSkillProposal } from './botSkills';
 import { workerSkillFile } from './skillFrontmatter';
 import { memoryTextThreat } from './memoryGuard';
@@ -51,8 +51,8 @@ export function portableEngine(engine: BotEngine): { engine: BotPackageEngine; d
 }
 
 /** A key in `text`, as the refusal names it, or null. Pure. */
-function keyIn(text: string, where: string): string | null {
-  return scanBotText(text).some((f) => f.kind === 'secret') ? `${where} holds a key; remove it, then export again.` : null;
+function keyIn(text: string, where: string, storedSecret?: (text: string) => boolean): string | null {
+  return scanBotText(text).some((f) => f.kind === 'secret') || storedSecret?.(text) ? `${where} holds a key or a saved secret; remove it, then export again.` : null;
 }
 
 /** The document an export writes, and what its preview shows; or why it
@@ -61,6 +61,7 @@ export function buildBotPackage(
   bot: Pick<BotProfile, 'id' | 'name' | 'job' | 'template' | 'engine' | 'triggers' | 'budget' | 'recipe' | 'avatar' | 'workerAgent' | 'googleRules' | 'repo'>,
   skills: ReadonlyArray<{ name: string; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }>,
   library: readonly Connector[],
+  checks: { cardFits?: (files: { content: string; references: Array<{ name: string; content: string }> }) => boolean; storedSecret?: (text: string) => boolean } = {},
 ): { ok: true; doc: BotPackageDoc; preview: BotExportPreview } | { ok: false; preview: BotExportPreview } {
   const notIncluded: string[] = [];
   const { engine, dropped } = portableEngine(bot.engine);
@@ -69,11 +70,21 @@ export function buildBotPackage(
   if (bot.repo) notIncluded.push('Its repository');
   if (bot.googleRules?.length) notIncluded.push('Its Gmail and Calendar rules');
   notIncluded.push('Its notes and conversations');
+  notIncluded.push('Its limits (a bot added from the file takes the defaults)');
   const outSkills: BotPackageSkill[] = [];
   for (const s of skills) {
     const skill = workerSkillFile(s.files.content);
     if (skill === null) {
       notIncluded.push(`The skill ${s.name} (its SKILL.md cannot be read safely)`);
+      continue;
+    }
+    // What an import would drop is left out here, so the file holds what arrives.
+    if (outSkills.length >= BOT_PACKAGE_LIMITS.SKILLS) {
+      notIncluded.push(`The skill ${s.name} (a bot added from a file takes at most ${BOT_PACKAGE_LIMITS.SKILLS})`);
+      continue;
+    }
+    if (checks.cardFits && !checks.cardFits({ content: skill, references: s.files.references.map((r) => ({ name: r.name, content: r.content })) })) {
+      notIncluded.push(`The skill ${s.name} (too big for an approval card)`);
       continue;
     }
     outSkills.push({ name: s.name, skill: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, text: withoutHiddenText(r.content) })) });
@@ -89,7 +100,6 @@ export function buildBotPackage(
       template: bot.template ?? 'custom',
       engine,
       triggers: bot.triggers.map(portableTrigger),
-      budget: { ...bot.budget },
       ...(bot.recipe ? { recipe: bot.recipe } : {}),
     },
     ...(bot.avatar ? { avatar: bot.avatar } : {}),
@@ -105,9 +115,11 @@ export function buildBotPackage(
     connections,
     notIncluded,
   };
-  const refusal = keyIn(doc.bot.name, 'Its name')
-    ?? (job ? keyIn(job, 'Its job') : null)
-    ?? outSkills.map((s) => keyIn(s.skill, `The skill ${s.name}`) ?? s.references.map((r) => keyIn(r.text, `The reference ${r.name} of skill ${s.name}`)).find(Boolean) ?? null).find(Boolean)
+  const sec = checks.storedSecret;
+  const refusal = keyIn(doc.bot.name, 'Its name', sec)
+    ?? (job ? keyIn(job, 'Its job', sec) : null)
+    ?? outSkills.map((s) => keyIn(s.skill, `The skill ${s.name}`, sec) ?? s.references.map((r) => keyIn(r.text, `The reference ${r.name} of skill ${s.name}`, sec)).find(Boolean) ?? null).find(Boolean)
+    ?? (JSON.stringify(doc).length > BOT_PACKAGE_LIMITS.BYTES - 4096 ? 'It is too large for a bot file; archive some skills, then export again.' : null)
     ?? null;
   if (refusal) return { ok: false, preview: { ...preview, refusal } };
   return { ok: true, doc, preview };
@@ -129,7 +141,6 @@ export function readBotPackage(
   text: string,
   fileName: string,
   cardFits: (files: { content: string; references: Array<{ name: string; content: string }> }) => boolean,
-  defaultBudget: BotBudget,
 ): { ok: true; doc: BotPackageDoc; preview: BotImportPreview } | { ok: false; code: 'invalid' | 'refused'; message: string } {
   const raw = parseBotPackageJson(text);
   if (!isObj(raw)) return { ok: false, code: 'invalid', message: 'This is not a wmux bot file, or it is too large.' };
@@ -160,11 +171,15 @@ export function readBotPackage(
     else {
       const key = scan(job, 'job');
       if (key) return { ok: false, code: 'refused', message: key };
+      if (memoryTextThreat(job)) warnings.push({ where: 'job', kind: 'instruction', line: 1 });
       job = withoutHiddenText(job);
     }
   }
-  const template: BotTemplate = typeof b.template === 'string' && (BOT_TEMPLATES as readonly string[]).includes(b.template) ? (b.template as BotTemplate) : 'custom';
-  if (b.template !== undefined && template !== b.template) notIncluded.push('Its template (not known here; it is added as custom)');
+  // A coordinator reaches across workspaces: one from a file is added as
+  // custom, and the owner can make it a coordinator in its settings.
+  const known = typeof b.template === 'string' && (BOT_TEMPLATES as readonly string[]).includes(b.template) ? (b.template as BotTemplate) : null;
+  const template: BotTemplate = known && known !== 'coordinator' ? known : 'custom';
+  if (b.template !== undefined && template !== b.template) notIncluded.push(known === 'coordinator' ? 'Its coordinator role (it is added as custom)' : 'Its template (not known here; it is added as custom)');
   let engine: BotPackageEngine = { kind: 'claude-sdk' };
   if (isObj(b.engine) && b.engine.kind === 'hermes-managed') engine = { kind: 'hermes-managed' };
   else if (isObj(b.engine) && b.engine.kind === 'claude-sdk') {
@@ -175,10 +190,20 @@ export function readBotPackage(
     if (sanitizeBotEngine(e)) engine = e as BotPackageEngine;
     else notIncluded.push('Its model (not one this wmux takes)');
   } else if (b.engine !== undefined) notIncluded.push('Its engine (it is added as Claude)');
-  const triggers = Array.isArray(b.triggers) ? sanitizeTriggers(b.triggers.map((t) => (isObj(t) ? portableTrigger(t as unknown as Parameters<typeof portableTrigger>[0]) : t))) : [];
-  if (triggers === null) return { ok: false, code: 'invalid', message: 'The bot\'s triggers in this file are not valid.' };
-  const budget = b.budget === undefined ? null : sanitizeBudget(b.budget, defaultBudget);
-  if (b.budget !== undefined && !budget) notIncluded.push('Its limits (not valid; the defaults apply)');
+  // The store's own rule first, on the triggers as written; then the
+  // exporter's repository and bot filters come off.
+  const stripped = Array.isArray(b.triggers)
+    ? b.triggers.map((t) => {
+      if (!isObj(t) || !isObj(t.filter)) return t;
+      const { repoKey: _r, botIdNot: _b, ...filter } = t.filter;
+      return { ...t, filter };
+    })
+    : [];
+  const checkedTriggers = sanitizeTriggers(stripped);
+  if (checkedTriggers === null) return { ok: false, code: 'invalid', message: 'The bot\'s triggers in this file are not valid.' };
+  const triggers = checkedTriggers.map(portableTrigger);
+  // Its limits never come from a file: the bot takes its template's defaults.
+  if (b.budget !== undefined) notIncluded.push('Its limits (the defaults apply)');
   const recipe = typeof b.recipe === 'string' && botRecipe(b.recipe)?.template === template ? b.recipe : undefined;
   if (b.recipe !== undefined && !recipe) notIncluded.push('Its recipe');
   const avatar = raw.avatar === undefined ? undefined : parseBotAvatar(raw.avatar) ?? undefined;
@@ -189,19 +214,21 @@ export function readBotPackage(
   const droppedSkills: BotImportPreview['droppedSkills'] = [];
   const seen = new Set<string>();
   for (const s of Array.isArray(raw.skills) ? raw.skills : []) {
-    const sName = isObj(s) && typeof s.name === 'string' ? s.name : '(unnamed)';
+    const sName = isObj(s) && typeof s.name === 'string' ? withoutHiddenText(s.name).slice(0, 64) : '(unnamed)';
     if (!isObj(s) || typeof s.skill !== 'string' || (s.references !== undefined && !Array.isArray(s.references))) { droppedSkills.push({ name: sName, why: 'not a valid skill' }); continue; }
     if (seen.has(sName)) { droppedSkills.push({ name: sName, why: 'named twice in the file' }); continue; }
     if (skills.length >= BOT_PACKAGE_LIMITS.SKILLS) { droppedSkills.push({ name: sName, why: `over the ${BOT_PACKAGE_LIMITS.SKILLS} skills one bot can have waiting` }); continue; }
-    const refs = (Array.isArray(s.references) ? s.references : []).map((r) => (isObj(r) && typeof r.name === 'string' && typeof r.text === 'string' ? { name: r.name, content: withoutHiddenText(r.text) } : null));
+    const rawRefs = (Array.isArray(s.references) ? s.references : []).map((r) => (isObj(r) && typeof r.name === 'string' && typeof r.text === 'string' ? { name: r.name, raw: r.text } : null));
+    const refs = rawRefs.map((r) => (r ? { name: r.name, content: withoutHiddenText(r.raw) } : null));
     if (refs.some((r) => r === null)) { droppedSkills.push({ name: sName, why: 'a reference is not valid' }); continue; }
     const content = withoutHiddenText(s.skill);
     const checked = validateSkillProposal(sName, content, refs);
     if (!checked.ok) { droppedSkills.push({ name: sName, why: 'not a valid skill' }); continue; }
     let key: string | null = scan(s.skill, `skill ${sName}`);
-    for (const r of refs as Array<{ name: string; content: string }>) key ??= scan(r.content, `skill ${sName} · ${r.name}`);
+    for (const r of rawRefs as Array<{ name: string; raw: string }>) key ??= scan(r.raw, `skill ${sName} · ${r.name}`);
     if (key) return { ok: false, code: 'refused', message: key };
     if (memoryTextThreat(content)) warnings.push({ where: `skill ${sName}`, kind: 'instruction', line: 1 });
+    for (const r of refs as Array<{ name: string; content: string }>) if (memoryTextThreat(r.content)) warnings.push({ where: `skill ${sName} · ${r.name}`, kind: 'instruction', line: 1 });
     if (!cardFits(checked.files)) { droppedSkills.push({ name: sName, why: 'too big for its approval card' }); continue; }
     seen.add(sName);
     skills.push({ name: sName, skill: checked.files.content, references: checked.files.references.map((r) => ({ name: r.name, text: r.content })) });
@@ -213,11 +240,12 @@ export function readBotPackage(
   const doc: BotPackageDoc = {
     format: BOT_PACKAGE_FORMAT,
     version: BOT_PACKAGE_VERSION,
-    bot: { name, ...(job ? { job } : {}), template, engine, triggers, ...(budget ? { budget } : {}), ...(recipe ? { recipe } : {}) },
+    bot: { name, ...(job ? { job } : {}), template, engine, triggers, ...(recipe ? { recipe } : {}) },
     ...(avatar ? { avatar } : {}),
     skills,
     ...(connections.length > 0 ? { connections } : {}),
   };
+  const capped = <X>(xs: X[], more: (n: number) => X): X[] => (xs.length > 20 ? [...xs.slice(0, 20), more(xs.length - 20)] : xs);
   return {
     ok: true,
     doc,
@@ -230,10 +258,10 @@ export function readBotPackage(
       triggers,
       ...(avatar ? { avatar } : {}),
       skills: previewSkills,
-      droppedSkills,
+      droppedSkills: capped(droppedSkills, (n) => ({ name: `${n} more`, why: 'left out as well' })),
       connections,
-      notIncluded,
-      warnings,
+      notIncluded: capped(notIncluded.map((x) => withoutHiddenText(x).slice(0, 120)), (n) => `${n} more`),
+      warnings: warnings.slice(0, 40),
     },
   };
 }
@@ -303,7 +331,6 @@ export function addBotFromPackage(
     ...(doc.bot.job ? { job: doc.bot.job } : {}),
     engine: engineOfPackage(doc.bot.engine),
     triggers: doc.bot.triggers,
-    ...(doc.bot.budget ? { budget: doc.bot.budget } : {}),
     ...(doc.bot.recipe ? { recipe: doc.bot.recipe } : {}),
     ...(doc.avatar ? { avatar: doc.avatar } : {}),
     enabled: false,

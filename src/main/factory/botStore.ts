@@ -472,7 +472,7 @@ export interface BotCreateInput {
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'fromFileConfirmed'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -854,6 +854,9 @@ export class BotStore implements BotDirectoryApi {
     }
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
+      // A bot added from a file is turned on only through the confirm that
+      // lists what wakes it (BotFirstOnConfirm), which says so.
+      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file: turn it on from its settings, which first lists what wakes it.');
       next.enabled = patch.enabled;
       // Turned on: no longer a bot that has never run since its file.
       if (patch.enabled) delete next.fromFile;

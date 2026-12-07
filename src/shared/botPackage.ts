@@ -21,7 +21,7 @@
 // A file someone else made is outside text: the bot it adds arrives off,
 // each skill waits on its own approval card, and no connection is ticked.
 
-import type { BotBudget, BotTemplate, BotTrigger } from './bot';
+import type { BotTemplate, BotTrigger } from './bot';
 import type { BotTextFlagKind } from './botTextScan';
 
 export const BOT_PACKAGE_FORMAT = 'wmux.bot';
@@ -60,7 +60,6 @@ export interface BotPackageDoc {
     template: BotTemplate;
     engine: BotPackageEngine;
     triggers: BotTrigger[];
-    budget?: BotBudget;
     recipe?: string;
   };
   avatar?: string;
@@ -143,7 +142,10 @@ export function parseBotPackageJson(text: string): unknown {
   const within = (v: unknown, depth: number): boolean => {
     if (depth > BOT_PACKAGE_LIMITS.DEPTH) return false;
     if (Array.isArray(v)) return v.length <= BOT_PACKAGE_LIMITS.ARRAY && v.every((x) => within(x, depth + 1));
-    if (v && typeof v === 'object') return Object.values(v).every((x) => within(x, depth + 1));
+    if (v && typeof v === 'object') {
+      const values = Object.values(v);
+      return values.length <= BOT_PACKAGE_LIMITS.ARRAY && values.every((x) => within(x, depth + 1));
+    }
     return true;
   };
   return within(raw, 0) ? raw : null;
@@ -154,6 +156,13 @@ export function parseBotPackageJson(text: string): unknown {
 export function botPackageFileName(name: string): string {
   const base = name.normalize('NFKC').replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'bot';
   return `${base}.${BOT_PACKAGE_EXTENSION}`;
+}
+
+/** Whether any trigger wakes the bot on repository facts (issues, pull
+ *  requests, CI) whose author need not be trusted: only `authorTrusted:
+ *  true` limits them. Pure. */
+export function wakesOnUntrustedAuthors(triggers: readonly BotTrigger[]): boolean {
+  return triggers.some((t) => /^(issue|pr|ci)\./.test(t.kind) && t.filter?.authorTrusted !== true);
 }
 
 /** A trigger as it goes into a file: no repository or bot of the

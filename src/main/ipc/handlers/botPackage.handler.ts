@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { ROOM_LIMITS } from '../../../shared/room';
-import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
+import { SKILL_LIMITS } from '../../../shared/botSkill';
+import type { BotProfile } from '../../../shared/bot';
 import {
   BOT_PACKAGE_EXTENSION,
   BOT_PACKAGE_LIMITS,
@@ -38,7 +39,10 @@ const IMPORT_REASON_ROOM = 'This skill came with the file "" you added. Nothing 
 
 /** Whether a skill's files fit its approval card. */
 export function skillFitsCard(files: { content: string; references: Array<{ name: string; content: string }> }): boolean {
-  const lines = skillCardLines(false, skillFilesDiff(null, files), ROOM_LIMITS.CARD_BODY_MAX - IMPORT_REASON_ROOM - 1);
+  const diff = skillFilesDiff(null, files);
+  // The proposal's own cap (BotSkillStore.prepareProposal), then the card's.
+  if (diff.length > SKILL_LIMITS.DIFF_MAX) return false;
+  const lines = skillCardLines(false, diff, ROOM_LIMITS.CARD_BODY_MAX - IMPORT_REASON_ROOM - 1);
   return !!lines && redactStoredSecrets(lines.join('\n')).length + IMPORT_REASON_ROOM + 1 <= ROOM_LIMITS.CARD_BODY_MAX;
 }
 
@@ -61,8 +65,10 @@ export function readBotFile(filePath: string): { ok: true; text: string } | { ok
 }
 
 /** A test harness's file for main's open or save dialog (`WMUX_TEST_BOT_FILE`,
- *  `WMUX_TEST_BOT_SAVE`): only on an isolated instance launched with the
- *  harness opt-in (cdpTestOptIn), so no real instance ever skips the dialog. */
+ *  `WMUX_TEST_BOT_SAVE`): only with the harness's env opt-in
+ *  (`WMUX_TEST_CDP_PORT=1`) on a suffixed, non-portable instance
+ *  (cdpTestOptIn's env and suffix rules), so the default instance and a
+ *  portable copy never skip the dialog. */
 export function harnessPath(name: 'WMUX_TEST_BOT_FILE' | 'WMUX_TEST_BOT_SAVE', env: NodeJS.ProcessEnv = process.env, suffix: string = dataSuffix()): string | null {
   const v = env[name];
   if (!v || !path.isAbsolute(v)) return null;
@@ -83,7 +89,7 @@ function gather(botId: unknown, store: ReturnType<typeof getBotStore>) {
   // Approved, hash-checked versions only; never a proposal, never notes.
   const skills = getBotSkillStore()?.approved(bot.id) ?? [];
   const library = getConnectorStore()?.list() ?? [];
-  return buildBotPackage(bot, skills, library);
+  return buildBotPackage(bot, skills, library, { cardFits: skillFitsCard, storedSecret: (text) => redactStoredSecrets(text) !== text });
 }
 
 export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, deps: BotPackageHandlerDeps = {}) {
@@ -129,7 +135,7 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       if (!target) return { ok: false, code: 'cancelled', message: 'Not exported.' };
       const text = `${JSON.stringify(built.doc, null, 2)}\n`;
       // Read back as an importer would, before it is written.
-      if (!readBotPackage(text, path.basename(target), () => true, DEFAULT_BOT_BUDGETS.lead).ok) return { ok: false, code: 'invalid', message: 'The file would not read back as a bot; nothing was written.' };
+      if (!readBotPackage(text, path.basename(target), skillFitsCard).ok) return { ok: false, code: 'invalid', message: 'The file would not read back as a bot; nothing was written.' };
       const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
       try {
         assertNotLiveWmuxPath(target);
@@ -147,8 +153,9 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       if (!file) return { ok: false, code: 'cancelled', message: 'No file picked.' };
       const read = readBotFile(file);
       if (!read.ok) return { ok: false, code: 'invalid', message: read.message };
-      const fileName = path.basename(file);
-      const parsed = readBotPackage(read.text, fileName, skillFitsCard, DEFAULT_BOT_BUDGETS.lead);
+      // The name the cards and the preview show: safe characters only.
+      const fileName = path.basename(file).normalize('NFKC').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().slice(0, 80) || 'bot file';
+      const parsed = readBotPackage(read.text, fileName, skillFitsCard);
       if (!parsed.ok) return { ok: false, code: parsed.code, message: parsed.message };
       return { ok: true, token: tokens.hold(parsed.doc, fileName, senderId(e)), preview: parsed.preview };
     },

@@ -14,9 +14,11 @@ import type { ReactElement } from 'react';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import type { BotTrigger } from '../../../shared/bot';
+import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import type { BotExportPreview, BotExportPreviewResult, BotExportResult, BotImportPickResult, BotImportPreview, BotImportRequest, BotImportResult } from '../../../shared/botPackage';
 import { botWakesOn } from './botSettings';
 import { recipeConnectorName } from '../../../shared/botRecipes';
+import { useStore } from '../../stores';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -70,18 +72,21 @@ const Line = ({ children, muted = false }: { children: React.ReactNode; muted?: 
 export function BotExportRow({ botId, t, port: p = getBotPackagePort() }: { botId: string; t: T; port?: BotPackagePort }): ReactElement | null {
   const [preview, setPreview] = useState<BotExportPreview | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // A failed save, shown in the dialog that is still open.
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!p.available) return null;
   const open = () => {
     setNote(null);
+    setSaveError(null);
     void p.exportPreview(botId).then((r) => (r.ok ? setPreview(r.preview) : setNote(r.message)), () => setNote(t('bots.package.failed')));
   };
   const save = () => {
     setBusy(true);
     void p.exportBot(botId).then((r) => {
       if (r.ok) { setPreview(null); setNote(t('bots.package.exported', { file: r.fileName })); }
-      else if (r.code !== 'cancelled') setNote(r.message);
-    }, () => setNote(t('bots.package.failed'))).finally(() => setBusy(false));
+      else if (r.code !== 'cancelled') setSaveError(r.message);
+    }, () => setSaveError(t('bots.package.failed'))).finally(() => setBusy(false));
   };
   return (
     <div className="flex flex-col gap-1" data-bot-export>
@@ -97,7 +102,7 @@ export function BotExportRow({ botId, t, port: p = getBotPackagePort() }: { botI
             <div className="flex flex-col gap-3 text-left">
               <Group title={t('bots.package.goes')} testId="bot-export-goes">
                 <Line>{t('bots.package.nameLine', { name: preview.name })}</Line>
-                {preview.job && <Line muted>{preview.job.split('\n')[0]}</Line>}
+                {preview.job && <Line muted><span className="whitespace-pre-wrap">{preview.job}</span></Line>}
                 <Line>{t('bots.package.triggers', { count: preview.triggers })}</Line>
                 {preview.avatar && <Line>{t('bots.package.picture')}</Line>}
                 <Line>{preview.skills.length > 0 ? t('bots.package.skills', { count: preview.skills.length, names: preview.skills.join(', ') }) : t('bots.package.noSkills')}</Line>
@@ -108,6 +113,7 @@ export function BotExportRow({ botId, t, port: p = getBotPackagePort() }: { botI
                 <Line muted>{t('bots.package.noKeys')}</Line>
               </Group>
               {preview.refusal && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{preview.refusal}</p>}
+              {saveError && <p role="alert" data-testid="bot-export-error" className="m-0 text-[12px] text-[var(--accent-red)]">{saveError}</p>}
             </div>
           </DialogBody>
           <DialogFooter>
@@ -154,7 +160,8 @@ export function BotImportButton({ workspaceId, t, onAdded, port: p = getBotPacka
           onAdd={() => p.importBot({ token: picked.token, workspaceId }).then((r) => {
             setPicked(null);
             if (r.ok) {
-              setNote(r.skillsOffered < r.skillsTotal ? t('bots.package.addedSome', { offered: r.skillsOffered, total: r.skillsTotal }) : t('bots.package.added'));
+              // A toast: the Add form closes behind it.
+              useStore.getState().pushToast({ message: r.skillsOffered < r.skillsTotal ? t('bots.package.addedSome', { offered: r.skillsOffered, total: r.skillsTotal }) : t('bots.package.added'), level: r.skillsOffered < r.skillsTotal ? 'warn' : 'info' });
               onAdded?.(r.botId);
             } else setNote(r.message);
           }, () => setNote(t('bots.package.failed')))}
@@ -177,11 +184,14 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
             <Line>{t('bots.package.nameLine', { name: preview.name })}</Line>
             {preview.job && <Line muted><span className="whitespace-pre-wrap">{preview.job}</span></Line>}
             <Line>{t('bots.package.wakesOn', { list: wakes.join(' · ') })}</Line>
+            {wakesOnUntrustedAuthors(preview.triggers) && <Line muted>{t('bots.package.firstOnAnyone')}</Line>}
+            <Line>{preview.engine.kind === 'hermes-managed' ? t('bots.package.engineHermes') : preview.engine.model ? t('bots.package.engineClaudeModel', { model: preview.engine.model }) : t('bots.package.engineClaude')}</Line>
+            <Line>{t('bots.package.template', { template: t(`bots.package.templates.${preview.template}`) })}</Line>
             {preview.avatar && <Line>{t('bots.package.picture')}</Line>}
           </Group>
           <Group title={t('bots.package.asksFirst')} testId="bot-import-asks">
             {preview.skills.length > 0 ? preview.skills.map((s) => <Line key={s.name}>{s.name}<span className="text-[var(--text-sub)]">{` — ${s.description}`}</span></Line>) : <Line muted>{t('bots.package.noSkills')}</Line>}
-            {preview.droppedSkills.map((s) => <Line key={`d-${s.name}`} muted>{t('bots.package.skillDropped', { name: s.name, why: s.why })}</Line>)}
+            {preview.droppedSkills.map((s, i) => <Line key={`d-${i}`} muted>{t('bots.package.skillDropped', { name: s.name, why: s.why })}</Line>)}
           </Group>
           <Group title={t('bots.package.staysOff')} testId="bot-import-off">
             <Line muted>{t('bots.package.offLine')}</Line>
@@ -193,7 +203,7 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
           )}
           {preview.notIncluded.length > 0 && (
             <Group title={t('bots.package.notIncluded')} testId="bot-import-not">
-              {preview.notIncluded.map((n) => <Line key={n} muted>{n}</Line>)}
+              {preview.notIncluded.map((n, i) => <Line key={i} muted>{n}</Line>)}
             </Group>
           )}
           {preview.warnings.length > 0 && (
@@ -216,7 +226,7 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
 
 export function BotFirstOnConfirm({ name, triggers, t, onCancel, onTurnOn }: { name: string; triggers: readonly BotTrigger[]; t: T; onCancel: () => void; onTurnOn: () => void }): ReactElement {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const anyone = triggers.some((tr) => tr.filter?.authorTrusted === false);
+  const anyone = wakesOnUntrustedAuthors(triggers);
   return (
     <Dialog width={460} onClose={onCancel} initialFocusRef={cancelRef} data-testid="bot-first-on-confirm">
       <DialogHeader title={t('bots.package.firstOnTitle', { name })} description={t('bots.package.firstOnSubtitle')} />
