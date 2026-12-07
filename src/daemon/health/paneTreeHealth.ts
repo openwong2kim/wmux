@@ -188,7 +188,7 @@ function runPs(): Promise<string | null> {
   if (!ps) return Promise.resolve(null);
   return new Promise((resolve) => {
     execFile(ps, ['-A', '-o', 'pid=,ppid=,uid=,tty=,rss='],
-      { encoding: 'utf8', timeout: PS_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } },
+      { encoding: 'utf8', timeout: PS_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } },
       (err, stdout) => resolve(err ? null : stdout));
   });
 }
