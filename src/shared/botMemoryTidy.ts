@@ -17,11 +17,14 @@
 //           word kept, never longer than the entries joined);
 //   remove  an entry whose whole text another entry that stays already holds.
 // It never adds a fact, rewrites a single entry, or touches a protected one
-// (a rule or negation word in it, or one the owner approved on a card). At
+// (a rule or negation word in it, one that reads as the owner deciding,
+// shared/botMemoryOwnerDecision.ts, or one the owner approved on a card). At
 // most half the entries leave in one run. The run is applied, then shown to
 // the owner, who can undo it: undo is the inverse of each op, so it still
 // works after the notes change again, and an op whose result has since
 // changed is left as it is.
+
+import { readsAsOwnerDecision } from './botMemoryOwnerDecision';
 
 export const MEMORY_TIDY_IPC = {
   /** One bot's tidy-up state and last run (TidyReadRequest → TidyReadResult). */
@@ -108,9 +111,10 @@ function normalized(s: string): string {
 }
 
 /** Whether an entry is protected from a tidy-up: it states a rule (a
- *  negation or rule word), or the owner approved it on a card. Pure. */
+ *  negation or rule word), reads as the owner deciding, or the owner
+ *  approved it on a card. Pure. */
 export function isProtectedEntry(entry: string, approved: ReadonlySet<string>): boolean {
-  return RULE_WORDS_RE.test(entry) || approved.has(entryKey(entry));
+  return RULE_WORDS_RE.test(entry) || readsAsOwnerDecision(entry) || approved.has(entryKey(entry));
 }
 
 /** The key an approved entry is remembered by. Pure. */
