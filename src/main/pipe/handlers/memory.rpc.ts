@@ -367,6 +367,21 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
       return { ok: false, error: 'The memory could not be cleared.' };
     }
   });
+  /** After an Undo the notes already hold: the approvals of the notes it
+   *  took out go, the notes are marked seen (not tidied again until they
+   *  change) and the profile reads again. Housekeeping that fails is
+   *  logged and never turns the committed Undo into a failure. */
+  const afterUndo = (dir: string, botId: string, takenOut: readonly string[]): void => {
+    for (const gone of takenOut) forgetApproval(dir, botId, gone);
+    try {
+      const input = readTidyInput(dir, botId);
+      if (input) markNotesSeen(dir, botId, input.snapshot);
+    } catch (err) {
+      // The notes may be tidied again tonight; the Undo stands.
+      console.warn(`[factory] memory: the notes of ${botId} not marked seen after an Undo: ${String(err)}`);
+    }
+    changed(botId);
+  };
   // The notes history (factory/botMemoryHistory.ts) and the owner's Undo.
   ipcMain.handle(BOT_MEMORY_IPC.history, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;
@@ -389,10 +404,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     try {
       const res = undoHistoryRow(dir, p.botId, p.id);
       if (!res.ok) return res;
-      for (const gone of res.takenOut) forgetApproval(dir, p.botId, gone);
-      const input = readTidyInput(dir, p.botId);
-      if (input) markNotesSeen(dir, p.botId, input.snapshot);
-      changed(p.botId);
+      afterUndo(dir, p.botId, res.takenOut);
       return { ok: true };
     } catch {
       return { ok: false, error: 'The change could not be undone.' };
@@ -427,11 +439,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
       if (!Number.isSafeInteger(at)) return { ok: false, error: 'at is required' };
       const res = undoTidyRun(dir, botId, at as number);
       if (!res.ok) return res;
-      for (const gone of res.takenOut) forgetApproval(dir, botId, gone);
-      // Not tidied again until the notes change.
-      const input = readTidyInput(dir, botId);
-      if (input) markNotesSeen(dir, botId, input.snapshot);
-      changed(botId);
+      afterUndo(dir, botId, res.takenOut);
       return { ok: true, undone: res.undone, left: res.left };
     } catch {
       return { ok: false, error: 'The tidy-up could not be undone.' };

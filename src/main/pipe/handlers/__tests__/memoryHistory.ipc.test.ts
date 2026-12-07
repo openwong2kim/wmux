@@ -5,15 +5,26 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const sender = vi.hoisted(() => ({ allowed: true }));
+const sender = vi.hoisted(() => ({ allowed: true, seenThrows: false }));
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
 vi.mock('../../../ipc/mainWindowSender', () => ({ isMainWindowSender: () => sender.allowed }));
+vi.mock('../../../factory/botMemoryTidy', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../factory/botMemoryTidy')>();
+  return {
+    ...real,
+    markNotesSeen: (...args: Parameters<typeof real.markNotesSeen>) => {
+      if (sender.seenThrows) throw new Error('the tidy-up state could not be written');
+      return real.markNotesSeen(...args);
+    },
+  };
+});
 
 import { ipcMain } from 'electron';
 import type { BotEventPayload } from '../../../../shared/bot';
 import { BOT_MEMORY_IPC, type MemoryHistoryResult } from '../../../../shared/botMemory';
-import { applyMemoryChange, readMemoryView, updateMemory } from '../../../factory/botMemory';
+import { MEMORY_TIDY_IPC } from '../../../../shared/botMemoryTidy';
+import { applyMemoryChange, commitTidy, readMemoryView, readTidyInput, updateMemory } from '../../../factory/botMemory';
 import { approvedKeys, recordApprovedEntry } from '../../../factory/botMemoryTidy';
 import { registerMemoryIpc } from '../memory.rpc';
 
@@ -24,6 +35,7 @@ let emit = vi.fn<(payload: BotEventPayload) => void>();
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-memory-history-ipc-'));
   sender.allowed = true;
+  sender.seenThrows = false;
   emit = vi.fn();
   vi.mocked(ipcMain.handle).mockClear();
   registerMemoryIpc(() => null, { wmuxDir: () => dir, emit });
@@ -71,6 +83,27 @@ describe('history IPC', () => {
     expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id })).toEqual({ ok: true });
     expect(readMemoryView(dir, 'memory', BOT).entries).toEqual([]);
     expect(approvedKeys(dir, BOT, ['Approved note.']).size).toBe(0);
+  });
+
+  it('reports a committed Undo as done, and tells the profile, when housekeeping after it fails', async () => {
+    updateMemory(dir, 'memory', BOT, { action: 'add', text: 'Keep this note.' });
+    updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'Keep' });
+    const res = (await call(BOT_MEMORY_IPC.history, { botId: BOT })) as MemoryHistoryResult;
+    sender.seenThrows = true;
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id: res.ok ? res.rows[0].id : '' })).toEqual({ ok: true });
+    expect(readMemoryView(dir, 'memory', BOT).entries).toEqual(['Keep this note.']);
+    expect(emit).toHaveBeenCalledWith({ type: 'memory-changed', botId: BOT });
+  });
+
+  it('reports the tidy Undo as done when housekeeping after it fails', async () => {
+    updateMemory(dir, 'memory', BOT, { action: 'add', text: 'Alpha one.' });
+    updateMemory(dir, 'memory', BOT, { action: 'add', text: 'Alpha two.' });
+    const input = readTidyInput(dir, BOT)!;
+    const at = Date.now();
+    commitTidy(dir, BOT, input.snapshot, ['Alpha merged.'], { at, ops: [{ kind: 'merge', originals: ['Alpha one.', 'Alpha two.'], text: 'Alpha merged.' }] }, input.ownerGen);
+    sender.seenThrows = true;
+    expect(await call(MEMORY_TIDY_IPC.undo, { botId: BOT, at })).toMatchObject({ ok: true });
+    expect(emit).toHaveBeenCalledWith({ type: 'memory-changed', botId: BOT });
   });
 
   it('says why a row cannot be undone', async () => {

@@ -2,9 +2,10 @@
 // owner's Undo of a row; whatever the owner removes leaves no text and no
 // hash of it on disk.
 import * as fs from 'node:fs';
+import nodeFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_LIMITS, MEMORY_LIMITS } from '../../../shared/botMemory';
 import {
   applyMemoryChange,
@@ -188,6 +189,18 @@ describe('the owner always wins', () => {
     expect(gone('New words.')).toBe(true);
   });
 
+  it('follows a removed-note link through a record past its days that is still on disk', () => {
+    add('Charlie.');
+    fs.rmSync(hfile(), { force: true });
+    const now = Date.now();
+    fs.writeFileSync(rfile(), JSON.stringify({ version: 1, notes: [
+      { at: now - 1000, by: 'bot', text: 'Alpha.', into: [noteHash('Bravo.')] },
+      { at: now - HISTORY_LIMITS.KEEP_MS - 60_000, by: 'bot', text: 'Bravo.', into: [noteHash('Charlie.')] },
+    ] }));
+    removeMemoryEntry(dir, 'memory', BOT, 0, 'Charlie.');
+    for (const t of ['Alpha.', 'Bravo.', 'Charlie.']) expect(gone(t)).toBe(true);
+  });
+
   it('follows links both ways in the history, but never takes a note the notes hold', () => {
     const h = (t: string) => noteHash(t);
     const rows: HistoryRow[] = [
@@ -310,16 +323,64 @@ describe('undo', () => {
   });
 
   it('makes a tidy-up started before it refuse to commit', () => {
-    add('a');
-    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'a', text: 'b' });
-    add('c');
+    add('Note one.');
+    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'one', text: 'Note two.' });
+    // What an in-flight tidy-up read.
     const input = readTidyInput(dir, BOT)!;
-    const id = view()[1].id;
-    expect(undoHistoryRow(dir, BOT, id)).toMatchObject({ ok: true });
-    // Notes put back as they were read: only the owner's change tells.
-    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'a', text: 'b' });
-    const res = commitTidy(dir, BOT, readTidyInput(dir, BOT)!.snapshot, ['c'], { at: Date.now(), ops: [{ kind: 'remove', original: 'b', keptIn: 'c' }] }, input.ownerGen);
+    expect(undoHistoryRow(dir, BOT, view()[0].id)).toMatchObject({ ok: true, takenOut: ['Note two.'] });
+    // The notes rebuilt to exactly what it read: only the owner's change tells.
+    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'one', text: 'Note two.' });
+    expect(readTidyInput(dir, BOT)!.snapshot).toBe(input.snapshot);
+    const res = commitTidy(dir, BOT, input.snapshot, [], { at: Date.now(), ops: [{ kind: 'remove', original: 'Note two.', keptIn: 'Note two.' }] }, input.ownerGen);
     expect(res).toEqual({ ok: false, code: 'changed' });
+  });
+
+  it('refuses when a later row touched the note it took out, even if what it added is still there', () => {
+    add('Alpha.');
+    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'Alpha', text: 'Bravo.' });
+    const id = view()[0].id;
+    add('Alpha.');
+    updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'Alpha' });
+    expect(undoHistoryRow(dir, BOT, id)).toMatchObject({ ok: false, why: 'changed' });
+    expect(notes()).toEqual(['Bravo.']);
+  });
+
+  it('decides which row is later by the order written, not by the clock', () => {
+    const now = Date.now();
+    add('Alpha.');
+    updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'Alpha' });
+    // The clock set back: the next rows carry an earlier time.
+    const raw = JSON.parse(fs.readFileSync(hfile(), 'utf8'));
+    raw.rows.at(-1).at = now + 60_000;
+    fs.writeFileSync(hfile(), JSON.stringify(raw));
+    const id = view()[0].id;
+    add('Alpha.');
+    updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'Alpha' });
+    expect(readHistory(dir, BOT, now).map((r) => r.id).indexOf(id)).toBe(1);
+    expect(undoHistoryRow(dir, BOT, id)).toMatchObject({ ok: false, why: 'changed' });
+  });
+
+  it('never undoes a tidy-up row kept as a count, not even through its own Undo', () => {
+    const dups = Array.from({ length: HISTORY_LIMITS.SIDE_MAX + 1 }, (_, i) => `D${i}`);
+    add('Kept note.');
+    for (const d of dups) add(d);
+    tidy(['Kept note.'], dups.map((d) => ({ kind: 'remove' as const, original: d, keptIn: 'Kept note.' })));
+    expect(readTidyRow(dir, BOT)).not.toBeNull();
+    expect(view()[0]).toMatchObject({ kind: 'tidy', undoable: false, why: 'too_many' });
+    expect(undoHistoryRow(dir, BOT, view()[0].id)).toMatchObject({ ok: false, why: 'too_many' });
+    expect(notes()).toEqual(['Kept note.']);
+  });
+
+  it("still deletes the history when the removed notes cannot be deleted", () => {
+    add('Gone soon.');
+    const id = view()[0].id;
+    // A removed-notes path that cannot be read nor deleted.
+    fs.mkdirSync(path.join(rfile(), 'x'), { recursive: true });
+    expect(undoHistoryRow(dir, BOT, id)).toMatchObject({ ok: true, takenOut: ['Gone soon.'] });
+    // The old history went whole; only the Undo's own row, a count, is new.
+    expect(fs.readFileSync(hfile(), 'utf8')).not.toContain(noteHash('Gone soon.'));
+    expect(readHistory(dir, BOT, Date.now())).toMatchObject([{ by: { kind: 'undo' }, added: [], removed: [], removedCount: 1 }]);
+    expect(notes()).toEqual([]);
   });
 
   it('leaves a tidy-up row whole when one of its merges changed since', () => {
@@ -348,6 +409,27 @@ describe('undo', () => {
     fs.writeFileSync(rowFile, JSON.stringify(row));
     expect(view()[0]).toMatchObject({ kind: 'tidy', undoable: false, why: 'unsafe' });
     expect(undoTidyRun(dir, BOT, at)).toMatchObject({ ok: false });
+    expect(notes()).toEqual(['Alpha merged.']);
+  });
+
+  it('leaves the history and the undo row whole when the tidy Undo cannot write the notes', () => {
+    add('Alpha one.');
+    add('Alpha two.');
+    const at = Date.now();
+    tidy(['Alpha merged.'], [{ kind: 'merge', originals: ['Alpha one.', 'Alpha two.'], text: 'Alpha merged.' }], at);
+    const before = fs.readFileSync(hfile(), 'utf8');
+    const rename = nodeFs.renameSync;
+    const spy = vi.spyOn(nodeFs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).endsWith(`${BOT}.txt`)) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      rename(from, to);
+    });
+    try {
+      expect(() => undoTidyRun(dir, BOT, at)).toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(hfile(), 'utf8')).toBe(before);
+    expect(readTidyRow(dir, BOT)).not.toBeNull();
     expect(notes()).toEqual(['Alpha merged.']);
   });
 

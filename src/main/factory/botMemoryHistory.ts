@@ -16,8 +16,9 @@
 // Rows are kept HISTORY_LIMITS.KEEP_MS, as long as a removed note is, so a
 // row is never offered for Undo past the text it would put back.
 //
-// A file that cannot be read is deleted rather than kept: it holds no text,
-// and an owner's removal could not purge it.
+// A file that is not a history is deleted rather than kept: it holds no
+// text, and an owner's removal could not purge it. One that cannot be read
+// just now is left alone, except by an owner's removal, which deletes it.
 //
 // Undo (planUndo) is the owner's only: put back what the row took out and
 // take out what it added, leaving alone a note a later row touched (Orca's
@@ -99,22 +100,30 @@ function isRow(v: unknown): v is HistoryRow {
     && (r.capped === undefined || r.capped === true) && isLinks(r.links, r.removed);
 }
 
-type Read = { kind: 'ok'; rows: HistoryRow[] } | { kind: 'missing' } | { kind: 'unreadable' };
+/** `corrupt`: read, and not a history (or not a plain file, or too large);
+ *  `io`: could not be read just now, and may be fine. */
+type Read = { kind: 'ok'; rows: HistoryRow[] } | { kind: 'missing' } | { kind: 'corrupt' } | { kind: 'io' };
 
 function readFile(file: string): Read {
   let st: fs.Stats;
   try {
     st = fs.lstatSync(file);
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'missing' } : { kind: 'unreadable' };
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'missing' } : { kind: 'io' };
   }
-  if (!st.isFile() || st.size > HISTORY_LIMITS.READ_MAX_BYTES) return { kind: 'unreadable' };
+  if (!st.isFile() || st.size > HISTORY_LIMITS.READ_MAX_BYTES) return { kind: 'corrupt' };
+  let text: string;
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { version?: unknown; rows?: unknown } | null;
-    if (!raw || raw.version !== 1 || !Array.isArray(raw.rows) || !raw.rows.every(isRow)) return { kind: 'unreadable' };
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'missing' } : { kind: 'io' };
+  }
+  try {
+    const raw = JSON.parse(text) as { version?: unknown; rows?: unknown } | null;
+    if (!raw || raw.version !== 1 || !Array.isArray(raw.rows) || !raw.rows.every(isRow)) return { kind: 'corrupt' };
     return { kind: 'ok', rows: raw.rows };
   } catch {
-    return { kind: 'unreadable' };
+    return { kind: 'corrupt' };
   }
 }
 
@@ -122,10 +131,12 @@ function fileBytes(rows: readonly HistoryRow[]): number {
   return Buffer.byteLength(JSON.stringify({ version: 1, rows }), 'utf8');
 }
 
-/** Rows within the caps, oldest first: kept KEEP_MS, at most MAX_ROWS, the
- *  file at most MAX_BYTES; the oldest go first. Pure. */
+/** Rows within the caps, in the order they were written (never by `at`: a
+ *  clock set back must not reorder which change came later): kept KEEP_MS,
+ *  at most MAX_ROWS, the file at most MAX_BYTES; the first written go
+ *  first. Pure. */
 export function capHistory(rows: readonly HistoryRow[], now: number): HistoryRow[] {
-  let kept = rows.filter((r) => now - r.at <= HISTORY_LIMITS.KEEP_MS).sort((a, b) => a.at - b.at);
+  let kept = rows.filter((r) => now - r.at <= HISTORY_LIMITS.KEEP_MS);
   if (kept.length > HISTORY_LIMITS.MAX_ROWS) kept = kept.slice(kept.length - HISTORY_LIMITS.MAX_ROWS);
   while (kept.length > 0 && fileBytes(kept) > HISTORY_LIMITS.MAX_BYTES) kept = kept.slice(1);
   return kept;
@@ -191,8 +202,8 @@ export function historyRow(change: HistoryChange, id: string, at: number): Histo
   };
 }
 
-/** Record a change main just wrote. A history that cannot be read is
- *  started afresh. Never throws: a row that cannot be written never undoes
+/** Record a change main just wrote. A file that is not a history is
+ *  started afresh; one that cannot be read just now is left as it is. Never throws: a row that cannot be written never undoes
  *  the change. Returns the row's id, or null. */
 export function appendHistory(wmuxDir: string, botId: string, change: HistoryChange, now: number): string | null {
   const file = historyFile(wmuxDir, botId);
@@ -201,6 +212,11 @@ export function appendHistory(wmuxDir: string, botId: string, change: HistoryCha
   if (!row) return null;
   try {
     const cur = readFile(file);
+    // One that cannot be read just now is left as it is, without the row.
+    if (cur.kind === 'io') {
+      console.warn(`[factory] memory: the history of ${botId} not read; this change is not in it`);
+      return null;
+    }
     writeFile(file, capHistory([...(cur.kind === 'ok' ? cur.rows : []), row], now));
     return row.id;
   } catch (err) {
@@ -209,13 +225,14 @@ export function appendHistory(wmuxDir: string, botId: string, change: HistoryCha
   }
 }
 
-/** A bot's rows within the caps, oldest first. A file that cannot be read
- *  is deleted and reads as none. */
+/** A bot's rows within the caps, oldest first. A file that is not a
+ *  history is deleted; it, and one that cannot be read just now, read as
+ *  none. */
 export function readHistory(wmuxDir: string, botId: string, now: number): HistoryRow[] {
   const file = historyFile(wmuxDir, botId);
   if (!file) return [];
   const cur = readFile(file);
-  if (cur.kind === 'unreadable') {
+  if (cur.kind === 'corrupt') {
     try { deleteHistory(wmuxDir, botId); } catch { /* read again next time */ }
     return [];
   }
@@ -239,7 +256,7 @@ export function expireHistory(wmuxDir: string, now: number): void {
     if (!file) continue;
     try {
       const cur = readFile(file);
-      if (cur.kind === 'unreadable') deleteHistory(wmuxDir, botId);
+      if (cur.kind === 'corrupt') deleteHistory(wmuxDir, botId);
       if (cur.kind !== 'ok') continue;
       const kept = capHistory(cur.rows, now);
       if (kept.length !== cur.rows.length) writeFile(file, kept);
@@ -302,11 +319,14 @@ export function scrubRows(rows: readonly HistoryRow[], gone: ReadonlySet<string>
  *  yet. */
 export function purgeOwnerRemoval(wmuxDir: string, botId: string, texts: readonly string[], present: readonly string[], now: number): void {
   if (texts.length === 0 || !BOT_ID_RE.test(botId)) return;
-  const rec = readRemovedRecord(wmuxDir, botId, now);
+  // Links are followed over every note on disk, one past its days
+  // included: it may be the only link left to a note that must go.
+  const rec = readRemovedRecord(wmuxDir, botId, now, { raw: true });
   if (rec.kind === 'unreadable') deleteRemovedNotes(wmuxDir, botId);
   const file = historyFile(wmuxDir, botId);
   const hist = file ? readFile(file) : { kind: 'missing' as const };
-  if (hist.kind === 'unreadable') deleteHistory(wmuxDir, botId);
+  // One the purge cannot read, for whatever reason, goes whole.
+  if (hist.kind === 'corrupt' || hist.kind === 'io') deleteHistory(wmuxDir, botId);
   const notes = rec.kind === 'ok' ? rec.notes : [];
   const rows = hist.kind === 'ok' ? hist.rows : [];
   const presentHashes = new Set(present.map(noteHash));
@@ -376,11 +396,13 @@ export function planUndo(
   if (row.addedCount || row.removedCount) return { ok: false, why: 'purged' };
   const later = new Set(rows.slice(at + 1).flatMap((r) => [...r.added, ...r.removed]));
   const present = new Map(entries.map((e) => [noteHash(e), e] as const));
-  const live = row.added.filter((h) => present.has(h) && !later.has(h));
-  // An added note gone or changed since: the change was superseded, and
-  // the row is left whole (never half undone).
+  // A later row touched a note on either side, or an added note is gone:
+  // the change was superseded, and the row is left whole (never half
+  // undone).
+  if ([...row.added, ...row.removed].some((h) => later.has(h))) return { ok: false, why: 'changed' };
+  const live = row.added.filter((h) => present.has(h));
   if (live.length < row.added.length) return { ok: false, why: 'changed' };
-  const back = row.removed.filter((h) => !later.has(h) && !present.has(h));
+  const back = row.removed.filter((h) => !present.has(h));
   const restored: string[] = [];
   for (const h of back) {
     const t = opts.text(h);

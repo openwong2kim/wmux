@@ -278,11 +278,14 @@ function purgeOwnerRemoved(wmuxDir: string, botId: string, texts: readonly strin
   try {
     purgeOwnerRemoval(wmuxDir, botId, texts, present, Date.now());
   } catch {
-    try {
-      deleteRemovedNotes(wmuxDir, botId);
-      deleteHistory(wmuxDir, botId);
-    } catch (err) {
-      console.warn(`[factory] memory: the removed notes of ${botId} not purged: ${String(err)}`);
+    // Each tried on its own: one that cannot be deleted never keeps the
+    // other. What is left is deleted by the next owner removal or Clear.
+    for (const [what, drop] of [['removed notes', deleteRemovedNotes], ['history', deleteHistory]] as const) {
+      try {
+        drop(wmuxDir, botId);
+      } catch (err) {
+        console.warn(`[factory] memory: the ${what} of ${botId} not purged: ${String(err)}`);
+      }
     }
   }
 }
@@ -544,11 +547,14 @@ export function undoTidyRun(wmuxDir: string, botId: string, at?: number): { ok: 
   if (block) return { ok: false, error: HISTORY_BLOCKED[block] };
   const takenOut = before.filter((e) => !res.entries.includes(e));
   const restored = res.entries.filter((e) => !before.includes(e));
+  // The notes first: a write that fails leaves the run, its undo row and
+  // its history as they were, for another try. Then the owner's removal of
+  // what it took out.
+  if (res.undone > 0) writeStored(file, res.entries);
   if (takenOut.length > 0) {
     ownerChanged(botId);
-    purgeOwnerRemoval(wmuxDir, botId, takenOut, res.entries, Date.now());
+    purgeOwnerRemoved(wmuxDir, botId, takenOut, res.entries);
   }
-  if (res.undone > 0) writeStored(file, res.entries);
   removeTidyRow(wmuxDir, botId);
   const of = [...readHistory(wmuxDir, botId, Date.now())].reverse().find((r) => r.by.kind === 'tidy' && r.by.tidyAt === row.at);
   if (of && (takenOut.length > 0 || restored.length > 0)) {
@@ -618,7 +624,8 @@ export function readHistoryView(wmuxDir: string, botId: string): MemoryHistoryRo
     });
     const added = named(r.added);
     const removed = named(r.removed);
-    const plan = tidyUndoAt(wmuxDir, botId, r.by) !== null ? tidyPlan(wmuxDir, botId, entries) : planUndo(rows, r.id, entries, opts);
+    const plan = r.capped ? { ok: false as const, why: 'too_many' as const }
+      : tidyUndoAt(wmuxDir, botId, r.by) !== null ? tidyPlan(wmuxDir, botId, entries) : planUndo(rows, r.id, entries, opts);
     const why = plan.ok || plan.why === 'not_found' ? undefined : plan.why;
     return {
       id: r.id,
@@ -649,6 +656,9 @@ export function undoHistoryRow(wmuxDir: string, botId: string, id: string): { ok
   const rows = readHistory(wmuxDir, botId, now);
   const row = rows.find((r) => r.id === id);
   if (!row) return { ok: false, error: 'That change is no longer in the history.' };
+  // A row naming its notes by count only is never undone from here: the
+  // owner could not see what it would change.
+  if (row.capped) return { ok: false, error: HISTORY_BLOCKED.too_many, why: 'too_many' };
   const tidyAt = tidyUndoAt(wmuxDir, botId, row.by);
   if (tidyAt !== null) {
     const res = undoTidyRun(wmuxDir, botId, tidyAt);

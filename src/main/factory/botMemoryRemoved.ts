@@ -241,12 +241,14 @@ export function expireRemovedNotes(wmuxDir: string, now: number): void {
 }
 
 /** The record's notes within the caps, for the notes history
- *  (botMemoryHistory.ts), which names notes by hash only. */
-export function readRemovedRecord(wmuxDir: string, botId: string, now: number): { kind: 'ok'; notes: StoredNote[] } | { kind: 'missing' } | { kind: 'unreadable' } {
+ *  (botMemoryHistory.ts), which names notes by hash only; `raw`: every note
+ *  on disk, for following links (an owner's purge). */
+export function readRemovedRecord(wmuxDir: string, botId: string, now: number, opts: { raw?: boolean } = {}): { kind: 'ok'; notes: StoredNote[] } | { kind: 'missing' } | { kind: 'unreadable' } {
   const file = removedNotesFile(wmuxDir, botId);
   if (!file) return { kind: 'missing' };
   const cur = readRecord(file);
-  return cur.kind === 'ok' ? { kind: 'ok', notes: capRemovedNotes(cur.notes, now) } : cur;
+  if (cur.kind !== 'ok') return cur;
+  return { kind: 'ok', notes: opts.raw ? cur.notes : capRemovedNotes(cur.notes, now) };
 }
 
 /** The record without `texts` (the owner's removal, with every note the
