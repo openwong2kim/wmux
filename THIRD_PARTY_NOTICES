@@ -21137,6 +21137,14 @@ Adapted from its source at commit 0d01757c8:
   auto-off after repeated failures. Retargeted onto a bot's single notes
   file, read alone. wmux files: src/shared/botMemoryTidy.ts and
   src/main/factory/botMemoryTidyRun.ts.
+- From src/main/bots/bot-memory-salvage.ts and
+  src/main/bots/bot-memory-salvage-store.ts: the patterns that tell a
+  note of the owner deciding, so the tidy-up leaves it, and a record of
+  the notes taken out, kept by main beside the notes and never written
+  over when it cannot be read. Retargeted onto the notes a tidy-up or
+  the bot itself removes, which the bot can read back and the owner's
+  removals purge. wmux files: src/shared/botMemoryOwnerDecision.ts and
+  src/main/factory/botMemoryRemoved.ts.
 - From src/renderer/src/components/bots/use-bot-tidy-up.ts and
   src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up
   (its changes, Undo, focus on Done) and the style of its words. wmux

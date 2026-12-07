@@ -24,6 +24,11 @@
 // before it is kept, and again when the owner approves. The owner reads,
 // removes and clears both in the bot's profile (BOT_MEMORY_IPC); the bot
 // never names a file or a bot.
+//
+// A note that leaves the bot's notes through a tidy-up or the bot's own
+// remove or replace is kept for a while in its removed notes
+// (main/factory/botMemoryRemoved.ts), which the bot reads with the
+// read-only `removed` action; what the owner removes or clears is never kept.
 
 export const BOT_MEMORY_RPC = {
   /** `memory_update`: add, replace or remove one entry of the caller's
@@ -50,6 +55,11 @@ export type MemoryTarget = typeof MEMORY_TARGETS[number];
 export const MEMORY_ACTIONS = ['add', 'replace', 'remove'] as const;
 export type MemoryAction = typeof MEMORY_ACTIONS[number];
 
+/** The read-only action: the bot's removed notes (target `memory` only). */
+export const MEMORY_READ_REMOVED = 'removed';
+/** Every action `memory_update` takes. */
+export const MEMORY_TOOL_ACTIONS = [...MEMORY_ACTIONS, MEMORY_READ_REMOVED] as const;
+
 export const MEMORY_LIMITS = {
   /** A bot's notes, every entry and delimiter counted. */
   MEMORY_CHARS: 2200,
@@ -58,6 +68,31 @@ export const MEMORY_LIMITS = {
   /** The substring that finds an entry to replace or remove. */
   MATCH_MAX: 200,
 } as const;
+
+/** A bot's removed notes (main/factory/botMemoryRemoved.ts). */
+export const REMOVED_NOTES_LIMITS = {
+  /** How long a removed note is kept. */
+  KEEP_MS: 30 * 24 * 60 * 60_000,
+  KEEP_DAYS: 30,
+  /** At most this many notes, and the file at most MAX_BYTES; oldest go first. */
+  MAX_NOTES: 100,
+  MAX_BYTES: 16 * 1024,
+  /** A file larger than this is not read. */
+  READ_MAX_BYTES: 64 * 1024,
+  /** What one `removed` read returns. */
+  READ_NOTES: 20,
+  READ_CHARS: 1500,
+  /** The notes one removed note is remembered to have become. */
+  INTO_MAX: 8,
+} as const;
+
+/** A removed note as the bot reads it: when it left (ISO time), and whether
+ *  the tidy-up or the bot itself took it out. */
+export interface RemovedNote {
+  at: string;
+  by: 'tidy' | 'bot';
+  text: string;
+}
 
 /** The line between two entries in a store's file. */
 export const MEMORY_DELIMITER = '§';
@@ -94,7 +129,9 @@ export interface MemoryView {
 
 export type MemoryUpdateResult =
   | ({
-    ok: true; action: MemoryAction; message: string; unchanged?: true;
+    ok: true; action: MemoryAction | typeof MEMORY_READ_REMOVED; message: string; unchanged?: true;
+    /** `removed`: the bot's removed notes, newest first. */
+    removed?: RemovedNote[];
     /** `user`: the change waits for the owner on an approval card (this
      *  one); the entries are as they stand, without it. */
     pending?: true; approvalId?: string;

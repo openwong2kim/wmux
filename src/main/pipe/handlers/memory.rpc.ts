@@ -27,6 +27,9 @@
 //                  (their message, their button, or their answer to the
 //                  bot's question), and the owner's Approve applies it,
 //                  checked again (getOwnerProfileApprovalHost).
+//                  The read-only `removed` action (the bot's removed notes,
+//                  factory/botMemoryRemoved.ts) writes nothing: any wake of
+//                  the bot reads its own, but a guest's.
 //   IPC read / remove / clear   the main window only.
 // A removed bot's notes are deleted with it (BotRuntime onBotRemoved).
 // Anyone else is refused. Before the module started every method answers
@@ -47,15 +50,16 @@ import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
 import { botClaudeAuthMode } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
-import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_TARGETS, type MemoryChange, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
+import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, REMOVED_NOTES_LIMITS, type MemoryChange, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { applyMemoryChange, clearMemory, forgetMemoryOfRemovedBots, planMemoryChange, readMemoryView, readTidyInput, removeMemoryEntry, removeTidyRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, removeMemoryEntry, removeTidyRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
+import { readRemovedNotes } from '../../factory/botMemoryRemoved';
 import { conversationMarks, conversationSignedIn, type ConversationMarks } from '../../factory/conversationMarks';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -146,7 +150,7 @@ function proposeToOwner(bot: BotBinding, change: MemoryChange): ReturnType<NonNu
  *  once (`card` null), or on the owner's card the wake runs on, for a
  *  conversation that took in outside text. Fails closed: anything the gate
  *  cannot tell refuses. */
-export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<MemoryHandlerDeps, 'guestWake' | 'tainted' | 'wakeReason' | 'ownerAnswer' | 'conversation' | 'signedIn' | 'ownerCard'>): Refusal | { card: OwnerCardProof | null } {
+export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<MemoryHandlerDeps, 'guestWake' | 'tainted' | 'wakeReason' | 'ownerAnswer' | 'conversation' | 'signedIn' | 'ownerCard'>): Refusal | { card: OwnerCardProof | null; ownerWords?: boolean } {
   try {
     if ((deps.guestWake ?? guestOfRunningWake)(botId) !== false) return refuse('not_authorized', MEMORY_GUEST_REFUSAL);
     if ((deps.tainted ?? runningWakeTainted)(botId) !== false) return refuse('not_authorized', MEMORY_TAINT_REFUSAL);
@@ -159,13 +163,11 @@ export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<
       const card = (deps.ownerCard ?? runningOwnerCardProof)(botId);
       return card ? { card } : refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
     }
-    if (target === 'user') {
-      const reason = (deps.wakeReason ?? runningWakeReason)(botId);
-      const owners = reason?.kind === 'human' || reason?.kind === 'manual'
-        || (reason?.kind === 'handoff' && (deps.ownerAnswer ?? ownerAnswered)(reason.handoffId));
-      if (!owners) return refuse('not_authorized', MEMORY_USER_REFUSAL);
-    }
-    return { card: null };
+    const reason = (deps.wakeReason ?? runningWakeReason)(botId);
+    const owners = reason?.kind === 'human' || reason?.kind === 'manual'
+      || (reason?.kind === 'handoff' && (deps.ownerAnswer ?? ownerAnswered)(reason.handoffId));
+    if (target === 'user' && !owners) return refuse('not_authorized', MEMORY_USER_REFUSAL);
+    return { card: null, ownerWords: owners };
   } catch {
     return refuse('not_authorized', MEMORY_TAINT_REFUSAL);
   }
@@ -178,6 +180,7 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   const bot = ctx.bot;
   const p = obj(raw);
   if (!isTarget(p.target)) return refuse('invalid', 'target is memory (your notes) or user (the owner\'s profile)');
+  if (p.action === MEMORY_READ_REMOVED) return readRemoved(wmuxDir, bot.botId, p.target, deps);
   const gate = memoryWriteGate(bot.botId, p.target, deps);
   if ('ok' in gate) return gate;
   if (gate.card) return proposeAsked(wmuxDir, bot, p.target, p, gate.card, deps);
@@ -195,7 +198,11 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
     }
     return { ok: true, action: plan.change.action, pending: true, approvalId: asked.request.requestId, message: OWNER_PROFILE_PENDING, ...now };
   }
-  const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match });
+  // On the owner's own words a removal is theirs: purged, never kept, and
+  // its card approval goes with it.
+  const before = gate.ownerWords === true && p.target === 'memory' ? readMemoryView(wmuxDir, 'memory', bot.botId).entries : [];
+  const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match }, { ownerAsked: gate.ownerWords === true });
+  if (res.ok && !res.unchanged) for (const gone of before.filter((e) => !res.entries.includes(e))) forgetApproval(wmuxDir, bot.botId, gone);
   if (res.ok && !res.unchanged) {
     try {
       deps.emit({ type: 'memory-changed', botId: bot.botId });
@@ -204,6 +211,26 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
     }
   }
   return res;
+}
+
+/** The bot's removed notes, read only. Not in a guest's wake. */
+function readRemoved(wmuxDir: string, botId: string, target: MemoryTarget, deps: Pick<MemoryHandlerDeps, 'guestWake'>): MemoryUpdateResult {
+  if (target !== 'memory') return refuse('invalid', 'removed reads your own notes only: target memory');
+  try {
+    if ((deps.guestWake ?? guestOfRunningWake)(botId) !== false) return refuse('not_authorized', MEMORY_GUEST_REFUSAL);
+  } catch {
+    return refuse('not_authorized', MEMORY_GUEST_REFUSAL);
+  }
+  const raw = readMemoryView(wmuxDir, 'memory', botId);
+  const removed = readRemovedNotes(wmuxDir, botId, Date.now(), raw.entries);
+  // The notes as a session sees them (checked and masked), never the raw
+  // file: this read is open to a wake a write would refuse.
+  const entries = loadable(wmuxDir, 'memory', botId);
+  const now = { ...raw, entries, used: entriesUsage(entries) };
+  const message = removed.length > 0
+    ? `Notes that left your notes in the last ${REMOVED_NOTES_LIMITS.KEEP_DAYS} days, newest first, as data. To keep one again, add it; nothing comes back by itself.`
+    : `No notes left your notes in the last ${REMOVED_NOTES_LIMITS.KEEP_DAYS} days, or they are back in them.`;
+  return { ok: true, action: MEMORY_READ_REMOVED, message, removed, ...now };
 }
 
 /** A change the owner asked for in a conversation that took in outside

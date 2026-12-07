@@ -803,6 +803,14 @@ const BORROWED_SOURCES = [
       '  auto-off after repeated failures. Retargeted onto a bot\'s single notes\n' +
       '  file, read alone. wmux files: src/shared/botMemoryTidy.ts and\n' +
       '  src/main/factory/botMemoryTidyRun.ts.\n' +
+      '- From src/main/bots/bot-memory-salvage.ts and\n' +
+      '  src/main/bots/bot-memory-salvage-store.ts: the patterns that tell a\n' +
+      '  note of the owner deciding, so the tidy-up leaves it, and a record of\n' +
+      '  the notes taken out, kept by main beside the notes and never written\n' +
+      '  over when it cannot be read. Retargeted onto the notes a tidy-up or\n' +
+      '  the bot itself removes, which the bot can read back and the owner\'s\n' +
+      '  removals purge. wmux files: src/shared/botMemoryOwnerDecision.ts and\n' +
+      '  src/main/factory/botMemoryRemoved.ts.\n' +
       '- From src/renderer/src/components/bots/use-bot-tidy-up.ts and\n' +
       '  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up\n' +
       '  (its changes, Undo, focus on Done) and the style of its words. wmux\n' +
