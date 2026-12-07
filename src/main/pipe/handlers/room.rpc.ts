@@ -671,6 +671,8 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
     ...(typeof p.sinceSeq === 'number' ? { sinceSeq: p.sinceSeq } : {}),
     ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
     guests,
+    // Owner-only cards (access requests): the owner's views only.
+    owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
   const result: RoomReadResult = { ok: true, workspaceId: ws, threadId, ...page };
@@ -703,6 +705,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
     // An external guest's cards: the owner's views only (see handleRoomRead).
     guests: caller.kind === 'operator',
+    owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
   const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };

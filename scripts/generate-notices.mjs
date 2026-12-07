@@ -860,6 +860,13 @@ const BORROWED_SOURCES = [
       '  around settings rows and the suggestion list with Start and Dismiss,\n' +
       '  redrawn in the wmux bot settings rows and chat foot. wmux file:\n' +
       '  src/renderer/components/Bots/BotLookAround.tsx.\n' +
+      '- From src/shared/bots/bot-access-reach.ts (botAccessGrantFacts,\n' +
+      '  botAccessConfirm, botAccessAdvice) and src/shared/bots/bot-access-copy.ts:\n' +
+      '  the confirm before someone may ask a bot, its rows, tier line and\n' +
+      '  advice, retargeted onto what a turn an issue or a PR started can do in\n' +
+      '  wmux. wmux files: the asker part of src/shared/botReach.ts and\n' +
+      '  src/renderer/components/Bots/AskerGrantConfirm.tsx (it carries a\n' +
+      '  header naming its source).\n' +
       '- At commit f44bf463 (a later one than above), from\n' +
       '  src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
       '  and activity-inbox-entry-state.ts: the activity inbox\'s order (to-dos\n' +

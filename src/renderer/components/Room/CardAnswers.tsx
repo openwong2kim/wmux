@@ -16,6 +16,7 @@ import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import { ApprovalAnswers } from './ApprovalAnswers';
 import { OwnerRequestAnswers, isOwnerRequestCard } from './OwnerRequestAnswers';
+import { AccessRequestAnswers } from './AccessRequestAnswers';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -122,7 +123,8 @@ export function ProposalAnswers({ card, workspaceId, t, api }: { card: RoomCardD
 }
 
 /** The answers a card takes, or nothing: a plan's or an open proposal's,
- *  or an approval request's (its state too, once answered). */
+ *  an approval request's or an access request's (their state too, once
+ *  answered). */
 export function CardAnswers({ card, workspaceId, t, api, onEditingChange, readOnly }: {
   card: RoomCardData;
   workspaceId: string;
@@ -133,6 +135,8 @@ export function CardAnswers({ card, workspaceId, t, api, onEditingChange, readOn
   readOnly?: boolean;
 }): React.ReactElement | null {
   if (card.kind === 'approval') return <ApprovalAnswers card={card} t={t} readOnly={readOnly} />;
+  // wmux writes it (a system card): its rows and answers come from main.
+  if (card.kind === 'access_request') return <AccessRequestAnswers card={card} t={t} readOnly={readOnly} />;
   if (card.actor.kind !== 'bot' || card.state !== 'open') return null;
   if (isOwnerRequestCard(card)) return <OwnerRequestAnswers card={card} t={t} />;
   if (card.kind === 'plan') return <PlanAnswers card={card} workspaceId={workspaceId} t={t} api={api} onEditingChange={onEditingChange} />;

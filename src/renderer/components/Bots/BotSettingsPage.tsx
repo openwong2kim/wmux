@@ -41,6 +41,12 @@ import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
 import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
 import { InlineConfirm } from './InlineConfirm';
+import { BotAskers } from './BotAskers';
+import { AskerGrantConfirm } from './AskerGrantConfirm';
+import { addedGrants } from './botAskersForm';
+import { getFactorySettingsPort } from '../Room/factoryPorts';
+import { useFactoryBots } from '../Room/useFactoryBots';
+import type { AskerGrant } from '../../../shared/botAskers';
 import { DeleteBot, StopBot, useProfilePresenceKey } from './BotsChat';
 import type { BotsStopPort } from './botsStop';
 import type { BotWorker } from './botsModel';
@@ -166,6 +172,19 @@ function useWorkerAgents(list: BotSettingsPort['workerAgents']): BotWorkerAgentO
   return options;
 }
 
+/** The trusted authors (Settings › Factory), read once; null until read. */
+function useTrustedAuthors(read: boolean): string[] | null {
+  const [list, setList] = useState<string[] | null>(null);
+  useEffect(() => {
+    const p = getFactorySettingsPort();
+    if (!read || !p.available) return undefined;
+    let live = true;
+    p.get().then((s) => { if (live) setList(s?.trustedAuthors ?? []); }, () => { if (live) setList([]); });
+    return () => { live = false; };
+  }, [read]);
+  return list;
+}
+
 export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
   row: FactoryBotRow;
   /** Its live workers (the strip's count and the profile's Today). */
@@ -203,10 +222,17 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const routines = (useBotRoutines()?.routines ?? []).filter((r) => r.botId === id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<BotSettingsSection>('basics');
+  const trusted = useTrustedAuthors(sections.includes('work'));
+  const siblings = useFactoryBots(bot.workspaceId);
+  // People Save would let in, waiting on the reach confirm.
+  const [grantAsk, setGrantAsk] = useState<AskerGrant[] | null>(null);
 
-  const save = async () => {
+  const save = async (confirmed = false) => {
     const plan = settingsSave(bot, base, form, startingJob, t);
     if (!plan.ok) { setError(plan.error); return; }
+    const added = plan.patch.askers ? addedGrants(base.askers, form.askers) : [];
+    if (added.length > 0 && !confirmed) { setGrantAsk(added); return; }
+    setGrantAsk(null);
     setSaving(true);
     setError(null);
     try {
@@ -381,6 +407,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 <LookRows botId={bot.id} t={t} />
+                <Row label={t('botsPage.askers.title')} testId="askers">
+                  <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} />
+                </Row>
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
                   {routines.length > 0 && (
@@ -479,6 +508,22 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
             </>
           )}
         </div>
+      )}
+      {grantAsk && (
+        <AskerGrantConfirm
+          t={t}
+          botId={id}
+          botName={bot.name}
+          facts={{
+            identity: grantAsk.length === 1 ? grantAsk[0].identity : t('botReach.asker.people', { first: grantAsk[0].identity, count: grantAsk.length - 1 }),
+            repoKey: grantAsk[0].repoKey,
+            otherBots: siblings.filter((b) => b.bot.id !== id).length,
+            onlyMe: false,
+          }}
+          busy={saving}
+          onConfirm={() => void save(true)}
+          onCancel={() => setGrantAsk(null)}
+        />
       )}
     </section>
   );

@@ -36,6 +36,11 @@ export const ACCESS_REQUEST_LIMITS = {
   DENY_MS: 30 * DAY_MS,
   /** After Not now, the same ask opens again no sooner than this. */
   QUIET_MS: DAY_MS,
+  /** A bot gets at most one new card in this window; later asks join it. */
+  CARD_BOT_MS: 3_600_000,
+  /** At most this many new cards across all bots in CARD_BOT_MS; past it an
+   *  ask waits, open, for the window to make room. */
+  CARDS_PER_HOUR: 6,
 } as const;
 
 export type AccessRequestState = 'open' | 'allowed' | 'denied' | 'dismissed' | 'expired' | 'gone';
@@ -53,9 +58,23 @@ export interface AccessRequest {
   count: number;
   state: AccessRequestState;
   decidedAt?: number;
+  /** The `access_request` card that shows it (it may show other asks of the
+   *  same bot too), and when that card was written. */
+  cardId?: string;
+  cardAt?: number;
+}
+
+/** Where the store shows its open asks: one card per batch in the bot's
+ *  1:1 with the owner (main/factory/triggerEngine.ts wires it to the room). */
+export interface AccessCardPort {
+  /** Write a card for this open ask; its id, or null when none was written. */
+  post(req: AccessRequest): string | null;
+  /** Close a card none of whose asks is open any more. */
+  close(workspaceId: string, cardId: string): void;
 }
 
 const ID_RE = /^areq-[0-9a-f]{16}$/;
+const CARD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BOT_ID_RE = /^bot-[0-9a-f]{8}$/;
 const WS_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const STATES: readonly AccessRequestState[] = ['open', 'allowed', 'denied', 'dismissed', 'expired', 'gone'];
@@ -82,10 +101,12 @@ export function parseAccessRequest(raw: unknown): AccessRequest | null {
   if (!int(r.firstAt) || !int(r.lastAt) || !int(r.count, 1)) return null;
   if (typeof r.state !== 'string' || !(STATES as readonly string[]).includes(r.state)) return null;
   if (r.decidedAt !== undefined && !int(r.decidedAt)) return null;
+  const card = typeof r.cardId === 'string' && CARD_ID_RE.test(r.cardId) && int(r.cardAt);
   return {
     id: r.id, botId: r.botId, workspaceId: r.workspaceId, identity: r.identity, repoKey, kind: r.kind as FactKind, ref,
     firstAt: r.firstAt, lastAt: r.lastAt, count: r.count, state: r.state as AccessRequestState,
     ...(r.decidedAt !== undefined ? { decidedAt: r.decidedAt as number } : {}),
+    ...(card ? { cardId: r.cardId as string, cardAt: r.cardAt as number } : {}),
   };
 }
 
@@ -93,6 +114,8 @@ export interface AccessRequestStoreOptions {
   now?: () => number;
   newId?: () => string;
   log?: (msg: string, err?: unknown) => void;
+  /** Where open asks are shown; without it no card is written. */
+  cards?: AccessCardPort;
 }
 
 /** What `note` did with an ask. */
@@ -100,14 +123,18 @@ export type AccessNoteResult = 'opened' | 'bumped' | 'suppressed' | 'over_cap';
 
 export class AccessRequestStore {
   private records: AccessRequest[] = [];
+  /** Cards closed in this run (a close is not repeated). */
+  private readonly closed = new Set<string>();
   /** Asks past a bot's open cap, counted only. */
   private overflow = new Map<string, number>();
   private readonly persister: FilePersister;
   private readonly now: () => number;
   private readonly newId: () => string;
   private readonly log: (msg: string, err?: unknown) => void;
+  private readonly cards: AccessCardPort | undefined;
 
   constructor(private readonly file: string, opts: AccessRequestStoreOptions = {}) {
+    this.cards = opts.cards;
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? (() => `areq-${randomBytes(8).toString('hex')}`);
     this.log = opts.log ?? ((m, e) => console.warn(`[factory] access requests: ${m}`, e ?? ''));
@@ -161,17 +188,23 @@ export class AccessRequestStore {
       open.kind = drop.kind;
       open.ref = { ...drop.ref };
       open.repoKey = drop.repoKey;
+      this.placeCards();
+      this.closeCards();
       this.changed();
       return 'bumped';
     }
     // A Deny or Not now answers that person for that repository.
     const denied = same.find((r) => r.state === 'denied' && r.repoKey === drop.repoKey && (r.decidedAt ?? 0) + ACCESS_REQUEST_LIMITS.DENY_MS > now);
     const quiet = same.find((r) => r.state === 'dismissed' && r.repoKey === drop.repoKey && (r.decidedAt ?? 0) + ACCESS_REQUEST_LIMITS.QUIET_MS > now);
-    if (denied || quiet) return 'suppressed';
+    if (denied || quiet) {
+      this.closeCards();
+      return 'suppressed';
+    }
     const openCount = this.records.filter((r) => r.state === 'open').length;
     const botOpen = this.records.filter((r) => r.state === 'open' && r.botId === drop.botId).length;
     if (botOpen >= ACCESS_REQUEST_LIMITS.OPEN_PER_BOT || openCount >= ACCESS_REQUEST_LIMITS.OPEN_TOTAL) {
       this.overflow.set(drop.botId, (this.overflow.get(drop.botId) ?? 0) + 1);
+      this.closeCards();
       return 'over_cap';
     }
     // A Not now whose quiet period passed opens again, its history kept.
@@ -179,6 +212,9 @@ export class AccessRequestStore {
     if (reopen) {
       Object.assign(reopen, { state: 'open', lastAt: now, count: reopen.count + 1, kind: drop.kind, ref: { ...drop.ref }, repoKey: drop.repoKey, workspaceId: drop.workspaceId });
       delete reopen.decidedAt;
+      // Its old card was closed with it: it is shown again as a new ask.
+      delete reopen.cardId;
+      delete reopen.cardAt;
     } else {
       this.records.push({
         id: this.newId(), botId: drop.botId, workspaceId: drop.workspaceId, identity: drop.identity, repoKey: drop.repoKey,
@@ -186,6 +222,8 @@ export class AccessRequestStore {
       });
     }
     this.evict();
+    this.placeCards();
+    this.closeCards();
     this.changed();
     return 'opened';
   }
@@ -196,9 +234,11 @@ export class AccessRequestStore {
     return rec ? { ...rec, ref: { ...rec.ref } } : null;
   }
 
-  /** Records, newest activity first; `open` only the open ones. */
+  /** Records, newest activity first; `open` only the open ones. An open
+   *  ask still waiting for a card gets one here once the hour makes room. */
   list(opts: { botId?: string; open?: boolean } = {}): AccessRequest[] {
     this.sweep();
+    if (this.placeCards()) this.changed();
     return this.records
       .filter((r) => (!opts.botId || r.botId === opts.botId) && (!opts.open || r.state === 'open'))
       .sort((a, b) => b.lastAt - a.lastAt)
@@ -224,12 +264,15 @@ export class AccessRequestStore {
     rec.decidedAt = this.now();
     this.overflow.delete(rec.botId);
     this.evict();
+    this.closeCards();
     this.changed();
     return true;
   }
 
   /** Drop every record of a removed bot. */
   dropBot(botId: string): void {
+    for (const r of this.records) if (r.botId === botId && r.state === 'open') r.state = 'gone';
+    this.closeCards();
     const before = this.records.length;
     this.records = this.records.filter((r) => r.botId !== botId);
     this.overflow.delete(botId);
@@ -253,7 +296,64 @@ export class AccessRequestStore {
     }
     if (changed) {
       this.evict();
+      this.closeCards();
       this.changed();
+    }
+  }
+
+  /** Give each open ask without a card one: the bot's card written in the
+   *  last CARD_BOT_MS that still shows an open ask, else a new card while
+   *  fewer than CARDS_PER_HOUR were written in that window; else it waits.
+   *  True when a record changed. */
+  private placeCards(): boolean {
+    if (!this.cards) return false;
+    const now = this.now();
+    const window = ACCESS_REQUEST_LIMITS.CARD_BOT_MS;
+    const recent = (): Map<string, AccessRequest> => {
+      const byCard = new Map<string, AccessRequest>();
+      for (const r of this.records) if (r.cardId && r.cardAt !== undefined && r.cardAt + window > now && !byCard.has(r.cardId)) byCard.set(r.cardId, r);
+      return byCard;
+    };
+    let changed = false;
+    const waiting = this.records.filter((r) => r.state === 'open' && !r.cardId).sort((a, b) => a.lastAt - b.lastAt);
+    for (const rec of waiting) {
+      const cards = recent();
+      const join = [...cards.values()].find((r) => r.botId === rec.botId && r.workspaceId === rec.workspaceId
+        && this.records.some((o) => o.cardId === r.cardId && o.state === 'open'));
+      if (join) {
+        rec.cardId = join.cardId;
+        rec.cardAt = join.cardAt;
+        changed = true;
+        continue;
+      }
+      if (cards.size >= ACCESS_REQUEST_LIMITS.CARDS_PER_HOUR) continue;
+      let id: string | null = null;
+      try {
+        id = this.cards.post({ ...rec, ref: { ...rec.ref } });
+      } catch (err) {
+        this.log('card not written', err);
+      }
+      if (!id || !CARD_ID_RE.test(id)) continue;
+      rec.cardId = id;
+      rec.cardAt = now;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Close each card none of whose asks is open any more. */
+  private closeCards(): void {
+    if (!this.cards) return;
+    const open = new Set(this.records.filter((r) => r.state === 'open' && r.cardId).map((r) => r.cardId));
+    const done = new Map<string, string>();
+    for (const r of this.records) if (r.cardId && !open.has(r.cardId) && !this.closed.has(r.cardId)) done.set(r.cardId, r.workspaceId);
+    for (const [cardId, workspaceId] of done) {
+      this.closed.add(cardId);
+      try {
+        this.cards.close(workspaceId, cardId);
+      } catch (err) {
+        this.log('card not closed', err);
+      }
     }
   }
 

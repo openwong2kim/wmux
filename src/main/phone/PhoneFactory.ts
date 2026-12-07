@@ -77,7 +77,7 @@ import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
 
 /** The room reads this file needs (RoomWriter). */
 export interface PhoneRoomReader {
-  read(workspaceId: string, opts: { threadId?: ThreadId; sinceSeq?: number; limit?: number; guests?: boolean; changes?: boolean }): { cards: RoomCard[]; nextSinceSeq: number; hasMore: boolean };
+  read(workspaceId: string, opts: { threadId?: ThreadId; sinceSeq?: number; limit?: number; guests?: boolean; changes?: boolean; owner?: boolean }): { cards: RoomCard[]; nextSinceSeq: number; hasMore: boolean };
   summary(workspaceId: string, threadId: ThreadId): ThreadSummary;
   threads(workspaceId: string): ThreadSummary[];
   /** The newest card of a room that matches (RoomWriter.find). */
@@ -271,7 +271,9 @@ function phoneRoomFile(payload: Record<string, unknown>, ports: PhoneFactoryPort
 }
 
 /** `workspaces.roomThreads` / `workspaces.roomCards` / `workspaces.roomAttachment` / `workspaces.roomFile`; null for any other command. */
-export function handlePhoneRoomCommand(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts = defaultPhoneFactoryPorts()): RoomCommandReply | null {
+/** `guestRead`: a guest bot's read of its own conversation (handleGuestCards):
+ *  owner-only cards are left out of it. */
+export function handlePhoneRoomCommand(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts = defaultPhoneFactoryPorts(), opts: { guestRead?: boolean } = {}): RoomCommandReply | null {
   if (command === PHONE_ROOM_ATTACHMENT_COMMAND) return phoneRoomAttachment(payload, ports);
   if (command === PHONE_ROOM_FILE_COMMAND) return phoneRoomFile(payload, ports);
   if (command !== PHONE_ROOM_THREADS_COMMAND && command !== PHONE_ROOM_CARDS_COMMAND) return null;
@@ -309,6 +311,9 @@ export function handlePhoneRoomCommand(command: string, payload: Record<string, 
     // The owner's phone (and a guest's own read, projected by the daemon)
     // shows external guests' cards; bots never read through here.
     guests: true,
+    // Owner-only cards (an access request) show on the owner's phone, read
+    // only; never in a guest's read of its conversation.
+    owner: opts.guestRead !== true,
     // A card a bot reacted to since comes back (phone-client-contract.md).
     changes: true,
   });
@@ -356,7 +361,7 @@ export function handleGuestCards(payload: Record<string, unknown>, ports: PhoneF
     threadId: scope.threadId,
     ...(payload.sinceSeq !== undefined ? { sinceSeq: payload.sinceSeq } : {}),
     limit: payload.limit,
-  }, ports) ?? { invalid: true };
+  }, ports, { guestRead: true }) ?? { invalid: true };
 }
 
 // ── The Bots page list ─────────────────────────────────────────────────────

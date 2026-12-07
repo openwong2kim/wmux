@@ -54,6 +54,8 @@ describe('rpc:invoke allowlist', () => {
       'a2a.channel.list',
       'a2a.task.query',
       'a2a.task.send',
+      'access.decide',
+      'access.list',
       'bot.interrupt',
       'bot.park',
       'bot.remove',

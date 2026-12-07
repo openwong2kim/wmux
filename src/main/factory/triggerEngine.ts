@@ -32,18 +32,18 @@
 // the first three missing, start does nothing.
 
 import { setBotRuntimePorts } from './BotRuntime';
-import { ACCESS_REQUESTS_FILENAME, AccessRequestStore, getAccessRequestStore, setAccessRequestStore } from './accessRequests';
+import { ACCESS_REQUESTS_FILENAME, AccessRequestStore, getAccessRequestStore, setAccessRequestStore, type AccessCardPort } from './accessRequests';
 import { askerGranted, askerIdentity, askersGateEveryAuthor, isDefaultAskers } from '../../shared/botAskers';
 import { GOOGLE_RULE_BATCH, heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
 import { factAddressee, type Fact, type FactDraft, type FactFilter, type FactKind } from '../../shared/facts';
 import type { WakeItem, WakeReason } from '../../shared/wake';
-import { GENERAL_THREAD, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, dmThreadId, type ThreadId } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps } from './factoryHost';
 import { REPO_WATCH_FILENAME, RepoWatch, normalizeRepoKey, type WatchGraphql } from './repoWatch';
 import { gitlabWatchReader, type GitlabWatchPorts } from './repoWatchGitlab';
-import { factThreadId } from './roomWriter';
+import { factThreadId, getRoomWriter } from './roomWriter';
 import { factInIsland } from './guestWorkspaces';
 import { isGitlabRepoKey, trustedAuthorsOn } from '../github/hostLane';
 
@@ -456,6 +456,36 @@ async function defaultGitlab(): Promise<GitlabWatchPorts> {
   };
 }
 
+/** Access requests shown in the room: one `access_request` card per batch,
+ *  in the bot's 1:1 with the owner, written by main in wmux's words only
+ *  (the bot's name; never the asker's text). Its asks, their count and the
+ *  answers come from the store (access.list), not from the card. */
+export function accessCardPort(bots: Pick<BotDirectoryApi, 'get'>, rooms: () => ReturnType<typeof getRoomWriter> = getRoomWriter): AccessCardPort {
+  return {
+    post(req) {
+      const writer = rooms();
+      const bot = bots.get(req.botId);
+      if (!writer || !bot) return null;
+      const r = writer.post({
+        workspaceId: req.workspaceId,
+        threadId: dmThreadId(req.botId),
+        kind: 'access_request',
+        actor: { kind: 'system' },
+        title: `People asked ${bot.name} to work`,
+        body: 'Their issues or PRs did not wake it: they are not on its list of who can ask. Answer each on your computer.',
+        refs: { accessRequestId: req.id },
+        state: 'open',
+        clientPostId: `access:${req.id}:${req.lastAt}`,
+      });
+      return r.ok ? r.card.id : null;
+    },
+    close(workspaceId, cardId) {
+      const writer = rooms();
+      if (writer?.get(workspaceId, cardId)?.state === 'open') writer.setState(workspaceId, cardId, 'resolved');
+    },
+  };
+}
+
 export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, resolve: () => FactoryTriggerPorts | null = resolvePorts) {
   let engine: TriggerEngine | null = null;
   let watch: RepoWatch | null = null;
@@ -475,7 +505,7 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
       const graphql = ports.graphql ?? (await defaultGraphql());
       const gitlab = ports.gitlab ?? (await defaultGitlab());
       if (disposed) return;
-      const asks = new AccessRequestStore(path.join(deps.wmuxDir(), 'factory', ACCESS_REQUESTS_FILENAME));
+      const asks = new AccessRequestStore(path.join(deps.wmuxDir(), 'factory', ACCESS_REQUESTS_FILENAME), { cards: accessCardPort(ports.bots) });
       asks.load();
       setAccessRequestStore(asks);
       engine = new TriggerEngine({ ...ports, asks });

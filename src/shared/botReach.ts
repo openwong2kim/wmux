@@ -205,3 +205,86 @@ export function botReachLineCopy(line: BotReachLine): { id: BotReachCopyId; valu
       return { id: 'reachEveryBot', values: {} };
   }
 }
+
+// ─── What letting someone ask a bot lets them reach ────────────────────────
+//
+// The confirm Allow… shows before a person may wake a bot with their issues
+// and PRs (shared/botAskers.ts). Each row is what such a wake can do in
+// wmux, read from the gates that hold for any turn an issue or a PR started:
+// it is never attended, so it runs no commands and edits no files, and its
+// conversation stays marked until the owner starts a new one
+// (conversationMarks.ts); it can start workers and give them any stored key
+// and this bot's key-based connections, never a signed-in one
+// (fanout.rpc.ts, connectors/workerGateway.ts); a public act it asks for
+// waits for the owner every time (approvals.ts). Words only: the tier is
+// said, never painted.
+
+/** What the confirm is computed from: counts, never names or values. */
+export interface AskerGrantFacts {
+  identity: string;
+  repoKey: string;
+  /** Keys the owner stored (any of them can be named for a worker). */
+  storedKeys: number;
+  /** This bot's connections that act with a stored key. */
+  keyConnections: number;
+  /** Other bots of the workspace it can hand work to. */
+  otherBots: number;
+  /** The bot is set to only the owner: Allow switches it to `these`. */
+  onlyMe: boolean;
+}
+
+export type AskerGrantRow =
+  | { kind: 'scope'; identity: string; repoKey: string }
+  | { kind: 'commands' }
+  | { kind: 'workers'; keys: number; connections: number }
+  | { kind: 'public' }
+  | { kind: 'handoff'; bots: number }
+  | { kind: 'switch'; identity: string };
+
+/** `high` when its workers can be given keys; `medium` otherwise. */
+export type AskerGrantTier = 'medium' | 'high';
+
+/** The confirm's tier and rows, in order. Pure. */
+export function askerGrantConfirm(f: AskerGrantFacts): { tier: AskerGrantTier; rows: AskerGrantRow[] } {
+  const rows: AskerGrantRow[] = [
+    { kind: 'scope', identity: f.identity, repoKey: f.repoKey },
+    { kind: 'commands' },
+    { kind: 'workers', keys: f.storedKeys, connections: f.keyConnections },
+    { kind: 'public' },
+  ];
+  if (f.otherBots > 0) rows.push({ kind: 'handoff', bots: f.otherBots });
+  if (f.onlyMe) rows.push({ kind: 'switch', identity: f.identity });
+  return { tier: f.storedKeys > 0 || f.keyConnections > 0 ? 'high' : 'medium', rows };
+}
+
+/** `remove-keys`: remove stored keys no longer needed. `untick-connections`:
+ *  take this bot's key-based connections away. */
+export type AskerGrantFix = 'remove-keys' | 'untick-connections';
+
+/** What would narrow a high reach, each only where it applies. Pure. */
+export function askerGrantAdvice(f: AskerGrantFacts): AskerGrantFix[] {
+  const fixes: AskerGrantFix[] = [];
+  if (f.storedKeys > 0) fixes.push('remove-keys');
+  if (f.keyConnections > 0) fixes.push('untick-connections');
+  return fixes;
+}
+
+/** One row as an i18n key under `botReach.asker.` and the values it fills. */
+export function askerGrantRowCopy(row: AskerGrantRow): { id: string; values: Record<string, string | number> } {
+  switch (row.kind) {
+    case 'scope':
+      return { id: 'rowScope', values: { identity: row.identity, repo: row.repoKey } };
+    case 'commands':
+      return { id: 'rowCommands', values: {} };
+    case 'workers':
+      return row.keys === 0 && row.connections === 0
+        ? { id: 'rowWorkersNoKeys', values: {} }
+        : { id: 'rowWorkers', values: { keys: row.keys, connections: row.connections } };
+    case 'public':
+      return { id: 'rowPublic', values: {} };
+    case 'handoff':
+      return { id: 'rowHandoff', values: { count: row.bots } };
+    case 'switch':
+      return { id: 'rowSwitch', values: { identity: row.identity } };
+  }
+}

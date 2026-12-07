@@ -13,6 +13,8 @@
 import { normalizeBotName, type BotProfile, type BotTrigger } from '../../../shared/bot';
 import type { BotProfilePatch } from '../Room/factoryPorts';
 import { brainEngine, unusableBrainModel, workerAgentPick } from './botsProfile';
+import type { BotAskers } from '../../../shared/botAskers';
+import { askersDraft, askersPatch, sameAskers } from './botAskersForm';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -35,6 +37,8 @@ export interface BotSettingsForm {
   workerEffort: string;
   /** The commands switch; null where the bot runs no commands. */
   commands: boolean | null;
+  /** Who can ask it (botAskersForm.ts). */
+  askers: BotAskers;
 }
 
 /** The form as the bot stands now. `startingJob`: its template's job in the
@@ -59,12 +63,15 @@ export function settingsForm(bot: BotProfile, startingJob: string, commands: boo
     workerModel: w?.model ?? '',
     workerEffort: w?.effort ?? '',
     commands,
+    askers: askersDraft(bot.askers),
   };
 }
 
 /** The fields the owner changed from `base`. Pure. */
 export function changedFields(base: BotSettingsForm, edits: Partial<BotSettingsForm>): Array<keyof BotSettingsForm> {
-  return (Object.keys(edits) as Array<keyof BotSettingsForm>).filter((k) => edits[k] !== base[k]);
+  return (Object.keys(edits) as Array<keyof BotSettingsForm>).filter((k) => (k === 'askers'
+    ? edits.askers !== undefined && !sameAskers(edits.askers, base.askers)
+    : edits[k] !== base[k]));
 }
 
 /** A whole number ≥ 0 typed in a limit box, else undefined. Pure. */
@@ -127,6 +134,7 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
     if (!next.ok) return { ok: false, error: next.model !== undefined ? t('botsPage.models.invalid', { model: next.model }) : next.error };
     patch.workerAgent = next.workerAgent;
   }
+  if (changed.has('askers')) patch.askers = askersPatch(form.askers);
   return {
     ok: true,
     patch,

@@ -145,8 +145,9 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     }
     const prev = out[out.length - 1];
     // A guest's card is a message in the conversation (marked external in
-    // its row), not one of wmux's own system lines.
-    if (card.actor.kind === 'system' && card.kind !== 'guest') {
+    // its row), not one of wmux's own system lines; so is an access request,
+    // which holds the owner's answers.
+    if (card.actor.kind === 'system' && card.kind !== 'guest' && card.kind !== 'access_request') {
       const thread = opts.threads?.get(card.id);
       if (prev?.kind === 'system' && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
         prev.cards.push(card);
