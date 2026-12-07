@@ -107,11 +107,15 @@ export function statusFor(caller: Caller, status: BotStatus | null): BotStatus |
 }
 
 /** A profile as the pipe answers it: without the picture, and for a bot
- *  caller without the Google rules (an account address and what it watches). */
+ *  caller without the Google rules (an account address and what it watches)
+ *  or who can ask it. */
 export function pipeProfile(bot: BotProfile, opts: { forBot?: boolean } = {}): BotProfile {
   const out = { ...bot };
   delete out.avatar;
-  if (opts.forBot) delete out.googleRules;
+  if (opts.forBot) {
+    delete out.googleRules;
+    delete out.askers;
+  }
   return out;
 }
 

@@ -806,7 +806,11 @@ const BORROWED_SOURCES = [
       '- From src/renderer/src/components/bots/use-bot-tidy-up.ts and\n' +
       '  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up\n' +
       '  (its changes, Undo, focus on Done) and the style of its words. wmux\n' +
-      '  file: src/renderer/components/Bots/BotMemoryTidy.tsx.',
+      '  file: src/renderer/components/Bots/BotMemoryTidy.tsx.\n' +
+      '- From src/shared/bots/bot-access-request.ts: how granting a request\n' +
+      '  changes who can ask a bot, with its outcomes (added, already listed,\n' +
+      '  full), retargeted onto forge identities per repository. wmux file:\n' +
+      '  src/shared/botAskers.ts (it carries a header naming its source).',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

@@ -28,6 +28,7 @@
 // to its binding, and a bot sees its workers through their ledger rows and
 // terminal_read.
 
+import { ACCESS_RPC } from './botAskers';
 import type { RpcMethod } from './rpc';
 import type { BotBinding, BotRole, BotSurfaceNarrowing } from './bot';
 import { BOT_RPC, isBotRole } from './bot';
@@ -60,6 +61,7 @@ export const PLAN_RPC = { propose: 'plan.propose' } as const;
  *  the real one. */
 export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   FACT_RPC.poll, FACT_RPC.emit,
+  ACCESS_RPC.list, ACCESS_RPC.decide,
   BOT_RPC.list, BOT_RPC.create, BOT_RPC.update, BOT_RPC.remove, BOT_RPC.status,
   BOT_RPC.wake, BOT_RPC.park, BOT_RPC.resume, BOT_RPC.interrupt,
   ROOM_RPC.post, ROOM_RPC.read, ROOM_RPC.search, ROOM_RPC.threads, ROOM_RPC.resolve,

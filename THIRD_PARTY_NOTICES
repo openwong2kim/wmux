@@ -21141,6 +21141,10 @@ Adapted from its source at commit 0d01757c8:
   src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up
   (its changes, Undo, focus on Done) and the style of its words. wmux
   file: src/renderer/components/Bots/BotMemoryTidy.tsx.
+- From src/shared/bots/bot-access-request.ts: how granting a request
+  changes who can ask a bot, with its outcomes (added, already listed,
+  full), retargeted onto forge identities per repository. wmux file:
+  src/shared/botAskers.ts (it carries a header naming its source).
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

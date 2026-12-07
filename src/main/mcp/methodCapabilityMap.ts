@@ -702,6 +702,8 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // renderer through the operator lane. Handlers scope on ctx.bot.
   'fact.poll':         { capability: 'wmux.internal' },
   'fact.emit':         { capability: 'wmux.internal' },
+  'access.list':       { capability: 'wmux.internal' },
+  'access.decide':     { capability: 'wmux.internal' },
   'bot.list':          { capability: 'wmux.internal' },
   'bot.create':        { capability: 'wmux.internal' },
   'bot.update':        { capability: 'wmux.internal' },

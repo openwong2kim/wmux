@@ -44,10 +44,11 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
+import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage } from '../../shared/bot';
+import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
 import { WAKE_LIMITS, type WakeItem, type WakeReason } from '../../shared/wake';
@@ -297,6 +298,9 @@ export interface BotRuntimePorts {
    *  wake sees guest cards and runs in a conversation of its own, and so
    *  does one whose provenance is unknown. Absent: a `guest` wake only. */
   wakeGuest?: (item: WakeItem) => boolean | 'unknown';
+  /** Whether one fact of a queued facts wake is from an author who may no
+   *  longer ask the bot (triggerEngine.ts factAuthorRefused). Absent: never. */
+  factAuthorRefused?: (profile: BotProfile, trigger: BotTrigger, fact: Fact) => boolean;
   /** A routine as its wake shows it (the routines module). */
   resolveRoutine?: (routineId: string) => WakeRoutineSummary | null;
   /** The handoff a task wake answers (the one its tasks were started
@@ -802,6 +806,8 @@ export class BotRuntime {
     if (removed) {
       this.lifecycle(botId, 'removed');
       notifyBotRemoved(botId);
+      // Its access requests go with it.
+      getAccessRequestStore()?.dropBot(botId);
     }
     return removed;
   }
@@ -879,6 +885,31 @@ export class BotRuntime {
       return facts !== null && facts.length > 0 && !facts.some((f) => heldGoogleRule(profile.googleRules, f) !== null);
     } catch {
       return false;
+    }
+  }
+
+  /** A facts wake whose authors the owner no longer lets ask the bot (who
+   *  can ask was narrowed while it waited): it runs no turn. Facts that
+   *  cannot be read, or no check wired: not refused. */
+  private authorsRefused(profile: BotProfile, item: WakeItem): boolean {
+    const refused = ports.factAuthorRefused;
+    if (item.reason.kind !== 'facts' || !refused) return false;
+    const trigger = item.reason.trigger;
+    try {
+      const own = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => f.kind === trigger.kind);
+      return own.length > 0 && refused !== undefined && own.every((f) => this.factRefused(profile, trigger, f));
+    } catch {
+      return false;
+    }
+  }
+
+  /** factAuthorRefused through the port; a check that throws refuses. */
+  private factRefused(profile: BotProfile, trigger: BotTrigger, fact: Fact): boolean {
+    if (!ports.factAuthorRefused) return false;
+    try {
+      return ports.factAuthorRefused(profile, trigger, fact);
+    } catch {
+      return true;
     }
   }
 
@@ -1265,9 +1296,11 @@ export class BotRuntime {
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
         // prompt, whichever path queued the wake (a trigger, the gardener).
-        // A Google fact whose rule was removed or moved while it waited is left out.
+        // A Google fact whose rule was removed or moved while it waited is
+        // left out, and so is one whose author may no longer ask the bot.
         facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id)
-          && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null));
+          && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null)
+          && !this.factRefused(profile, r.trigger, f));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
         if (taskIds.length > 0) tasks = (this.deps.resolveTasks?.(taskIds) ?? []).map((t) => ({ ...t, ...taskFiles.get(t.taskId) }));
         const parentId = ports.taskHandoff?.(item);
@@ -1320,7 +1353,7 @@ export class BotRuntime {
         outcome = 'done';
         return;
       }
-      if (this.googleWakeStale(profile, item)) {
+      if (this.googleWakeStale(profile, item) || this.authorsRefused(profile, item)) {
         // Nothing ran: the turn pump() counted is given back.
         if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
         outcome = 'done';
