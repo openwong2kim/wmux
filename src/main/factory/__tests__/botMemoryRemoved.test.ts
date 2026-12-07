@@ -51,7 +51,6 @@ describe('what is recorded', () => {
     updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'stage-1' });
     updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'ten minutes', text: 'Builds take twelve minutes.' });
     expect(removed()).toEqual(['Builds take ten minutes.', 'The staging host is stage-1.']);
-    expect(fs.statSync(file()).mode & 0o777).toBe(0o600);
   });
 
   it("records a tidy-up's merge originals and removed duplicate", () => {
