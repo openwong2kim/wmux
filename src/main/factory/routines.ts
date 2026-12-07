@@ -62,6 +62,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
+import { WAKE_LIMITS, type WakeItem } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
 export const ROUTINES_FILENAME = 'routines.json';
@@ -306,6 +307,11 @@ export class RoutineStore {
   private readonly clearTimer: (handle: unknown) => void;
   private readonly log: (msg: string) => void;
   private timer: unknown = null;
+  /** One-time routines whose slot met a full queue this tick: their
+   *  "Couldn't start" card stands in for "Routine missed". */
+  private readonly notStarted = new Set<string>();
+  /** The one-time routine whose slot tick() is firing now, if any. */
+  private firing: string | null = null;
   private running = false;
 
   constructor(private readonly deps: RoutineStoreDeps) {
@@ -634,7 +640,7 @@ export class RoutineStore {
       const q = this.deps.wakes();
       if (!q?.list || !q.drop) return 0;
       for (const w of q.list({ botId: r.botId, states: ['queued', 'parked'] })) {
-        if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'expired')) n++;
+        if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'withdrawn')) n++;
       }
     } catch (err) {
       this.log(`routine ${r.id}: queued wake not dropped: ${String(err)}`);
@@ -743,7 +749,13 @@ export class RoutineStore {
         // Its one slot, after a restart too: it fires when at most
         // ONCE_GRACE_MS late and its bot can run; otherwise it is missed.
         const dueAt = r.nextDueAt;
-        const ok = runner !== null && now - dueAt <= ONCE_GRACE_MS && this.fire(r, runner, dueAt);
+        this.firing = r.id;
+        let ok: boolean;
+        try {
+          ok = runner !== null && now - dueAt <= ONCE_GRACE_MS && this.fire(r, runner, dueAt);
+        } finally {
+          this.firing = null;
+        }
         r.state = 'done';
         r.done = { reason: ok ? 'fired' : 'missed', at: now };
         r.updatedAt = now;
@@ -751,7 +763,7 @@ export class RoutineStore {
         if (ok) {
           r.lastFiredAt = now;
           fired.push(r.id);
-        } else {
+        } else if (!this.notStarted.delete(r.id)) {
           this.card(r, { kind: 'system' }, 'Routine missed');
         }
         continue;
@@ -812,6 +824,42 @@ export class RoutineStore {
       return this.deps.bots()?.get(botId) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /** The queue dropped a wake of a routine by its own rule (past its time,
+   *  or the bot's queue full): one text card in the routine's thread says it
+   *  did not run. A one-time routine whose slot met a full queue gets this
+   *  card instead of "Routine missed". */
+  couldNotStart(item: WakeItem): void {
+    if (item.reason.kind !== 'routine' || item.state !== 'dropped') return;
+    const code = item.dropped?.code;
+    if (code !== 'expired' && code !== 'queue_full') return;
+    const routineId = item.reason.routineId;
+    const r = this.routines.find((x) => x.id === routineId && x.botId === item.botId);
+    // Only the scheduled slot this tick is firing stands in for its "Routine missed".
+    if (code === 'queue_full' && r && this.firing === r.id) this.notStarted.add(r.id);
+    // A wake whose earlier try started (and failed) may have done part of it.
+    const retried = code === 'expired' && item.attempts > 0;
+    const why = code === 'queue_full'
+      ? "The bot's queue was full, so this run was not queued."
+      : retried
+        ? `An earlier try failed, and the retry waited more than ${Math.round(WAKE_LIMITS.FACT_TTL_MS / 3_600_000)} h, so it was dropped.`
+        : `It waited more than ${Math.round(WAKE_LIMITS.FACT_TTL_MS / 3_600_000)} h while the bot was busy, parked or out of turns, so it was dropped.`;
+    // A done one-time routine may be gone from the history since: the wake still names its thread.
+    const title = r?.title ?? 'a routine';
+    try {
+      this.deps.rooms()?.append({
+        workspaceId: r?.workspaceId ?? item.workspaceId,
+        threadId: (r?.threadId ?? item.threadId ?? GENERAL_THREAD) as ThreadId,
+        kind: 'routine',
+        actor: { kind: 'system' },
+        title: retried ? `Couldn't run again: ${title}` : `Couldn't start: ${title}`,
+        body: why,
+        refs: { routineId, botId: item.botId },
+      });
+    } catch (err) {
+      this.log(`routine card not written: ${String(err)}`);
     }
   }
 
