@@ -16,6 +16,7 @@ import Button from '../ui/Button';
 import type { BotTrigger } from '../../../shared/bot';
 import type { BotExportPreview, BotExportPreviewResult, BotExportResult, BotImportPickResult, BotImportPreview, BotImportRequest, BotImportResult } from '../../../shared/botPackage';
 import { botWakesOn } from './botSettings';
+import { recipeConnectorName } from '../../../shared/botRecipes';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -100,7 +101,7 @@ export function BotExportRow({ botId, t, port: p = getBotPackagePort() }: { botI
                 <Line>{t('bots.package.triggers', { count: preview.triggers })}</Line>
                 {preview.avatar && <Line>{t('bots.package.picture')}</Line>}
                 <Line>{preview.skills.length > 0 ? t('bots.package.skills', { count: preview.skills.length, names: preview.skills.join(', ') }) : t('bots.package.noSkills')}</Line>
-                {preview.connections.length > 0 && <Line>{t('bots.package.connectionsNamed', { names: preview.connections.join(', ') })}</Line>}
+                {preview.connections.length > 0 && <Line>{t('bots.package.connectionsNamed', { names: preview.connections.map((c) => recipeConnectorName(c) ?? c).join(', ') })}</Line>}
               </Group>
               <Group title={t('bots.package.notGoing')} testId="bot-export-not">
                 {preview.notIncluded.map((n) => <Line key={n} muted>{n}</Line>)}
@@ -187,7 +188,7 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
           </Group>
           {preview.connections.length > 0 && (
             <Group title={t('bots.package.setUp')} testId="bot-import-setup">
-              {preview.connections.map((c) => <Line key={c} muted>{c}</Line>)}
+              {preview.connections.map((c) => <Line key={c} muted>{recipeConnectorName(c) ?? c}</Line>)}
             </Group>
           )}
           {preview.notIncluded.length > 0 && (

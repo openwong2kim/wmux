@@ -2549,6 +2549,7 @@ export const pl = {
   'room.approval.headMoved': "Nie scalono: PR ma nowy commit od prośby, więc bot musi zapytać ponownie",
   'room.approval.denied': "Odrzucono",
   'room.approval.expired': "Wygasło",
+  'room.approval.outsideFile': "Pochodzi z dodanego przez ciebie pliku",
   'room.approval.outside': "Rozpoczęte od tekstu z zewnątrz (zgłoszenie, PR lub wiadomość, która je cytuje)",
   'room.approval.ruleSkipped': "Zawsze zezwalaj nie zadziałało: {reason}",
   'room.approval.ruleNeeds': "Zawsze zezwalaj, by scalać samodzielnie, wciąż potrzebuje: {needs}",

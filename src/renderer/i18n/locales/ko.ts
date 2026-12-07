@@ -2024,6 +2024,7 @@ export const ko = {
   'room.approval.headMoved': "머지 안 함: 요청 뒤 PR에 새 커밋이 올라와 봇이 다시 물어야 해요",
   'room.approval.denied': "거절됨",
   'room.approval.expired': "만료됨",
+  'room.approval.outsideFile': "내가 추가한 파일에서 시작됨",
   'room.approval.outside': "외부 글에서 시작됨 (이슈, PR 또는 그걸 인용한 메시지)",
   'room.approval.ruleSkipped': "항상 허용이 적용되지 않음: {reason}",
   'room.approval.ruleNeeds': "항상 허용이 스스로 머지하려면 아직 {needs}이(가) 필요해요",

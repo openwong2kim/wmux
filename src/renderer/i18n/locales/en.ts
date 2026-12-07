@@ -2604,6 +2604,7 @@ export const en = {
   'room.approval.headMoved': "Not merged: the PR has a new head since the request, so the bot has to ask again",
   'room.approval.denied': "Denied",
   'room.approval.expired': "Expired",
+  'room.approval.outsideFile': "Started from a file you added",
   'room.approval.outside': "Started from outside text (an issue, a PR or a message quoting them)",
   'room.approval.ruleSkipped': "Always allow didn't apply: {reason}",
   'room.approval.ruleNeeds': "Always allow still needs {needs} before it merges by itself",

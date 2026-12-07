@@ -2565,6 +2565,7 @@ export const zh = {
   'room.approval.headMoved': "未合并：请求后 PR 有了新的提交，机器人需要重新请求",
   'room.approval.denied': "已拒绝",
   'room.approval.expired': "已过期",
+  'room.approval.outsideFile': "来自你添加的文件",
   'room.approval.outside': "源自外部文本（议题、PR 或引用它们的消息）",
   'room.approval.ruleSkipped': "“始终允许”未适用：{reason}",
   'room.approval.ruleNeeds': "“始终允许”要自行合并，仍需要{needs}",
