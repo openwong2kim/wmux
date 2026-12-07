@@ -43,6 +43,15 @@ export const MACHINE_HEALTH_SPAWN_POLICIES: readonly MachineHealthSpawnPolicy[] 
 /** Permissive by default (owner decision 2026-11-13): warn, never refuse. */
 export const DEFAULT_MACHINE_HEALTH_SPAWN_POLICY: MachineHealthSpawnPolicy = 'warn';
 
+/** What the daemon does with the one pane tree about to freeze the machine
+ *  (daemon/health/autoPausePolicy.ts). Off by default: warn only. */
+export type MachineHealthAutoPause = 'off' | 'pause-top';
+export const DEFAULT_MACHINE_HEALTH_AUTO_PAUSE: MachineHealthAutoPause = 'off';
+
+export function isMachineHealthAutoPause(v: unknown): v is MachineHealthAutoPause {
+  return v === 'off' || v === 'pause-top';
+}
+
 export function isMachineHealthSpawnPolicy(v: unknown): v is MachineHealthSpawnPolicy {
   return v === 'warn' || v === 'hold';
 }

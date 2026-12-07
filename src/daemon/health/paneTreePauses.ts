@@ -65,7 +65,7 @@ export interface PaneTreePausesDeps {
   store: PausedTreeStore;
   platform: NodeJS.Platform;
   /** A pane was paused (`at`), or is no longer (null) for `reason`. */
-  onChange?: (sessionId: string, paused: { at: number } | null, reason?: 'resumed' | 'stopped' | 'ended') => void;
+  onChange?: (sessionId: string, paused: { at: number; by?: 'auto' } | null, reason?: 'resumed' | 'stopped' | 'ended') => void;
   log?: (line: string) => void;
 }
 
@@ -135,7 +135,7 @@ export class PaneTreePauses {
   private set(sessionId: string, record: PausedRecord | null, reason?: 'resumed' | 'stopped' | 'ended'): void {
     if (record) this.records.set(sessionId, record);
     else this.records.delete(sessionId);
-    try { this.deps.onChange?.(sessionId, record ? { at: record.at } : null, reason); } catch { /* best-effort */ }
+    try { this.deps.onChange?.(sessionId, record ? { at: record.at, ...(record.by ? { by: record.by } : {}) } : null, reason); } catch { /* best-effort */ }
   }
 
   private async exclusive(sessionId: string, run: (pane: PausedPane) => Promise<PaneTreeActionResult>): Promise<PaneTreeActionResult> {
@@ -153,7 +153,8 @@ export class PaneTreePauses {
     }
   }
 
-  pause(sessionId: string): Promise<PaneTreeActionResult> {
+  /** `by: 'auto'` marks a pause auto-pause took, not the owner. */
+  pause(sessionId: string, by?: 'auto'): Promise<PaneTreeActionResult> {
     return this.exclusive(sessionId, async (pane) => {
       if (this.records.has(sessionId)) return { ok: false, code: 'already_paused' };
       if (this.shuttingDown) return { ok: false, code: 'busy' };
@@ -176,6 +177,7 @@ export class PaneTreePauses {
       try {
         result = await pauseTree(sessionId, { sessionId, pid: pane.pid, ...(pane.startKernel ? { startKernel: pane.startKernel } : {}) },
           this.deps.signal, async (record) => {
+            if (by) record.by = by;
             captured = record;
             // A daemon exiting meanwhile: no record may be kept, so stop here.
             if (this.shuttingDown) throw new Error('daemon exiting');
