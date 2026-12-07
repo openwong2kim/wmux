@@ -36,6 +36,7 @@ import {
   type LookSuggestParams,
 } from '../../shared/botLookAround';
 import { scanBotText, withoutHiddenText } from '../../shared/botTextScan';
+import { isOwnerApprovalText } from '../../shared/botApproval';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 
 export const LOOK_FILE_VERSION = 1;
@@ -139,6 +140,9 @@ export function cleanSuggestion(p: unknown, botId: string, repoKey: string | nul
   const why = oneLine(r.why, LOOK_LIMITS.WHY_MAX);
   const ask = withoutHiddenText(r.ask).trim().slice(0, LOOK_LIMITS.ASK_MAX);
   if (!title || !why || !ask) return { ok: false, message: 'a suggestion has a title, why and ask' };
+  // Sent from Start, an ask that reads as the owner's approval would
+  // approve the bot's own pending requests above it (approvals.ts).
+  if (isOwnerApprovalText(ask)) return { ok: false, message: 'an ask says what to do, in a sentence' };
   // A key in it: refused, never shown.
   if ([title, why, ask].some((t) => scanBotText(t).some((f) => f.kind === 'secret'))) return { ok: false, message: 'a suggestion may not hold a key' };
   const link = r.link === undefined ? null : repoLink(r.link, repoKey);
@@ -346,7 +350,12 @@ export class LookAroundStore {
     return true;
   }
 
-  /** The owner sent a suggestion's words (Start): it leaves the list and is
+  /** An open suggestion, or null. */
+  find(botId: string, suggestionId: string): LookSuggestion | null {
+    return this.suggestions(botId).find((x) => x.id === suggestionId) ?? null;
+  }
+
+  /** The owner sent a started suggestion's words: it leaves the list and is
    *  remembered as started. Returns it, or null. */
   started(botId: string, suggestionId: string): LookSuggestion | null {
     const b = this.bots.get(botId);

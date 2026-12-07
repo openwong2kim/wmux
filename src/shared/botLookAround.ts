@@ -102,3 +102,12 @@ export type LookSettingsResult = { ok: true; view: LookView } | LookRefusal;
 export type LookActionResult = { ok: true } | LookRefusal;
 /** Start: the ask to draft into the bot's message box. */
 export type LookStartResult = { ok: true; ask: string } | LookRefusal;
+
+/** Whether `text` still holds a drafted ask's words: not empty, and some run
+ *  of the draft (12 characters, or all of a shorter one) is in it. Pure. */
+export function sharesDraftWords(draft: string, text: string): boolean {
+  if (!text.trim() || !draft) return false;
+  const k = Math.min(12, draft.length);
+  for (let i = 0; i + k <= draft.length; i++) if (text.includes(draft.slice(i, i + k))) return true;
+  return false;
+}

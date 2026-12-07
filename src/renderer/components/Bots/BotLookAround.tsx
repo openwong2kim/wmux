@@ -30,6 +30,7 @@ import {
   type LookSuggestion,
   type LookView,
   type LookViewResult,
+  sharesDraftWords,
 } from '../../../shared/botLookAround';
 import { formatNoticeTime } from '../Room/roomFormat';
 
@@ -42,7 +43,7 @@ export interface LookAroundPort {
   lookNow(botId: string): Promise<LookActionResult>;
   dismiss(botId: string, suggestionId: string): Promise<LookActionResult>;
   start(botId: string, suggestionId: string): Promise<LookStartResult>;
-  clearDraft(botId: string): Promise<LookActionResult>;
+  clearDraft(botId: string, sent: boolean): Promise<LookActionResult>;
 }
 
 const UNAVAILABLE = { ok: false as const, code: 'unavailable' as const, message: 'Not available in this build.' };
@@ -60,7 +61,7 @@ function bridgePort(): LookAroundPort {
     lookNow: (id) => f?.lookNow?.(id) ?? Promise.resolve(UNAVAILABLE),
     dismiss: (id, sid) => f?.lookDismiss?.(id, sid) ?? Promise.resolve(UNAVAILABLE),
     start: (id, sid) => f?.lookStart?.(id, sid) ?? Promise.resolve(UNAVAILABLE),
-    clearDraft: (id) => f?.lookClearDraft?.(id) ?? Promise.resolve(UNAVAILABLE),
+    clearDraft: (id, sent) => f?.lookClearDraft?.(id, sent) ?? Promise.resolve(UNAVAILABLE),
   };
 }
 
@@ -112,19 +113,14 @@ export function useLookAround(botId: string | null, port: LookAroundPort = getLo
       await after(r);
       return r?.ok ? r.ask : null;
     },
-    clearDraft: () => { if (botId) void port.clearDraft(botId).catch(() => undefined); },
+    /** The drafted words left the box; `sent`: in a message that went. */
+    clearDraft: (sent: boolean) => { if (botId) void port.clearDraft(botId, sent).then(() => read()).catch(() => undefined); },
   };
 }
 
-/** Whether the box still holds a drafted suggestion's words: not empty, and
- *  some run of the draft (12 characters, or all of a shorter one) is still
- *  in it. Pure. */
-export function draftStillSuggested(draft: string, text: string): boolean {
-  if (!text.trim() || !draft) return false;
-  const k = Math.min(12, draft.length);
-  for (let i = 0; i + k <= draft.length; i++) if (text.includes(draft.slice(i, i + k))) return true;
-  return false;
-}
+/** Whether the box still holds a drafted suggestion's words (main marks
+ *  messages by the same rule, lookPending.ts). Pure. */
+export const draftStillSuggested = sharesDraftWords;
 
 /** Bot settings › Work's Look around block (inside the page's 140px rows). */
 export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: {
@@ -142,7 +138,8 @@ export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: 
       <Row label={t('bots.look.label')} testId="look" hint={off ? t(`bots.look.unavailable.${view.unavailable}`) : t('bots.look.hint')}>
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.look.switch')}</span>
-          <Switch checked={s.on} disabled={off} aria-label={t('bots.look.switch')} data-testid="bot-look-switch" onCheckedChange={(on) => onChange({ ...s, on })} />
+          {/* A bot that can no longer look can still be switched off. */}
+          <Switch checked={s.on} disabled={off && !s.on} aria-label={t('bots.look.switch')} data-testid="bot-look-switch" onCheckedChange={(on) => onChange({ ...s, on })} />
         </div>
       </Row>
       {s.on && !off && (

@@ -61,7 +61,7 @@
 // those same wakes (the queue keys each by the clientPostId and keeps that
 // record for HUMAN_RETRY_WINDOW_MS).
 
-import { takePendingSuggestion } from './lookPending';
+import { suggestionOfMessage } from './lookPending';
 import type { BotProfile, BotRole } from '../../shared/bot';
 import { BOT_ID_RE, botTakesTurns, isBotRole, isCoordinatorBot } from '../../shared/bot';
 import type { FactDraft } from '../../shared/facts';
@@ -237,7 +237,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
     const roomWide = !!routed && !routed.lead && !waiting && several;
     // A suggestion the owner started for this bot: its words came from
     // what the bot read (lookPending.ts).
-    const suggestion = takePendingSuggestion(to.id);
+    const suggestion = suggestionOfMessage(to.id, said);
     try {
       return ports.wakes?.enqueue({
         botId: to.id,

@@ -10,7 +10,7 @@ import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } fr
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
-import { setPendingSuggestion } from '../lookPending';
+import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
@@ -1602,14 +1602,16 @@ describe('external guests and the bot\'s conversation', () => {
     expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('are you there?');
   });
 
-  it('the owner\'s text wake after Start carries the started suggestion, once', () => {
+  it('the owner\'s text wakes after Start carry the started suggestion until it is cleared', () => {
     const r = rig();
     const id = createBot(r);
-    setPendingSuggestion(id, 'sg-1');
+    setPendingSuggestion(id, 'sg-1', 'Review PR #12 and say what blocks it');
     const first = r.runtime.wake(id, { text: 'Review PR #12' });
     const second = r.runtime.wake(id, { text: 'and the next one' });
     expect(first?.reason).toMatchObject({ kind: 'human', suggestion: 'sg-1' });
-    expect(second?.reason).not.toHaveProperty('suggestion');
+    expect(second?.reason).toMatchObject({ suggestion: 'sg-1' });
+    clearPendingSuggestion(id);
+    expect(r.runtime.wake(id, { text: 'unrelated' })?.reason).not.toHaveProperty('suggestion');
   });
 
   it('a bot looks again at the next slot: a finished look does not swallow the next one', async () => {

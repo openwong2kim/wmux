@@ -1631,8 +1631,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_LOOK_DISMISS, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookActionResult>,
     lookStart: (botId: string, suggestionId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_LOOK_START, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookStartResult>,
-    lookClearDraft: (botId: string) =>
-      ipcRenderer.invoke(IPC.FACTORY_LOOK_CLEAR_DRAFT, { botId }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    lookClearDraft: (botId: string, sent: boolean) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_CLEAR_DRAFT, { botId, sent }) as Promise<import('../shared/botLookAround').LookActionResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>

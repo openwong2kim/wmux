@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile } from '../../../../shared/bot';
 import { createLookAroundHandlers } from '../lookAround.handler';
 import { LookAroundStore } from '../../../factory/lookAround';
-import { __resetLookPendingForTesting, hasPendingSuggestion, takePendingSuggestion } from '../../../factory/lookPending';
+import { __resetLookPendingForTesting, hasPendingSuggestion } from '../../../factory/lookPending';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 
 let mainWindow = true;
@@ -25,12 +25,15 @@ describe('look-around handlers', () => {
   let profile: BotProfile;
   const queued: number[] = [];
   let running = false;
+  let queuedLook = false;
+  let accept = true;
   const e = {};
   const make = () => createLookAroundHandlers(() => null, {
     store: () => store,
     bot: (id) => (id === BOT ? profile : null),
     running: () => running,
-    queue: (_b, slot) => { queued.push(slot); return true; },
+    queued: () => queuedLook,
+    queue: (_b, slot) => { queued.push(slot); return accept; },
     factoryOn: () => true,
     now: () => 120_500,
   });
@@ -40,6 +43,8 @@ describe('look-around handlers', () => {
     profile = bot();
     queued.length = 0;
     running = false;
+    queuedLook = false;
+    accept = true;
     mainWindow = true;
     __resetLookPendingForTesting();
   });
@@ -78,9 +83,17 @@ describe('look-around handlers', () => {
     expect(await h.lookNow(e, { botId: BOT })).toMatchObject({ ok: false, code: 'unavailable' });
     profile = bot({ enabled: false });
     expect(await h.lookNow(e, { botId: BOT })).toMatchObject({ ok: false, code: 'off' });
+    profile = bot({ parked: { reason: 'human', at: 1 } });
+    expect(await h.lookNow(e, { botId: BOT })).toMatchObject({ ok: false, code: 'off' });
+    profile = bot();
+    queuedLook = true;
+    expect(await h.lookNow(e, { botId: BOT })).toMatchObject({ ok: false, code: 'running' });
+    queuedLook = false;
+    accept = false;
+    expect(await h.lookNow(e, { botId: BOT })).toMatchObject({ ok: false, code: 'running' });
   });
 
-  it('Start returns the ask and records it for the owner\'s next message; the cleared draft forgets it; Dismiss removes one', async () => {
+  it('Start returns the ask and records the draft; the suggestion stays listed until the draft is sent; Dismiss removes one', async () => {
     store.suggest(BOT, 'w-1', { title: 'Review #12', why: 'Waiting on you', ask: 'Review PR #12 and say what blocks it' }, REPO);
     store.suggest(BOT, 'w-1', { title: 'Fix CI', why: 'Red since noon', ask: 'Look into the failing CI run' }, REPO);
     store.ended(BOT, 'w-1', 'done', 0);
@@ -88,8 +101,14 @@ describe('look-around handlers', () => {
     const h = make();
     expect(await h.start(e, { botId: BOT, suggestionId: a.id })).toEqual({ ok: true, ask: 'Review PR #12 and say what blocks it' });
     expect(hasPendingSuggestion(BOT, 120_500)).toBe(true);
-    expect(await h.clearDraft(e, { botId: BOT })).toEqual({ ok: true });
-    expect(takePendingSuggestion(BOT)).toBeUndefined();
+    // Cleared unsent: it is still listed and can be started again.
+    expect(await h.clearDraft(e, { botId: BOT, sent: false })).toEqual({ ok: true });
+    expect(hasPendingSuggestion(BOT, 120_500)).toBe(false);
+    expect(store.suggestions(BOT)).toHaveLength(2);
+    expect(await h.start(e, { botId: BOT, suggestionId: a.id })).toMatchObject({ ok: true });
+    // Sent: it leaves the list.
+    expect(await h.clearDraft(e, { botId: BOT, sent: true })).toEqual({ ok: true });
+    expect(store.suggestions(BOT).map((x) => x.id)).toEqual([b.id]);
     expect(await h.start(e, { botId: BOT, suggestionId: a.id })).toMatchObject({ ok: false, code: 'not_found' });
     expect(await h.dismiss(e, { botId: BOT, suggestionId: b.id })).toEqual({ ok: true });
     expect(store.suggestions(BOT)).toEqual([]);

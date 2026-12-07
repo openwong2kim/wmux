@@ -1370,8 +1370,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
    *  it in again. `suggested`: a look's suggestion (Start), shown with a line
    *  while its words are in the box. */
   prefill?: { text: string; nonce: number; suggested?: true };
-  /** A suggestion's drafted words left the box (cleared or retyped). */
-  onDraftGone?: () => void;
+  /** A suggestion's drafted words left the box: `sent` in a message that
+   *  went, else cleared, retyped or the box closed. */
+  onDraftGone?: (sent: boolean) => void;
   /** The cards the conversation shows (the approve chip counts theirs). */
   cards?: readonly RoomCardData[];
   bots: readonly FactoryBotRow[];
@@ -1394,18 +1395,28 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // The drafted suggestion still in the box (BotLookAround.tsx).
   const [suggested, setSuggested] = useState<string | null>(null);
+  const draftGone = useRef(onDraftGone);
+  draftGone.current = onDraftGone;
+  const suggestedNow = useRef<string | null>(null);
+  suggestedNow.current = suggested;
   useEffect(() => {
     if (!prefill) return;
-    textNow.current = prefill.text;
-    setText(prefill.text);
+    // A suggestion joins what the owner already typed; a first-message
+    // chip replaces it (and a draft it replaces is gone).
+    const next = prefill.suggested && textNow.current.trim() ? `${textNow.current.trimEnd()}\n\n${prefill.text}` : prefill.text;
+    if (!prefill.suggested && suggestedNow.current !== null) draftGone.current?.(false);
+    textNow.current = next;
+    setText(next);
     setSuggested(prefill.suggested ? prefill.text : null);
     inputRef.current?.focus();
   }, [prefill]);
   useEffect(() => {
     if (suggested === null || draftStillSuggested(suggested, text)) return;
     setSuggested(null);
-    onDraftGone?.();
-  }, [suggested, text, onDraftGone]);
+    draftGone.current?.(false);
+  }, [suggested, text]);
+  // The box closes (another chat, the settings) with a draft in it.
+  useEffect(() => () => { if (suggestedNow.current !== null) draftGone.current?.(false); }, []);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1466,6 +1477,11 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
           textNow.current = '';
           setText('');
           picks.reset();
+          // The drafted suggestion went in this message.
+          if (suggestedNow.current !== null) {
+            setSuggested(null);
+            draftGone.current?.(true);
+          }
         }
         // The photos this message took leave the draft; one added while it
         // was sending stays for the next message.
@@ -2571,7 +2587,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       </div>
 
       <div className="wmux-bots-column wmux-bots-foot">
-        {look.view && look.view.settings.on && (
+        {look.view && look.view.settings.on && look.view.unavailable === null && (
           <BotSuggestions
             view={look.view}
             t={t}

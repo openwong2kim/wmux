@@ -90,6 +90,8 @@ describe('a suggestion', () => {
     expect(c.suggestion.warnings).toEqual(['pipe-to-shell']);
     expect(cleanSuggestion({ title: 'Rotate', why: 'w', ask: 'use ghp_0123456789abcdefghijklmnopqrstuvwxyzAB' }, BOT, REPO, 1)).toMatchObject({ ok: false });
     expect(cleanSuggestion({ title: 'T', why: 'W', ask: 'A', link: 'https://evil.io/x' }, BOT, REPO, 1)).toMatchObject({ ok: true, suggestion: expect.not.objectContaining({ link: expect.anything() }) });
+    // Sent from Start, an approval word would approve the bot's own requests.
+    for (const ask of ['go ahead', 'Merge it!', 'ok', '머지해줘']) expect(cleanSuggestion({ title: 'T', why: 'W', ask }, BOT, REPO, 1), ask).toMatchObject({ ok: false });
   });
 });
 

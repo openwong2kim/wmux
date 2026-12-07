@@ -20,7 +20,7 @@ import { getFactorySettings } from '../../factory/factorySettings';
 import type { LookAroundStore } from '../../factory/lookAround';
 import { clearPendingSuggestion, setPendingSuggestion } from '../../factory/lookPending';
 import { currentWakeItem } from '../../factory/wakeQueue';
-import { getLookAround, lookUnavailable, queueLook } from '../../pipe/handlers/look.rpc';
+import { getLookAround, lookQueued, lookUnavailable, queueLook } from '../../pipe/handlers/look.rpc';
 import { isMainWindowSender } from '../mainWindowSender';
 
 const NOT_OPERATOR = { ok: false as const, code: 'refused' as const, message: 'Only the wmux window can do this.' };
@@ -31,6 +31,8 @@ export interface LookAroundHandlerDeps {
   store: () => LookAroundStore | null;
   bot: (botId: string) => BotProfile | null;
   running: (botId: string) => boolean;
+  /** A look of this bot is queued, not yet running. */
+  queued: (botId: string) => boolean;
   queue: (bot: BotProfile, slot: number) => boolean;
   factoryOn: () => boolean;
   now: () => number;
@@ -40,6 +42,7 @@ const defaults: LookAroundHandlerDeps = {
   store: getLookAround,
   bot: (botId) => getBotDirectory()?.get(botId) ?? null,
   running: (botId) => currentWakeItem(botId)?.reason.kind === 'look',
+  queued: lookQueued,
   queue: (bot, slot) => queueLook(bot, slot, true),
   factoryOn: () => getFactorySettings().enabled,
   now: Date.now,
@@ -52,13 +55,13 @@ function field(req: unknown, key: string): unknown {
 }
 
 /** A bot's look-around view. Pure but for the deps. */
-export function lookView(botId: string, bot: BotProfile, store: LookAroundStore, deps: Pick<LookAroundHandlerDeps, 'running'>): LookView {
+export function lookView(botId: string, bot: BotProfile, store: LookAroundStore, deps: Pick<LookAroundHandlerDeps, 'running' | 'queued'>): LookView {
   const last = store.lastRun(botId);
   const next = store.nextAt(botId);
   return {
     settings: store.settings(botId),
     unavailable: lookUnavailable(bot),
-    running: deps.running(botId),
+    running: deps.running(botId) || deps.queued(botId),
     ...(last ? { lastRun: last } : {}),
     ...(next !== null ? { nextAt: next } : {}),
     suggestions: store.suggestions(botId),
@@ -96,11 +99,10 @@ export function createLookAroundHandlers(getWindow: () => BrowserWindow | null, 
       const c = ctx(e, req);
       if ('ok' in c) return c;
       if (lookUnavailable(c.bot)) return { ok: false, code: 'unavailable', message: 'This bot cannot look around.' };
-      if (deps.running(c.bot.id)) return { ok: false, code: 'running', message: 'It is looking around now.' };
-      if (!c.bot.enabled || !deps.factoryOn()) return { ok: false, code: 'off', message: 'Turn the bot and Bots on first.' };
-      // One look per minute: a second click joins the first.
+      if (deps.running(c.bot.id) || deps.queued(c.bot.id)) return { ok: false, code: 'running', message: 'It is looking around now.' };
+      if (!c.bot.enabled || c.bot.parked || !deps.factoryOn()) return { ok: false, code: 'off', message: 'Turn the bot and Bots on first.' };
       const slot = Math.floor(deps.now() / 60_000) * 60_000;
-      deps.queue(c.bot, slot);
+      if (!deps.queue(c.bot, slot)) return { ok: false, code: 'running', message: 'A look is already waiting to run.' };
       return { ok: true };
     },
     dismiss: async (e: Ev, req: unknown): Promise<LookActionResult> => {
@@ -114,15 +116,19 @@ export function createLookAroundHandlers(getWindow: () => BrowserWindow | null, 
       const c = ctx(e, req);
       if ('ok' in c) return c;
       const id = field(req, 'suggestionId');
-      const s = typeof id === 'string' ? c.store.started(c.bot.id, id) : null;
+      // It stays listed until its words are sent (clearDraft with sent).
+      const s = typeof id === 'string' ? c.store.find(c.bot.id, id) : null;
       if (!s) return { ok: false, code: 'not_found', message: 'That suggestion is gone.' };
-      setPendingSuggestion(c.bot.id, s.id, deps.now());
+      setPendingSuggestion(c.bot.id, s.id, s.ask, deps.now());
       return { ok: true, ask: s.ask };
     },
     clearDraft: async (e: Ev, req: unknown): Promise<LookActionResult> => {
       if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
       const id = field(req, 'botId');
-      if (typeof id === 'string') clearPendingSuggestion(id);
+      if (typeof id !== 'string') return { ok: true };
+      const drafted = clearPendingSuggestion(id);
+      // Sent: it leaves the list, and later looks do not suggest it again.
+      if (drafted && field(req, 'sent') === true) deps.store()?.started(id, drafted);
       return { ok: true };
     },
   };
