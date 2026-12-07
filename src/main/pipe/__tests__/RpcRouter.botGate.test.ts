@@ -296,7 +296,7 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
   const reads = ['pr.read', 'issue.read', 'ci.read', 'room.read', 'fact.poll', 'botApproval.list', 'look.suggest'] as const;
   beforeEach(() => {
     wire('enforce');
-    for (const method of [...reads, 'memory.update', 'routine.set', 'skill.propose', 'botApproval.request', 'bot.workerMessage', 'bot.resumeWorker', 'handoff.send'] as RpcMethod[]) {
+    for (const method of [...reads, 'memory.update', 'routine.set', 'skill.propose', 'skill.read', 'botApproval.request', 'bot.workerMessage', 'bot.resumeWorker', 'handoff.send'] as RpcMethod[]) {
       router.register(method, async (_params, ctx) => {
         seen.push({ method, ctx });
         return { ok: true };
@@ -318,7 +318,8 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
     const refusals: BotRefusal[] = [];
     const off = router.onBotRefused((r) => refusals.push(r));
     const token = mintBotToken(VERIFIER);
-    const writes = ['room.post', 'handoff.send', 'task.fanout.start', 'bot.workerMessage', 'bot.resumeWorker', 'memory.update', 'routine.set', 'skill.propose', 'botApproval.request', 'verify.recordVerdict', 'plan.propose', 'bot.setJob'];
+    // skill.read records the skill's use: refused too.
+    const writes = ['room.post', 'handoff.send', 'task.fanout.start', 'bot.workerMessage', 'bot.resumeWorker', 'memory.update', 'routine.set', 'skill.propose', 'skill.read', 'botApproval.request', 'verify.recordVerdict', 'plan.propose', 'bot.setJob'];
     try {
       for (const method of reads) {
         const res = await call(method, token);

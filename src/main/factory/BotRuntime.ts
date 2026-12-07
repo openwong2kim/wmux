@@ -1369,6 +1369,9 @@ export class BotRuntime {
     const ownConversation = guestWake || this.googleWake(item) || look;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
+    // A look that reached the model (its end is recorded; one dropped
+    // before, by the engine re-check, is not).
+    let lookRan = false;
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
@@ -1455,6 +1458,7 @@ export class BotRuntime {
       const photos = this.wakePhotos(profile, item);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
+      lookRan = look;
       const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
       // A failed turn that reached the model cost as much as a finished one.
       if (result.costUsd !== undefined) {
@@ -1520,9 +1524,11 @@ export class BotRuntime {
     } finally {
       releaseWakeHold(botId);
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
-      if (look) {
+      if (lookRan) {
         try {
-          ports.lookEnded?.(botId, item, outcome, turnStartedAt);
+          // The provider's usage limit is not the look's failure.
+          const counted = (outcome === 'failed' || outcome === 'engine') && usageLimitNoticeOf(errorMessage) !== null ? 'interrupted' : outcome;
+          ports.lookEnded?.(botId, item, counted, turnStartedAt);
         } catch (err) {
           console.warn(`[factory] the end of look ${item.id} was not recorded: ${String(err)}`);
         }
@@ -1650,7 +1656,15 @@ export class BotRuntime {
       this.transientRetries.delete(item.id);
       this.released.delete(item.id);
     }
-    if (outcome === 'done') {
+    if (item.reason.kind === 'look' && (outcome === 'failed' || outcome === 'engine')) {
+      // A look is the bot's own idea, never the owner's: a failed one ends
+      // here, with no retry and no park (the owner's messages keep running).
+      // lookEnded counts it toward turning looks off.
+      this.transientRetries.delete(item.id);
+      this.released.delete(item.id);
+      this.deps.queue.finish(item.id);
+      console.warn(`[factory] look ${item.id} of ${botId} failed: ${message.slice(0, 300)}`);
+    } else if (outcome === 'done') {
       this.deps.queue.finish(item.id);
       this.lastError.delete(botId);
       try {

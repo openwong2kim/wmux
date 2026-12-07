@@ -184,7 +184,8 @@ export const GUEST_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>();
  *  lookGate): reads of its room, its repository and this workspace, and
  *  look_suggest. RpcRouter refuses every other method there, so a look
  *  cannot post, hand off, ask, start or message workers, request
- *  approvals, write memory, routines, skills or verdicts. */
+ *  approvals, write memory, routines, skills or verdicts. skill.read is
+ *  left out: it records the skill's use. */
 export const LOOK_SAFE_RPC: ReadonlySet<string> = new Set<string>([
   ...BOT_BASE_RPC,
   ROOM_RPC.read,
@@ -192,7 +193,6 @@ export const LOOK_SAFE_RPC: ReadonlySet<string> = new Set<string>([
   BOT_RPC.list,
   ROUTINE_RPC.list,
   WORKFLOW_RPC.read,
-  BOT_SKILL_RPC.read,
   FACTORY_READ_RPC.prRead,
   FACTORY_READ_RPC.issueRead,
   FACTORY_READ_RPC.ciRead,

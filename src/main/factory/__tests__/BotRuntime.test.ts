@@ -1601,16 +1601,57 @@ describe('external guests and the bot\'s conversation', () => {
     expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('are you there?');
   });
 
-  it('a look on an engine that cannot hold its tools back never runs', async () => {
+  it('a bot looks again at the next slot: a finished look does not swallow the next one', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, i) => { ended.push(String(i.reason.kind === 'look' && i.reason.slot)); } });
+    for (const slot of [1, 2]) {
+      const item = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot } }));
+      expect(item.state).toBe('queued');
+      r.runtime.kick();
+      await settle();
+      r.adapters.at(-1)!.end();
+      await settle();
+    }
+    expect(ended).toEqual(['1', '2']);
+    // The same slot again is the wake already run.
+    expect(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 2 } })?.state).toBe('done');
+  });
+
+  it('a failed look ends its wake: no retry, no park, the owner\'s next message runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    const look = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    r.adapters[0].end([{ type: 'error', message: 'boom' }]);
+    await settle();
+    expect(ended).toEqual(['failed']);
+    expect(r.queue.get(look.id)?.state).toBe('done');
+    expect(r.store.get(id)?.parked).toBeUndefined();
+    expect(r.adapters).toHaveLength(1);
+    r.runtime.wake(id, { text: 'still there?' });
+    await settle();
+    expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('still there?');
+    vi.restoreAllMocks();
+  });
+
+  it('a look on an engine that cannot hold its tools back never runs, and is not recorded', async () => {
     const r = rig();
     const res = r.store.create({ workspaceId: 'ws-1', role: 'verifier', engine: { kind: 'acp', command: 'agent', args: [] } });
     if (!res.ok) throw new Error(res.message);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    setBotRuntimePorts({ wakeGuest: () => false });
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
     must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'look', slot: 1 } }));
     r.runtime.kick();
     await settle();
     expect(r.adapters).toHaveLength(0);
+    expect(ended).toEqual([]);
     vi.restoreAllMocks();
   });
 

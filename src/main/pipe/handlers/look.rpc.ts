@@ -97,8 +97,10 @@ export function queueLook(bot: BotProfile, slot: number, now = false): boolean {
     priority: 2,
     threadId: dmThreadId(bot.id),
   });
-  if (item) getBotRuntime()?.kick();
-  return !!item;
+  // A slot already queued or run returns that wake: nothing new.
+  const queued = item?.state === 'queued' && item.reason.kind === 'look' && item.reason.slot === slot && item.attempts === 0;
+  if (queued) getBotRuntime()?.kick();
+  return queued;
 }
 
 function lookEnded(botId: string, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number): void {

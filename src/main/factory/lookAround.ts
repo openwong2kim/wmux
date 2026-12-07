@@ -147,7 +147,7 @@ export function cleanSuggestion(p: unknown, botId: string, repoKey: string | nul
 
 /** What a suggestion is matched on: its link, else its title folded. Pure. */
 export function suggestionKey(s: Pick<LookSuggestion, 'title' | 'link'>): string {
-  return s.link ? `link:${s.link.toLowerCase()}` : `title:${s.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
+  return s.link ? `link:${s.link.toLowerCase()}` : `title:${s.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
 }
 
 function parseSettings(v: unknown): LookSettings {
@@ -155,6 +155,15 @@ function parseSettings(v: unknown): LookSettings {
   const every = (LOOK_EVERY as readonly unknown[]).includes(r.every) ? (r.every as LookSettings['every']) : DEFAULT_LOOK_SETTINGS.every;
   const focus = typeof r.focus === 'string' ? withoutHiddenText(r.focus).trim().slice(0, LOOK_LIMITS.FOCUS_MAX) : '';
   return { on: r.on === true, every, weekdaysOnly: r.weekdaysOnly !== false, ...(focus ? { focus } : {}) };
+}
+
+/** A stored suggestion link: a PR, issue or CI run URL. */
+const STORED_LINK = /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues|actions\/runs)\/[1-9][0-9]{0,11}$/i;
+
+function isRun(x: unknown): x is LookRun {
+  const r = x as Partial<LookRun> | null;
+  return !!r && Number.isSafeInteger(r.at) && Number.isSafeInteger(r.ms) && Number.isSafeInteger(r.suggestions)
+    && (r.outcome === 'ok' || r.outcome === 'failed' || r.outcome === 'stopped');
 }
 
 // ── The store ───────────────────────────────────────────────────────────────
@@ -189,16 +198,18 @@ export class LookAroundStore {
         ...(Number.isSafeInteger(r.since) ? { since: r.since as number } : {}),
         ...(Number.isSafeInteger(r.lastSlot) ? { lastSlot: r.lastSlot as number } : {}),
         failures: Number.isSafeInteger(r.failures) ? Math.max(0, r.failures as number) : 0,
-        runs: Array.isArray(r.runs) ? (r.runs as LookRun[]).filter((x) => x && Number.isSafeInteger(x.at)).slice(-RUNS_MAX) : [],
+        runs: Array.isArray(r.runs) ? (r.runs as LookRun[]).filter(isRun).slice(-RUNS_MAX) : [],
         suggestions: Array.isArray(r.suggestions) ? (r.suggestions as unknown[]).flatMap((x) => {
           const s = x as Partial<LookSuggestion>;
           if (!s || typeof s.id !== 'string' || !Number.isSafeInteger(s.createdAt)) return [];
           const c = cleanSuggestion(s, id, null, s.createdAt as number, s.id);
-          // A stored link was checked when it was kept.
-          return c.ok ? [{ ...c.suggestion, ...(typeof s.link === 'string' ? { link: s.link } : {}) }] : [];
+          // A stored link was checked against the repository when it was
+          // kept; read back, it must still be such a link.
+          const link = typeof s.link === 'string' && STORED_LINK.test(s.link) ? s.link : null;
+          return c.ok ? [{ ...c.suggestion, ...(link ? { link } : {}) }] : [];
         }).slice(-SUGGESTIONS_MAX) : [],
-        dismissed: Array.isArray(r.dismissed) ? (r.dismissed as Array<{ key: unknown; until: unknown }>).filter((d) => typeof d?.key === 'string' && Number.isSafeInteger(d.until)) as BotLook['dismissed'] : [],
-        started: Array.isArray(r.started) ? (r.started as Array<{ title: unknown; at: unknown }>).filter((d) => typeof d?.title === 'string' && Number.isSafeInteger(d.at)) as BotLook['started'] : [],
+        dismissed: Array.isArray(r.dismissed) ? (r.dismissed as Array<{ key: unknown; until: unknown }>).flatMap((d) => (typeof d?.key === 'string' && Number.isSafeInteger(d.until) ? [{ key: oneLine(d.key, 320), until: d.until as number }] : [])).slice(-DISMISSED_MAX) : [],
+        started: Array.isArray(r.started) ? (r.started as Array<{ title: unknown; at: unknown }>).flatMap((d) => (typeof d?.title === 'string' && Number.isSafeInteger(d.at) ? [{ title: oneLine(d.title, LOOK_LIMITS.TITLE_MAX), at: d.at as number }] : [])).slice(-DISMISSED_MAX) : [],
       });
     }
   }

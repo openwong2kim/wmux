@@ -92,8 +92,8 @@ export function wakeReasonDedupeKey(r: WakeReason): string | null {
     case 'routine': return `routine:${r.routineId}:${r.dueAt}`;
     case 'mention': return `mention:${r.cardId}`;
     case 'intro': return 'intro';
-    // One look waits at a time: a second Look now or slot joins it.
-    case 'look': return 'look';
+    // One look per slot (Look now's slot is its own minute).
+    case 'look': return `look:${r.slot}`;
     case 'held_fanout': return `held_fanout:${r.heldId}`;
     case 'guest': return `guest:${r.cardId}`;
     default: return null;

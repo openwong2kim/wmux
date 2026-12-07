@@ -144,6 +144,12 @@ describe('the store', () => {
     expect(store.settings(BOT).on).toBe(false);
   });
 
+  it('tells apart titles in any script', () => {
+    expect(store.suggest(BOT, 'w-1', { title: 'PR 리뷰 요청', why: 'w', ask: 'a' }, REPO)).toMatchObject({ ok: true, kept: 1 });
+    expect(store.suggest(BOT, 'w-1', { title: 'CI 실패 확인', why: 'w', ask: 'a' }, REPO)).toMatchObject({ ok: true, kept: 2 });
+    expect(store.suggest(BOT, 'w-1', { title: 'ci  실패 확인!', why: 'w', ask: 'a' }, REPO)).toMatchObject({ ok: true, kept: 2 });
+  });
+
   it('round-trips through its file', async () => {
     store.setSettings(BOT, { on: true, every: 'mornings', weekdaysOnly: false, focus: 'PRs waiting on me' });
     store.suggest(BOT, 'w-1', s(1), REPO);
@@ -153,6 +159,22 @@ describe('the store', () => {
     again.load();
     expect(again.settings(BOT)).toEqual({ on: true, every: 'mornings', weekdaysOnly: false, focus: 'PRs waiting on me' });
     expect(again.suggestions(BOT).map((x) => x.title)).toEqual(['Step 1']);
+  });
+
+  it('drops a stored link that is not a PR, issue or CI run URL, and malformed runs', () => {
+    const file = path.join(dir, 'look-around.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, bots: { [BOT]: {
+      settings: { on: false },
+      suggestions: [
+        { id: 'a', title: 'A', why: 'w', ask: 'x', link: 'javascript:alert(1)', createdAt: now },
+        { id: 'b', title: 'B', why: 'w', ask: 'x', link: 'https://github.com/acme/widgets/pull/7', createdAt: now },
+      ],
+      runs: [{ at: 1 }, { at: 2, ms: 5, suggestions: 1, outcome: 'ok' }],
+    } } }));
+    const again = new LookAroundStore({ file, now: () => now });
+    again.load();
+    expect(again.suggestions(BOT).map((x) => [x.id, x.link])).toEqual([['a', undefined], ['b', 'https://github.com/acme/widgets/pull/7']]);
+    expect(again.lastRun(BOT)).toEqual({ at: 2, ms: 5, suggestions: 1, outcome: 'ok' });
   });
 });
 
