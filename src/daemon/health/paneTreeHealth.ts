@@ -61,10 +61,17 @@ export interface PaneTreeHealthDeps {
 
 const raised = (p: MemoryPressureLevel): boolean => p === 'warning' || p === 'critical';
 
+/** A sample as kept here: when its trees were read, if they were. */
+type Sample = PaneTreeUsageSnapshot & { treesReadAt?: number };
+
 export class PaneTreeHealth {
-  private current: PaneTreeUsageSnapshot = EMPTY_PANE_TREE_SNAPSHOT;
+  /** The ticks' sample: what was last broadcast. Only tick() writes it. */
+  private current: Sample = EMPTY_PANE_TREE_SNAPSHOT;
+  /** The last on-demand read, kept apart so it never changes what tick() broadcasts. */
+  private onDemand: Sample | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private inFlight: Promise<PaneTreeUsageSnapshot> | null = null;
+  private tickInFlight: Promise<Sample> | null = null;
+  private demandInFlight: Promise<Sample> | null = null;
   private stopped = true;
   private readonly now: () => number;
 
@@ -72,9 +79,9 @@ export class PaneTreeHealth {
     this.now = deps.now ?? Date.now;
   }
 
-  /** The latest sample (empty until pressure first rises). */
+  /** The ticks' latest sample (empty until pressure first rises). */
   latest(): PaneTreeUsageSnapshot {
-    return this.current;
+    return strip(this.current);
   }
 
   /** Start sampling (idempotent). */
@@ -90,20 +97,38 @@ export class PaneTreeHealth {
     this.timer = null;
   }
 
-  /** A sample now, for an on-demand read: the last one when it is fresh, else
-   *  a new one (trees read whatever the pressure). Never broadcasts. */
+  /** A sample with the trees read, whatever the pressure, for an on-demand
+   *  read: a tick's or an earlier on-demand sample that read the trees within
+   *  ON_DEMAND_FRESH_MS, else a new read. Never broadcasts, never changes the
+   *  ticks' state. */
   async sampleNow(): Promise<PaneTreeUsageSnapshot> {
-    if (this.current.sampledAt > 0 && this.now() - this.current.sampledAt < ON_DEMAND_FRESH_MS) return this.current;
-    return this.sample(true);
+    const fresh = (s: Sample | null): s is Sample =>
+      !!s && s.treesReadAt !== undefined && this.now() - s.treesReadAt < ON_DEMAND_FRESH_MS;
+    if (fresh(this.current)) return strip(this.current);
+    if (fresh(this.onDemand)) return strip(this.onDemand);
+    if (!this.demandInFlight) {
+      this.demandInFlight = this.read(true, this.onDemand)
+        .then((s) => { this.onDemand = s; return s; })
+        .finally(() => { this.demandInFlight = null; });
+    }
+    return strip(await this.demandInFlight);
   }
 
   /** One tick: read pressure, read the trees while it is raised, broadcast a
    *  raised sample and the first normal one after it. Returns the delay to the next tick. */
   async tick(): Promise<number> {
+    if (this.tickInFlight) await this.tickInFlight;
     const before = this.current.pressure;
-    const next = await this.sample(false);
+    this.tickInFlight = this.read(false, this.current);
+    let next: Sample;
+    try {
+      next = await this.tickInFlight;
+    } finally {
+      this.tickInFlight = null;
+    }
+    this.current = next;
     if (raised(next.pressure) || raised(before)) {
-      try { this.deps.broadcast(next); } catch { /* a broadcast is best-effort */ }
+      try { this.deps.broadcast(strip(next)); } catch { /* a broadcast is best-effort */ }
     }
     if (next.pressure === 'critical') return CRITICAL_INTERVAL_MS;
     return next.pressure === 'warning' ? WARNING_INTERVAL_MS : PRESSURE_INTERVAL_MS;
@@ -121,24 +146,17 @@ export class PaneTreeHealth {
     this.timer.unref?.();
   }
 
-  private sample(force: boolean): Promise<PaneTreeUsageSnapshot> {
-    if (this.inFlight) return this.inFlight;
-    this.inFlight = this.read(force).finally(() => { this.inFlight = null; });
-    return this.inFlight;
-  }
-
-  private async read(force: boolean): Promise<PaneTreeUsageSnapshot> {
+  /** A sample; `prev` is kept for its panes when the table cannot be read. */
+  private async read(force: boolean, prev: Sample | null): Promise<Sample> {
     const pressure = await this.deps.pressure().catch((): MemoryPressureLevel => 'unknown');
     const sampledAt = this.now();
     if (!force && !raised(pressure)) {
-      this.current = { pressure, metric: this.current.metric, panes: [], sampledAt };
-      return this.current;
+      return { pressure, metric: prev?.metric ?? 'rss', panes: [], sampledAt };
     }
     const table = await this.deps.readTable().catch(() => null);
     if (!table) {
       // Unreadable: keep the last panes rather than report none.
-      this.current = { ...this.current, pressure, sampledAt };
-      return this.current;
+      return { ...(prev ?? EMPTY_PANE_TREE_SNAPSHOT), pressure, sampledAt };
     }
     const trees = attributePaneTrees(table.rows, this.deps.roots(), {
       startOf: this.deps.startOf,
@@ -146,14 +164,21 @@ export class PaneTreeHealth {
       protectedPids: selfAndAncestors(table.rows, this.deps.selfPid),
       ownUid: this.deps.ownUid,
     });
-    this.current = {
+    return {
       pressure,
       metric: table.metric,
       panes: trees.slice(0, PANE_TREE_TOP_COUNT).map((t) => t.usage),
       sampledAt,
+      treesReadAt: sampledAt,
     };
-    return this.current;
   }
+}
+
+/** The wire form: without the internal `treesReadAt`. */
+function strip(s: Sample): PaneTreeUsageSnapshot {
+  const wire: Sample = { ...s };
+  delete wire.treesReadAt;
+  return wire;
 }
 
 // ── Reading the OS ───────────────────────────────────────────────────────────
@@ -171,7 +196,9 @@ function runPs(): Promise<string | null> {
 /** The native table with the tree fields, else one `ps`. macOS measures each
  *  process's footprint (falling back to resident size without koffi). */
 export async function readTreeTable(): Promise<TreeTable | null> {
-  const native = await readTreeProcessTable();
+  const footprint = process.platform === 'darwin' && footprintAvailable();
+  // macOS rows carry no resident bytes: without footprints, `ps` gives them.
+  const native = process.platform === 'darwin' && !footprint ? undefined : await readTreeProcessTable();
   let rows: TreeRow[] | null = native
     ? native.map((r) => ({
       pid: r.pid,
@@ -187,7 +214,7 @@ export async function readTreeTable(): Promise<TreeTable | null> {
     rows = parsePsTreeRows(out);
     if (rows.length === 0) return null;
   }
-  if (process.platform === 'darwin' && footprintAvailable()) {
+  if (footprint) {
     return { rows, metric: 'footprint', memoryOf: (row) => processFootprint(row.pid) };
   }
   return { rows, metric: 'rss', memoryOf: (row) => (typeof row.rssBytes === 'number' ? row.rssBytes : null) };
