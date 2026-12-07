@@ -15,10 +15,10 @@ on:
 # A newer push to the same PR supersedes the run in flight, so its macOS leg
 # stops holding a place in the macOS runner queue. A draft's run (skipped by
 # the jobs' draft check) gets its own group, so a late synchronize from before
-# `gh pr ready` cannot cancel the ready run. A manual run (a soak) is never
-# cancelled.
+# `gh pr ready` cannot cancel the ready run. A manual run (a soak) gets a group
+# of its own (its run id), so it is never cancelled nor replaced while queued.
 concurrency:
-  group: native-terminal-${{ github.event_name }}-${{ github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  group: native-terminal-${{ github.event_name }}-${{ github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
