@@ -1135,6 +1135,21 @@ describe('template skills offered when the owner adds a bot from a recipe', () =
     expect(r.skills.list(A)).toEqual([]);
   });
 
+  it('an imported skill names its file, or the app its bot came from, and is tainted either way', () => {
+    const r = approvalRig();
+    const files = { content: skillMd('paper-notes'), references: [] };
+    const hash = skillHash(files);
+    const fromFile = r.svc.proposeImportedSkill(binding(A), { name: 'paper-notes', hash, version: '1.0.0', files, from: { file: 'desk.wmuxbot' } });
+    expect(fromFile).toMatchObject({ ok: true, request: { tainted: true, skill: { imported: true } } });
+    expect((fromFile as { request: { skill: object } }).request.skill).not.toHaveProperty('importedApp');
+    const files2 = { content: skillMd('arxiv-scan'), references: [] };
+    const fromApp = r.svc.proposeImportedSkill(binding(A), { name: 'arxiv-scan', hash: skillHash(files2), version: '1.0.0', files: files2, from: { app: 'hermes' } });
+    expect(fromApp).toMatchObject({ ok: true, request: { tainted: true, skill: { imported: true, importedApp: 'hermes' } } });
+    const card = r.writer.read(WS).cards.filter((c) => c.kind === 'approval').map((c) => JSON.stringify(c)).join('\n');
+    expect(card).toContain('This skill came with the file \\"desk.wmuxbot\\" you added.');
+    expect(card).toContain('This skill came from your Hermes bot on this computer.');
+  });
+
   it('takes only a bundled template skill, exactly as bundled, and returns the waiting request on a repeat', () => {
     const r = approvalRig();
     r.wakes.delete(A);

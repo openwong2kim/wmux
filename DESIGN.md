@@ -773,6 +773,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the primary Add. The first turn-on of a bot added from a file is a Dialog
   listing what wakes it, Cancel (focus) and the primary Turn on. No colour:
   provenance and warnings are words.
+- **Bring over from OpenClaw or Hermes (2026-12-07):** beside "Add from a
+  file…", a second muted text button opens a Dialog listing the bots found:
+  one bordered row per bot (name in main text, app and folder muted, a
+  muted mark line "Already added as …" or "Used by …"); a row used by a
+  bot here is disabled with its name muted. Nothing found is two lines:
+  what, then where it looked. A muted footer says what is never read;
+  Cancel (focus) is the only button. A row opens the "Add from a file…"
+  Dialog unchanged, titled "Bring over <name> from <app>" with the folder
+  as its description. No colour, as above.
 - **Recipes (2026-10-21):** Add bot has a Recipe row above "Start from": a
   native Select (None, then the recipes in three groups — sign in with one
   click, an access token, your own OAuth client). A recipe sets the Custom

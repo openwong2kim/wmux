@@ -70,6 +70,11 @@ describe('export', () => {
     expect(buildBotPackage(bot(), skills, library).preview.refusal).toMatch(/too large/);
   });
 
+  it('never writes where a bot was brought over from', () => {
+    const built = buildBotPackage(bot({ importedFrom: { app: 'hermes', key: 'c'.repeat(64) } }), [], library);
+    expect(JSON.stringify(built)).not.toMatch(/importedFrom|c{64}/);
+  });
+
   it('exports a My Hermes bot as Claude and says so', () => {
     const built = buildBotPackage(bot({ engine: { kind: 'acp', command: 'hermes', args: ['-p', 'me', 'acp'], preset: 'hermes', mode: 'own', profile: 'me' } }), [], []);
     expect(built.ok && built.doc.bot.engine).toEqual({ kind: 'claude-sdk' });

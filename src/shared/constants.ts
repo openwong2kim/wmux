@@ -583,6 +583,10 @@ export const IPC = {
   // owner's read, archive and snooze marks; main window only.
   INBOX_LIST: 'inbox:list',
   INBOX_MARK: 'inbox:mark',
+  // Bring over from OpenClaw or Hermes (shared/botImportApps.ts): list = the
+  // bots found, pick = one read as a bot file (then FACTORY_BOT_IMPORT).
+  FACTORY_BOT_IMPORT_APPS_LIST: 'factory:bot:importAppsList',
+  FACTORY_BOT_IMPORT_APPS_PICK: 'factory:bot:importAppsPick',
   // A bot's picture (shared/botCreate.ts): pick = main's open dialog, set =
   // save or clear; main window only.
   FACTORY_BOT_PICK_AVATAR: 'factory:bot:pickAvatar',

@@ -867,6 +867,14 @@ const BORROWED_SOURCES = [
       '  wmux. wmux files: the asker part of src/shared/botReach.ts and\n' +
       '  src/renderer/components/Bots/AskerGrantConfirm.tsx (it carries a\n' +
       '  header naming its source).\n' +
+      '- From src/main/bots/bot-import-sources.ts,\n' +
+      '  src/cli/bots/bot-import-read-refusal.ts and src/shared/bots/bot-import.ts:\n' +
+      '  where OpenClaw and Hermes keep their bots (the state folders and their\n' +
+      '  older names, agents and workspaces, profiles, the IDENTITY.md name line,\n' +
+      '  at most 24 per app), the names and folders never read, and a bot name\n' +
+      '  from a folder id. Retargeted onto main reading a fixed list of files\n' +
+      '  without following links. wmux files: src/main/factory/botImportApps.ts\n' +
+      '  and src/shared/botImportApps.ts.\n' +
       '- At commit f44bf463 (a later one than above), from\n' +
       '  src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
       '  and activity-inbox-entry-state.ts: the activity inbox\'s order (to-dos\n' +

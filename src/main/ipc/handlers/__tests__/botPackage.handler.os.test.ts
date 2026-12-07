@@ -1,6 +1,10 @@
 // The bot file IPC: a test harness's file for main's open and save dialogs
 // is honoured only on an isolated instance launched with the harness
 // opt-in; every other instance shows the dialog. Add takes its token once.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBotPackageHandlers, harnessPath } from '../botPackage.handler';
 
@@ -44,6 +48,28 @@ describe('the handlers', () => {
       expect(r).toMatchObject({ ok: false, code: 'cancelled' });
     } finally {
       process.env = saved;
+    }
+  });
+
+  it('list the bots found without their folders, and preview only a listed key, from the window that asked', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wiah-'));
+    try {
+      execFileSync('bash', [path.join(__dirname, '..', '..', '..', 'factory', '__tests__', 'fixtures', 'botImportApps.sh'), home]);
+      const h = createBotPackageHandlers(() => null, { store: () => null, findDeps: () => ({ home, env: {} }) });
+      const list = await h.importAppsList({ sender: { id: 1 } });
+      if (!list.ok) throw new Error(list.message);
+      expect(list.entries.map((e) => e.name)).toEqual(['Molty', 'Research desk', 'Hermes', 'Writer']);
+      expect(JSON.stringify(list)).not.toContain(home);
+      expect(JSON.stringify(list)).not.toMatch(/"folderReal"|"profile"/);
+      expect(await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: '/etc/passwd' })).toMatchObject({ ok: false });
+      expect(await h.importAppsPick({ sender: { id: 2 } }, { token: list.token, key: list.entries[0].key })).toMatchObject({ ok: false });
+      expect(await h.importAppsPick({ sender: { id: 1 } }, { token: 'other', key: list.entries[0].key })).toMatchObject({ ok: false });
+      const pick = await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: list.entries[0].key });
+      expect(pick).toMatchObject({ ok: true, preview: { name: 'Molty', source: { kind: 'app', app: 'openclaw', shownPath: '~/.openclaw/workspace' } } });
+      // The list stays usable for another pick (Cancel, then pick again).
+      expect(await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: list.entries[2].key })).toMatchObject({ ok: true });
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
     }
   });
 

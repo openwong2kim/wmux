@@ -17,6 +17,7 @@ import type { BotEngine, BotTemplate, BotTrigger } from '../../../shared/bot';
 import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import type { BotExportPreview, BotExportPreviewResult, BotExportResult, BotImportPickResult, BotImportPreview, BotImportRequest, BotImportResult } from '../../../shared/botPackage';
 import { botWakesOn } from './botSettings';
+import { BOT_IMPORT_APP_NAMES, type BotImportAppsListResult, type BotImportAppsPickRequest } from '../../../shared/botImportApps';
 import { recipeConnectorName } from '../../../shared/botRecipes';
 import { useStore } from '../../stores';
 
@@ -28,12 +29,15 @@ export interface BotPackagePort {
   exportBot(botId: string): Promise<BotExportResult>;
   pickFile(): Promise<BotImportPickResult>;
   importBot(req: BotImportRequest): Promise<BotImportResult>;
+  /** Bring over from OpenClaw or Hermes (shared/botImportApps.ts). */
+  listApps(): Promise<BotImportAppsListResult>;
+  pickApp(req: BotImportAppsPickRequest): Promise<BotImportPickResult>;
 }
 
 const UNAVAILABLE = { ok: false as const, code: 'not_started' as const, message: 'Not available in this build.' };
 
 function bridgePort(): BotPackagePort {
-  type F = { botExportPreview?: BotPackagePort['exportPreview']; exportBot?: BotPackagePort['exportBot']; pickBotFile?: BotPackagePort['pickFile']; importBot?: BotPackagePort['importBot'] };
+  type F = { botExportPreview?: BotPackagePort['exportPreview']; exportBot?: BotPackagePort['exportBot']; pickBotFile?: BotPackagePort['pickFile']; importBot?: BotPackagePort['importBot']; listImportApps?: BotPackagePort['listApps']; pickImportApp?: BotPackagePort['pickApp'] };
   const f = (globalThis as { electronAPI?: { factory?: F } }).electronAPI?.factory;
   return {
     available: !!f?.botExportPreview && !!f.exportBot && !!f.pickBotFile && !!f.importBot,
@@ -41,6 +45,8 @@ function bridgePort(): BotPackagePort {
     exportBot: (id) => f?.exportBot?.(id) ?? Promise.resolve(UNAVAILABLE),
     pickFile: () => f?.pickBotFile?.() ?? Promise.resolve(UNAVAILABLE),
     importBot: (req) => f?.importBot?.(req) ?? Promise.resolve(UNAVAILABLE),
+    listApps: () => f?.listImportApps?.() ?? Promise.resolve(UNAVAILABLE),
+    pickApp: (req) => f?.pickImportApp?.(req) ?? Promise.resolve(UNAVAILABLE),
   };
 }
 
@@ -54,7 +60,7 @@ export function setBotPackagePort(next: BotPackagePort | null): void {
   port = next;
 }
 
-function Group({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }): ReactElement {
+export function Group({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }): ReactElement {
   return (
     <div data-testid={testId} className="flex flex-col gap-1">
       <span className="text-[11px] text-[var(--text-muted)]">{title}</span>
@@ -63,7 +69,7 @@ function Group({ title, children, testId }: { title: string; children: React.Rea
   );
 }
 
-const Line = ({ children, muted = false }: { children: React.ReactNode; muted?: boolean }) => (
+export const Line = ({ children, muted = false }: { children: React.ReactNode; muted?: boolean }) => (
   <span className={`break-words ${muted ? 'text-[var(--text-sub)]' : ''}`}>{children}</span>
 );
 
@@ -179,12 +185,16 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
   const wakes = botWakesOn(preview.triggers).map((k) => t(k));
   return (
     <Dialog width={560} onClose={onCancel} initialFocusRef={cancelRef} data-testid="bot-import-dialog">
-      <DialogHeader title={t('bots.package.importTitle', { name: preview.name })} description={t('bots.package.importSubtitle', { file: preview.fileName })} />
+      <DialogHeader
+        title={preview.source?.kind === 'app' ? t('bots.importApps.previewTitle', { name: preview.name, app: BOT_IMPORT_APP_NAMES[preview.source.app] }) : t('bots.package.importTitle', { name: preview.name })}
+        description={preview.source?.kind === 'app' ? t('bots.importApps.previewSubtitle', { path: preview.source.shownPath }) : t('bots.package.importSubtitle', { file: preview.fileName })}
+      />
       <DialogBody>
         <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto text-left">
           <Group title={t('bots.package.comes')} testId="bot-import-comes">
             <Line>{t('bots.package.nameLine', { name: preview.name })}</Line>
             {preview.job && <Line muted><span className="whitespace-pre-wrap">{preview.job}</span></Line>}
+            {preview.jobShortened && <Line muted>{t('bots.importApps.jobShortened')}</Line>}
             <Line>{t('bots.package.wakesOn', { list: wakes.join(' · ') })}</Line>
             {wakesOnUntrustedAuthors(preview.triggers) && <Line muted>{t('bots.package.firstOnAnyone')}</Line>}
             <Line>{preview.engine.kind === 'hermes-managed' ? t('bots.package.engineHermes') : preview.engine.model ? t('bots.package.engineClaudeModel', { model: preview.engine.model }) : t('bots.package.engineClaude')}</Line>

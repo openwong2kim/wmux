@@ -28,6 +28,7 @@
 // the lane auto-merge switch does not hold it). A rule never covers force
 // push or release.
 
+import type { BotImportApp } from './botImportApps';
 import type { ThreadId } from './room';
 import type { MemoryChange } from './botMemory';
 import type { RoutineQuietHours, RoutineSchedule } from './botRoutine';
@@ -182,6 +183,9 @@ export interface ApprovalRequest {
     /** Came with the bot file the owner added (shared/botPackage.ts): text
      *  from outside, so the request is tainted. */
     imported?: true;
+    /** Came with a bot brought over from that app on this computer
+     *  (shared/botImportApps.ts), not with a file. */
+    importedApp?: BotImportApp;
   };
   /** `owner_profile`: the change the card shows. `old` is the entry it
    *  replaces or removes as it read when the bot asked; Approve applies the
