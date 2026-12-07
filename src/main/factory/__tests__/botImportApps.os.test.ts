@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { makeImportFixtures } from './fixtures/botImportApps';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convertSkill, envRoot, findImportableBots, jobFrom, NODE_FS, readAppBot, readUnder, type ReadFs } from '../botImportApps';
 import { addBotFromPackage } from '../botPackage';
@@ -15,11 +16,16 @@ import { BOT_JOB_MAX } from '../../../shared/bot';
 let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'wia-'));
-  execFileSync('bash', [path.join(__dirname, 'fixtures', 'botImportApps.sh'), home]);
+  makeImportFixtures(home);
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
 const find = () => findImportableBots({ home, env: {} }).bots;
+const WIN = process.platform === 'win32';
+/** A folder link: a junction on Windows (no privilege needed), a symlink elsewhere. */
+const linkDir = (target: string, at: string): void => fs.symlinkSync(target, at, WIN ? 'junction' : 'dir');
+/** `~` paths written with / for the expectation. */
+const posix = (p: string): string => p.split(path.sep).join('/');
 const KEY = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 
 /** NODE_FS, recording every path opened. */
@@ -32,7 +38,7 @@ describe('finding the bots', () => {
   it('finds OpenClaw agents and Hermes profiles, with a home behind a link', () => {
     const bots = find();
     expect(bots.map((b) => `${b.app}:${b.name}`)).toEqual(['openclaw:Molty', 'openclaw:Research desk', 'hermes:Hermes', 'hermes:Writer']);
-    expect(bots.map((b) => b.shownPath)).toEqual(['~/.openclaw/workspace', '~/.openclaw/workspace-research-desk', '~/.hermes', '~/.hermes/profiles/writer']);
+    expect(bots.map((b) => posix(b.shownPath))).toEqual(['~/.openclaw/workspace', '~/.openclaw/workspace-research-desk', '~/.hermes', '~/.hermes/profiles/writer']);
   });
 
   it('skips an agent folder that is a link out of the app folder', () => {
@@ -40,7 +46,7 @@ describe('finding the bots', () => {
     try {
       fs.writeFileSync(path.join(outside, 'SOUL.md'), 'Outside.');
       fs.mkdirSync(path.join(home, '.openclaw', 'agents', 'linked'));
-      fs.symlinkSync(outside, path.join(home, '.openclaw', 'workspace-linked'));
+      linkDir(outside, path.join(home, '.openclaw', 'workspace-linked'));
       expect(find().map((b) => b.name)).not.toContain('Linked');
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
@@ -54,6 +60,13 @@ describe('finding the bots', () => {
     expect(envRoot(path.join(home, '.hermes'), home, NODE_FS)).toBe(fs.realpathSync.native(path.join(home, '.hermes')));
     // A refused env root is ignored: the default folders are looked at instead.
     expect(findImportableBots({ home, env: { OPENCLAW_STATE_DIR: '/' } }).bots.some((b) => b.app === 'openclaw')).toBe(true);
+  });
+
+  it('ignores a default app folder that leads to home itself', () => {
+    fs.rmSync(path.join(home, '.hermes'), { recursive: true, force: true });
+    linkDir(home, path.join(home, '.hermes'));
+    fs.writeFileSync(path.join(home, 'SOUL.md'), 'Home is not a Hermes folder.');
+    expect(find().filter((b) => b.app === 'hermes')).toEqual([]);
   });
 
   it('takes $HERMES_HOME of one profile as its root', () => {
@@ -141,15 +154,19 @@ describe('reading one bot', () => {
 });
 
 describe('opening a file', () => {
-  it('refuses a file that is a link, and a file under a folder that is a link', () => {
+  it.skipIf(WIN)('refuses a file that is a link', () => {
     const folder = fs.realpathSync.native(path.join(home, '.openclaw', 'workspace'));
     fs.symlinkSync(path.join(home, '.openclaw', 'openclaw.json'), path.join(folder, 'NOTES.md'));
     expect(readUnder(folder, 'NOTES.md', 1024)).toEqual({ ok: false, why: 'link' });
+  });
+
+  it('refuses a file under a folder that is a link (a junction on Windows)', () => {
+    const folder = fs.realpathSync.native(path.join(home, '.openclaw', 'workspace'));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'wia-out-'));
     try {
       fs.mkdirSync(path.join(outside, 'evil'));
       fs.writeFileSync(path.join(outside, 'evil', 'SKILL.md'), 'x');
-      fs.symlinkSync(path.join(outside, 'evil'), path.join(folder, 'skills', 'evil'));
+      linkDir(path.join(outside, 'evil'), path.join(folder, 'skills', 'evil'));
       expect(readUnder(folder, 'skills/evil/SKILL.md', 1024)).toEqual({ ok: false, why: 'link' });
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
@@ -196,17 +213,18 @@ describe('opening a file', () => {
     expect(n).toBe(2);
   });
 
-  it('POSIX opens with O_NOFOLLOW; Windows without it', () => {
+  it.skipIf(WIN)('POSIX opens with O_NOFOLLOW and O_NONBLOCK', () => {
     const flags: number[] = [];
     const base: ReadFs = { ...NODE_FS, openSync: ((p: fs.PathLike, f?: fs.OpenMode) => { flags.push(Number(f)); return fs.openSync(p, f ?? "r"); }) as typeof fs.openSync };
     const folder = fs.realpathSync.native(path.join(home, '.hermes'));
     readUnder(folder, 'SOUL.md', 64 * 1024, { ...base, platform: 'darwin' });
     expect(flags[0] & fs.constants.O_NOFOLLOW).toBe(fs.constants.O_NOFOLLOW);
+    expect(flags[0] & fs.constants.O_NONBLOCK).toBe(fs.constants.O_NONBLOCK);
   });
 });
 
 describe('a hostile folder', () => {
-  it('never blocks on a FIFO named like a file it reads, at list time or when picked', () => {
+  it.skipIf(WIN)('never blocks on a FIFO named like a file it reads, at list time or when picked', () => {
     const ws = path.join(home, '.openclaw', 'workspace');
     fs.rmSync(path.join(ws, 'IDENTITY.md'));
     execFileSync('mkfifo', [path.join(ws, 'IDENTITY.md')]);

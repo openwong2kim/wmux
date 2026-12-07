@@ -21,6 +21,7 @@
 // folder refuses the file. What is read becomes a bot file's document and
 // goes through readBotPackage, so every check of a bot file applies.
 
+import { myHermesProfileDir } from './myHermes';
 import { parseSkillFrontmatter } from './skillFrontmatter';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -75,7 +76,12 @@ export const NODE_FS: ReadFs = {
   readdirSync: (p) => fs.readdirSync(p, { withFileTypes: true }),
 };
 
-const samePath = (a: string, b: string, platform: NodeJS.Platform): boolean => (platform === 'win32' || platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
+// Exact everywhere a name came from readdir and a root from realpath; on
+// Windows only, a drive letter may differ in case.
+const samePath = (a: string, b: string, platform: NodeJS.Platform): boolean => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+/** A file's identity, exact (bigint ids: a 64-bit NTFS id fits). */
+const fileId = (s: { dev: number | bigint; ino: number | bigint }): string => `${s.dev}:${s.ino}`;
 
 /** Read `rel` under `folderReal` (a real path recorded at list time), at
  *  most `maxBytes`: no link or junction anywhere below the folder, a regular
@@ -93,15 +99,15 @@ export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx
   }
   if (!samePath(before, target, fsx.platform)) return { ok: false, why: 'link' };
   // Only a regular file is opened: a FIFO or a device would block the open.
-  let pre: fs.Stats;
+  let pre: fs.BigIntStats;
   try {
-    pre = fsx.lstatSync(target);
+    pre = fsx.lstatSync(target, { bigint: true });
   } catch {
     return { ok: false, why: 'missing' };
   }
   if (!pre.isFile()) return { ok: false, why: pre.isSymbolicLink() ? 'link' : 'not-a-file' };
   // A hard link reads another file under a name the list allows.
-  if (pre.nlink > 1) return { ok: false, why: 'link' };
+  if (Number(pre.nlink) > 1) return { ok: false, why: 'link' };
   let fd: number | null = null;
   try {
     // POSIX: the last part is never followed, and a FIFO swapped in after
@@ -109,13 +115,17 @@ export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx
     // taken again once the file is open.
     const flags = fs.constants.O_RDONLY | (fsx.platform === 'win32' ? 0 : fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     fd = fsx.openSync(target, flags);
-    const st = fsx.fstatSync(fd);
+    const st = fsx.fstatSync(fd, { bigint: true });
     if (!st.isFile()) return { ok: false, why: 'not-a-file' };
     // The file opened is the one checked.
-    if (st.ino !== pre.ino || st.dev !== pre.dev) return { ok: false, why: 'link' };
+    if (fileId(st) !== fileId(pre)) return { ok: false, why: 'link' };
     if (!samePath(fsx.realpath(target), target, fsx.platform)) return { ok: false, why: 'link' };
     const buf = Buffer.alloc(maxBytes + 1);
     const n = fsx.readSync(fd, buf, 0, buf.length, 0);
+    // Node has no descriptor-relative open: the path is checked once more
+    // after the read, so a folder swapped in and back around the open is
+    // seen (its file is not the one at the path now).
+    if (!samePath(fsx.realpath(target), target, fsx.platform) || fileId(fsx.lstatSync(target, { bigint: true })) !== fileId(st)) return { ok: false, why: 'link' };
     if (n > maxBytes) {
       if (!opts.cut) return { ok: false, why: 'too-big' };
       return { ok: true, text: buf.subarray(0, maxBytes).toString('utf8'), cut: true };
@@ -139,10 +149,18 @@ function childDirs(dirReal: string, fsx: ReadFs): string[] {
 
 /** The real path of an app's own folder (it may itself be a link, as
  *  home or /tmp can be: the boundary starts there), or null. */
-function rootDir(p: string, fsx: ReadFs): string | null {
+function rootDir(p: string, fsx: ReadFs, home?: string): string | null {
   try {
     const real = fsx.realpath(p);
-    return fsx.lstatSync(real).isDirectory() ? real : null;
+    if (!fsx.lstatSync(real).isDirectory()) return null;
+    // An app folder that leads to `/`, a drive root or home is not one.
+    if (path.parse(real).root === real) return null;
+    if (home !== undefined) {
+      let homeReal = home;
+      try { homeReal = fsx.realpath(home); } catch { /* as given */ }
+      if (samePath(real, homeReal, fsx.platform)) return null;
+    }
+    return real;
   } catch {
     return null;
   }
@@ -246,7 +264,7 @@ export interface FindDeps {
 function findOpenClaw({ home, env, fsx = NODE_FS }: FindDeps): { bots: FoundBot[]; looked: string } {
   const fromEnv = envRoot(env.OPENCLAW_STATE_DIR, home, fsx);
   const roots = fromEnv ? [fromEnv] : ['.openclaw', '.clawdbot', '.moltbot'].map((n) => path.join(home, n));
-  const root = fromEnv ?? roots.map((r) => rootDir(r, fsx)).find(Boolean) ?? null;
+  const root = fromEnv ?? roots.map((r) => rootDir(r, fsx, home)).find(Boolean) ?? null;
   const looked = shown(fromEnv ?? roots[0], home);
   if (!root) return { bots: [], looked };
   const agents = childDirs(path.join(root, 'agents'), fsx).filter((id) => AGENT_ID_RE.test(id));
@@ -287,7 +305,7 @@ function findHermes({ home, env, fsx = NODE_FS }: FindDeps): { bots: FoundBot[];
   const candidates = fromEnv
     ? [fromEnv]
     : [path.join(home, '.hermes'), ...(fsx.platform === 'win32' && env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, 'hermes')] : [])];
-  const root = fromEnv ?? candidates.map((r) => rootDir(r, fsx)).find(Boolean) ?? null;
+  const root = fromEnv ?? candidates.map((r) => rootDir(r, fsx, home)).find(Boolean) ?? null;
   const looked = shown(fromEnv ?? candidates[0], home);
   if (!root) return { bots: [], looked };
   const bots: FoundBot[] = [];
@@ -341,9 +359,12 @@ export function markFound(deps: FindDeps, b: FoundBot, bots: readonly BotProfile
 /** The real folder a My Hermes bot's profile uses, or null. */
 function myHermesFolder({ home }: FindDeps, profile: string, fsx: ReadFs): string | null {
   if (!HERMES_PROFILE_RE.test(profile)) return null;
-  const root = rootDir(path.join(home, '.hermes'), fsx);
-  if (!root) return null;
-  return profile === 'default' ? root : realDir(path.join(root, 'profiles', profile), fsx);
+  // The folder My Hermes itself runs in (myHermes.ts), on every platform.
+  try {
+    return fsx.realpath(myHermesProfileDir(home, profile));
+  } catch {
+    return null;
+  }
 }
 
 /** The entry as the renderer gets it: no real path, no profile. Pure. */
@@ -483,7 +504,8 @@ export function readAppBot(found: FoundBot, cardFits: CardFits, fsx: ReadFs = NO
       if (refs.length >= BOT_IMPORT_APP_LIMITS.REFERENCES) break;
       if (e.name === 'SKILL.md' || !e.isFile() || !SKILL_REFERENCE_NAME_RE.test(e.name.toLowerCase()) || !e.name.endsWith('.md')) continue;
       const ref = readUnder(found.folderReal, `skills/${rel}/${e.name}`, SKILL_LIMITS.REFERENCE_MAX, fsx);
-      if (ref.ok) refs.push({ name: e.name.toLowerCase(), text: ref.text });
+      // A.md and a.md would be one reference here: the first is kept.
+      if (ref.ok && !refs.some((x) => x.name === e.name.toLowerCase())) refs.push({ name: e.name.toLowerCase(), text: ref.text });
     }
     // A key in one skill leaves that skill out, not the whole bot.
     if ([r.text, ...refs.map((x) => x.text)].some((t) => scanBotText(t).some((f) => f.kind === 'secret'))) { dropped.push({ name: conv.name, why: 'it holds a key' }); continue; }

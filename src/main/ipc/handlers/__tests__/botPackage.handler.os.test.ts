@@ -1,10 +1,13 @@
+// @wmux-lane integration
+// It writes fixture app folders into a temp home and reads them back
+// through the real file checks (links, junctions on Windows).
 // The bot file IPC: a test harness's file for main's open and save dialogs
 // is honoured only on an isolated instance launched with the harness
 // opt-in; every other instance shows the dialog. Add takes its token once.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { makeImportFixtures } from '../../../factory/__tests__/fixtures/botImportApps';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBotPackageHandlers, harnessPath } from '../botPackage.handler';
 
@@ -54,7 +57,7 @@ describe('the handlers', () => {
   it('list the bots found without their folders, and preview only a listed key, from the window that asked', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wiah-'));
     try {
-      execFileSync('bash', [path.join(__dirname, '..', '..', '..', 'factory', '__tests__', 'fixtures', 'botImportApps.sh'), home]);
+      makeImportFixtures(home);
       const h = createBotPackageHandlers(() => null, { store: () => null, findDeps: () => ({ home, env: {} }) });
       const list = await h.importAppsList({ sender: { id: 1 } });
       if (!list.ok) throw new Error(list.message);
@@ -65,7 +68,7 @@ describe('the handlers', () => {
       expect(await h.importAppsPick({ sender: { id: 2 } }, { token: list.token, key: list.entries[0].key })).toMatchObject({ ok: false });
       expect(await h.importAppsPick({ sender: { id: 1 } }, { token: 'other', key: list.entries[0].key })).toMatchObject({ ok: false, code: 'expired' });
       const pick = await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: list.entries[0].key });
-      expect(pick).toMatchObject({ ok: true, preview: { name: 'Molty', source: { kind: 'app', app: 'openclaw', shownPath: '~/.openclaw/workspace' } } });
+      expect(pick).toMatchObject({ ok: true, preview: { name: 'Molty', source: { kind: 'app', app: 'openclaw', shownPath: path.join('~', '.openclaw', 'workspace') } } });
       // The list stays usable for another pick (Cancel, then pick again).
       expect(await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: list.entries[2].key })).toMatchObject({ ok: true });
       // A bot that starts running on the Writer profile after the list was made is seen at pick time.

@@ -24,10 +24,13 @@ export function BotImportAppsButton({ workspaceId, t, onAdded, port: p = getBotP
   if (!p.available || !workspaceId) return null;
   const open = () => {
     setNote(null);
+    // Only the latest Open, and only until Cancel, may open the list.
+    const gen = ++generation.current;
     void p.listApps().then((r) => {
+      if (gen !== generation.current) return;
       if (r.ok) setList({ token: r.token, entries: r.entries, looked: r.looked });
       else setNote(r.message);
-    }, () => setNote(t('bots.package.failed')));
+    }, () => { if (gen === generation.current) setNote(t('bots.package.failed')); });
   };
   return (
     <>
