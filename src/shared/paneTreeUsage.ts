@@ -35,6 +35,20 @@ export interface PaneTreeUsageSnapshot {
   sampledAt: number;
 }
 
+/** Daemon RPCs that pause, resume and stop one pane's tree. First-party only
+ *  (the wmux app): never reachable through MCP, the CLI, the phone or a
+ *  remote PC. Params `{ sessionId }`; result `{ ok: true }` or
+ *  `{ ok: false, code }` (health/paneTreePauses.ts PaneTreeActionCode). */
+export const PANE_TREE_RPC = {
+  pause: 'session.treePause',
+  resume: 'session.treeResume',
+  stop: 'session.treeStop',
+} as const;
+
+/** `session.treePaused` event data: the pane's tree was paused, or no longer
+ *  is (`resumed` by the owner, `stopped` by Stop, `ended` with its pane). */
+export type PaneTreePausedEvent = { paused: { at: number } } | { paused: null; reason: 'resumed' | 'stopped' | 'ended' };
+
 /** How many pane trees a snapshot carries. */
 export const PANE_TREE_TOP_COUNT = 5;
 

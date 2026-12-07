@@ -34,6 +34,8 @@ export interface TreeRow {
   uid: number | null;
   /** Resident bytes when the table carries them (Linux, the `ps` fallback). */
   rssBytes?: number | null;
+  /** Stopped by a signal (`ps -o stat` `T`), when the table says. */
+  stopped?: boolean | null;
 }
 
 export interface PaneRoot {
@@ -183,8 +185,8 @@ export function attributePaneTrees(
 }
 
 /**
- * `ps -A -o pid=,ppid=,uid=,tty=,rss=` rows (RSS in KiB). No terminal reads
- * `??` on macOS and `?` on Linux. A line that does not parse is skipped.
+ * `ps -A -o pid=,ppid=,uid=,tty=,rss=,stat=` rows (RSS in KiB). No terminal
+ * reads `??` on macOS and `?` on Linux. A line that does not parse is skipped.
  */
 export function parsePsTreeRows(output: string): TreeRow[] {
   const rows: TreeRow[] = [];
@@ -194,7 +196,8 @@ export function parsePsTreeRows(output: string): TreeRow[] {
     const [pid, ppid, uid, , rss] = f.map(Number);
     if (![pid, ppid, uid, rss].every(Number.isInteger)) continue;
     const tty = f[3] === '?' || f[3] === '??' || f[3] === '-' ? null : f[3];
-    rows.push({ pid, ppid, uid, tty, rssBytes: rss * 1024 });
+    const stat = f[5];
+    rows.push({ pid, ppid, uid, tty, rssBytes: rss * 1024, ...(stat ? { stopped: stat.startsWith('T') } : {}) });
   }
   return rows;
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   LEASE_LIMIT_DEFAULTS,
   buildLeaseForcedNudge,
+  buildLeasePausedNudge,
   buildLeaseReservedNudge,
   coerceLeaseLimits,
   isLeaseNudge,
@@ -27,6 +28,7 @@ describe('lease nudge lines', () => {
   it('accepts exactly what the builders produce', () => {
     expect(isLeaseNudge(buildLeaseReservedNudge('sim:iphone-16', 60))).toBe(true);
     expect(isLeaseNudge(buildLeaseForcedNudge('gpu:0'))).toBe(true);
+    expect(isLeaseNudge(buildLeasePausedNudge('db:test'))).toBe(true);
   });
 
   it('refuses a line whose name is not a lease name, or any other text', () => {

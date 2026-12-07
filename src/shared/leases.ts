@@ -199,8 +199,13 @@ export function buildLeaseForcedNudge(name: string): string {
   return `${PREFIX}lease "${name}" was force-released by another pane — lease list`;
 }
 
+/** Told to a pane resumed from a pause: a lease it held lapsed while it was paused. */
+export function buildLeasePausedNudge(name: string): string {
+  return `${PREFIX}lease "${name}" lapsed while this pane was paused — lease list`;
+}
+
 const NUDGE_LINE = new RegExp(
-  `^\\[wmux\\] lease "${NAME_SRC}" (?:is free and reserved for you for [1-9]\\d{0,4}s — call lease claim to take it|was force-released by another pane — lease list)$`,
+  `^\\[wmux\\] lease "${NAME_SRC}" (?:is free and reserved for you for [1-9]\\d{0,4}s — call lease claim to take it|was force-released by another pane — lease list|lapsed while this pane was paused — lease list)$`,
 );
 
 /** True only for a line the two builders above can produce. */
