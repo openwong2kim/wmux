@@ -831,7 +831,12 @@ const BORROWED_SOURCES = [
       '  schedule of local times, read-only, and leaves at most five suggestions\n' +
       '  (title, why, ask, link), with dismissals and expiry; what a look may\n' +
       '  call. Retargeted onto wmux wakes, RpcRouter and the bot tool gate. wmux\n' +
-      '  files: src/shared/botLookAround.ts and src/main/factory/lookAround.ts.',
+      '  files: src/shared/botLookAround.ts and src/main/factory/lookAround.ts.\n' +
+      '- From src/renderer/src/components/settings/bots/BotLookAroundSection.tsx\n' +
+      '  and src/renderer/src/components/bots/BotUpNextSection.tsx: the look\n' +
+      '  around settings rows and the suggestion list with Start and Dismiss,\n' +
+      '  redrawn in the wmux bot settings rows and chat foot. wmux file:\n' +
+      '  src/renderer/components/Bots/BotLookAround.tsx.',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

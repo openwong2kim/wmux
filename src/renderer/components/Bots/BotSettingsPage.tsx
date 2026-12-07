@@ -13,6 +13,7 @@
 // New conversation, Stop, Delete bot) act at once, as they always have.
 // Leaving with unsaved changes asks first (BotsPage holds the ask).
 
+import { BotLookAroundRows, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button';
@@ -58,6 +59,18 @@ const SECTIONS: readonly BotSettingsSection[] = ['basics', 'engine', 'work', 'li
 export function botSettingsSections(row: FactoryBotRow): BotSettingsSection[] {
   const own = isOwnHermesEngine(row.bot.engine);
   return SECTIONS.filter((s) => !(own && (s === 'work' || s === 'connections')));
+}
+
+/** Look around's rows (BotLookAround.tsx); nothing until main answers. */
+function LookRows({ botId, t }: { botId: string; t: (key: string, vars?: Record<string, string | number>) => string }) {
+  const look = useLookAround(botId);
+  if (!look.view) return null;
+  return (
+    <>
+      <BotLookAroundRows botId={botId} view={look.view} t={t} onChange={(next) => void look.set(next)} onLookNow={() => void look.lookNow()} Row={Row} />
+      {look.error && <p role="alert" data-bot-look-error className="m-0 text-[12px] text-[var(--accent-red)]">{look.error}</p>}
+    </>
+  );
 }
 
 function Row({ label, htmlFor, hint, children, testId }: { label: string; htmlFor?: string; hint?: React.ReactNode; children: React.ReactNode; testId?: string }) {
@@ -367,6 +380,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
+                <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
                   {routines.length > 0 && (

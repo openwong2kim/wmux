@@ -14,6 +14,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
+import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -713,6 +714,22 @@ describe('a bot\'s reply links the owner message its wake answers', () => {
     // Another bot does not post into this 1:1; a 1:1 lives in its bot's room.
     expect(await handleRoomPost({ kind: 'status', title: 'x', threadId: `dm:${dev.id}` }, asBot(lead), r.deps)).toMatchObject({ ok: false, code: 'invalid' });
     expect(await handleRoomPost({ workspaceId: 'ws2', kind: 'human', title: 'x', threadId: `dm:${dev.id}` }, OPERATOR, r.deps)).toMatchObject({ ok: false, code: 'invalid' });
+  });
+
+  it('after Start, the owner\'s next message to that bot carries the suggestion, once; other bots\' messages do not', async () => {
+    const lead = bot('ws1', 'lead');
+    const dev = bot('ws1', 'maintainer');
+    const r = rig([lead, dev]);
+    setPendingSuggestion(dev.id, 'sg-1');
+    await r.owner('review it', { threadId: `dm:${lead.id}` });
+    await r.owner('review #12', { threadId: `dm:${dev.id}` });
+    await r.owner('and then?', { threadId: `dm:${dev.id}` });
+    expect(r.wakes.map((w) => [w.botId, w.reason.kind === 'human' ? w.reason.suggestion : 'x'])).toEqual([[lead.id, undefined], [dev.id, 'sg-1'], [dev.id, undefined]]);
+    // Cleared (the box was emptied): nothing is carried.
+    setPendingSuggestion(dev.id, 'sg-2');
+    clearPendingSuggestion(dev.id);
+    await r.owner('something else', { threadId: `dm:${dev.id}` });
+    expect(r.wakes.at(-1)?.reason).not.toHaveProperty('suggestion');
   });
 
   it('two owner messages back to back: each wake\'s cards answer its own message', async () => {

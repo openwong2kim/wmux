@@ -1620,6 +1620,19 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_PICK) as Promise<import('../shared/botPackage').BotImportPickResult>,
     importBot: (req: import('../shared/botPackage').BotImportRequest) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT, req) as Promise<import('../shared/botPackage').BotImportResult>,
+    // A bot's look around (shared/botLookAround.ts).
+    lookView: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_VIEW, { botId }) as Promise<import('../shared/botLookAround').LookViewResult>,
+    lookSet: (botId: string, settings: import('../shared/botLookAround').LookSettings) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_SET, { botId, settings }) as Promise<import('../shared/botLookAround').LookSettingsResult>,
+    lookNow: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_NOW, { botId }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    lookDismiss: (botId: string, suggestionId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_DISMISS, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    lookStart: (botId: string, suggestionId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_START, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookStartResult>,
+    lookClearDraft: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_CLEAR_DRAFT, { botId }) as Promise<import('../shared/botLookAround').LookActionResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>

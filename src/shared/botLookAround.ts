@@ -93,3 +93,12 @@ export interface LookView {
   nextAt?: number;
   suggestions: LookSuggestion[];
 }
+
+// ── The main window's look-around calls (lookAround.handler.ts) ─────────────
+
+export type LookRefusal = { ok: false; code: 'refused' | 'not_found' | 'unavailable' | 'running' | 'off'; message: string };
+export type LookViewResult = { ok: true; view: LookView } | LookRefusal;
+export type LookSettingsResult = { ok: true; view: LookView } | LookRefusal;
+export type LookActionResult = { ok: true } | LookRefusal;
+/** Start: the ask to draft into the bot's message box. */
+export type LookStartResult = { ok: true; ask: string } | LookRefusal;

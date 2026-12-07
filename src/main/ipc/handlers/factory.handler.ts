@@ -36,6 +36,7 @@ import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
 import { BOT_AVATAR_EXTENSIONS, pickBotAvatar, type BotAvatarPickerDeps } from '../../factory/botAvatar';
 import { isMainWindowSender } from '../mainWindowSender';
 import { createBotPackageHandlers } from './botPackage.handler';
+import { createLookAroundHandlers } from './lookAround.handler';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import { applyTaskToCheckout, getTaskApplyPorts, type TaskApplyPorts } from '../../factory/taskApply';
 import { cleanTaskFolders, getTaskFolderPorts, taskFolderUsage } from '../../factory/taskFolderCleanup';
@@ -747,6 +748,14 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_EXPORT, wrapHandler(IPC.FACTORY_BOT_EXPORT, pkg.exportBot));
   ipcMain.handle(IPC.FACTORY_BOT_IMPORT_PICK, wrapHandler(IPC.FACTORY_BOT_IMPORT_PICK, pkg.importPick));
   ipcMain.handle(IPC.FACTORY_BOT_IMPORT, wrapHandler(IPC.FACTORY_BOT_IMPORT, pkg.importBot));
+
+  const look = createLookAroundHandlers(getWindow);
+  ipcMain.handle(IPC.FACTORY_LOOK_VIEW, wrapHandler(IPC.FACTORY_LOOK_VIEW, look.view));
+  ipcMain.handle(IPC.FACTORY_LOOK_SET, wrapHandler(IPC.FACTORY_LOOK_SET, look.set));
+  ipcMain.handle(IPC.FACTORY_LOOK_NOW, wrapHandler(IPC.FACTORY_LOOK_NOW, look.lookNow));
+  ipcMain.handle(IPC.FACTORY_LOOK_DISMISS, wrapHandler(IPC.FACTORY_LOOK_DISMISS, look.dismiss));
+  ipcMain.handle(IPC.FACTORY_LOOK_START, wrapHandler(IPC.FACTORY_LOOK_START, look.start));
+  ipcMain.handle(IPC.FACTORY_LOOK_CLEAR_DRAFT, wrapHandler(IPC.FACTORY_LOOK_CLEAR_DRAFT, look.clearDraft));
 
   ipcMain.handle(IPC.FACTORY_BOT_PICK_AVATAR, wrapHandler(IPC.FACTORY_BOT_PICK_AVATAR, factoryBotPickAvatarHandler(getWindow)));
 
