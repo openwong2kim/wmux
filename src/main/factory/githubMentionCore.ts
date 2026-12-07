@@ -28,6 +28,8 @@ export interface MentionCursor {
   seen: number[];
   /** ISO time of the baseline: nothing created before it ever counts. */
   floor?: string;
+  /** The last read was cut at the page cap: the next starts at `at`, with no overlap. */
+  noOverlap?: boolean;
 }
 
 export interface RawComment {
@@ -79,7 +81,7 @@ export function mentionSince(cursor: MentionCursor): string {
 
 /** The cursor less the overlap, never before the baseline. Pure. */
 function readFloor(cursor: MentionCursor): number {
-  const back = Date.parse(cursor.at) - MENTION_LIMITS.OVERLAP_MS;
+  const back = Date.parse(cursor.at) - (cursor.noOverlap ? 0 : MENTION_LIMITS.OVERLAP_MS);
   const base = cursor.floor ? Date.parse(cursor.floor) : NaN;
   return Number.isFinite(base) ? Math.max(back, base) : back;
 }

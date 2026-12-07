@@ -51,21 +51,30 @@ export function mentionableBot(bot: Pick<BotProfile, 'engine' | 'repo'>): boolea
   return !!normalizeRepoKey(bot.repo?.repoKey) && botEngineGatesTools(bot.engine) && !isOwnHermesEngine(bot.engine);
 }
 
+/** Whether a repository key's host is GitHub's by name (github.com, *.ghe.com,
+ *  a `github` label): the watch reads GitHub only. Main passes its own rule,
+ *  which also knows GitHub Enterprise hosts the CLI is signed in to. Pure. */
+export function githubByName(repoKey: string): boolean {
+  const host = repoKey.split('/')[0] ?? '';
+  return host === 'github.com' || host.endsWith('.ghe.com') || /(?:^|\.)github(?:\.|$)/.test(host);
+}
+
 export type HandleState =
   | { kind: 'handle'; handle: string }
-  | { kind: 'none'; reason: 'no-repo' | 'engine' | 'no-slug' | 'clash' };
+  | { kind: 'none'; reason: 'no-repo' | 'forge' | 'engine' | 'no-slug' | 'clash' };
 
 type HandleBot = Pick<BotProfile, 'id' | 'name' | 'engine' | 'repo' | 'createdAt'>;
 
 /** Each bot's handle state over every bot (enabled or not): a clash on one
  *  repository goes to the oldest bot (createdAt, then id). Pure. */
-export function botHandles(bots: readonly HandleBot[]): Map<string, HandleState> {
+export function botHandles(bots: readonly HandleBot[], github: (repoKey: string) => boolean = githubByName): Map<string, HandleState> {
   const out = new Map<string, HandleState>();
   const taken = new Map<string, string>();
   const ordered = [...bots].sort((a, b) => (a.createdAt - b.createdAt) || a.id.localeCompare(b.id));
   for (const b of ordered) {
     const repo = normalizeRepoKey(b.repo?.repoKey);
     if (!repo) { out.set(b.id, { kind: 'none', reason: 'no-repo' }); continue; }
+    if (!github(repo)) { out.set(b.id, { kind: 'none', reason: 'forge' }); continue; }
     const slug = handleSlug(b.name);
     if (!slug) { out.set(b.id, { kind: 'none', reason: 'no-slug' }); continue; }
     const key = `${repo} ${slug}`;

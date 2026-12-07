@@ -2592,6 +2592,7 @@ export const pl = {
   'room.access.mentioned': "wspomniał(a) go w komentarzu do",
   'botsPage.askers.mention': "Wspomnij go w komentarzu w jego repozytorium:",
   'botsPage.askers.noHandle.no-repo': "Komentarze mogą go wspominać, gdy będzie miał repozytorium.",
+  'botsPage.askers.noHandle.forge': "Komentarze nie mogą go wspominać: wmux czyta komentarze tylko w repozytoriach GitHub.",
   'botsPage.askers.noHandle.engine': "Komentarze nie mogą go wspominać: jego silnik nie potrafi wstrzymać narzędzi przy tekście z zewnątrz.",
   'botsPage.askers.noHandle.no-slug': "Komentarze nie mogą go wspominać: w jego nazwie nie ma liter ani cyfr na uchwyt.",
   'botsPage.askers.noHandle.clash': "Komentarze nie mogą go wspominać: starszy bot w tym repozytorium ma ten sam uchwyt. Zmień nazwę jednego z nich.",

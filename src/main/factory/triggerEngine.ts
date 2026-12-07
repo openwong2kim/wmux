@@ -37,6 +37,7 @@ import { askerGranted, askerIdentity, askersGateEveryAuthor, isDefaultAskers } f
 import { GOOGLE_RULE_BATCH, heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import { MENTION_BATCH, mentionableBot } from '../../shared/githubMention';
 import type { MentionWatch } from './githubMentionWatch';
+import type { FactAppendResult } from './factLog';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
 import { factAddressee, type Fact, type FactDraft, type FactFilter, type FactKind } from '../../shared/facts';
@@ -54,6 +55,8 @@ import { isGitlabRepoKey, trustedAuthorsOn } from '../github/hostLane';
 export interface FactLogApi {
   /** null = deduplicated or refused */
   append(draft: FactDraft): Fact | null;
+  /** The same, saying why nothing was written (factLog.ts). */
+  appendResult?(draft: FactDraft): FactAppendResult;
   subscribe(fn: (f: Fact) => void): () => void;
   readSince(cursor: string | null, filter?: FactFilter, limit?: number): { facts: Fact[]; cursor: string | null };
 }
@@ -311,10 +314,11 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
 /** Whether one fact of a queued facts wake is no longer the bot's to take:
  *  it is of the trigger's kind and now fails the asker check alone (the
  *  owner narrowed who can ask while it waited). Pure. */
-export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'> & Partial<Pick<BotProfile, 'engine' | 'repo'>>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
   // A comment that named the bot is checked again in every mode, the default
   // too; with the owner's login unknown only its asker check can let it run.
-  if (fact.kind === 'mention.received') return trigger.kind === fact.kind && !mentionAllowed(bot, fact, trust);
+  // A bot moved to another repository (or engine) since no longer takes it.
+  if (fact.kind === 'mention.received') return trigger.kind === fact.kind && (!mentionTrigger(bot, fact) || !mentionAllowed(bot, fact, trust));
   if (ownLoginFor(fact, trust) === null) return false;
   // A bot on the default list runs what it queued, as it always did; and no
   // fact is refused while the owner's login is not known yet.
@@ -358,8 +362,10 @@ export function mentionAllowed(bot: Pick<BotProfile, 'askers'>, fact: Fact, trus
 /** A mention's trigger: only the bot it names (a directed fact), on an
  *  engine that holds its tools back, batched per thread; never a profile
  *  trigger. Pure. */
-export function mentionTrigger(bot: Pick<BotProfile, 'id' | 'engine' | 'repo'>, fact: Fact): BotTrigger | null {
-  if (fact.kind !== 'mention.received' || fact.ref?.botId !== bot.id || !mentionableBot(bot)) return null;
+export function mentionTrigger(bot: Pick<BotProfile, 'id'> & Partial<Pick<BotProfile, 'engine' | 'repo'>>, fact: Fact): BotTrigger | null {
+  if (fact.kind !== 'mention.received' || fact.ref?.botId !== bot.id || !bot.engine || !mentionableBot({ engine: bot.engine, repo: bot.repo })) return null;
+  // Only for the repository the bot is on now.
+  if (normalizeRepoKey(fact.repoKey) !== normalizeRepoKey(bot.repo?.repoKey)) return null;
   return { kind: fact.kind, filter: { authorTrusted: true }, batch: { ...MENTION_BATCH } };
 }
 

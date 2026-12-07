@@ -67,6 +67,14 @@ describe('MentionWatch', () => {
     await m.w.tick();
     expect(read.mock.calls.map((c) => c[4])).toEqual([1, 2]);
     expect(m.appended).toHaveLength(1);
+    // A read cut at the page cap goes on without the overlap.
+    const capped = make({ read: vi.fn(async () => ({ ok: true as const, value: page1 })) });
+    await capped.w.tick();
+    capped.setNow(T0 + 120_000);
+    await capped.w.tick();
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'm.json'), 'utf8')).repos[REPO];
+    expect(saved.noOverlap).toBe(true);
+    capped.w.stop();
     m.w.stop();
   });
 

@@ -53,6 +53,8 @@ describe('parseMentions and handles', () => {
     expect(h.get(old.id)).toEqual({ kind: 'handle', handle: 'reviewer' });
     expect(h.get(young.id)).toEqual({ kind: 'none', reason: 'clash' });
     expect(h.get(pty.id)).toEqual({ kind: 'none', reason: 'engine' });
+    const lab = bot({ id: 'bot-00000004', name: 'Lab', repo: { repoKey: 'gitlab.com/acme/widgets', repoPath: '/g' } });
+    expect(botHandles([lab]).get(lab.id)).toEqual({ kind: 'none', reason: 'forge' });
   });
   it('keeps the payload under the fact log\'s cap', () => {
     const p = mentionPayload({ author: 'a', url: 'https://x', ask: 'x', body: '"\n'.repeat(5000), at: 1 });
@@ -131,6 +133,10 @@ describe('the gate', () => {
     expect(matchingTrigger(bot({ id: 'bot-0000000b' }), fact('trusty'), trust)).toBeNull();
     expect(matchingTrigger(bot(), fact('stranger'), trust)).toBeNull();
     expect(mentionTrigger(bot({ engine: { kind: 'claude-pty' } }), fact('trusty'))).toBeNull();
+    // A bot moved to another repository no longer takes the old one's mention, queued or not.
+    const moved = bot({ repo: { repoKey: 'github.com/acme/other', repoPath: '/o' } });
+    expect(mentionTrigger(moved, fact('trusty'))).toBeNull();
+    expect(factAuthorRefused(moved, { kind: 'mention.received' }, fact('trusty'), trust)).toBe(true);
     expect(mentionAllowed(bot(), { ...fact('trusty'), actor: { kind: 'human' } } as Fact, trust)).toBe(false);
   });
   it('re-checks a queued mention in the default mode too', () => {
