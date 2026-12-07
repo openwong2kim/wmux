@@ -29,4 +29,5 @@ import '../pipe/handlers/workerResume.rpc';
 import '../pipe/handlers/workerMessage.rpc';
 import './botWorkflowModule';
 import '../pipe/handlers/memory.rpc';
+import '../pipe/handlers/look.rpc';
 import './botCommandModule';

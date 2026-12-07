@@ -38,6 +38,7 @@ import { ROOM_RPC } from './room';
 import { COMMANDER_TEARDOWN_DENY } from './commanderSurface';
 import { BOT_APPROVAL_RPC } from './botApproval';
 import { BOT_SECRET_RPC } from './botSecret';
+import { LOOK_RPC } from './botLookAround';
 import { ROUTINE_RPC } from './botRoutine';
 import { WORKFLOW_RPC } from './botWorkflow';
 import { BOT_SKILL_RPC } from './botSkill';
@@ -137,6 +138,7 @@ export const BOT_TOOL_RPC = {
   skill_propose: [BOT_SKILL_RPC.propose],
   skill_read: [BOT_SKILL_RPC.read],
   memory_update: [BOT_MEMORY_RPC.update],
+  look_suggest: [LOOK_RPC.suggest],
 } as const satisfies Readonly<Record<string, readonly [RpcMethod, ...RpcMethod[]]>>;
 
 export type BotToolName = keyof typeof BOT_TOOL_RPC;
@@ -178,6 +180,36 @@ export const GUEST_SAFE_RPC: ReadonlySet<string> = new Set<string>([
  *  wmux tools (room.post). */
 export const GUEST_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>();
 
+/** What a bot may call in a look around (main/factory/wakeTaint.ts
+ *  lookGate): reads of its room, its repository and this workspace, and
+ *  look_suggest. RpcRouter refuses every other method there, so a look
+ *  cannot post, hand off, ask, start or message workers, request
+ *  approvals, write memory, routines, skills or verdicts. */
+export const LOOK_SAFE_RPC: ReadonlySet<string> = new Set<string>([
+  ...BOT_BASE_RPC,
+  ROOM_RPC.read,
+  ROOM_RPC.search,
+  BOT_RPC.list,
+  ROUTINE_RPC.list,
+  WORKFLOW_RPC.read,
+  BOT_SKILL_RPC.read,
+  FACTORY_READ_RPC.prRead,
+  FACTORY_READ_RPC.issueRead,
+  FACTORY_READ_RPC.ciRead,
+  FACTORY_READ_RPC.verdictRead,
+  BOT_APPROVAL_RPC.list,
+  FACT_RPC.poll,
+  LOOK_RPC.suggest,
+]);
+
+/** The engine's built-in tools a look may use (ClaudeSdkAdapter's per-call
+ *  gate), inside the bot's repository only (botRepoRead.ts); the repository
+ *  git server's git_show and git_diff pass by name (isBotRepoGitTool). */
+export const LOOK_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>(['Read', 'Grep', 'Glob']);
+
+/** What a look is told when a call is refused. */
+export const LOOK_TURN_SURFACE_REFUSAL = 'looking around can only read; suggest this as a next step with look_suggest instead';
+
 /** What RpcRouter answers a bot call refused by GUEST_SAFE_RPC. */
 export const GUEST_TURN_SURFACE_REFUSAL = 'this turn comes from an external guest\'s message (or wmux cannot tell where it came from); in such a turn a bot talks in its room and reads what the turn may see, and nothing else; tell the owner what you would do';
 
@@ -213,6 +245,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request',
   // feed
   'fact_poll',
+  // a look around's suggestions (a look turn only)
+  'look_suggest',
 ];
 
 /** Every bot fan-out preset (all Claude). */
@@ -297,8 +331,8 @@ export interface BotRefusal {
   bot: BotBinding;
   method: string;
   /** `guest`: the method is not in GUEST_SAFE_RPC and the bot's wake is not
-   *  known clean. */
-  reason: 'teardown' | 'surface' | 'guest';
+   *  known clean. `look`: not in LOOK_SAFE_RPC, in a look around. */
+  reason: 'teardown' | 'surface' | 'guest' | 'look';
 }
 
 // ── Typed refusals of factory RPC handlers ──────────────────────────────────

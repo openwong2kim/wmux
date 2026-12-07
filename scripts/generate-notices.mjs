@@ -823,7 +823,15 @@ const BORROWED_SOURCES = [
       '  the export, the file read back before it is kept, and a bot added from\n' +
       '  one arriving with nothing attached and its automations off.\n' +
       '  Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and\n' +
-      '  src/main/factory/botPackage.ts.',
+      '  src/main/factory/botPackage.ts.\n' +
+      '- From src/shared/bots/bot-look-around.ts,\n' +
+      '  src/main/bots/bot-look-around-schedule.ts,\n' +
+      '  src/main/bots/bot-look-around-state.ts and\n' +
+      '  src/main/bots/bot-look-around-policy.ts: a bot that looks around on a\n' +
+      '  schedule of local times, read-only, and leaves at most five suggestions\n' +
+      '  (title, why, ask, link), with dismissals and expiry; what a look may\n' +
+      '  call. Retargeted onto wmux wakes, RpcRouter and the bot tool gate. wmux\n' +
+      '  files: src/shared/botLookAround.ts and src/main/factory/lookAround.ts.',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');

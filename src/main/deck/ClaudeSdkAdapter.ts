@@ -37,7 +37,7 @@ import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOut
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
-import { guestGateProvenance, runningWakeAttended } from '../factory/wakeTaint';
+import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_EXEC_TOOLS, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
 import { BOT_COMMAND_REVIEWER_LIMITS, BotCommandReviewer, sdkReviewerAsk } from '../factory/botCommandReviewer';
 import { UNSETTABLE_ENV_NAME, botSandboxSettings, type BotExecSupport } from '../factory/botExecSandbox';
@@ -45,7 +45,7 @@ import { botCommandRulesFor, botCommandsEnabled } from '../factory/botCommandRul
 import { claudeNotFoundMessage } from '../factory/engineError';
 import type { BotClaudeAuth } from '../factory/claudeApiKey';
 import type { BotBinding } from '../../shared/bot';
-import { GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
+import { GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
 import { evaluateCommanderToolPermission } from './commanderToolSandbox';
 import { BotToolGuard, botToolNamingRule } from './botToolGuard';
 import { COMMANDER_MODE_ARG, COMMANDER_TOOL_SURFACE, COMMANDER_ONLY_TOOLS } from '../../shared/commanderSurface';
@@ -1376,17 +1376,25 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  (RpcRouter's GUEST_SAFE_RPC). */
   private applyGuestToolGate(options: Record<string, unknown>): void {
     const botId = this.bot?.binding.botId ?? '';
-    const refused = (toolName: string): boolean =>
-      !toolName.startsWith('mcp__wmux__') && !GUEST_SAFE_BUILTIN_TOOLS.has(toolName) && guestGateProvenance(botId) !== false;
-    const reason = `wmux: ${GUEST_TURN_SURFACE_REFUSAL}`;
+    // Why a built-in tool is refused now, or null. A wmux tool is decided by
+    // RpcRouter (GUEST_SAFE_RPC, LOOK_SAFE_RPC) on every call.
+    const refusal = (toolName: string): string | null => {
+      if (toolName.startsWith('mcp__wmux__')) return null;
+      if (!GUEST_SAFE_BUILTIN_TOOLS.has(toolName) && guestGateProvenance(botId) !== false) return `wmux: ${GUEST_TURN_SURFACE_REFUSAL}`;
+      // A look around: reads in its repository only, and its git server.
+      if (lookGate(botId) && !LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && !isBotRepoGitTool(toolName)) return `wmux: ${LOOK_TURN_SURFACE_REFUSAL}`;
+      return null;
+    };
     const inner = options.canUseTool as ((toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => Promise<unknown>) | undefined;
     options.canUseTool = async (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => {
-      if (refused(toolName)) return { behavior: 'deny' as const, message: reason };
+      const why = refusal(toolName);
+      if (why) return { behavior: 'deny' as const, message: why };
       return inner ? inner(toolName, input, ...rest) : { behavior: 'deny' as const, message: 'bots act only through their wmux tools' };
     };
-    const gate = async (hookInput: { tool_name?: string }) => (refused(hookInput.tool_name ?? '')
-      ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }
-      : {});
+    const gate = async (hookInput: { tool_name?: string }) => {
+      const why = refusal(hookInput.tool_name ?? '');
+      return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } } : {};
+    };
     const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
     options.hooks = { ...hooks, PreToolUse: [{ hooks: [gate] }, ...(hooks.PreToolUse ?? [])] };
   }
@@ -1459,7 +1467,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       this._turnExec = false;
       try {
         const support = this.bot.exec ? await this.bot.exec() : null;
-        this._turnExec = support?.ok === true && botCommandsEnabled(this.bot.binding.botId);
+        // A look around registers no commands at all (Bash, Write, Edit).
+        this._turnExec = support?.ok === true && botCommandsEnabled(this.bot.binding.botId) && !lookGate(this.bot.binding.botId);
         this._turnExecVersion = support?.ok ? support.version : '';
       } catch {
         this._turnExec = false;

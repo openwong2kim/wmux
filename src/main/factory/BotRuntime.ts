@@ -44,6 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
+import { LOOK_LIMITS } from '../../shared/botLookAround';
 import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
@@ -71,6 +72,7 @@ import {
   rosterEntry,
   taskIdOfFactId,
   type WakeHandoffSummary,
+  type WakeLookContext,
   type WakePromptInput,
   type WakePromptThread,
   type WakeRosterEntry,
@@ -289,6 +291,12 @@ function runningTurn(item: WakeItem, startedAt: number): RunningTurn {
  *  the same name wins. */
 export interface BotRuntimePorts {
   systemPrompt?: (profile: BotProfile) => string;
+  /** A look around ended (main/factory/lookAround.ts): its suggestions are
+   *  kept on `done`, dropped otherwise; `engine` and `failed` count toward
+   *  turning it off. */
+  lookEnded?: (botId: string, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number) => void;
+  /** A look around's prompt context (main/factory/lookAround.ts). */
+  lookContext?: (botId: string) => WakeLookContext | null;
   resolveFacts?: (ids: readonly string[]) => Fact[];
   resolveHandoff?: (handoffId: string) => WakeHandoffSummary | null;
   /** The newest `n` cards of a room thread, oldest first, and whether older
@@ -973,7 +981,12 @@ export class BotRuntime {
     // Bots with work, most urgent next item first.
     const ready: Array<{ profile: BotProfile; item: WakeItem }> = [];
     for (const botId of this.deps.queue.botsWithQueued()) {
-      if (this.running.has(botId)) continue;
+      if (this.running.has(botId)) {
+        // The owner first: their message waiting stops a running look.
+        const run = this.running.get(botId);
+        if (run && !run.interrupted && run.item.reason.kind === 'look' && this.deps.queue.next(botId)?.reason.kind === 'human') this.interrupt(botId);
+        continue;
+      }
       const profile = this.deps.store.get(botId);
       if (!profile || !profile.enabled) {
         this.deps.queue.dropAllFor(botId, 'bot_disabled');
@@ -1327,7 +1340,16 @@ export class BotRuntime {
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
-    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true });
+    let look: WakeLookContext | null | undefined;
+    if (item.reason.kind === 'look') {
+      try {
+        look = ports.lookContext?.(profile.id) ?? null;
+      } catch (err) {
+        console.warn(`[factory] the look context of ${profile.id} could not be read: ${String(err)}`);
+        look = null;
+      }
+    }
+    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -1341,8 +1363,10 @@ export class BotRuntime {
     // (LiveSession.ephemeral): the bot's own conversation never holds a
     // guest's words.
     const guestWake = this.wakeGuest(item) !== false;
-    // So does a wake that carries someone's mail or meeting (googleWake).
-    const ownConversation = guestWake || this.googleWake(item);
+    // So does a wake that carries someone's mail or meeting (googleWake),
+    // and a look around: what it reads never marks the bot's conversation.
+    const look = item.reason.kind === 'look';
+    const ownConversation = guestWake || this.googleWake(item) || look;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
     try {
@@ -1430,7 +1454,8 @@ export class BotRuntime {
       // My Hermes is not shown photos: the adapter says one was sent.
       const photos = this.wakePhotos(profile, item);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
-      const result = await this.drive(s.live, prompt, profile.budget.turnTimeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
+      const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
+      const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
       // A failed turn that reached the model cost as much as a finished one.
       if (result.costUsd !== undefined) {
         const usd = result.costUsd;
@@ -1495,6 +1520,13 @@ export class BotRuntime {
     } finally {
       releaseWakeHold(botId);
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
+      if (look) {
+        try {
+          ports.lookEnded?.(botId, item, outcome, turnStartedAt);
+        } catch (err) {
+          console.warn(`[factory] the end of look ${item.id} was not recorded: ${String(err)}`);
+        }
+      }
       this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true);
     }
   }

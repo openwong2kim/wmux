@@ -21158,6 +21158,14 @@ Adapted from its source at commit 0d01757c8:
   one arriving with nothing attached and its automations off.
   Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and
   src/main/factory/botPackage.ts.
+- From src/shared/bots/bot-look-around.ts,
+  src/main/bots/bot-look-around-schedule.ts,
+  src/main/bots/bot-look-around-state.ts and
+  src/main/bots/bot-look-around-policy.ts: a bot that looks around on a
+  schedule of local times, read-only, and leaves at most five suggestions
+  (title, why, ask, link), with dismissals and expiry; what a look may
+  call. Retargeted onto wmux wakes, RpcRouter and the bot tool gate. wmux
+  files: src/shared/botLookAround.ts and src/main/factory/lookAround.ts.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

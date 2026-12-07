@@ -291,3 +291,59 @@ describe('the guest gate: a wake not known clean reaches only GUEST_SAFE_RPC', (
     }
   });
 });
+
+describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
+  const reads = ['pr.read', 'issue.read', 'ci.read', 'room.read', 'fact.poll', 'botApproval.list', 'look.suggest'] as const;
+  beforeEach(() => {
+    wire('enforce');
+    for (const method of [...reads, 'memory.update', 'routine.set', 'skill.propose', 'botApproval.request', 'bot.workerMessage', 'bot.resumeWorker', 'handoff.send'] as RpcMethod[]) {
+      router.register(method, async (_params, ctx) => {
+        seen.push({ method, ctx });
+        return { ok: true };
+      });
+    }
+  });
+  afterEach(() => {
+    setWakeTaint(null);
+    expectWakeTaint(false);
+  });
+  const item = (reason: WakeItem['reason']): WakeItem => ({ id: 'w-look', botId: VERIFIER.botId, workspaceId: 'ws-v', reason, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' });
+  const tracker = (running: () => WakeItem | null): void => {
+    const runningWake = () => { const it = running(); return it ? { item: it, startedAt: 1 } : null; };
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+  };
+
+  it('reads and suggests; every write, worker, memory and approval call is refused and reported', async () => {
+    tracker(() => item({ kind: 'look', slot: 1 }));
+    const refusals: BotRefusal[] = [];
+    const off = router.onBotRefused((r) => refusals.push(r));
+    const token = mintBotToken(VERIFIER);
+    const writes = ['room.post', 'handoff.send', 'task.fanout.start', 'bot.workerMessage', 'bot.resumeWorker', 'memory.update', 'routine.set', 'skill.propose', 'botApproval.request', 'verify.recordVerdict', 'plan.propose', 'bot.setJob'];
+    try {
+      for (const method of reads) {
+        const res = await call(method, token);
+        expect(res, method).toMatchObject({ ok: true });
+      }
+      for (const method of writes) {
+        const res = await call(method, token);
+        expect(res.ok, method).toBe(false);
+        if (!res.ok) expect(res.error).toContain('looking around can only read');
+      }
+      expect(seen.map((x) => x.method)).toEqual([...reads]);
+      expect(refusals.map((r) => [r.method, r.reason])).toEqual(writes.map((m) => [m, 'look']));
+    } finally {
+      off();
+      revokeCommanderToken(token);
+    }
+  });
+
+  it('the same bot in an owner turn is not gated by it', async () => {
+    tracker(() => item({ kind: 'human', text: 'hi', source: 'desktop' }));
+    const token = mintBotToken(VERIFIER);
+    try {
+      expect(await call('memory.update', token)).toMatchObject({ ok: true });
+    } finally {
+      revokeCommanderToken(token);
+    }
+  });
+});

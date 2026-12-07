@@ -21,8 +21,10 @@ export type WakeReason =
    *  coordinator, so its closing text is not posted (BotRuntime.ts): it
    *  speaks with room_post or not at all. `roomAnswerer`, on such a wake:
    *  the room's oldest bot, which answers a greeting or a question to
-   *  everyone when no other bot's job covers it. */
-  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string }
+   *  everyone when no other bot's job covers it. `suggestion`: the owner
+   *  sent a look-around suggestion's words (Start): they came from what the
+   *  bot read, so the wake is outside-tainted (wakeTaint.ts). */
+  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string }
   | { kind: 'schedule'; scheduleId: string }
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`
@@ -36,6 +38,9 @@ export type WakeReason =
   /** The first wake of a bot the owner just added: greet and ask what
    *  to do, with choices (ask_person options). Enqueued once, by main. */
   | { kind: 'intro' }
+  /** A look around (shared/botLookAround.ts): a read-only turn the bot's
+   *  schedule queued for `slot` (ms), or the owner's Look now (`now`). */
+  | { kind: 'look'; slot: number; now?: true }
   /** A worker slot freed for a fan-out the bot started while every slot was
    *  in use (main/factory/heldFanouts.ts): `args` are the fanout_start
    *  arguments it sent (absent when they were too long to keep), for the bot
@@ -56,7 +61,7 @@ export type WakeReason =
 /** The reason kind of the wake a held fan-out was asked in. */
 export type HeldWakeKind = Exclude<WakeReason['kind'], 'held_fanout'>;
 
-const HELD_WAKE_KINDS: Record<HeldWakeKind, true> = { facts: true, human: true, handoff: true, manual: true, schedule: true, routine: true, mention: true, intro: true, guest: true };
+const HELD_WAKE_KINDS: Record<HeldWakeKind, true> = { facts: true, human: true, handoff: true, manual: true, schedule: true, routine: true, mention: true, intro: true, guest: true, look: true };
 
 /** Whether a stored value is a held fan-out's asking wake kind. Pure. */
 export function isHeldWakeKind(v: unknown): v is HeldWakeKind {
@@ -87,6 +92,8 @@ export function wakeReasonDedupeKey(r: WakeReason): string | null {
     case 'routine': return `routine:${r.routineId}:${r.dueAt}`;
     case 'mention': return `mention:${r.cardId}`;
     case 'intro': return 'intro';
+    // One look waits at a time: a second Look now or slot joins it.
+    case 'look': return 'look';
     case 'held_fanout': return `held_fanout:${r.heldId}`;
     case 'guest': return `guest:${r.cardId}`;
     default: return null;

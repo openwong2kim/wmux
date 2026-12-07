@@ -884,6 +884,8 @@ export type RpcMethod =
   | 'skill.read'
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
   | 'memory.update'
+  // A look around's suggestion (shared/botLookAround.ts): a look turn only.
+  | 'look.suggest'
   // Task lifecycle on the pipe (pipe/handlers/worktask.rpc.ts) — the half of
   // fan-out that finishes a task. Local-origin only, owner-scoped against
   // `task.mission.list`, and `task.close` / `task.pr` additionally raise a
@@ -1242,6 +1244,7 @@ export const ALL_RPC_METHODS = [
   'skill.propose',
   'skill.read',
   'memory.update',
+  'look.suggest',
   'task.gate.run',
   'task.gate.cancel',
   'task.adopt',

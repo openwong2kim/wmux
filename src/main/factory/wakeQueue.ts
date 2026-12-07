@@ -123,6 +123,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.lead !== undefined && r.lead !== true) return null;
       if (r.roomWide !== undefined && r.roomWide !== true) return null;
       if (r.roomAnswerer !== undefined && !boundedId(r.roomAnswerer)) return null;
+      if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
       return {
         kind: 'human',
         text: r.text,
@@ -133,6 +134,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.lead === true ? { lead: true as const } : {}),
         ...(r.roomWide === true ? { roomWide: true as const } : {}),
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
+        ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
       };
     }
     case 'schedule':
@@ -147,6 +149,8 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         : null;
     case 'intro':
       return { kind: 'intro' };
+    case 'look':
+      return Number.isSafeInteger(r.slot) && (r.now === undefined || r.now === true) ? { kind: 'look', slot: r.slot as number, ...(r.now === true ? { now: true as const } : {}) } : null;
     case 'guest': {
       if (!isGuestId(r.guestId) || !boundedId(r.cardId)) return null;
       const guestName = sanitizeGuestName(r.guestName);
