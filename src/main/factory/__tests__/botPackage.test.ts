@@ -54,6 +54,14 @@ describe('export', () => {
     expect(built.preview.refusal).toMatch(/skill triage-notes holds a key/);
   });
 
+  it('refuses a key in a trigger label and an export over the byte limit', () => {
+    const key = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
+    expect(buildBotPackage(bot({ triggers: [{ kind: 'issue.labelled', filter: { labelsAny: [key] } }] }), [], library).preview.refusal).toMatch(/label/);
+    const wide = '가'.repeat(5000);
+    const skills = Array.from({ length: 20 }, (_, i) => ({ name: `s-${i}`, files: { content: SKILL.replace('triage-notes', `s-${i}`), references: [{ name: 'a.md', content: wide }, { name: 'b.md', content: wide }] } }));
+    expect(buildBotPackage(bot(), skills, library).preview.refusal).toMatch(/too large/);
+  });
+
   it('exports a My Hermes bot as Claude and says so', () => {
     const built = buildBotPackage(bot({ engine: { kind: 'acp', command: 'hermes', args: ['-p', 'me', 'acp'], preset: 'hermes', mode: 'own', profile: 'me' } }), [], []);
     expect(built.ok && built.doc.bot.engine).toEqual({ kind: 'claude-sdk' });
@@ -105,6 +113,12 @@ describe('reading a file', () => {
     expect(read(doc({}, { triggers: [{ kind: 'issue.opened', filter: 'everyone' }] }))).toMatchObject({ ok: false });
   });
 
+  it('refuses a key in a trigger label, or in a skill it would otherwise leave out', () => {
+    const key = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
+    expect(read(doc({}, { triggers: [{ kind: 'issue.labelled', filter: { labelsAny: [key] } }] }))).toMatchObject({ ok: false, code: 'refused' });
+    expect(read(doc({ skills: [{ name: 'Bad Name!', skill: `nothing valid ${key}`, references: [] }] }))).toMatchObject({ ok: false, code: 'refused' });
+  });
+
   it('drops a repoKey or botIdNot a trigger carries, and caps the skills at what can wait', () => {
     const r = read(doc({ skills: Array.from({ length: 22 }, (_, i) => ({ name: `s-${i}`, skill: SKILL.replace('triage-notes', `s-${i}`), references: [] })) }, { triggers: [{ kind: 'pr.opened', filter: { repoKey: 'evil/repo', botIdNot: 'bot-1' } }] }));
     expect(r.ok && r.doc.bot.triggers).toEqual([{ kind: 'pr.opened' }]);
@@ -151,6 +165,18 @@ describe("the owner's Add", () => {
     expect(create.mock.calls[0][0]).toMatchObject({ workspaceId: 'ws-2', enabled: false, fromFile: true, triggers: [{ kind: 'pr.opened' }] });
     expect(create.mock.calls[0][0]).not.toHaveProperty('repo');
     expect(offer.mock.calls[0][1]).toEqual([{ name: 'triage-notes', content: SKILL, references: [] }]);
+  });
+
+  it('switches the new bot off for shared connections, and takes it back when that fails', () => {
+    const create = vi.fn(() => ({ ok: true as const, bot: { ...bot(), id: 'bot-99999999' } }));
+    const optOut = vi.fn(() => true);
+    expect(addBotFromPackage({ create } as never, docOf(), 'ws-2', () => 0, optOut)).toMatchObject({ ok: true });
+    expect(optOut).toHaveBeenCalledWith('bot-99999999');
+    const remove = vi.fn();
+    const offer = vi.fn(() => 1);
+    expect(addBotFromPackage({ create } as never, docOf(), 'ws-2', offer, () => false, remove)).toMatchObject({ ok: false });
+    expect(remove).toHaveBeenCalledWith('bot-99999999');
+    expect(offer).not.toHaveBeenCalled();
   });
 
   it('keeps the bot when its skills cannot be offered', () => {

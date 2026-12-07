@@ -116,10 +116,16 @@ export function buildBotPackage(
     notIncluded,
   };
   const sec = checks.storedSecret;
+  const labels = doc.bot.triggers.flatMap((t) => t.filter?.labelsAny ?? []);
+  const model = doc.bot.engine.kind === 'claude-sdk' ? doc.bot.engine.model : undefined;
+  const text = `${JSON.stringify(doc, null, 2)}\n`;
   const refusal = keyIn(doc.bot.name, 'Its name', sec)
+    ?? labels.map((l) => keyIn(l, 'A trigger\'s label', sec)).find(Boolean)
+    ?? (model ? keyIn(model, 'Its model', sec) : null)
     ?? (job ? keyIn(job, 'Its job', sec) : null)
     ?? outSkills.map((s) => keyIn(s.skill, `The skill ${s.name}`, sec) ?? s.references.map((r) => keyIn(r.text, `The reference ${r.name} of skill ${s.name}`, sec)).find(Boolean) ?? null).find(Boolean)
-    ?? (JSON.stringify(doc).length > BOT_PACKAGE_LIMITS.BYTES - 4096 ? 'It is too large for a bot file; archive some skills, then export again.' : null)
+    // Bytes as written (UTF-8), not characters.
+    ?? (Buffer.byteLength(text, 'utf8') > BOT_PACKAGE_LIMITS.BYTES ? 'It is too large for a bot file; archive some skills, then export again.' : null)
     ?? null;
   if (refusal) return { ok: false, preview: { ...preview, refusal } };
   return { ok: true, doc, preview };
@@ -208,6 +214,16 @@ export function readBotPackage(
   if (b.recipe !== undefined && !recipe) notIncluded.push('Its recipe');
   const avatar = raw.avatar === undefined ? undefined : parseBotAvatar(raw.avatar) ?? undefined;
   if (raw.avatar !== undefined && !avatar) notIncluded.push('Its picture (not a valid picture)');
+
+  // A key anywhere refuses the file, before anything is left out.
+  const hasKey = (v: unknown): boolean => typeof v === 'string' && scanBotText(v).some((f) => f.kind === 'secret');
+  for (const t of triggers) if ((t.filter?.labelsAny ?? []).some(hasKey)) return { ok: false, code: 'refused', message: 'A trigger\'s label holds a key, so this file is not added.' };
+  if (hasKey(engine.kind === 'claude-sdk' ? engine.model : undefined)) return { ok: false, code: 'refused', message: 'Its model holds a key, so this file is not added.' };
+  for (const s of Array.isArray(raw.skills) ? raw.skills : []) {
+    if (!isObj(s)) continue;
+    const texts = [s.skill, ...(Array.isArray(s.references) ? s.references.map((r) => (isObj(r) ? r.text : undefined)) : [])];
+    if (texts.some(hasKey)) return { ok: false, code: 'refused', message: `The skill ${typeof s.name === 'string' ? withoutHiddenText(s.name).slice(0, 64) : '(unnamed)'} holds a key, so this file is not added.` };
+  }
 
   const skills: BotPackageSkill[] = [];
   const previewSkills: BotImportPreview['skills'] = [];
@@ -321,6 +337,11 @@ export function addBotFromPackage(
   doc: BotPackageDoc,
   workspaceId: unknown,
   offer: (bot: BotProfile, skills: ReadonlyArray<{ name: string; content: string; references: Array<{ name: string; content: string }> }>) => number,
+  /** Switch the new bot off for every connection shared with every bot, so
+   *  it gets none until the owner ticks one. False: it could not be done. */
+  optOutOfShared: (botId: string) => boolean = () => true,
+  /** Take back a bot whose opt-out failed. */
+  remove: (botId: string) => void = () => undefined,
 ): { ok: true; botId: string; skillsOffered: number; skillsTotal: number } | { ok: false; code: string; message: string } {
   if (!store) return { ok: false, code: 'not_started', message: 'The factory is not running.' };
   if (typeof workspaceId !== 'string' || !workspaceId) return { ok: false, code: 'invalid_argument', message: 'Pick a workspace to add the bot to.' };
@@ -337,6 +358,18 @@ export function addBotFromPackage(
     fromFile: true,
   });
   if (!created.ok) return { ok: false, code: created.code, message: created.message };
+  // Before anything else: a bot that could get a shared connection unasked
+  // is not kept.
+  let opted = false;
+  try {
+    opted = optOutOfShared(created.bot.id);
+  } catch {
+    opted = false;
+  }
+  if (!opted) {
+    remove(created.bot.id);
+    return { ok: false, code: 'write_failed', message: 'The bot could not be kept off the shared connections, so it was not added.' };
+  }
   let skillsOffered = 0;
   try {
     skillsOffered = offer(created.bot, doc.skills.map((sk) => ({ name: sk.name, content: sk.skill, references: sk.references.map((r) => ({ name: r.name, content: r.text })) })));

@@ -81,6 +81,7 @@ export interface BotPackageHandlerDeps {
   pickSave?: (win: BrowserWindow | null, suggested: string) => Promise<string | null>;
   offer?: (bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], fileName: string) => number;
   tokens?: BotPackageTokens;
+  optOut?: (botId: string) => boolean;
 }
 
 function gather(botId: unknown, store: ReturnType<typeof getBotStore>) {
@@ -115,6 +116,11 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
     };
     return offerImportedSkills({ store: getBotSkillStore, approvals: getApprovalService, emit }, { botId: bot.id, workspaceId: bot.workspaceId }, skills, fileName);
+  });
+  const optOut = deps.optOut ?? ((botId: string): boolean => {
+    const lib = getConnectorStore();
+    if (!lib) return true; // no library yet: nothing is shared to get
+    return lib.list().filter((c) => c.scope.kind === 'all').every((c) => lib.setOffForBot(c.id, botId, true).ok);
   });
   type Ev = { sender?: { id?: number } | unknown; senderFrame?: unknown };
   const senderId = (e: Ev): number => (e.sender && typeof (e.sender as { id?: unknown }).id === 'number' ? (e.sender as { id: number }).id : -1);
@@ -165,7 +171,10 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       // Taken before anything awaits: a second Add finds nothing.
       const held = tokens.take(r.token, senderId(e));
       if (!held) return { ok: false, code: 'expired', message: 'Pick the file again: this preview has expired.' };
-      return addBotFromPackage(storeOf(), held.doc, r.workspaceId, (bot, skills) => offer(bot, skills, held.fileName));
+      const store = storeOf();
+      return addBotFromPackage(store, held.doc, r.workspaceId, (bot, skills) => offer(bot, skills, held.fileName), optOut, (botId) => {
+        try { store?.remove(botId); } catch (err) { console.warn(`[factory] the bot added from a file (${botId}) could not be taken back: ${String(err)}`); }
+      });
     },
   };
 }

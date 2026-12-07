@@ -13,7 +13,7 @@ import { useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
-import type { BotTrigger } from '../../../shared/bot';
+import type { BotEngine, BotTemplate, BotTrigger } from '../../../shared/bot';
 import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import type { BotExportPreview, BotExportPreviewResult, BotExportResult, BotImportPickResult, BotImportPreview, BotImportRequest, BotImportResult } from '../../../shared/botPackage';
 import { botWakesOn } from './botSettings';
@@ -158,13 +158,13 @@ export function BotImportButton({ workspaceId, t, onAdded, port: p = getBotPacka
           t={t}
           onCancel={() => setPicked(null)}
           onAdd={() => p.importBot({ token: picked.token, workspaceId }).then((r) => {
+            // A failure stays in the open dialog (BotImportDialog shows it).
+            if (!r.ok) throw new Error(r.message);
             setPicked(null);
-            if (r.ok) {
-              // A toast: the Add form closes behind it.
-              useStore.getState().pushToast({ message: r.skillsOffered < r.skillsTotal ? t('bots.package.addedSome', { offered: r.skillsOffered, total: r.skillsTotal }) : t('bots.package.added'), level: r.skillsOffered < r.skillsTotal ? 'warn' : 'info' });
-              onAdded?.(r.botId);
-            } else setNote(r.message);
-          }, () => setNote(t('bots.package.failed')))}
+            // A toast: the Add form closes behind it.
+            useStore.getState().pushToast({ message: r.skillsOffered < r.skillsTotal ? t('bots.package.addedSome', { offered: r.skillsOffered, total: r.skillsTotal }) : t('bots.package.added'), level: r.skillsOffered < r.skillsTotal ? 'warn' : 'info' });
+            onAdded?.(r.botId);
+          })}
         />
       )}
     </>
@@ -174,6 +174,8 @@ export function BotImportButton({ workspaceId, t, onAdded, port: p = getBotPacka
 export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotImportPreview; t: T; onCancel: () => void; onAdd: () => Promise<void> }): ReactElement {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+  // A failed Add, shown in the dialog that stays open.
+  const [error, setError] = useState<string | null>(null);
   const wakes = botWakesOn(preview.triggers).map((k) => t(k));
   return (
     <Dialog width={560} onClose={onCancel} initialFocusRef={cancelRef} data-testid="bot-import-dialog">
@@ -212,11 +214,12 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
             </Group>
           )}
           <p className="m-0 text-[11px] text-[var(--text-muted)]">{t('bots.package.importNote')}</p>
+          {error && <p role="alert" data-testid="bot-import-error" className="m-0 text-[12px] text-[var(--accent-red)]">{error}</p>}
         </div>
       </DialogBody>
       <DialogFooter>
         <Button ref={cancelRef} size="md" variant="secondary" data-testid="bot-import-cancel" onClick={onCancel}>{t('bots.package.cancel')}</Button>
-        <Button size="md" variant="primary" data-testid="bot-import-add" disabled={busy} onClick={() => { setBusy(true); void onAdd().finally(() => setBusy(false)); }}>{t('bots.package.add')}</Button>
+        <Button size="md" variant="primary" data-testid="bot-import-add" disabled={busy} onClick={() => { setBusy(true); setError(null); void onAdd().catch((err: unknown) => setError(err instanceof Error && err.message ? err.message : t('bots.package.failed'))).finally(() => setBusy(false)); }}>{t('bots.package.add')}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -224,7 +227,7 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
 
 // ── The first turn-on ───────────────────────────────────────────────────────
 
-export function BotFirstOnConfirm({ name, triggers, t, onCancel, onTurnOn }: { name: string; triggers: readonly BotTrigger[]; t: T; onCancel: () => void; onTurnOn: () => void }): ReactElement {
+export function BotFirstOnConfirm({ name, triggers, engine, template, t, onCancel, onTurnOn }: { name: string; triggers: readonly BotTrigger[]; engine: BotEngine; template?: BotTemplate; t: T; onCancel: () => void; onTurnOn: () => void }): ReactElement {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const anyone = wakesOnUntrustedAuthors(triggers);
   return (
@@ -234,6 +237,8 @@ export function BotFirstOnConfirm({ name, triggers, t, onCancel, onTurnOn }: { n
         <div className="flex flex-col gap-1 text-left text-[13px] text-[var(--text-main)]" data-testid="bot-first-on-wakes">
           {botWakesOn(triggers).map((k) => <span key={k}>{t(k)}</span>)}
           {anyone && <span className="text-[var(--text-sub)]">{t('bots.package.firstOnAnyone')}</span>}
+          <span className="mt-1 text-[var(--text-sub)]" data-testid="bot-first-on-engine">{engine.kind === 'claude-sdk' ? (engine.model ? t('bots.package.engineClaudeModel', { model: engine.model }) : t('bots.package.engineClaude')) : t('bots.package.engineHermes')}</span>
+          <span className="text-[var(--text-sub)]">{t('bots.package.template', { template: t(`bots.package.templates.${template ?? 'custom'}`) })}</span>
         </div>
       </DialogBody>
       <DialogFooter>

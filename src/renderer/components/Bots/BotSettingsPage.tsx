@@ -135,7 +135,7 @@ function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: Bot
       <span className="flex-1" />
       {button && <Button size="sm" variant="secondary" data-testid={button.id} disabled={busy} onClick={() => (button.id === 'bots-turn-on-bot' && row.bot.fromFile ? setFirstOn(true) : void run(button.go))}>{t(button.key)}</Button>}
       {firstOn && button && (
-        <BotFirstOnConfirm name={row.bot.name} triggers={row.bot.triggers} t={t} onCancel={() => setFirstOn(false)} onTurnOn={() => { setFirstOn(false); if (update) void run(() => update(row.bot.id, { enabled: true, fromFileConfirmed: true })); }} />
+        <BotFirstOnConfirm name={row.bot.name} triggers={row.bot.triggers} engine={row.bot.engine} template={row.bot.template} t={t} onCancel={() => setFirstOn(false)} onTurnOn={() => { setFirstOn(false); if (update) void run(() => update(row.bot.id, { enabled: true, fromFileConfirmed: true })); }} />
       )}
     </div>
   );

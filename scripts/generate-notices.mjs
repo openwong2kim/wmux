@@ -818,7 +818,8 @@ const BORROWED_SOURCES = [
       '- From src/shared/bots/bot-package.ts,\n' +
       '  src/main/bots/sharing/bot-package-export.ts and\n' +
       '  src/main/bots/bot-package-apply.ts: a bot as one versioned package with\n' +
-      '  every part declared, unknown keys dropped and listed, a key refusing\n' +
+      '  every part declared, unknown root and bot keys dropped and listed,\n' +
+      '  unknown engine keys dropped, a key refusing\n' +
       '  the export, the file read back before it is kept, and a bot added from\n' +
       '  one arriving with nothing attached and its automations off.\n' +
       '  Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and\n' +

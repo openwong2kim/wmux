@@ -21152,7 +21152,8 @@ Adapted from its source at commit 0d01757c8:
 - From src/shared/bots/bot-package.ts,
   src/main/bots/sharing/bot-package-export.ts and
   src/main/bots/bot-package-apply.ts: a bot as one versioned package with
-  every part declared, unknown keys dropped and listed, a key refusing
+  every part declared, unknown root and bot keys dropped and listed,
+  unknown engine keys dropped, a key refusing
   the export, the file read back before it is kept, and a bot added from
   one arriving with nothing attached and its automations off.
   Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and
