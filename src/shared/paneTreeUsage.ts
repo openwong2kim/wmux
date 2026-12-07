@@ -1,0 +1,42 @@
+// Pane tree usage (daemon/health/paneTreeHealth.ts): the memory and process
+// count of each pane's process tree, read by the daemon while this machine's
+// memory pressure is warning or worse, so the health warning can name the
+// pane whose tree is growing. Local only; nothing here leaves the machine.
+
+import type { MachineHealthState } from './machineHealth';
+
+/** How a pane tree's bytes were measured: macOS physical footprint (what
+ *  Activity Monitor shows, compressed pages included), else resident set size. */
+export type PaneTreeMetric = 'footprint' | 'rss';
+
+export interface PaneTreeUsage {
+  sessionId: string;
+  /** Bytes held by every process in the tree, by `metric`. */
+  bytes: number;
+  /** Processes in the tree, the pane's shell and detached ones included. */
+  count: number;
+  /** Of `count`, processes that left the tree (re-parented) but still run on
+   *  the pane's terminal, started after its shell. */
+  detached: number;
+  /** Processes whose memory could not be read (counted, 0 bytes). */
+  unread: number;
+  /** The shell's identity was not stamped at spawn, so the tree could not be
+   *  proven to be this pane's; shown, never acted on. */
+  unverifiedRoot?: true;
+}
+
+export interface PaneTreeUsageSnapshot {
+  /** Memory pressure as the daemon read it for this sample. */
+  pressure: MachineHealthState;
+  metric: PaneTreeMetric;
+  /** Largest first, at most PANE_TREE_TOP_COUNT. Empty while pressure is normal. */
+  panes: PaneTreeUsage[];
+  sampledAt: number;
+}
+
+/** How many pane trees a snapshot carries. */
+export const PANE_TREE_TOP_COUNT = 5;
+
+export const EMPTY_PANE_TREE_SNAPSHOT: PaneTreeUsageSnapshot = {
+  pressure: 'normal', metric: 'rss', panes: [], sampledAt: 0,
+};

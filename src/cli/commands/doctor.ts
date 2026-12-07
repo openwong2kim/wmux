@@ -25,7 +25,7 @@
 import { readFileSync, readdirSync, openSync, fstatSync, readSync, closeSync } from 'fs';
 import { join, dirname } from 'path';
 import * as os from 'os';
-import { sendRequest, sendDaemonRequest } from '../client';
+import { sendRequest, sendDaemonRequest, sendDaemonStringRequest } from '../client';
 import {
   getPipeName,
   getAuthTokenPath,
@@ -61,6 +61,7 @@ import { claudeHookRuntimeReport, defaultPaths as defaultHooksPaths, type Claude
 import { claudeSelfTestLine, selfTestClaudeCopy, type ClaudeSelfTestResult } from '../../shared/hooks/claudeNativeHook';
 import { SYSTEM_DAEMON_HOG_BYTES, formatMemoryBytes, machineHealthProcessText, type MachineHealthSnapshot, type MachineHealthSpawnPolicy } from '../../shared/machineHealth';
 import { sampleMachineHealth } from '../../main/health/machineHealth';
+import type { PaneTreeMetric, PaneTreeUsage, PaneTreeUsageSnapshot } from '../../shared/paneTreeUsage';
 import { loadMachineHealthSpawnPolicy } from '../../main/health/spawnGate';
 
 // --- public report model -----------------------------------------------------
@@ -132,7 +133,7 @@ export interface DaemonPingResult {
 
 export interface DoctorDeps {
   /** This computer's memory pressure and fan-out spawn policy (read locally, sent nowhere). */
-  machineHealth?: () => Promise<{ snapshot: MachineHealthSnapshot; policy: MachineHealthSpawnPolicy }>;
+  machineHealth?: () => Promise<{ snapshot: MachineHealthSnapshot; policy: MachineHealthSpawnPolicy; paneTrees?: PaneTreeUsageSnapshot | null }>;
   /**
    * Resolves to the `daemon.ping` result, or rejects if the daemon is down.
    *
@@ -287,7 +288,7 @@ export async function buildDoctorReport(deps: DoctorDeps): Promise<DoctorReport>
 
 /** WARN while pressure is warning or worse (informational: the exit code stays 0). */
 export function buildMachineHealthSection(
-  { snapshot, policy }: { snapshot: MachineHealthSnapshot; policy: MachineHealthSpawnPolicy },
+  { snapshot, policy, paneTrees }: { snapshot: MachineHealthSnapshot; policy: MachineHealthSpawnPolicy; paneTrees?: PaneTreeUsageSnapshot | null },
 ): { verdict: Verdict; lines: CheckLine[] } {
   const raised = snapshot.state === 'warning' || snapshot.state === 'critical';
   const verdict: Verdict = raised ? 'WARN' : 'OK';
@@ -311,7 +312,29 @@ export function buildMachineHealthSection(
       ...(p.systemDaemonHog ? { hint: `A system daemon over ${formatMemoryBytes(SYSTEM_DAEMON_HOG_BYTES)}; restarting the computer usually clears it.` } : {}),
     });
   });
+  // The daemon's pane trees (health.paneTrees), largest first: informational.
+  paneTrees?.panes.slice(0, 3).forEach((p, i) => {
+    lines.push({ label: `pane tree #${i + 1}`, value: paneTreeText(p, paneTrees.metric), verdict: 'OK' });
+  });
   return { verdict, lines };
+}
+
+/** "pane-3 1.4 GB footprint · 14 processes (2 detached)". */
+export function paneTreeText(p: PaneTreeUsage, metric: PaneTreeMetric): string {
+  const detached = p.detached > 0 ? ` (${p.detached} detached)` : '';
+  const unverified = p.unverifiedRoot ? ' · shell identity not stamped' : '';
+  return `${p.sessionId} ${formatMemoryBytes(p.bytes)} ${metric} · ${p.count} process${p.count === 1 ? '' : 'es'}${detached}${unverified}`;
+}
+
+/** The daemon's pane tree sample, or null when it is down, older or not on this OS. */
+async function readPaneTrees(): Promise<PaneTreeUsageSnapshot | null> {
+  try {
+    const res = await sendDaemonStringRequest('health.paneTrees', {});
+    const result = res.ok ? res.result as { ok?: unknown; snapshot?: PaneTreeUsageSnapshot } : null;
+    return result?.ok === true && result.snapshot ? result.snapshot : null;
+  } catch {
+    return null;
+  }
 }
 
 const HOOK_RUNTIME_VERDICT: Record<ClaudeHookRuntimeReport['severity'], Verdict> = { ok: 'OK', warn: 'WARN', fail: 'FAIL' };
@@ -1267,7 +1290,10 @@ export async function handleDoctor(args: string[], jsonMode: boolean): Promise<v
       sessions: () => sendRequest('mcp.sessions.summary', {}),
     },
     hooks: () => claudeHookRuntimeReport(defaultHooksPaths()),
-    machineHealth: async () => ({ snapshot: await sampleMachineHealth(), policy: loadMachineHealthSpawnPolicy() }),
+    machineHealth: async () => {
+      const [snapshot, paneTrees] = await Promise.all([sampleMachineHealth(), readPaneTrees()]);
+      return { snapshot, policy: loadMachineHealthSpawnPolicy(), paneTrees };
+    },
     // Held to the bridge beside the copy, the one its runs hand over to;
     // this build's when none is there.
     hookSelfTest: async (copy) => {

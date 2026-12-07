@@ -265,6 +265,9 @@ import { CommitOriginCapture } from './commitOrigin/CommitOriginCapture';
 import { CommitOriginStore } from './commitOrigin/CommitOriginStore';
 import { SHA_RE } from '../shared/commitOrigin';
 import { PortWatcher } from '../main/pty/portWatch';
+import { fakeReadingPath } from '../main/health/machineHealth';
+import { memoryPressureLevel } from '../shared/daemon/daemonProgress';
+import { fakePressure, PaneTreeHealth, readTreeTable } from './health/paneTreeHealth';
 import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './util/logSink';
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
@@ -9610,6 +9613,43 @@ function createCommitOriginCapture(
 }
 
 /**
+ * Pane tree usage (health/paneTreeHealth.ts): while memory pressure is
+ * warning or worse, each pane's process tree with its memory, broadcast as
+ * `health.paneTrees` (sessionId '') and answered by the `health.paneTrees`
+ * RPC, read-only, for Fleet's Details and `wmux doctor`. macOS and Linux;
+ * Windows is not sampled. Exec runs and WSL panes are not attributed.
+ * Returns the stop, consumed by shutdown().
+ */
+function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: DaemonPipeServer): () => void {
+  const supported = process.platform === 'darwin' || process.platform === 'linux';
+  const fake = fakeReadingPath(process.env);
+  const health = new PaneTreeHealth({
+    pressure: async () => fakePressure(fake) ?? memoryPressureLevel(),
+    roots: () => sessionManager.listLiveSessions()
+      .filter((s) => !s.exec && !s.wslTarget && s.pid > 0)
+      .map((s) => ({ sessionId: s.id, pid: s.pid, ...(s.pidStartKernel ? { startKernel: s.pidStartKernel } : {}) })),
+    readTable: readTreeTable,
+    startOf: kernelStartOf,
+    selfPid: process.pid,
+    ownUid: typeof process.getuid === 'function' ? process.getuid() : null,
+    broadcast: (snapshot) => {
+      const event: DaemonEvent = { type: 'health.paneTrees', sessionId: '', data: snapshot };
+      pipeServer.broadcast(event);
+    },
+  });
+  pipeServer.onRpc('health.paneTrees', async () => {
+    if (!supported) return { ok: false, code: 'unsupported' };
+    try {
+      return { ok: true, snapshot: await health.sampleNow() };
+    } catch {
+      return { ok: false, code: 'unreadable' };
+    }
+  });
+  if (supported) health.start();
+  return () => health.stop();
+}
+
+/**
  * #1135 — re-emit the current per-session port sets and git answers. Set by
  * wireContextWatchers, called when an app subscribes to the event stream: the
  * daemon survives app restarts, so a new app's empty port map has to be
@@ -9619,6 +9659,8 @@ let resyncContextWatchers: (() => void) | null = null;
 
 /** Set in main(); consumed by shutdown(). */
 let disposeContextWatchers: (() => void) | null = null;
+/** Set in main(); consumed by shutdown(). */
+let disposePaneTreeHealth: (() => void) | null = null;
 /** Set in main(); flushed by shutdown(). */
 let commitOriginStore: CommitOriginStore | null = null;
 
@@ -9921,6 +9963,8 @@ async function shutdown(
   // Stop X1 context watchers (port poll timer + git fs.watch handles)
   try { disposeContextWatchers?.(); } catch { /* best effort */ }
   disposeContextWatchers = null;
+  try { disposePaneTreeHealth?.(); } catch { /* best effort */ }
+  disposePaneTreeHealth = null;
   try { commitOriginStore?.flushSync(); } catch { /* best effort */ }
 
   // Stop process monitor
@@ -12536,6 +12580,7 @@ async function main(): Promise<void> {
     if (!SHA_RE.test(sha)) return { ok: false };
     return { ok: true, origin: commitOriginsStore.get(sha) };
   });
+  disposePaneTreeHealth = wirePaneTreeHealth(sessionManager, pipeServer);
   disposeContextWatchers = wireContextWatchers(
     sessionManager,
     pipeServer,
