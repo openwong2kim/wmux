@@ -35,6 +35,8 @@ import { setBotRuntimePorts } from './BotRuntime';
 import { ACCESS_REQUESTS_FILENAME, AccessRequestStore, getAccessRequestStore, setAccessRequestStore, type AccessCardPort } from './accessRequests';
 import { askerGranted, askerIdentity, askersGateEveryAuthor, isDefaultAskers } from '../../shared/botAskers';
 import { GOOGLE_RULE_BATCH, heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
+import { MENTION_BATCH, mentionableBot } from '../../shared/githubMention';
+import type { MentionWatch } from './githubMentionWatch';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
 import { factAddressee, type Fact, type FactDraft, type FactFilter, type FactKind } from '../../shared/facts';
@@ -269,7 +271,7 @@ export interface AskerDrop {
   identity: string;
   repoKey: string;
   kind: Fact['kind'];
-  ref: { pr?: number; issue?: number };
+  ref: { pr?: number; issue?: number; comment?: number };
 }
 
 /**
@@ -310,9 +312,12 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
  *  it is of the trigger's kind and now fails the asker check alone (the
  *  owner narrowed who can ask while it waited). Pure. */
 export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+  if (ownLoginFor(fact, trust) === null) return false;
+  // A comment that named the bot is checked again in every mode, the default too.
+  if (fact.kind === 'mention.received') return trigger.kind === fact.kind && !mentionAllowed(bot, fact, trust);
   // A bot on the default list runs what it queued, as it always did; and no
   // fact is refused while the owner's login is not known yet.
-  if (isDefaultAskers(bot.askers) || ownLoginFor(fact, trust) === null) return false;
+  if (isDefaultAskers(bot.askers)) return false;
   return fact.kind === trigger.kind && filterVerdict(trigger.filter, fact, bot, trust) === 'asker';
 }
 
@@ -336,11 +341,57 @@ export function googleTrigger(bot: Pick<BotProfile, 'googleRules'>, fact: Fact):
   return rule.source === 'gmail' ? { kind: fact.kind, batch: { ...GOOGLE_RULE_BATCH } } : { kind: fact.kind };
 }
 
+/**
+ * Whether a comment's author may have it wake this bot (githubMention.ts):
+ * only the repo watch's mention (actor github, its id the author), and an
+ * author who may ask the bot in its mode, or the owner, whatever the
+ * Verifier setting. Used before the fact is written (repo watch), when it is
+ * routed and again before its queued wake runs. Pure.
+ */
+export function mentionAllowed(bot: Pick<BotProfile, 'askers'>, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+  const author = fact.payload?.author;
+  if (fact.kind !== 'mention.received' || fact.actor?.kind !== 'github' || typeof author !== 'string' || fact.actor.id !== author) return false;
+  return askerAllowed(bot, fact, trust) || authorIsOwner(fact, trust);
+}
+
+/** A mention's trigger: only the bot it names (a directed fact), on an
+ *  engine that holds its tools back, batched per thread; never a profile
+ *  trigger. Pure. */
+export function mentionTrigger(bot: Pick<BotProfile, 'id' | 'engine' | 'repo'>, fact: Fact): BotTrigger | null {
+  if (fact.kind !== 'mention.received' || fact.ref?.botId !== bot.id || !mentionableBot(bot)) return null;
+  return { kind: fact.kind, filter: { authorTrusted: true }, batch: { ...MENTION_BATCH } };
+}
+
+/** What a comment from someone who may not ask the bot is recorded as:
+ *  never its text. Null when it is the bot's to take, the owner's, or the
+ *  owner's login is not known yet. Pure. */
+export function mentionDrop(bot: BotProfile, draft: Fact, trust: FactoryTrustApi | undefined): AskerDrop | null {
+  if (!bot.enabled || !mentionTrigger(bot, draft) || mentionAllowed(bot, draft, trust)) return null;
+  const author = draft.payload?.author;
+  if (draft.actor?.kind !== 'github' || typeof author !== 'string' || draft.actor.id !== author) return null;
+  if (ownLoginFor(draft, trust) === null || authorIsOwner(draft, trust)) return null;
+  const repoKey = normalizeRepoKey(draft.repoKey);
+  if (!repoKey || repoKey !== normalizeRepoKey(bot.repo?.repoKey)) return null;
+  const identity = askerIdentity(repoKey, author);
+  if (!identity) return null;
+  const ref: AskerDrop['ref'] = {};
+  if (Number.isSafeInteger(draft.ref?.pr)) ref.pr = draft.ref?.pr as number;
+  if (Number.isSafeInteger(draft.ref?.issue)) ref.issue = draft.ref?.issue as number;
+  const comment = Number(draft.ref?.messageId);
+  if (Number.isSafeInteger(comment) && comment > 0) ref.comment = comment;
+  return { botId: bot.id, workspaceId: bot.workspaceId, identity, repoKey, kind: draft.kind, ref };
+}
+
 /** The bot's first trigger this fact matches, or null. */
 export function matchingTrigger(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | undefined): BotTrigger | null {
   if (!bot.enabled || !botSeesFact(bot, fact)) return null;
   // A Google fact wakes through the bot's rules, never a plain trigger.
   if (isGoogleFactKind(fact.kind)) return googleTrigger(bot, fact);
+  // A comment that named the bot wakes it only while its author may ask.
+  if (fact.kind === 'mention.received') {
+    const trigger = mentionTrigger(bot, fact);
+    return trigger && mentionAllowed(bot, fact, trust) ? trigger : null;
+  }
   for (const trigger of bot.triggers ?? []) {
     if (trigger.kind === fact.kind && filterMatches(trigger.filter, fact, bot, trust)) return trigger;
   }
@@ -472,7 +523,7 @@ export function accessCardPort(bots: Pick<BotDirectoryApi, 'get'>, rooms: () => 
         kind: 'access_request',
         actor: { kind: 'system' },
         title: `People asked ${bot.name} to work`,
-        body: 'Their issues or PRs did not wake it: they are not on its list of who can ask. Answer each on your computer.',
+        body: 'Their issues, PRs or comments naming it did not wake it: they are not on its list of who can ask. Answer each on your computer.',
         refs: { accessRequestId: req.id },
         state: 'open',
         clientPostId: `access:${req.id}:${req.lastAt}`,
@@ -499,6 +550,7 @@ export function accessCardPort(bots: Pick<BotDirectoryApi, 'get'>, rooms: () => 
 export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, resolve: () => FactoryTriggerPorts | null = resolvePorts) {
   let engine: TriggerEngine | null = null;
   let watch: RepoWatch | null = null;
+  let mentions: MentionWatch | null = null;
   let disposed = false;
   // A queued wake whose authors may no longer ask runs no turn. Wired when
   // the module is made, before any module starts, so no wake the runtime
@@ -533,9 +585,27 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
         ...(ports.factoryEnabled ? { enabled: ports.factoryEnabled } : {}),
       });
       await watch.start();
+      // Comments that name a bot (githubMentionWatch.ts).
+      const { ghPrReviewService } = await import('../github/GhPrReviewService');
+      const { getBotStore } = await import('./botStore');
+      // Imported here: the watch's core imports this module's gate.
+      const { MENTION_WATCH_FILENAME, MentionWatch } = await import('./githubMentionWatch');
+      if (disposed) return;
+      mentions = new MentionWatch({
+        facts: ports.factLog,
+        allBots: () => getBotStore()?.listOutsideGuest() ?? [],
+        trust: ports.trust,
+        asks,
+        read: (repoPath, key, since, perPage) => ghPrReviewService.watchComments(repoPath, key, since, perPage),
+        stateFile: path.join(deps.wmuxDir(), 'factory', MENTION_WATCH_FILENAME),
+        ...(ports.factoryEnabled ? { enabled: ports.factoryEnabled } : {}),
+      });
+      mentions.start();
     },
     async dispose(): Promise<void> {
       disposed = true;
+      mentions?.stop();
+      mentions = null;
       const stopping = watch?.dispose();
       engine?.dispose();
       watch = null;

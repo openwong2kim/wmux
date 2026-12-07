@@ -44,6 +44,7 @@ import { InlineConfirm } from './InlineConfirm';
 import { BotAskers } from './BotAskers';
 import { AskerGrantConfirm } from './AskerGrantConfirm';
 import { saveConfirm, type SaveConfirm } from './botAskersForm';
+import { botHandles } from '../../../shared/githubMention';
 import { getFactorySettingsPort } from '../Room/factoryPorts';
 import { useFactoryBots } from '../Room/useFactoryBots';
 import { normalizeRepoKey } from '../../../shared/repoKey';
@@ -423,7 +424,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.askers.title')} testId="askers">
-                  <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} />
+                  <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />
                 </Row>
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>

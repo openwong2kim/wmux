@@ -1304,6 +1304,8 @@ export function factThreadId(fact: Fact): ThreadId {
   const k = fact.kind;
   if (k.startsWith('pr.') || k.startsWith('ci.') || k === 'verdict.recorded' || k.startsWith('merge.')) return prThread(fact);
   if (k.startsWith('issue.')) return issueThread(fact);
+  // A comment that named a bot sits in its PR's or issue's thread.
+  if (k === 'mention.received') return fact.ref?.pr !== undefined ? prThread(fact) : fact.ref?.issue !== undefined ? issueThread(fact) : GENERAL_THREAD;
   if (k.startsWith('task.') || k.startsWith('pane.')) return taskThread(fact);
   if (k.startsWith('handoff.') || k.startsWith('human.')) return parseThreadId(fact.payload?.threadId) ?? GENERAL_THREAD;
   // A Google fact is its bot's own (directed): its 1:1, never the shared room.

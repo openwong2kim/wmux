@@ -662,6 +662,18 @@ export class GhPrReviewService {
     });
   }
 
+  /** One REST read of a repository's issue and PR comments updated since
+   *  `sinceIso`, oldest update first (the mention watch,
+   *  githubMentionWatch.ts). Never cached; behind the same breaker. */
+  watchComments(repoPath: string, key: string, sinceIso: string, perPage: number): Promise<PrReviewRead<unknown>> {
+    return this.read(async () => {
+      const { host, owner, repo } = this.repo(key);
+      const path = `repos/${owner}/${repo}/issues/comments?since=${encodeURIComponent(sinceIso)}&sort=updated&direction=asc&per_page=${perPage}`;
+      const out = await this.gh(host, ['api', '--hostname', host, path], repoPath);
+      return JSON.parse(out) as unknown;
+    });
+  }
+
   /** PRs merged since `sinceIso` (newest first, at most `limit`): the lane
    *  audit's read. Never cached. */
   mergedSince(repoPath: string, key: string, sinceIso: string, limit = 50): Promise<PrReviewRead<Array<{ number: number; title: string; mergedAt: string; headRefOid: string }>>> {

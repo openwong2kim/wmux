@@ -30,7 +30,8 @@ export type FactKind =
   | 'bot.notice'                                 // main tells one bot what became of its work (BotNoticePayload)
   | 'schedule.fired'                             // the one timer-origin fact (morning wake)
   | 'mail.received'                              // a Google rule matched a new mail (googleTriggers.ts)
-  | 'calendar.starting_soon';                    // a Google rule's meeting is about to start
+  | 'calendar.starting_soon'                     // a Google rule's meeting is about to start
+  | 'mention.received';                          // a comment named a bot with `/wmux <handle>` (githubMention.ts)
 
 export const FACT_KINDS: readonly FactKind[] = [
   'pr.opened', 'pr.head_moved', 'pr.closed', 'pr.merged', 'pr.labelled', 'pr.review_requested_changes',
@@ -48,6 +49,7 @@ export const FACT_KINDS: readonly FactKind[] = [
   'schedule.fired',
   'mail.received',
   'calendar.starting_soon',
+  'mention.received',
 ];
 
 export function isFactKind(value: unknown): value is FactKind {
@@ -129,7 +131,7 @@ export interface Fact<K extends FactKind = FactKind> {
  *  delivery or refusal of a handoff, the owner's message to a bot, a
  *  schedule's firing for a bot, a notice to a bot. Only that bot is woken by
  *  one (triggerEngine.ts) or reads one (fact.poll). */
-export const DIRECTED_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(['handoff.received', 'handoff.refused', 'human.message', 'schedule.fired', 'bot.notice', 'mail.received', 'calendar.starting_soon']);
+export const DIRECTED_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(['handoff.received', 'handoff.refused', 'human.message', 'schedule.fired', 'bot.notice', 'mail.received', 'calendar.starting_soon', 'mention.received']);
 
 /** The bot a fact is addressed to, or null when it is for its scope. Pure. */
 export function factAddressee(f: Pick<Fact, 'kind' | 'ref'>): string | null {
@@ -232,6 +234,7 @@ function payloadPart(v: unknown): string[] {
  *   schedule.fired             schedule.fired:<scheduleId>:<epochDay>
  *   mail.received              mail.received:<botId>:<account>:<messageId>
  *   calendar.starting_soon     calendar.starting_soon:<botId>:<account>:<calendarId>:<eventId>:<startMs>:<minutesBefore>
+ *   mention.received           mention.received:<repoKey>:<commentId>:<botId>
  *                              (both directed: no botId, no key, so never written to everyone)
  */
 export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' | 'ref' | 'workspaceId'> & { payload?: Record<string, unknown> }): string | null {
@@ -297,6 +300,8 @@ export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' |
     case 'calendar.starting_soon':
       return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.calendarId), keyPart(draft.payload?.eventId),
         keyPart(draft.payload?.startMs), keyPart(draft.payload?.minutesBefore));
+    case 'mention.received':
+      return join(kind, repoKey, ref.messageId, ref.botId);
     default: {
       const unknownKind: never = kind;
       void unknownKind;
