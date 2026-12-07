@@ -624,7 +624,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, and Wakes up on: its
+  the commands switch with its log and rules, Look around (below), and Wakes up on: its
   messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
@@ -921,6 +921,25 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
+- **Look around (2026-12-07):** a bot that looks around on a schedule
+  (shared/botLookAround.ts) shows it in two places, both in the existing
+  grammar. On its settings page, in Work, a row group in the 140px-label
+  rows: the switch "Look around on a schedule" with its read-only hint (a
+  bot that cannot look shows why in the hint, and its switch is disabled
+  while off — one that is on can still be turned off); when
+  on, How often (a native Select) with "Weekdays only", Look for (a 2-row
+  TextArea, saved on blur), and Last looked (one 12px sub-text line: time,
+  how long, how many, "· next <time>" muted) with a secondary Look now,
+  which reads "Looking…" and is disabled while a look runs. In the bot's
+  chat, a Suggestions strip right above the working rail, with the rail's
+  padding: a collapsible 12px head ("Suggestions" and "Looked <time>" or
+  "Looking around…" muted), then one row per suggestion bordered in
+  `--line` (8px radius): title 13px, why 12px sub-text (two lines), the
+  link in 11px muted mono, a scan warning as an 11px sub-text line, and
+  Start (secondary) and Dismiss (ghost). Text only, no colour. Start puts
+  the ask in the message box unsent, and while its words are there one
+  11px muted line under the composer says it came from a suggestion. With
+  no suggestions and no look running the strip is not drawn.
 - **Worker panel:** a worker row in the list (and a Resume that started,
   or a notification about a bot's worker opened while the page is up)
   shows the worker's terminal in a panel beside the chat, on the Bots page,
@@ -2755,6 +2774,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
 | 2026-11-30 | Owner-approved: theme mode Light \| Dark \| System with one light and one dark theme; System follows the OS appearance live (terminals included) and leaves the app appearance unforced so it can read it; saved sessions migrate to the fixed mode of their theme's polarity | A hand-picked theme ignored the OS's light and dark schedule; nobody's look may change on upgrade |
 | 2026-12-04 | Owner direction: the chat view's reading type is set once as `--cv2-*` tokens (Typography › Chat view reading type): a 22px prose line, 12px between paragraphs, 4px between list items, headings 18 / 16 / 15px, 32px above each prompt, a roomier prompt bubble (8px 14px, at most 80%), code blocks at 12.5px with 14px / 12px padding and a 10px radius, inline code 12.5px, tables 13px. Supersedes the 2026-11-25 row's "headings 16 and 14, code 13" | The transcript ran list items together, set a level-two heading at the body size, packed code tightly and left little room between turns. Tokens keep the sizes in one place, so a later tune changes one line |
+| 2026-12-07 | Look around: a row group in a bot's settings › Work and a Suggestions strip above its chat's working rail, with a muted line under the composer while a started suggestion's words are in it (Components › Bots) | New surfaces in the existing grammar (the 140px-label rows, the rail's padding, `--line` bordered rows); text only, colour still carries state only |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 
 ### Desktop conversation view

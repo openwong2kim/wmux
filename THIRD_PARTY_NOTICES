@@ -21166,6 +21166,11 @@ Adapted from its source at commit 0d01757c8:
   (title, why, ask, link), with dismissals and expiry; what a look may
   call. Retargeted onto wmux wakes, RpcRouter and the bot tool gate. wmux
   files: src/shared/botLookAround.ts and src/main/factory/lookAround.ts.
+- From src/renderer/src/components/settings/bots/BotLookAroundSection.tsx
+  and src/renderer/src/components/bots/BotUpNextSection.tsx: the look
+  around settings rows and the suggestion list with Start and Dismiss,
+  redrawn in the wmux bot settings rows and chat foot. wmux file:
+  src/renderer/components/Bots/BotLookAround.tsx.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

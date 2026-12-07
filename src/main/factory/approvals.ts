@@ -69,6 +69,7 @@
 // and a thread with an open question, or a message replying to a card that
 // is not an approval, approves nothing.
 
+import { messageFromSuggestion } from './lookPending';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -1975,6 +1976,11 @@ export class ApprovalService {
     const stored = writer.get(card.workspaceId, card.id);
     if (!stored || stored.kind !== 'human' || stored.actor.kind !== 'human') return [];
     if (!typedApprovalSourceAllowed(stored)) return [];
+    // Words from a started suggestion came from what a bot read: never the
+    // owner's typed approval (lookPending.ts).
+    const dmBot = dmThreadBot(stored.threadId);
+    const addressed = [...(dmBot ? [dmBot] : []), ...(stored.refs?.botId ? [stored.refs.botId] : []), ...(stored.refs?.botIds ?? [])];
+    if (messageFromSuggestion(`${stored.title}\n${stored.body ?? ''}`, addressed)) return [];
     // Each message is read once, and only while it is fresh.
     const key = `${stored.workspaceId}/${stored.id}`;
     if (this.typedSeen.has(key) || this.now() - stored.at > APPROVAL_LIMITS.TYPED_FRESH_MS) return [];

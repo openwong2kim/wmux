@@ -12,7 +12,7 @@
 
 import path from 'node:path';
 import { botEngineGatesTools, type BotProfile } from '../../../shared/bot';
-import { LOOK_RPC, type LookSuggestResult, type LookView } from '../../../shared/botLookAround';
+import { LOOK_LIMITS, LOOK_RPC, type LookSuggestResult, type LookView } from '../../../shared/botLookAround';
 import type { RpcContext } from '../../../shared/rpc';
 import { dmThreadId } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
@@ -88,6 +88,16 @@ export function tickLooks(s: LookAroundStore, bots: (id: string) => BotProfile |
   return queued;
 }
 
+/** Looks queued and not yet ended, by bot (when queued). A wake dropped
+ *  without running is forgotten after LOOK_LIMITS.TURN_MS more. */
+const queuedAt = new Map<string, number>();
+
+/** Whether a look of `botId` is queued or running. */
+export function lookQueued(botId: string, now = Date.now()): boolean {
+  const at = queuedAt.get(botId);
+  return at !== undefined && now - at < 2 * LOOK_LIMITS.TURN_MS;
+}
+
 /** Queue a look wake for `bot` (a slot, or the owner's Look now). */
 export function queueLook(bot: BotProfile, slot: number, now = false): boolean {
   const item = getWakeQueue()?.enqueue({
@@ -99,11 +109,15 @@ export function queueLook(bot: BotProfile, slot: number, now = false): boolean {
   });
   // A slot already queued or run returns that wake: nothing new.
   const queued = item?.state === 'queued' && item.reason.kind === 'look' && item.reason.slot === slot && item.attempts === 0;
-  if (queued) getBotRuntime()?.kick();
+  if (queued) {
+    queuedAt.set(bot.id, Date.now());
+    getBotRuntime()?.kick();
+  }
   return queued;
 }
 
 function lookEnded(botId: string, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number): void {
+  queuedAt.delete(botId);
   const s = store;
   if (!s) return;
   if (!s.ended(botId, item.id, outcome, startedAt)) return;

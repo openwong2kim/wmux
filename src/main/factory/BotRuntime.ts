@@ -44,6 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
+import { suggestionOfMessage } from './lookPending';
 import { LOOK_LIMITS } from '../../shared/botLookAround';
 import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
@@ -705,9 +706,11 @@ export class BotRuntime {
   ): WakeItem | null {
     const profile = this.deps.store.get(botId);
     if (!profile) return null;
+    const suggestion = opts.text !== undefined ? suggestionOfMessage(botId, opts.text) : undefined;
     const reason: WakeReason = opts.text !== undefined
       ? {
           kind: 'human',
+          ...(suggestion ? { suggestion } : {}),
           text: opts.text,
           source: opts.source ?? 'desktop',
           ...(opts.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
