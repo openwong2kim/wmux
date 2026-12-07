@@ -234,6 +234,9 @@ describe('spawn gate', () => {
     fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ spawnPolicy: 'warn', autoPause: 'pause-top' }));
     await setMachineHealthSpawnPolicy('hold', dir);
     expect(loadMachineHealthAutoPause(dir)).toBe('pause-top');
+    // A readable file without the key is off, whatever an older .bak said.
+    fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ spawnPolicy: 'warn' }));
+    expect(loadMachineHealthAutoPause(dir)).toBe('off');
     fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ autoPause: 'everything' }));
     fs.rmSync(path.join(dir, 'machine-health.json.bak'), { force: true });
     expect(loadMachineHealthAutoPause(dir)).toBe('off');

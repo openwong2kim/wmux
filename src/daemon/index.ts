@@ -9696,9 +9696,11 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
   // instance or under tests, the gate the fake reading uses.
   const testFloor = process.env.WMUX_DATA_SUFFIX || process.env.VITEST ? Number(process.env.WMUX_AUTO_PAUSE_MIN_BYTES) : NaN;
   const minBytes = Number.isFinite(testFloor) && testFloor > 0 ? testFloor : AUTO_PAUSE_MIN_BYTES;
-  const ownUid = typeof process.getuid === 'function' ? process.getuid() : null;
   let autoState = INITIAL_AUTO_PAUSE_STATE;
   let autoInFlight = false;
+  // Candidates the machine check or the pause turned down: not checked again
+  // (no ps, no log line) until the critical run ends.
+  const declined = new Set<string>();
   const autoPause = (snapshot: PaneTreeUsageSnapshot, trees: PaneTree[]): void => {
     const decision = evaluateAutoPause(autoState, {
       at: snapshot.sampledAt,
@@ -9711,9 +9713,12 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
       // it), one whose tree is unproven, or one already paused.
       exempt: (id) => trees.find((t) => t.usage.sessionId === id)?.usage.unverifiedRoot !== undefined
         || treePaused(id)
-        || (sessionManager.getSession(id)?.bridge.keyInputIdleMs() ?? 0) < 60_000,
+        || (sessionManager.getSession(id)?.bridge.keyInputIdleMs() ?? 0) < 60_000
+        || declined.has(id),
+      paused: treePaused,
     });
     autoState = decision.state;
+    if (autoState.criticalSince === null) declined.clear();
     const candidate = decision.candidate;
     if (!candidate || autoInFlight) return;
     const tree = trees.find((t) => t.usage.sessionId === candidate.sessionId);
@@ -9721,14 +9726,21 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
     autoInFlight = true;
     void (async () => {
       try {
-        const cmp = await compareWithMachine(tree.pids, new Set(trees.flatMap((t) => t.pids)), ownUid, isSystemDaemonHog);
+        const cmp = await compareWithMachine(tree.pids, new Set(trees.flatMap((t) => t.pids)), isSystemDaemonHog);
         if (!confirmCandidate(cmp)) {
           log('info', `[paneTree] auto-pause: ${candidate.sessionId} is not the largest holder on this machine; warning only`);
+          declined.add(candidate.sessionId);
           return;
         }
+        // Checked again after the wait: the setting, someone typing, a pause,
+        // a critical run that ended or an episode that already has its pause.
+        if (loadMachineHealthAutoPause() !== 'pause-top' || treePaused(candidate.sessionId)
+          || (sessionManager.getSession(candidate.sessionId)?.bridge.keyInputIdleMs() ?? 0) < 60_000
+          || autoState.criticalSince === null || autoState.pausedInEpisode !== null) return;
         const result = await paneTreePausesRef?.pause(candidate.sessionId, 'auto');
         if (!result?.ok) {
           log('warn', `[paneTree] auto-pause of ${candidate.sessionId} refused: ${result ? result.code : 'not ready'}`);
+          declined.add(candidate.sessionId);
           return;
         }
         autoState = markPaused(autoState, candidate.sessionId);

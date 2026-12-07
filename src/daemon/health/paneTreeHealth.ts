@@ -171,6 +171,10 @@ export class PaneTreeHealth {
       return calm;
     }
     const table = await this.deps.readTable().catch(() => null);
+    if (!table && !force) {
+      // No trees to judge: the hook reads it as unknown, which never acts.
+      try { this.deps.onTrees?.({ pressure: 'unknown', metric: prev?.metric ?? 'rss', panes: [], sampledAt }, []); } catch { /* best-effort */ }
+    }
     if (!table) {
       // Unreadable: keep the last panes rather than report none.
       return { ...(prev ?? EMPTY_PANE_TREE_SNAPSHOT), pressure, sampledAt };
@@ -246,14 +250,14 @@ export async function readTreeTable(): Promise<TreeTable | null> {
 /**
  * The candidate tree against the rest of the machine, all in resident size
  * from one `ps` (macOS refuses other users' footprints, so footprint cannot
- * be compared fairly): the tree's bytes, the largest same-user process-name
- * group outside every pane tree, and whether a known OS daemon is over the
- * hog size. null when `ps` cannot be read. Run only for a candidate.
+ * be compared fairly): the tree's bytes, the largest process-name group
+ * outside every pane tree (any user's: a database under its own account
+ * counts), and whether a known OS daemon is over the hog size. null when
+ * `ps` cannot be read. Run only for a candidate.
  */
 export async function compareWithMachine(
   panePids: readonly number[],
   allPanePids: ReadonlySet<number>,
-  ownUid: number | null,
   isHog: (name: string, rssBytes: number) => boolean,
 ): Promise<{ paneBytes: number; largestOtherBytes: number; systemDaemonHog: boolean } | null> {
   const ps = ['/bin/ps', '/usr/bin/ps'].find((p) => fs.existsSync(p));
@@ -276,7 +280,7 @@ export async function compareWithMachine(
     const name = m[4].slice(m[4].lastIndexOf('/') + 1);
     everyone.set(name, (everyone.get(name) ?? 0) + bytes);
     if (mine.has(pid)) { paneBytes += bytes; continue; }
-    if (allPanePids.has(pid) || (ownUid !== null && Number(m[2]) !== ownUid)) continue;
+    if (allPanePids.has(pid)) continue;
     groups.set(name, (groups.get(name) ?? 0) + bytes);
   }
   return {

@@ -29,8 +29,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('r
 });
 
 describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('compareWithMachine', () => {
-  it('measures the tree and the rest of this user\'s processes in resident size', async () => {
-    const cmp = await compareWithMachine([process.pid], new Set([process.pid]), process.getuid?.() ?? null, (name) => name === 'never-a-name');
+  it('measures the tree and the rest of the machine in resident size', async () => {
+    const cmp = await compareWithMachine([process.pid], new Set([process.pid]), (name) => name === 'never-a-name');
     expect(cmp?.paneBytes).toBeGreaterThan(1024 * 1024);
     expect(cmp?.largestOtherBytes).toBeGreaterThan(0);
     expect(cmp?.systemDaemonHog).toBe(false);

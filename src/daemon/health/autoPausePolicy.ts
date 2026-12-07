@@ -53,6 +53,9 @@ export interface AutoPauseOptions {
   enabled: boolean;
   minBytes: number;
   exempt: (sessionId: string) => boolean;
+  /** Panes already paused: left out of the ranking (a pause frees nothing, so
+   *  they would otherwise stay on top, or block the dominance check). */
+  paused?: (sessionId: string) => boolean;
 }
 
 export interface AutoPauseDecision {
@@ -82,11 +85,16 @@ export function evaluateAutoPause(state: AutoPauseState, sample: AutoPauseSample
   }
   if (next.criticalSince === null) {
     next = { ...next, criticalSince: sample.at, bytesAtDwellStart: new Map(sample.panes.map((p) => [p.sessionId, p.bytes])) };
+  } else if (sample.panes.some((p) => !next.bytesAtDwellStart.has(p.sessionId))) {
+    // A pane first seen during the run grows from its first reading.
+    const seen = new Map(next.bytesAtDwellStart);
+    for (const p of sample.panes) if (!seen.has(p.sessionId)) seen.set(p.sessionId, p.bytes);
+    next = { ...next, bytesAtDwellStart: seen };
   }
 
   const dwellStart = next.criticalSince ?? sample.at;
   if (!opts.enabled || next.pausedInEpisode !== null || sample.at - dwellStart < DWELL_MS) return { state: next, candidate: null };
-  const [top, second] = sample.panes;
+  const [top, second] = opts.paused ? sample.panes.filter((p) => !opts.paused?.(p.sessionId)) : sample.panes;
   if (!top || top.bytes < opts.minBytes) return { state: next, candidate: null };
   if (second && top.bytes < DOMINANCE * second.bytes) return { state: next, candidate: null };
   const start = next.bytesAtDwellStart.get(top.sessionId);

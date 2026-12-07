@@ -54,6 +54,20 @@ describe('evaluateAutoPause', () => {
     expect(close.candidate).toBeNull();
   });
 
+  it('measures a pane first seen during the run from its first reading', () => {
+    let state: AutoPauseState = { ...INITIAL_AUTO_PAUSE_STATE, criticalSince: 0, bytesAtDwellStart: new Map<string, number>() };
+    state = evaluateAutoPause(state, { at: 5_000, pressure: 'critical', panes: [{ sessionId: 'late', bytes: 4.5 * GB }] }, on).state;
+    const d = evaluateAutoPause(state, { at: DWELL_MS, pressure: 'critical', panes: [{ sessionId: 'late', bytes: 5 * GB }] }, on);
+    expect(d.candidate?.sessionId).toBe('late');
+  });
+
+  it('ranks without panes already paused', () => {
+    const state = { ...INITIAL_AUTO_PAUSE_STATE, criticalSince: 0, bytesAtDwellStart: new Map([['new', 4 * GB]]) };
+    const d = evaluateAutoPause(state, { at: DWELL_MS, pressure: 'critical',
+      panes: [{ sessionId: 'frozen', bytes: 9 * GB }, { sessionId: 'new', bytes: 5 * GB }] }, { ...on, paused: (id) => id === 'frozen' });
+    expect(d.candidate?.sessionId).toBe('new');
+  });
+
   it('respects an exempt pane', () => {
     expect(run(critical(10), { ...on, exempt: (id) => id === 'big' }).picks.every((p) => p === null)).toBe(true);
   });

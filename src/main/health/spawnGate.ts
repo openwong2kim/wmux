@@ -55,10 +55,11 @@ export async function setMachineHealthSpawnPolicy(value: unknown, dir?: string):
   return value;
 }
 
+/** The file's value; 'off' for a readable file without one; null only when unreadable. */
 function readAutoPause(file: string): MachineHealthAutoPause | null {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { autoPause?: unknown };
-    return isMachineHealthAutoPause(raw.autoPause) ? raw.autoPause : null;
+    return isMachineHealthAutoPause(raw.autoPause) ? raw.autoPause : DEFAULT_MACHINE_HEALTH_AUTO_PAUSE;
   } catch {
     return null;
   }
