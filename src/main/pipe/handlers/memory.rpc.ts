@@ -30,7 +30,9 @@
 //                  The read-only `removed` action (the bot's removed notes,
 //                  factory/botMemoryRemoved.ts) writes nothing: any wake of
 //                  the bot reads its own, but a guest's.
-//   IPC read / remove / clear   the main window only.
+//   IPC read / remove / clear / history / historyUndo   the main window
+//                  only: the notes history and its Undo are the owner's
+//                  (factory/botMemoryHistory.ts); a bot has no undo.
 // A removed bot's notes are deleted with it (BotRuntime onBotRemoved).
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
@@ -54,7 +56,8 @@ import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, RE
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, removeMemoryEntry, removeTidyRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { expireHistory } from '../../factory/botMemoryHistory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
@@ -364,6 +367,49 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
       return { ok: false, error: 'The memory could not be cleared.' };
     }
   });
+  /** After an Undo the notes already hold: the approvals of the notes it
+   *  took out go, the notes are marked seen (not tidied again until they
+   *  change) and the profile reads again. Housekeeping that fails is
+   *  logged and never turns the committed Undo into a failure. */
+  const afterUndo = (dir: string, botId: string, takenOut: readonly string[]): void => {
+    for (const gone of takenOut) forgetApproval(dir, botId, gone);
+    try {
+      const input = readTidyInput(dir, botId);
+      if (input) markNotesSeen(dir, botId, input.snapshot);
+    } catch (err) {
+      // The notes may be tidied again tonight; the Undo stands.
+      console.warn(`[factory] memory: the notes of ${botId} not marked seen after an Undo: ${String(err)}`);
+    }
+    changed(botId);
+  };
+  // The notes history (factory/botMemoryHistory.ts) and the owner's Undo.
+  ipcMain.handle(BOT_MEMORY_IPC.history, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const dir = deps.wmuxDir();
+    if (!dir) return notRunning;
+    const botId = obj(req).botId;
+    if (typeof botId !== 'string') return { ok: false, error: 'botId is required' };
+    try {
+      return { ok: true, rows: readHistoryView(dir, botId) };
+    } catch {
+      return { ok: false, error: 'The history could not be read.' };
+    }
+  });
+  ipcMain.handle(BOT_MEMORY_IPC.historyUndo, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const dir = deps.wmuxDir();
+    if (!dir) return notRunning;
+    const p = obj(req);
+    if (typeof p.botId !== 'string' || typeof p.id !== 'string' || p.id.length > 64) return { ok: false, error: 'botId and id are required' };
+    try {
+      const res = undoHistoryRow(dir, p.botId, p.id);
+      if (!res.ok) return res;
+      afterUndo(dir, p.botId, res.takenOut);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'The change could not be undone.' };
+    }
+  });
   // The tidy-up (shared/botMemoryTidy.ts): its state, Undo, the switch, Tidy now.
   const auth = () => botClaudeAuthMode(getFactorySettings());
   const botOf = (req: unknown): string | null => {
@@ -392,13 +438,9 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
       const at = obj(req).at;
       if (!Number.isSafeInteger(at)) return { ok: false, error: 'at is required' };
       const res = undoTidyRun(dir, botId, at as number);
-      if (res.ok) {
-        // Not tidied again until the notes change.
-        const input = readTidyInput(dir, botId);
-        if (input) markNotesSeen(dir, botId, input.snapshot);
-        changed(botId);
-      }
-      return res;
+      if (!res.ok) return res;
+      afterUndo(dir, botId, res.takenOut);
+      return { ok: true, undone: res.undone, left: res.left };
     } catch {
       return { ok: false, error: 'The tidy-up could not be undone.' };
     }
@@ -442,10 +484,12 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
   return {
     start() {
       state.dir = deps.wmuxDir();
-      // Removed notes past their 30 days go even for a bot that writes
+      // Removed notes and history rows past their 30 days go even for a bot that writes
       // nothing: now, then every hour.
       const expire = (): void => {
-        if (state.dir) expireRemovedNotes(state.dir, Date.now());
+        if (!state.dir) return;
+        expireRemovedNotes(state.dir, Date.now());
+        expireHistory(state.dir, Date.now());
       };
       expire();
       expiry = setInterval(expire, REMOVED_NOTES_EXPIRY_TICK_MS);

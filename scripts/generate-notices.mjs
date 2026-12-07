@@ -811,6 +811,15 @@ const BORROWED_SOURCES = [
       '  the bot itself removes, which the bot can read back and the owner\'s\n' +
       '  removals purge. wmux files: src/shared/botMemoryOwnerDecision.ts and\n' +
       '  src/main/factory/botMemoryRemoved.ts.\n' +
+      '- From src/main/bots/bot-memory-history.ts,\n' +
+      '  src/main/bots/bot-memory-record.ts and\n' +
+      '  src/shared/bots/bot-memory-history.ts: a history of every change to a\n' +
+      '  bot\'s notes, one row per change with who made it, kept by main\n' +
+      '  beside the notes for a limited time and deleted with the bot, and the\n' +
+      '  owner\'s Undo of one row, which leaves alone what a later change\n' +
+      '  touched. Retargeted onto rows that name notes by hash only, with the\n' +
+      '  text read back from the notes and the removed notes. wmux file:\n' +
+      '  src/main/factory/botMemoryHistory.ts.\n' +
       '- From src/renderer/src/components/bots/use-bot-tidy-up.ts and\n' +
       '  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up\n' +
       '  (its changes, Undo, focus on Done) and the style of its words. wmux\n' +
