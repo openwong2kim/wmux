@@ -748,6 +748,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   main-text notes, a muted note on what Undo keeps, then the secondary
   "Undo tidy-up" and the primary Done, with focus on Done. No colour: the
   change is words.
+- **Notes history (2026-12-08):** the bot's notes list carries a muted
+  History text button beside Clear (About you has none). It opens a Dialog
+  "Notes history" built as the tidy-up review: the last 30 days of changes,
+  newest first, under muted day labels (Today, Yesterday, a date), each day
+  one grouped list. A row is the 13px change ("Added a note", "Replaced a
+  note", "Tidied · N changes", "Removed N notes") over a muted "who · time"
+  line, then muted Added / Removed labels over the notes as words; notes no
+  longer kept are one muted count. A row is selected on click (the
+  `--selection` fill, `aria-pressed`); a selected row that cannot be undone
+  shows its reason as one muted line. The footer holds the secondary "Undo
+  this change", enabled only for a selected row that can be undone, and the
+  primary Done, with focus on Done. Empty: one muted line. No colour.
 - **A bot as a file (2026-12-07):** Stop or remove has a secondary
   "Export to a file…" with one muted hint (what goes, never notes,
   repository or keys); it opens a Dialog listing, under muted labels, what

@@ -21154,6 +21154,12 @@ Adapted from its source at commit 0d01757c8:
   touched. Retargeted onto rows that name notes by hash only, with the
   text read back from the notes and the removed notes. wmux file:
   src/main/factory/botMemoryHistory.ts.
+- From src/renderer/src/components/settings/bots/BotMemoryHistory.tsx
+  and src/shared/bots/bot-memory-history-copy.ts: the history list of a
+  bot's notes, grouped by day, each change worded by what it did and
+  who made it. Retargeted onto a dialog where the owner selects one
+  change and undoes it from the footer. wmux file:
+  src/renderer/components/Bots/BotMemoryHistory.tsx.
 - From src/renderer/src/components/bots/use-bot-tidy-up.ts and
   src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up
   (its changes, Undo, focus on Done) and the style of its words. wmux
