@@ -1762,6 +1762,10 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_MEMORY_IPC.remove, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
       clear: (req: import('../shared/botMemory').MemoryClearRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.clear, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
+      // The notes history, and the owner's Undo of one change of it.
+      history: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.history, { botId }) as Promise<import('../shared/botMemory').MemoryHistoryResult>,
+      historyUndo: (req: import('../shared/botMemory').MemoryHistoryUndoRequest) =>
+        ipcRenderer.invoke(BOT_MEMORY_IPC.historyUndo, req) as Promise<import('../shared/botMemory').MemoryHistoryUndoResult>,
       // The nightly tidy-up of a bot's notes (shared/botMemoryTidy.ts).
       tidy: {
         read: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.read, { botId }) as Promise<import('../shared/botMemoryTidy').TidyReadResult>,

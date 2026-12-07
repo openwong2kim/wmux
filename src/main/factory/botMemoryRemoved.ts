@@ -52,7 +52,7 @@ function recordBytes(notes: readonly StoredNote[]): number {
 
 /** One recorded note. `into`: hashes of the notes it became (a merge's text, the note
  *  that kept a removed duplicate, the bot's replacement). */
-interface StoredNote {
+export interface StoredNote {
   at: number;
   by: 'tidy' | 'bot';
   text: string;
@@ -238,6 +238,28 @@ export function expireRemovedNotes(wmuxDir: string, now: number): void {
       console.warn(`[factory] memory: the removed notes of ${botId} not expired: ${String(err)}`);
     }
   }
+}
+
+/** The record's notes within the caps, for the notes history
+ *  (botMemoryHistory.ts), which names notes by hash only. */
+export function readRemovedRecord(wmuxDir: string, botId: string, now: number): { kind: 'ok'; notes: StoredNote[] } | { kind: 'missing' } | { kind: 'unreadable' } {
+  const file = removedNotesFile(wmuxDir, botId);
+  if (!file) return { kind: 'missing' };
+  const cur = readRecord(file);
+  return cur.kind === 'ok' ? { kind: 'ok', notes: capRemovedNotes(cur.notes, now) } : cur;
+}
+
+/** The record without `texts` (the owner's removal, with every note the
+ *  history links to it); written only when that drops a note. */
+export function dropRemovedTexts(wmuxDir: string, botId: string, texts: ReadonlySet<string>, now: number): void {
+  const file = removedNotesFile(wmuxDir, botId);
+  if (!file) return;
+  const cur = readRecord(file);
+  if (cur.kind !== 'ok') return;
+  // Written also when only the caps drop a note: one past its days may
+  // still hold a link to what the owner removed.
+  const kept = capRemovedNotes(cur.notes.filter((n) => !texts.has(n.text)), now);
+  if (kept.length !== cur.notes.length) writeRecord(file, kept);
 }
 
 /** The owner cleared the notes, or the bot is deleted: the record goes. */

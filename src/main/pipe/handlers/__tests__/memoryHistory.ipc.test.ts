@@ -1,0 +1,86 @@
+// The notes history over IPC: the main window only; Undo takes a note's
+// approval with it, and tells the profile to read again.
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const sender = vi.hoisted(() => ({ allowed: true }));
+
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
+vi.mock('../../../ipc/mainWindowSender', () => ({ isMainWindowSender: () => sender.allowed }));
+
+import { ipcMain } from 'electron';
+import type { BotEventPayload } from '../../../../shared/bot';
+import { BOT_MEMORY_IPC, type MemoryHistoryResult } from '../../../../shared/botMemory';
+import { applyMemoryChange, readMemoryView, updateMemory } from '../../../factory/botMemory';
+import { approvedKeys, recordApprovedEntry } from '../../../factory/botMemoryTidy';
+import { registerMemoryIpc } from '../memory.rpc';
+
+const BOT = 'bot-0000000a';
+let dir = '';
+let emit = vi.fn<(payload: BotEventPayload) => void>();
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-memory-history-ipc-'));
+  sender.allowed = true;
+  emit = vi.fn();
+  vi.mocked(ipcMain.handle).mockClear();
+  registerMemoryIpc(() => null, { wmuxDir: () => dir, emit });
+});
+afterEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function call(channel: string, req: unknown): Promise<unknown> {
+  const h = vi.mocked(ipcMain.handle).mock.calls.find(([c]) => c === channel)?.[1];
+  if (!h) throw new Error(`no handler for ${channel}`);
+  return Promise.resolve(h({} as never, req));
+}
+
+describe('history IPC', () => {
+  it('answers only the main window', async () => {
+    sender.allowed = false;
+    expect(await call(BOT_MEMORY_IPC.history, { botId: BOT })).toMatchObject({ ok: false });
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id: 'x' })).toMatchObject({ ok: false });
+  });
+
+  it('refuses a request without a bot or a row', async () => {
+    expect(await call(BOT_MEMORY_IPC.history, {})).toMatchObject({ ok: false });
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT })).toMatchObject({ ok: false });
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id: 'x'.repeat(65) })).toMatchObject({ ok: false });
+  });
+
+  it('lists the rows and undoes one, telling the profile', async () => {
+    updateMemory(dir, 'memory', BOT, { action: 'add', text: 'Keep this note.' });
+    updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'Keep' });
+    const res = (await call(BOT_MEMORY_IPC.history, { botId: BOT })) as MemoryHistoryResult;
+    expect(res.ok && res.rows.map((r) => r.kind)).toEqual(['bot', 'bot']);
+    const id = res.ok ? res.rows[0].id : '';
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id })).toEqual({ ok: true });
+    expect(readMemoryView(dir, 'memory', BOT).entries).toEqual(['Keep this note.']);
+    expect(emit).toHaveBeenCalledWith({ type: 'memory-changed', botId: BOT });
+  });
+
+  it("takes an approved note's approval with it when an Undo takes the note out", async () => {
+    applyMemoryChange(dir, 'memory', BOT, { action: 'add', text: 'Approved note.' });
+    recordApprovedEntry(dir, BOT, 'Approved note.');
+    expect(approvedKeys(dir, BOT, ['Approved note.']).size).toBe(1);
+    const res = (await call(BOT_MEMORY_IPC.history, { botId: BOT })) as MemoryHistoryResult;
+    const id = res.ok ? res.rows[0].id : '';
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id })).toEqual({ ok: true });
+    expect(readMemoryView(dir, 'memory', BOT).entries).toEqual([]);
+    expect(approvedKeys(dir, BOT, ['Approved note.']).size).toBe(0);
+  });
+
+  it('says why a row cannot be undone', async () => {
+    updateMemory(dir, 'memory', BOT, { action: 'add', text: 'v1' });
+    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'v1', text: 'v2' });
+    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'v2', text: 'v3' });
+    const res = (await call(BOT_MEMORY_IPC.history, { botId: BOT })) as MemoryHistoryResult;
+    const row = res.ok ? res.rows[1] : null;
+    expect(row).toMatchObject({ undoable: false, why: 'changed' });
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id: row?.id })).toMatchObject({ ok: false, why: 'changed' });
+    expect(emit).not.toHaveBeenCalled();
+  });
+});

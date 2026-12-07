@@ -21145,6 +21145,15 @@ Adapted from its source at commit 0d01757c8:
   the bot itself removes, which the bot can read back and the owner's
   removals purge. wmux files: src/shared/botMemoryOwnerDecision.ts and
   src/main/factory/botMemoryRemoved.ts.
+- From src/main/bots/bot-memory-history.ts,
+  src/main/bots/bot-memory-record.ts and
+  src/shared/bots/bot-memory-history.ts: a history of every change to a
+  bot's notes, one row per change with who made it, kept by main
+  beside the notes for a limited time and deleted with the bot, and the
+  owner's Undo of one row, which leaves alone what a later change
+  touched. Retargeted onto rows that name notes by hash only, with the
+  text read back from the notes and the removed notes. wmux file:
+  src/main/factory/botMemoryHistory.ts.
 - From src/renderer/src/components/bots/use-bot-tidy-up.ts and
   src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up
   (its changes, Undo, focus on Done) and the style of its words. wmux
