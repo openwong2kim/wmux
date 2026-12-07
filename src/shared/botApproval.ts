@@ -179,6 +179,9 @@ export interface ApprovalRequest {
     /** Offered with the recipe the owner picked (a template skill), not
      *  proposed by the bot. */
     template?: true;
+    /** Came with the bot file the owner added (shared/botPackage.ts): text
+     *  from outside, so the request is tainted. */
+    imported?: true;
   };
   /** `owner_profile`: the change the card shows. `old` is the entry it
    *  replaces or removes as it read when the bot asked; Approve applies the

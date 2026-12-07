@@ -1,0 +1,150 @@
+// ─── A bot as a file — the main window's export and "Add from a file…" ─────
+//
+// (shared/botPackage.ts, main/factory/botPackage.ts.) Main window only.
+// Every path comes from main's own native dialog: the renderer never sends
+// a path or a file's text. A parsed file waits in main behind a token bound
+// to the window that asked, taken once by Add.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { ROOM_LIMITS } from '../../../shared/room';
+import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
+import {
+  BOT_PACKAGE_EXTENSION,
+  BOT_PACKAGE_LIMITS,
+  botPackageFileName,
+  type BotExportPreviewResult,
+  type BotExportResult,
+  type BotImportPickResult,
+  type BotImportResult,
+} from '../../../shared/botPackage';
+import { addBotFromPackage, BotPackageTokens, buildBotPackage, readBotPackage } from '../../factory/botPackage';
+import { getBotStore } from '../../factory/botStore';
+import { getBotSkillStore, skillFilesDiff } from '../../factory/botSkills';
+import { getConnectorStore } from '../../factory/connectorStore';
+import { getApprovalService, skillCardLines } from '../../factory/approvals';
+import { redactStoredSecrets } from '../../factory/secretRedaction';
+import { offerImportedSkills } from '../../pipe/handlers/skill.rpc';
+import { assertNotLiveWmuxPath } from '../../../shared/constants';
+import { isMainWindowSender } from '../mainWindowSender';
+import { BOT_EVENT } from '../../../shared/bot';
+
+const NOT_OPERATOR = { ok: false as const, code: 'refused' as const, message: 'Only the wmux window can do this.' };
+/** The longest first line an imported skill's card may carry (a file name
+ *  of 80 characters). */
+const IMPORT_REASON_ROOM = 'This skill came with the file "" you added. Nothing loads until you approve it.'.length + 80;
+
+/** Whether a skill's files fit its approval card. */
+export function skillFitsCard(files: { content: string; references: Array<{ name: string; content: string }> }): boolean {
+  const lines = skillCardLines(false, skillFilesDiff(null, files), ROOM_LIMITS.CARD_BODY_MAX - IMPORT_REASON_ROOM - 1);
+  return !!lines && redactStoredSecrets(lines.join('\n')).length + IMPORT_REASON_ROOM + 1 <= ROOM_LIMITS.CARD_BODY_MAX;
+}
+
+/** Read at most BYTES of a regular file (not a link): its text, or why not. */
+export function readBotFile(filePath: string): { ok: true; text: string } | { ok: false; message: string } {
+  let fd: number | null = null;
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile()) return { ok: false, message: 'Pick a bot file, not a folder or a link.' };
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(BOT_PACKAGE_LIMITS.BYTES + 1);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (n > BOT_PACKAGE_LIMITS.BYTES) return { ok: false, message: 'This file is too large to be a wmux bot file.' };
+    return { ok: true, text: buf.subarray(0, n).toString('utf8') };
+  } catch {
+    return { ok: false, message: 'The file could not be read.' };
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+export interface BotPackageHandlerDeps {
+  store?: typeof getBotStore;
+  pickOpen?: (win: BrowserWindow | null) => Promise<string | null>;
+  pickSave?: (win: BrowserWindow | null, suggested: string) => Promise<string | null>;
+  offer?: (bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], fileName: string) => number;
+  tokens?: BotPackageTokens;
+}
+
+function gather(botId: unknown, store: ReturnType<typeof getBotStore>) {
+  const bot = typeof botId === 'string' ? store?.get(botId) ?? null : null;
+  if (!bot) return null;
+  // Approved, hash-checked versions only; never a proposal, never notes.
+  const skills = getBotSkillStore()?.approved(bot.id) ?? [];
+  const library = getConnectorStore()?.list() ?? [];
+  return buildBotPackage(bot, skills, library);
+}
+
+export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, deps: BotPackageHandlerDeps = {}) {
+  const storeOf = deps.store ?? getBotStore;
+  const tokens = deps.tokens ?? new BotPackageTokens();
+  const pickOpen = deps.pickOpen ?? (async (win) => {
+    const opts: OpenDialogOptions = { title: 'Add a bot from a file', properties: ['openFile'], filters: [{ name: 'wmux bot', extensions: [BOT_PACKAGE_EXTENSION] }] };
+    const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled ? null : r.filePaths[0] ?? null;
+  });
+  const pickSave = deps.pickSave ?? (async (win, suggested) => {
+    const opts: SaveDialogOptions = { title: 'Export the bot to a file', defaultPath: suggested, filters: [{ name: 'wmux bot', extensions: [BOT_PACKAGE_EXTENSION] }] };
+    const r = win && !win.isDestroyed() ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    return r.canceled ? null : r.filePath ?? null;
+  });
+  const offer = deps.offer ?? ((bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], fileName: string) => {
+    const emit = (payload: Parameters<Parameters<typeof offerImportedSkills>[0]['emit']>[0]): void => {
+      const win = getWindow();
+      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
+    };
+    return offerImportedSkills({ store: getBotSkillStore, approvals: getApprovalService, emit }, { botId: bot.id, workspaceId: bot.workspaceId }, skills, fileName);
+  });
+  type Ev = { sender?: { id?: number } | unknown; senderFrame?: unknown };
+  const senderId = (e: Ev): number => (e.sender && typeof (e.sender as { id?: unknown }).id === 'number' ? (e.sender as { id: number }).id : -1);
+
+  return {
+    exportPreview: async (e: Ev, req: unknown): Promise<BotExportPreviewResult> => {
+      if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
+      const built = gather((req as { botId?: unknown } | null)?.botId, storeOf());
+      if (!built) return { ok: false, code: 'not_found', message: 'That bot no longer exists.' };
+      return { ok: true, preview: built.preview };
+    },
+    exportBot: async (e: Ev, req: unknown): Promise<BotExportResult> => {
+      if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
+      const built = gather((req as { botId?: unknown } | null)?.botId, storeOf());
+      if (!built) return { ok: false, code: 'invalid', message: 'That bot no longer exists.' };
+      if (!built.ok) return { ok: false, code: 'refused', message: built.preview.refusal ?? 'This bot cannot be exported.' };
+      const target = await pickSave(getWindow(), botPackageFileName(built.doc.bot.name));
+      if (!target) return { ok: false, code: 'cancelled', message: 'Not exported.' };
+      const text = `${JSON.stringify(built.doc, null, 2)}\n`;
+      // Read back as an importer would, before it is written.
+      if (!readBotPackage(text, path.basename(target), () => true, DEFAULT_BOT_BUDGETS.lead).ok) return { ok: false, code: 'invalid', message: 'The file would not read back as a bot; nothing was written.' };
+      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        assertNotLiveWmuxPath(target);
+        fs.writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        fs.renameSync(tmp, target);
+      } catch {
+        try { fs.rmSync(tmp, { force: true }); } catch { /* the write already failed */ }
+        return { ok: false, code: 'write_failed', message: 'The file could not be written.' };
+      }
+      return { ok: true, fileName: path.basename(target) };
+    },
+    importPick: async (e: Ev): Promise<BotImportPickResult> => {
+      if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
+      const file = await pickOpen(getWindow());
+      if (!file) return { ok: false, code: 'cancelled', message: 'No file picked.' };
+      const read = readBotFile(file);
+      if (!read.ok) return { ok: false, code: 'invalid', message: read.message };
+      const fileName = path.basename(file);
+      const parsed = readBotPackage(read.text, fileName, skillFitsCard, DEFAULT_BOT_BUDGETS.lead);
+      if (!parsed.ok) return { ok: false, code: parsed.code, message: parsed.message };
+      return { ok: true, token: tokens.hold(parsed.doc, fileName, senderId(e)), preview: parsed.preview };
+    },
+    importBot: async (e: Ev, req: unknown): Promise<BotImportResult> => {
+      if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
+      const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
+      // Taken before anything awaits: a second Add finds nothing.
+      const held = tokens.take(r.token, senderId(e));
+      if (!held) return { ok: false, code: 'expired', message: 'Pick the file again: this preview has expired.' };
+      return addBotFromPackage(storeOf(), held.doc, r.workspaceId, (bot, skills) => offer(bot, skills, held.fileName));
+    },
+  };
+}

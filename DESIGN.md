@@ -748,6 +748,19 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   main-text notes, a muted note on what Undo keeps, then the secondary
   "Undo tidy-up" and the primary Done, with focus on Done. No colour: the
   change is words.
+- **A bot as a file (2026-12-07):** Stop or remove has a secondary
+  "Export to a file…" with one muted hint (what goes, never notes,
+  repository or keys); it opens a Dialog listing, under muted labels, what
+  goes (main-text lines) and what stays here (muted lines), then main's
+  save dialog. A key in the bot refuses the export in one red line and
+  disables Export. Add bot's footer has the muted text button "Add from a
+  file…", which opens main's open dialog and then a Dialog: muted group
+  labels (Comes, Asks you first, Off until you turn it on, Set up yourself,
+  Not included, Warnings) over plain-text lines, the job in full, a muted
+  note that each skill is its own approval card, then Cancel (focus) and
+  the primary Add. The first turn-on of a bot added from a file is a Dialog
+  listing what wakes it, Cancel (focus) and the primary Turn on. No colour:
+  provenance and warnings are words.
 - **Recipes (2026-10-21):** Add bot has a Recipe row above "Start from": a
   native Select (None, then the recipes in three groups — sign in with one
   click, an access token, your own OAuth client). A recipe sets the Custom

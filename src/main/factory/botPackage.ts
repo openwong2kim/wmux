@@ -1,0 +1,320 @@
+// Adapted from stablyai/orca@0d01757c8 (src/main/bots/sharing/bot-package-export.ts, src/main/bots/bot-package-apply.ts), MIT
+//
+// ─── A bot as a file (shared/botPackage.ts) — build, parse, add ─────────────
+//
+// Export: the bot's profile fields that travel, its approved skill
+// versions (hash-checked, never a proposal) written again from their
+// vetted front matter, and the names of the connections it gets. It reads
+// no notes, no Gmail and Calendar rules, no repository and no key: a key
+// anywhere in what would go refuses the export, naming where.
+//
+// Add from a file: the document parsed safely, then every field through
+// the validator its store uses; what fails is left out with a reason (the
+// whole file only when the bot part fails). A key refuses the file; other
+// scan hits are warnings. The owner's Add creates the bot off in one store
+// write, with its triggers and budget and no repository, then offers each
+// skill on its own tainted approval card. Nothing is ticked.
+
+import { randomUUID } from 'node:crypto';
+import { BOT_TEMPLATES, HERMES_BOT_ENGINE, isHermesEngine, normalizeBotJob, normalizeBotName, type BotBudget, type BotEngine, type BotProfile, type BotTemplate } from '../../shared/bot';
+import { connectorsForBot, CONNECTOR_NAME_RE, type Connector } from '../../shared/botConnector';
+import {
+  BOT_PACKAGE_FORMAT,
+  BOT_PACKAGE_LIMITS,
+  BOT_PACKAGE_VERSION,
+  parseBotPackageJson,
+  portableTrigger,
+  type BotExportPreview,
+  type BotImportPreview,
+  type BotPackageDoc,
+  type BotPackageEngine,
+  type BotPackageSkill,
+  type BotPackageWarning,
+} from '../../shared/botPackage';
+import { scanBotText, withoutHiddenText } from '../../shared/botTextScan';
+import { botRecipe } from '../../shared/botRecipes';
+import { sanitizeBotEngine, sanitizeBudget, sanitizeTriggers, type BotStore } from './botStore';
+import { validateSkillProposal } from './botSkills';
+import { workerSkillFile } from './skillFrontmatter';
+import { memoryTextThreat } from './memoryGuard';
+import { parseBotAvatar } from './botAvatar';
+
+// ── Export ──────────────────────────────────────────────────────────────────
+
+/** The engine as it travels: Claude (its model and effort when valid) or
+ *  the managed Hermes preset; anything else travels as Claude and is
+ *  listed as not included. Pure. */
+export function portableEngine(engine: BotEngine): { engine: BotPackageEngine; dropped: boolean } {
+  if (engine.kind === 'claude-sdk') return { engine: { kind: 'claude-sdk', ...(engine.model ? { model: engine.model } : {}), ...(engine.effort ? { effort: engine.effort } : {}) }, dropped: false };
+  if (isHermesEngine(engine) && engine.kind === 'acp' && (engine.mode ?? 'managed') === 'managed') return { engine: { kind: 'hermes-managed' }, dropped: false };
+  return { engine: { kind: 'claude-sdk' }, dropped: true };
+}
+
+/** A key in `text`, as the refusal names it, or null. Pure. */
+function keyIn(text: string, where: string): string | null {
+  return scanBotText(text).some((f) => f.kind === 'secret') ? `${where} holds a key; remove it, then export again.` : null;
+}
+
+/** The document an export writes, and what its preview shows; or why it
+ *  cannot be exported. Pure. */
+export function buildBotPackage(
+  bot: Pick<BotProfile, 'id' | 'name' | 'job' | 'template' | 'engine' | 'triggers' | 'budget' | 'recipe' | 'avatar' | 'workerAgent' | 'googleRules' | 'repo'>,
+  skills: ReadonlyArray<{ name: string; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }>,
+  library: readonly Connector[],
+): { ok: true; doc: BotPackageDoc; preview: BotExportPreview } | { ok: false; preview: BotExportPreview } {
+  const notIncluded: string[] = [];
+  const { engine, dropped } = portableEngine(bot.engine);
+  if (dropped) notIncluded.push('its engine (it travels as Claude)');
+  if (bot.workerAgent) notIncluded.push("its workers' engine");
+  if (bot.repo) notIncluded.push('its repository');
+  if (bot.googleRules?.length) notIncluded.push('its Gmail and Calendar rules');
+  notIncluded.push('its notes and conversations');
+  const outSkills: BotPackageSkill[] = [];
+  for (const s of skills) {
+    const skill = workerSkillFile(s.files.content);
+    if (skill === null) {
+      notIncluded.push(`the skill ${s.name} (its SKILL.md cannot be read safely)`);
+      continue;
+    }
+    outSkills.push({ name: s.name, skill: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, text: withoutHiddenText(r.content) })) });
+  }
+  const connections = [...new Set(connectorsForBot(library, bot.id).map((c) => c.name).filter((n) => CONNECTOR_NAME_RE.test(n)))].slice(0, BOT_PACKAGE_LIMITS.CONNECTIONS);
+  const job = bot.job ? withoutHiddenText(bot.job) : undefined;
+  const doc: BotPackageDoc = {
+    format: BOT_PACKAGE_FORMAT,
+    version: BOT_PACKAGE_VERSION,
+    bot: {
+      name: withoutHiddenText(bot.name),
+      ...(job ? { job } : {}),
+      template: bot.template ?? 'custom',
+      engine,
+      triggers: bot.triggers.map(portableTrigger),
+      budget: { ...bot.budget },
+      ...(bot.recipe ? { recipe: bot.recipe } : {}),
+    },
+    ...(bot.avatar ? { avatar: bot.avatar } : {}),
+    skills: outSkills,
+    ...(connections.length > 0 ? { connections } : {}),
+  };
+  const preview: BotExportPreview = {
+    name: doc.bot.name,
+    ...(job ? { job } : {}),
+    triggers: doc.bot.triggers.length,
+    avatar: !!doc.avatar,
+    skills: outSkills.map((s) => s.name),
+    connections,
+    notIncluded,
+  };
+  const refusal = keyIn(doc.bot.name, 'Its name')
+    ?? (job ? keyIn(job, 'Its job') : null)
+    ?? outSkills.map((s) => keyIn(s.skill, `The skill ${s.name}`) ?? s.references.map((r) => keyIn(r.text, `The reference ${r.name} of skill ${s.name}`)).find(Boolean) ?? null).find(Boolean)
+    ?? null;
+  if (refusal) return { ok: false, preview: { ...preview, refusal } };
+  return { ok: true, doc, preview };
+}
+
+// ── Add from a file ─────────────────────────────────────────────────────────
+
+const ROOT_KEYS = new Set(['format', 'version', 'bot', 'avatar', 'skills', 'connections']);
+const BOT_KEYS = new Set(['name', 'job', 'template', 'engine', 'triggers', 'budget', 'recipe']);
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** A parsed file checked field by field: the document as it will be added
+ *  and the preview, or why the whole file is refused. `cardFits` says
+ *  whether a skill fits its approval card. */
+export function readBotPackage(
+  text: string,
+  fileName: string,
+  cardFits: (files: { content: string; references: Array<{ name: string; content: string }> }) => boolean,
+  defaultBudget: BotBudget,
+): { ok: true; doc: BotPackageDoc; preview: BotImportPreview } | { ok: false; code: 'invalid' | 'refused'; message: string } {
+  const raw = parseBotPackageJson(text);
+  if (!isObj(raw)) return { ok: false, code: 'invalid', message: 'This is not a wmux bot file, or it is too large.' };
+  if (raw.format !== BOT_PACKAGE_FORMAT) return { ok: false, code: 'invalid', message: 'This is not a wmux bot file.' };
+  if (typeof raw.version !== 'number' || !Number.isInteger(raw.version)) return { ok: false, code: 'invalid', message: 'This bot file has no version.' };
+  if (raw.version > BOT_PACKAGE_VERSION) return { ok: false, code: 'invalid', message: 'This bot file was made by a newer wmux; update wmux to add it.' };
+  if (raw.version !== BOT_PACKAGE_VERSION) return { ok: false, code: 'invalid', message: 'This bot file\'s version is not one wmux reads.' };
+  const notIncluded = Object.keys(raw).filter((k) => !ROOT_KEYS.has(k)).map((k) => `"${k}" (not known to this wmux)`);
+  const b = raw.bot;
+  if (!isObj(b)) return { ok: false, code: 'invalid', message: 'This bot file has no bot in it.' };
+  notIncluded.push(...Object.keys(b).filter((k) => !BOT_KEYS.has(k)).map((k) => `bot "${k}" (not known to this wmux)`));
+  const warnings: BotPackageWarning[] = [];
+  const scan = (value: string, where: string): string | null => {
+    for (const f of scanBotText(value)) {
+      if (f.kind === 'secret') return `${where} holds a key, so this file is not added.`;
+      warnings.push({ where, kind: f.kind, line: f.line });
+    }
+    return null;
+  };
+  const name = typeof b.name === 'string' ? normalizeBotName(withoutHiddenText(b.name)) : undefined;
+  if (!name) return { ok: false, code: 'invalid', message: 'The bot in this file has no valid name.' };
+  const nameKey = scan(name, 'name');
+  if (nameKey) return { ok: false, code: 'refused', message: nameKey };
+  let job: string | undefined;
+  if (b.job !== undefined) {
+    job = typeof b.job === 'string' ? normalizeBotJob(b.job) : undefined;
+    if (job === undefined) notIncluded.push('its job (not valid)');
+    else {
+      const key = scan(job, 'job');
+      if (key) return { ok: false, code: 'refused', message: key };
+      job = withoutHiddenText(job);
+    }
+  }
+  const template: BotTemplate = typeof b.template === 'string' && (BOT_TEMPLATES as readonly string[]).includes(b.template) ? (b.template as BotTemplate) : 'custom';
+  if (b.template !== undefined && template !== b.template) notIncluded.push('its template (not known here; it is added as custom)');
+  let engine: BotPackageEngine = { kind: 'claude-sdk' };
+  if (isObj(b.engine) && b.engine.kind === 'hermes-managed') engine = { kind: 'hermes-managed' };
+  else if (isObj(b.engine) && b.engine.kind === 'claude-sdk') {
+    const e: Record<string, unknown> = { kind: 'claude-sdk' };
+    if (typeof b.engine.model === 'string') e.model = b.engine.model;
+    if (typeof b.engine.effort === 'string') e.effort = b.engine.effort;
+    // The store's own engine rule: a model or effort it refuses is left out.
+    if (sanitizeBotEngine(e)) engine = e as BotPackageEngine;
+    else notIncluded.push('its model (not one this wmux takes)');
+  } else if (b.engine !== undefined) notIncluded.push('its engine (it is added as Claude)');
+  const triggers = Array.isArray(b.triggers) ? sanitizeTriggers(b.triggers.map((t) => (isObj(t) ? portableTrigger(t as unknown as Parameters<typeof portableTrigger>[0]) : t))) : [];
+  if (triggers === null) return { ok: false, code: 'invalid', message: 'The bot\'s triggers in this file are not valid.' };
+  const budget = b.budget === undefined ? null : sanitizeBudget(b.budget, defaultBudget);
+  if (b.budget !== undefined && !budget) notIncluded.push('its limits (not valid; the defaults apply)');
+  const recipe = typeof b.recipe === 'string' && botRecipe(b.recipe)?.template === template ? b.recipe : undefined;
+  if (b.recipe !== undefined && !recipe) notIncluded.push('its recipe');
+  const avatar = raw.avatar === undefined ? undefined : parseBotAvatar(raw.avatar) ?? undefined;
+  if (raw.avatar !== undefined && !avatar) notIncluded.push('its picture (not a valid picture)');
+
+  const skills: BotPackageSkill[] = [];
+  const previewSkills: BotImportPreview['skills'] = [];
+  const droppedSkills: BotImportPreview['droppedSkills'] = [];
+  const seen = new Set<string>();
+  for (const s of Array.isArray(raw.skills) ? raw.skills : []) {
+    const sName = isObj(s) && typeof s.name === 'string' ? s.name : '(unnamed)';
+    if (!isObj(s) || typeof s.skill !== 'string' || (s.references !== undefined && !Array.isArray(s.references))) { droppedSkills.push({ name: sName, why: 'not a valid skill' }); continue; }
+    if (seen.has(sName)) { droppedSkills.push({ name: sName, why: 'named twice in the file' }); continue; }
+    if (skills.length >= BOT_PACKAGE_LIMITS.SKILLS) { droppedSkills.push({ name: sName, why: `over the ${BOT_PACKAGE_LIMITS.SKILLS} skills one bot can have waiting` }); continue; }
+    const refs = (Array.isArray(s.references) ? s.references : []).map((r) => (isObj(r) && typeof r.name === 'string' && typeof r.text === 'string' ? { name: r.name, content: withoutHiddenText(r.text) } : null));
+    if (refs.some((r) => r === null)) { droppedSkills.push({ name: sName, why: 'a reference is not valid' }); continue; }
+    const content = withoutHiddenText(s.skill);
+    const checked = validateSkillProposal(sName, content, refs);
+    if (!checked.ok) { droppedSkills.push({ name: sName, why: 'not a valid skill' }); continue; }
+    let key: string | null = scan(s.skill, `skill ${sName}`);
+    for (const r of refs as Array<{ name: string; content: string }>) key ??= scan(r.content, `skill ${sName} · ${r.name}`);
+    if (key) return { ok: false, code: 'refused', message: key };
+    if (memoryTextThreat(content)) warnings.push({ where: `skill ${sName}`, kind: 'instruction', line: 1 });
+    if (!cardFits(checked.files)) { droppedSkills.push({ name: sName, why: 'too big for its approval card' }); continue; }
+    seen.add(sName);
+    skills.push({ name: sName, skill: checked.files.content, references: checked.files.references.map((r) => ({ name: r.name, text: r.content })) });
+    previewSkills.push({ name: sName, description: checked.description });
+  }
+  const connections = Array.isArray(raw.connections)
+    ? [...new Set(raw.connections.filter((c): c is string => typeof c === 'string' && CONNECTOR_NAME_RE.test(c)))].slice(0, BOT_PACKAGE_LIMITS.CONNECTIONS)
+    : [];
+  const doc: BotPackageDoc = {
+    format: BOT_PACKAGE_FORMAT,
+    version: BOT_PACKAGE_VERSION,
+    bot: { name, ...(job ? { job } : {}), template, engine, triggers, ...(budget ? { budget } : {}), ...(recipe ? { recipe } : {}) },
+    ...(avatar ? { avatar } : {}),
+    skills,
+    ...(connections.length > 0 ? { connections } : {}),
+  };
+  return {
+    ok: true,
+    doc,
+    preview: {
+      fileName,
+      name,
+      ...(job ? { job } : {}),
+      template,
+      engine,
+      triggers,
+      ...(avatar ? { avatar } : {}),
+      skills: previewSkills,
+      droppedSkills,
+      connections,
+      notIncluded,
+      warnings,
+    },
+  };
+}
+
+/** The store engine a package engine makes. Pure. */
+export function engineOfPackage(engine: BotPackageEngine): BotEngine {
+  return engine.kind === 'hermes-managed' ? { ...HERMES_BOT_ENGINE } : { kind: 'claude-sdk', ...(engine.model ? { model: engine.model } : {}), ...(engine.effort ? { effort: engine.effort } : {}) };
+}
+
+// ── Parsed files waiting for Add ────────────────────────────────────────────
+
+interface Held {
+  doc: BotPackageDoc;
+  fileName: string;
+  sender: number;
+  expiresAt: number;
+}
+
+/** Parsed files held in main between the preview and Add: each token
+ *  bound to the window that asked, used once, gone after TOKEN_TTL_MS. */
+export class BotPackageTokens {
+  private readonly held = new Map<string, Held>();
+  constructor(private readonly now: () => number = Date.now, private readonly mint: () => string = () => `bpk-${randomUUID()}`) {}
+
+  hold(doc: BotPackageDoc, fileName: string, sender: number): string {
+    this.sweep();
+    const token = this.mint();
+    this.held.set(token, { doc, fileName, sender, expiresAt: this.now() + BOT_PACKAGE_LIMITS.TOKEN_TTL_MS });
+    return token;
+  }
+
+  /** The file for `token`, taken (a second take finds nothing), or null
+   *  when it is unknown, expired, or asked for from another window. */
+  take(token: unknown, sender: number): { doc: BotPackageDoc; fileName: string } | null {
+    this.sweep();
+    if (typeof token !== 'string') return null;
+    const h = this.held.get(token);
+    if (!h || h.sender !== sender) return null;
+    this.held.delete(token);
+    return { doc: h.doc, fileName: h.fileName };
+  }
+
+  private sweep(): void {
+    const t = this.now();
+    for (const [k, h] of this.held) if (h.expiresAt <= t) this.held.delete(k);
+  }
+}
+
+// ── The owner's Add ─────────────────────────────────────────────────────────
+
+/** Add the bot a parsed file holds to `workspaceId`: one store write, off,
+ *  with its triggers and budget, no repository, marked as from a file; then
+ *  its skills offered on their cards. A skill that cannot be offered is
+ *  counted, not fatal: the bot stays. */
+export function addBotFromPackage(
+  store: Pick<BotStore, 'create'> | null,
+  doc: BotPackageDoc,
+  workspaceId: unknown,
+  offer: (bot: BotProfile, skills: ReadonlyArray<{ name: string; content: string; references: Array<{ name: string; content: string }> }>) => number,
+): { ok: true; botId: string; skillsOffered: number; skillsTotal: number } | { ok: false; code: string; message: string } {
+  if (!store) return { ok: false, code: 'not_started', message: 'The factory is not running.' };
+  if (typeof workspaceId !== 'string' || !workspaceId) return { ok: false, code: 'invalid_argument', message: 'Pick a workspace to add the bot to.' };
+  const created = store.create({
+    workspaceId,
+    template: doc.bot.template,
+    name: doc.bot.name,
+    ...(doc.bot.job ? { job: doc.bot.job } : {}),
+    engine: engineOfPackage(doc.bot.engine),
+    triggers: doc.bot.triggers,
+    ...(doc.bot.budget ? { budget: doc.bot.budget } : {}),
+    ...(doc.bot.recipe ? { recipe: doc.bot.recipe } : {}),
+    ...(doc.avatar ? { avatar: doc.avatar } : {}),
+    enabled: false,
+    fromFile: true,
+  });
+  if (!created.ok) return { ok: false, code: created.code, message: created.message };
+  let skillsOffered = 0;
+  try {
+    skillsOffered = offer(created.bot, doc.skills.map((sk) => ({ name: sk.name, content: sk.skill, references: sk.references.map((r) => ({ name: r.name, content: r.text })) })));
+  } catch (err) {
+    console.warn(`[factory] the skills of the bot added from a file (${created.bot.id}) were not offered: ${String(err)}`);
+  }
+  return { ok: true, botId: created.bot.id, skillsOffered, skillsTotal: doc.skills.length };
+}

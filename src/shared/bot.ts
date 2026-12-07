@@ -288,6 +288,10 @@ export interface BotProfile {
    *  carries it: a later first run finds this one instead of making another.
    *  Written once, at create. */
   firstRun?: true;
+  /** Added from a file (shared/botPackage.ts) and not turned on since: the
+   *  first turn-on asks first, listing what wakes it. Set at create,
+   *  dropped by the store when it is turned on. */
+  fromFile?: true;
   /** `until`: an error park at the provider's usage limit, lifted by
    *  itself then (an older build reads it as a plain error park). */
   parked?: { reason: 'budget' | 'error' | 'human'; at: number; until?: number };

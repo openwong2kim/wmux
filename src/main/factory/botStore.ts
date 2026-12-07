@@ -369,6 +369,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
     ...(r.firstRun === true ? { firstRun: true as const } : {}),
+    ...(r.fromFile === true && r.enabled === false ? { fromFile: true as const } : {}),
     ...(parked ? { parked } : {}),
     ...(googleRules?.length ? { googleRules } : {}),
     ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
@@ -462,6 +463,9 @@ export interface BotCreateInput {
   recipe?: unknown;
   /** The first run's bot (BotProfile.firstRun); the first run only. */
   firstRun?: unknown;
+  /** Added from a file (BotProfile.fromFile); botPackage.ts only, with
+   *  `enabled: false`. */
+  fromFile?: unknown;
 }
 
 /** The fields `update` may change (identity — id, workspace, role — never).
@@ -770,6 +774,7 @@ export class BotStore implements BotDirectoryApi {
       ...(hue !== undefined ? { hue } : {}),
       enabled: input.enabled ?? true,
       ...(input.firstRun === true ? { firstRun: true as const } : {}),
+      ...(input.fromFile === true && input.enabled === false ? { fromFile: true as const } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -850,6 +855,8 @@ export class BotStore implements BotDirectoryApi {
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
       next.enabled = patch.enabled;
+      // Turned on: no longer a bot that has never run since its file.
+      if (patch.enabled) delete next.fromFile;
     }
     if (patch.googleRules !== undefined) {
       if (patch.googleRules === null) {
