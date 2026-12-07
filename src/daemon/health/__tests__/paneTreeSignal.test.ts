@@ -128,6 +128,16 @@ describe('resumeTree', () => {
     expect(log).toEqual([[20, 'SIGCONT'], [13, 'SIGCONT'], [12, 'SIGCONT'], [11, 'SIGCONT'], [10, 'SIGCONT']]);
   });
 
+  it('continues a process that still reads as running (its stop pending in a kernel wait)', async () => {
+    const { deps, log, procs } = world(tree());
+    const r = await pauseTree('s', root, deps, noPersist);
+    if (!r.ok) throw new Error(r.code);
+    procs[12].state = 'running';
+    log.length = 0;
+    resumeTree(r.record, deps);
+    expect(log).toContainEqual([12, 'SIGCONT']);
+  });
+
   it('keeps the shell stopped when another continue failed', async () => {
     const { deps, log } = world(tree());
     const r = await pauseTree('s', root, deps, noPersist);
@@ -165,6 +175,23 @@ describe('stopTree', () => {
   });
 });
 
+describe('stopTree on a running shell', () => {
+  it('also ends a child the shell started during the grace', async () => {
+    const procs = tree();
+    let forked = false;
+    const { deps, log } = world(procs);
+    const stopDeps = { ...deps, sleep: async (ms: number) => {
+      if (!forked) { forked = true; procs[15] = { ppid: 10, tty: 't', start: 20, state: 'running' }; }
+      await deps.sleep(ms);
+    } };
+    const r = await stopTree(root, null, stopDeps, 50);
+    expect(r.ok).toBe(true);
+    expect(log).toContainEqual([15, 'SIGKILL']);
+    expect(log.map(([pid]) => pid)).not.toContain(10);
+    expect(log.map(([pid]) => pid)).not.toContain(30);
+  });
+});
+
 describe('killRecorded and endOrphanedRecord', () => {
   const record = (): PausedRecord => ({
     sessionId: 's', rootPid: 10, rootStartKernel: 'b:5', at: 0,
@@ -187,7 +214,8 @@ describe('killRecorded and endOrphanedRecord', () => {
     procs[11].state = 'stopped';
     const { deps, log } = world(procs);
     expect(await endOrphanedRecord(record(), deps, 50)).toEqual([]);
-    expect(log.slice(0, 2)).toEqual([[11, 'SIGCONT'], [10, 'SIGCONT']]);
+    // The end is queued before anything runs again.
+    expect(log.slice(0, 4)).toEqual([[10, 'SIGTERM'], [11, 'SIGTERM'], [11, 'SIGCONT'], [10, 'SIGCONT']]);
     expect(log.map(([pid]) => pid)).not.toContain(12);
   });
 });

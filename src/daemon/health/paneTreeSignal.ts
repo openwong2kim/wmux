@@ -186,8 +186,9 @@ export async function pauseTree(
   if (!same(deps, record.entries[0]) || !send(deps, root.pid, 'SIGSTOP')) return { ok: false, code: 'root_changed' };
   const deadline = deps.now() + SHELL_STOP_WAIT_MS;
   while (deps.state(root.pid) !== 'stopped') {
+    if (!same(deps, record.entries[0])) return { ok: false, code: 'root_changed' };
     if (deps.now() >= deadline) {
-      send(deps, root.pid, 'SIGCONT');
+      if (same(deps, record.entries[0])) send(deps, root.pid, 'SIGCONT');
       return { ok: false, code: 'shell_not_stopped' };
     }
     await deps.sleep(POLL_MS);
@@ -218,15 +219,18 @@ export async function pauseTree(
 
 /**
  * Continue a paused tree: every other process first (the last captured
- * first), the shell last. Synchronous, so shutdown can run it. Only processes
- * still the same and still stopped are continued; a pre-stopped job stays.
+ * first), the shell last. Synchronous, so shutdown can run it. Every process
+ * still the same one is continued whatever it reads as now: one that was in
+ * an uninterruptible wait at the pause still has the stop pending, and
+ * SIGCONT clears it (it is harmless to a running process). A pre-stopped job
+ * and a zombie are left alone.
  */
 export function resumeTree(record: PausedRecord, deps: Pick<SignalDeps, 'startOf' | 'state' | 'kill'>): { ok: true } | { ok: false; code: 'resume_partial' } {
   const d = deps as SignalDeps;
   let partial = false;
   for (const e of [...record.entries].reverse()) {
     if (e.role === 'root' || e.preStopped) continue;
-    if (!same(d, e) || d.state(e.pid) !== 'stopped') continue;
+    if (!same(d, e) || d.state(e.pid) === 'zombie') continue;
     try {
       d.kill(e.pid, 'SIGCONT');
     } catch (err) {
@@ -288,6 +292,17 @@ export async function stopTree(
   for (const e of list) if (same(deps, e)) send(deps, e.pid, 'SIGTERM');
   for (const e of list) if (same(deps, e)) send(deps, e.pid, 'SIGCONT');
   let survivors = await waitGone(list, deps, graceMs);
+  // A running shell (or a survivor) may have started new children during the grace: they go too.
+  const again = await deps.readTable().catch(() => null);
+  if (again) {
+    const tree = treeOf(again, verifiedRoot, deps);
+    if (!('code' in tree)) {
+      const known = new Set(list.map((e) => e.pid));
+      const late = entriesFor(tree.pids, tree.detached, again, deps, new Set([root.pid, ...known]));
+      survivors = [...survivors, ...late];
+      list.push(...late);
+    }
+  }
   for (const e of survivors) if (same(deps, e)) send(deps, e.pid, 'SIGKILL');
   survivors = await waitGone(survivors, deps, 1_000);
 
@@ -307,8 +322,10 @@ export async function stopTree(
 export async function endOrphanedRecord(record: PausedRecord, deps: SignalDeps, graceMs = STOP_GRACE_MS): Promise<number[]> {
   const live = record.entries.filter((e) => running(deps, e));
   if (live.length === 0) return [];
-  resumeTree(record, deps);
+  // The pane is gone, so no job control to respect: the end is queued before
+  // anything runs again, and every one (pre-stopped included) is continued to take it.
   for (const e of live) if (same(deps, e)) send(deps, e.pid, 'SIGTERM');
+  for (const e of [...live].reverse()) if (same(deps, e)) send(deps, e.pid, 'SIGCONT');
   let left = await waitGone(live, deps, graceMs);
   for (const e of left) if (same(deps, e)) send(deps, e.pid, 'SIGKILL');
   left = await waitGone(left, deps, 1_000);

@@ -19,7 +19,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWriteJSON } from '../util/atomicWrite';
+import { sameKernelStart } from '../../shared/processStartTime';
+import { atomicWriteJSON, atomicWriteJSONSync } from '../util/atomicWrite';
 import {
   endOrphanedRecord,
   killRecorded,
@@ -54,6 +55,8 @@ export interface PausedPane {
 export interface PausedTreeStore {
   load: () => PausedRecord[];
   save: (records: PausedRecord[]) => Promise<void>;
+  /** Empty the file before returning: at exit nothing may be left for the next start to end. */
+  clearSync: () => void;
 }
 
 export interface PaneTreePausesDeps {
@@ -87,6 +90,7 @@ export function fileStore(dir: string): PausedTreeStore {
   return {
     load: () => read(file) ?? read(`${file}.bak`) ?? [],
     save: (records) => atomicWriteJSON(file, { records }),
+    clearSync: () => atomicWriteJSONSync(file, { records: [] }),
   };
 }
 
@@ -95,6 +99,8 @@ export class PaneTreePauses {
   private readonly busy = new Set<string>();
   /** Panes that closed while an act on them ran: that act ends what it stopped. */
   private readonly closedDuringAct = new Set<string>();
+  /** The daemon is exiting: a pause still running is undone, never kept. */
+  private shuttingDown = false;
   private saving: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: PaneTreePausesDeps) {}
@@ -111,11 +117,16 @@ export class PaneTreePauses {
     return this.records.get(sessionId)?.at;
   }
 
-  /** Serialized writes of the whole set, so an older write never lands last. */
-  private persist(): Promise<void> {
+  /** Serialized writes of the whole set, so an older write never lands last.
+   *  Rejects when the write fails (persist() logs it instead). */
+  private persistStrict(): Promise<void> {
     const snapshot = [...this.records.values()].map((r) => ({ ...r, entries: [...r.entries] }));
     this.saving = this.saving.catch(() => undefined).then(() => this.deps.store.save(snapshot));
-    return this.saving.catch((err) => { this.deps.log?.(`paused-trees.json write failed: ${String(err)}`); });
+    return this.saving;
+  }
+
+  private persist(): Promise<void> {
+    return this.persistStrict().catch((err) => { this.deps.log?.(`paused-trees.json write failed: ${String(err)}`); });
   }
 
   private set(sessionId: string, record: PausedRecord | null, reason?: 'resumed' | 'stopped' | 'ended'): void {
@@ -142,18 +153,37 @@ export class PaneTreePauses {
   pause(sessionId: string): Promise<PaneTreeActionResult> {
     return this.exclusive(sessionId, async (pane) => {
       if (this.records.has(sessionId)) return { ok: false, code: 'already_paused' };
-      const result = await pauseTree(sessionId, { sessionId, pid: pane.pid, ...(pane.startKernel ? { startKernel: pane.startKernel } : {}) },
-        this.deps.signal, async (record) => {
-          this.records.set(sessionId, record);
-          await this.persist();
-        });
-      if (!result.ok) {
-        // Nothing stays stopped on a refused pause: continue what may have been, then forget it.
-        const partial = this.records.get(sessionId);
-        if (partial) resumeTree(partial, this.deps.signal);
-        this.records.delete(sessionId);
+      if (this.shuttingDown) return { ok: false, code: 'busy' };
+      let captured: PausedRecord | null = null;
+      const undo = async (): Promise<void> => {
+        // Nothing stays stopped on a pause that did not hold: continue what may have been, then forget it.
+        if (captured) resumeTree(captured, this.deps.signal);
+        if (this.records.get(sessionId) === captured) this.records.delete(sessionId);
         await this.persist();
+      };
+      let result: Awaited<ReturnType<typeof pauseTree>>;
+      try {
+        result = await pauseTree(sessionId, { sessionId, pid: pane.pid, ...(pane.startKernel ? { startKernel: pane.startKernel } : {}) },
+          this.deps.signal, async (record) => {
+            captured = record;
+            // A daemon exiting meanwhile: no record may be kept, so stop here.
+            if (this.shuttingDown) throw new Error('daemon exiting');
+            this.records.set(sessionId, record);
+            // The record must be on disk before a signal it covers: a failed write fails the pause.
+            await this.persistStrict();
+          });
+      } catch (err) {
+        this.deps.log?.(`pause of ${sessionId} undone: ${String(err)}`);
+        await undo();
+        return { ok: false, code: 'unverified' };
+      }
+      if (!result.ok) {
+        await undo();
         return { ok: false, code: result.code };
+      }
+      if (this.shuttingDown) {
+        await undo();
+        return { ok: false, code: 'busy' };
       }
       if (this.closedDuringAct.has(sessionId) || this.records.get(sessionId) !== result.record) {
         // The pane closed while the pause ran (forceEnd dropped the record):
@@ -185,7 +215,8 @@ export class PaneTreePauses {
       const record = this.records.get(sessionId) ?? null;
       const result = await stopTree({ sessionId, pid: pane.pid, ...(pane.startKernel ? { startKernel: pane.startKernel } : {}) },
         record, this.deps.signal);
-      if (record && (result.ok || result.code === 'still_running')) {
+      // A pane closed meanwhile was already ended (forceEnd): no second event.
+      if (record && !this.closedDuringAct.has(sessionId) && (result.ok || result.code === 'still_running')) {
         this.set(sessionId, null, 'stopped');
         await this.persist();
       }
@@ -206,9 +237,22 @@ export class PaneTreePauses {
 
   /** A clean daemon exit: continue every paused tree before the terminals close. Synchronous. */
   resumeAllForShutdown(): void {
-    for (const record of this.records.values()) resumeTree(record, this.deps.signal);
+    this.shuttingDown = true;
+    for (const record of this.records.values()) {
+      if (resumeTree(record, this.deps.signal).ok) continue;
+      // A continue that failed: at exit a stopped shell is worse than one
+      // that sees its job stop, so it is continued anyway.
+      const shell = record.entries.find((e) => e.role === 'root');
+      if (shell && sameKernelStart(this.deps.signal.startOf(shell.pid), shell.startKernel) === true) {
+        try { this.deps.signal.kill(shell.pid, 'SIGCONT'); } catch { /* gone */ }
+      }
+    }
     this.records.clear();
-    void this.persist();
+    try {
+      this.deps.store.clearSync();
+    } catch (err) {
+      this.deps.log?.(`paused-trees.json clear at exit failed: ${String(err)}`);
+    }
   }
 
   /** At start, before any session is recovered: end what a crashed daemon left paused. */

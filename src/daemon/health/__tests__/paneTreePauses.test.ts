@@ -1,3 +1,5 @@
+// @wmux-lane unit
+// The platform is an injected string and every process is a fake: Windows cannot change the result.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +36,11 @@ function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | 
     now: () => clock,
   };
   const saved: PausedRecord[][] = [];
-  const store: PausedTreeStore = { load: () => opts.stored ?? [], save: async (records) => { saved.push(records); } };
+  const store: PausedTreeStore = {
+    load: () => opts.stored ?? [],
+    save: async (records) => { saved.push(records); },
+    clearSync: () => { saved.push([]); },
+  };
   const changes: Array<[string, unknown, unknown]> = [];
   const pauses = new PaneTreePauses({
     signal,
@@ -92,6 +98,24 @@ describe('PaneTreePauses', () => {
     expect(procs[11].state).toBe('zombie');
   });
 
+  it('fails a pause whose record cannot be written, signalling nothing', async () => {
+    const { pauses, log } = setup();
+    (pauses as unknown as { deps: { store: PausedTreeStore } }).deps.store.save = async () => { throw new Error('disk full'); };
+    expect(await pauses.pause('s')).toEqual({ ok: false, code: 'unverified' });
+    expect(log.filter(([, sig]) => sig === 'SIGSTOP')).toEqual([]);
+    expect(pauses.isPaused('s')).toBe(false);
+  });
+
+  it('undoes a pause still running when the daemon exits', async () => {
+    const { pauses, procs } = setup();
+    const pausing = pauses.pause('s');
+    pauses.resumeAllForShutdown();
+    expect((await pausing).ok).toBe(false);
+    expect(pauses.isPaused('s')).toBe(false);
+    expect(procs[10].state).toBe('running');
+    expect(procs[11].state).toBe('running');
+  });
+
   it('keeps nothing paused when a pause is refused', async () => {
     const { pauses, saved } = setup({ pane: { startKernel: 'b:4' } });
     expect(await pauses.pause('s')).toEqual({ ok: false, code: 'root_changed' });
@@ -110,12 +134,16 @@ describe('PaneTreePauses', () => {
   });
 
   it('continues every paused tree on a clean exit', async () => {
-    const { pauses, procs } = setup();
+    const { pauses, procs, saved } = setup();
     await pauses.pause('s');
+    const writes = saved.length;
     pauses.resumeAllForShutdown();
     expect(procs[10].state).toBe('running');
     expect(procs[11].state).toBe('running');
     expect(pauses.isPaused('s')).toBe(false);
+    // Emptied before returning, so the next start ends nothing that lives on.
+    expect(saved.length).toBe(writes + 1);
+    expect(saved.at(-1)).toEqual([]);
   });
 
   it('stops the tree under a paused shell and clears the pause', async () => {

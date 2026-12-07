@@ -7074,12 +7074,15 @@ function registerRpcHandlers(
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
-    const closedSince = pausedAt ?? leaseClosedSince({
+    const closedSinceByTurn = leaseClosedSince({
       hasHookReports: bridge.hasHookReports(),
       settledAgoMs: bridge.settledAgoMs(),
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
+    // Paused after its turn had already closed: the earlier time stands.
+    const closedSince = pausedAt === undefined ? closedSinceByTurn
+      : closedSinceByTurn === undefined ? pausedAt : Math.min(pausedAt, closedSinceByTurn);
     const agentPid = agentProcessTracker.pidFor(ptyId);
     return {
       workspaceId: workspaceId.trim(),
@@ -7119,9 +7122,13 @@ function registerRpcHandlers(
     log: (line) => log('info', line),
   });
   const leases = leaseService;
+  let lapsedNudges: Promise<void> = Promise.resolve();
   leasePauseHooks = {
     held: (ptyId) => leases.list().rows.filter((row) => row.holder?.ptyId === ptyId).map((row) => row.name),
-    tellLapsed: (ptyId, name) => { void leaseNudge(ptyId, buildLeasePausedNudge(name), () => true).catch(() => undefined); },
+    // One at a time: each nudge waits for the pane's composer the one before used.
+    tellLapsed: (ptyId, name) => {
+      lapsedNudges = lapsedNudges.then(() => leaseNudge(ptyId, buildLeasePausedNudge(name), () => true)).then(() => undefined, () => undefined);
+    },
   };
   sessionManager.on('session:died', (payload: { id: string }) => leases.paneGone(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => leases.paneGone(payload.id));
