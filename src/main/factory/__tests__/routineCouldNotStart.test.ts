@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import { WAKE_LIMITS } from '../../../shared/wake';
 import type { RoomCardInput } from '../roomWriter';
-import { RoutineStore, routinesPath } from '../routines';
+import { ONCE_GRACE_MS, RoutineStore, routinesPath } from '../routines';
 import { WakeQueue, onWakeDropped, wakeQueuePath } from '../wakeQueue';
 
 const A = 'bot-0000000a';
@@ -120,5 +120,43 @@ describe("a routine wake that couldn't start", () => {
     clock += WAKE_LIMITS.FACT_TTL_MS * 3;
     expect(r.queue.next(A)?.id).toBe(human?.id);
     expect(r.notStarted()).toEqual([]);
+  });
+
+  it('a Run now turned away by a full queue does not hide the one-time routine\'s later "Routine missed"', () => {
+    const r = rig();
+    const once = r.store.set({ botId: A, workspaceId: 'ws-1' }, { title: 'Once', prompt: 'Do it once.', schedule: { kind: 'once', at: clock + HOUR } });
+    if (!once.ok) throw new Error(once.message);
+    for (let i = 0; i < WAKE_LIMITS.PER_BOT_QUEUE_CAP; i++) {
+      r.queue.enqueue({ botId: A, workspaceId: 'ws-1', reason: { kind: 'schedule', scheduleId: `s-${i}` }, priority: 2 });
+    }
+    expect(r.store.runNow(A, once.routine.id)).toMatchObject({ ok: false });
+    expect(r.notStarted()).toHaveLength(1);
+    // Its slot passes long after: missed, and said so.
+    clock += HOUR + ONCE_GRACE_MS + 1;
+    r.store.tick();
+    expect(r.cards.filter((c) => c.title === 'Routine missed: Once')).toHaveLength(1);
+  });
+
+  it('a wake whose routine is gone from the history still gets its card, in the wake\'s own thread', () => {
+    const r = rig();
+    r.queue.enqueue({ botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-gone0000', dueAt: clock }, priority: 2, threadId: `dm:${A}` });
+    clock += WAKE_LIMITS.FACT_TTL_MS + 1;
+    r.queue.next(A);
+    expect(r.notStarted()).toEqual([expect.objectContaining({ title: "Couldn't start: a routine", threadId: `dm:${A}`, refs: { routineId: 'r-gone0000', botId: A } })]);
+  });
+
+  it('a retried wake that expires says it could not run again, never that it did not start', () => {
+    const r = rig();
+    const id = r.make();
+    expect(r.store.runNow(A, id)).toMatchObject({ ok: true });
+    const w = r.queue.next(A);
+    if (!w) throw new Error('no wake');
+    r.queue.start(w.id);
+    r.queue.retry(w.id);
+    clock += WAKE_LIMITS.FACT_TTL_MS + 1;
+    r.queue.next(A);
+    const cards = r.cards.filter((c) => c.refs?.routineId === id && /^Couldn't/.test(c.title));
+    expect(cards).toEqual([expect.objectContaining({ title: "Couldn't run again: Check PRs" })]);
+    expect(cards[0].body).toMatch(/earlier try failed/);
   });
 });

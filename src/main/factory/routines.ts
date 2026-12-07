@@ -310,6 +310,8 @@ export class RoutineStore {
   /** One-time routines whose slot met a full queue this tick: their
    *  "Couldn't start" card stands in for "Routine missed". */
   private readonly notStarted = new Set<string>();
+  /** The one-time routine whose slot tick() is firing now, if any. */
+  private firing: string | null = null;
   private running = false;
 
   constructor(private readonly deps: RoutineStoreDeps) {
@@ -747,7 +749,13 @@ export class RoutineStore {
         // Its one slot, after a restart too: it fires when at most
         // ONCE_GRACE_MS late and its bot can run; otherwise it is missed.
         const dueAt = r.nextDueAt;
-        const ok = runner !== null && now - dueAt <= ONCE_GRACE_MS && this.fire(r, runner, dueAt);
+        this.firing = r.id;
+        let ok: boolean;
+        try {
+          ok = runner !== null && now - dueAt <= ONCE_GRACE_MS && this.fire(r, runner, dueAt);
+        } finally {
+          this.firing = null;
+        }
         r.state = 'done';
         r.done = { reason: ok ? 'fired' : 'missed', at: now };
         r.updatedAt = now;
@@ -827,22 +835,28 @@ export class RoutineStore {
     if (item.reason.kind !== 'routine' || item.state !== 'dropped') return;
     const code = item.dropped?.code;
     if (code !== 'expired' && code !== 'queue_full') return;
-    const r = this.routines.find((x) => x.id === (item.reason as { routineId: string }).routineId);
-    if (!r || r.botId !== item.botId) return;
-    if (code === 'queue_full' && r.schedule.kind === 'once') this.notStarted.add(r.id);
+    const routineId = item.reason.routineId;
+    const r = this.routines.find((x) => x.id === routineId && x.botId === item.botId);
+    // Only the scheduled slot this tick is firing stands in for its "Routine missed".
+    if (code === 'queue_full' && r && this.firing === r.id) this.notStarted.add(r.id);
+    // A wake whose earlier try started (and failed) may have done part of it.
+    const retried = code === 'expired' && item.attempts > 0;
     const why = code === 'queue_full'
       ? "The bot's queue was full, so this run was not queued."
-      : `It waited more than ${Math.round(WAKE_LIMITS.FACT_TTL_MS / 3_600_000)} h while the bot was busy, parked or out of turns, so it did not run.`;
+      : retried
+        ? `An earlier try failed, and the retry waited more than ${Math.round(WAKE_LIMITS.FACT_TTL_MS / 3_600_000)} h, so it was dropped.`
+        : `It waited more than ${Math.round(WAKE_LIMITS.FACT_TTL_MS / 3_600_000)} h while the bot was busy, parked or out of turns, so it was dropped.`;
+    // A done one-time routine may be gone from the history since: the wake still names its thread.
+    const title = r?.title ?? 'a routine';
     try {
-      const threadId = (r.threadId ?? GENERAL_THREAD) as ThreadId;
       this.deps.rooms()?.append({
-        workspaceId: r.workspaceId,
-        threadId,
+        workspaceId: r?.workspaceId ?? item.workspaceId,
+        threadId: (r?.threadId ?? item.threadId ?? GENERAL_THREAD) as ThreadId,
         kind: 'routine',
         actor: { kind: 'system' },
-        title: `Couldn't start: ${r.title}`,
+        title: retried ? `Couldn't run again: ${title}` : `Couldn't start: ${title}`,
         body: why,
-        refs: { routineId: r.id, botId: r.botId },
+        refs: { routineId, botId: item.botId },
       });
     } catch (err) {
       this.log(`routine card not written: ${String(err)}`);
