@@ -17,7 +17,6 @@
 import type { BotProfile } from '../../shared/bot';
 import type { Fact, FactDraft } from '../../shared/facts';
 import { MENTION_LIMITS, botHandles, mentionPayload, parseMentions } from '../../shared/githubMention';
-import { normalizeRepoKey } from '../../shared/repoKey';
 import { mentionAllowed, mentionDrop, type AskerDrop, type FactoryTrustApi } from './triggerEngine';
 
 export interface MentionCursor {
@@ -59,10 +58,12 @@ export function parseComment(raw: unknown): RawComment | null {
 }
 
 /** The PR or issue a comment's page is on, in this repository; null when
- *  the link names another one (an issue moved since). Pure. */
+ *  the link names another owner/repo (an issue moved since). The host is not
+ *  compared: the read already named it, and an SSH alias (`github-work`)
+ *  links to github.com. Pure. */
 export function commentSubject(htmlUrl: string, repoKey: string): { pr?: number; issue?: number } | null {
   const m = /^https:\/\/([^/]+)\/([^/]+)\/([^/]+)\/(pull|issues)\/(\d+)#issuecomment-\d+$/.exec(htmlUrl);
-  if (!m || normalizeRepoKey(`${m[1]}/${m[2]}/${m[3]}`) !== repoKey) return null;
+  if (!m || `${m[2]}/${m[3]}`.toLowerCase() !== repoKey.split('/').slice(1).join('/').toLowerCase()) return null;
   const n = Number(m[5]);
   if (!Number.isSafeInteger(n) || n <= 0) return null;
   return m[4] === 'pull' ? { pr: n } : { issue: n };
@@ -98,9 +99,11 @@ export function mentionPoll(input: {
   cursor: MentionCursor;
   trust: FactoryTrustApi | undefined;
   now: number;
+  /** The watch's own GitHub-host rule (default: by name). */
+  github?: (repoKey: string) => boolean;
 }): MentionPollResult {
   const { repoKey, cursor, now } = input;
-  const handles = botHandles(input.bots);
+  const handles = botHandles(input.bots, input.github);
   const byHandle = new Map<string, BotProfile>();
   for (const b of input.bots) {
     const h = handles.get(b.id);

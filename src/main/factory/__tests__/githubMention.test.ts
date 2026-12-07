@@ -111,6 +111,14 @@ describe('mentionPoll', () => {
     expect(r.cursor).toMatchObject({ at: same, id: 11 });
     expect(poll([comment(10, { createdAt: same, updatedAt: same })], r.cursor).facts).toEqual([]);
   });
+  it('uses the watch\'s own GitHub-host rule, so a GitHub Enterprise host it reads also wakes bots', () => {
+    // An SSH alias main reads as GitHub; the name rule does not, and its links name github.com.
+    const ghe = 'github-work/acme/x';
+    const b = bot({ repo: { repoKey: ghe, repoPath: '/r' } });
+    const c = comment(30, { htmlUrl: 'https://github.com/acme/x/issues/2#issuecomment-30' });
+    expect(mentionPoll({ repoKey: ghe, bots: [b], comments: [c], cursor, trust, now: T0 + 99_000 }).facts).toEqual([]);
+    expect(mentionPoll({ repoKey: ghe, bots: [b], comments: [c], cursor, trust, now: T0 + 99_000, github: () => true }).facts).toHaveLength(1);
+  });
   it('wakes only the bot it names, not another on the same repository', () => {
     const other = bot({ id: 'bot-0000000b', name: 'Builder', createdAt: 2 });
     const r = poll([comment(12)], cursor, [bot(), other]);

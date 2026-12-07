@@ -139,7 +139,7 @@ export class MentionWatch {
       const comments = read.items.map(parseComment).filter((c): c is NonNullable<typeof c> => c !== null);
       // The bots as they are now: who can ask may have changed during the read.
       const bots = this.ports.allBots().filter((b) => normalizeRepoKey(b.repo?.repoKey) === repo.repoKey);
-      const polled = mentionPoll({ repoKey: repo.repoKey, bots, comments, cursor, trust: this.ports.trust, now: this.now() });
+      const polled = mentionPoll({ repoKey: repo.repoKey, bots, comments, cursor, trust: this.ports.trust, now: this.now(), github });
       // A read cut at the page cap goes on from its last comment, without the overlap.
       const res = read.capped ? { ...polled, cursor: { ...polled.cursor, noOverlap: true } } : polled;
       // Facts first: a replay is dropped by their dedupe key, so the cursor
