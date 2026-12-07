@@ -19,6 +19,8 @@ export function BotImportAppsButton({ workspaceId, t, onAdded, port: p = getBotP
   const [list, setList] = useState<{ token: string; entries: BotImportAppEntry[]; looked: string[] } | null>(null);
   const [picked, setPicked] = useState<{ token: string; preview: BotImportPreview } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Bumped on Cancel: a pick or a re-list that resolves after it is dropped.
+  const generation = useRef(0);
   if (!p.available || !workspaceId) return null;
   const open = () => {
     setNote(null);
@@ -36,11 +38,21 @@ export function BotImportAppsButton({ workspaceId, t, onAdded, port: p = getBotP
           entries={list.entries}
           looked={list.looked}
           t={t}
-          onCancel={() => setList(null)}
-          onPick={(key) => p.pickApp({ token: list.token, key }).then((r) => {
-            if (!r.ok) throw new Error(r.message);
-            setPicked({ token: r.token, preview: r.preview });
-          })}
+          onCancel={() => { generation.current++; setList(null); }}
+          onPick={(key) => {
+            const gen = generation.current;
+            return p.pickApp({ token: list.token, key }).then(async (r) => {
+            if (gen !== generation.current) return;
+            if (r.ok) { setPicked({ token: r.token, preview: r.preview }); return; }
+            if (r.code !== 'expired') throw new Error(r.message);
+            // An expired list is looked up again in place.
+            const again = await p.listApps();
+            if (gen !== generation.current) return;
+            if (!again.ok) throw new Error(again.message);
+            setList({ token: again.token, entries: again.entries, looked: again.looked });
+            throw new Error(t('bots.importApps.refreshed'));
+            });
+          }}
         />
       )}
       {picked && (

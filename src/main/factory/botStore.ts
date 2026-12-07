@@ -861,7 +861,7 @@ export class BotStore implements BotDirectoryApi {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
       // A bot added from a file is turned on only through the confirm that
       // lists what wakes it (BotFirstOnConfirm), which says so.
-      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file: turn it on from its settings, which first lists what wakes it.');
+      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file or another app: turn it on from its settings, which first lists what wakes it.');
       next.enabled = patch.enabled;
       // Turned on: no longer a bot that has never run since its file.
       if (patch.enabled) delete next.fromFile;

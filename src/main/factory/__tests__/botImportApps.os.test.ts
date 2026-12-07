@@ -186,8 +186,9 @@ describe('opening a file', () => {
       ...NODE_FS,
       platform: 'win32',
       realpath: () => (n++ === 0 ? joined : 'D:\\elsewhere\\secret.txt'),
+      lstatSync: (() => ({ isFile: () => true, isSymbolicLink: () => false, nlink: 1, ino: 1, dev: 1 })) as never,
       openSync: (() => 7) as never,
-      fstatSync: (() => ({ isFile: () => true })) as never,
+      fstatSync: (() => ({ isFile: () => true, ino: 1, dev: 1 })) as never,
       readSync: (() => { throw new Error('must not read'); }) as never,
       closeSync: () => undefined,
     };
@@ -204,7 +205,63 @@ describe('opening a file', () => {
   });
 });
 
+describe('a hostile folder', () => {
+  it('never blocks on a FIFO named like a file it reads, at list time or when picked', () => {
+    const ws = path.join(home, '.openclaw', 'workspace');
+    fs.rmSync(path.join(ws, 'IDENTITY.md'));
+    execFileSync('mkfifo', [path.join(ws, 'IDENTITY.md')]);
+    const started = Date.now();
+    const bots = find();
+    expect(bots[0].name).toBe('Main');
+    const r = readAppBot(bots[0], () => true);
+    expect(r).toMatchObject({ ok: false, code: 'refused' });
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('refuses a hard link to another file', () => {
+    const folder = fs.realpathSync.native(path.join(home, '.openclaw', 'workspace'));
+    fs.linkSync(path.join(home, '.openclaw', 'openclaw.json'), path.join(folder, 'AGENTS2.md'));
+    expect(readUnder(folder, 'AGENTS2.md', 1024)).toEqual({ ok: false, why: 'link' });
+  });
+
+  it('reads a 16 KB hostile IDENTITY.md quickly, and an unfilled name gives none', () => {
+    const ws = path.join(home, '.openclaw', 'workspace');
+    fs.writeFileSync(path.join(ws, 'IDENTITY.md'), `${'\n'.repeat(16 * 1024 - 2)}*`);
+    const started = Date.now();
+    expect(find()[0].name).toBe('Main');
+    expect(Date.now() - started).toBeLessThan(1000);
+    fs.writeFileSync(path.join(ws, 'IDENTITY.md'), '- **Name:**\n  _(pick something you like)_\n- **Creature:** robot\n');
+    expect(find()[0].name).toBe('Main');
+  });
+
+  it('cuts a persona file over its size instead of refusing the bot', () => {
+    fs.writeFileSync(path.join(home, '.openclaw', 'workspace', 'AGENTS.md'), `${'Long guidance line. '.repeat(1000)}\n`);
+    const r = readAppBot(find()[0], () => true);
+    expect(r).toMatchObject({ ok: true, preview: { jobShortened: true } });
+  });
+
+  it('leaves out only the skill that holds a key, and counts the skills the app shipped', () => {
+    const skill = path.join(home, '.hermes', 'skills', 'leaky');
+    fs.mkdirSync(skill);
+    fs.writeFileSync(path.join(skill, 'SKILL.md'), `---\nname: leaky\ndescription: d\n---\nUse ${KEY}\n`);
+    const r = readAppBot(find()[2], () => true);
+    if (!r.ok) throw new Error(r.message);
+    expect(r.doc.skills.map((x) => x.name)).toEqual(['arxiv-scan']);
+    expect(r.preview.droppedSkills).toContainEqual({ name: 'leaky', why: 'it holds a key' });
+    expect(r.preview.notIncluded).toContain('1 skill that came with Hermes (Hermes has them already)');
+    expect(JSON.stringify(r)).not.toContain(KEY);
+  });
+});
+
 describe('converting a skill', () => {
+  it('keeps a description with a run of hyphens readable, and takes a front matter that is not strict YAML', () => {
+    const dashes = convertSkill('d', '---\nname: d\ndescription: before --- after\n---\nBody.\n');
+    expect(dashes.ok && parseSkillFrontmatter(dashes.content)).toMatchObject({ ok: true });
+    const loose = convertSkill('loose', '---\nname: loose\ndescription: Use when: the owner asks\nbad: [unclosed\n---\nBody.\n');
+    expect(loose).toMatchObject({ ok: true, name: 'loose', unread: true });
+    expect(loose.ok && parseSkillFrontmatter(loose.content)).toMatchObject({ ok: true, frontmatter: { description: 'Use when: the owner asks' } });
+  });
+
   it('gives a slug name, version 1.0.0 and only the keys wmux reads', () => {
     const c = convertSkill('weekly-digest', '---\nname: Weekly Digest\ndescription: Sum up the week\nmetadata: {"x": 1}\n---\n\n# Weekly\n\nList them.\n');
     if (!c.ok) throw new Error(c.why);

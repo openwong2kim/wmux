@@ -21,6 +21,7 @@
 // folder refuses the file. What is read becomes a bot file's document and
 // goes through readBotPackage, so every check of a bot file applies.
 
+import { parseSkillFrontmatter } from './skillFrontmatter';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,7 +80,7 @@ const samePath = (a: string, b: string, platform: NodeJS.Platform): boolean => (
 /** Read `rel` under `folderReal` (a real path recorded at list time), at
  *  most `maxBytes`: no link or junction anywhere below the folder, a regular
  *  file, and its real path exactly folder + rel. */
-export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx: ReadFs = NODE_FS): SafeRead {
+export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx: ReadFs = NODE_FS, opts: { cut?: boolean } = {}): SafeRead & { cut?: true } {
   if (neverReadReason(rel)) return { ok: false, why: 'never-read' };
   const parts = rel.split('/').filter(Boolean);
   if (parts.some((p) => p === '.' || p === '..')) return { ok: false, why: 'never-read' };
@@ -91,17 +92,34 @@ export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx
     return { ok: false, why: 'missing' };
   }
   if (!samePath(before, target, fsx.platform)) return { ok: false, why: 'link' };
+  // Only a regular file is opened: a FIFO or a device would block the open.
+  let pre: fs.Stats;
+  try {
+    pre = fsx.lstatSync(target);
+  } catch {
+    return { ok: false, why: 'missing' };
+  }
+  if (!pre.isFile()) return { ok: false, why: pre.isSymbolicLink() ? 'link' : 'not-a-file' };
+  // A hard link reads another file under a name the list allows.
+  if (pre.nlink > 1) return { ok: false, why: 'link' };
   let fd: number | null = null;
   try {
-    // POSIX: the last part is never followed. Windows has no O_NOFOLLOW:
-    // the real path is taken again once the file is open.
-    const flags = fs.constants.O_RDONLY | (fsx.platform === 'win32' ? 0 : fs.constants.O_NOFOLLOW);
+    // POSIX: the last part is never followed, and a FIFO swapped in after
+    // the check does not block. Windows has neither flag: the real path is
+    // taken again once the file is open.
+    const flags = fs.constants.O_RDONLY | (fsx.platform === 'win32' ? 0 : fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     fd = fsx.openSync(target, flags);
-    if (!fsx.fstatSync(fd).isFile()) return { ok: false, why: 'not-a-file' };
+    const st = fsx.fstatSync(fd);
+    if (!st.isFile()) return { ok: false, why: 'not-a-file' };
+    // The file opened is the one checked.
+    if (st.ino !== pre.ino || st.dev !== pre.dev) return { ok: false, why: 'link' };
     if (!samePath(fsx.realpath(target), target, fsx.platform)) return { ok: false, why: 'link' };
     const buf = Buffer.alloc(maxBytes + 1);
     const n = fsx.readSync(fd, buf, 0, buf.length, 0);
-    if (n > maxBytes) return { ok: false, why: 'too-big' };
+    if (n > maxBytes) {
+      if (!opts.cut) return { ok: false, why: 'too-big' };
+      return { ok: true, text: buf.subarray(0, maxBytes).toString('utf8'), cut: true };
+    }
     return { ok: true, text: buf.subarray(0, n).toString('utf8') };
   } catch (err) {
     return { ok: false, why: (err as NodeJS.ErrnoException)?.code === 'ELOOP' ? 'link' : 'unreadable' };
@@ -190,11 +208,13 @@ export function envRoot(v: string | undefined, home: string, fsx: ReadFs): strin
 }
 
 const AGENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const IDENTITY_NAME_RE = /^[\s*-]*\**name\**\s*:\s*\**\s*(.+?)\s*$/im;
+// One line only: an unfilled template ("- **Name:**" then a hint on the
+// next line) gives no name.
+const IDENTITY_NAME_RE = /^[ \t*-]*\**name\**[ \t]*:[ \t]*\**[ \t]*(.*?)[ \t]*$/im;
 
 /** IDENTITY.md without its name lines. Pure. */
 export function withoutNameLines(text: string): string {
-  return text.split('\n').filter((l) => !/^[\s*-]*\**name\**\s*:/i.test(l)).join('\n');
+  return text.split('\n').filter((l) => !/^[ \t*-]*\**name\**[ \t]*:/i.test(l)).join('\n');
 }
 
 /** The name IDENTITY.md gives, cleaned, or null. */
@@ -202,7 +222,8 @@ function identityName(folderReal: string, fsx: ReadFs): string | null {
   const r = readUnder(folderReal, 'IDENTITY.md', 16 * 1024, fsx);
   if (!r.ok) return null;
   const m = IDENTITY_NAME_RE.exec(r.text);
-  const raw = m?.[1]?.replace(/\*+$/, '').trim();
+  // Emphasis around the value (**, _) is not part of the name.
+  const raw = m?.[1]?.replace(/^[*_\s]+|[*_\s]+$/g, '').trim();
   if (!raw || raw.length > 120 || raw.startsWith('(') || scanBotText(raw).some((f) => f.kind === 'secret')) return null;
   return normalizeBotName(withoutHiddenText(raw)) ?? null;
 }
@@ -297,17 +318,24 @@ function findHermes({ home, env, fsx = NODE_FS }: FindDeps): { bots: FoundBot[];
 export function findImportableBots(deps: FindDeps, bots: readonly BotProfile[] = []): { bots: FoundBot[]; looked: string[] } {
   const oc = findOpenClaw(deps);
   const he = findHermes(deps);
-  const fsx = deps.fsx ?? NODE_FS;
-  const found = [...oc.bots, ...he.bots].map((b): FoundBot => {
-    const already = bots.find((x) => x.importedFrom?.key === b.key);
-    const user = APP_LAYOUT[b.app].myHermes ? bots.find((x) => isHermesEngine(x.engine) && x.engine.kind === 'acp' && x.engine.mode === 'own' && myHermesFolder(deps, x.engine.profile ?? 'default', fsx) === b.folderReal) : undefined;
-    return {
-      ...b,
-      ...(already ? { importedAs: { botId: already.id, name: already.name } } : {}),
-      ...(user ? { usedBy: { botId: user.id, name: user.name } } : {}),
-    };
-  });
+  const found = [...oc.bots, ...he.bots].map((b) => markFound(deps, b, bots));
   return { bots: found, looked: [oc.looked, he.looked] };
+}
+
+/** `b` marked when a bot here already came from its folder, or runs on it
+ *  (My Hermes). */
+export function markFound(deps: FindDeps, b: FoundBot, bots: readonly BotProfile[]): FoundBot {
+  const fsx = deps.fsx ?? NODE_FS;
+  const plain: FoundBot = { ...b };
+  delete plain.importedAs;
+  delete plain.usedBy;
+  const already = bots.find((x) => x.importedFrom?.key === b.key);
+  const user = APP_LAYOUT[b.app].myHermes ? bots.find((x) => isHermesEngine(x.engine) && x.engine.kind === 'acp' && x.engine.mode === 'own' && myHermesFolder(deps, x.engine.profile ?? 'default', fsx) === b.folderReal) : undefined;
+  return {
+    ...plain,
+    ...(already ? { importedAs: { botId: already.id, name: already.name } } : {}),
+    ...(user ? { usedBy: { botId: user.id, name: user.name } } : {}),
+  };
 }
 
 /** The real folder a My Hermes bot's profile uses, or null. */
@@ -336,16 +364,23 @@ export function entryOf(b: FoundBot): BotImportAppEntry {
 /** A skill's SKILL.md made into the form a wmux skill takes: name a slug,
  *  version 1.0.0, only name/description/version in its front matter.
  *  Returns what was dropped from the front matter. */
-export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[] } | { ok: false; why: string } {
+export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[]; unread?: true } | { ok: false; why: string } {
   const body0 = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(body0);
   let fields: Record<string, unknown> = {};
+  let unread = false;
   if (m) {
     try {
       const parsed = YAML.parse(m[1], { maxAliasCount: 0 }) as unknown;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) fields = parsed as Record<string, unknown>;
     } catch {
-      fields = {};
+      // Not strict YAML (an unquoted "description: Use when: …"): the plain
+      // `name:` and `description:` lines are taken as they are.
+      unread = true;
+      for (const line of m[1].split(/\r?\n/)) {
+        const kv = /^(name|description)[ \t]*:[ \t]*(.*)$/.exec(line);
+        if (kv && !(kv[1] in fields)) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '').trim();
+      }
     }
   }
   const body = (m ? body0.slice(m[0].length) : body0).replace(/\r\n/g, '\n').trim();
@@ -353,12 +388,16 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
   const name = nameSource.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, SKILL_LIMITS.NAME_MAX);
   if (!SKILL_NAME_RE.test(name)) return { ok: false, why: 'its name cannot be a skill name here' };
   const firstLine = body.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '';
-  const description = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').trim().slice(0, SKILL_LIMITS.DESCRIPTION_MAX);
+  // A run of hyphens would end the front matter early when it is read.
+  const description = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim().slice(0, SKILL_LIMITS.DESCRIPTION_MAX);
   if (!description) return { ok: false, why: 'it has no description' };
   if (!body) return { ok: false, why: 'it is empty' };
   const dropped = Object.keys(fields).filter((k) => k !== 'name' && k !== 'description');
   const content = `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\nversion: 1.0.0\n---\n\n${body}\n`;
-  return { ok: true, name, content, dropped };
+  // Read back as a wmux skill is read, so a failure says why.
+  const back = parseSkillFrontmatter(content);
+  if (!back.ok) return { ok: false, why: `it does not read as a skill here (${back.error})` };
+  return { ok: true, name, content, dropped, ...(unread ? { unread: true as const } : {}) };
 }
 
 /** The job from its sources: every source key-scanned whole first (a key
@@ -372,6 +411,15 @@ export function jobFrom(sources: string[], raw: string[] = sources): { ok: true;
   const at = cut.lastIndexOf('\n\n');
   return { ok: true, job: (at > BOT_JOB_MAX / 2 ? cut.slice(0, at) : cut).trim(), shortened: true };
 }
+
+const JOB_FILE_WHY: Record<Exclude<SafeRead, { ok: true }>['why'], string> = {
+  missing: 'is missing',
+  link: 'is a link',
+  'not-a-file': 'is not a file',
+  'too-big': 'is too large',
+  'never-read': 'has a name that may hold keys',
+  unreadable: 'could not be read',
+};
 
 const WHY: Record<Exclude<SafeRead, { ok: true }>['why'], string> = {
   missing: 'its SKILL.md is missing',
@@ -392,11 +440,13 @@ export function readAppBot(found: FoundBot, cardFits: CardFits, fsx: ReadFs = NO
   const sourceNames = layout.jobFiles;
   const sources: string[] = [];
   const raw: string[] = [];
+  let sourceCut = false;
   for (const n of sourceNames) {
-    const r = readUnder(found.folderReal, n, BOT_IMPORT_APP_LIMITS.JOB_SOURCE_BYTES, fsx);
+    // A long file is read to its cap: the job is cut to fit anyway.
+    const r = readUnder(found.folderReal, n, BOT_IMPORT_APP_LIMITS.JOB_SOURCE_BYTES, fsx, { cut: true });
     // IDENTITY's name line is the bot's name, shown on its own line.
-    if (r.ok) { raw.push(r.text); sources.push(n === 'IDENTITY.md' ? withoutNameLines(r.text) : r.text); }
-    else if (r.why !== 'missing') return { ok: false, code: 'refused', message: `${n} of ${found.name} in ${appName} ${WHY[r.why].replace(/^its SKILL\.md /, '')}, so it is not brought over.` };
+    if (r.ok) { raw.push(r.text); sources.push(n === 'IDENTITY.md' ? withoutNameLines(r.text) : r.text); if (r.cut) sourceCut = true; }
+    else if (r.why !== 'missing') return { ok: false, code: 'refused', message: `${n} of ${found.name} in ${appName} ${JOB_FILE_WHY[r.why]}, so it is not brought over.` };
   }
   const job = jobFrom(sources, raw);
   if (!job.ok) return { ok: false, code: 'refused', message: `${found.name} in ${appName} holds a key in its persona files, so it is not brought over.` };
@@ -409,14 +459,15 @@ export function readAppBot(found: FoundBot, cardFits: CardFits, fsx: ReadFs = NO
     const r = readUnder(found.folderReal, 'skills/.bundled_manifest', 64 * 1024, fsx);
     if (r.ok) for (const line of r.text.split('\n')) { const n = line.split(':')[0]?.trim(); if (n) bundled.add(n); }
   }
+  let bundledSkipped = 0;
   const skillDirs: string[] = [];
   for (const d of childDirs(path.join(found.folderReal, 'skills'), fsx)) {
     if (exists(found.folderReal, `skills/${d}/SKILL.md`, fsx)) skillDirs.push(d);
     else if (layout.groupedSkills) for (const sub of childDirs(path.join(found.folderReal, 'skills', d), fsx)) skillDirs.push(`${d}/${sub}`);
   }
   for (const rel of skillDirs) {
-    const folderName = rel.split('/').at(-1) ?? rel;
-    if (bundled.has(folderName)) continue;
+    const folderName = withoutHiddenText(rel.split('/').at(-1) ?? rel).slice(0, 64);
+    if (bundled.has(folderName)) { bundledSkipped++; continue; }
     if (skills.length >= BOT_PACKAGE_LIMITS.SKILLS) { dropped.push({ name: folderName, why: `over the ${BOT_PACKAGE_LIMITS.SKILLS} skills one bot can have waiting` }); continue; }
     const never = neverReadReason(`skills/${rel}/SKILL.md`);
     if (never) { dropped.push({ name: folderName, why: never }); continue; }
@@ -434,11 +485,15 @@ export function readAppBot(found: FoundBot, cardFits: CardFits, fsx: ReadFs = NO
       const ref = readUnder(found.folderReal, `skills/${rel}/${e.name}`, SKILL_LIMITS.REFERENCE_MAX, fsx);
       if (ref.ok) refs.push({ name: e.name.toLowerCase(), text: ref.text });
     }
+    // A key in one skill leaves that skill out, not the whole bot.
+    if ([r.text, ...refs.map((x) => x.text)].some((t) => scanBotText(t).some((f) => f.kind === 'secret'))) { dropped.push({ name: conv.name, why: 'it holds a key' }); continue; }
     const withRefs = { content: conv.content, references: refs.map((x) => ({ name: x.name, content: withoutHiddenText(x.text) })) };
     const fits = refs.length > 0 && cardFits(withRefs);
     skills.push({ name: conv.name, skill: conv.content, references: fits ? refs : [] });
     if (refs.length > 0 && !fits) notes.push(`The reference files of the skill ${conv.name} (too big for its approval card; the skill comes alone)`);
-    if (conv.dropped.length > 0) notes.push(`From the skill ${conv.name}: ${conv.dropped.slice(0, 6).join(', ')} (not used here)`);
+    const keys = conv.dropped.filter((k) => !scanBotText(k).some((f) => f.kind === 'secret')).map((k) => withoutHiddenText(k).slice(0, 40));
+    if (keys.length > 0) notes.push(`From the skill ${conv.name}: ${keys.slice(0, 6).join(', ')} (not used here)`);
+    if (conv.unread) notes.push(`The front matter of the skill ${conv.name} (not plain YAML; its name and description lines were taken as they are)`);
   }
 
   const doc: BotPackageDoc = {
@@ -454,7 +509,9 @@ export function readAppBot(found: FoundBot, cardFits: CardFits, fsx: ReadFs = NO
   }
   const label = `${appName} on this computer`;
   const read = readBotPackage(JSON.stringify(doc), label, cardFits);
-  if (!read.ok) return read;
+  // Its own words: the owner picked a bot, not a file.
+  if (!read.ok) return { ...read, message: read.message.replace(/so this file is not added/, 'so it is not brought over').replace(/ in this file/, '') };
+  if (bundledSkipped > 0) notes.unshift(`${bundledSkipped} skill${bundledSkipped === 1 ? '' : 's'} that came with ${appName} (${appName} has them already)`);
   const stays = [
     'Its model and sign-in (it runs on Claude here)',
     'Its channels and chat history',
@@ -468,7 +525,7 @@ export function readAppBot(found: FoundBot, cardFits: CardFits, fsx: ReadFs = NO
     preview: {
       ...read.preview,
       source: { kind: 'app', app: found.app, shownPath: found.shownPath },
-      ...(job.shortened ? { jobShortened: true as const } : {}),
+      ...(job.shortened || sourceCut ? { jobShortened: true as const } : {}),
       droppedSkills: [...dropped, ...read.preview.droppedSkills].slice(0, 21),
       notIncluded: [...stays, ...notes, ...read.preview.notIncluded].slice(0, 21),
     },

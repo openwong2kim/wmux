@@ -17,7 +17,7 @@ import type { BotEngine, BotTemplate, BotTrigger } from '../../../shared/bot';
 import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import type { BotExportPreview, BotExportPreviewResult, BotExportResult, BotImportPickResult, BotImportPreview, BotImportRequest, BotImportResult } from '../../../shared/botPackage';
 import { botWakesOn } from './botSettings';
-import { BOT_IMPORT_APP_NAMES, type BotImportAppsListResult, type BotImportAppsPickRequest } from '../../../shared/botImportApps';
+import { BOT_IMPORT_APP_NAMES, type BotImportApp, type BotImportAppsListResult, type BotImportAppsPickRequest } from '../../../shared/botImportApps';
 import { recipeConnectorName } from '../../../shared/botRecipes';
 import { useStore } from '../../stores';
 
@@ -237,12 +237,12 @@ export function BotImportDialog({ preview, t, onCancel, onAdd }: { preview: BotI
 
 // ── The first turn-on ───────────────────────────────────────────────────────
 
-export function BotFirstOnConfirm({ name, triggers, engine, template, t, onCancel, onTurnOn }: { name: string; triggers: readonly BotTrigger[]; engine: BotEngine; template?: BotTemplate; t: T; onCancel: () => void; onTurnOn: () => void }): ReactElement {
+export function BotFirstOnConfirm({ name, triggers, engine, template, importedApp, t, onCancel, onTurnOn }: { name: string; triggers: readonly BotTrigger[]; engine: BotEngine; template?: BotTemplate; importedApp?: BotImportApp; t: T; onCancel: () => void; onTurnOn: () => void }): ReactElement {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const anyone = wakesOnUntrustedAuthors(triggers);
   return (
     <Dialog width={460} onClose={onCancel} initialFocusRef={cancelRef} data-testid="bot-first-on-confirm">
-      <DialogHeader title={t('bots.package.firstOnTitle', { name })} description={t('bots.package.firstOnSubtitle')} />
+      <DialogHeader title={t('bots.package.firstOnTitle', { name })} description={importedApp && BOT_IMPORT_APP_NAMES[importedApp] ? t('bots.importApps.firstOnSubtitle', { app: BOT_IMPORT_APP_NAMES[importedApp], name }) : t('bots.package.firstOnSubtitle')} />
       <DialogBody>
         <div className="flex flex-col gap-1 text-left text-[13px] text-[var(--text-main)]" data-testid="bot-first-on-wakes">
           {botWakesOn(triggers).map((k) => <span key={k}>{t(k)}</span>)}

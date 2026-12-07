@@ -63,11 +63,19 @@ describe('the handlers', () => {
       expect(JSON.stringify(list)).not.toMatch(/"folderReal"|"profile"/);
       expect(await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: '/etc/passwd' })).toMatchObject({ ok: false });
       expect(await h.importAppsPick({ sender: { id: 2 } }, { token: list.token, key: list.entries[0].key })).toMatchObject({ ok: false });
-      expect(await h.importAppsPick({ sender: { id: 1 } }, { token: 'other', key: list.entries[0].key })).toMatchObject({ ok: false });
+      expect(await h.importAppsPick({ sender: { id: 1 } }, { token: 'other', key: list.entries[0].key })).toMatchObject({ ok: false, code: 'expired' });
       const pick = await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: list.entries[0].key });
       expect(pick).toMatchObject({ ok: true, preview: { name: 'Molty', source: { kind: 'app', app: 'openclaw', shownPath: '~/.openclaw/workspace' } } });
       // The list stays usable for another pick (Cancel, then pick again).
       expect(await h.importAppsPick({ sender: { id: 1 } }, { token: list.token, key: list.entries[2].key })).toMatchObject({ ok: true });
+      // A bot that starts running on the Writer profile after the list was made is seen at pick time.
+      const user = { id: 'bot-44444444', name: 'Editor', engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'own', profile: 'writer' } };
+      const h2 = createBotPackageHandlers(() => null, { store: (() => ({ list: () => listed })) as never, findDeps: () => ({ home, env: {} }) });
+      let listed: unknown[] = [];
+      const l2 = await h2.importAppsList({ sender: { id: 1 } });
+      if (!l2.ok) throw new Error(l2.message);
+      listed = [user];
+      expect(await h2.importAppsPick({ sender: { id: 1 } }, { token: l2.token, key: l2.entries[3].key })).toMatchObject({ ok: false, code: 'refused' });
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

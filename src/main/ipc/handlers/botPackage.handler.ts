@@ -33,7 +33,7 @@ import { isMainWindowSender } from '../mainWindowSender';
 import { BOT_EVENT } from '../../../shared/bot';
 import { randomUUID } from 'node:crypto';
 import { BOT_IMPORT_APP_NAMES, type BotImportAppsListResult } from '../../../shared/botImportApps';
-import { entryOf, findImportableBots, homeDir, readAppBot, type FindDeps, type FoundBot } from '../../factory/botImportApps';
+import { entryOf, findImportableBots, homeDir, markFound, readAppBot, type FindDeps, type FoundBot } from '../../factory/botImportApps';
 
 const NOT_OPERATOR = { ok: false as const, code: 'refused' as const, message: 'Only the wmux window can do this.' };
 /** The longest first line an imported skill's card may carry (a file name
@@ -179,7 +179,7 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
       // Taken before anything awaits: a second Add finds nothing.
       const held = tokens.take(r.token, senderId(e));
-      if (!held) return { ok: false, code: 'expired', message: 'Pick the file again: this preview has expired.' };
+      if (!held) return { ok: false, code: 'expired', message: 'Pick it again: this preview has expired.' };
       const store = storeOf();
       return addBotFromPackage(store, held.doc, r.workspaceId, (bot, skills) => offer(bot, skills, held.importedFrom ? { app: held.importedFrom.app } : { file: held.fileName }), optOut, (botId) => {
         try { store?.remove(botId); } catch (err) { console.warn(`[factory] the bot added from a file (${botId}) could not be taken back: ${String(err)}`); }
@@ -190,16 +190,26 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       const store = storeOf();
       const r = findImportableBots(findDeps(), store?.list() ?? []);
       const token = randomUUID();
-      found.set(senderId(e), { bots: r.bots, token, expiresAt: Date.now() + BOT_PACKAGE_LIMITS.TOKEN_TTL_MS });
+      const sid = senderId(e);
+      for (const [k, v] of found) if (v.expiresAt <= Date.now()) found.delete(k);
+      // A closed window's list goes with it.
+      if (!found.has(sid)) {
+        const sender = e.sender as { once?: (ev: 'destroyed', fn: () => void) => void } | undefined;
+        sender?.once?.('destroyed', () => found.delete(sid));
+      }
+      found.set(sid, { bots: r.bots, token, expiresAt: Date.now() + BOT_PACKAGE_LIMITS.TOKEN_TTL_MS });
       return { ok: true, token, entries: r.bots.map(entryOf), looked: r.looked };
     },
     importAppsPick: async (e: Ev, req: unknown): Promise<BotImportPickResult> => {
       if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
       const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
       const held = found.get(senderId(e));
-      if (!held || held.token !== r.token || held.expiresAt <= Date.now()) return { ok: false, code: 'invalid', message: 'Look again: this list has expired.' };
-      const bot = held.bots.find((b) => b.key === r.key);
-      if (!bot) return { ok: false, code: 'invalid', message: 'That bot is not in the list.' };
+      if (held && held.expiresAt <= Date.now()) found.delete(senderId(e));
+      if (!held || held.token !== r.token || held.expiresAt <= Date.now()) return { ok: false, code: 'expired', message: 'This list has expired.' };
+      const listed = held.bots.find((b) => b.key === r.key);
+      if (!listed) return { ok: false, code: 'invalid', message: 'That bot is not in the list.' };
+      // Marked again now: a bot may have started using this profile since.
+      const bot = markFound(findDeps(), listed, storeOf()?.list() ?? []);
       if (bot.usedBy) return { ok: false, code: 'refused', message: `${bot.usedBy.name} already runs on this Hermes profile.` };
       const read = readAppBot(bot, skillFitsCard);
       if (!read.ok) return { ok: false, code: read.code, message: read.message };

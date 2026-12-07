@@ -105,7 +105,7 @@ export interface BotImportPreview {
 
 export type BotImportPickResult =
   | { ok: true; token: string; preview: BotImportPreview }
-  | { ok: false; code: 'cancelled' | 'invalid' | 'refused' | 'not_started'; message: string };
+  | { ok: false; code: 'cancelled' | 'invalid' | 'refused' | 'not_started' | 'expired'; message: string };
 
 export interface BotImportRequest {
   token: string;
