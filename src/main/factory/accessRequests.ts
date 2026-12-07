@@ -74,7 +74,7 @@ export interface AccessCardPort {
   close(workspaceId: string, cardId: string): boolean;
   /** Its asks changed (one joined it, one was bumped): open it again if it
    *  was closed, and mark it changed so the owner's views read it again. */
-  refresh(workspaceId: string, cardId: string): void;
+  refresh(workspaceId: string, cardId: string): boolean;
 }
 
 const ID_RE = /^areq-[0-9a-f]{16}$/;
@@ -134,6 +134,10 @@ export class AccessRequestStore {
   /** Cards this run wrote, kept for their hour so the caps hold even after
    *  their records go (a removed bot). */
   private readonly writes = new Map<string, { botId: string; workspaceId: string; at: number }>();
+  /** Closes and refreshes that did not land, tried again on the next pass
+   *  (kept apart from the records, which a removed bot drops). */
+  private readonly pendingClose = new Map<string, string>();
+  private readonly pendingRefresh = new Map<string, string>();
   /** Asks past a bot's open cap, counted only. */
   private overflow = new Map<string, number>();
   private readonly persister: FilePersister;
@@ -180,7 +184,23 @@ export class AccessRequestStore {
       seen.add(rec.id);
       this.records.push(rec);
     }
+    // Cards written within the hour, kept so the caps hold across a restart.
+    const writes = Array.isArray(raw?.cardWrites) ? (raw?.cardWrites as unknown[]) : [];
+    this.writes.clear();
+    for (const w of writes) {
+      const o = (w && typeof w === 'object' ? w : {}) as Record<string, unknown>;
+      if (typeof o.id === 'string' && CARD_ID_RE.test(o.id) && typeof o.botId === 'string' && BOT_ID_RE.test(o.botId)
+        && typeof o.workspaceId === 'string' && WS_RE.test(o.workspaceId) && int(o.at) && o.at + ACCESS_REQUEST_LIMITS.CARD_BOT_MS > this.now()) {
+        this.writes.set(o.id, { botId: o.botId, workspaceId: o.workspaceId, at: o.at });
+      }
+    }
     this.sweep();
+  }
+
+  /** After load, once the room may be up: cards for asks still waiting. */
+  resume(): void {
+    this.sweep();
+    if (this.placeCards()) this.changed();
   }
 
   /** Record a dropped ask: bump the open record of that bot and identity,
@@ -282,6 +302,7 @@ export class AccessRequestStore {
     this.overflow.delete(rec.botId);
     // Close first: eviction may drop the last record naming the card.
     this.closeCards();
+    this.refreshOpenCard(rec.cardId);
     this.evict();
     this.changed();
     return true;
@@ -311,15 +332,18 @@ export class AccessRequestStore {
   private sweep(): void {
     const now = this.now();
     let changed = false;
+    const expired = new Set<string>();
     for (const r of this.records) {
       if (r.state === 'open' && r.lastAt + ACCESS_REQUEST_LIMITS.OPEN_TTL_MS <= now) {
         r.state = 'expired';
         r.decidedAt = now;
+        if (r.cardId) expired.add(r.cardId);
         changed = true;
       }
     }
     if (changed) {
       this.closeCards();
+      for (const id of expired) this.refreshOpenCard(id);
       this.evict();
       this.changed();
     }
@@ -345,7 +369,7 @@ export class AccessRequestStore {
       return byCard;
     };
     let changed = false;
-    const refresh = new Map<string, string>();
+    const refresh = new Map<string, string>(this.pendingRefresh);
     const waiting = this.records.filter((r) => r.state === 'open' && !r.cardId).sort((a, b) => a.lastAt - b.lastAt);
     for (const rec of waiting) {
       const cards = recent();
@@ -370,7 +394,11 @@ export class AccessRequestStore {
       this.writes.set(id, { botId: rec.botId, workspaceId: rec.workspaceId, at: now });
       changed = true;
     }
-    for (const [cardId, workspaceId] of refresh) this.refreshCard(workspaceId, cardId);
+    for (const [cardId, workspaceId] of refresh) {
+      // A retried refresh never reopens a card none of whose asks is open.
+      if (this.records.some((r) => r.cardId === cardId && r.state === 'open')) this.refreshCard(workspaceId, cardId);
+      else this.pendingRefresh.delete(cardId);
+    }
     for (const [id, w] of this.writes) if (w.at + window <= now) this.writes.delete(id);
     this.scheduleWaiting(recent());
     return changed;
@@ -396,6 +424,7 @@ export class AccessRequestStore {
     const open = new Set(this.records.filter((r) => r.state === 'open' && r.cardId).map((r) => r.cardId));
     const done = new Map<string, string>();
     for (const r of this.records) if (r.cardId && !open.has(r.cardId) && !this.closed.has(r.cardId)) done.set(r.cardId, r.workspaceId);
+    for (const [cardId, workspaceId] of this.pendingClose) if (!open.has(cardId)) done.set(cardId, workspaceId);
     for (const [cardId, workspaceId] of done) {
       let ok = false;
       try {
@@ -403,17 +432,33 @@ export class AccessRequestStore {
       } catch (err) {
         this.log('card not closed', err);
       }
-      if (ok) this.closed.add(cardId);
+      if (ok) {
+        this.closed.add(cardId);
+        this.pendingClose.delete(cardId);
+      } else this.pendingClose.set(cardId, workspaceId);
     }
   }
 
+  /** A card that still shows an open ask after one of its rows closed:
+   *  mark it changed so the owner's views read it again. */
+  private refreshOpenCard(cardId: string | undefined): void {
+    if (!cardId) return;
+    const open = this.records.find((r) => r.cardId === cardId && r.state === 'open');
+    if (open) this.refreshCard(open.workspaceId, cardId);
+  }
+
   private refreshCard(workspaceId: string, cardId: string): void {
+    if (!this.cards) return;
     this.closed.delete(cardId);
+    this.pendingClose.delete(cardId);
+    let ok = false;
     try {
-      this.cards?.refresh(workspaceId, cardId);
+      ok = this.cards.refresh(workspaceId, cardId);
     } catch (err) {
       this.log('card not refreshed', err);
     }
+    if (ok) this.pendingRefresh.delete(cardId);
+    else this.pendingRefresh.set(cardId, workspaceId);
   }
 
   /** Keep at most KEPT_MAX records that are not denied (oldest closed ones
@@ -434,7 +479,9 @@ export class AccessRequestStore {
   }
 
   private snapshot(): unknown {
-    return { version: FILE_VERSION, requests: this.records };
+    const now = this.now();
+    const cardWrites = [...this.writes].filter(([, w]) => w.at + ACCESS_REQUEST_LIMITS.CARD_BOT_MS > now).map(([id, w]) => ({ id, ...w }));
+    return { version: FILE_VERSION, requests: this.records, ...(cardWrites.length > 0 ? { cardWrites } : {}) };
   }
 }
 

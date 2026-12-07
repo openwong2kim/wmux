@@ -995,14 +995,15 @@ export class RoomWriter {
   }
 
   /** Mark a card changed (same id and seq; the next seq as its
-   *  changedSeq) and open it again when `reopen`: an access request card
-   *  whose rows changed, so the owner's views read it again. Null when there
-   *  is no such card or it was not written. */
-  touch(workspaceId: string, id: string, opts: { reopen?: boolean } = {}): RoomCard | null {
+   *  changedSeq), with `state` when given: an access request card whose rows
+   *  changed, opened or closed, so every view that polls by sinceSeq with
+   *  changes (the owner's phone) reads it again. Null when there is no such
+   *  card or it was not written. */
+  touch(workspaceId: string, id: string, opts: { state?: 'open' | 'resolved' } = {}): RoomCard | null {
     const state = this.room(workspaceId);
     const cur = state?.byId.get(id);
     if (!state || !cur) return null;
-    const card: RoomCard = { ...cur, ...(opts.reopen && cur.state === 'resolved' ? { state: 'open' as const } : {}), changedSeq: state.nextSeq };
+    const card: RoomCard = { ...cur, ...(opts.state ? { state: opts.state } : {}), changedSeq: state.nextSeq };
     if (!this.writeLine(workspaceId, state, card)) return null;
     state.nextSeq += 1;
     state.byId.set(id, card);

@@ -1,6 +1,6 @@
 // The Who can ask draft the bot settings page edits.
 import { describe, expect, it } from 'vitest';
-import { activeGrants, addPerson, addedGrants, askersDraft, askersPatch, copyTrusted, removeGrant, sameAskers, setMode, typedIdentity } from '../botAskersForm';
+import { activeGrants, addPerson, addedGrants, askersDraft, askersPatch, copyTrusted, removeGrant, sameAskers, saveConfirm, setMode, typedIdentity } from '../botAskersForm';
 import { ASKER_LIMITS } from '../../../../shared/botAskers';
 
 const REPO = 'github.com/acme/widgets';
@@ -56,5 +56,28 @@ describe('botAskersForm', () => {
     expect(addedGrants({ mode: 'only-me' }, setMode(after, 'these')).length).toBe(2);
     expect(sameAskers(before, { mode: 'these', people: [{ identity: 'github.com/a', repoKey: REPO, at: 99 }] })).toBe(true);
     expect(sameAskers(before, after)).toBe(false);
+  });
+});
+
+describe('saveConfirm', () => {
+  const opts = { repoKey: REPO, repoChanged: false, trustedCount: 2 };
+  const g = (identity: string, repoKey = REPO) => ({ identity: `github.com/${identity}`, repoKey, at: 1 });
+  it('asks for people newly let in on this repository, never for removals', () => {
+    expect(saveConfirm({ mode: 'these', people: [g('a')] }, { mode: 'these', people: [g('a'), g('b'), g('c', 'github.com/acme/old')] }, opts)).toMatchObject({ identities: ['github.com/b'], trusted: false, onlyMe: false });
+    expect(saveConfirm({ mode: 'these', people: [g('a'), g('b')] }, { mode: 'these', people: [g('a')] }, opts)).toBeNull();
+    expect(saveConfirm({ mode: 'these', people: [g('a')] }, { mode: 'only-me' }, opts)).toBeNull();
+  });
+  it('asks when the save moves to Trusted authors and there are some, and names leaving Only me', () => {
+    expect(saveConfirm({ mode: 'only-me' }, { mode: 'everyone-trusted' }, opts)).toMatchObject({ identities: [], trusted: true, onlyMe: true });
+    expect(saveConfirm({ mode: 'these' }, { mode: 'everyone-trusted' }, { ...opts, trustedCount: 0 })).toBeNull();
+    expect(saveConfirm({ mode: 'only-me' }, { mode: 'these', people: [g('a')] }, opts)).toMatchObject({ onlyMe: true });
+  });
+  it('a repository change counts the grants for other repositories, and the key changes with the additions', () => {
+    const next = { mode: 'these' as const, people: [g('a', 'github.com/acme/old')] };
+    expect(saveConfirm(next, next, opts)).toBeNull();
+    const moved = saveConfirm(next, next, { ...opts, repoChanged: true });
+    expect(moved?.identities).toEqual(['github.com/a']);
+    const more = saveConfirm(next, { mode: 'these', people: [...next.people, g('b')] }, { ...opts, repoChanged: true });
+    expect(more?.key).not.toBe(moved?.key);
   });
 });

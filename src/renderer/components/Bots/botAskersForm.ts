@@ -109,3 +109,29 @@ export function sameAskers(a: BotAskers, b: BotAskers): boolean {
 export function askersPatch(a: BotAskers): BotAskers | null {
   return isDefaultAskers(a) ? null : a;
 }
+
+/** What a Save lets in that the saved list did not, for its confirm. */
+export interface SaveConfirm {
+  /** People newly able to ask on the bot's repository. */
+  identities: string[];
+  /** The save moves to Trusted authors, which lets the trusted authors in. */
+  trusted: boolean;
+  /** It leaves Only me. */
+  onlyMe: boolean;
+  /** One key per answer, compared again when Allow is pressed. */
+  key: string;
+}
+
+/** Null when the save lets no one new ask; otherwise who it lets in. A
+ *  repository change counts every listed grant for another repository (one
+ *  may be for the new one). Pure. */
+export function saveConfirm(prev: BotAskers, next: BotAskers, opts: { repoKey: string | null; repoChanged: boolean; trustedCount: number }): SaveConfirm | null {
+  const identities = [...new Set([
+    ...addedGrants(prev, next).filter((g) => g.repoKey === opts.repoKey),
+    ...(opts.repoChanged ? activeGrants(next).filter((g) => g.repoKey !== opts.repoKey) : []),
+  ].map((g) => g.identity))];
+  const trusted = next.mode === 'everyone-trusted' && prev.mode !== 'everyone-trusted' && opts.trustedCount > 0;
+  if (identities.length === 0 && !trusted) return null;
+  const onlyMe = prev.mode === 'only-me' && next.mode !== 'only-me';
+  return { identities, trusted, onlyMe, key: JSON.stringify([identities, trusted, onlyMe]) };
+}

@@ -59,18 +59,19 @@ describe('access cards: placement, the limiter and closing', () => {
   const closed: string[] = [];
   const refreshed: string[] = [];
   let closeOk = true;
+  let refreshOk = true;
   let timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
   const port: AccessCardPort = {
     post: (req) => { posted.push(req); return `c-card${posted.length}`; },
     close: (_ws, id) => { closed.push(id); return closeOk; },
-    refresh: (_ws, id) => { refreshed.push(id); },
+    refresh: (_ws, id) => { refreshed.push(id); return refreshOk; },
   };
   const make = () => new AccessRequestStore(path.join(dir, 'access-requests.json'), {
     now: () => clock, newId: () => `areq-${(ids += 1).toString(16).padStart(16, '0')}`, log: () => undefined, cards: port,
     setTimer: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return { clear: () => { t.cleared = true; } }; },
   });
   const drop = (login: string, botId = 'bot-0000000a') => ({ botId, workspaceId: 'ws-1', identity: `github.com/${login}`, repoKey: REPO, kind: 'issue.opened' as const, ref: { issue: 1 } });
-  beforeEach(() => { clock = 1_000; ids = 0; posted.length = 0; closed.length = 0; refreshed.length = 0; closeOk = true; timers = []; });
+  beforeEach(() => { clock = 1_000; ids = 0; posted.length = 0; closed.length = 0; refreshed.length = 0; closeOk = true; refreshOk = true; timers = []; });
 
   it('writes one card for a bot\'s asks in the hour; a later ask joins it; a bump writes none', () => {
     const s = make();
@@ -137,6 +138,70 @@ describe('access cards: placement, the limiter and closing', () => {
     expect(closed).toEqual(['c-card1', 'c-card1']);
   });
 
+  it('marks a shared card changed when one of its rows is answered or expires, and closes it with the last', () => {
+    const s = make();
+    s.note(drop('alice'));
+    clock += 1_000;
+    s.note(drop('bob'));
+    refreshed.length = 0;
+    const alice = s.list().find((r) => r.identity === 'github.com/alice')!;
+    s.decide(alice.id, 'denied');
+    expect(refreshed).toEqual(['c-card1']);
+    expect(closed).toEqual([]);
+    // Bob's ask expires: the card closes.
+    clock += ACCESS_REQUEST_LIMITS.OPEN_TTL_MS;
+    s.list();
+    expect(closed).toEqual(['c-card1']);
+  });
+
+  it('a refresh that did not land is tried again, never reopening a card with no open ask', () => {
+    const s = make();
+    s.note(drop('alice'));
+    refreshOk = false;
+    s.note(drop('bob'));
+    expect(refreshed).toEqual(['c-card1']);
+    refreshOk = true;
+    s.note(drop('carol', 'bot-0000000b'));
+    expect(refreshed).toEqual(['c-card1', 'c-card1']);
+    // Every ask answered while a refresh is pending: it is dropped, not sent.
+    refreshOk = false;
+    s.note(drop('dave'));
+    for (const r of s.list({ open: true }).filter((x) => x.botId === 'bot-0000000a')) s.decide(r.id, 'denied');
+    const before = refreshed.length;
+    refreshOk = true;
+    s.note(drop('erin', 'bot-0000000c'));
+    expect(refreshed.length).toBe(before);
+  });
+
+  it('keeps a failed close after the bot is removed and retries it', () => {
+    const s = make();
+    s.note(drop('alice'));
+    closeOk = false;
+    s.dropBot('bot-0000000a');
+    expect(closed).toEqual(['c-card1']);
+    closeOk = true;
+    s.note(drop('bob', 'bot-0000000b'));
+    expect(closed).toEqual(['c-card1', 'c-card1']);
+  });
+
+  it('keeps the hour\'s card writes across a restart, and resumes a waiting ask\'s card on start', async () => {
+    const s = make();
+    for (let i = 0; i < 6; i += 1) s.note(drop('alice', `bot-0000000${i}`));
+    s.dropBot('bot-00000000');
+    s.note(drop('alice', 'bot-00000009'));
+    await s.flush();
+    const t = make();
+    t.load();
+    t.resume();
+    expect(posted).toHaveLength(6);
+    clock += ACCESS_REQUEST_LIMITS.CARD_BOT_MS;
+    const u = make();
+    u.load();
+    u.resume();
+    expect(posted).toHaveLength(7);
+    expect(posted[6].botId).toBe('bot-00000009');
+  });
+
   it('tries a close that did not land again on the next pass', () => {
     const s = make();
     s.note(drop('alice'));
@@ -176,7 +241,7 @@ describe('access cards: placement, the limiter and closing', () => {
   });
 
   it('a port that writes nothing leaves the ask open and uncarded', () => {
-    const s = new AccessRequestStore(path.join(dir, 'x.json'), { now: () => clock, log: () => undefined, cards: { post: () => null, close: () => true, refresh: () => undefined }, setTimer: () => ({ clear: () => undefined }) });
+    const s = new AccessRequestStore(path.join(dir, 'x.json'), { now: () => clock, log: () => undefined, cards: { post: () => null, close: () => true, refresh: () => true }, setTimer: () => ({ clear: () => undefined }) });
     expect(s.note(drop('alice'))).toBe('opened');
     expect(s.list({ open: true })[0].cardId).toBeUndefined();
   });
@@ -203,10 +268,15 @@ describe('accessCardPort', () => {
     expect(port.close('ws-1', id)).toBe(true);
     expect(writer.get('ws-1', id)?.state).toBe('resolved');
     // An ask joining it opens it again, marked changed.
-    port.refresh('ws-1', id);
+    expect(port.refresh('ws-1', id)).toBe(true);
     const again = writer.get('ws-1', id)!;
     expect(again.state).toBe('open');
     expect(again.changedSeq).toBeGreaterThan(again.seq);
+    // Closing moves the change marker too, so a phone polling by changes sees it.
+    port.close('ws-1', id);
+    const shut = writer.get('ws-1', id)!;
+    expect(shut.state).toBe('resolved');
+    expect(shut.changedSeq).toBeGreaterThan(again.changedSeq!);
     expect(accessCardPort({ get: () => bot }, () => null).close('ws-1', id)).toBe(false);
     expect(port.post({ ...req, botId: 'bot-0000000b' })).toBeNull();
   });

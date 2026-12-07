@@ -9,7 +9,7 @@
 // back, or the owner's own Hermes, gets no Allow and says why. A closed row
 // says what became of it. Every answer goes to main (access.decide), which
 // decides whether it counts.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
 import type { AccessRequestView } from '../../../shared/botAskers';
 import { botEngineGatesTools, isOwnHermesEngine } from '../../../shared/bot';
@@ -28,10 +28,10 @@ export function accessSubject(r: Pick<AccessRequestView, 'repoKey' | 'ref'>): { 
   const repo = r.repoKey.replace(/^github\.com\//, '');
   const text = n !== undefined ? `${repo}#${n}` : repo;
   // Built from the record's own validated fields (a normalised repo key and
-  // a number): GitHub's and GitLab's page paths.
+  // a number), and only on github.com: another host may be GitHub
+  // Enterprise or GitLab, whose page paths differ, so it stays plain text.
   const github = r.repoKey.startsWith('github.com/');
-  const page = r.ref.pr !== undefined ? (github ? 'pull' : '-/merge_requests') : (github ? 'issues' : '-/issues');
-  const url = n !== undefined ? `https://${r.repoKey}/${page}/${n}` : null;
+  const url = github && n !== undefined ? `https://${r.repoKey}/${r.ref.pr !== undefined ? 'pull' : 'issues'}/${n}` : null;
   return { text, url };
 }
 
@@ -106,6 +106,8 @@ export function AccessRequestAnswers({ card, t, api, readOnly = false }: {
   const [granting, setGranting] = useState<AccessRequestView | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The bots paused (read-only): nothing is answered, an open confirm too.
+  useEffect(() => { if (readOnly) setGranting(null); }, [readOnly]);
   const rows = cardRequests(list, card.id);
   if (!loaded && rows.length === 0) return null;
   const botId = rows[0]?.botId;
@@ -117,7 +119,7 @@ export function AccessRequestAnswers({ card, t, api, readOnly = false }: {
         : null;
   const more = botId && card.state === 'open' ? overflow[botId] ?? 0 : 0;
   const allow = async () => {
-    if (!bridge || !granting || busy) return;
+    if (!bridge || !granting || busy || readOnly) return;
     setBusy(true);
     setRefused(null);
     try {
@@ -131,7 +133,8 @@ export function AccessRequestAnswers({ card, t, api, readOnly = false }: {
       setBusy(false);
     }
   };
-  const otherBots = bot ? bots.filter((b) => b.bot.workspaceId === bot.workspaceId && b.bot.id !== bot.id).length : 0;
+  // Every bot it could hand work to: handoffs reach bots in other workspaces too.
+  const otherBots = bot ? bots.filter((b) => b.bot.id !== bot.id).length : 0;
   return (
     <div data-access-answers={card.id} className="mt-1.5 flex flex-col">
       <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
@@ -140,7 +143,7 @@ export function AccessRequestAnswers({ card, t, api, readOnly = false }: {
         ))}
       </ul>
       {more > 0 && <p data-access-more className="mt-1 text-[11px] text-[var(--text-muted)]">{t('room.access.more', { count: more })}</p>}
-      {granting && bot && !noAllow && (
+      {granting && bot && !noAllow && !readOnly && (
         <AskerGrantConfirm
           t={t}
           botId={bot.id}

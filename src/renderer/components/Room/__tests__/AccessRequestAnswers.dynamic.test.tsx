@@ -14,6 +14,7 @@ import { setFactoryBotPort, type FactoryBotPort } from '../factoryPorts';
 import { setAccessApiForTests, type AccessApi } from '../accessRequestsStore';
 import { CardAnswers } from '../CardAnswers';
 import { AskerGrantConfirm } from '../../Bots/AskerGrantConfirm';
+import { accessSubject } from '../AccessRequestAnswers';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,6 +77,18 @@ describe('access request card', () => {
     expect(api.decide).toHaveBeenCalledWith('areq-0000000000000001', 'deny');
   });
 
+  it('closes an open confirm when the bots pause, and links only github.com pages', async () => {
+    bots([bot({ kind: 'claude-sdk' })]);
+    await render(<CardAnswers card={card} workspaceId="ws-1" t={t} api={null} />);
+    await act(async () => { q('[data-testid=access-allow]')!.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(doc('[data-testid=asker-grant-confirm]')).not.toBeNull();
+    await render(<CardAnswers card={card} workspaceId="ws-1" t={t} api={null} readOnly />);
+    expect(doc('[data-testid=asker-grant-confirm]')).toBeNull();
+    expect(accessSubject({ repoKey: 'github.acme.com/acme/widgets', ref: { pr: 42 } })).toEqual({ text: 'github.acme.com/acme/widgets#42', url: null });
+    expect(accessSubject({ repoKey: REPO, ref: { issue: 7 } }).url).toBe('https://github.com/acme/widgets/issues/7');
+  });
+
   it('offers no Allow on a bot that cannot hold its tools back, and says why', async () => {
     bots([bot({ kind: 'claude-pty' })]);
     await render(<CardAnswers card={card} workspaceId="ws-1" t={t} api={null} />);
@@ -113,7 +126,7 @@ describe('grant confirm', () => {
     expect(rows.map((r) => r[0])).toEqual(['scope', 'commands', 'workers', 'public', 'handoff']);
     expect(rows[0][1]).toContain('on acme/widgets will wake Reviewer');
     expect(rows[1][1]).toContain('until you start a new conversation with it, neither can your own turns with it');
-    expect(rows[4][1]).toContain('the other bots here (1 now)');
+    expect(rows[4][1]).toContain('your other bots (1 now)');
     expect(rows[4][1]).not.toContain('1 other bots');
   });
 

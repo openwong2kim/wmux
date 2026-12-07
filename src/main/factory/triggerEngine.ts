@@ -484,10 +484,14 @@ export function accessCardPort(bots: Pick<BotDirectoryApi, 'get'>, rooms: () => 
       if (!writer) return false;
       const card = writer.get(workspaceId, cardId);
       if (!card || card.state !== 'open') return true;
-      return writer.setState(workspaceId, cardId, 'resolved') !== null;
+      // A new changedSeq, so a view polling by changes sees it close.
+      return writer.touch(workspaceId, cardId, { state: 'resolved' }) !== null;
     },
     refresh(workspaceId, cardId) {
-      rooms()?.touch(workspaceId, cardId, { reopen: true });
+      const writer = rooms();
+      if (!writer) return false;
+      if (!writer.get(workspaceId, cardId)) return true;
+      return writer.touch(workspaceId, cardId, { state: 'open' }) !== null;
     },
   };
 }
@@ -514,6 +518,10 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
       const asks = new AccessRequestStore(path.join(deps.wmuxDir(), 'factory', ACCESS_REQUESTS_FILENAME), { cards: accessCardPort(ports.bots) });
       asks.load();
       setAccessRequestStore(asks);
+      // Asks still waiting for a card from before a restart (the room may
+      // start after this module: a card that cannot be written yet waits
+      // for the store's timer).
+      asks.resume();
       engine = new TriggerEngine({ ...ports, asks });
       engine.start();
       watch = new RepoWatch({

@@ -1038,8 +1038,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   even when set to Only me. A bot whose engine cannot hold its tools back
   (or the owner's own Hermes) shows one muted line saying so, keeps Trusted
   authors and Only me, and offers no add field. Part of the page's draft:
-  the footer's Save sends it, and Save that adds someone opens the grant
-  confirm (below) before anything is written.
+  the footer's Save sends it. A Save that lets anyone new ask opens the
+  grant confirm (below) before anything is written: people added for the
+  bot's repository, a move to Trusted authors while that list has anyone
+  on it, or a repository change while grants for another repository are
+  listed. Allow re-checks that list and asks again if it changed.
 - **Access request card (pending owner approval, 2026-12-07):** wmux's own
   card in a bot's 1:1, kind `access_request`, written when people whose
   issues or PRs the bot did not take (they are not on its Who can ask)
@@ -1067,8 +1070,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   repository it is tied to; no commands or file edits in those turns, and
   none in the owner's own turns with that bot until a new conversation;
   workers and stored keys and key-based connections, with counts; public
-  actions needing approval every time; handing work to the other bots
-  here; and, for a bot set to Only me, that it switches to These people.
+  actions needing approval every time; handing work to the owner's other
+  bots, in any workspace; and, for a bot set to Only me, that it switches.
   Where the tier is high, "To narrow what it reaches" and a short list,
   with a ghost "Open bot settings". Cancel (secondary, focused) and Allow
   (primary). Words only, no tone colour. If keys or connections changed

@@ -43,10 +43,9 @@ import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettings
 import { InlineConfirm } from './InlineConfirm';
 import { BotAskers } from './BotAskers';
 import { AskerGrantConfirm } from './AskerGrantConfirm';
-import { addedGrants } from './botAskersForm';
+import { saveConfirm, type SaveConfirm } from './botAskersForm';
 import { getFactorySettingsPort } from '../Room/factoryPorts';
 import { useFactoryBots } from '../Room/useFactoryBots';
-import type { AskerGrant } from '../../../shared/botAskers';
 import { normalizeRepoKey } from '../../../shared/repoKey';
 import { DeleteBot, StopBot, useProfilePresenceKey } from './BotsChat';
 import type { BotsStopPort } from './botsStop';
@@ -173,6 +172,15 @@ function useWorkerAgents(list: BotSettingsPort['workerAgents']): BotWorkerAgentO
   return options;
 }
 
+/** Who the confirm names: the people, the trusted authors, or both. */
+function askerLabel(ask: SaveConfirm, trustedCount: number, t: T): string {
+  const people = ask.identities.length === 0 ? ''
+    : ask.identities.length === 1 ? ask.identities[0]
+      : t('botReach.asker.people', { first: ask.identities[0], count: ask.identities.length - 1 });
+  const authors = ask.trusted ? t('botReach.asker.trustedAuthors', { count: trustedCount }) : '';
+  return people && authors ? t('botReach.asker.and', { a: authors, b: people }) : people || authors;
+}
+
 /** The trusted authors (Settings › Factory), read once; null until read. */
 function useTrustedAuthors(read: boolean): string[] | null {
   const [list, setList] = useState<string[] | null>(null);
@@ -224,17 +232,21 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const scrollRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<BotSettingsSection>('basics');
   const trusted = useTrustedAuthors(sections.includes('work'));
-  const siblings = useFactoryBots(bot.workspaceId);
-  // People Save would let in, waiting on the reach confirm.
-  const [grantAsk, setGrantAsk] = useState<AskerGrant[] | null>(null);
+  // Every bot it could hand work to, in any workspace.
+  const allBots = useFactoryBots(null);
+  // Who Save would let in, waiting on the reach confirm.
+  const [grantAsk, setGrantAsk] = useState<SaveConfirm | null>(null);
+  const repoKey = normalizeRepoKey(bot.repo?.repoKey);
+  const whoSaveLetsIn = (): SaveConfirm | null => saveConfirm(base.askers, form.askers, {
+    repoKey, repoChanged: !!form.repoFolder, trustedCount: trusted?.length ?? 0,
+  });
 
-  const save = async (confirmed = false) => {
+  // `confirmed`: the confirm's key; a save whose additions changed since asks again.
+  const save = async (confirmed?: string) => {
     const plan = settingsSave(bot, base, form, startingJob, t);
     if (!plan.ok) { setError(plan.error); return; }
-    // Only grants for the bot's repository let anyone in (an old one matches nothing).
-    const repoKey = normalizeRepoKey(bot.repo?.repoKey);
-    const added = plan.patch.askers ? addedGrants(base.askers, form.askers).filter((g) => g.repoKey === repoKey) : [];
-    if (added.length > 0 && !confirmed) { setGrantAsk(added); return; }
+    const ask = plan.patch.askers !== undefined || plan.patch.repoFolder ? whoSaveLetsIn() : null;
+    if (ask && ask.key !== confirmed) { setGrantAsk(ask); return; }
     setGrantAsk(null);
     setSaving(true);
     setError(null);
@@ -518,13 +530,13 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
           botId={id}
           botName={bot.name}
           facts={{
-            identity: grantAsk.length === 1 ? grantAsk[0].identity : t('botReach.asker.people', { first: grantAsk[0].identity, count: grantAsk.length - 1 }),
-            repoKey: grantAsk[0].repoKey,
-            otherBots: siblings.filter((b) => b.bot.id !== id).length,
-            onlyMe: false,
+            identity: askerLabel(grantAsk, trusted?.length ?? 0, t),
+            repoKey: repoKey ?? '',
+            otherBots: allBots.filter((b) => b.bot.id !== id).length,
+            onlyMe: grantAsk.onlyMe,
           }}
           busy={saving}
-          onConfirm={() => void save(true)}
+          onConfirm={() => void save(grantAsk.key)}
           onCancel={() => setGrantAsk(null)}
         />
       )}
