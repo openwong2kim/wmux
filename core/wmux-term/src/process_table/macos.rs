@@ -3,7 +3,7 @@
 //! included. (`proc_pidinfo(PROC_PIDTBSDINFO)` refuses processes of other
 //! users, launchd among them, so it cannot be the walk.)
 
-use super::{ProcessRow, ROWS};
+use super::{DarwinDetails, ProcessRow, ROWS};
 use crate::fallible::{self, AllocFailed};
 
 /// One `struct kinfo_proc` (64-bit layout, arm64 and x86_64).
@@ -14,6 +14,11 @@ const KINFO_COMM_LEN: usize = 17;
 const KINFO_PPID: usize = 560;
 /// kp_eproc.e_ucred.cr_uid: the effective uid.
 const KINFO_UID: usize = 420;
+/// kp_proc.p_stat: SIDL 1, SRUN 2, SSLEEP 3, SSTOP 4, SZOMB 5.
+const KINFO_STAT: usize = 36;
+const SSTOP: u8 = 4;
+/// kp_eproc.e_tdev: the controlling terminal's device, NODEV (-1) without one.
+const KINFO_TDEV: usize = 572;
 
 fn read_i32(buf: &[u8], at: usize) -> i32 {
     i32::from_ne_bytes(buf[at..at + 4].try_into().unwrap())
@@ -28,6 +33,8 @@ pub(super) fn parse_kinfo(buf: &[u8]) -> Result<Vec<(ProcessRow, u32)>, AllocFai
     rows.extend(records.iter().map(|r| {
         let comm = &r[KINFO_COMM..KINFO_COMM + KINFO_COMM_LEN];
         let len = comm.iter().position(|&b| b == 0).unwrap_or(comm.len());
+        let uid = read_i32(r, KINFO_UID) as u32;
+        let tdev = read_i32(r, KINFO_TDEV);
         let row = ProcessRow {
             pid: read_i32(r, KINFO_PID) as u32,
             ppid: read_i32(r, KINFO_PPID) as u32,
@@ -35,8 +42,13 @@ pub(super) fn parse_kinfo(buf: &[u8]) -> Result<Vec<(ProcessRow, u32)>, AllocFai
             created: None,
             cmdline: None,
             linux: None,
+            darwin: Some(DarwinDetails {
+                uid,
+                tty: (tdev != -1).then_some(tdev as u32),
+                stopped: r[KINFO_STAT] == SSTOP,
+            }),
         };
-        (row, read_i32(r, KINFO_UID) as u32)
+        (row, uid)
     }));
     Ok(rows)
 }
@@ -163,6 +175,74 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1, 0, "launchd", 501), (4242, 1, "0123456789abcdef", 4742)]
         );
+    }
+
+    #[test]
+    fn kinfo_tty_and_stop_parse() {
+        let mut tty = record(10, 1, b"zsh");
+        tty[KINFO_TDEV..KINFO_TDEV + 4].copy_from_slice(&268435456i32.to_ne_bytes());
+        tty[KINFO_STAT] = SSTOP;
+        let mut none = record(11, 1, b"sleep");
+        none[KINFO_TDEV..KINFO_TDEV + 4].copy_from_slice(&(-1i32).to_ne_bytes());
+        none[KINFO_STAT] = 2;
+        let mut buf = tty;
+        buf.extend(none);
+        let rows = parse_kinfo(&buf).unwrap();
+        let details: Vec<_> = rows
+            .iter()
+            .map(|(r, _)| r.darwin.clone().unwrap())
+            .collect();
+        assert_eq!(
+            details,
+            vec![
+                DarwinDetails {
+                    uid: 510,
+                    tty: Some(268435456),
+                    stopped: true
+                },
+                DarwinDetails {
+                    uid: 511,
+                    tty: None,
+                    stopped: false
+                },
+            ]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn snapshot_reads_a_stopped_child() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn");
+        let pid = child.id();
+        let stopped_of = || {
+            snapshot(false)
+                .expect("snapshot")
+                .into_iter()
+                .find(|r| r.pid == pid)
+                .and_then(|r| r.darwin)
+                .map(|d| d.stopped)
+        };
+        assert_eq!(stopped_of(), Some(false));
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        const SIGSTOP: i32 = 17;
+        // SAFETY: signals only the child spawned above.
+        unsafe { kill(pid as i32, SIGSTOP) };
+        let mut seen = None;
+        for _ in 0..50 {
+            seen = stopped_of();
+            if seen == Some(true) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(seen, Some(true));
     }
 
     #[test]

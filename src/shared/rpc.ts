@@ -1385,6 +1385,10 @@ export interface DaemonEvent {
     //   context.ports → { ports: Array<{ port: number, pid: number }> }
     | 'context.git'
     | 'context.ports'
+    // Pane tree usage (shared/paneTreeUsage.ts), `sessionId` ''. Sent on each
+    // sample while memory pressure is warning or worse, and once when it eases.
+    //   health.paneTrees → PaneTreeUsageSnapshot
+    | 'health.paneTrees'
     // LanLink PR-2 inbound durable inbox. FIRE-AND-FORGET NUDGE ONLY — the
     // broadcast says "a remote message landed, re-pull"; it is NOT a delivery
     // guarantee. Durability + exactly-once come from the disk inbox +

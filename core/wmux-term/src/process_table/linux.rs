@@ -45,8 +45,9 @@ pub(super) fn parse_stat(stat: &[u8]) -> Option<(String, u32)> {
 }
 
 /// The detail fields of a stat line, counted from the last `)` as in
-/// parse_stat: state (field 3), process group (5), the terminal's foreground
-/// group (8) and the start in clock ticks after boot (22).
+/// parse_stat: state (field 3), process group (5), the controlling terminal
+/// (7), the terminal's foreground group (8), the start in clock ticks after
+/// boot (22) and the resident pages (24, optional).
 pub(super) fn parse_details(stat: &[u8]) -> Option<(LinuxDetails, u64)> {
     let close = stat.iter().rposition(|&b| b == b')')?;
     let mut fields = std::str::from_utf8(&stat[close + 1..])
@@ -57,12 +58,18 @@ pub(super) fn parse_details(stat: &[u8]) -> Option<(LinuxDetails, u64)> {
         return None;
     }
     let pgid = fields.nth(1)?.parse().ok()?;
-    let tpgid = fields.nth(2)?.parse().ok()?;
+    // Field 6 (session), then 7 (tty_nr) and 8 (tpgid).
+    let tty_nr = fields.nth(1)?.parse().ok()?;
+    let tpgid = fields.next()?.parse().ok()?;
     let start_ticks = fields.nth(13)?.parse().ok()?;
+    // Field 23 (vsize), then 24 (rss).
+    let rss_pages = fields.nth(1).and_then(|f| f.parse().ok());
     let details = LinuxDetails {
         state: state.into(),
         pgid,
         tpgid,
+        tty_nr,
+        rss_pages,
     };
     Some((details, start_ticks))
 }
@@ -189,6 +196,7 @@ fn walk_with(
             created: None,
             cmdline: None,
             linux: None,
+            darwin: None,
         };
         if !detail(pid, &stat, &mut row)? {
             continue;
@@ -343,7 +351,7 @@ mod tests {
 
     #[test]
     fn detail_fields_count_from_the_last_parenthesis() {
-        // Fields 3 (state), 5 (pgid), 8 (tpgid), 22 (start ticks).
+        // Fields 3 (state), 5 (pgid), 7 (tty_nr), 8 (tpgid), 22 (start ticks), 24 (rss).
         let line = b"4242 (we) ird (name)) S 77 4200 4100 34816 -1 4194560 1 0 0 0 3 1 0 0 20 0 1 0 98765 1000 100 \n";
         let (details, ticks) = parse_details(line).expect("details");
         assert_eq!(
@@ -352,7 +360,16 @@ mod tests {
                 state: "S".into(),
                 pgid: 4200,
                 tpgid: -1,
+                tty_nr: 34816,
+                rss_pages: Some(100),
             }
+        );
+        // A line cut before field 24 still parses, with no rss.
+        let (cut, _) =
+            parse_details(b"1 (a) T 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 5").expect("cut");
+        assert_eq!(
+            (cut.state.as_str(), cut.tty_nr, cut.rss_pages),
+            ("T", 0, None)
         );
         assert_eq!(ticks, 98765);
         // Cut before field 22, a state that is no letter, a field that is no number.
