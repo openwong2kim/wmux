@@ -9,13 +9,18 @@
 //   - a child that started before its parent names a dead parent whose pid
 //     was reused, and neither it nor anything under it is the pane's;
 //   - a shell whose start time no longer matches the stamp is another
-//     process, and the session gets no tree.
+//     process, and the session gets no tree. A shell with no stamp, or whose
+//     start cannot be read now, keeps its tree as an estimate, marked
+//     unverified (`unstamped`, `unreadable`): shown, never acted on.
 // A process that left the tree (re-parented to launchd, init or a subreaper
 // when its parent exited: claude-code #108551) is the pane's when it still
 // runs on the pane's terminal and started no earlier than the shell. A closed
 // pane's terminal is revoked, so its leftovers read no terminal and a later
 // pane on the same terminal name never inherits them. A process that called
-// setsid has no terminal and is not attributed.
+// setsid has no terminal and is not attributed. Its parent pid plays no part
+// there: the terminal and the start time are the evidence, so a detached
+// process whose parent pid was reused is still the pane's. Only another
+// user's process, or one whose user cannot be read, is left out.
 
 import { sameKernelStart } from '../../shared/processStartTime';
 import type { PaneTreeUsage } from '../../shared/paneTreeUsage';
@@ -47,6 +52,8 @@ export interface AttributionDeps {
   protectedPids: ReadonlySet<number>;
   /** This user's uid, null when unknown: a detached process of another user is never attributed. */
   ownUid: number | null;
+  /** A process's uid when its row carries none (Linux's native table), null when unreadable. */
+  uidOf?: (pid: number) => number | null;
 }
 
 export interface PaneTree {
@@ -144,7 +151,7 @@ export function attributePaneTrees(
     if (shell.tty !== null && rootStart !== null) {
       for (const row of rows) {
         if (row.tty !== shell.tty || taken.has(row.pid) || rejected.has(row.pid) || deps.protectedPids.has(row.pid)) continue;
-        if (row.uid !== null && deps.ownUid !== null && row.uid !== deps.ownUid) continue;
+        if (deps.ownUid !== null && (row.uid ?? deps.uidOf?.(row.pid) ?? null) !== deps.ownUid) continue;
         const order = compareStart(startOf(row.pid), rootStart);
         if (order === null || order < 0) continue;
         taken.add(row.pid);
@@ -167,7 +174,7 @@ export function attributePaneTrees(
         count: pids.length,
         detached,
         unread,
-        ...(verified === true ? {} : { unverifiedRoot: true as const }),
+        ...(verified === true ? {} : { unverifiedRoot: root.startKernel ? 'unreadable' as const : 'unstamped' as const }),
       },
       pids,
     });

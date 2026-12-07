@@ -20,9 +20,10 @@ export interface PaneTreeUsage {
   detached: number;
   /** Processes whose memory could not be read (counted, 0 bytes). */
   unread: number;
-  /** The shell's identity was not stamped at spawn, so the tree could not be
-   *  proven to be this pane's; shown, never acted on. */
-  unverifiedRoot?: true;
+  /** The tree could not be proven to be this pane's, so it is shown and
+   *  never acted on: `unstamped` when the shell's start was not stamped at
+   *  spawn, `unreadable` when it was but the shell's start cannot be read now. */
+  unverifiedRoot?: 'unstamped' | 'unreadable';
 }
 
 export interface PaneTreeUsageSnapshot {

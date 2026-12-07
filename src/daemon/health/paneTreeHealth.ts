@@ -55,6 +55,8 @@ export interface PaneTreeHealthDeps {
   startOf: (pid: number) => string | null;
   selfPid: number;
   ownUid: number | null;
+  /** A process's uid when the table row carries none. */
+  uidOf?: (pid: number) => number | null;
   broadcast: (snapshot: PaneTreeUsageSnapshot) => void;
   now?: () => number;
 }
@@ -67,6 +69,8 @@ type Sample = PaneTreeUsageSnapshot & { treesReadAt?: number };
 export class PaneTreeHealth {
   /** The ticks' sample: what was last broadcast. Only tick() writes it. */
   private current: Sample = EMPTY_PANE_TREE_SNAPSHOT;
+  /** A raised sample went out and the normal one that ends it has not yet. */
+  private easePending = false;
   /** The last on-demand read, kept apart so it never changes what tick() broadcasts. */
   private onDemand: Sample | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -107,7 +111,13 @@ export class PaneTreeHealth {
     if (fresh(this.current)) return strip(this.current);
     if (fresh(this.onDemand)) return strip(this.onDemand);
     if (!this.demandInFlight) {
-      this.demandInFlight = this.read(true, this.onDemand)
+      // Fallback when the table cannot be read: the latest sample that read the trees.
+      const candidates: Sample[] = [this.current];
+      if (this.onDemand) candidates.push(this.onDemand);
+      const prev = candidates
+        .filter((c) => c.treesReadAt !== undefined)
+        .sort((a, b) => (b.treesReadAt ?? 0) - (a.treesReadAt ?? 0))[0] ?? null;
+      this.demandInFlight = this.read(true, prev)
         .then((s) => { this.onDemand = s; return s; })
         .finally(() => { this.demandInFlight = null; });
     }
@@ -118,7 +128,6 @@ export class PaneTreeHealth {
    *  raised sample and the first normal one after it. Returns the delay to the next tick. */
   async tick(): Promise<number> {
     if (this.tickInFlight) await this.tickInFlight;
-    const before = this.current.pressure;
     this.tickInFlight = this.read(false, this.current);
     let next: Sample;
     try {
@@ -127,7 +136,10 @@ export class PaneTreeHealth {
       this.tickInFlight = null;
     }
     this.current = next;
-    if (raised(next.pressure) || raised(before)) {
+    // An unknown sample keeps a pending ease: the first normal one ends it.
+    const send = raised(next.pressure) || (this.easePending && next.pressure === 'normal');
+    if (send) {
+      this.easePending = raised(next.pressure);
       try { this.deps.broadcast(strip(next)); } catch { /* a broadcast is best-effort */ }
     }
     if (next.pressure === 'critical') return CRITICAL_INTERVAL_MS;
@@ -163,6 +175,7 @@ export class PaneTreeHealth {
       memoryOf: table.memoryOf,
       protectedPids: selfAndAncestors(table.rows, this.deps.selfPid),
       ownUid: this.deps.ownUid,
+      ...(this.deps.uidOf ? { uidOf: this.deps.uidOf } : {}),
     });
     return {
       pressure,
@@ -218,6 +231,15 @@ export async function readTreeTable(): Promise<TreeTable | null> {
     return { rows, metric: 'footprint', memoryOf: (row) => processFootprint(row.pid) };
   }
   return { rows, metric: 'rss', memoryOf: (row) => (typeof row.rssBytes === 'number' ? row.rssBytes : null) };
+}
+
+/** A process's effective uid from its /proc directory's owner (Linux), null when unreadable. */
+export function procUid(pid: number): number | null {
+  try {
+    return fs.statSync(`/proc/${pid}`).uid;
+  } catch {
+    return null;
+  }
 }
 
 /** Pressure from WMUX_MACHINE_HEALTH_FAKE's `pressure` when the fake is

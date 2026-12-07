@@ -267,7 +267,7 @@ import { SHA_RE } from '../shared/commitOrigin';
 import { PortWatcher } from '../main/pty/portWatch';
 import { fakeReadingPath } from '../main/health/machineHealth';
 import { memoryPressureLevel } from '../shared/daemon/daemonProgress';
-import { fakePressure, PaneTreeHealth, readTreeTable } from './health/paneTreeHealth';
+import { fakePressure, PaneTreeHealth, procUid, readTreeTable } from './health/paneTreeHealth';
 import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './util/logSink';
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
@@ -9632,6 +9632,7 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
     startOf: kernelStartOf,
     selfPid: process.pid,
     ownUid: typeof process.getuid === 'function' ? process.getuid() : null,
+    ...(process.platform === 'linux' ? { uidOf: procUid } : {}),
     broadcast: (snapshot) => {
       const event: DaemonEvent = { type: 'health.paneTrees', sessionId: '', data: snapshot };
       pipeServer.broadcast(event);

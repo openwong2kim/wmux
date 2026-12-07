@@ -322,8 +322,10 @@ export function buildMachineHealthSection(
 /** "pane-3 1.4 GB footprint · 14 processes (2 detached)". */
 export function paneTreeText(p: PaneTreeUsage, metric: PaneTreeMetric): string {
   const detached = p.detached > 0 ? ` (${p.detached} detached)` : '';
-  const unverified = p.unverifiedRoot ? ' · shell identity not stamped' : '';
-  return `${p.sessionId} ${formatMemoryBytes(p.bytes)} ${metric} · ${p.count} process${p.count === 1 ? '' : 'es'}${detached}${unverified}`;
+  const unread = p.unread > 0 ? ` · memory of ${p.unread} unread` : '';
+  const unverified = p.unverifiedRoot === 'unstamped' ? ' · shell identity not stamped'
+    : p.unverifiedRoot === 'unreadable' ? ' · shell identity unreadable' : '';
+  return `${p.sessionId} ${formatMemoryBytes(p.bytes)} ${metric} · ${p.count} process${p.count === 1 ? '' : 'es'}${detached}${unread}${unverified}`;
 }
 
 /** The daemon's pane tree sample, or null when it is down, older or not on this OS. */

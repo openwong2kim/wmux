@@ -84,6 +84,24 @@ describe('PaneTreeHealth', () => {
     expect(broadcast.mock.calls.every(([s]) => !('treesReadAt' in s))).toBe(true);
   });
 
+  it('sends the eased sample after an unknown one in between', async () => {
+    const { health, broadcast } = harness(['critical', 'unknown', 'normal', 'normal']);
+    await health.tick();
+    await health.tick();
+    await health.tick();
+    expect(broadcast).toHaveBeenLastCalledWith(expect.objectContaining({ pressure: 'normal', panes: [] }));
+    await health.tick();
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the last tick\'s trees when an on-demand read cannot read the table', async () => {
+    const { health, readTable, advance } = harness(['critical', 'critical']);
+    await health.tick();
+    advance(10_000);
+    readTable.mockResolvedValueOnce(null as never);
+    expect((await health.sampleNow()).panes).toHaveLength(1);
+  });
+
   it('reads an unknown pressure as not raised', async () => {
     const { health, readTable } = harness(['unknown']);
     await health.tick();

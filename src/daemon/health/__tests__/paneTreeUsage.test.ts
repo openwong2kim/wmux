@@ -42,9 +42,19 @@ describe('attributePaneTrees', () => {
     expect(attributePaneTrees(rows, [{ sessionId: 's', pid: 10, startKernel: 'boot:1' }], deps({ 10: 2, 11: 3 }))).toEqual([]);
   });
 
-  it('shows a shell with no stamp as unverified', () => {
-    const [tree] = attributePaneTrees([row(10, 1)], [{ sessionId: 's', pid: 10 }], deps({ 10: 1 }));
-    expect(tree.usage.unverifiedRoot).toBe(true);
+  it('shows a shell with no stamp, or an unreadable start, as unverified, each by its cause', () => {
+    const [unstamped] = attributePaneTrees([row(10, 1)], [{ sessionId: 's', pid: 10 }], deps({ 10: 1 }));
+    expect(unstamped.usage.unverifiedRoot).toBe('unstamped');
+    const [unreadable] = attributePaneTrees([row(10, 1)], [{ sessionId: 's', pid: 10, startKernel: 'boot:1' }], deps({}));
+    expect(unreadable.usage.unverifiedRoot).toBe('unreadable');
+  });
+
+  it('reads a detached process\'s uid when the row has none, and leaves out an unreadable or other one', () => {
+    const rows = [row(10, 1, 't'), row(20, 1, 't', null), row(21, 1, 't', null), row(22, 1, 't', null)];
+    const uids: Record<number, number | null> = { 20: 501, 21: 0, 22: null };
+    const [tree] = attributePaneTrees(rows, [{ sessionId: 's', pid: 10, startKernel: 'boot:1' }],
+      deps({ 10: 1, 20: 2, 21: 3, 22: 4 }, {}, { uidOf: (pid) => uids[pid] ?? null }));
+    expect(tree.pids).toEqual([10, 20]);
   });
 
   it('attributes a re-parented process on the pane terminal started after the shell', () => {
