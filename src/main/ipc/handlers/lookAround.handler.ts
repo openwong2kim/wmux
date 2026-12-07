@@ -127,8 +127,8 @@ export function createLookAroundHandlers(getWindow: () => BrowserWindow | null, 
       const id = field(req, 'botId');
       if (typeof id !== 'string') return { ok: true };
       const drafted = clearPendingSuggestion(id);
-      // Sent: it leaves the list, and later looks do not suggest it again.
-      if (drafted && field(req, 'sent') === true) deps.store()?.started(id, drafted);
+      // Sent: they leave the list, and later looks do not suggest them again.
+      if (field(req, 'sent') === true) for (const s of drafted) deps.store()?.started(id, s);
       return { ok: true };
     },
   };

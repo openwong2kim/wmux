@@ -925,7 +925,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (shared/botLookAround.ts) shows it in two places, both in the existing
   grammar. On its settings page, in Work, a row group in the 140px-label
   rows: the switch "Look around on a schedule" with its read-only hint (a
-  bot that cannot look shows why in the hint and a disabled switch); when
+  bot that cannot look shows why in the hint, and its switch is disabled
+  while off — one that is on can still be turned off); when
   on, How often (a native Select) with "Weekdays only", Look for (a 2-row
   TextArea, saved on blur), and Last looked (one 12px sub-text line: time,
   how long, how many, "· next <time>" muted) with a secondary Look now,

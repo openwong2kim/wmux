@@ -100,10 +100,10 @@ describe('look-around handlers', () => {
     const [a, b] = store.suggestions(BOT);
     const h = make();
     expect(await h.start(e, { botId: BOT, suggestionId: a.id })).toEqual({ ok: true, ask: 'Review PR #12 and say what blocks it' });
-    expect(hasPendingSuggestion(BOT, 120_500)).toBe(true);
+    expect(hasPendingSuggestion(BOT)).toBe(true);
     // Cleared unsent: it is still listed and can be started again.
     expect(await h.clearDraft(e, { botId: BOT, sent: false })).toEqual({ ok: true });
-    expect(hasPendingSuggestion(BOT, 120_500)).toBe(false);
+    expect(hasPendingSuggestion(BOT)).toBe(false);
     expect(store.suggestions(BOT)).toHaveLength(2);
     expect(await h.start(e, { botId: BOT, suggestionId: a.id })).toMatchObject({ ok: true });
     // Sent: it leaves the list.

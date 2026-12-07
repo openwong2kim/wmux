@@ -1393,30 +1393,30 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  // The drafted suggestion still in the box (BotLookAround.tsx).
-  const [suggested, setSuggested] = useState<string | null>(null);
+  // The drafted suggestions still in the box (BotLookAround.tsx).
+  const [suggested, setSuggested] = useState<readonly string[]>([]);
   const draftGone = useRef(onDraftGone);
   draftGone.current = onDraftGone;
-  const suggestedNow = useRef<string | null>(null);
+  const suggestedNow = useRef<readonly string[]>([]);
   suggestedNow.current = suggested;
   useEffect(() => {
     if (!prefill) return;
     // A suggestion joins what the owner already typed; a first-message
-    // chip replaces it (and a draft it replaces is gone).
+    // chip replaces it (and the drafts it replaces are gone).
     const next = prefill.suggested && textNow.current.trim() ? `${textNow.current.trimEnd()}\n\n${prefill.text}` : prefill.text;
-    if (!prefill.suggested && suggestedNow.current !== null) draftGone.current?.(false);
+    if (!prefill.suggested && suggestedNow.current.length > 0) draftGone.current?.(false);
     textNow.current = next;
     setText(next);
-    setSuggested(prefill.suggested ? prefill.text : null);
+    setSuggested(prefill.suggested ? [...suggestedNow.current, prefill.text] : []);
     inputRef.current?.focus();
   }, [prefill]);
   useEffect(() => {
-    if (suggested === null || draftStillSuggested(suggested, text)) return;
-    setSuggested(null);
+    if (suggested.length === 0 || suggested.some((d) => draftStillSuggested(d, text))) return;
+    setSuggested([]);
     draftGone.current?.(false);
   }, [suggested, text]);
   // The box closes (another chat, the settings) with a draft in it.
-  useEffect(() => () => { if (suggestedNow.current !== null) draftGone.current?.(false); }, []);
+  useEffect(() => () => { if (suggestedNow.current.length > 0) draftGone.current?.(false); }, []);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1477,11 +1477,12 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
           textNow.current = '';
           setText('');
           picks.reset();
-          // The drafted suggestion went in this message.
-          if (suggestedNow.current !== null) {
-            setSuggested(null);
-            draftGone.current?.(true);
-          }
+        }
+        // The drafted suggestions went in this message (even if the box was
+        // edited while it was sending).
+        if (suggestedNow.current.some((d) => draftStillSuggested(d, submitted))) {
+          setSuggested([]);
+          draftGone.current?.(true);
         }
         // The photos this message took leave the draft; one added while it
         // was sending stays for the next message.
@@ -1801,7 +1802,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
           </svg>
         </button>
     </form>
-      {suggested !== null && (
+      {suggested.length > 0 && (
         <p data-testid="bots-composer-suggested" className="text-[11px] text-[var(--text-muted)]">{t('bots.look.fromSuggestion')}</p>
       )}
       {line && (
@@ -2215,7 +2216,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
-  const lookBotId = conversation.kind === 'bot' && !removedBot && !readOnly ? conversation.row.bot.id : null;
+  // The draft's bot, while paused too: its draft is still cleared.
+  const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
   const look = useLookAround(lookBotId);
   const actors = useStore((s) => s.roomActors);
   const roomThreads = useStore((s) => s.roomThreads);
@@ -2587,7 +2589,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       </div>
 
       <div className="wmux-bots-column wmux-bots-foot">
-        {look.view && look.view.settings.on && look.view.unavailable === null && (
+        {!readOnly && look.view && look.view.settings.on && look.view.unavailable === null && (
           <BotSuggestions
             view={look.view}
             t={t}

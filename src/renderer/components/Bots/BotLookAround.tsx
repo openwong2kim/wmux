@@ -110,6 +110,11 @@ export function useLookAround(botId: string | null, port: LookAroundPort = getLo
     start: async (s: LookSuggestion): Promise<string | null> => {
       if (!botId) return null;
       const r = await port.start(botId, s.id).catch(() => null);
+      // The chat closed before the ask could reach its box: main's draft goes.
+      if (!live.current) {
+        if (r?.ok) void port.clearDraft(botId, false).catch(() => undefined);
+        return null;
+      }
       await after(r);
       return r?.ok ? r.ask : null;
     },
