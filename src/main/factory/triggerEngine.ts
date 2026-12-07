@@ -481,7 +481,13 @@ export function accessCardPort(bots: Pick<BotDirectoryApi, 'get'>, rooms: () => 
     },
     close(workspaceId, cardId) {
       const writer = rooms();
-      if (writer?.get(workspaceId, cardId)?.state === 'open') writer.setState(workspaceId, cardId, 'resolved');
+      if (!writer) return false;
+      const card = writer.get(workspaceId, cardId);
+      if (!card || card.state !== 'open') return true;
+      return writer.setState(workspaceId, cardId, 'resolved') !== null;
+    },
+    refresh(workspaceId, cardId) {
+      rooms()?.touch(workspaceId, cardId, { reopen: true });
     },
   };
 }
@@ -527,6 +533,7 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
       watch = null;
       engine = null;
       const asks = getAccessRequestStore();
+      asks?.dispose();
       setAccessRequestStore(null);
       await asks?.flush();
       // The repo watch's last state write lands before quit goes on.

@@ -81,8 +81,12 @@ export function copyTrusted(a: BotAskers, trusted: readonly string[], repoKey: s
   const repo = normalizeRepoKey(repoKey);
   if (!repo || a.mode !== 'these') return a;
   const grants = [...activeGrants(a)];
+  const github = repo.startsWith('github.com/');
   for (const login of trusted) {
     if (grants.length >= ASKER_LIMITS.GRANTS_MAX) break;
+    // A bare trusted author is a GitHub login (hostLane.ts trustedAuthorsOn):
+    // never a same-named person on another forge.
+    if (!github && !login.trim().includes('/')) continue;
     const identity = typedIdentity(login, repo);
     if (identity && !grants.some((g) => g.identity === identity && g.repoKey === repo)) grants.push({ identity, repoKey: repo, at });
   }

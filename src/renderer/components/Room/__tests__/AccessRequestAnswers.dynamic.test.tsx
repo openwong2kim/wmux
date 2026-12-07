@@ -117,6 +117,26 @@ describe('grant confirm', () => {
     expect(rows[4][1]).not.toContain('1 other bots');
   });
 
+  it('counts it cannot read take no Allow, never a "no keys" medium', async () => {
+    await render(<AskerGrantConfirm t={t} botId="bot-0000000a" botName="Reviewer" facts={facts} onConfirm={() => undefined} onCancel={() => undefined} readCounts={async () => { throw new Error('x'); }} />);
+    expect(doc('[data-testid=asker-grant-unreadable]')).not.toBeNull();
+    expect(doc('[data-testid=asker-grant-rows]')).toBeNull();
+    expect((doc('[data-testid=asker-grant-allow]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('closed while Allow reads the counts again, it grants nothing', async () => {
+    const onConfirm = vi.fn();
+    let release: (c: { storedKeys: number; keyConnections: number }) => void = () => undefined;
+    let first = true;
+    const readCounts = vi.fn(() => (first ? (first = false, Promise.resolve({ storedKeys: 0, keyConnections: 0 })) : new Promise<{ storedKeys: number; keyConnections: number }>((r) => { release = r; })));
+    await render(<AskerGrantConfirm t={t} botId="bot-0000000a" botName="Reviewer" facts={facts} onConfirm={onConfirm} onCancel={() => undefined} readCounts={readCounts} />);
+    await act(async () => { doc('[data-testid=asker-grant-allow]')!.click(); });
+    expect((doc('[data-testid=asker-grant-allow]') as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { root.render(<></>); });
+    await act(async () => { release({ storedKeys: 0, keyConnections: 0 }); await new Promise((r) => setTimeout(r, 0)); });
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it('high: the tier line and the fixes; counts that changed since it opened ask again instead of granting', async () => {
     const { onConfirm, change } = await open({ storedKeys: 2, keyConnections: 1 });
     expect(doc('[data-testid=asker-grant-rows]')?.dataset.askerTier).toBe('high');

@@ -47,6 +47,7 @@ import { addedGrants } from './botAskersForm';
 import { getFactorySettingsPort } from '../Room/factoryPorts';
 import { useFactoryBots } from '../Room/useFactoryBots';
 import type { AskerGrant } from '../../../shared/botAskers';
+import { normalizeRepoKey } from '../../../shared/repoKey';
 import { DeleteBot, StopBot, useProfilePresenceKey } from './BotsChat';
 import type { BotsStopPort } from './botsStop';
 import type { BotWorker } from './botsModel';
@@ -230,7 +231,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const save = async (confirmed = false) => {
     const plan = settingsSave(bot, base, form, startingJob, t);
     if (!plan.ok) { setError(plan.error); return; }
-    const added = plan.patch.askers ? addedGrants(base.askers, form.askers) : [];
+    // Only grants for the bot's repository let anyone in (an old one matches nothing).
+    const repoKey = normalizeRepoKey(bot.repo?.repoKey);
+    const added = plan.patch.askers ? addedGrants(base.askers, form.askers).filter((g) => g.repoKey === repoKey) : [];
     if (added.length > 0 && !confirmed) { setGrantAsk(added); return; }
     setGrantAsk(null);
     setSaving(true);

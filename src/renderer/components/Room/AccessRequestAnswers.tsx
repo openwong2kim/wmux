@@ -35,10 +35,12 @@ export function accessSubject(r: Pick<AccessRequestView, 'repoKey' | 'ref'>): { 
   return { text, url };
 }
 
-function Row({ r, t, canAnswer, noAllow, onAllow, api }: {
+function Row({ r, t, canAnswer, allow, noAllow, onAllow, api }: {
   r: AccessRequestView;
   t: T;
   canAnswer: boolean;
+  /** Allow… is offered: the bot is known and can take a grant. */
+  allow: boolean;
   /** Why this bot takes no Allow, or null. */
   noAllow: string | null;
   onAllow: (r: AccessRequestView) => void;
@@ -78,7 +80,7 @@ function Row({ r, t, canAnswer, noAllow, onAllow, api }: {
         <div className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="secondary" data-testid="access-deny" disabled={busy} onClick={() => void decide('deny')}>{t('room.access.deny')}</Button>
           <Button size="sm" variant="secondary" data-testid="access-dismiss" disabled={busy} onClick={() => void decide('dismiss')}>{t('room.access.notNow')}</Button>
-          {!noAllow && <Button size="sm" variant="secondary" data-testid="access-allow" disabled={busy} onClick={() => onAllow(r)}>{t('room.access.allow')}</Button>}
+          {allow && <Button size="sm" variant="secondary" data-testid="access-allow" disabled={busy} onClick={() => onAllow(r)}>{t('room.access.allow')}</Button>}
         </div>
       )}
       {r.state === 'open' && noAllow && <p data-access-no-allow className="text-[11px] text-[var(--text-muted)]">{noAllow}</p>}
@@ -96,7 +98,9 @@ export function AccessRequestAnswers({ card, t, api, readOnly = false }: {
   /** The bots are paused: the rows show, nothing is answered. */
   readOnly?: boolean;
 }): React.ReactElement | null {
-  const { list, overflow, loaded } = useAccessRequests(`${card.id}:${card.state ?? ''}`);
+  // Read again whenever main changes the card: its state, or a touch when an
+  // ask joined or was bumped (changedSeq).
+  const { list, overflow, loaded } = useAccessRequests(`${card.id}:${card.state ?? ''}:${card.changedSeq ?? card.seq}`);
   const bots = useFactoryBots(null);
   const bridge = api === undefined ? accessApi() : api;
   const [granting, setGranting] = useState<AccessRequestView | null>(null);
@@ -132,11 +136,11 @@ export function AccessRequestAnswers({ card, t, api, readOnly = false }: {
     <div data-access-answers={card.id} className="mt-1.5 flex flex-col">
       <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
         {rows.map((r) => (
-          <Row key={r.id} r={r} t={t} api={bridge} canAnswer={!!bridge && !readOnly} noAllow={noAllow} onAllow={(req) => { setRefused(null); setGranting(req); }} />
+          <Row key={r.id} r={r} t={t} api={bridge} canAnswer={!!bridge && !readOnly} allow={!!bot && !noAllow} noAllow={noAllow} onAllow={(req) => { setRefused(null); setGranting(req); }} />
         ))}
       </ul>
       {more > 0 && <p data-access-more className="mt-1 text-[11px] text-[var(--text-muted)]">{t('room.access.more', { count: more })}</p>}
-      {granting && bot && (
+      {granting && bot && !noAllow && (
         <AskerGrantConfirm
           t={t}
           botId={bot.id}

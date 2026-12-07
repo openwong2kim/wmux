@@ -2641,6 +2641,7 @@ export const en = {
   'botReach.asker.fixUntickConnections': "Take key-based connections away from {bot} in its Connections.",
   'botReach.asker.openSettings': "Open bot settings",
   'botReach.asker.adviceHeading': "To narrow what it reaches",
+  'botReach.asker.unreadable': "Your stored keys or connections could not be read, so this cannot say how far it reaches. Close it and try again.",
   'botReach.asker.allow': "Allow",
   'botsPage.askers.title': "Who can ask",
   'botsPage.askers.mode.everyone-trusted': "Trusted authors",

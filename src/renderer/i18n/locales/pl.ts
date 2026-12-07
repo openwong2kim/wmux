@@ -2586,6 +2586,7 @@ export const pl = {
   'botReach.asker.fixUntickConnections': "Odbierz {bot} połączenia oparte na kluczach w jego Połączeniach.",
   'botReach.asker.openSettings': "Otwórz ustawienia bota",
   'botReach.asker.adviceHeading': "Aby zawęzić zasięg",
+  'botReach.asker.unreadable': "Nie udało się odczytać zapisanych kluczy ani połączeń, więc nie wiadomo, jak daleko to sięga. Zamknij i spróbuj ponownie.",
   'botReach.asker.allow': "Zezwól",
   'botsPage.askers.title': "Kto może prosić",
   'botsPage.askers.mode.everyone-trusted': "Zaufani autorzy",

@@ -994,6 +994,25 @@ export class RoomWriter {
     return card;
   }
 
+  /** Mark a card changed (same id and seq; the next seq as its
+   *  changedSeq) and open it again when `reopen`: an access request card
+   *  whose rows changed, so the owner's views read it again. Null when there
+   *  is no such card or it was not written. */
+  touch(workspaceId: string, id: string, opts: { reopen?: boolean } = {}): RoomCard | null {
+    const state = this.room(workspaceId);
+    const cur = state?.byId.get(id);
+    if (!state || !cur) return null;
+    const card: RoomCard = { ...cur, ...(opts.reopen && cur.state === 'resolved' ? { state: 'open' as const } : {}), changedSeq: state.nextSeq };
+    if (!this.writeLine(workspaceId, state, card)) return null;
+    state.nextSeq += 1;
+    state.byId.set(id, card);
+    const idx = state.cards.findIndex((c) => c.id === id);
+    if (idx >= 0) state.cards[idx] = card;
+    this.afterWrite(workspaceId, state);
+    this.push(workspaceId, card);
+    return card;
+  }
+
   /** A bot's reaction on a card (same id and seq), replacing its earlier
    *  one there. The change takes the next seq as the card's changedSeq, so
    *  a reader polling by sinceSeq sees it. Null when there is no such card, the reaction is not a

@@ -37,6 +37,10 @@ export async function readAskerGrantCounts(
     secrets.available ? secrets.list().catch(() => null) : Promise.resolve(null),
     connectors.available ? connectors.list().catch(() => null) : Promise.resolve(null),
   ]);
+  // A build without keys or connections has none to give. A read that
+  // failed is not none: it throws, and the confirm takes no Allow.
+  if (secrets.available && !(keys && keys.ok)) throw new Error('stored keys could not be read');
+  if (connectors.available && !(lib && lib.ok)) throw new Error('connections could not be read');
   const storedKeys = keys && keys.ok ? keys.secrets.length : 0;
   const keyConnections = lib && lib.ok
     ? profileConnections(lib.connectors, botId).filter(({ c, on }) => on && c.secrets.length > 0 && !isSignInService(c)).length
@@ -62,11 +66,15 @@ export function AskerGrantConfirm({ t, botId, botName, facts, refused, busy, onC
   readCounts?: (botId: string) => Promise<Counts>;
 }): ReactElement {
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [failed, setFailed] = useState(false);
   const [changed, setChanged] = useState(false);
+  const [checking, setChecking] = useState(false);
+  // Closed while Allow was reading the counts again: it grants nothing.
+  const live = useRef(true);
   useEffect(() => {
-    let live = true;
-    readCounts(botId).then((c) => { if (live) setCounts(c); }, () => { if (live) setCounts({ storedKeys: 0, keyConnections: 0 }); });
-    return () => { live = false; };
+    live.current = true;
+    readCounts(botId).then((c) => { if (live.current) setCounts(c); }, () => { if (live.current) setFailed(true); });
+    return () => { live.current = false; };
   }, [botId, readCounts]);
   const all: AskerGrantFacts | null = counts ? { ...facts, ...counts } : null;
   const view = all ? askerGrantConfirm(all) : null;
@@ -74,9 +82,18 @@ export function AskerGrantConfirm({ t, botId, botName, facts, refused, busy, onC
   // Focus lands on Cancel: a stray Enter lets no one in.
   const cancelRef = useRef<HTMLButtonElement>(null);
   const allow = async () => {
-    if (!counts) return;
+    if (!counts || checking) return;
+    setChecking(true);
     // Read again: a key or a connection added since it opened asks again.
-    const now = await readCounts(botId).catch(() => counts);
+    let now: Counts;
+    try {
+      now = await readCounts(botId);
+    } catch {
+      if (live.current) { setFailed(true); setChecking(false); }
+      return;
+    }
+    if (!live.current) return;
+    setChecking(false);
     if (now.storedKeys !== counts.storedKeys || now.keyConnections !== counts.keyConnections) {
       setCounts(now);
       setChanged(true);
@@ -104,6 +121,7 @@ export function AskerGrantConfirm({ t, botId, botName, facts, refused, busy, onC
               })}
             </ul>
           )}
+          {failed && <p role="alert" data-testid="asker-grant-unreadable" className="m-0 text-[12px] text-[var(--text-sub)]">{t('botReach.asker.unreadable')}</p>}
           {changed && <p role="status" data-testid="asker-grant-changed" className="m-0 text-[12px] text-[var(--text-sub)]">{t('botReach.asker.changed')}</p>}
           {refused && <p role="alert" data-testid="asker-grant-refused" className="m-0 text-[12px] text-[var(--text-sub)]">{refused}</p>}
           {fixes.length > 0 && (
@@ -121,7 +139,7 @@ export function AskerGrantConfirm({ t, botId, botName, facts, refused, busy, onC
           <Button size="md" variant="ghost" data-testid="asker-grant-settings" onClick={onOpenSettings}>{t('botReach.asker.openSettings')}</Button>
         )}
         <Button ref={cancelRef} size="md" variant="secondary" data-testid="asker-grant-cancel" onClick={onCancel}>{t('botReach.cancel')}</Button>
-        <Button size="md" variant="primary" data-testid="asker-grant-allow" disabled={!view || busy} onClick={() => void allow()}>{t('botReach.asker.allow')}</Button>
+        <Button size="md" variant="primary" data-testid="asker-grant-allow" disabled={!view || failed || checking || busy} onClick={() => void allow()}>{t('botReach.asker.allow')}</Button>
       </DialogFooter>
     </Dialog>
   );

@@ -184,7 +184,10 @@ describe('the phone wire — work cards and approval actions over a real room', 
     const { writer } = room();
     const access = writer.append({ workspaceId: 'ws-1', threadId: DM, kind: 'access_request', actor: { kind: 'system' }, title: 'People asked Lead to work', refs: { accessRequestId: 'areq-0000000000000001' }, state: 'open' })!;
     const read = { workspaceId: 'ws-1', threadId: DM, limit: 50 };
-    const owner = handlePhoneRoomCommand('workspaces.roomCards', read, botsPorts(writer)) as PhoneRoomCardsReply;
+    const owner = handlePhoneRoomCommand('workspaces.roomCards', read, botsPorts(writer), { owner: true }) as PhoneRoomCardsReply;
+    // A caller that does not say it is the owner's phone gets none.
+    const unsaid = handlePhoneRoomCommand('workspaces.roomCards', read, botsPorts(writer)) as PhoneRoomCardsReply;
+    expect(unsaid.cards.some((c) => c.kind === 'access_request')).toBe(false);
     const card = owner.cards.find((c) => c.id === access.id);
     expect(card?.kind).toBe('access_request');
     expect(card?.title).toBe('People asked Lead to work');

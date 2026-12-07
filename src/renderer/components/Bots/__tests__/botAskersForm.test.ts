@@ -43,6 +43,9 @@ describe('botAskersForm', () => {
     const out = copyTrusted({ mode: 'these', people: [{ identity: 'github.com/a', repoKey: REPO, at: 1 }] }, ['a', 'B', 'gitlab.com/c', 'x y'], REPO, 9);
     expect(activeGrants(out).map((g) => g.identity)).toEqual(['github.com/a', 'github.com/b']);
     expect(copyTrusted({ mode: 'everyone-trusted' }, ['a'], REPO, 9)).toEqual({ mode: 'everyone-trusted' });
+    // On GitLab a bare trusted author is a GitHub login, never copied as a same-named GitLab user.
+    const gl = copyTrusted({ mode: 'these' }, ['bob', 'gitlab.example.com/carol', 'github.com/dan'], 'gitlab.example.com/g/p', 9);
+    expect(activeGrants(gl).map((g) => g.identity)).toEqual(['gitlab.example.com/carol']);
   });
 
   it('names the people a change lets in, and compares lists by what they say', () => {

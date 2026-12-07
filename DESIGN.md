@@ -1054,8 +1054,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the one primary. A closed row replaces its buttons with one muted 12px
   line (Allowed / Denied: their asks here stay quiet for 30 days / Not now
   / Expired / Closed). A bot that cannot take a grant shows Deny and Not
-  now and one muted line saying why. Requests that come while the bot's
-  card is new join it; a new card comes at most once an hour per bot. The
+  now and one muted line saying why. Requests that come within the hour of
+  the bot's last card join it (opening it again if every row was answered);
+  a new card comes at most once an hour per bot, six an hour in all. The
   card's body is the phone's read-only line and is not drawn on the
   desktop. Bots never read these cards.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection

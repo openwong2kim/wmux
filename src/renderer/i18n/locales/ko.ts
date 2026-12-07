@@ -2061,6 +2061,7 @@ export const ko = {
   'botReach.asker.fixUntickConnections': "{bot}의 연결에서 키를 쓰는 연결을 빼세요.",
   'botReach.asker.openSettings': "봇 설정 열기",
   'botReach.asker.adviceHeading': "범위를 줄이려면",
+  'botReach.asker.unreadable': "저장된 키나 연결을 읽지 못해 범위를 알 수 없습니다. 닫고 다시 시도하세요.",
   'botReach.asker.allow': "허용",
   'botsPage.askers.title': "누가 시킬 수 있나",
   'botsPage.askers.mode.everyone-trusted': "신뢰 작성자",

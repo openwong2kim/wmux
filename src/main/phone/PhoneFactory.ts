@@ -271,9 +271,9 @@ function phoneRoomFile(payload: Record<string, unknown>, ports: PhoneFactoryPort
 }
 
 /** `workspaces.roomThreads` / `workspaces.roomCards` / `workspaces.roomAttachment` / `workspaces.roomFile`; null for any other command. */
-/** `guestRead`: a guest bot's read of its own conversation (handleGuestCards):
- *  owner-only cards are left out of it. */
-export function handlePhoneRoomCommand(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts = defaultPhoneFactoryPorts(), opts: { guestRead?: boolean } = {}): RoomCommandReply | null {
+/** `owner`: the owner's phone (PhoneWorkspaces), which reads owner-only
+ *  cards; any other caller (a guest bot's read, handleGuestCards) does not. */
+export function handlePhoneRoomCommand(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts = defaultPhoneFactoryPorts(), opts: { owner?: boolean } = {}): RoomCommandReply | null {
   if (command === PHONE_ROOM_ATTACHMENT_COMMAND) return phoneRoomAttachment(payload, ports);
   if (command === PHONE_ROOM_FILE_COMMAND) return phoneRoomFile(payload, ports);
   if (command !== PHONE_ROOM_THREADS_COMMAND && command !== PHONE_ROOM_CARDS_COMMAND) return null;
@@ -313,7 +313,7 @@ export function handlePhoneRoomCommand(command: string, payload: Record<string, 
     guests: true,
     // Owner-only cards (an access request) show on the owner's phone, read
     // only; never in a guest's read of its conversation.
-    owner: opts.guestRead !== true,
+    owner: opts.owner === true,
     // A card a bot reacted to since comes back (phone-client-contract.md).
     changes: true,
   });
@@ -361,7 +361,7 @@ export function handleGuestCards(payload: Record<string, unknown>, ports: PhoneF
     threadId: scope.threadId,
     ...(payload.sinceSeq !== undefined ? { sinceSeq: payload.sinceSeq } : {}),
     limit: payload.limit,
-  }, ports, { guestRead: true }) ?? { invalid: true };
+  }, ports) ?? { invalid: true };
 }
 
 // ── The Bots page list ─────────────────────────────────────────────────────

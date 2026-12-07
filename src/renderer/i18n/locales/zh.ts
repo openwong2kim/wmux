@@ -2602,6 +2602,7 @@ export const zh = {
   'botReach.asker.fixUntickConnections': "在 {bot} 的连接中移除基于密钥的连接。",
   'botReach.asker.openSettings': "打开机器人设置",
   'botReach.asker.adviceHeading': "要缩小影响范围",
+  'botReach.asker.unreadable': "无法读取你存储的密钥或连接，因此无法说明影响范围。请关闭后重试。",
   'botReach.asker.allow': "允许",
   'botsPage.askers.title': "谁可以请求",
   'botsPage.askers.mode.everyone-trusted': "受信任的作者",
