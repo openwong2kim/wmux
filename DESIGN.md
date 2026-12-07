@@ -624,8 +624,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), and Wakes up on: its
-  messages and handoffs, then one phrase per kind of fact its triggers
+  the commands switch with its log and rules, Look around (below), Who can ask
+  (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
@@ -1019,6 +1019,59 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   whatever thread the card is in. The chip, like the owner's typed "ok",
   approves only a merge or a close; a comment or a new issue is approved on
   its own card.
+- **Who can ask (pending owner approval, 2026-12-07):** a row group in
+  the bot settings page's Work section, above Wakes up on, on the 140px
+  label row "Who can ask". A `SegmentedControl` (hugging its options, not
+  the row's width) picks one of three: Trusted authors (the default: the
+  owner, Settings › Factory's trusted authors and the people listed here,
+  on triggers that ask for a trusted author), Only me, and These people
+  (the owner and the people listed here, on every trigger). One 12px
+  `--text-sub` line under it says what the picked mode means. The people
+  the mode reads are one grouped list (8px radius, `--line` hairlines
+  between rows): the forge identity (12px mono) over a muted 11px line,
+  "on <repo>", or "on <repo>, which is not this bot's repository now: it
+  matches nothing" for a grant made before the bot moved, with a ghost
+  Remove. Under it, an Input ("Login on <host>") and a secondary Add, and,
+  in These people, a ghost "Copy the trusted authors". One muted 11px
+  notes line closes the group: Save asks first when it lets someone new in;
+  guests are set in their own conversations; bots it hands work to wake
+  even when set to Only me. A bot whose engine cannot hold its tools back
+  (or the owner's own Hermes) shows one muted line saying so, keeps Trusted
+  authors and Only me, and offers no add field. Part of the page's draft:
+  the footer's Save sends it, and Save that adds someone opens the grant
+  confirm (below) before anything is written.
+- **Access request card (pending owner approval, 2026-12-07):** wmux's own
+  card in a bot's 1:1, kind `access_request`, written when people whose
+  issues or PRs the bot did not take (they are not on its Who can ask)
+  asked it. Unlike wmux's other system cards it is not folded into a
+  one-line notice: it is a message bubble named "wmux", with the kind word
+  "Access request" and the title "People asked <bot> to work". Its rows
+  (hairlines between) are read from main's requests, never from the card's
+  text: the identity, "opened" and `repo#n` as an underlined link, then a
+  muted 11px "Asked N times · last <time>" (or "Asked once · <time>"),
+  then, while open, three secondary buttons — Deny, Not now, Allow… — with
+  no primary on the card; Allow… opens the grant confirm, whose Allow is
+  the one primary. A closed row replaces its buttons with one muted 12px
+  line (Allowed / Denied: their asks here stay quiet for 30 days / Not now
+  / Expired / Closed). A bot that cannot take a grant shows Deny and Not
+  now and one muted line saying why. Requests that come while the bot's
+  card is new join it; a new card comes at most once an hour per bot. The
+  card's body is the phone's read-only line and is not drawn on the
+  desktop. Bots never read these cards.
+- **Grant confirm (pending owner approval, 2026-12-07):** the connection
+  tick's quiet alert dialog shape (480px): title "Let <identity> wake
+  <bot>?", one muted tier line under it ("This reaches far: its workers
+  can be given your stored keys." or "Its workers get no stored keys
+  today."), then one grouped row per thing such a turn can do — the
+  repository it is tied to; no commands or file edits in those turns, and
+  none in the owner's own turns with that bot until a new conversation;
+  workers and stored keys and key-based connections, with counts; public
+  actions needing approval every time; handing work to the other bots
+  here; and, for a bot set to Only me, that it switches to These people.
+  Where the tier is high, "To narrow what it reaches" and a short list,
+  with a ghost "Open bot settings". Cancel (secondary, focused) and Allow
+  (primary). Words only, no tone colour. If keys or connections changed
+  while it was open, Allow shows the new rows and asks again.
 - **A bot's acts on its approval card (2026-10-25):** besides a merge, wmux
   carries out an approved comment (on a PR or an issue), a new issue, an
   issue close, a PR close without merging (`pr_close`), and a release (its
@@ -2785,6 +2838,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-25 | Owner-approved after the #3507 review: (1) while an approval or question holds the turn, the live footer's dot takes the attention colour (orange), as the sidebar's needs-you mark; (2) Find floats over the transcript's top right instead of taking a row; (3) a new chat's empty state sits right above the composer; (4) a call that a stop or the turn's early end cut short (or whose approval a stop cancelled) reads "Stopped" with a muted step mark, never the done check, and a denied call is left out of its run's sentence and counted apart ("1 denied"); a denied call on its own reads "Denied". Recorded with them: a decided approval's receipt (Allowed, Denied) is muted text with no green or red; chat prose is 14px (headings 16 and 14, code 13); http(s) links in chat answers are clickable and open in the browser | A waiting turn read like a working one; the find row pushed the transcript down; the empty state left the eye at the top while the cursor sat at the bottom; an interrupted or denied call read as done. The receipt colours, prose size and links were visible changes of the same PR not yet written down |
 | 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
 | 2026-11-30 | Owner-approved: theme mode Light \| Dark \| System with one light and one dark theme; System follows the OS appearance live (terminals included) and leaves the app appearance unforced so it can read it; saved sessions migrate to the fixed mode of their theme's polarity | A hand-picked theme ignored the OS's light and dark schedule; nobody's look may change on upgrade |
+| 2026-12-07 | Pending owner approval: a bot's Who can ask row group (Work section), the `access_request` card as an unfolded wmux bubble with per-row secondary Deny / Not now / Allow…, and the grant confirm in the connection confirm's dialog shape | Owners choose whose issues and PRs wake each bot and answer the people it did not take; the confirm says what such a wake can reach before anyone is let in |
 | 2026-12-04 | Owner direction: the chat view's reading type is set once as `--cv2-*` tokens (Typography › Chat view reading type): a 22px prose line, 12px between paragraphs, 4px between list items, headings 18 / 16 / 15px, 32px above each prompt, a roomier prompt bubble (8px 14px, at most 80%), code blocks at 12.5px with 14px / 12px padding and a 10px radius, inline code 12.5px, tables 13px. Supersedes the 2026-11-25 row's "headings 16 and 14, code 13" | The transcript ran list items together, set a level-two heading at the body size, packed code tightly and left little room between turns. Tokens keep the sizes in one place, so a later tune changes one line |
 | 2026-12-07 | Look around: a row group in a bot's settings › Work and a Suggestions strip above its chat's working rail, with a muted line under the composer while a started suggestion's words are in it (Components › Bots) | New surfaces in the existing grammar (the 140px-label rows, the rail's padding, `--line` bordered rows); text only, colour still carries state only |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |

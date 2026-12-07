@@ -767,6 +767,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
   const card = writer.get(p.workspaceId, p.cardId);
   if (!card) return refusal('not_found', `no card ${p.cardId}`);
   if (card.state !== 'open') return refusal('not_pending', 'the card is not open');
+  // Its answers belong to its requests (access.decide), which close it.
+  if (card.kind === 'access_request') return refusal('invalid', 'an access request is answered with access.decide');
   if (card.kind === 'question') {
     const decisionId = card.refs?.decisionId;
     if (!decisionId) return refusal('not_pending', 'the question has no decision');

@@ -52,3 +52,15 @@ describe('botWakesOn', () => {
     ]);
   });
 });
+
+describe('settingsSave: who can ask', () => {
+  it('sends the list only when it says something new, and the default as null', () => {
+    const b = bot({ askers: { mode: 'these', people: [{ identity: 'github.com/a', repoKey: 'github.com/acme/w', at: 1 }] } });
+    const base = settingsForm(b, '', null);
+    // A fresh copy of the same list is no change.
+    expect(changedFields(base, { askers: structuredClone(base.askers) })).toEqual([]);
+    expect(settingsSave(b, base, { ...base, askers: { mode: 'only-me' } }, '', t)).toEqual({ ok: true, patch: { askers: { mode: 'only-me' } } });
+    expect(settingsSave(b, base, { ...base, askers: { mode: 'everyone-trusted' } }, '', t)).toEqual({ ok: true, patch: { askers: null } });
+    expect(settingsForm(bot(), '', null).askers).toEqual({ mode: 'everyone-trusted' });
+  });
+});

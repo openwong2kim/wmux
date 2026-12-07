@@ -1,0 +1,171 @@
+// The access request card: owner-only in every room read path, one card per
+// bot per hour (six an hour in all) with later asks joining it, and closed
+// once none of its asks is open.
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotProfile } from '../../../shared/bot';
+import { RoomWriter } from '../roomWriter';
+import { ACCESS_REQUEST_LIMITS, AccessRequestStore, parseAccessRequest, type AccessCardPort, type AccessRequest } from '../accessRequests';
+import { accessCardPort } from '../triggerEngine';
+
+const REPO = 'github.com/acme/widgets';
+let dir = '';
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-access-cards-')); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+describe('RoomWriter: owner-only cards', () => {
+  const setup = () => {
+    const writer = new RoomWriter({ dir, now: () => 1_000, log: () => undefined });
+    const dm = 'dm:bot-0000000a' as const;
+    writer.append({ workspaceId: 'ws-1', threadId: dm, kind: 'human', actor: { kind: 'human' }, title: 'owner words widgets' });
+    const access = writer.append({ workspaceId: 'ws-1', threadId: dm, kind: 'access_request', actor: { kind: 'system' }, title: 'People asked Lead to work widgets', refs: { accessRequestId: 'areq-0000000000000001' }, state: 'open' })!;
+    return { writer, dm, access };
+  };
+  const kinds = (cards: Array<{ kind: string }>) => cards.map((c) => c.kind);
+
+  it('read leaves it out unless the caller is the owner\'s view, on every read shape', () => {
+    const { writer, dm } = setup();
+    expect(kinds(writer.read('ws-1', { threadId: dm }).cards)).toEqual(['human']);
+    expect(kinds(writer.read('ws-1', { threadId: dm, guests: true, dmReader: 'bot-0000000a' }).cards)).toEqual(['human']);
+    expect(kinds(writer.read('ws-1', { threadId: dm, sinceSeq: 0 }).cards)).toEqual(['human']);
+    expect(kinds(writer.read('ws-1', { threadId: dm, sinceSeq: 0, changes: true }).cards)).toEqual(['human']);
+    expect(kinds(writer.read('ws-1', {}).cards)).toEqual(['human']);
+    expect(kinds(writer.read('ws-1', { threadId: dm, owner: true }).cards)).toEqual(['human', 'access_request']);
+  });
+
+  it('find, search and openCards leave it out too', () => {
+    const { writer, access } = setup();
+    expect(writer.find('ws-1', (c) => c.id === access.id)).toBeNull();
+    expect(writer.find('ws-1', (c) => c.id === access.id, { guests: true })).toBeNull();
+    expect(writer.find('ws-1', (c) => c.id === access.id, { owner: true })?.id).toBe(access.id);
+    expect(writer.search('ws-1', ['widgets']).hits.map((h) => h.kind)).toEqual(['human']);
+    expect(writer.search('ws-1', ['widgets'], { owner: true }).hits.map((h) => h.kind)).toEqual(['access_request', 'human']);
+    expect(writer.openCards('ws-1', new Set(['access_request']))).toEqual([]);
+  });
+
+  it('keeps its request id through a reload', () => {
+    const { writer, access } = setup();
+    writer.unload();
+    expect(writer.get('ws-1', access.id)?.refs?.accessRequestId).toBe('areq-0000000000000001');
+  });
+});
+
+describe('access cards: placement, the limiter and closing', () => {
+  let clock = 0;
+  let ids = 0;
+  const posted: AccessRequest[] = [];
+  const closed: string[] = [];
+  const port: AccessCardPort = {
+    post: (req) => { posted.push(req); return `c-card${posted.length}`; },
+    close: (_ws, id) => { closed.push(id); },
+  };
+  const make = () => new AccessRequestStore(path.join(dir, 'access-requests.json'), {
+    now: () => clock, newId: () => `areq-${(ids += 1).toString(16).padStart(16, '0')}`, log: () => undefined, cards: port,
+  });
+  const drop = (login: string, botId = 'bot-0000000a') => ({ botId, workspaceId: 'ws-1', identity: `github.com/${login}`, repoKey: REPO, kind: 'issue.opened' as const, ref: { issue: 1 } });
+  beforeEach(() => { clock = 1_000; ids = 0; posted.length = 0; closed.length = 0; });
+
+  it('writes one card for a bot\'s asks in the hour; a later ask joins it; a bump writes none', () => {
+    const s = make();
+    s.note(drop('alice'));
+    s.note(drop('bob'));
+    s.note(drop('alice'));
+    expect(posted).toHaveLength(1);
+    expect(new Set(s.list().map((r) => r.cardId))).toEqual(new Set(['c-card1']));
+  });
+
+  it('a bot gets a new card after the hour, the first one still open', () => {
+    const s = make();
+    s.note(drop('alice'));
+    clock += ACCESS_REQUEST_LIMITS.CARD_BOT_MS;
+    s.note(drop('bob'));
+    expect(posted).toHaveLength(2);
+    expect(s.list({ open: true }).map((r) => r.cardId).sort()).toEqual(['c-card1', 'c-card2']);
+  });
+
+  it('writes at most six new cards an hour in all; the seventh bot\'s ask waits open and gets one when the hour makes room', () => {
+    const s = make();
+    for (let i = 0; i < 7; i += 1) s.note(drop('alice', `bot-0000000${i}`));
+    expect(posted).toHaveLength(ACCESS_REQUEST_LIMITS.CARDS_PER_HOUR);
+    const waiting = s.list({ open: true }).filter((r) => !r.cardId);
+    expect(waiting.map((r) => r.botId)).toEqual(['bot-00000006']);
+    // Within the hour, a read does not write it either.
+    s.list();
+    expect(posted).toHaveLength(6);
+    clock += ACCESS_REQUEST_LIMITS.CARD_BOT_MS;
+    s.list();
+    expect(posted).toHaveLength(7);
+    expect(posted[6].botId).toBe('bot-00000006');
+  });
+
+  it('closes a card only when none of its asks is open, once', () => {
+    const s = make();
+    s.note(drop('alice'));
+    s.note(drop('bob'));
+    const [a, b] = s.list().sort((x, y) => x.identity.localeCompare(y.identity));
+    s.decide(a.id, 'denied');
+    expect(closed).toEqual([]);
+    s.decide(b.id, 'dismissed');
+    expect(closed).toEqual(['c-card1']);
+    s.note(drop('carol'));
+    expect(closed).toEqual(['c-card1']);
+    expect(posted).toHaveLength(2);
+  });
+
+  it('closes the card of an ask that expires, or whose bot is removed', () => {
+    const s = make();
+    s.note(drop('alice'));
+    s.note(drop('bob', 'bot-0000000b'));
+    clock += ACCESS_REQUEST_LIMITS.OPEN_TTL_MS;
+    s.list();
+    expect(closed.sort()).toEqual(['c-card1', 'c-card2']);
+    const t = make();
+    closed.length = 0;
+    posted.length = 0;
+    t.note(drop('dave', 'bot-0000000c'));
+    t.dropBot('bot-0000000c');
+    expect(closed).toEqual(['c-card1']);
+  });
+
+  it('a Not now that opens again after its quiet day is shown on a new card', () => {
+    const s = make();
+    s.note(drop('alice'));
+    s.decide(s.list()[0].id, 'dismissed');
+    clock += ACCESS_REQUEST_LIMITS.QUIET_MS;
+    s.note(drop('alice'));
+    expect(posted).toHaveLength(2);
+    expect(s.list({ open: true })[0].cardId).toBe('c-card2');
+  });
+
+  it('a port that writes nothing leaves the ask open and uncarded', () => {
+    const s = new AccessRequestStore(path.join(dir, 'x.json'), { now: () => clock, log: () => undefined, cards: { post: () => null, close: () => undefined } });
+    expect(s.note(drop('alice'))).toBe('opened');
+    expect(s.list({ open: true })[0].cardId).toBeUndefined();
+  });
+
+  it('a stored card link is kept only whole and well-formed', () => {
+    const base = { id: 'areq-0000000000000001', botId: 'bot-0000000a', workspaceId: 'ws-1', identity: 'github.com/alice', repoKey: REPO, kind: 'issue.opened', ref: { issue: 1 }, firstAt: 1, lastAt: 1, count: 1, state: 'open' };
+    expect(parseAccessRequest({ ...base, cardId: 'c-1', cardAt: 5 })).toMatchObject({ cardId: 'c-1', cardAt: 5 });
+    expect(parseAccessRequest({ ...base, cardId: 'c-1' })).not.toHaveProperty('cardId');
+    expect(parseAccessRequest({ ...base, cardId: '../x', cardAt: 5 })).not.toHaveProperty('cardId');
+  });
+});
+
+describe('accessCardPort', () => {
+  it('writes wmux\'s card in the bot\'s 1:1 with the request id and no asker text, and closes it', () => {
+    const writer = new RoomWriter({ dir, now: () => 1_000, log: () => undefined });
+    const bot = { id: 'bot-0000000a', name: 'Reviewer' } as BotProfile;
+    const port = accessCardPort({ get: (id) => (id === bot.id ? bot : null) }, () => writer);
+    const req: AccessRequest = { id: 'areq-0000000000000001', botId: bot.id, workspaceId: 'ws-1', identity: 'github.com/alice', repoKey: REPO, kind: 'issue.opened', ref: { issue: 4 }, firstAt: 1, lastAt: 1, count: 1, state: 'open' };
+    const id = port.post(req)!;
+    const card = writer.get('ws-1', id)!;
+    expect(card).toMatchObject({ kind: 'access_request', threadId: 'dm:bot-0000000a', actor: { kind: 'system' }, state: 'open', refs: { accessRequestId: req.id } });
+    expect(card.title).toBe('People asked Reviewer to work');
+    expect(`${card.title} ${card.body}`).not.toContain('alice');
+    port.close('ws-1', id);
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+    expect(port.post({ ...req, botId: 'bot-0000000b' })).toBeNull();
+  });
+});
