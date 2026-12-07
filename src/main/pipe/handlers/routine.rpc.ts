@@ -21,15 +21,22 @@
 //                   (default `wake:<wakeId>:r<n>` from the running wake).
 //   routine.list    a bot: its own; the operator: one bot's (botId) or all.
 //   routine.pause   a bot: pause or resume its own, at any time.
-//   routine.ownerSet / ownerPause / ownerRemove / ownerRun
+//   routine.ownerSet
 //                   the operator (the main window) only, never a bot or the
-//                   phone, and only for a bot on My Hermes: the owner writes,
-//                   pauses, deletes or runs now that bot's routines (a bot
-//                   moved off My Hermes: pause and delete the owner's own
-//                   routines only, so none is left that no one can stop). ownerSet
-//                   marks a routine `author: 'owner'` and runs it in the bot's
-//                   1:1; it changes only a routine the owner wrote. Only such
-//                   a routine is sent to My Hermes (myHermesTurn.ts).
+//                   phone, and only for a bot on My Hermes: the owner writes
+//                   that bot's routines. ownerSet marks a routine
+//                   `author: 'owner'` and runs it in the bot's 1:1; it changes
+//                   only a routine the owner wrote. Only such a routine is sent
+//                   to My Hermes (myHermesTurn.ts).
+//   routine.ownerPause / ownerRemove / ownerRun
+//                   the operator only, for any bot's routines: the owner
+//                   pauses or resumes, deletes (the routine and its queued
+//                   wake; nothing else) or runs now any routine of the named
+//                   bot. A routine the owner paused stays paused until the
+//                   owner resumes it. Run now queues the same wake a slot
+//                   does, so the turn is checked like one (budget, sandbox,
+//                   outside text); on My Hermes only a routine the owner
+//                   wrote runs (My Hermes refuses the bot's own).
 //   bot.stopMyWork  a bot, for itself only: its open tasks, their gates and
 //                   workers are stopped and its routines paused, as the
 //                   owner's Stop bot does (factory/factoryStop.ts), except
@@ -125,9 +132,8 @@ export interface RoutineHandlerDeps {
   bot?: (botId: string) => BotProfile | null;
 }
 
-/** The My Hermes bot an owner routine call names, or why not. With
- *  `anyEngine` (pause, delete), a bot no longer on My Hermes passes too, so
- *  the owner's routines are never left with no one to stop them. */
+/** The bot an owner routine call names, or why not. Without `anyEngine`
+ *  (ownerSet) it must be on My Hermes. */
 function ownerRoutineBot(raw: Record<string, unknown>, ctx: RpcContext | undefined, deps: RoutineHandlerDeps, anyEngine = false): { ok: true; bot: BotProfile } | Refusal {
   if (ctx?.operator !== true) return refuse('not_authorized', 'only the owner, in the wmux window, manages these routines');
   const botId = raw.botId;
@@ -192,11 +198,9 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
-    // The owner's pause reaches only the named bot's routine; off My Hermes,
-    // only one the owner wrote or one wmux paused as refused (no one else can
-    // bring that back).
+    // The owner's pause reaches only the named bot's routine.
     const r = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
-    if (typeof p.routineId === 'string' && (r?.botId !== who.bot.id || (!isOwnHermesEngine(who.bot.engine) && !ownerReaches(r)))) {
+    if (typeof p.routineId === 'string' && r?.botId !== who.bot.id) {
       return { ok: false, code: 'not_found', message: `no routine ${p.routineId} for this bot` };
     }
     return store.pause({ kind: 'owner' }, p.routineId, p.paused);
@@ -208,19 +212,17 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
-    if (!isOwnHermesEngine(who.bot.engine) && (typeof p.routineId !== 'string' || !ownerReaches(store.get(p.routineId)))) {
-      return { ok: false, code: 'not_found', message: `no routine ${String(p.routineId)} of yours for this bot` };
-    }
     return store.remove(who.bot.id, p.routineId);
   });
 
   router.register(ROUTINE_RPC.ownerRun, async (raw, ctx?: RpcContext) => {
     const p = obj(raw);
-    const who = ownerRoutineBot(p, ctx, deps);
+    const who = ownerRoutineBot(p, ctx, deps, true);
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
-    return store.runNow(who.bot.id, p.routineId);
+    // My Hermes runs only what the owner wrote (myHermesTurn.ts).
+    return store.runNow(who.bot.id, p.routineId, { ownerOnly: isOwnHermesEngine(who.bot.engine) });
   });
 
   router.register(ROUTINE_RPC.pause, async (raw, ctx?: RpcContext) => {
@@ -242,12 +244,6 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (!store) return NOT_STARTED;
     return { ok: true, workersStopped: 0, gatesCancelled: 0, routinesPaused: store.pauseFor(botId, 'stop') };
   });
-}
-
-/** Off My Hermes, the owner's pause and remove reach a routine they wrote,
- *  and one wmux paused as refused, which the bot itself cannot resume. */
-function ownerReaches(r: { author?: string; state?: string; paused?: { reason?: string } } | null | undefined): boolean {
-  return r?.author === 'owner' || (r?.state === 'paused' && r.paused?.reason === 'refused');
 }
 
 /** routine.set from a conversation that took in outside text: a new

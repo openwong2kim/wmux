@@ -592,7 +592,7 @@ describe('the owner\'s routines', () => {
     expect(r.store.get(made.routine.id)?.state).toBe('done');
   });
 
-  it('run now: only the owner\'s own active routine, recorded as fired', () => {
+  it('run now: an active routine, recorded as fired; with ownerOnly, only one the owner wrote', () => {
     const r = rig();
     const owner = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 'Build', prompt: 'Check the build.', schedule: hourly });
     if (!owner.ok) throw new Error('ownerSet');
@@ -602,7 +602,9 @@ describe('the owner\'s routines', () => {
     expect(r.store.runNow(A, owner.routine.id)).toMatchObject({ ok: false, message: expect.stringMatching(/paused/) });
     const bots = set(r);
     if (!bots.ok) throw new Error('create');
-    expect(r.store.runNow(A, bots.routine.id)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(r.store.runNow(A, bots.routine.id, { ownerOnly: true })).toMatchObject({ ok: false, code: 'not_found' });
+    expect(r.store.runNow(A, bots.routine.id)).toMatchObject({ ok: true });
+    expect(r.store.runNow(B, bots.routine.id)).toMatchObject({ ok: false, code: 'not_found' });
   });
 
   it('run now on a one-time routine uses its one run: its slot does not fire it again', () => {

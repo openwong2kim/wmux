@@ -543,12 +543,13 @@ export class RoutineStore {
     return true;
   }
 
-  /** The owner runs one of their routines of `botId` now: its wake is
-   *  queued like a slot's (and checked like one when it runs). */
-  runNow(botId: string, routineId: unknown): RoutineResult {
+  /** The owner runs a routine of `botId` now (with `ownerOnly`, only one
+   *  they wrote): its wake is queued like a slot's (and checked like one
+   *  when it runs). */
+  runNow(botId: string, routineId: unknown, opts: { ownerOnly?: boolean } = {}): RoutineResult {
     if (typeof routineId !== 'string' || !ROUTINE_ID_RE.test(routineId)) return bad('routineId is not a routine id');
     const r = this.routines.find((x) => x.id === routineId);
-    if (!r || r.botId !== botId || r.author !== 'owner') return { ok: false, code: 'not_found', message: `no routine ${routineId} of yours for this bot` };
+    if (!r || r.botId !== botId || (opts.ownerOnly === true && r.author !== 'owner')) return { ok: false, code: 'not_found', message: `no routine ${routineId} of yours for this bot` };
     if (r.state === 'done') return bad('this one-time routine is done; give it a new time first');
     if (r.state === 'paused') return bad('this routine is paused; resume it first');
     const bot = this.botOf(r.botId);
@@ -582,6 +583,10 @@ export class RoutineStore {
     // Paused because My Hermes refused it: only the owner resumes it.
     if (!paused && actor.kind === 'bot' && r.state === 'paused' && r.paused?.reason === 'refused') {
       return { ok: false, code: 'not_authorized', message: 'wmux paused this routine until the owner resumes it' };
+    }
+    // The owner's pause holds until the owner resumes it.
+    if (!paused && actor.kind === 'bot' && r.state === 'paused' && r.paused?.reason === 'owner') {
+      return { ok: false, code: 'not_authorized', message: 'the owner paused this routine; only the owner resumes it' };
     }
     if (!paused && r.state === 'done') {
       return bad(actor.kind === 'bot' || r.author !== 'owner' ? 'this one-time routine is done; give it a new time with routine_set (routineId)' : 'this one-time routine is done; give it a new time first');

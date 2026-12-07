@@ -11,6 +11,7 @@ import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type Bot
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
+import { RoutineStore, routinesPath } from '../routines';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
@@ -392,6 +393,28 @@ describe('BotRuntime', () => {
     await settle(10);
     expect(r.queue.get(newer.id)).toMatchObject({ state: 'dropped', dropped: { code: 'duplicate' } });
     expect(r.queue.get(latest.id)?.state).toBe('done');
+  });
+
+  it('a routine the owner runs now meets the same budget check as its slot: out of turns it waits', async () => {
+    const r = rig({ mode: 'ok' });
+    const id = createBot(r, 'maintainer', 'ws-1', { maxTurnsPerHour: 1 });
+    r.runtime.wake(id);
+    await settle();
+    const routines = new RoutineStore({
+      file: routinesPath(dir), bots: () => r.store, wakes: () => r.queue, factLog: () => null, rooms: () => null,
+      factoryEnabled: () => true, now: () => clock, log: () => undefined,
+    });
+    routines.load();
+    const set = routines.set({ botId: id, workspaceId: 'ws-1' }, { title: 'Check', prompt: 'Check the build.', schedule: { kind: 'interval', everyMs: HOUR_MS } });
+    if (!set.ok) throw new Error('set');
+    expect(routines.runNow(id, set.routine.id)).toMatchObject({ ok: true });
+    const item = must(r.queue.list().find((w) => w.reason.kind === 'routine'));
+    r.runtime.kick();
+    await settle();
+    expect(r.store.get(id)?.parked?.reason).toBe('budget');
+    expect(r.queue.get(item.id)?.state).toBe('queued');
+    routines.dispose();
+    await routines.flush().catch(() => undefined);
   });
 
   describe('out of turns, the owner\'s words are held, never dropped', () => {

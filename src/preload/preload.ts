@@ -1694,6 +1694,22 @@ const electronAPI = {
         ? (resp.result.routines as import('../shared/botRoutine').BotRoutine[])
         : [];
     },
+    // The owner's controls for one routine of a bot (routine.ownerPause /
+    // ownerRun / ownerRemove as the operator): the result, or why not.
+    routineOwner: async (
+      action: 'pause' | 'resume' | 'run' | 'remove',
+      botId: string,
+      routineId: string,
+    ): Promise<{ ok: true } | { ok: false; code: string; message: string }> => {
+      const resp = (await (action === 'run'
+        ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId })
+        : action === 'remove'
+          ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRemove', { botId, routineId })
+          : ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerPause', { botId, routineId, paused: action === 'pause' }))) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown } } | null;
+      if (resp?.ok === true && resp.result?.ok === true) return { ok: true };
+      const r = resp?.ok === true ? resp.result : undefined;
+      return { ok: false, code: typeof r?.code === 'string' ? r.code : 'failed', message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
+    },
     // Bot secrets and logins (renderer/components/Room/botSecrets.ts): names
     // and use come back, never a value.
     secrets: {
