@@ -240,6 +240,16 @@ export function planMemoryChange(
   return planAt(target, entries, action, hits[0], p.text);
 }
 
+/** How many times the owner removed from or cleared each bot's notes in
+ *  this run of wmux. A tidy-up reads it with the notes and refuses to
+ *  commit when it moved, so notes rebuilt to the same text after a Clear
+ *  never let a run started before it record what it took out. */
+const ownerChanges = new Map<string, number>();
+
+function ownerChanged(botId: string): void {
+  ownerChanges.set(botId, (ownerChanges.get(botId) ?? 0) + 1);
+}
+
 /** Notes that left, recorded in the bot's removed notes. Never throws: a
  *  record that cannot be written does not undo the write, and goes whole,
  *  since a missing link could keep a note past the owner's removal of what
@@ -287,6 +297,7 @@ function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: 
     if (byBot) recordLeaving(wmuxDir, botId, [{ text: old, by: 'bot', ...(plan.change.action === 'replace' && plan.change.text ? { into: plan.change.text } : {}) }]);
     else {
       // The owner's removal: the tidy-up's undo row (which may hold it) goes too.
+      ownerChanged(botId);
       purgeOwnerRemoved(wmuxDir, botId, old);
       try {
         removeTidyRow(wmuxDir, botId);
@@ -343,6 +354,7 @@ export function removeMemoryEntry(wmuxDir: string, target: MemoryTarget, botId: 
   // too, and so does every removed note that became it. Both first, so a
   // failure leaves a removal the owner can try again.
   if (target === 'memory') {
+    ownerChanged(botId);
     removeTidyRow(wmuxDir, botId);
     try {
       purgeRemovedNote(wmuxDir, botId, entries[index]);
@@ -360,6 +372,7 @@ export function clearMemory(wmuxDir: string, target: MemoryTarget, botId: string
   if (!file) return { ok: false, error: 'not a bot' };
   assertNotLiveWmuxPath(file);
   if (target === 'memory') {
+    ownerChanged(botId);
     removeTidyRow(wmuxDir, botId);
     deleteRemovedNotes(wmuxDir, botId);
   }
@@ -433,24 +446,26 @@ export function removeTidyRow(wmuxDir: string, botId: string): void {
 /** What a tidy-up reads: the notes file as it is (the snapshot apply checks
  *  against), and the entries the model may see, with their place in the
  *  file. An entry the threat check refuses is never shown and stays. */
-export function readTidyInput(wmuxDir: string, botId: string): { snapshot: string; entries: string[]; shown: number[] } | null {
+export function readTidyInput(wmuxDir: string, botId: string): { snapshot: string; entries: string[]; shown: number[]; ownerGen: number } | null {
   const file = memoryFile(wmuxDir, 'memory', botId);
   if (!file || !BOT_ID_RE.test(botId)) return null;
   const entries = readStored(file);
   // Shown only as a session would load it unchanged: no threat, and no
   // value masked since it was saved (a masked entry stays, unshown).
   const shown = entries.flatMap((e, i) => (memoryTextThreat(e) || redactStoredSecrets(e) !== e || e.split('\n').some((l) => secretValueKind(l) !== null) ? [] : [i]));
-  return { snapshot: serializeEntries(entries), entries, shown };
+  return { snapshot: serializeEntries(entries), entries, shown, ownerGen: ownerChanges.get(botId) ?? 0 };
 }
 
 /** Write a planned run, in one synchronous step: refused unless the notes
  *  still read as `snapshot`. The undo row is written first, so a crash
  *  between the two leaves a row whose undo finds nothing to change. */
-export function commitTidy(wmuxDir: string, botId: string, snapshot: string, next: readonly string[], row: TidyRow): { ok: true } | { ok: false; code: 'changed' | 'invalid' | 'too_large' } {
+export function commitTidy(wmuxDir: string, botId: string, snapshot: string, next: readonly string[], row: TidyRow, ownerGen?: number): { ok: true } | { ok: false; code: 'changed' | 'invalid' | 'too_large' } {
   const file = memoryFile(wmuxDir, 'memory', botId);
   const rowFile = tidyRowFile(wmuxDir, botId);
   if (!file || !rowFile) return { ok: false, code: 'invalid' };
   if (serializeEntries(readStored(file)) !== snapshot) return { ok: false, code: 'changed' };
+  // The owner removed or cleared since the run read the notes.
+  if (ownerGen !== undefined && ownerGen !== (ownerChanges.get(botId) ?? 0)) return { ok: false, code: 'changed' };
   if (entriesUsage(next) > memoryLimit('memory')) return { ok: false, code: 'too_large' };
   assertNotLiveWmuxPath(rowFile);
   fs.mkdirSync(path.dirname(rowFile), { recursive: true, mode: 0o700 });

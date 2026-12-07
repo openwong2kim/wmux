@@ -20,7 +20,7 @@ import {
   undoTidyRun,
   updateMemory,
 } from '../botMemory';
-import { capRemovedNotes, readRemovedNotes, recordRemovedNotes, removedNotesFile } from '../botMemoryRemoved';
+import { capRemovedNotes, expireRemovedNotes, noteHash, readRemovedNotes, recordRemovedNotes, removedNotesFile } from '../botMemoryRemoved';
 
 const BOT = 'bot-0a1b2c3d';
 let dir = '';
@@ -148,6 +148,33 @@ describe('the owner always wins', () => {
     expect(readMemoryView(dir, 'memory', BOT).entries).toEqual(['Builds take ten minutes.']);
   });
 
+  it('purges what a removed note became, too', () => {
+    add('Deploy host is alpha7.');
+    add('Releases happen on Fridays.');
+    // The bot rewrites A as B, then removes B; later A is back and the owner removes it.
+    updateMemory(dir, 'memory', BOT, { action: 'replace', match: 'alpha7', text: 'Deploy host is alpha7 behind the VPN.' });
+    updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'behind the VPN' });
+    add('Deploy host is alpha7.');
+    const entries = readMemoryView(dir, 'memory', BOT).entries;
+    const at = entries.indexOf('Deploy host is alpha7.');
+    expect(removeMemoryEntry(dir, 'memory', BOT, at, entries[at])).toEqual({ ok: true });
+    expect(onDisk()).not.toContain('alpha7');
+  });
+
+  it('refuses a tidy-up read before a Clear, even when adds rebuild the same notes', () => {
+    const notes = ['The repo uses pnpm.', 'The repo uses workspaces.', 'Releases happen on Fridays.', 'Builds take ten minutes.'];
+    for (const n of notes) add(n);
+    const input = readTidyInput(dir, BOT)!;
+    clearMemory(dir, 'memory', BOT);
+    for (const n of notes) add(n);
+    const res = commitTidy(dir, BOT, input.snapshot, ['The repo uses pnpm workspaces.', 'Releases happen on Fridays.', 'Builds take ten minutes.'], {
+      at: Date.now(),
+      ops: [{ kind: 'merge', originals: ['The repo uses pnpm.', 'The repo uses workspaces.'], text: 'The repo uses pnpm workspaces.' }],
+    }, input.ownerGen);
+    expect(res).toEqual({ ok: false, code: 'changed' });
+    expect(fs.existsSync(file())).toBe(false);
+  });
+
   it("deletes the record on the owner's Clear", () => {
     add('Builds take ten minutes.');
     updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'ten minutes' });
@@ -239,6 +266,25 @@ describe('caps and checks', () => {
     const now = Date.now();
     for (let i = 0; i <= REMOVED_NOTES_LIMITS.INTO_MAX; i++) recordRemovedNotes(dir, BOT, [{ text: 'A note.', by: 'bot', into: `Version ${i}.` }], now);
     expect(readRemovedNotes(dir, BOT, now, [])).toEqual([]);
+  });
+
+  it('drops every note linked to one the caps drop', () => {
+    const now = Date.now();
+    const old = now - REMOVED_NOTES_LIMITS.KEEP_MS - 1;
+    const kept = capRemovedNotes([
+      { at: now, by: 'bot', text: 'A.', into: [noteHash('B.')] },
+      { at: old, by: 'bot', text: 'B.', into: [noteHash('C.')] },
+      { at: now, by: 'bot', text: 'Unrelated.' },
+    ], now);
+    expect(kept.map((n) => n.text)).toEqual(['Unrelated.']);
+  });
+
+  it('expires old notes of a bot that writes nothing', () => {
+    const now = Date.now();
+    recordRemovedNotes(dir, BOT, [{ text: 'Old note.', by: 'bot' }], now - REMOVED_NOTES_LIMITS.KEEP_MS - 1000);
+    expect(fs.existsSync(file())).toBe(true);
+    expireRemovedNotes(dir, now);
+    expect(fs.existsSync(file())).toBe(false);
   });
 
   it('tells a new session the record exists, only when it does', () => {

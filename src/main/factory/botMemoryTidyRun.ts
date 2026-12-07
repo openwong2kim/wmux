@@ -330,7 +330,7 @@ export class TidyRunner {
       if (!botTakesTurns(still) || !this.deps.factoryOn()) return record('skipped');
       if (!manual && !tidyEnabledFor(dir, botId, this.deps.authMode())) return record('skipped');
       const row: TidyRow = { at: this.deps.now(), ops: plan.ops };
-      const res = commitTidy(dir, botId, input.snapshot, next, row);
+      const res = commitTidy(dir, botId, input.snapshot, next, row, input.ownerGen);
       if (!res.ok) return record(res.code === 'changed' ? 'refused' : 'failed');
       const out = record('applied', notesHash(serializeEntries(next)));
       try {

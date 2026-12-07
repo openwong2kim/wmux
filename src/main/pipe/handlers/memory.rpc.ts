@@ -59,7 +59,7 @@ import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHos
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
-import { readRemovedNotes } from '../../factory/botMemoryRemoved';
+import { expireRemovedNotes, readRemovedNotes } from '../../factory/botMemoryRemoved';
 import { conversationMarks, conversationSignedIn, type ConversationMarks } from '../../factory/conversationMarks';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -431,13 +431,25 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
   };
 }
 
+/** How often removed notes past their 30 days are swept. */
+const REMOVED_NOTES_EXPIRY_TICK_MS = 60 * 60_000;
+
 export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>, state: { dir: string | null }, emit: (payload: BotEventPayload) => void): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
   let offRemoved: (() => void) | null = null;
   let tidy: TidyRunner | null = null;
+  let expiry: ReturnType<typeof setInterval> | null = null;
   return {
     start() {
       state.dir = deps.wmuxDir();
+      // Removed notes past their 30 days go even for a bot that writes
+      // nothing: now, then every hour.
+      const expire = (): void => {
+        if (state.dir) expireRemovedNotes(state.dir, Date.now());
+      };
+      expire();
+      expiry = setInterval(expire, REMOVED_NOTES_EXPIRY_TICK_MS);
+      expiry.unref?.();
       tidy = createTidyRunner(() => state.dir, emit);
       tidy.start();
       offIpc = registerMemoryIpc(deps.getMainWindow, { wmuxDir: () => state.dir, emit });
@@ -463,6 +475,8 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       }).catch((err) => console.warn(`[factory] memory: deleted bots not checked: ${String(err)}`));
     },
     dispose() {
+      if (expiry) clearInterval(expiry);
+      expiry = null;
       tidy?.dispose();
       tidy = null;
       offIpc?.();

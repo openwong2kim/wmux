@@ -101,13 +101,46 @@ function readRecord(file: string): { kind: 'ok'; notes: StoredNote[] } | { kind:
   }
 }
 
+/** The texts linked to `seeds`, both ways and through chains: a note that
+ *  became one of them (its `into` holds one's hash), and a note one of them
+ *  became (its hash in one's `into`). The seeds are in it. Pure. */
+export function linkedTexts(notes: readonly StoredNote[], seeds: Iterable<string>): Set<string> {
+  const gone = new Set(seeds);
+  const goneHashes = new Set([...gone].map(noteHash));
+  const intoOfGone = new Set(notes.filter((n) => gone.has(n.text)).flatMap((n) => n.into ?? []));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of notes) {
+      if (gone.has(n.text)) continue;
+      const hash = noteHash(n.text);
+      if ((n.into ?? []).some((h) => goneHashes.has(h)) || intoOfGone.has(hash)) {
+        gone.add(n.text);
+        goneHashes.add(hash);
+        for (const h of n.into ?? []) intoOfGone.add(h);
+        grew = true;
+      }
+    }
+  }
+  return gone;
+}
+
+/** `notes` without `dropped` and every note linked to one: a chain with a
+ *  link missing could no longer be followed to purge the rest. Pure. */
+function withoutLinked(notes: readonly StoredNote[], dropped: ReadonlySet<string>): StoredNote[] {
+  if (dropped.size === 0) return [...notes];
+  const gone = linkedTexts(notes, dropped);
+  return notes.filter((n) => !gone.has(n.text));
+}
+
 /** Notes within the caps: kept REMOVED_NOTES_LIMITS.KEEP_MS, at most
- *  MAX_NOTES, the file at most MAX_BYTES; the oldest go first. Pure. */
+ *  MAX_NOTES, the file at most MAX_BYTES; the oldest go first, and every
+ *  note linked to one that goes goes with it. Pure. */
 export function capRemovedNotes(notes: readonly StoredNote[], now: number): StoredNote[] {
   let kept = notes.filter((n) => now - n.at <= REMOVED_NOTES_LIMITS.KEEP_MS).sort((a, b) => a.at - b.at);
   if (kept.length > REMOVED_NOTES_LIMITS.MAX_NOTES) kept = kept.slice(kept.length - REMOVED_NOTES_LIMITS.MAX_NOTES);
   while (kept.length > 0 && recordBytes(kept) > REMOVED_NOTES_LIMITS.MAX_BYTES) kept = kept.slice(1);
-  return kept;
+  const left = new Set(kept.map((n) => n.text));
+  return withoutLinked(kept, new Set(notes.filter((n) => !left.has(n.text)).map((n) => n.text)));
 }
 
 function writeRecord(file: string, notes: readonly StoredNote[]): void {
@@ -140,33 +173,27 @@ export function recordRemovedNotes(wmuxDir: string, botId: string, leaving: read
   const cur = readRecord(file);
   if (cur.kind === 'unreadable') return;
   const notes = cur.kind === 'ok' ? [...cur.notes] : [];
+  const dropped = new Set<string>();
   for (const n of texts) {
     const at = notes.findIndex((s) => s.text === n.text);
     const was = at >= 0 ? notes.splice(at, 1)[0] : null;
     const into = [...new Set([...(was?.into ?? []), ...(n.into !== undefined && n.into !== n.text ? [noteHash(n.into)] : [])])];
     const note: StoredNote = { at: now, by: n.by, text: n.text, ...(into.length > 0 ? { into } : {}) };
-    if (into.length > REMOVED_NOTES_LIMITS.INTO_MAX || recordBytes([note]) > REMOVED_NOTES_LIMITS.MAX_BYTES / 4) continue;
+    if (into.length > REMOVED_NOTES_LIMITS.INTO_MAX || recordBytes([note]) > REMOVED_NOTES_LIMITS.MAX_BYTES / 4) {
+      dropped.add(n.text);
+      continue;
+    }
     notes.push(note);
   }
-  writeRecord(file, capRemovedNotes(notes, now));
+  // Every note that became a dropped one goes with it: its chain could no
+  // longer be followed from what the dropped note became.
+  writeRecord(file, capRemovedNotes(withoutLinked(notes, dropped), now));
 }
 
-/** The texts gone with `text`: itself, and every note that became it,
- *  through chains of merges. Pure. */
+/** The texts gone with `text`: itself, every note that became it, and
+ *  every note it became, through chains. Pure. */
 export function purgedTexts(notes: readonly StoredNote[], text: string): Set<string> {
-  const gone = new Set([text]);
-  const goneHashes = new Set([noteHash(text)]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const n of notes) {
-      if (!gone.has(n.text) && (n.into ?? []).some((h) => goneHashes.has(h))) {
-        gone.add(n.text);
-        goneHashes.add(noteHash(n.text));
-        grew = true;
-      }
-    }
-  }
-  return gone;
+  return linkedTexts(notes, [text]);
 }
 
 /** The owner removed `text` (their Remove, or a removal or replacement they
@@ -185,6 +212,32 @@ export function purgeRemovedNote(wmuxDir: string, botId: string, text: string): 
   const kept = cur.notes.filter((n) => !gone.has(n.text));
   const capped = capRemovedNotes(kept, Date.now());
   if (capped.length !== cur.notes.length) writeRecord(file, capped);
+}
+
+/** Notes past their 30 days leave the record even when the bot writes
+ *  nothing: run at start and on a timer for every bot's record. A record
+ *  that cannot be read is left as it is. Never throws. */
+export function expireRemovedNotes(wmuxDir: string, now: number): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(wmuxDir, 'factory', 'bot-memory'));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.endsWith(REMOVED_NOTES_SUFFIX)) continue;
+    const botId = name.slice(0, -REMOVED_NOTES_SUFFIX.length);
+    const file = removedNotesFile(wmuxDir, botId);
+    if (!file) continue;
+    try {
+      const cur = readRecord(file);
+      if (cur.kind !== 'ok') continue;
+      const kept = capRemovedNotes(cur.notes, now);
+      if (kept.length !== cur.notes.length) writeRecord(file, kept);
+    } catch (err) {
+      console.warn(`[factory] memory: the removed notes of ${botId} not expired: ${String(err)}`);
+    }
+  }
 }
 
 /** The owner cleared the notes, or the bot is deleted: the record goes. */
