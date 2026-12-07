@@ -1,6 +1,9 @@
 name: Native terminal core
 on:
+  # Draft PRs do not run it (the jobs below skip while the PR is a draft);
+  # marking the PR ready fires ready_for_review, which runs it. As in ci.yml.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['core/wmux-term/**', 'src/daemon/**', 'src/shared/**', 'src/main/pty/**', 'src/main/ipc/handlers/*terminalCore*', 'src/renderer/components/Settings/**', 'bench/native-core-verify.ts', 'bench/native-interpreter-verify.ts', 'bench/fixtures/**', 'scripts/*native*', 'scripts/lib/native-terminal-targets.mjs', 'scripts/*rust*', 'scripts/__tests__/generateRustUnicode11.os.test.mjs', 'scripts/__tests__/nativeTerminalPackage.os.test.mjs', '.github/workflows/release.yml', 'forge.config.ts', 'package.json', 'package-lock.json', '.github/workflows/native-terminal-core.yml', '.github/workflows/rust-engine-daemon.yml', 'vitest.rust-engine.config.ts', 'src/test-utils/requireRustEngine.ts', 'core/harness/corpus/**', 'src/renderer/terminal/__tests__/fixtures/**']
   workflow_dispatch:
     inputs:
@@ -8,8 +11,19 @@ on:
         description: Run a four-hour PTY soak on each hosted OS
         type: boolean
         default: false
+
+# A newer push to the same PR supersedes the run in flight, so its macOS leg
+# stops holding a place in the macOS runner queue. A draft's run (skipped by
+# the jobs' draft check) gets its own group, so a late synchronize from before
+# `gh pr ready` cannot cancel the ready run. A manual run (a soak) is never
+# cancelled.
+concurrency:
+  group: native-terminal-${{ github.event_name }}-${{ github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   native-terminal:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +166,7 @@ jobs:
   # workflow so its nightly runs (and their red-run issue) stay apart from
   # these pull request runs.
   linux-rust-daemon:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/rust-engine-daemon.yml
   soak:
     if: github.event_name == 'workflow_dispatch' && inputs.soak

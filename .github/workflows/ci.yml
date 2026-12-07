@@ -127,6 +127,11 @@ jobs:
   # artifact (core/wmux-term/dist/native-core for the tests, dist/wmux-native
   # for packaging). wmux has no other terminal engine: the test lanes start
   # real terminals on it and `npm run package` refuses to run without it.
+  #
+  # macOS builds in its own job (same steps): a job that `needs` a matrix waits
+  # for every leg, so the Linux and Windows lanes (validate, integration, the
+  # Windows first-run e2e) would otherwise wait for a macOS runner too, and
+  # their required checks would not exist until one was found.
   native-core:
     name: native core (${{ matrix.os }})
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -135,8 +140,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-    steps:
+        os: [ubuntu-latest, windows-latest]
+    steps: &native-core-steps
       # Same pins and toolchain as validate; see the comments there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -174,6 +179,13 @@ jobs:
             dist/wmux-native/
           retention-days: 3
           if-no-files-found: error
+
+  native-core-macos:
+    name: native core (macos-15)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps: *native-core-steps
 
   validate:
     name: validate (${{ matrix.shard }}/2)
@@ -446,26 +458,27 @@ jobs:
   # (scripts/check-release-bundle.mjs): the release installers come from the
   # same packaging config.
   first-run-e2e:
-    name: first-run e2e (${{ matrix.os }})
+    name: first-run e2e (windows-latest)
     # See validate for the needs/if pair.
     needs: native-core
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    env:
+      FIRST_RUN_APP: out/wmux-win32-x64/wmux.exe
     # `npm ci` and `npm run package` run installed code: give it a read-only
     # token, and keep the token out of the checkout.
     permissions:
       contents: read
     # The cap only stops a hang.
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            app: out/wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux
-          - os: windows-latest
-            app: out/wmux-win32-x64/wmux.exe
-    steps:
+    steps: &first-run-steps
+      # Only the macOS job sets MACOS_CORE (see first-run-e2e-macos).
+      - name: Require the macOS terminal core
+        if: env.MACOS_CORE != '' && env.MACOS_CORE != 'success'
+        run: |
+          echo "::error::native core (macos-15) did not succeed (result: $MACOS_CORE), so the macOS first-run e2e cannot run."
+          exit 1
+
       # Same pins and toolchain as validate; see the comments there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -507,12 +520,32 @@ jobs:
         run: node scripts/check-release-bundle.mjs out
 
       - name: First-run scenario
-        run: npm run e2e:first-run -- --app ${{ matrix.app }}
+        run: npm run e2e:first-run -- --app ${{ env.FIRST_RUN_APP }}
 
       - name: Upload first-run evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: first-run-e2e-${{ matrix.os }}
+          name: first-run-e2e-${{ runner.os }}
           path: e2e/artifacts/first-run/
           if-no-files-found: ignore
+
+  first-run-e2e-macos:
+    name: first-run e2e (macos-15)
+    # Runs when native-core-macos failed or was cancelled too (GitHub cancels a
+    # job no hosted runner picked up), and then fails at its first step, on a
+    # Linux runner so a missing core does not wait for a macOS runner to fail:
+    # a skipped job reads as passed in a required check.
+    needs: native-core-macos
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    runs-on: ${{ needs.native-core-macos.result == 'success' && 'macos-15' || 'ubuntu-latest' }}
+    env:
+      FIRST_RUN_APP: out/wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux
+      MACOS_CORE: ${{ needs.native-core-macos.result }}
+    # `npm ci` and `npm run package` run installed code: give it a read-only
+    # token, and keep the token out of the checkout.
+    permissions:
+      contents: read
+    # The cap only stops a hang.
+    timeout-minutes: 30
+    steps: *first-run-steps
