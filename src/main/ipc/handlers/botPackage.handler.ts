@@ -26,7 +26,8 @@ import { getConnectorStore } from '../../factory/connectorStore';
 import { getApprovalService, skillCardLines } from '../../factory/approvals';
 import { redactStoredSecrets } from '../../factory/secretRedaction';
 import { offerImportedSkills } from '../../pipe/handlers/skill.rpc';
-import { assertNotLiveWmuxPath } from '../../../shared/constants';
+import { assertNotLiveWmuxPath, dataSuffix } from '../../../shared/constants';
+import { cdpTestOptIn } from '../../browser-session/cdpTestOptIn';
 import { isMainWindowSender } from '../mainWindowSender';
 import { BOT_EVENT } from '../../../shared/bot';
 
@@ -59,6 +60,15 @@ export function readBotFile(filePath: string): { ok: true; text: string } | { ok
   }
 }
 
+/** A test harness's file for main's open or save dialog (`WMUX_TEST_BOT_FILE`,
+ *  `WMUX_TEST_BOT_SAVE`): only on an isolated instance launched with the
+ *  harness opt-in (cdpTestOptIn), so no real instance ever skips the dialog. */
+function harnessPath(name: 'WMUX_TEST_BOT_FILE' | 'WMUX_TEST_BOT_SAVE'): string | null {
+  const v = process.env[name];
+  if (!v || !path.isAbsolute(v)) return null;
+  return cdpTestOptIn({ env: process.env, suffix: dataSuffix(), cdpEnabled: true }) ? v : null;
+}
+
 export interface BotPackageHandlerDeps {
   store?: typeof getBotStore;
   pickOpen?: (win: BrowserWindow | null) => Promise<string | null>;
@@ -80,11 +90,15 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
   const storeOf = deps.store ?? getBotStore;
   const tokens = deps.tokens ?? new BotPackageTokens();
   const pickOpen = deps.pickOpen ?? (async (win) => {
+    const harness = harnessPath('WMUX_TEST_BOT_FILE');
+    if (harness) return harness;
     const opts: OpenDialogOptions = { title: 'Add a bot from a file', properties: ['openFile'], filters: [{ name: 'wmux bot', extensions: [BOT_PACKAGE_EXTENSION] }] };
     const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return r.canceled ? null : r.filePaths[0] ?? null;
   });
   const pickSave = deps.pickSave ?? (async (win, suggested) => {
+    const harness = harnessPath('WMUX_TEST_BOT_SAVE');
+    if (harness) return harness;
     const opts: SaveDialogOptions = { title: 'Export the bot to a file', defaultPath: suggested, filters: [{ name: 'wmux bot', extensions: [BOT_PACKAGE_EXTENSION] }] };
     const r = win && !win.isDestroyed() ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     return r.canceled ? null : r.filePath ?? null;

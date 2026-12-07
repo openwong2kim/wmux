@@ -43,7 +43,7 @@ function commandWords(line: string): string[] {
   return line
     .replace(/\|\|?|&&|;/g, ' $& ')
     .split(/\s+/)
-    .map((word) => word.replace(/^["'`(]+|["'`)]+$/g, ''))
+    .map((word) => word.replace(/^["'`(]+|["'`),.:]+$/g, ''))
     .filter(Boolean);
 }
 

@@ -64,16 +64,16 @@ export function buildBotPackage(
 ): { ok: true; doc: BotPackageDoc; preview: BotExportPreview } | { ok: false; preview: BotExportPreview } {
   const notIncluded: string[] = [];
   const { engine, dropped } = portableEngine(bot.engine);
-  if (dropped) notIncluded.push('its engine (it travels as Claude)');
-  if (bot.workerAgent) notIncluded.push("its workers' engine");
-  if (bot.repo) notIncluded.push('its repository');
-  if (bot.googleRules?.length) notIncluded.push('its Gmail and Calendar rules');
-  notIncluded.push('its notes and conversations');
+  if (dropped) notIncluded.push('Its engine (it travels as Claude)');
+  if (bot.workerAgent) notIncluded.push("Its workers' engine");
+  if (bot.repo) notIncluded.push('Its repository');
+  if (bot.googleRules?.length) notIncluded.push('Its Gmail and Calendar rules');
+  notIncluded.push('Its notes and conversations');
   const outSkills: BotPackageSkill[] = [];
   for (const s of skills) {
     const skill = workerSkillFile(s.files.content);
     if (skill === null) {
-      notIncluded.push(`the skill ${s.name} (its SKILL.md cannot be read safely)`);
+      notIncluded.push(`The skill ${s.name} (its SKILL.md cannot be read safely)`);
       continue;
     }
     outSkills.push({ name: s.name, skill: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, text: withoutHiddenText(r.content) })) });
@@ -140,7 +140,7 @@ export function readBotPackage(
   const notIncluded = Object.keys(raw).filter((k) => !ROOT_KEYS.has(k)).map((k) => `"${k}" (not known to this wmux)`);
   const b = raw.bot;
   if (!isObj(b)) return { ok: false, code: 'invalid', message: 'This bot file has no bot in it.' };
-  notIncluded.push(...Object.keys(b).filter((k) => !BOT_KEYS.has(k)).map((k) => `bot "${k}" (not known to this wmux)`));
+  notIncluded.push(...Object.keys(b).filter((k) => !BOT_KEYS.has(k)).map((k) => `The bot's "${k}" (not known to this wmux)`));
   const warnings: BotPackageWarning[] = [];
   const scan = (value: string, where: string): string | null => {
     for (const f of scanBotText(value)) {
@@ -156,7 +156,7 @@ export function readBotPackage(
   let job: string | undefined;
   if (b.job !== undefined) {
     job = typeof b.job === 'string' ? normalizeBotJob(b.job) : undefined;
-    if (job === undefined) notIncluded.push('its job (not valid)');
+    if (job === undefined) notIncluded.push('Its job (not valid)');
     else {
       const key = scan(job, 'job');
       if (key) return { ok: false, code: 'refused', message: key };
@@ -164,7 +164,7 @@ export function readBotPackage(
     }
   }
   const template: BotTemplate = typeof b.template === 'string' && (BOT_TEMPLATES as readonly string[]).includes(b.template) ? (b.template as BotTemplate) : 'custom';
-  if (b.template !== undefined && template !== b.template) notIncluded.push('its template (not known here; it is added as custom)');
+  if (b.template !== undefined && template !== b.template) notIncluded.push('Its template (not known here; it is added as custom)');
   let engine: BotPackageEngine = { kind: 'claude-sdk' };
   if (isObj(b.engine) && b.engine.kind === 'hermes-managed') engine = { kind: 'hermes-managed' };
   else if (isObj(b.engine) && b.engine.kind === 'claude-sdk') {
@@ -173,16 +173,16 @@ export function readBotPackage(
     if (typeof b.engine.effort === 'string') e.effort = b.engine.effort;
     // The store's own engine rule: a model or effort it refuses is left out.
     if (sanitizeBotEngine(e)) engine = e as BotPackageEngine;
-    else notIncluded.push('its model (not one this wmux takes)');
-  } else if (b.engine !== undefined) notIncluded.push('its engine (it is added as Claude)');
+    else notIncluded.push('Its model (not one this wmux takes)');
+  } else if (b.engine !== undefined) notIncluded.push('Its engine (it is added as Claude)');
   const triggers = Array.isArray(b.triggers) ? sanitizeTriggers(b.triggers.map((t) => (isObj(t) ? portableTrigger(t as unknown as Parameters<typeof portableTrigger>[0]) : t))) : [];
   if (triggers === null) return { ok: false, code: 'invalid', message: 'The bot\'s triggers in this file are not valid.' };
   const budget = b.budget === undefined ? null : sanitizeBudget(b.budget, defaultBudget);
-  if (b.budget !== undefined && !budget) notIncluded.push('its limits (not valid; the defaults apply)');
+  if (b.budget !== undefined && !budget) notIncluded.push('Its limits (not valid; the defaults apply)');
   const recipe = typeof b.recipe === 'string' && botRecipe(b.recipe)?.template === template ? b.recipe : undefined;
-  if (b.recipe !== undefined && !recipe) notIncluded.push('its recipe');
+  if (b.recipe !== undefined && !recipe) notIncluded.push('Its recipe');
   const avatar = raw.avatar === undefined ? undefined : parseBotAvatar(raw.avatar) ?? undefined;
-  if (raw.avatar !== undefined && !avatar) notIncluded.push('its picture (not a valid picture)');
+  if (raw.avatar !== undefined && !avatar) notIncluded.push('Its picture (not a valid picture)');
 
   const skills: BotPackageSkill[] = [];
   const previewSkills: BotImportPreview['skills'] = [];
