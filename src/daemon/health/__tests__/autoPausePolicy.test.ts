@@ -80,6 +80,17 @@ describe('evaluateAutoPause', () => {
     expect(later.state.pausedInEpisode).toBe('big');
   });
 
+  it('pauses no second tree once a partial pause left the first paused', () => {
+    // A at 12 GiB was paused partially (still recorded): the episode is spent; B grows from 5 GiB.
+    let state = markPaused({ ...INITIAL_AUTO_PAUSE_STATE, criticalSince: 0, bytesAtDwellStart: new Map([['B', 5 * GB]]) }, 'A');
+    for (let t = 5_000; t <= DWELL_MS * 3; t += 5_000) {
+      const d = evaluateAutoPause(state, { at: t, pressure: 'critical', panes: [{ sessionId: 'A', bytes: 12 * GB }, { sessionId: 'B', bytes: 5 * GB + t * 1e5 }] },
+        { ...on, paused: (id) => id === 'A' });
+      expect(d.candidate).toBeNull();
+      state = d.state;
+    }
+  });
+
   it('ends the episode after five minutes below critical, then may pick again', () => {
     const paused = markPaused(run(critical(8)).state, 'big');
     const calm = Array<MemoryPressureLevel>(EPISODE_END_MS / 5_000 + 1).fill('warning');

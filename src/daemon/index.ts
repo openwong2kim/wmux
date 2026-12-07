@@ -9741,6 +9741,9 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
         if (!result?.ok) {
           log('warn', `[paneTree] auto-pause of ${candidate.sessionId} refused: ${result ? result.code : 'not ready'}`);
           declined.add(candidate.sessionId);
+          // A pause whose undo could not continue everything leaves the pane
+          // paused: that spends the episode, so no second tree is paused in it.
+          if (treePaused(candidate.sessionId)) autoState = markPaused(autoState, candidate.sessionId);
           return;
         }
         autoState = markPaused(autoState, candidate.sessionId);
