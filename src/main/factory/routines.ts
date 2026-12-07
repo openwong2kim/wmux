@@ -596,6 +596,14 @@ export class RoutineStore {
       this.pauseOne(r, actor.kind === 'bot' ? 'bot' : 'owner');
       this.card(r, party, 'Routine paused');
       this.changed([r.botId]);
+    } else if (paused && actor.kind === 'owner' && r.state === 'paused' && r.paused?.reason !== 'owner') {
+      // Paused for another reason (the bot's own, its off switch, a park):
+      // the owner's pause takes it over, so only the owner resumes it.
+      const now = this.now();
+      r.paused = { reason: 'owner', at: now };
+      r.updatedAt = now;
+      this.card(r, party, 'Routine paused');
+      this.changed([r.botId]);
     } else if (paused && r.state === 'done' && this.cancelDone(r)) {
       this.card(r, party, 'Routine paused');
       this.changed([r.botId]);

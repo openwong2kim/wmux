@@ -421,6 +421,16 @@ describe('the owner\'s controls for any bot\'s routines', () => {
     expect(reloaded.store.get(id)).toMatchObject({ state: 'paused', paused: { reason: 'owner' } });
     expect(reloaded.store.tick()).toEqual([]);
     expect(await reloaded.call('routine.ownerPause', { botId: A, routineId: id, paused: false }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'active' } });
+    // The owner's pause takes over one paused for another reason.
+    const off = own(reloaded, B);
+    onBotLifecycle(reloaded.store, B, 'disabled', () => true);
+    expect(await reloaded.call('routine.ownerPause', { botId: B, routineId: off, paused: true }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'paused', paused: { reason: 'owner' } } });
+    onBotLifecycle(reloaded.store, B, 'enabled', () => true);
+    expect(reloaded.store.get(off)).toMatchObject({ state: 'paused', paused: { reason: 'owner' } });
+    const mine = own(reloaded, B);
+    await reloaded.call('routine.pause', { routineId: mine, paused: true }, asBot(B));
+    await reloaded.call('routine.ownerPause', { botId: B, routineId: mine, paused: true }, OPERATOR);
+    expect(await reloaded.call('routine.pause', { routineId: mine, paused: false }, asBot(B))).toMatchObject({ ok: false, code: 'not_authorized' });
     // A bot's own pause it still lifts itself.
     await reloaded.call('routine.pause', { routineId: id, paused: true }, asBot(A));
     expect(await reloaded.call('routine.pause', { routineId: id, paused: false }, asBot(A))).toMatchObject({ ok: true, routine: { state: 'active' } });
