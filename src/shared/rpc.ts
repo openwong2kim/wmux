@@ -1389,6 +1389,10 @@ export interface DaemonEvent {
     // sample while memory pressure is warning or worse, and once when it eases.
     //   health.paneTrees → PaneTreeUsageSnapshot
     | 'health.paneTrees'
+    // A pane's process tree was paused or no longer is (shared/paneTreeUsage
+    // PaneTreePausedEvent). While paused, every write to the pane is held.
+    //   session.treePaused → PaneTreePausedEvent
+    | 'session.treePaused'
     // LanLink PR-2 inbound durable inbox. FIRE-AND-FORGET NUDGE ONLY — the
     // broadcast says "a remote message landed, re-pull"; it is NOT a delivery
     // guarantee. Durability + exactly-once come from the disk inbox +

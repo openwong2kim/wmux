@@ -200,7 +200,7 @@ function runPs(): Promise<string | null> {
   const ps = ['/bin/ps', '/usr/bin/ps'].find((p) => fs.existsSync(p));
   if (!ps) return Promise.resolve(null);
   return new Promise((resolve) => {
-    execFile(ps, ['-A', '-o', 'pid=,ppid=,uid=,tty=,rss='],
+    execFile(ps, ['-A', '-o', 'pid=,ppid=,uid=,tty=,rss=,stat='],
       { encoding: 'utf8', timeout: PS_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } },
       (err, stdout) => resolve(err ? null : stdout));
   });
@@ -219,6 +219,7 @@ export async function readTreeTable(): Promise<TreeTable | null> {
       tty: typeof r.tty === 'number' ? String(r.tty) : null,
       uid: typeof r.uid === 'number' ? r.uid : null,
       rssBytes: typeof r.rssBytes === 'number' ? r.rssBytes : null,
+      ...(typeof r.stopped === 'boolean' ? { stopped: r.stopped } : {}),
     }))
     : null;
   if (!rows) {

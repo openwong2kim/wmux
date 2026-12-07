@@ -268,6 +268,9 @@ import { PortWatcher } from '../main/pty/portWatch';
 import { fakeReadingPath } from '../main/health/machineHealth';
 import { memoryPressureLevel } from '../shared/daemon/daemonProgress';
 import { fakePressure, PaneTreeHealth, procUid, readTreeTable } from './health/paneTreeHealth';
+import { fileStore as pausedTreeFileStore, PaneTreePauses, type PaneTreeActionResult } from './health/paneTreePauses';
+import { processState } from './health/processState';
+import { PANE_TREE_RPC, type PaneTreePausedEvent } from '../shared/paneTreeUsage';
 import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './util/logSink';
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
@@ -360,7 +363,7 @@ import { handleLiveness } from '../shared/processHandleLiveness';
 import { deliverScheduledPrompt, deliveryInputFence, type ScheduledPromptDeliveryDeps, type ScreenBlock } from './sessionPromptDelivery';
 import { deliverCallerNudge } from './callerNudgeDelivery';
 import { LeaseService, leaseClosedSince, leaseTurnClosed, type LeaseNudgeOutcome } from './leases/LeaseService';
-import { LEASE_RPC, isLeaseNudge } from '../shared/leases';
+import { LEASE_RPC, buildLeasePausedNudge, isLeaseNudge } from '../shared/leases';
 import { draftScreenCheck, type DraftCheck } from './draftScreen';
 import { paneTurnClosed, stopAgentTree } from './agentStop';
 import { continueOnAccount, paneShellDeps, wslAccountEnv } from './continueOnAccount';
@@ -504,6 +507,18 @@ let detectionAgreementLog: DetectionAgreementLog | null = null;
 let usageLimits: UsageLimitRegistry | null = null;
 /** Named resource leases held by panes (shared/leases). Built in registerRpcHandlers; main() feeds it the agent edges. */
 let leaseService: LeaseService | null = null;
+/** Set in main(): the paused pane trees (health/paneTreePauses.ts). */
+let paneTreePausesRef: PaneTreePauses | null = null;
+/** Whether the pane's process tree is paused: every writer leaves the pane alone. */
+function treePaused(id: string): boolean {
+  return paneTreePausesRef?.isPaused(id) === true;
+}
+/** Set where the leases are built: the lease names a pane holds, and the
+ *  nudge that tells a resumed pane one of them lapsed while it was paused. */
+let leasePauseHooks: { held: (ptyId: string) => string[]; tellLapsed: (ptyId: string, name: string) => void } | null = null;
+/** A lapsed-lease note to a resumed pane that is not ready is asked again this often, this many times. */
+const LAPSED_NUDGE_RETRY_MS = 30_000;
+const LAPSED_NUDGE_ATTEMPTS = 20;
 /** The usage reserve's holds pushed by main: account key → 5h reset (ms).
  *  Read from disk at start, so a restart before main reconnects keeps them. */
 let usageReserveHolds = new Map<string, number>();
@@ -5070,7 +5085,8 @@ function registerRpcHandlers(
   }
   if (!stallWatch) {
     stallWatch = new StallWatch({
-      listSessionIds: () => sessionManager.listLiveSessions().map((s) => s.id),
+      // A paused pane makes no progress on purpose: never "seems stuck".
+      listSessionIds: () => sessionManager.listLiveSessions().map((s) => s.id).filter((id) => !treePaused(id)),
       getBinding: (id) => (currentMoaPane()?.sessionId === id ? undefined : resolveTranscriptBinding(id)),
       midTurn: (id) => {
         const bridge = sessionManager.getSession(id)?.bridge;
@@ -5275,6 +5291,7 @@ function registerRpcHandlers(
     const token = typeof params['token'] === 'string' ? params['token'] : '';
     const data = typeof params['data'] === 'string' ? params['data'] : '';
     const managed = liveSession(id);
+    if (managed && treePaused(id)) return { ok: false, error: 'tree_paused' };
     return writeUnderLock(paneLocks, id, token, ctx.clientId, managed ? {
       write: (bytes) => managed.ptyProcess.write(bytes),
       pendingInputBytes: (managed.ptyProcess as TerminalPty).pendingInputBytes,
@@ -6668,6 +6685,7 @@ function registerRpcHandlers(
   // main, and the channel wake worker, ask right before the paste and the
   // Enter of any text typed on someone's behalf.
   const presenceDeps: DeliveryPresenceDeps = {
+    treePaused,
     session: (sid) => {
       const managed = sessionManager.getSession(sid);
       if (!managed || (managed.meta.state !== 'attached' && managed.meta.state !== 'detached')) return undefined;
@@ -6825,6 +6843,7 @@ function registerRpcHandlers(
   const deliverPromptToSession = async (
     id: string, agentSlug: AgentSlug, incarnationId: string, prompt: string, bypassUsageHold = false,
   ): Promise<SessionPromptScheduleResult> => {
+    if (treePaused(id)) return 'busy';
     if (!bypassUsageHold && usageLimits?.holds(id)) return 'busy';
     return deliverPromptToSessionNow(id, agentSlug, incarnationId, prompt, {}, 'scheduled prompt', 'owner');
   };
@@ -6964,7 +6983,7 @@ function registerRpcHandlers(
       return { result: 'error' as const, pasted: false };
     }
     return deliverCallerNudge(prompt, {
-      usageHeld: () => usageLimits?.holds(id) === true,
+      usageHeld: () => usageLimits?.holds(id) === true || treePaused(id),
       input: () => sessionManager.getSession(id)?.bridge,
       refreshDraft: async () => draftOnScreen?.(id),
       deliver: (opts) => deliverPromptToSessionNow(id, agentSlug, incarnationId, prompt, opts, 'caller nudge', 'wmux'),
@@ -7048,19 +7067,27 @@ function registerRpcHandlers(
     const workspaceId = managed?.meta.env?.[ENV_KEYS.WORKSPACE_ID];
     if (!managed || typeof workspaceId !== 'string' || !workspaceId.trim()) return undefined;
     const bridge = managed.bridge;
-    const turnClosed = leaseTurnClosed({
+    // A paused pane's turn counts as closed: its leases lapse on the idle TTL
+    // instead of being held by a frozen agent for as long as it is paused.
+    const pausedAt = paneTreePausesRef?.pausedAt(ptyId);
+    const closedByTurn = leaseTurnClosed({
       hasHookReports: bridge.hasHookReports(),
       agentStatus: bridge.getAgentStatus(),
       turnOpen: bridge.isTurnOpen(),
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
-    const closedSince = leaseClosedSince({
+    const turnClosed = pausedAt !== undefined || closedByTurn;
+    const closedSinceByTurn = leaseClosedSince({
       hasHookReports: bridge.hasHookReports(),
       settledAgoMs: bridge.settledAgoMs(),
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
+    // Paused after its turn had already closed: the earlier time stands. A
+    // turn still open when the pause came counts from the pause.
+    const closedSince = pausedAt === undefined ? closedSinceByTurn
+      : closedByTurn && closedSinceByTurn !== undefined ? Math.min(pausedAt, closedSinceByTurn) : pausedAt;
     const agentPid = agentProcessTracker.pidFor(ptyId);
     return {
       workspaceId: workspaceId.trim(),
@@ -7078,7 +7105,7 @@ function registerRpcHandlers(
     const incarnationId = state.incarnationId;
     const reply = await deliverCallerNudge(line, {
       accepts: isLeaseNudge,
-      usageHeld: () => usageLimits?.holds(ptyId) === true,
+      usageHeld: () => usageLimits?.holds(ptyId) === true || treePaused(ptyId),
       input: () => sessionManager.getSession(ptyId)?.bridge,
       refreshDraft: async () => draftOnScreen?.(ptyId),
       deliver: (opts) => deliverPromptToSessionNow(ptyId, slug, incarnationId, line, {
@@ -7100,6 +7127,22 @@ function registerRpcHandlers(
     log: (line) => log('info', line),
   });
   const leases = leaseService;
+  let lapsedNudges: Promise<void> = Promise.resolve();
+  leasePauseHooks = {
+    held: (ptyId) => leases.list().rows.filter((row) => row.holder?.ptyId === ptyId).map((row) => row.name),
+    // One at a time: each nudge waits for the pane's composer the one before
+    // used. A pane not ready yet (working, typed into, held) is asked again,
+    // for a while; a note already pasted is never written twice.
+    tellLapsed: (ptyId, name) => {
+      lapsedNudges = lapsedNudges.then(async () => {
+        for (let attempt = 0; attempt < LAPSED_NUDGE_ATTEMPTS; attempt++) {
+          if (attempt > 0) await new Promise<void>((resolve) => { setTimeout(resolve, LAPSED_NUDGE_RETRY_MS).unref?.(); });
+          if (treePaused(ptyId)) continue;
+          if (await leaseNudge(ptyId, buildLeasePausedNudge(name), () => true) !== 'held') return;
+        }
+      }).then(() => undefined, () => undefined);
+    },
+  };
   sessionManager.on('session:died', (payload: { id: string }) => leases.paneGone(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => leases.paneGone(payload.id));
   setInterval(() => {
@@ -7247,7 +7290,7 @@ function registerRpcHandlers(
     },
     // Same usage-limit hold as deliverPromptToSession, plus the paste edge the
     // engine needs to tell "nothing written" from "pasted, not submitted".
-    deliverPrompt: async (id, slug, incarnationId, prompt, onWrite) => (usageLimits?.holds(id)
+    deliverPrompt: async (id, slug, incarnationId, prompt, onWrite) => (usageLimits?.holds(id) || treePaused(id)
       ? 'busy'
       : deliverPromptToSessionNow(id, slug, incarnationId, prompt, onWrite ? { onWrite } : {}, 'automation run', 'owner')),
     // A pane held at a usage limit is that registry's to resume. The trust
@@ -7256,7 +7299,7 @@ function registerRpcHandlers(
     // its grace), a folder-trust prompt on screen 'folder_trust' (final), and
     // any of them after the paste 'error' (final: the continue is never
     // pasted twice).
-    deliverContinue: async (id, slug, incarnationId, stillWanted) => (usageLimits?.holds(id)
+    deliverContinue: async (id, slug, incarnationId, stillWanted) => (usageLimits?.holds(id) || treePaused(id)
       ? 'busy'
       : deliverContinueMessage(id, slug, incarnationId, stillWanted, 'automation retry', { refuseUnknown: true })),
     // No person waits on a scheduled run's check, so the read may take longer.
@@ -7365,6 +7408,7 @@ function registerRpcHandlers(
       throw new Error('daemon.writeIfUnchanged: sessionId, data (at most 64 KiB) and expect are required');
     }
     if (!sessionManager.getSession(sessionId)) return { written: false };
+    if (treePaused(sessionId)) return { written: false, reason: 'tree_paused' };
     // A folder-trust prompt gets nothing; a screen that cannot rule one out
     // stops all but a line a person asked for (`origin: 'human'`, the
     // first-run sample command). Callers try again: one log line per pane.
@@ -9651,6 +9695,79 @@ function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: Da
 }
 
 /**
+ * Pause, resume and stop of one pane's process tree (health/paneTreePauses.ts),
+ * through PANE_TREE_RPC. First-party only: the wmux app, never MCP, the CLI,
+ * the phone or a remote PC. macOS and Linux; Windows answers
+ * `unsupported_platform`. While a pane is paused every write to it is dropped
+ * (DaemonSessionManager.setWriteHeld) and the writers that tell their sender
+ * why check treePaused first. A pane that closes or whose shell dies while
+ * paused has what its pause stopped killed.
+ */
+function wirePaneTreePauses(sessionManager: DaemonSessionManager, pipeServer: DaemonPipeServer, dir: string): PaneTreePauses {
+  const leasesAtPause = new Map<string, string[]>();
+  const pauses = new PaneTreePauses({
+    signal: {
+      readTable: async () => (await readTreeTable())?.rows ?? null,
+      startOf: kernelStartOf,
+      state: processState,
+      kill: (pid, signal) => { process.kill(pid, signal); },
+      selfPid: process.pid,
+      ownUid: typeof process.getuid === 'function' ? process.getuid() : null,
+      ...(process.platform === 'linux' ? { uidOf: procUid } : {}),
+      sleep: (ms) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }),
+      now: Date.now,
+    },
+    pane: (id) => {
+      const managed = sessionManager.getSession(id);
+      if (!managed || (managed.meta.state !== 'attached' && managed.meta.state !== 'detached')) return undefined;
+      const { meta } = managed;
+      return {
+        sessionId: id,
+        pid: meta.pid,
+        ...(meta.pidStartKernel ? { startKernel: meta.pidStartKernel } : {}),
+        unsupported: !!meta.exec || !!meta.wslTarget,
+      };
+    },
+    store: pausedTreeFileStore(dir),
+    platform: process.platform,
+    onChange: (id, paused, reason) => {
+      if (paused) {
+        leasesAtPause.set(id, leasePauseHooks?.held(id) ?? []);
+      } else {
+        const before = leasesAtPause.get(id) ?? [];
+        leasesAtPause.delete(id);
+        if (reason === 'resumed' && leasePauseHooks) {
+          const now = new Set(leasePauseHooks.held(id));
+          for (const name of before) if (!now.has(name)) leasePauseHooks.tellLapsed(id, name);
+        }
+      }
+      const data: PaneTreePausedEvent = paused ? { paused } : { paused: null, reason: reason ?? 'ended' };
+      pipeServer.broadcast({ type: 'session.treePaused', sessionId: id, data });
+    },
+    log: (line) => log('info', `[paneTree] ${line}`),
+  });
+  sessionManager.setWriteHeld((id) => pauses.isPaused(id));
+  const end = (payload: { id: string }): void => pauses.forceEnd(payload.id);
+  sessionManager.on('session:destroying', end);
+  sessionManager.on('session:died', end);
+  sessionManager.on('session:interrupted', end);
+  const action = (run: (id: string) => Promise<PaneTreeActionResult>): Parameters<typeof pipeServer.onRpc>[1] => async (params, ctx) => {
+    if (!pipeServer.isFirstParty(ctx.clientId)) return { ok: false, code: 'not_authorized' };
+    const id = typeof params['sessionId'] === 'string' ? params['sessionId'] : '';
+    if (!id) return { ok: false, code: 'no_session' };
+    try {
+      return await run(id);
+    } catch {
+      return { ok: false, code: 'unknown' };
+    }
+  };
+  pipeServer.onRpc(PANE_TREE_RPC.pause, action((id) => pauses.pause(id)));
+  pipeServer.onRpc(PANE_TREE_RPC.resume, action((id) => pauses.resume(id)));
+  pipeServer.onRpc(PANE_TREE_RPC.stop, action((id) => pauses.stop(id)));
+  return pauses;
+}
+
+/**
  * #1135 — re-emit the current per-session port sets and git answers. Set by
  * wireContextWatchers, called when an app subscribes to the event stream: the
  * daemon survives app restarts, so a new app's empty port map has to be
@@ -9754,7 +9871,7 @@ const trustRefusalLogged = new Map<string, string>();
  *  Continue on another account resume line). See paneFree.ts. */
 async function sessionPaneFree(sessionManager: DaemonSessionManager, agentProcessTracker: AgentProcessTracker, id: string): Promise<boolean> {
   const pane = sessionManager.getSession(id);
-  if (!pane) return false;
+  if (!pane || treePaused(id)) return false;
   return paneFree({
     shellIdle: async () => (await agentProcessTracker.idleShellState(pane.meta.pid, pane.meta.env, true)).ok,
     trackedAgentPid: () => agentProcessTracker.pidFor(id),
@@ -9848,6 +9965,9 @@ async function shutdown(
   // below) can end the phases that follow, and a kill-on-close job still armed
   // then would take every pane's tree with it.
   paneJob.disarm();
+  // A stopped process ignores the hangup the closing terminals send: every
+  // paused tree is continued first, so it ends or lives on like any pane's.
+  try { paneTreePausesRef?.resumeAllForShutdown(); } catch { /* best effort */ }
   noteExitReason(`shutdown (${signal})`);
   gateFlag?.stop();
   stopPushRecovery?.();
@@ -12389,6 +12509,9 @@ async function main(): Promise<void> {
   // 값이 평문으로 영속되기 시작했으므로, 재기동 시 at-rest 자격증명을 제거한다.
   // (이후 정상 write는 StateWriter의 toPersistable로 자동 clean 유지.)
   scrubPersistedCredentials(wmuxDir);
+  // Before any session is recovered: end what a crashed daemon left paused.
+  paneTreePausesRef = wirePaneTreePauses(sessionManager, pipeServer, wmuxDir);
+  await paneTreePausesRef.endLeftovers();
   const maxRecover = Math.min(config.session.maxSessions, MAX_RECOVER_SESSIONS);
   await recoverSessions(stateWriter, sessionManager, processMonitor, maxRecover);
   // Install only after the complete recovery pass; an early partial manager

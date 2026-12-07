@@ -1,3 +1,5 @@
+import { PANE_TREE_RPC } from './paneTreeUsage';
+
 /**
  * The refusal the daemon gives an app-only call (see `isAppOnlyDaemonMethod`)
  * from a connection that has not identified as the app
@@ -35,10 +37,17 @@ export const HISTORY_SEARCH_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Pause, resume and stop of a pane's process tree (shared/paneTreeUsage
+ * PANE_TREE_RPC): the owner's act in the app, never an agent's, the phone's
+ * or a remote PC's.
+ */
+export const PANE_TREE_ACTION_METHODS: ReadonlySet<string> = new Set(Object.values(PANE_TREE_RPC));
+
+/**
  * Daemon methods the daemon answers only on the app's own connection: A2A
  * tasks, channels, principals and remote links, fan-out task missions and the
  * pane delivery lock, which act for whichever workspace or pane the call
- * names, a device's grant, and the history search. The exceptions are listed in DaemonPipeServer:
+ * names, a device's grant, the history search, and pausing or stopping a pane's tree. The exceptions are listed in DaemonPipeServer:
  * the channel calls a pane's own tools make, and the pairing calls of
  * `wmux remote` on a host the app does not use.
  */
@@ -48,7 +57,8 @@ export function isAppOnlyDaemonMethod(method: string): boolean {
     method.startsWith('task.mission.') ||
     PANE_DELIVERY_LOCK_METHODS.has(method) ||
     DEVICE_GRANT_METHODS.has(method) ||
-    HISTORY_SEARCH_METHODS.has(method)
+    HISTORY_SEARCH_METHODS.has(method) ||
+    PANE_TREE_ACTION_METHODS.has(method)
   );
 }
 
