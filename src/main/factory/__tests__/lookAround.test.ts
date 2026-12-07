@@ -44,6 +44,15 @@ describe('slots', () => {
     expect(nextLookAt(at(9), { settings: { ...on.settings, on: false } }, 0)).toBeNull();
   });
 
+  it('finds the next slot by calendar day, whatever the day\'s length', () => {
+    const mornings = { settings: { on: true, every: 'mornings' as const, weekdaysOnly: false } };
+    // From late evening, the next morning's slot, even on a 23- or 25-hour day.
+    for (const d of [7, 8, 31]) {
+      const from = new Date(2026, 2, d, 23, 30).getTime();
+      expect(nextLookAt(from, mornings, 0)).toBe(new Date(2026, 2, d + 1, 8, 0).getTime());
+    }
+  });
+
   it('spreads bots over the ten minutes after a slot', () => {
     const j = ['bot-00000001', 'bot-00000002', 'bot-00000003'].map(lookJitter);
     expect(j.every((x) => x >= 0 && x < 10 * 60_000)).toBe(true);
@@ -66,6 +75,10 @@ describe('a suggestion', () => {
       'https://github.com/acme/widgets/pull/0',
     ]) expect(repoLink(bad, REPO), bad).toBeNull();
     expect(repoLink('https://github.com/acme/widgets/pull/1', null)).toBeNull();
+    // GitLab, subgroups included.
+    const gl = 'gitlab.example.com/group/sub/proj';
+    for (const ok of ['/-/merge_requests/4', '/-/issues/7', '/-/pipelines/99']) expect(repoLink(`https://${gl}${ok}`, gl), ok).not.toBeNull();
+    expect(repoLink(`https://${gl}/-/issues/7`, 'gitlab.example.com/group/proj')).toBeNull();
   });
 
   it('is cleaned of hidden characters, capped, refused when it holds a key, and carries scan warnings', () => {
@@ -142,6 +155,21 @@ describe('the store', () => {
     expect(store.ended(BOT, 'w-x', 'interrupted', now)).toBe(false);
     expect(store.ended(BOT, 'w-10', 'engine', now)).toBe(true);
     expect(store.settings(BOT).on).toBe(false);
+  });
+
+  it('a good look adds to the open suggestions; it does not drop them', () => {
+    store.suggest(BOT, 'w-1', s(1), REPO);
+    store.ended(BOT, 'w-1', 'done', now);
+    store.ended(BOT, 'w-2', 'done', now);
+    store.suggest(BOT, 'w-3', s(2), REPO);
+    store.suggest(BOT, 'w-3', s(1), REPO);
+    store.ended(BOT, 'w-3', 'done', now);
+    expect(store.suggestions(BOT).map((x) => x.title)).toEqual(['Step 1', 'Step 2']);
+  });
+
+  it('tells apart titles of symbols only', () => {
+    expect(store.suggest(BOT, 'w-1', { title: '🔒', why: 'w', ask: 'a' }, REPO)).toMatchObject({ kept: 1 });
+    expect(store.suggest(BOT, 'w-1', { title: '🚀', why: 'w', ask: 'a' }, REPO)).toMatchObject({ kept: 2 });
   });
 
   it('tells apart titles in any script', () => {

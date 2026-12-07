@@ -295,6 +295,8 @@ export interface BotRuntimePorts {
    *  kept on `done`, dropped otherwise; `engine` and `failed` count toward
    *  turning it off. */
   lookEnded?: (botId: string, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number) => void;
+  /** Why `profile` can no longer look around, or null (look.rpc.ts). */
+  lookRefused?: (profile: BotProfile) => string | null;
   /** A look around's prompt context (main/factory/lookAround.ts). */
   lookContext?: (botId: string) => WakeLookContext | null;
   resolveFacts?: (ids: readonly string[]) => Fact[];
@@ -984,7 +986,12 @@ export class BotRuntime {
       if (this.running.has(botId)) {
         // The owner first: their message waiting stops a running look.
         const run = this.running.get(botId);
-        if (run && !run.interrupted && run.item.reason.kind === 'look' && this.deps.queue.next(botId)?.reason.kind === 'human') this.interrupt(botId);
+        if (run && !run.interrupted && run.item.reason.kind === 'look' && this.deps.queue.next(botId)?.reason.kind === 'human') {
+          this.interrupt(botId);
+          // Also when the engine has not started yet (its sandbox probe):
+          // the turn's wait ends now.
+          run.stop();
+        }
         continue;
       }
       const profile = this.deps.store.get(botId);
@@ -1377,6 +1384,13 @@ export class BotRuntime {
       // guest post and the handoff router refuse it before it is queued).
       if ((guestWake || ownConversation) && !botEngineGatesTools(profile.engine)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
+        outcome = 'done';
+        return;
+      }
+      // A look queued for a bot that can no longer look (its repository
+      // removed, its workspace now a guest's) does not run.
+      if (look && ports.lookRefused?.(profile)) {
+        console.warn(`[factory] look ${item.id} not run: ${profile.id} can no longer look around`);
         outcome = 'done';
         return;
       }

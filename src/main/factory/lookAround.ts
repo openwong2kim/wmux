@@ -97,8 +97,10 @@ export function dueSlot(now: number, look: Pick<BotLook, 'settings' | 'since' | 
  *  "next" line), or null when off. Pure. */
 export function nextLookAt(now: number, look: Pick<BotLook, 'settings'>, jitter: number): number | null {
   if (!look.settings.on) return null;
+  const today = new Date(now);
   for (let i = 0; i <= 7; i++) {
-    const day = now + i * 24 * 3_600_000;
+    // Calendar days, not 24-hour steps (a daylight saving day is 23 or 25 h).
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i, 12).getTime();
     if (look.settings.weekdaysOnly && weekend(day)) continue;
     const at = slotsOfDay(day, look.settings.every).map((s) => s + jitter).find((s) => s > now);
     if (at !== undefined) return at;
@@ -106,20 +108,22 @@ export function nextLookAt(now: number, look: Pick<BotLook, 'settings'>, jitter:
   return null;
 }
 
-/** A host and `owner/repo` from a repoKey ("github.com/owner/repo"), or null. */
+/** A host and `owner/repo` (or a GitLab `group/…/repo`) from a repoKey
+ *  (shared/repoKey.ts), or null. */
 function repoParts(repoKey: string | null | undefined): { host: string; path: string } | null {
-  const m = typeof repoKey === 'string' ? /^([a-z0-9.-]+)\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/i.exec(repoKey) : null;
+  const m = typeof repoKey === 'string' ? /^([a-z0-9.-]+)\/((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+)$/i.exec(repoKey) : null;
   return m ? { host: m[1].toLowerCase(), path: m[2] } : null;
 }
 
 /** `link` when it is exactly a pull request, issue or CI run of the bot's
- *  repository, else null. Pure. */
+ *  repository, else null: GitHub's /pull, /issues, /actions/runs, or
+ *  GitLab's /-/merge_requests, /-/issues, /-/pipelines. Pure. */
 export function repoLink(link: unknown, repoKey: string | null | undefined): string | null {
   if (typeof link !== 'string' || link.length > 300) return null;
   const repo = repoParts(repoKey);
   if (!repo) return null;
   const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`^https://${esc(repo.host)}/${esc(repo.path)}/(?:pull|issues|actions/runs)/[1-9][0-9]{0,11}$`, 'i');
+  const re = new RegExp(`^https://${esc(repo.host)}/${esc(repo.path)}/(?:pull|issues|actions/runs|-/merge_requests|-/issues|-/pipelines)/[1-9][0-9]{0,11}$`, 'i');
   return re.test(link) ? link : null;
 }
 
@@ -147,7 +151,10 @@ export function cleanSuggestion(p: unknown, botId: string, repoKey: string | nul
 
 /** What a suggestion is matched on: its link, else its title folded. Pure. */
 export function suggestionKey(s: Pick<LookSuggestion, 'title' | 'link'>): string {
-  return s.link ? `link:${s.link.toLowerCase()}` : `title:${s.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
+  if (s.link) return `link:${s.link.toLowerCase()}`;
+  const t = s.title.normalize('NFKC').toLowerCase();
+  // A title of symbols only keeps its symbols.
+  return `title:${t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t.replace(/\s+/g, ' ').trim()}`;
 }
 
 function parseSettings(v: unknown): LookSettings {
@@ -158,7 +165,7 @@ function parseSettings(v: unknown): LookSettings {
 }
 
 /** A stored suggestion link: a PR, issue or CI run URL. */
-const STORED_LINK = /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues|actions\/runs)\/[1-9][0-9]{0,11}$/i;
+const STORED_LINK = /^https:\/\/[a-z0-9.-]+\/(?:[A-Za-z0-9_.-]+\/)+(?:pull|issues|actions\/runs|-\/merge_requests|-\/issues|-\/pipelines)\/[1-9][0-9]{0,11}$/i;
 
 function isRun(x: unknown): x is LookRun {
   const r = x as Partial<LookRun> | null;
@@ -280,8 +287,9 @@ export class LookAroundStore {
     return { ok: true, kept: run.items.length };
   }
 
-  /** A look ended: on `done` its suggestions replace the open ones (less
-   *  those dismissed), and the run is recorded; an engine error counts
+  /** A look ended: on `done` its suggestions join the open ones (the look
+   *  was told not to repeat those; dismissed ones stay out), and the run is
+   *  recorded; an engine error counts
    *  toward turning it off. Returns true when it was turned off now. */
   ended(botId: string, wakeId: string, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number): boolean {
     const run = this.pending.get(wakeId);
@@ -295,7 +303,10 @@ export class LookAroundStore {
     if (ok) {
       b.failures = 0;
       const hidden = new Set(b.dismissed.filter((d) => d.until > now).map((d) => d.key));
-      b.suggestions = (run?.items ?? []).filter((s) => !hidden.has(suggestionKey(s))).slice(0, SUGGESTIONS_MAX);
+      const open = b.suggestions.filter((s) => now - s.createdAt < LOOK_LIMITS.OPEN_MS);
+      const have = new Set(open.map(suggestionKey));
+      const added = (run?.items ?? []).filter((s) => !hidden.has(suggestionKey(s)) && !have.has(suggestionKey(s)));
+      b.suggestions = [...open, ...added].slice(-SUGGESTIONS_MAX);
     } else if (outcome === 'failed' || outcome === 'engine') {
       b.failures += 1;
       if (b.failures >= LOOK_LIMITS.FAILURES_OFF && b.settings.on) {

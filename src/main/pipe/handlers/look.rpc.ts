@@ -144,6 +144,7 @@ registerFactoryRpcModule('look', (router, deps) => {
       setBotRuntimePorts({
         lookEnded,
         lookContext: (botId) => store?.context(botId) ?? null,
+        lookRefused: (profile) => lookUnavailable(profile),
       });
       offRemoved = onBotRemoved((botId) => store?.forget(botId));
       const tick = (): void => {
@@ -153,13 +154,14 @@ registerFactoryRpcModule('look', (router, deps) => {
       timer = setInterval(tick, TICK_MS);
       timer.unref?.();
     },
-    dispose() {
+    async dispose() {
       if (timer) clearInterval(timer);
       timer = null;
       offRemoved?.();
       offRemoved = null;
-      void store?.flush();
+      const s = store;
       store = null;
+      await s?.flush();
     },
   };
 });
