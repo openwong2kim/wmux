@@ -80,7 +80,8 @@ export type TreeActionCode =
   | 'protected_in_tree'
   | 'shell_not_stopped'
   | 'resume_partial'
-  | 'still_running';
+  | 'still_running'
+  | 'stop_refused';
 
 export type PauseResult = { ok: true; record: PausedRecord } | { ok: false; code: TreeActionCode };
 
@@ -93,17 +94,49 @@ export const STOP_GRACE_MS = 5_000;
 
 const same = (deps: Pick<SignalDeps, 'startOf'>, e: { pid: number; startKernel: string }): boolean =>
   sameKernelStart(deps.startOf(e.pid), e.startKernel) === true;
-/** The same process, and not a zombie (an exited process its stopped parent cannot reap yet). */
-const running = (deps: Pick<SignalDeps, 'startOf' | 'state'>, e: { pid: number; startKernel: string }): boolean =>
-  same(deps, e) && deps.state(e.pid) !== 'zombie';
 
-function send(deps: SignalDeps, pid: number, signal: NodeJS.Signals): boolean {
+/** `same`; `other` once a different process has the pid or none does; `unknown`
+ *  while the pid is alive but its start cannot be read (never signalled, never
+ *  taken as gone). */
+function identity(deps: Pick<SignalDeps, 'startOf' | 'kill'>, e: { pid: number; startKernel: string }): 'same' | 'other' | 'unknown' {
+  const now = deps.startOf(e.pid);
+  if (now !== null) return sameKernelStart(now, e.startKernel) === true ? 'same' : 'other';
+  try {
+    deps.kill(e.pid, 0);
+    return 'unknown';
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH' ? 'other' : 'unknown';
+  }
+}
+
+/** Still to wait on: the same process and not a zombie (an exited process its
+ *  stopped parent cannot reap yet), or one whose identity cannot be read now. */
+function pending(deps: Pick<SignalDeps, 'startOf' | 'kill' | 'state'>, e: { pid: number; startKernel: string }): boolean {
+  const id = identity(deps, e);
+  return id === 'unknown' || (id === 'same' && deps.state(e.pid) !== 'zombie');
+}
+
+/** Only ESRCH proves a process gone; any other refusal (EPERM) is a live process that refused. */
+function send(deps: Pick<SignalDeps, 'kill'>, pid: number, signal: NodeJS.Signals): 'sent' | 'gone' | 'refused' {
   try {
     deps.kill(pid, signal);
-    return true;
-  } catch {
-    return false;
+    return 'sent';
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH' ? 'gone' : 'refused';
   }
+}
+
+/** The deps with each pid's start read once: the identity attribution used is
+ *  the one recorded, never a later read that may name a process that took the pid. */
+function capture(deps: SignalDeps): SignalDeps {
+  const starts = new Map<number, string | null>();
+  return {
+    ...deps,
+    startOf: (pid) => {
+      if (!starts.has(pid)) starts.set(pid, deps.startOf(pid));
+      return starts.get(pid) ?? null;
+    },
+  };
 }
 
 /** The tree in pause order, or why it cannot be paused. */
@@ -137,25 +170,42 @@ function treeOf(rows: TreeRow[], root: PaneRoot & { startKernel: string }, deps:
   return { pids: tree.pids, detached: tree.usage.detached };
 }
 
-function entriesFor(pids: number[], detached: number, rows: TreeRow[], deps: SignalDeps, skip: ReadonlySet<number>): PausedEntry[] {
+/** Entries for the attributed pids, with the starts attribution read (`deps`
+ *  from capture) and the shell's spawn stamp for the shell. */
+function entriesFor(pids: number[], detached: number, rows: TreeRow[], deps: SignalDeps, rootStart: string, skip: ReadonlySet<number>): PausedEntry[] {
   const byPid = new Map(rows.map((r) => [r.pid, r]));
   const firstDetached = pids.length - detached;
   const out: PausedEntry[] = [];
   pids.forEach((pid, i) => {
     if (skip.has(pid)) return;
-    const startKernel = deps.startOf(pid);
-    if (!startKernel) return; // no identity, no signal
     const role: PausedRole = i === 0 ? 'root' : i >= firstDetached ? 'detached' : 'child';
-    const preStopped = role !== 'root' && (byPid.get(pid)?.stopped === true || deps.state(pid) === 'stopped');
+    const startKernel = role === 'root' ? rootStart : deps.startOf(pid);
+    if (!startKernel) return; // no identity, no signal
+    // The state now, when it reads; the table's otherwise.
+    const state = role === 'root' ? null : deps.state(pid);
+    const preStopped = role !== 'root' && (state !== null ? state === 'stopped' : byPid.get(pid)?.stopped === true);
     out.push({ pid, startKernel, role, ...(preStopped ? { preStopped: true as const } : {}) });
   });
   return out;
 }
 
+/** One fresh table's tree as entries, or why not. */
+async function readEntries(root: PaneRoot & { startKernel: string }, deps: SignalDeps, skip: ReadonlySet<number>):
+  Promise<{ entries: PausedEntry[] } | { code: TreeActionCode }> {
+  const rows = await deps.readTable().catch(() => null);
+  if (!rows) return { code: 'unverified' };
+  const c = capture(deps);
+  const found = treeOf(rows, root, c);
+  if ('code' in found) return found;
+  return { entries: entriesFor(found.pids, found.detached, rows, c, root.startKernel, skip) };
+}
+
 /**
  * Pause the pane's tree. `persist` is called with the record before the first
  * signal and again whenever a rescan adds a process, so a daemon that dies
- * mid-pause leaves a record naming everything it may have stopped.
+ * mid-pause leaves a record naming everything it may have stopped. A refused
+ * result may come after some processes were stopped: the caller continues
+ * what the last persisted record names.
  */
 export async function pauseTree(
   sessionId: string,
@@ -165,54 +215,54 @@ export async function pauseTree(
 ): Promise<PauseResult> {
   if (!root.startKernel) return { ok: false, code: 'unverified_root' };
   const verifiedRoot = { ...root, startKernel: root.startKernel };
-  const rows = await deps.readTable().catch(() => null);
-  if (!rows) return { ok: false, code: 'unverified' };
   if (sameKernelStart(deps.startOf(root.pid), root.startKernel) !== true) return { ok: false, code: 'root_changed' };
-  const found = treeOf(rows, verifiedRoot, deps);
-  if ('code' in found) return { ok: false, code: found.code };
+  const first = await readEntries(verifiedRoot, deps, new Set());
+  if ('code' in first) return { ok: false, code: first.code };
 
   const record: PausedRecord = {
     sessionId,
     rootPid: root.pid,
     rootStartKernel: root.startKernel,
     at: deps.now(),
-    entries: entriesFor(found.pids, found.detached, rows, deps, new Set()),
+    entries: first.entries,
   };
-  if (record.entries[0]?.role !== 'root') return { ok: false, code: 'root_changed' };
+  const shell = record.entries[0];
+  if (shell?.role !== 'root') return { ok: false, code: 'root_changed' };
   await persist(record);
 
   // The shell first, and wait until it reads as stopped: before that it can
   // still observe a stopped child.
-  if (!same(deps, record.entries[0]) || !send(deps, root.pid, 'SIGSTOP')) return { ok: false, code: 'root_changed' };
+  if (!same(deps, shell)) return { ok: false, code: 'root_changed' };
+  const sent = send(deps, root.pid, 'SIGSTOP');
+  if (sent !== 'sent') return { ok: false, code: sent === 'gone' ? 'root_changed' : 'stop_refused' };
   const deadline = deps.now() + SHELL_STOP_WAIT_MS;
-  while (deps.state(root.pid) !== 'stopped') {
-    if (!same(deps, record.entries[0])) return { ok: false, code: 'root_changed' };
+  for (;;) {
+    if (!same(deps, shell)) return { ok: false, code: 'root_changed' };
+    if (deps.state(root.pid) === 'stopped') break;
     if (deps.now() >= deadline) {
-      if (same(deps, record.entries[0])) send(deps, root.pid, 'SIGCONT');
+      send(deps, root.pid, 'SIGCONT');
       return { ok: false, code: 'shell_not_stopped' };
     }
     await deps.sleep(POLL_MS);
   }
 
-  const stopAll = (entries: PausedEntry[]): void => {
+  /** Stop each; true when a live process refused. */
+  const stopAll = (entries: PausedEntry[]): boolean => {
+    let refused = false;
     for (const e of entries) {
       if (e.role === 'root' || e.preStopped || !same(deps, e)) continue;
-      send(deps, e.pid, 'SIGSTOP');
+      if (send(deps, e.pid, 'SIGSTOP') === 'refused' && same(deps, e)) refused = true;
     }
+    return refused;
   };
-  stopAll(record.entries);
+  if (stopAll(record.entries)) return { ok: false, code: 'stop_refused' };
 
   for (let round = 0; round < PAUSE_RESCAN_ROUNDS; round++) {
-    const again = await deps.readTable().catch(() => null);
-    if (!again) break;
-    const tree = treeOf(again, verifiedRoot, deps);
-    if ('code' in tree) break;
-    const known = new Set(record.entries.map((e) => e.pid));
-    const added = entriesFor(tree.pids, tree.detached, again, deps, known);
-    if (added.length === 0) break;
-    record.entries.push(...added);
+    const again = await readEntries(verifiedRoot, deps, new Set(record.entries.map((e) => e.pid)));
+    if ('code' in again || again.entries.length === 0) break;
+    record.entries.push(...again.entries);
     await persist(record);
-    stopAll(added);
+    if (stopAll(again.entries)) return { ok: false, code: 'stop_refused' };
   }
   return { ok: true, record };
 }
@@ -223,23 +273,18 @@ export async function pauseTree(
  * still the same one is continued whatever it reads as now: one that was in
  * an uninterruptible wait at the pause still has the stop pending, and
  * SIGCONT clears it (it is harmless to a running process). A pre-stopped job
- * and a zombie are left alone.
+ * and a zombie are left alone. Any continue a live process refused, the
+ * shell's included, makes it partial; the shell is not continued after a
+ * refusal below it.
  */
 export function resumeTree(record: PausedRecord, deps: Pick<SignalDeps, 'startOf' | 'state' | 'kill'>): { ok: true } | { ok: false; code: 'resume_partial' } {
-  const d = deps as SignalDeps;
-  let partial = false;
   for (const e of [...record.entries].reverse()) {
     if (e.role === 'root' || e.preStopped) continue;
-    if (!same(d, e) || d.state(e.pid) === 'zombie') continue;
-    try {
-      d.kill(e.pid, 'SIGCONT');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') partial = true;
-    }
+    if (!same(deps, e) || deps.state(e.pid) === 'zombie') continue;
+    if (send(deps, e.pid, 'SIGCONT') === 'refused') return { ok: false, code: 'resume_partial' };
   }
-  if (partial) return { ok: false, code: 'resume_partial' };
   const root = record.entries.find((e) => e.role === 'root');
-  if (root && same(d, root)) send(d, root.pid, 'SIGCONT');
+  if (root && same(deps, root) && send(deps, root.pid, 'SIGCONT') === 'refused') return { ok: false, code: 'resume_partial' };
   return { ok: true };
 }
 
@@ -249,85 +294,89 @@ export function resumeTree(record: PausedRecord, deps: Pick<SignalDeps, 'startOf
 export function killRecorded(record: PausedRecord, deps: Pick<SignalDeps, 'startOf' | 'kill'>): number {
   let killed = 0;
   for (const e of [...record.entries].reverse()) {
-    if (same(deps as SignalDeps, e) && send(deps as SignalDeps, e.pid, 'SIGKILL')) killed++;
+    if (same(deps, e) && send(deps, e.pid, 'SIGKILL') === 'sent') killed++;
   }
   return killed;
 }
 
-/** Wait until none of `entries` runs as the same process, up to `graceMs`; the survivors. */
+/** Wait until none of `entries` is pending, up to `graceMs`; the ones still pending. */
 async function waitGone(entries: PausedEntry[], deps: SignalDeps, graceMs: number): Promise<PausedEntry[]> {
   const deadline = deps.now() + graceMs;
   let left = entries;
   for (;;) {
-    left = left.filter((e) => running(deps, e));
+    left = left.filter((e) => pending(deps, e));
     if (left.length === 0 || deps.now() >= deadline) return left;
     await deps.sleep(POLL_MS * 4);
   }
 }
 
+export type StopResult =
+  | { ok: true; stopped: number }
+  | { ok: false; code: TreeActionCode };
+
 /**
  * Stop everything under the pane's shell; the shell stays. `paused`, when the
  * tree is paused, adds its recorded processes and has the shell continued at
- * the end.
+ * the end. `shellContinued` says whether a paused shell runs again (true when
+ * not paused): only then may the caller drop the pause.
  */
 export async function stopTree(
   root: PaneRoot,
   paused: PausedRecord | null,
   deps: SignalDeps,
   graceMs = STOP_GRACE_MS,
-): Promise<{ ok: true; stopped: number } | { ok: false; code: TreeActionCode }> {
-  if (!root.startKernel) return { ok: false, code: 'unverified_root' };
+): Promise<StopResult & { shellContinued: boolean }> {
+  const fail = (code: TreeActionCode): StopResult & { shellContinued: boolean } => ({ ok: false, code, shellContinued: !paused });
+  if (!root.startKernel) return fail('unverified_root');
   const verifiedRoot = { ...root, startKernel: root.startKernel };
-  if (sameKernelStart(deps.startOf(root.pid), root.startKernel) !== true) return { ok: false, code: 'root_changed' };
-  const rows = await deps.readTable().catch(() => null);
-  if (!rows) return { ok: false, code: 'unverified' };
-  const found = treeOf(rows, verifiedRoot, deps);
-  if ('code' in found) return { ok: false, code: found.code };
+  if (sameKernelStart(deps.startOf(root.pid), root.startKernel) !== true) return fail('root_changed');
+  const first = await readEntries(verifiedRoot, deps, new Set([root.pid]));
+  if ('code' in first) return fail(first.code);
 
   const targets = new Map<number, PausedEntry>();
-  for (const e of entriesFor(found.pids, found.detached, rows, deps, new Set([root.pid]))) targets.set(e.pid, e);
+  for (const e of first.entries) targets.set(e.pid, e);
   for (const e of paused?.entries ?? []) if (e.role !== 'root' && !targets.has(e.pid)) targets.set(e.pid, e);
   const list = [...targets.values()];
 
   for (const e of list) if (same(deps, e)) send(deps, e.pid, 'SIGTERM');
   for (const e of list) if (same(deps, e)) send(deps, e.pid, 'SIGCONT');
   let survivors = await waitGone(list, deps, graceMs);
-  // A running shell (or a survivor) may have started new children during the grace: they go too.
-  const again = await deps.readTable().catch(() => null);
-  if (again) {
-    const tree = treeOf(again, verifiedRoot, deps);
-    if (!('code' in tree)) {
-      const known = new Set(list.map((e) => e.pid));
-      const late = entriesFor(tree.pids, tree.detached, again, deps, new Set([root.pid, ...known]));
-      survivors = [...survivors, ...late];
-      list.push(...late);
-    }
+  // A running shell (or a survivor) may have started new children during the
+  // grace: they go too. A table that cannot be read leaves that unproven.
+  const again = await readEntries(verifiedRoot, deps, new Set([root.pid, ...list.map((e) => e.pid)]));
+  if (!('code' in again)) {
+    survivors = [...survivors, ...again.entries];
+    list.push(...again.entries);
   }
   for (const e of survivors) if (same(deps, e)) send(deps, e.pid, 'SIGKILL');
   survivors = await waitGone(survivors, deps, 1_000);
 
+  let shellContinued = !paused;
   if (paused) {
     const shell = paused.entries.find((e) => e.role === 'root');
-    if (shell && same(deps, shell)) send(deps, shell.pid, 'SIGCONT');
+    const id = shell ? identity(deps, shell) : 'other';
+    shellContinued = id === 'other' || (id === 'same' && shell !== undefined && send(deps, shell.pid, 'SIGCONT') !== 'refused');
   }
-  if (survivors.length > 0) return { ok: false, code: 'still_running' };
-  return { ok: true, stopped: list.length };
+  if (!shellContinued) return { ok: false, code: 'resume_partial', shellContinued };
+  if (survivors.length > 0) return { ok: false, code: 'still_running', shellContinued };
+  if ('code' in again) return { ok: false, code: 'unverified', shellContinued };
+  return { ok: true, stopped: list.length, shellContinued };
 }
 
 /**
- * A record a crashed daemon left: its pane is gone. Continue what is still
- * the same and stopped (the shell last, as Resume), then end it: SIGTERM, a
- * grace, SIGKILL. Returns the pids still running after that.
+ * A record a crashed daemon left: its pane is gone. What it names that is
+ * still the same process and still stopped is ended: SIGTERM queued first,
+ * then SIGCONT so it is taken, a grace, then SIGKILL. A process that runs
+ * (a resume the record was not cleared after) is left alone. Returns the
+ * entries still pending after that.
  */
-export async function endOrphanedRecord(record: PausedRecord, deps: SignalDeps, graceMs = STOP_GRACE_MS): Promise<number[]> {
-  const live = record.entries.filter((e) => running(deps, e));
+export async function endOrphanedRecord(record: PausedRecord, deps: SignalDeps, graceMs = STOP_GRACE_MS): Promise<PausedEntry[]> {
+  const live = record.entries.filter((e) => same(deps, e) && deps.state(e.pid) === 'stopped');
   if (live.length === 0) return [];
-  // The pane is gone, so no job control to respect: the end is queued before
-  // anything runs again, and every one (pre-stopped included) is continued to take it.
   for (const e of live) if (same(deps, e)) send(deps, e.pid, 'SIGTERM');
   for (const e of [...live].reverse()) if (same(deps, e)) send(deps, e.pid, 'SIGCONT');
   let left = await waitGone(live, deps, graceMs);
   for (const e of left) if (same(deps, e)) send(deps, e.pid, 'SIGKILL');
   left = await waitGone(left, deps, 1_000);
-  return left.map((e) => e.pid);
+  return left;
 }

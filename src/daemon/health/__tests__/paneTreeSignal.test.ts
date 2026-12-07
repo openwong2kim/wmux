@@ -16,16 +16,18 @@ const noPersist = async (): Promise<void> => undefined;
 interface Proc { ppid: number; tty: string | null; start: number; state: ProcessRunState; uid?: number }
 
 /** A fake process table: signals change states and are logged in order. */
-function world(procs: Record<number, Proc>, opts: { selfPid?: number; shellIgnoresStop?: boolean; onKill?: (pid: number, sig: string) => void } = {}) {
+function world(procs: Record<number, Proc>, opts: { selfPid?: number; shellIgnoresStop?: boolean; onKill?: (pid: number, sig: string) => void; refuse?: (pid: number, sig: string) => boolean; unreadable?: Set<number> } = {}) {
   const log: Array<[number, string]> = [];
   let clock = 0;
   const deps: SignalDeps = {
     readTable: async () => Object.entries(procs).map(([pid, p]) => ({ pid: Number(pid), ppid: p.ppid, tty: p.tty, uid: p.uid ?? 501, stopped: p.state === 'stopped' })),
-    startOf: (pid) => (procs[pid] ? `b:${procs[pid].start}` : null),
+    startOf: (pid) => (procs[pid] && !opts.unreadable?.has(pid) ? `b:${procs[pid].start}` : null),
     state: (pid) => procs[pid]?.state ?? null,
     kill: (pid, sig) => {
       const p = procs[pid];
       if (!p) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+      if (sig === 0) return;
+      if (opts.refuse?.(pid, String(sig))) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
       log.push([pid, String(sig)]);
       opts.onKill?.(pid, String(sig));
       if (sig === 'SIGSTOP' && !(opts.shellIgnoresStop && pid === 10)) p.state = 'stopped';
@@ -118,6 +120,21 @@ describe('pauseTree', () => {
   });
 });
 
+describe('pauseTree refusals after a stop', () => {
+  it('fails when a live child refuses its stop, so the caller can undo', async () => {
+    const { deps } = world(tree(), { refuse: (pid, sig) => pid === 12 && sig === 'SIGSTOP' });
+    expect(await pauseTree('s', root, deps, noPersist)).toEqual({ ok: false, code: 'stop_refused' });
+  });
+
+  it('records the shell with its spawn stamp, not a later read', async () => {
+    const { deps } = world(tree());
+    const reads = { ...deps, startOf: (pid: number) => (pid === 10 ? 'b:5' : deps.startOf(pid)) };
+    const r = await pauseTree('s', root, reads, noPersist);
+    if (!r.ok) throw new Error(r.code);
+    expect(r.record.entries[0]).toEqual({ pid: 10, startKernel: 'b:5', role: 'root' });
+  });
+});
+
 describe('resumeTree', () => {
   it('continues the rest first and the shell last', async () => {
     const { deps, log } = world(tree());
@@ -136,6 +153,16 @@ describe('resumeTree', () => {
     log.length = 0;
     resumeTree(r.record, deps);
     expect(log).toContainEqual([12, 'SIGCONT']);
+  });
+
+  it('is partial when the shell itself refuses its continue', async () => {
+    const procs = tree();
+    const refusing = new Set<string>();
+    const { deps } = world(procs, { refuse: (pid, sig) => refusing.has(`${pid}:${sig}`) });
+    const r = await pauseTree('s', root, deps, noPersist);
+    if (!r.ok) throw new Error(r.code);
+    refusing.add('10:SIGCONT');
+    expect(resumeTree(r.record, deps)).toEqual({ ok: false, code: 'resume_partial' });
   });
 
   it('keeps the shell stopped when another continue failed', async () => {
@@ -165,13 +192,49 @@ describe('stopTree', () => {
       if (sig === 'SIGTERM' && termed.has(pid)) procs[pid].state = 'zombie';
     } };
     const r = await stopTree(root, paused.record, stopDeps, 100);
-    expect(r).toEqual({ ok: true, stopped: 4 });
+    expect(r).toEqual({ ok: true, stopped: 4, shellContinued: true });
     const pids = new Set(log.map(([pid]) => pid));
     expect(pids.has(30)).toBe(false);
     expect(log.filter(([pid]) => pid === 10)).toEqual([[10, 'SIGCONT']]);
     expect(log.at(-1)).toEqual([10, 'SIGCONT']);
     expect(log).toContainEqual([12, 'SIGKILL']);
     expect(log.findIndex(([, s]) => s === 'SIGCONT')).toBeGreaterThan(log.findIndex(([, s]) => s === 'SIGTERM'));
+  });
+});
+
+describe('stopTree verification', () => {
+  it('never kills a process whose start cannot be read, and does not call it gone', async () => {
+    const procs = tree();
+    const unreadable = new Set<number>();
+    const { deps, log } = world(procs, { unreadable });
+    const stopDeps = { ...deps, kill: (pid: number, sig: NodeJS.Signals | 0) => {
+      deps.kill(pid, sig);
+      if (sig === 'SIGCONT' && pid === 13) unreadable.add(13);
+      if (sig === 'SIGTERM' && pid !== 13) procs[pid].state = 'zombie';
+    } };
+    expect(await stopTree(root, null, stopDeps, 50)).toEqual({ ok: false, code: 'still_running', shellContinued: true });
+    expect(log).not.toContainEqual([13, 'SIGKILL']);
+  });
+
+  it('reports a stop it could not verify when the last table cannot be read', async () => {
+    const procs = tree();
+    let reads = 0;
+    const { deps } = world(procs);
+    const stopDeps = { ...deps,
+      readTable: async () => (++reads > 1 ? null : deps.readTable()),
+      kill: (pid: number, sig: NodeJS.Signals | 0) => { deps.kill(pid, sig); if (sig === 'SIGTERM') procs[pid].state = 'zombie'; } };
+    expect(await stopTree(root, null, stopDeps, 50)).toEqual({ ok: false, code: 'unverified', shellContinued: true });
+  });
+
+  it('keeps a paused shell recorded when it refuses its continue', async () => {
+    const procs = tree();
+    const refusing = new Set<string>();
+    const { deps } = world(procs, { refuse: (pid, sig) => refusing.has(`${pid}:${sig}`) });
+    const paused = await pauseTree('s', root, deps, noPersist);
+    if (!paused.ok) throw new Error(paused.code);
+    refusing.add('10:SIGCONT');
+    const stopDeps = { ...deps, kill: (pid: number, sig: NodeJS.Signals | 0) => { deps.kill(pid, sig); if (sig === 'SIGKILL' || sig === 'SIGTERM') procs[pid].state = 'zombie'; } };
+    expect(await stopTree(root, paused.record, stopDeps, 50)).toEqual({ ok: false, code: 'resume_partial', shellContinued: false });
   });
 });
 
@@ -206,6 +269,12 @@ describe('killRecorded and endOrphanedRecord', () => {
     const { deps, log } = world(tree());
     expect(killRecorded(record(), deps)).toBe(2);
     expect(log.map(([pid]) => pid).sort()).toEqual([10, 11]);
+  });
+
+  it('leaves alone what a crashed daemon left that runs again (a resume whose record stayed)', async () => {
+    const { deps, log } = world(tree());
+    expect(await endOrphanedRecord(record(), deps, 50)).toEqual([]);
+    expect(log).toEqual([]);
   });
 
   it('continues, then ends, what a crashed daemon left stopped', async () => {

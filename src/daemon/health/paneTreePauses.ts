@@ -55,8 +55,8 @@ export interface PausedPane {
 export interface PausedTreeStore {
   load: () => PausedRecord[];
   save: (records: PausedRecord[]) => Promise<void>;
-  /** Empty the file before returning: at exit nothing may be left for the next start to end. */
-  clearSync: () => void;
+  /** Write before returning (the exit path): only what the next start must still end. */
+  saveSync: (records: PausedRecord[]) => void;
 }
 
 export interface PaneTreePausesDeps {
@@ -90,12 +90,15 @@ export function fileStore(dir: string): PausedTreeStore {
   return {
     load: () => read(file) ?? read(`${file}.bak`) ?? [],
     save: (records) => atomicWriteJSON(file, { records }),
-    clearSync: () => atomicWriteJSONSync(file, { records: [] }),
+    saveSync: (records) => atomicWriteJSONSync(file, { records }),
   };
 }
 
 export class PaneTreePauses {
   private readonly records = new Map<string, PausedRecord>();
+  /** What an earlier daemon left paused and could not be ended at start: kept
+   *  in the file so the next start tries again, never a pane's pause. */
+  private leftovers: PausedRecord[] = [];
   private readonly busy = new Set<string>();
   /** Panes that closed while an act on them ran: that act ends what it stopped. */
   private readonly closedDuringAct = new Set<string>();
@@ -120,7 +123,7 @@ export class PaneTreePauses {
   /** Serialized writes of the whole set, so an older write never lands last.
    *  Rejects when the write fails (persist() logs it instead). */
   private persistStrict(): Promise<void> {
-    const snapshot = [...this.records.values()].map((r) => ({ ...r, entries: [...r.entries] }));
+    const snapshot = [...this.records.values(), ...this.leftovers].map((r) => ({ ...r, entries: [...r.entries] }));
     this.saving = this.saving.catch(() => undefined).then(() => this.deps.store.save(snapshot));
     return this.saving;
   }
@@ -155,11 +158,19 @@ export class PaneTreePauses {
       if (this.records.has(sessionId)) return { ok: false, code: 'already_paused' };
       if (this.shuttingDown) return { ok: false, code: 'busy' };
       let captured: PausedRecord | null = null;
-      const undo = async (): Promise<void> => {
-        // Nothing stays stopped on a pause that did not hold: continue what may have been, then forget it.
-        if (captured) resumeTree(captured, this.deps.signal);
+      /** Nothing stays stopped on a pause that did not hold: continue what may
+       *  have been, then forget it. A continue a live process refused keeps the
+       *  pane paused (and recorded), so Resume or Stop can try again. */
+      const undo = async (code: PaneTreeActionCode): Promise<PaneTreeActionResult> => {
+        const rolledBack = !captured || resumeTree(captured, this.deps.signal).ok;
+        if (!rolledBack && captured && !this.shuttingDown) {
+          this.set(sessionId, captured);
+          await this.persist();
+          return { ok: false, code: 'resume_partial' };
+        }
         if (this.records.get(sessionId) === captured) this.records.delete(sessionId);
         await this.persist();
+        return { ok: false, code };
       };
       let result: Awaited<ReturnType<typeof pauseTree>>;
       try {
@@ -174,17 +185,10 @@ export class PaneTreePauses {
           });
       } catch (err) {
         this.deps.log?.(`pause of ${sessionId} undone: ${String(err)}`);
-        await undo();
-        return { ok: false, code: 'unverified' };
+        return undo('unverified');
       }
-      if (!result.ok) {
-        await undo();
-        return { ok: false, code: result.code };
-      }
-      if (this.shuttingDown) {
-        await undo();
-        return { ok: false, code: 'busy' };
-      }
+      if (!result.ok) return undo(result.code);
+      if (this.shuttingDown) return undo('busy');
       if (this.closedDuringAct.has(sessionId) || this.records.get(sessionId) !== result.record) {
         // The pane closed while the pause ran (forceEnd dropped the record):
         // end what this pause stopped rather than leave it for nobody.
@@ -205,7 +209,16 @@ export class PaneTreePauses {
       const result = resumeTree(record, this.deps.signal);
       if (!result.ok) return result;
       this.set(sessionId, null, 'resumed');
-      await this.persist();
+      // A record left behind by a failed write is harmless (a start ends only
+      // what still reads as stopped), but try a few times to clear it.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.persistStrict();
+          break;
+        } catch (err) {
+          this.deps.log?.(`paused-trees.json write after resume failed: ${String(err)}`);
+        }
+      }
       return { ok: true };
     });
   }
@@ -215,8 +228,9 @@ export class PaneTreePauses {
       const record = this.records.get(sessionId) ?? null;
       const result = await stopTree({ sessionId, pid: pane.pid, ...(pane.startKernel ? { startKernel: pane.startKernel } : {}) },
         record, this.deps.signal);
-      // A pane closed meanwhile was already ended (forceEnd): no second event.
-      if (record && !this.closedDuringAct.has(sessionId) && (result.ok || result.code === 'still_running')) {
+      // The pause ends only once its shell runs again; a pane closed meanwhile
+      // was already ended (forceEnd), with no second event.
+      if (record && result.shellContinued && !this.closedDuringAct.has(sessionId)) {
         this.set(sessionId, null, 'stopped');
         await this.persist();
       }
@@ -249,7 +263,7 @@ export class PaneTreePauses {
     }
     this.records.clear();
     try {
-      this.deps.store.clearSync();
+      this.deps.store.saveSync(this.leftovers);
     } catch (err) {
       this.deps.log?.(`paused-trees.json clear at exit failed: ${String(err)}`);
     }
@@ -260,11 +274,21 @@ export class PaneTreePauses {
     if (!this.supported) return;
     const left = this.deps.store.load();
     if (left.length === 0) return;
+    const kept: PausedRecord[] = [];
     await Promise.all(left.map(async (record) => {
-      const survivors = await endOrphanedRecord(record, this.deps.signal).catch(() => []);
+      let survivors: PausedRecord['entries'];
+      try {
+        survivors = await endOrphanedRecord(record, this.deps.signal);
+      } catch (err) {
+        this.deps.log?.(`paused tree of ${record.sessionId} left by an earlier daemon: not ended (${String(err)})`);
+        kept.push(record);
+        return;
+      }
       this.deps.log?.(`paused tree of ${record.sessionId} left by an earlier daemon ended`
-        + (survivors.length > 0 ? `; still running: ${survivors.join(', ')}` : ''));
+        + (survivors.length > 0 ? `; still pending: ${survivors.map((e) => e.pid).join(', ')}` : ''));
+      if (survivors.length > 0) kept.push({ ...record, entries: survivors });
     }));
+    this.leftovers = kept;
     await this.persist();
   }
 }

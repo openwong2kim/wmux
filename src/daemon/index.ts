@@ -516,6 +516,9 @@ function treePaused(id: string): boolean {
 /** Set where the leases are built: the lease names a pane holds, and the
  *  nudge that tells a resumed pane one of them lapsed while it was paused. */
 let leasePauseHooks: { held: (ptyId: string) => string[]; tellLapsed: (ptyId: string, name: string) => void } | null = null;
+/** A lapsed-lease note to a resumed pane that is not ready is asked again this often, this many times. */
+const LAPSED_NUDGE_RETRY_MS = 30_000;
+const LAPSED_NUDGE_ATTEMPTS = 20;
 /** The usage reserve's holds pushed by main: account key → 5h reset (ms).
  *  Read from disk at start, so a restart before main reconnects keeps them. */
 let usageReserveHolds = new Map<string, number>();
@@ -7067,22 +7070,24 @@ function registerRpcHandlers(
     // A paused pane's turn counts as closed: its leases lapse on the idle TTL
     // instead of being held by a frozen agent for as long as it is paused.
     const pausedAt = paneTreePausesRef?.pausedAt(ptyId);
-    const turnClosed = pausedAt !== undefined || leaseTurnClosed({
+    const closedByTurn = leaseTurnClosed({
       hasHookReports: bridge.hasHookReports(),
       agentStatus: bridge.getAgentStatus(),
       turnOpen: bridge.isTurnOpen(),
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
+    const turnClosed = pausedAt !== undefined || closedByTurn;
     const closedSinceByTurn = leaseClosedSince({
       hasHookReports: bridge.hasHookReports(),
       settledAgoMs: bridge.settledAgoMs(),
       lastOutputAt: new Date(managed.meta.lastActivity).getTime(),
       now: Date.now(),
     });
-    // Paused after its turn had already closed: the earlier time stands.
+    // Paused after its turn had already closed: the earlier time stands. A
+    // turn still open when the pause came counts from the pause.
     const closedSince = pausedAt === undefined ? closedSinceByTurn
-      : closedSinceByTurn === undefined ? pausedAt : Math.min(pausedAt, closedSinceByTurn);
+      : closedByTurn && closedSinceByTurn !== undefined ? Math.min(pausedAt, closedSinceByTurn) : pausedAt;
     const agentPid = agentProcessTracker.pidFor(ptyId);
     return {
       workspaceId: workspaceId.trim(),
@@ -7125,9 +7130,17 @@ function registerRpcHandlers(
   let lapsedNudges: Promise<void> = Promise.resolve();
   leasePauseHooks = {
     held: (ptyId) => leases.list().rows.filter((row) => row.holder?.ptyId === ptyId).map((row) => row.name),
-    // One at a time: each nudge waits for the pane's composer the one before used.
+    // One at a time: each nudge waits for the pane's composer the one before
+    // used. A pane not ready yet (working, typed into, held) is asked again,
+    // for a while; a note already pasted is never written twice.
     tellLapsed: (ptyId, name) => {
-      lapsedNudges = lapsedNudges.then(() => leaseNudge(ptyId, buildLeasePausedNudge(name), () => true)).then(() => undefined, () => undefined);
+      lapsedNudges = lapsedNudges.then(async () => {
+        for (let attempt = 0; attempt < LAPSED_NUDGE_ATTEMPTS; attempt++) {
+          if (attempt > 0) await new Promise<void>((resolve) => { setTimeout(resolve, LAPSED_NUDGE_RETRY_MS).unref?.(); });
+          if (treePaused(ptyId)) continue;
+          if (await leaseNudge(ptyId, buildLeasePausedNudge(name), () => true) !== 'held') return;
+        }
+      }).then(() => undefined, () => undefined);
     },
   };
   sessionManager.on('session:died', (payload: { id: string }) => leases.paneGone(payload.id));

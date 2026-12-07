@@ -25,6 +25,7 @@ function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | 
     kill: (pid, sig) => {
       const p = procs[pid];
       if (!p) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+      if (sig === 0) return;
       log.push([pid, String(sig)]);
       if (sig === 'SIGSTOP') p.state = 'stopped';
       if (sig === 'SIGCONT' && p.state === 'stopped') p.state = 'running';
@@ -39,7 +40,7 @@ function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | 
   const store: PausedTreeStore = {
     load: () => opts.stored ?? [],
     save: async (records) => { saved.push(records); },
-    clearSync: () => { saved.push([]); },
+    saveSync: (records) => { saved.push(records); },
   };
   const changes: Array<[string, unknown, unknown]> = [];
   const pauses = new PaneTreePauses({
@@ -167,6 +168,40 @@ describe('PaneTreePauses', () => {
     expect(procs[10].state).toBe('zombie');
     expect(procs[11].state).toBe('zombie');
     expect(saved.at(-1)).toEqual([]);
+  });
+});
+
+describe('PaneTreePauses rollback and leftovers', () => {
+  it('keeps a pane paused, and recorded, when undoing a failed pause cannot continue it', async () => {
+    const { pauses, procs } = setup();
+    const signal = (pauses as unknown as { deps: { signal: SignalDeps } }).deps.signal;
+    const kill = signal.kill;
+    // 11 refuses its stop (the pause fails) and then its continue (the undo fails).
+    signal.kill = (pid, sig) => {
+      if (pid === 11 && (sig === 'SIGSTOP' || sig === 'SIGCONT')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      kill(pid, sig);
+    };
+    expect(await pauses.pause('s')).toEqual({ ok: false, code: 'resume_partial' });
+    expect(pauses.isPaused('s')).toBe(true);
+    expect(procs[10].state).toBe('stopped');
+  });
+
+  it('keeps for the next start what it could not end at this one', async () => {
+    const stored: PausedRecord[] = [{
+      sessionId: 'old', rootPid: 11, rootStartKernel: 'b:6', at: 0,
+      entries: [{ pid: 11, startKernel: 'b:6', role: 'root' }],
+    }];
+    const { pauses, procs, saved } = setup({ stored });
+    procs[11].state = 'stopped';
+    const signal = (pauses as unknown as { deps: { signal: SignalDeps } }).deps.signal;
+    const kill = signal.kill;
+    // It takes no signal that ends it.
+    signal.kill = (pid, sig) => { if (sig === 'SIGKILL' || sig === 'SIGTERM') return; kill(pid, sig); };
+    procs[11].state = 'stopped';
+    await pauses.endLeftovers();
+    expect(saved.at(-1)?.map((r) => r.entries.map((e) => e.pid))).toEqual([[11]]);
+    pauses.resumeAllForShutdown();
+    expect(saved.at(-1)?.map((r) => r.sessionId)).toEqual(['old']);
   });
 });
 
