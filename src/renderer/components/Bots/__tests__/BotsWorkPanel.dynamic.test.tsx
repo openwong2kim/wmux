@@ -42,7 +42,7 @@ const factory = {
   workItemsComment: vi.fn(async () => ({ ok: true as const, items })),
   inboxList: vi.fn(async () => ({ ok: true as const, items: rows, marks: {} })),
   inboxMark: vi.fn(async (patches: Array<{ key: string }>) => ({ ok: true as const, results: patches.map((p) => ({ key: p.key, ok: true as const })) })),
-  onBotEvent: vi.fn(() => () => undefined),
+  onBotEvent: vi.fn((_cb: () => void) => () => undefined),
 };
 
 beforeEach(() => {
@@ -171,6 +171,26 @@ it('list → detail → back; a comment names the revision and one id, kept for 
   await click('[data-bots-work-back]');
   expect(q('[data-bots-work-detail]')).toBeNull();
   expect(q('[data-bots-work-item="3"]')).not.toBeNull();
+});
+
+it('every raised question links to its card, and a bot event reads the list and the inbox again', async () => {
+  items = [item(7, 'needs_you', { links: [
+    { kind: 'ask', id: 'h1', cardId: 'c1' }, { kind: 'ask', id: 'h2', cardId: 'c2' }, { kind: 'ask', id: 'h3', gone: true },
+    { kind: 'task', id: 't1', pr: { number: 12, state: 'merged' } },
+  ] })];
+  await openChat();
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-item="7"]');
+  expect(container!.querySelectorAll('button[data-bots-work-link="ask"]')).toHaveLength(2);
+  expect(q('span[data-bots-work-link="ask"]')!.getAttribute('data-gone')).toBe('true');
+  expect(q('[data-bots-work-link="task"]')!.textContent).toBe('PR #12 · merged');
+  const lists = factory.workItemsList.mock.calls.length;
+  const inbox = factory.inboxList.mock.calls.length;
+  const onEvent = factory.onBotEvent.mock.calls.at(-1)![0];
+  await act(async () => { onEvent(); });
+  await flush();
+  expect(factory.workItemsList.mock.calls.length).toBeGreaterThan(lists);
+  expect(factory.inboxList.mock.calls.length).toBeGreaterThan(inbox);
 });
 
 it('a changed item reads the list again and says so', async () => {

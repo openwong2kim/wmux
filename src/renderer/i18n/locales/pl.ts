@@ -6719,7 +6719,7 @@ export const pl = {
   'botsPage.items.showMore': "Pokaż jeszcze {count}",
   'botsPage.items.staleFor': "Bez zmian od {count} dni",
   'botsPage.items.cancelAllStale': "Anuluj wszystkie zastałe",
-  'botsPage.items.cancelAllStaleConfirm': "Anulować {count} zastałych elementów? Trafią do Zamkniętych.",
+  'botsPage.items.cancelAllStaleConfirm': "Anulować zastałe elementy ({count})? Trafią do Zamkniętych.",
   'botsPage.items.cancelAllStaleConfirmOne': "Anulować ten zastały element? Trafi do Zamkniętych.",
   'botsPage.items.cancelAllStaleGo': "Anuluj elementy",
   'botsPage.items.keep': "Zostaw",

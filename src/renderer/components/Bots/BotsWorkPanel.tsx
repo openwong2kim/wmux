@@ -379,7 +379,6 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
     onNote(ok ? null : t('botsPage.items.failed'));
     await work.readInbox();
   };
-  const ask = item.links.find((l) => l.kind === 'ask' && l.cardId && !l.gone);
   return (
     <div data-bots-work-detail={item.n} className="wmux-bots-work-detail">
       <h3 className="text-[14px] font-[var(--title-weight,500)] text-[var(--text-main)]">{item.title}</h3>
@@ -391,7 +390,7 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
       </p>
       {item.links.length > 0 && (
         <p className="wmux-bots-work-links" data-bots-work-links>
-          {item.links.map((link) => (link === ask ? (
+          {item.links.map((link) => (link.kind === 'ask' && link.cardId && !link.gone ? (
             <button key={`${link.kind}:${link.id}`} type="button" data-bots-work-link="ask" onClick={() => onOpenAsk(link.cardId!)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
               {linkText(link, t)}
             </button>
