@@ -12,8 +12,10 @@ const A = 'bot-0000000a';
 afterEach(() => __resetHandSendForTesting());
 
 function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'drive') {
-  const grants = new HandGrants({ newId: () => 'g-1' });
+  let n = 0;
+  const grants = new HandGrants({ newId: () => `g-${++n}` });
   const reads = new HandReads();
+  reads.startFresh(A);
   grants.grant(
     { botId: A, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level }, { ptyId: 'pty-sh', level: 'drive' }], until: Date.now() + 30 * 60_000 },
     (id) => (id === 'pty-api' ? { live: true, incarnationId: 'inc-1', tag: 'api' } : { live: true, tag: 'sh' }),
@@ -65,6 +67,14 @@ describe('deliverHandSend', () => {
     const m = rig({ paneWorkspace: async () => 'ws-auto' });
     expect(await deliverHandSend(m.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_handed' });
     expect(m.grants.lookup(A, 'pty-api')).toBeNull();
+    // A lookup with no answer refuses this send only; the grant stays.
+    const n = rig({ paneWorkspace: async () => null });
+    expect(await deliverHandSend(n.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
+    expect(n.grants.lookup(A, 'pty-api')).not.toBeNull();
+    // A bypass check that cannot be answered refuses.
+    const u = rig({ bypass: async () => 'unknown' });
+    expect(await deliverHandSend(u.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
+    expect(u.submit).not.toHaveBeenCalled();
     const b = rig({ bypass: async (id) => id === 'pty-api' });
     expect(await deliverHandSend(b.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'drive_refused' });
     expect(b.submit).not.toHaveBeenCalled();
@@ -105,6 +115,24 @@ describe('deliverHandSend', () => {
     t.submit.mockResolvedValueOnce({ ok: false, reason: 'user_typing', detail: 'x', pasted: true } as GatedSubmitResult);
     expect(await deliverHandSend(t.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'user_typing' });
     expect(t.grants.list(A)[0].log.at(-1)).toMatchObject({ ok: false, reason: 'user_typing:pasted' });
+  });
+
+  it('a take-back and a new grant of the same pane while the send waits stops it', async () => {
+    const r = rig();
+    r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
+      r.grants.takeBack({ grantId: 'g-1' });
+      r.grants.grant({ botId: A, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level: 'drive' }], until: Date.now() + 30 * 60_000 }, () => ({ live: true, incarnationId: 'inc-1' }));
+      const why = getDeliveryCheck(opts.guardKey)?.beforePaste?.() ?? null;
+      return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
+    });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
+  });
+
+  it('a submit that throws is a refusal in the log, not a thrown error', async () => {
+    const r = rig();
+    r.submit.mockRejectedValueOnce(new Error('daemon gone'));
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
+    expect(r.grants.list(A)[0].log.at(-1)).toMatchObject({ ok: false, reason: 'gate' });
   });
 
   it('one send at a time per pane', async () => {

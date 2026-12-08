@@ -47,7 +47,7 @@ const heldForWake = new Set<string>();
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
-let handHooks: { otherTaint: (botId: string) => void; reset: (botId: string) => void } | null = null;
+let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void } | null = null;
 
 /** A conversation starts (or is resumed) for `botId`. `fresh`: a new
  *  conversation of the bot's own (not a resumed one, not a guest's), the
@@ -55,7 +55,7 @@ let handHooks: { otherTaint: (botId: string) => void; reset: (botId: string) => 
  *  conversation still has in it what it read before. */
 export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
-  if (opts.fresh) handHooks?.reset(botId);
+  if (opts.fresh) handHooks?.fresh(botId);
 }
 
 /** The bot's conversation ended. */
@@ -139,5 +139,4 @@ export function __resetConversationMarksForTesting(): void {
   marks.clear();
   heldForWake.clear();
   listener = null;
-  handHooks = null;
 }

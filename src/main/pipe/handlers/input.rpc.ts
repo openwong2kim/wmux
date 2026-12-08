@@ -637,6 +637,14 @@ const SECRET_CONTEXT_ROWS = 64;
  * text is from a terminal the owner runs, so reading it taints the
  * conversation (a drive send to that same pane stays allowed, HandReads).
  */
+/** The id a read is recorded under when the pane it came from is not named. */
+const UNNAMED_PANE_READ = '(unnamed pane)';
+
+/** Whether a renderer read answered screen text (not an error). */
+function screenTextOf(read: unknown): boolean {
+  return !!read && typeof read === 'object' && typeof (read as { text?: unknown }).text === 'string' && !('error' in read);
+}
+
 function noteBotRead(botId: string, ptyId: string, handed: boolean): void {
   getHandReads().note(botId, ptyId, { handed, taintedNow: conversationTainted(botId) });
   if (handed) markConversation(botId, 'tainted', { handRead: true });
@@ -2650,9 +2658,15 @@ export function registerInputRpc(
     if (bot && typeof p['ptyId'] === 'string' && p['ptyId'].length > 0) {
       const handed = getHandGrants().resolve(bot.botId, p['ptyId']);
       if (handed) {
-        await assertHandAgentHolds(handed.pane);
+        await assertHandAgentHolds(handed.pane, handed.grant.grantId);
+        // Taken back while the agent was checked: not handed any more.
+        if (getHandGrants().lookup(bot.botId, handed.pane.ptyId)?.grant.grantId !== handed.grant.grantId) {
+          throw new Error('input.readScreen: that pane is no longer handed to you');
+        }
         const read = await readScreenFor(getWindow, { ...p, ptyId: handed.pane.ptyId, workspaceId: handed.grant.workspaceId }, true);
-        noteBotRead(bot.botId, handed.pane.ptyId, true);
+        // Only text that came back counts as read (a pane moved out of the
+        // grant's workspace answers an error and is not read).
+        if (screenTextOf(read)) noteBotRead(bot.botId, handed.pane.ptyId, true);
         return withLabel(read, botLabel);
       }
     }
@@ -2697,6 +2711,9 @@ export function registerInputRpc(
     if (readPtyId) {
       await assertCallerMayAccessPty(getWindow, readPtyId, callerWs, 'input.readScreen', undefined);
       if (bot) noteBotRead(bot.botId, readPtyId, false);
+    } else if (bot && screenTextOf(result)) {
+      // Text from a pane that did not say which: it counts as another pane.
+      noteBotRead(bot.botId, UNNAMED_PANE_READ, false);
     }
     return withLabel(result, botLabel);
   });
@@ -2704,13 +2721,13 @@ export function registerInputRpc(
   /** A handed pane is read only while its agent is the one it was handed
    *  with: another one ends that pane's grant. A shell pane (no agent at
    *  grant time) holds until it closes. */
-  async function assertHandAgentHolds(pane: HandedPane): Promise<void> {
+  async function assertHandAgentHolds(pane: HandedPane, grantId: string): Promise<void> {
     if (!pane.incarnationId) return;
     const dc = getDaemonClient?.();
     const state = dc?.isConnected ? await dc.getAgentState(pane.ptyId, { timeoutMs: 1_000 }).catch(() => null) : null;
     if (!state) throw new Error('input.readScreen: the handed pane\'s agent could not be read right now; try again');
     if (state.incarnationId !== pane.incarnationId) {
-      getHandGrants().endPane(pane.ptyId, 'agent_changed');
+      getHandGrants().endPane(pane.ptyId, 'agent_changed', grantId);
       throw new Error('input.readScreen: the agent in that pane changed, so it is no longer handed to you');
     }
   }

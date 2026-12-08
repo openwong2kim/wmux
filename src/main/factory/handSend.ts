@@ -42,8 +42,9 @@ export interface HandSendPorts {
   /** The workspace that holds the pane now (null: none, or unknown). */
   paneWorkspace: (ptyId: string) => Promise<string | null>;
   /** Whether the pane's agent runs with its permission prompts bypassed,
-   *  as far as wmux can tell from its launch (unknown: false). */
-  bypass: (ptyId: string) => Promise<boolean>;
+   *  as far as wmux can tell from its launch; 'unknown' when the daemon
+   *  could not be asked or does not list the pane (refused). */
+  bypass: (ptyId: string) => Promise<boolean | 'unknown'>;
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -88,16 +89,21 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
       ? 'this conversation has read another pane, so it sends only to that one; ask your owner to start a new conversation'
       : 'this conversation has taken in outside text, so it sends nothing to a pane');
   }
-  // A pane moved out of the workspace it was handed in leaves its grant.
-  if ((await ports.paneWorkspace(pane.ptyId).catch(() => null)) !== grant.workspaceId) {
+  // A pane moved out of the workspace it was handed in leaves its grant; a
+  // lookup that gave no answer refuses this send only.
+  const holder = await ports.paneWorkspace(pane.ptyId).catch(() => null);
+  if (holder === null) return refused('gate', 'that pane\'s workspace could not be read right now; try again');
+  if (holder !== grant.workspaceId) {
     log(false, 'not_handed');
-    ports.grants.endPane(pane.ptyId, 'pane_closed');
+    ports.grants.endPane(pane.ptyId, 'pane_closed', grant.grantId);
     return refuse('not_handed', 'that pane is no longer in the workspace it was handed in');
   }
   if (ports.approvalPress(grant.workspaceId)) {
     return refused('drive_refused', 'that pane\'s workspace lets automation answer approvals, so no bot types into it');
   }
-  if (await ports.bypass(pane.ptyId).catch(() => false)) {
+  const bypass = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
+  if (bypass === 'unknown') return refused('gate', 'that pane\'s agent could not be checked right now; try again');
+  if (bypass) {
     return refused('drive_refused', 'the agent in that pane runs with its permission prompts bypassed, so no bot types into it');
   }
   // No await between this check and inFlight.add below.
@@ -106,9 +112,14 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   // Asked again right before the paste and right before the Enter.
   const stillOk = (): string | null => {
     const live = ports.grants.lookup(botId, pane.ptyId);
-    if (!live || live.pane.level !== 'drive' || live.pane.incarnationId !== pane.incarnationId) return 'the pane is no longer handed to you';
+    if (!live || live.grant.grantId !== grant.grantId || live.pane.level !== 'drive' || live.pane.incarnationId !== pane.incarnationId) {
+      return 'the pane is no longer handed to you';
+    }
     const r = ports.refusal(botId);
     if (r) return r;
+    const w = ports.wake(botId);
+    if (!w.ok) return w.message;
+    if (ports.approvalPress(grant.workspaceId)) return 'that pane\'s workspace now lets automation answer approvals';
     const again = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
     return again.ok ? null : 'this conversation may no longer send to that pane';
   };
@@ -117,14 +128,19 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   const key = `hand-send:${process.pid}:${++guardSeq}`;
   const off = registerDeliveryCheck(key, { beforePaste: stillOk, beforeEnter: stillOk });
   try {
-    const res = await ports.submit(pane.ptyId, handSendText(ports.botName(botId), text), { guardKey: key, expectIncarnation: pane.incarnationId });
+    let res: GatedSubmitResult;
+    try {
+      res = await ports.submit(pane.ptyId, handSendText(ports.botName(botId), text), { guardKey: key, expectIncarnation: pane.incarnationId });
+    } catch (err) {
+      return refused('gate', `the message was not delivered (${String(err).slice(0, 200)})`);
+    }
     if (res.ok) {
       log(true);
       return { ok: true };
     }
     if (res.reason === 'agent_changed') {
       log(false, 'agent_changed');
-      ports.grants.endPane(pane.ptyId, 'agent_changed');
+      ports.grants.endPane(pane.ptyId, 'agent_changed', grant.grantId);
       return refuse('agent_changed', 'the agent in that pane changed, so it is no longer handed to you');
     }
     // Pasted but not sent: the text sits in the pane's input (the owner's

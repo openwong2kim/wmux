@@ -55,9 +55,8 @@ beforeEach(() => {
   __resetHandForTesting();
   __resetConversationMarksForTesting();
   incarnation = 'inc-1';
-  startConversation(BOT.botId, { tainted: false, signedIn: false });
-  startConversation(OTHER.botId, { tainted: false, signedIn: false });
-  getHandReads();
+  startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+  startConversation(OTHER.botId, { tainted: false, signedIn: false }, { fresh: true });
   sendToRendererMock.mockImplementation((_w: unknown, method: string, params: Record<string, unknown>) => {
     if (method === 'input.findOwnerWorkspace') return Promise.resolve({ workspaceId: PANE_OWNERS[params['ptyId'] as string] ?? null });
     if (method === 'input.readScreen') {
@@ -147,5 +146,24 @@ describe('input.readScreen — a handed pane', () => {
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
     startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: true });
+  });
+
+  it('a conversation resumed with no record here (an app restart) drives nothing until a fresh one', () => {
+    __resetHandForTesting();
+    startConversation(BOT.botId, { tainted: false, signedIn: false });
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
+  });
+
+  it('text from a read that names no pane counts as another pane; an error read of a handed pane counts as nothing', async () => {
+    hand('drive');
+    const router = wire();
+    sendToRendererMock.mockImplementationOnce(async () => ({ text: 'SOMETHING' }));
+    expect((await read(router, {})).ok).toBe(true);
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
+
+    startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+    sendToRendererMock.mockImplementationOnce(async () => ({ error: 'not in workspace' }));
+    await read(router, { ptyId: '#api' });
+    expect(conversationTainted(BOT.botId)).toBe(false);
   });
 });

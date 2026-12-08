@@ -86,6 +86,10 @@ export class HandGrants {
       if (holder) return refuse('invalid_argument', `a pane is already handed to a bot (${ptyId}); take it back first`);
       const agent = agentOf(ptyId);
       if (!agent.live) return refuse('not_found', `no live pane ${ptyId}`);
+      // One bot's tags name one pane each, so a tag never picks between two.
+      if (agent.tag && (panes.some((x) => x.tag === agent.tag) || [...this.grants.values()].some((g) => g.botId === r.botId && g.panes.some((x) => x.tag === agent.tag)))) {
+        return refuse('invalid_argument', `the bot already has a pane tagged #${agent.tag}`);
+      }
       panes.push({
         ptyId,
         level: level as HandLevel,
@@ -136,11 +140,12 @@ export class HandGrants {
 
   /** A bot's handed pane by `#tag` (or bare tag) or id, within its own grants only. */
   resolve(botId: string, ref: string): { grant: HandGrant; pane: HandedPane } | null {
+    const byId = this.lookup(botId, ref);
+    if (byId) return byId;
     const want = ref.startsWith('#') ? ref.slice(1) : ref;
-    this.sweep();
     for (const g of this.grants.values()) {
       if (g.botId !== botId) continue;
-      const pane = g.panes.find((p) => p.ptyId === ref || (p.tag !== undefined && p.tag === want));
+      const pane = g.panes.find((p) => p.tag !== undefined && p.tag === want);
       if (pane) return { grant: copy(g), pane: { ...pane } };
     }
     return null;
@@ -157,8 +162,10 @@ export class HandGrants {
 
   /** A pane closed, its agent changed, or the owner took it back: that
    *  pane leaves its grant. Returns how many grants it was in (0 or 1). */
-  endPane(ptyId: string, reason: HandEndReason): number {
+  endPane(ptyId: string, reason: HandEndReason, grantId?: string): number {
     for (const g of [...this.grants.values()]) {
+      // A check made against one grant never ends a later one on the pane.
+      if (grantId !== undefined && g.grantId !== grantId) continue;
       const i = g.panes.findIndex((p) => p.ptyId === ptyId);
       if (i < 0) continue;
       g.panes.splice(i, 1);
@@ -233,8 +240,10 @@ interface ReadRecord {
  * Per bot conversation: every pane it read (own-workspace, task and handed
  * panes alike), whether a handed read tainted it, and whether anything else
  * did. It outlives a session that ends and is resumed (the resumed
- * conversation still holds what it read) and is cleared only when a fresh
- * conversation starts. A guest's conversation of its own adds to it.
+ * conversation still holds what it read) and is replaced only when a fresh
+ * conversation starts; a bot with no record (one not seen starting fresh,
+ * as after an app restart) drives nothing. A guest's conversation of its
+ * own adds to it.
  */
 export class HandReads {
   private readonly byBot = new Map<string, ReadRecord>();
@@ -262,7 +271,9 @@ export class HandReads {
    */
   mayDrive(botId: string, ptyId: string, taintedNow: boolean): { ok: true } | { ok: false; code: 'read_other_pane' | 'tainted' } {
     const r = this.byBot.get(botId);
-    if (!r) return taintedNow ? { ok: false, code: 'tainted' } : { ok: true };
+    // No record: this conversation was not seen starting fresh (a resume
+    // after an app restart, say), so what it read is unknown.
+    if (!r) return { ok: false, code: 'read_other_pane' };
     if ([...r.reads].some((id) => id !== ptyId)) return { ok: false, code: 'read_other_pane' };
     // Tainted only by its own handed reads of this pane: still clean enough to drive it.
     if (taintedNow && (!r.handed || r.otherTaint)) return { ok: false, code: 'tainted' };
@@ -276,9 +287,10 @@ export class HandReads {
     if (r) r.otherTaint = true;
   }
 
-  /** The bot started a fresh conversation: the old one's record goes. */
-  endConversation(botId: string): void {
-    this.byBot.delete(botId);
+  /** The bot started a fresh conversation: an empty record replaces the
+   *  old one. Only a conversation seen starting fresh may drive. */
+  startFresh(botId: string): void {
+    this.byBot.set(botId, { reads: new Set(), otherTaint: false, handed: false });
   }
 }
 
@@ -297,7 +309,7 @@ export function getHandReads(): HandReads {
   if (!readsSingleton) {
     const reads = new HandReads();
     readsSingleton = reads;
-    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), reset: (botId) => reads.endConversation(botId) });
+    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId) });
   }
   return readsSingleton;
 }
@@ -314,10 +326,13 @@ export function setHandChangeListener(fn: HandGrantsDeps['onChange'] | null): vo
   handChangeListener = fn ?? null;
 }
 
-/** Test-only. */
+// Installed at load, so every fresh conversation from app start is seen.
+getHandReads();
+
+/** Test-only: new grants and a new read record (hooked up again). */
 export function __resetHandForTesting(): void {
   grantsSingleton = null;
   readsSingleton = null;
   handChangeListener = null;
-  setHandReadHooks(null);
+  getHandReads();
 }

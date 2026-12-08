@@ -126,6 +126,22 @@ describe('HandGrants lookup and resolve', () => {
     expect(r.g.resolve(A, '#web')).toBeNull();
   });
 
+  it('an exact id wins over a tag, and one bot never holds two panes with one tag', () => {
+    const r = rig();
+    r.g.grant(r.req(), r.agentOf);
+    const dup = r.g.grant(r.req({ panes: [{ ptyId: 'pty-web', level: 'watch' }] }), (id) => ({ ...r.agentOf(id), tag: 'api' }));
+    expect(dup).toMatchObject({ ok: false, code: 'invalid_argument' });
+  });
+
+  it('an end checked against one grant does not end a later grant of the pane', () => {
+    const r = rig();
+    r.g.grant(r.req(), r.agentOf);
+    r.g.takeBack({ grantId: 'g-1' });
+    r.g.grant(r.req({ botId: B }), r.agentOf);
+    expect(r.g.endPane('pty-api', 'agent_changed', 'g-1')).toBe(0);
+    expect(r.g.lookup(B, 'pty-api')).not.toBeNull();
+  });
+
   it('keeps the newest sends in the log, capped', () => {
     const r = rig();
     r.g.grant(r.req(), r.agentOf);
@@ -139,6 +155,9 @@ describe('HandGrants lookup and resolve', () => {
 describe('HandReads', () => {
   it('a conversation that read only pane P may drive P; reading another pane stops it', () => {
     const r = new HandReads();
+    // Not seen starting fresh: drives nothing.
+    expect(r.mayDrive(A, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
+    r.startFresh(A);
     expect(r.mayDrive(A, 'pty-api', false)).toEqual({ ok: true });
     r.note(A, 'pty-api', { handed: true, taintedNow: false });
     // Its handed read tainted it: still fine for the same pane.
@@ -146,17 +165,20 @@ describe('HandReads', () => {
     r.note(A, 'pty-own', { handed: false, taintedNow: true });
     expect(r.mayDrive(A, 'pty-api', true)).toEqual({ ok: false, code: 'read_other_pane' });
     expect(r.mayDrive(A, 'pty-own', true)).toEqual({ ok: false, code: 'read_other_pane' });
-    r.endConversation(A);
+    r.startFresh(A);
     expect(r.mayDrive(A, 'pty-api', false)).toEqual({ ok: true });
   });
 
   it('a conversation tainted before its first handed read, or by anything since, drives nothing', () => {
     const before = new HandReads();
+    before.startFresh(A);
     expect(before.mayDrive(A, 'pty-api', true)).toEqual({ ok: false, code: 'tainted' });
     before.note(A, 'pty-api', { handed: true, taintedNow: true });
     expect(before.mayDrive(A, 'pty-api', true)).toEqual({ ok: false, code: 'tainted' });
 
     const after = new HandReads();
+    after.startFresh(A);
+    after.startFresh(B);
     after.note(A, 'pty-api', { handed: true, taintedNow: false });
     after.noteOtherTaint(A);
     expect(after.mayDrive(A, 'pty-api', true)).toEqual({ ok: false, code: 'tainted' });

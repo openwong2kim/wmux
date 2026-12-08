@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   routineAuthor: undefined as undefined | 'owner',
   handlers: new Map<string, (e: unknown, req: unknown) => Promise<unknown>>(),
   mainSender: true,
+  factoryOn: true,
 }));
 
 vi.mock('electron', () => ({
@@ -25,16 +26,18 @@ vi.mock('../../../factory/wakeTaint', () => ({ runningWakeTainted: () => h.wakeT
 vi.mock('../../../factory/conversationMarks', () => ({ conversationSignedIn: () => h.signedIn, conversationTainted: () => false, setHandReadHooks: () => undefined }));
 vi.mock('../../../factory/routines', () => ({ getRoutineStore: () => ({ get: () => ({ author: h.routineAuthor }) }) }));
 vi.mock('../routine.rpc', () => ({ turnOnOwnerWords: () => h.ownerWords }));
+vi.mock('../../../factory/factorySettings', () => ({ getFactorySettings: () => ({ enabled: h.factoryOn }), onFactorySettingsChanged: () => () => undefined }));
+vi.mock('../../../factory/botStore', () => ({ getBotStore: () => ({ get: (id: string) => (id === 'bot-0a1b2c3d' ? { id, name: 'B', enabled: true } : null) }) }));
 
 import { BOT_HAND_IPC, PANE_SEND_RPC } from '../../../../shared/botHand';
 import { __resetHandForTesting, getHandGrants } from '../../../factory/handGrants';
-import { grantFromWindow, handWakeVerdict, registerHandIpc, registerHandSendRpc } from '../handSend.rpc';
+import { grantFromWindow, handWakeVerdict, paneBypassVerdict, registerHandIpc, registerHandSendRpc } from '../handSend.rpc';
 
 const BOT = 'bot-0a1b2c3d';
 
 beforeEach(() => {
   __resetHandForTesting();
-  Object.assign(h, { wake: { reason: { kind: 'human' } }, wakeTainted: false, signedIn: false, ownerWords: true, routineAuthor: undefined, mainSender: true });
+  Object.assign(h, { wake: { reason: { kind: 'human' } }, wakeTainted: false, signedIn: false, ownerWords: true, routineAuthor: undefined, mainSender: true, factoryOn: true });
   h.handlers.clear();
 });
 afterEach(() => __resetHandForTesting());
@@ -76,6 +79,13 @@ describe('grantFromWindow', () => {
     expect(res).toMatchObject({ ok: true, grant: { panes: [{ ptyId: 'pty-api', level: 'drive', tag: 'api', incarnationId: 'inc-7' }] } });
   });
 
+  it('refuses while bots are off, and for a bot that does not exist', async () => {
+    h.factoryOn = false;
+    expect(await grantFromWindow(req, deps('ws-dev', null))).toMatchObject({ ok: false, code: 'not_authorized' });
+    h.factoryOn = true;
+    expect(await grantFromWindow({ ...req, botId: 'bot-ffffffff' }, deps('ws-dev', null))).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
   it('refuses a pane that is not in the named workspace', async () => {
     expect(await grantFromWindow(req, deps('ws-other', null))).toMatchObject({ ok: false, code: 'not_found' });
   });
@@ -102,5 +112,17 @@ describe('registerHandSendRpc and the grant IPC', () => {
     h.mainSender = true;
     expect(await h.handlers.get(BOT_HAND_IPC.list)!({}, undefined)).toEqual({ ok: true, grants: [] });
     expect(getHandGrants().list()).toEqual([]);
+  });
+});
+
+describe('paneBypassVerdict', () => {
+  const dc = (reply: unknown) => ({ isConnected: true, rpc: async () => { if (reply instanceof Error) throw reply; return reply; } });
+  it('answers only from the daemon\'s row for the pane; anything else is unknown', async () => {
+    expect(await paneBypassVerdict('pty-a', dc({ sessions: [{ id: 'pty-a', liveClaudeBypass: true }] }))).toBe(true);
+    expect(await paneBypassVerdict('pty-a', dc([{ id: 'pty-a' }]))).toBe(false);
+    expect(await paneBypassVerdict('pty-a', dc([{ id: 'pty-b', liveClaudeBypass: true }]))).toBe('unknown');
+    expect(await paneBypassVerdict('pty-a', dc(new Error('down')))).toBe('unknown');
+    expect(await paneBypassVerdict('pty-a', null)).toBe('unknown');
+    expect(await paneBypassVerdict('pty-a', { isConnected: false, rpc: async () => [] })).toBe('unknown');
   });
 });

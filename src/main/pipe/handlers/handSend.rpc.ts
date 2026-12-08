@@ -21,7 +21,8 @@ import { getHandGrants, getHandReads } from '../../factory/handGrants';
 import { deliverHandSend, type HandSendPorts } from '../../factory/handSend';
 import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceFactsFeed';
 import { turnOnOwnerWords } from './routine.rpc';
-import { callerPaneRunsBypass } from '../../worktask/fanoutInheritedMode';
+import { sessionRunsBypassClaude } from '../../worktask/fanoutInheritedMode';
+import type { DaemonClient } from '../../DaemonClient';
 
 type HandSubmit = HandSendPorts['submit'];
 
@@ -58,6 +59,24 @@ export function handBotRefusal(botId: string): string | null {
   return null;
 }
 
+/**
+ * Whether the pane's agent runs with its permission prompts bypassed, from
+ * the daemon's session list (`liveClaudeBypass`). No daemon, an error, or no
+ * row for the pane: 'unknown', which refuses the send. An agent whose mode
+ * the daemon does not report reads as not bypassed (the grant dialog warns).
+ */
+export async function paneBypassVerdict(ptyId: string, dc: Pick<DaemonClient, 'isConnected' | 'rpc'> | null): Promise<boolean | 'unknown'> {
+  if (!dc?.isConnected) return 'unknown';
+  try {
+    const reply = await dc.rpc('daemon.listSessions', {}, { timeoutMs: 2_000 });
+    const rows: unknown[] = Array.isArray(reply) ? reply : Array.isArray((reply as { sessions?: unknown } | null)?.sessions) ? (reply as { sessions: unknown[] }).sessions : [];
+    const row = rows.find((s) => !!s && typeof s === 'object' && (s as { id?: unknown }).id === ptyId);
+    return row ? sessionRunsBypassClaude(row) : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export interface HandSendRpcDeps {
   ports: () => HandSendPorts | null;
 }
@@ -83,6 +102,9 @@ export async function grantFromWindow(
   deps: Pick<FactoryHostDeps, 'getDaemonClient' | 'resolvePtyWorkspace'>,
 ): Promise<HandResult<{ grant: HandGrant }>> {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<HandGrantRequest>;
+  if (!getFactorySettings().enabled) return { ok: false, code: 'not_authorized', message: 'bots are off' };
+  const profile = typeof r.botId === 'string' ? getBotStore()?.get(r.botId) ?? null : null;
+  if (!profile || !profile.enabled || profile.parked) return { ok: false, code: 'not_found', message: 'no such bot that is on' };
   const facts = new Map<string, { live: boolean; incarnationId?: string; tag?: string }>();
   if (Array.isArray(r.panes) && r.panes.length <= HAND_LIMITS.PANES_MAX && typeof r.workspaceId === 'string') {
     const dc = deps.getDaemonClient();
@@ -146,10 +168,7 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
           return !!entry?.mode && entry.mode !== 'off' && entry.approvalPress === true;
         },
         paneWorkspace: (ptyId) => hostDeps.resolvePtyWorkspace(ptyId),
-        bypass: (ptyId) => {
-          const dc = hostDeps.getDaemonClient();
-          return dc?.isConnected ? callerPaneRunsBypass(ptyId, (method, params) => dc.rpc(method, params)) : Promise.resolve(false);
-        },
+        bypass: (ptyId) => paneBypassVerdict(ptyId, hostDeps.getDaemonClient()),
         submit: (ptyId, text, opts): Promise<GatedSubmitResult> => submit(ptyId, text, opts),
       };
     },
