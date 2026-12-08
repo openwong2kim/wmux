@@ -353,6 +353,7 @@ function weeklyMonday(title) {
   const day = WEEKLY_TITLE.exec(title)?.[1];
   if (!day) return null;
   const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null; // e.g. month 13: utcDay would throw
   return utcDay(date) === day && date.getUTCDay() === 1 ? day : null;
 }
 

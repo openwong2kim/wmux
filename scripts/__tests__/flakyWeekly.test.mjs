@@ -375,6 +375,7 @@ describe('closeSupersededIssues', () => {
         { number: 6, title: 'Flaky tests seen outside their PRs\' diffs', author: bot, comments: [] },
         { number: 9, title: `${issueTitle('2026-10-05')} follow-up`, author: bot, comments: [] },
         { number: 10, title: issueTitle('2026-10-07'), author: bot, comments: [] },
+        { number: 12, title: issueTitle('2026-13-01'), author: bot, comments: [] },
         weekly(7, '2026-10-05', { author: person }),
         weekly(8, '2026-09-28', { comments: [{ author: person }] }),
         weekly(2, '2026-09-21', { comments: [{ author: bot }] }),
