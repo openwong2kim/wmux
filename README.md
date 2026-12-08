@@ -187,6 +187,8 @@ npm run make       # build installer
 
 Requires Node 18+ and Python 3.x, plus a native toolchain: VS Build Tools (C++ workload) on Windows — `WMUX_FROM_SOURCE=1 irm …/install.ps1 | iex` auto-installs them — or the Xcode Command Line Tools on macOS (`xcode-select --install`).
 
+The MCP server's browser tools need Node.js 20 or later. An agent that runs the MCP server with an older Node keeps its other wmux tools, and the browser tools answer with an error that names the Node version they need.
+
 ## Contributors
 
 wmux is built in the open. Thanks to everyone who has shipped code, squashed bugs, and translated locales:
