@@ -8,7 +8,8 @@
 // A save is checked field by field (shared/botConnector.ts), against the
 // library (unique name, bots that exist) and against the key store: a stdio
 // command is resolved to an absolute path, a literal that holds a stored key
-// value (or a value typed in the same save) is refused, and a key name that
+// value (or a value typed in the same save) is refused, so is a new argument,
+// URL or env value of a known key shape (named by field), and a key name that
 // bots already use as a plain secret is refused (a connection's keys reach a
 // worker only through the connection). The connection is stored first, then
 // the values typed for its keys, marked as the connection's.
@@ -31,6 +32,7 @@ import {
   type ConnectorView,
 } from '../../../shared/botConnector';
 import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
+import { KEY_RULES } from '../../../shared/secretGuard';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from '../../factory/factoryHost';
 import { ConnectorStore, connectorsFilePath, getConnectorStore, holdsStoredKeyValue, setConnectorStore } from '../../factory/connectorStore';
 import { resolveConnectorCommand, type ResolveCommandDeps } from '../../factory/connectorCommand';
@@ -69,6 +71,32 @@ export function listConnectors(deps: ConnectorIpcDeps): ConnectorListResult {
     connectors: store.list().map((c) => viewOf(c, secrets)),
     ...(refusal ? { cannotStore: { code: refusal.code, message: refusal.message } } : {}),
   };
+}
+
+const looksLikeKey = (text: string): boolean => KEY_RULES.some(([, re]) => re.test(text));
+const UNDER_KEYS = 'Add it under Keys instead, so it is stored encrypted.';
+
+/** A known key shape (KEY_RULES only, not the random rule) in an argument,
+ *  the URL or a plain env value that is new against the prior record. The
+ *  refusal names the field, never the value. */
+function keyShapedFieldRefusal(c: Pick<Connector, 'stdio' | 'remote'>, prior: Connector | null): { field: string; message: string } | null {
+  if (c.stdio) {
+    // Compared trimmed on both sides: a legacy record may hold an argument
+    // with spaces the shape check now trims, and it is still not new.
+    const before = new Set((prior?.stdio?.args ?? []).map((a) => a.trim()));
+    const i = c.stdio.args.findIndex((a) => !before.has(a.trim()) && looksLikeKey(a));
+    if (i >= 0) return { field: 'args', message: `Argument ${i + 1} looks like a key. ${UNDER_KEYS}` };
+    for (const [k, v] of Object.entries(c.stdio.env)) {
+      if (prior?.stdio?.env[k]?.trim() === v.trim() || !looksLikeKey(v)) continue;
+      // A name that is itself key-shaped is never echoed.
+      const name = looksLikeKey(k) ? 'An environment variable' : k;
+      return { field: 'env', message: `${name}'s value looks like a key. ${UNDER_KEYS}` };
+    }
+  }
+  if (c.remote && c.remote.url !== prior?.remote?.url && looksLikeKey(c.remote.url)) {
+    return { field: 'url', message: `The URL holds what looks like a key. ${UNDER_KEYS}` };
+  }
+  return null;
 }
 
 export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promise<ConnectorSaveResult> {
@@ -128,6 +156,8 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
       return { ok: false, code: 'invalid', field: 'connection', message: 'A field holds a key\'s value. Add it under Keys instead, so it is stored encrypted.' };
     }
   }
+  const keyShaped = keyShapedFieldRefusal(c, prior);
+  if (keyShaped) return { ok: false, code: 'invalid', ...keyShaped };
 
   const saved = store.save(c);
   if (!saved.ok) return { ok: false, code: saved.field === 'store' ? 'store_unreadable' : 'invalid', field: saved.field, message: saved.message };
