@@ -173,6 +173,23 @@ describe('inbox handlers', () => {
       expect(after.ok && after.items.filter((i) => i.kind === 'item').map((i) => [i.read, i.snoozed])).toEqual([[false, false], [false, true]]);
     });
 
+    it('keeps an archived stale item gone past the mark TTL until it changes', async () => {
+      const DAY = 86_400_000;
+      workItems = [item({ n: 1, status: 'working', updatedAt: NOW - 6 * DAY })];
+      const h = make();
+      expect(await h.mark(e, { patches: [{ key: 'item:bot-a:1', op: 'archive' }] })).toMatchObject({ ok: true, results: [{ ok: true }] });
+      const keys = async () => { const r = await h.list(e); return r.ok ? r.items.filter((i) => i.kind === 'item').map((i) => i.key) : null; };
+      expect(await keys()).toEqual([]);
+      now = NOW + 31 * DAY;
+      expect(await keys()).toEqual([]);
+      expect(store.all()).toEqual({});
+      // The bot moves it on: a new time and signature, so it is news again.
+      workItems = [item({ n: 1, status: 'waiting', revision: 5, updatedAt: now - 10 })];
+      expect(await keys()).toEqual(['item:bot-a:1']);
+      const back = await h.list(e);
+      expect(back.ok && back.items.find((i) => i.key === 'item:bot-a:1')?.read).toBe(false);
+    });
+
     it('refuses the key of an item that is not listed: waiting on the owner, moving, closed or unknown', async () => {
       workItems = [item({ n: 1, status: 'needs_you', links: [{ kind: 'ask', id: 'h-1' }] }), item({ n: 2, status: 'working' }), item({ n: 3, status: 'done', closedAt: NOW - 10 })];
       const keys = ['item:bot-a:1', 'item:bot-a:2', 'item:bot-a:3', 'item:bot-a:9', 'item:bot-z:1'];

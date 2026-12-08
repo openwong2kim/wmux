@@ -14,9 +14,10 @@
 //   queued says nothing of whether that run started.
 // - News: a bot's open work items that wait on something else or have gone
 //   stale (shared/botWorkItem.ts), keyed `item:<botId>:<n>`. One that waits
-//   on the owner (`needs_you`) is not listed here. Such an item leaves when
-//   the bot or the owner moves it on, so no age limit applies: at most
-//   WORK_ITEM_LIMITS.open per bot are open.
+//   on the owner (`needs_you`) is not listed here. Its row ages out once its
+//   time is older than INBOX_LIMITS.MARK_TTL_MS, as long as an owner's mark
+//   on it lasts, so an archived or snoozed item never comes back unchanged;
+//   a change gives it a new time and it comes back as new.
 //
 // While Bots is off nothing is listed: nothing on the Bots page can be
 // answered then, and its badge counts nothing either.
@@ -165,7 +166,7 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
     }
     for (const item of workItems) {
       const news = workItemNews(item, now);
-      if (!news) continue;
+      if (!news || now - news.at > INBOX_LIMITS.MARK_TTL_MS) continue;
       out.push({
         key: inboxKey.item(bot.id, item.n),
         kind: 'item',

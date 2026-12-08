@@ -133,9 +133,11 @@ describe('inboxItems: work items', () => {
     expect(items).toEqual([]);
   });
 
-  it('keeps listing a stale item past the news age limit', () => {
-    const { items } = inboxItems(ports({ workItems: () => [item({ status: 'working', updatedAt: NOW - 45 * DAY })] }));
-    expect(items).toHaveLength(1);
+  it('ages an item\'s row out once its time is older than a mark lasts', () => {
+    // Stale since NOW - 25 days: still listed. Since NOW - 31 days: gone.
+    expect(inboxItems(ports({ workItems: () => [item({ status: 'working', updatedAt: NOW - 30 * DAY })] })).items).toHaveLength(1);
+    expect(inboxItems(ports({ workItems: () => [item({ status: 'working', updatedAt: NOW - 36 * DAY })] })).items).toEqual([]);
+    expect(inboxItems(ports({ workItems: () => [item({ status: 'waiting', waitingOn: 'CI', updatedAt: NOW - 36 * DAY })] })).items).toEqual([]);
   });
 
   it('still lists one bot\'s items when another bot\'s look around store is not running', () => {
