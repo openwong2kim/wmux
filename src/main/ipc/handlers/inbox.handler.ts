@@ -9,6 +9,7 @@ import type { BrowserWindow } from 'electron';
 import type { InboxItem, InboxListResult, InboxMark, InboxMarkResult, InboxRow } from '../../../shared/inbox';
 import { inboxKeyKind, inboxMarkState, parseInboxPatches } from '../../../shared/inbox';
 import { getBotStore } from '../../factory/botStore';
+import { getBotWorkItemStore } from '../../factory/botWorkItems';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getInboxMarks, type InboxMarkStore } from '../../factory/inboxMarks';
 import { inboxItems, type InboxSourcePorts } from '../../factory/inboxSources';
@@ -33,6 +34,7 @@ function defaultInboxSources(): InboxSourcePorts {
     bots: () => getBotStore()?.list() ?? null,
     cards: (workspaceId, match) => getRoomWriter()?.ownerCards(workspaceId, match) ?? null,
     suggestions: (botId) => (lookAroundLoaded() ? getLookAround()?.suggestions(botId) ?? null : null),
+    workItems: (botId) => getBotWorkItemStore()?.read(botId)?.items ?? null,
     now: Date.now,
   };
 }

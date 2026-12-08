@@ -307,9 +307,11 @@ export class BotWorkItemStore {
     if (!file) return null;
     let parsed: WorkItemsFile | null;
     try {
-      parsed = fs.existsSync(file) ? parseWorkItems(JSON.parse(fs.readFileSync(file, 'utf8'))) : empty();
-    } catch {
-      parsed = null;
+      parsed = parseWorkItems(JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (err) {
+      // No file yet is an empty list; any other failure (a directory it
+      // cannot search, say) is unreadable, not empty.
+      parsed = (err as NodeJS.ErrnoException).code === 'ENOENT' ? empty() : null;
     }
     if (!parsed) return null;
     this.cache.set(botId, parsed);

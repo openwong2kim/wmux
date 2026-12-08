@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile } from '../../../../shared/bot';
+import type { WorkItem } from '../../../../shared/botWorkItem';
 import type { RoomCard } from '../../../../shared/room';
 import type { FactoryRpcModule } from '../../../factory/factoryHost';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
@@ -29,16 +30,20 @@ describe('inbox handlers', () => {
   let cards: RoomCard[] = [];
   let factoryOn = true;
   let writerUp = true;
+  let bots = ['bot-a'];
+  let workItems: WorkItem[] | null = [];
+  let now = NOW;
   const question = { version: 1, id: 'c-q', seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'question', state: 'open', at: NOW - 100, actor: { kind: 'bot', workspaceId: 'ws-1', botId: 'bot-a' }, title: 'Which branch?' } as RoomCard;
   const notStarted = { version: 1, id: 'c-r', seq: 2, workspaceId: 'ws-1', threadId: 'general', kind: 'routine', at: NOW - 50, actor: { kind: 'system' }, title: "Couldn't start: nightly", refs: { routineId: 'r-abcdefgh', botId: 'bot-a' } } as RoomCard;
   const make = () => createInboxHandlers(() => null, {
     marks: () => store,
     sources: {
       factoryOn: () => factoryOn,
-      bots: () => [{ id: 'bot-a', workspaceId: 'ws-1' } as unknown as BotProfile],
+      bots: () => bots.map((id) => ({ id, workspaceId: 'ws-1' }) as unknown as BotProfile),
       cards: (_ws, match) => (writerUp ? { cards: cards.filter(match), whole: true } : null),
       suggestions: () => [],
-      now: () => NOW,
+      workItems: (botId) => (botId === 'bot-a' ? workItems : []),
+      now: () => now,
     },
   });
 
@@ -48,6 +53,9 @@ describe('inbox handlers', () => {
     cards = [question, notStarted];
     factoryOn = true;
     writerUp = true;
+    bots = ['bot-a'];
+    workItems = [];
+    now = NOW;
     sender.main = true;
   });
   afterEach(async () => {
@@ -127,6 +135,83 @@ describe('inbox handlers', () => {
     const again = new InboxMarkStore({ file: path.join(dir, 'inbox-marks.json') });
     again.load();
     expect(again.all()).toEqual({ 'a2a:task-1': { at: NOW, snoozeSig: 'input-required:1' } });
+  });
+
+  describe('work items', () => {
+    const item = (over: Partial<WorkItem>): WorkItem => ({
+      n: 1, title: 'Rewrite the build', status: 'waiting', waitingOn: 'CI', revision: 4, links: [], createdAt: NOW - 1000, updatedAt: NOW - 500, events: [], ...over,
+    });
+
+    it('snoozes a waiting item until it changes, and wakes it when its status or revision moves', async () => {
+      workItems = [item({})];
+      const h = make();
+      expect(await h.mark(e, { patches: [{ key: 'item:bot-a:1', op: 'snooze' }] })).toEqual({ ok: true, results: [{ key: 'item:bot-a:1', ok: true }] });
+      expect(store.all()['item:bot-a:1']).toMatchObject({ snoozeSig: 'waiting:4' });
+      const snoozed = await h.list(e);
+      expect(snoozed.ok && snoozed.items.find((i) => i.key === 'item:bot-a:1')?.snoozed).toBe(true);
+      workItems = [item({ revision: 5, updatedAt: NOW - 100 })];
+      const woke = await h.list(e);
+      expect(woke.ok && woke.items.find((i) => i.key === 'item:bot-a:1')).toMatchObject({ snoozed: false, read: false });
+    });
+
+    it('reads and archives an item as news', async () => {
+      workItems = [item({})];
+      const h = make();
+      await h.mark(e, { patches: [{ key: 'item:bot-a:1', op: 'archive' }] });
+      const listed = await h.list(e);
+      expect(listed.ok && listed.items.map((i) => i.key)).not.toContain('item:bot-a:1');
+    });
+
+    it('reads a read waiting item as new once it goes stale, keeping a snooze until it changes', async () => {
+      workItems = [item({ n: 1 }), item({ n: 2 })];
+      const h = make();
+      await h.mark(e, { patches: [{ key: 'item:bot-a:1', op: 'read' }, { key: 'item:bot-a:2', op: 'snooze' }] });
+      const before = await h.list(e);
+      expect(before.ok && before.items.filter((i) => i.kind === 'item').map((i) => [i.read, i.snoozed])).toEqual([[true, false], [false, true]]);
+      now = NOW + 6 * 86_400_000;
+      const after = await h.list(e);
+      expect(after.ok && after.items.filter((i) => i.kind === 'item').map((i) => [i.read, i.snoozed])).toEqual([[false, false], [false, true]]);
+    });
+
+    it('keeps an archived stale item gone past the mark TTL until it changes', async () => {
+      const DAY = 86_400_000;
+      workItems = [item({ n: 1, status: 'working', updatedAt: NOW - 6 * DAY })];
+      const h = make();
+      expect(await h.mark(e, { patches: [{ key: 'item:bot-a:1', op: 'archive' }] })).toMatchObject({ ok: true, results: [{ ok: true }] });
+      const keys = async () => { const r = await h.list(e); return r.ok ? r.items.filter((i) => i.kind === 'item').map((i) => i.key) : null; };
+      expect(await keys()).toEqual([]);
+      now = NOW + 31 * DAY;
+      expect(await keys()).toEqual([]);
+      expect(store.all()).toEqual({});
+      // The bot moves it on: a new time and signature, so it is news again.
+      workItems = [item({ n: 1, status: 'waiting', revision: 5, updatedAt: now - 10 })];
+      expect(await keys()).toEqual(['item:bot-a:1']);
+      const back = await h.list(e);
+      expect(back.ok && back.items.find((i) => i.key === 'item:bot-a:1')?.read).toBe(false);
+    });
+
+    it('refuses the key of an item that is not listed: waiting on the owner, moving, closed or unknown', async () => {
+      workItems = [item({ n: 1, status: 'needs_you', links: [{ kind: 'ask', id: 'h-1' }] }), item({ n: 2, status: 'working' }), item({ n: 3, status: 'done', closedAt: NOW - 10 })];
+      const keys = ['item:bot-a:1', 'item:bot-a:2', 'item:bot-a:3', 'item:bot-a:9', 'item:bot-z:1'];
+      const marked = await make().mark(e, { patches: keys.map((key) => ({ key, op: 'snooze' })) });
+      expect(marked).toEqual({ ok: true, results: keys.map((key) => ({ key, ok: false, code: 'not_found' })) });
+      expect(store.all()).toEqual({});
+    });
+
+    it('prunes an item\'s mark once it leaves or its bot is removed, but not while the items cannot be read', async () => {
+      workItems = [item({ n: 1 }), item({ n: 2 })];
+      const h = make();
+      await h.mark(e, { patches: [{ key: 'item:bot-a:1', op: 'read' }, { key: 'item:bot-a:2', op: 'snooze', until: NOW + 60_000 }] });
+      workItems = null;
+      await h.list(e);
+      expect(Object.keys(store.all()).sort()).toEqual(['item:bot-a:1', 'item:bot-a:2']);
+      workItems = [item({ n: 2 })];
+      await h.list(e);
+      expect(Object.keys(store.all())).toEqual(['item:bot-a:2']);
+      bots = [];
+      await h.list(e);
+      expect(store.all()).toEqual({});
+    });
   });
 
   it('registers a factory module with no pipe method, which starts the store', async () => {

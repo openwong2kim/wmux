@@ -17,7 +17,8 @@
 //   never read or archived here; it leaves once its source closes it.
 //   Snooze hides it from the inbox only: its source still counts it.
 // - news is something to look at: a routine that could not start, a look
-//   around suggestion. It can be read, re-marked unread, archived, snoozed.
+//   around suggestion, a bot's work item that waits on something else or
+//   has gone stale. It can be read, re-marked unread, archived, snoozed.
 //
 // A mark is against the item's `at`: news that changes later (a newer `at`)
 // reads as unread again and comes back from the archive. "Until it changes"
@@ -42,14 +43,16 @@ export const INBOX_LIMITS = {
 } as const;
 
 /** `card`: a bot card that waits on the owner. `routine`: a routine's
- *  "Couldn't start" card. `look`: a look around suggestion. `a2a`: an A2A
+ *  "Couldn't start" card. `look`: a look around suggestion. `item`: a bot's
+ *  work item that is waiting or stale (shared/botWorkItem.ts). `a2a`: an A2A
  *  task waiting on input (the renderer's own source; main keeps its marks). */
-export type InboxItemKind = 'card' | 'routine' | 'look' | 'a2a';
+export type InboxItemKind = 'card' | 'routine' | 'look' | 'item' | 'a2a';
 
 /** Where opening the item goes. */
 export type InboxTarget =
   | { kind: 'card'; workspaceId: string; threadId: string; cardId: string }
   | { kind: 'look'; botId: string; suggestionId: string }
+  | { kind: 'item'; botId: string; n: number }
   | { kind: 'task'; taskId: string };
 
 export interface InboxItem {
@@ -113,10 +116,11 @@ export const inboxKey = {
   card: (workspaceId: string, cardId: string): string => `card:${workspaceId}:${cardId}`,
   routine: (workspaceId: string, cardId: string): string => `routine:${workspaceId}:${cardId}`,
   look: (botId: string, suggestionId: string): string => `look:${botId}:${suggestionId}`,
+  item: (botId: string, n: number): string => `item:${botId}:${n}`,
   a2a: (taskId: string): string => `a2a:${taskId}`,
 };
 
-const KEY_RE = /^(card|routine|look|a2a):[^\s]+$/;
+const KEY_RE = /^(card|routine|look|item|a2a):[^\s]+$/;
 
 /** The kind a key names, or null when it is not an inbox key. Pure. */
 export function inboxKeyKind(key: string): InboxItemKind | null {
