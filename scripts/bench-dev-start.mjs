@@ -35,9 +35,29 @@ const MODES = {
   after: { build: ['node scripts/dev-build.mjs'], env: { WMUX_DEV_NO_WARMUP: '0' } },
 };
 
+// The dev daemon and MCP broker outlive the window and run from dist/, which
+// Windows then refuses to delete. Only processes started from this checkout
+// match, so an installed wmux is left alone.
+function stopDevProcesses() {
+  if (!windows) return;
+  const prefix = join(root, 'dist').replaceAll("'", "''");
+  const script = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne ${process.pid} -and $_.CommandLine -and `
+    + `$_.CommandLine.Replace('/', '\\').IndexOf('${prefix}\\', [StringComparison]::OrdinalIgnoreCase) -ge 0 } | `
+    + 'ForEach-Object { Write-Output "stopping $($_.Name) $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force }';
+  spawnSync('powershell', ['-NoProfile', '-Command', script], { stdio: 'inherit' });
+}
+
+function remove(dir) {
+  try {
+    rmSync(join(root, dir), { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (error) {
+    throw new Error(`cannot delete ${dir}: close dev wmux, and any terminal or editor open inside it (${error.code})`);
+  }
+}
+
 function clean() {
-  for (const dir of ['dist', '.vite', 'node_modules/.vite']) rmSync(join(root, dir), { recursive: true, force: true });
-  rmSync(join(root, 'core/wmux-term/dist'), { recursive: true, force: true });
+  stopDevProcesses();
+  for (const dir of ['dist', '.vite', 'node_modules/.vite', 'core/wmux-term/dist']) remove(dir);
   sh('cargo clean --manifest-path core/wmux-term/Cargo.toml', {});
 }
 
