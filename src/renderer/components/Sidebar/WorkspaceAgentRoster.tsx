@@ -502,7 +502,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
               ? (exited ? t('roster.recoverAction') : t('roster.unstashAction'))
               : undefined;
             const stashedAgo = row.stashedAt ? timeAgo(row.stashedAt) : undefined;
-            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, stashedAgo, detail, verb]
+            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, treePaused ? t('paneTree.label') : stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, stashedAgo, detail, verb]
               .filter(Boolean)
               .join(', ');
             const rowTaskIds = firstRowOfPane.get(row.paneId) === index ? taskSplit.byPane.get(row.paneId) : undefined;

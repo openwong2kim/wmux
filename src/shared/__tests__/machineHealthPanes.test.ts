@@ -26,6 +26,9 @@ describe('pane trees on the machine-health snapshot', () => {
     expect(withPaneTrees(critical, t, 1_001 + MACHINE_HEALTH_PANES_STALE_MS).panes).toBeUndefined();
     expect(withPaneTrees(critical, trees([]), 1_000).panes).toBeUndefined();
     expect(withPaneTrees({ ...critical, panes: t }, null, 1_000).panes).toBeUndefined();
+    // A later sample that could not read the table keeps old panes: aged by their read.
+    const kept = { ...t, sampledAt: 1_000 + MACHINE_HEALTH_PANES_STALE_MS, panesReadAt: 1_000 };
+    expect(withPaneTrees(critical, kept, 1_001 + MACHINE_HEALTH_PANES_STALE_MS).panes).toBeUndefined();
   });
 
   it('leads with the pane only when its tree is the largest holder of all', () => {

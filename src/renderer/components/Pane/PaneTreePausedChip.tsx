@@ -154,7 +154,7 @@ export default function PaneTreePausedChip({ ptyId, readOnly = false }: {
         <button
           ref={btnRef}
           type="button"
-          className={`${FOCUS_RING} flex items-center gap-1 min-w-0 px-1 h-6 rounded-[var(--chip-radius)] hover:bg-[var(--selection-hover)]`}
+          className={`${FOCUS_RING} flex items-center gap-1 min-w-0 px-1 h-6 rounded-[var(--chip-radius)] hover:bg-[var(--selection-hover)] hover:[--text-muted:var(--text-subtle)]`}
           title={title}
           aria-label={`${t('paneTree.openCard')}: ${label}`}
           aria-haspopup="dialog"

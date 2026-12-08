@@ -96,6 +96,9 @@ export function fileStore(dir: string): PausedTreeStore {
 
 export class PaneTreePauses {
   private readonly records = new Map<string, PausedRecord>();
+  /** Panes whose pause was announced (onChange): a record a pause still in
+   *  progress put down before its write is not listed until then. */
+  private readonly announced = new Set<string>();
   /** What an earlier daemon left paused and could not be ended at start: kept
    *  in the file so the next start tries again, never a pane's pause. */
   private leftovers: PausedRecord[] = [];
@@ -122,7 +125,7 @@ export class PaneTreePauses {
 
   /** Every paused pane, for the app's list after it (re)connects. */
   list(): Array<{ sessionId: string; at: number; by?: 'auto' }> {
-    return [...this.records.values()].map((r) => ({ sessionId: r.sessionId, at: r.at, ...(r.by ? { by: r.by } : {}) }));
+    return [...this.records.values()].filter((r) => this.announced.has(r.sessionId)).map((r) => ({ sessionId: r.sessionId, at: r.at, ...(r.by ? { by: r.by } : {}) }));
   }
 
   /** Serialized writes of the whole set, so an older write never lands last.
@@ -140,6 +143,8 @@ export class PaneTreePauses {
   private set(sessionId: string, record: PausedRecord | null, reason?: 'resumed' | 'stopped' | 'ended'): void {
     if (record) this.records.set(sessionId, record);
     else this.records.delete(sessionId);
+    if (record) this.announced.add(sessionId);
+    else this.announced.delete(sessionId);
     try { this.deps.onChange?.(sessionId, record ? { at: record.at, ...(record.by ? { by: record.by } : {}) } : null, reason); } catch { /* best-effort */ }
   }
 

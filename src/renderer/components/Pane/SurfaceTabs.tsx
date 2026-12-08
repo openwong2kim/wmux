@@ -1462,7 +1462,8 @@ export default function SurfaceTabs({
         cwd={surfaces.find((sf) => sf.id === activeSurfaceId)?.cwd}
       />
       <ProviderWaitChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} />
-      <PaneTreePausedChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
+      {/* Keyed by pane session: an open card or Stop confirmation never carries over to another tab. */}
+      <PaneTreePausedChip key={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId ?? ''} ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
       <AgentStallChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
       <SiblingCollisionChip workspace={workspace} paneId={paneId} readOnly={readOnly} />
       <PaneFenceChip surface={surfaces.find((sf) => sf.id === activeSurfaceId)} />

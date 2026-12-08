@@ -33,6 +33,9 @@ export interface PaneTreeUsageSnapshot {
   /** Largest first, at most PANE_TREE_TOP_COUNT. Empty while pressure is normal. */
   panes: PaneTreeUsage[];
   sampledAt: number;
+  /** When `panes` were last read: earlier than `sampledAt` when this sample's
+   *  table could not be read and the last panes were kept. */
+  panesReadAt?: number;
 }
 
 /** Daemon RPCs that pause, resume and stop one pane's tree. First-party only

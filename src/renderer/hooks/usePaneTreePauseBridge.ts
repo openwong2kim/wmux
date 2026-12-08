@@ -9,14 +9,20 @@ export function usePaneTreePauseBridge(): void {
     const api = window.electronAPI?.paneTree;
     if (!api) return; // older preload bundles do not expose this channel
 
+    // Panes changed by an event while a list() was out keep that event's state.
+    let seq = 0;
+    const changedAt = new Map<string, number>();
     const hydrate = () => {
+      const begin = seq;
       void api.list().then((entries) => {
-        useStore.getState().hydratePaneTreePaused(Array.isArray(entries) ? entries : []);
+        const keep = new Set([...changedAt].filter(([, at]) => at > begin).map(([id]) => id));
+        useStore.getState().hydratePaneTreePaused(Array.isArray(entries) ? entries : [], keep);
       }).catch(() => { /* best-effort — the next daemon:connected retries */ });
     };
     hydrate();
     const offConnected = window.electronAPI.daemon?.onConnected?.(hydrate);
     const offChanged = api.onChanged(({ ptyId, paused }) => {
+      changedAt.set(ptyId, ++seq);
       useStore.getState().setPaneTreePaused(ptyId, paused);
     });
     return () => {

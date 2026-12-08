@@ -16,10 +16,11 @@ import { IPC } from '../../../shared/constants';
 import type { DaemonClient } from '../../DaemonClient';
 import { parsePaneTreeAct, registerPaneTreeHandlers } from '../paneTrees.handler';
 
+type Entry = { sessionId: string; at: number; by?: 'auto' };
 function setup() {
   const daemon = Object.assign(new EventEmitter(), {
     paneTreeAct: vi.fn(async () => ({ ok: true as const })),
-    listPausedTrees: vi.fn(async () => [{ sessionId: 's1', at: 5, by: 'auto' as const }]),
+    listPausedTrees: vi.fn(async (): Promise<Entry[] | null> => [{ sessionId: 's1', at: 5, by: 'auto' }]),
   });
   const win = { isDestroyed: () => false, webContents: { send: (ch: string, payload: unknown) => { sent.push([ch, payload]); } } };
   const onTrees = vi.fn();
@@ -57,5 +58,31 @@ describe('pane tree acts from the renderer', () => {
     daemon.emit('treePaused:changed', { sessionId: 's1', data: { paused: null, reason: 'resumed' } });
     expect(sent.at(-1)).toEqual([IPC.PANE_TREE_PAUSED_CHANGED, { ptyId: 's1', paused: null }]);
     expect(await handlers.get(IPC.PANE_TREE_PAUSED_LIST)!({})).toEqual([{ ptyId: 's1', paused: { at: 5, by: 'auto', bytes: 300, count: 4 } }]);
+  });
+
+  it('keeps a pause event that lands while the list is read, and the set when the read fails', async () => {
+    const { daemon } = setup();
+    let release: (v: Entry[]) => void = () => undefined;
+    daemon.listPausedTrees.mockImplementationOnce(() => new Promise<Entry[]>((r) => { release = r; }));
+    const pending = handlers.get(IPC.PANE_TREE_PAUSED_LIST)!({}) as Promise<unknown>;
+    daemon.emit('treePaused:changed', { sessionId: 's2', data: { paused: { at: 7 } } });
+    daemon.emit('treePaused:changed', { sessionId: 's1', data: { paused: null, reason: 'resumed' } });
+    release([{ sessionId: 's1', at: 5 }]);
+    expect(await pending).toEqual([{ ptyId: 's2', paused: { at: 7 } }]);
+    daemon.listPausedTrees.mockResolvedValueOnce(null);
+    expect(await handlers.get(IPC.PANE_TREE_PAUSED_LIST)!({})).toEqual([{ ptyId: 's2', paused: { at: 7 } }]);
+  });
+
+  it('reads the list again after the events resubscribe, pushing removals', async () => {
+    const { daemon } = setup();
+    daemon.emit('treePaused:changed', { sessionId: 's9', data: { paused: { at: 1 } } });
+    daemon.listPausedTrees.mockResolvedValueOnce([{ sessionId: 's1', at: 5 }]);
+    sent.length = 0;
+    daemon.emit('events:resubscribed');
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5_000 });
+    expect(sent).toEqual([
+      [IPC.PANE_TREE_PAUSED_CHANGED, { ptyId: 's9', paused: null }],
+      [IPC.PANE_TREE_PAUSED_CHANGED, { ptyId: 's1', paused: { at: 5 } }],
+    ]);
   });
 });

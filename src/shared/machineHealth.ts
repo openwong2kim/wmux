@@ -43,7 +43,8 @@ export const MACHINE_HEALTH_PANES_STALE_MS = 40_000;
 export function withPaneTrees(s: MachineHealthSnapshot, trees: PaneTreeUsageSnapshot | null, now: number): MachineHealthSnapshot {
   const base: MachineHealthSnapshot = { ...s };
   delete base.panes;
-  if (!trees || trees.panes.length === 0 || now - trees.sampledAt > MACHINE_HEALTH_PANES_STALE_MS) return base;
+  // Aged by the last tree read that worked, not the last attempt.
+  if (!trees || trees.panes.length === 0 || now - (trees.panesReadAt ?? trees.sampledAt) > MACHINE_HEALTH_PANES_STALE_MS) return base;
   return { ...base, panes: { metric: trees.metric, panes: trees.panes, sampledAt: trees.sampledAt } };
 }
 

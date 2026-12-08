@@ -252,4 +252,11 @@ describe('spawn gate', () => {
     expect(await setMachineHealthAutoPause('off', dir)).toBe('off');
     expect(loadMachineHealthSpawnPolicy(dir)).toBe('hold');
   });
+
+  it('keeps both fields when the two settings are saved at once', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-both-'));
+    fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ spawnPolicy: 'warn', autoPause: 'off' }));
+    await Promise.all([setMachineHealthSpawnPolicy('hold', dir), setMachineHealthAutoPause('pause-top', dir)]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'machine-health.json'), 'utf8'))).toEqual({ spawnPolicy: 'hold', autoPause: 'pause-top' });
+  });
 });

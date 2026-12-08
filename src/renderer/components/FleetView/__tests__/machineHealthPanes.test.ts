@@ -52,4 +52,12 @@ describe('paused pane slice', () => {
     expect(Object.keys(s.getState().paneTreePaused)).toEqual(['s2']);
     expect(pausedChipSize(s.getState().paneTreePaused['s2'])).toBeNull();
   });
+
+  it('keeps a pane changed while the list was out', () => {
+    const s = store();
+    s.getState().setPaneTreePaused('s1', null);
+    s.getState().setPaneTreePaused('s3', { at: 3 });
+    s.getState().hydratePaneTreePaused([{ ptyId: 's1', paused: { at: 1 } }, { ptyId: 's2', paused: { at: 2 } }], new Set(['s1', 's3']));
+    expect(Object.keys(s.getState().paneTreePaused).sort()).toEqual(['s2', 's3']);
+  });
 });

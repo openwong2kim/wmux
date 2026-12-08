@@ -278,7 +278,10 @@ export class DaemonClient extends EventEmitter {
   async resubscribeEvents(): Promise<boolean> {
     const generation = ++this.eventHandshakeGeneration;
     try {
-      return await this.runEventHandshakeWithRetry(generation, () => undefined);
+      const subscribed = await this.runEventHandshakeWithRetry(generation, () => undefined);
+      // State pushed only as events (paused pane trees) is read again by its owner.
+      if (subscribed) this.emit('events:resubscribed');
+      return subscribed;
     } catch (err) {
       console.warn(
         `[lifecycle] DaemonClient event resubscribe threw: ${err instanceof Error ? err.message : String(err)}`,
@@ -1400,15 +1403,21 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
-  /** Paused pane trees (shared/paneTreeUsage); empty when the daemon is unreachable or predates them. */
-  async listPausedTrees(): Promise<PaneTreePausedEntry[]> {
-    if (!this.isConnected) return [];
-    try {
-      const response = await this.rpc(PANE_TREE_RPC.list, {}) as { paused?: unknown };
-      return Array.isArray(response.paused) ? response.paused as PaneTreePausedEntry[] : [];
-    } catch {
-      return [];
+  /** Paused pane trees (shared/paneTreeUsage). Empty from a daemon that
+   *  predates the list; null when it could not be read (not connected, or
+   *  three failed tries), so the caller keeps what it has. */
+  async listPausedTrees(): Promise<PaneTreePausedEntry[] | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.isConnected) return null;
+      try {
+        const response = await this.rpc(PANE_TREE_RPC.list, {}) as { ok?: unknown; paused?: unknown };
+        if (response.ok === true && Array.isArray(response.paused)) return response.paused as PaneTreePausedEntry[];
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Unknown method')) return [];
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, 250 * (attempt + 1)).unref?.(); });
     }
+    return null;
   }
 
   /** Pause, resume or stop one pane's tree (first-party only on the daemon). */

@@ -22,8 +22,9 @@ export interface PaneTreePauseSlice {
   paneTreePaused: Record<string, PaneTreePausedInfo>;
   /** Set or replace one pane's pause; `null` clears it. */
   setPaneTreePaused: (ptyId: string, info: PaneTreePausedInfo | null) => void;
-  /** Replace the whole map from a `list()` snapshot (drops stale ptyIds). */
-  hydratePaneTreePaused: (entries: ReadonlyArray<{ ptyId: string; paused: PaneTreePausedInfo }>) => void;
+  /** Replace the whole map from a `list()` snapshot (drops stale ptyIds),
+   *  except the panes in `keep`, changed since the list was asked for. */
+  hydratePaneTreePaused: (entries: ReadonlyArray<{ ptyId: string; paused: PaneTreePausedInfo }>, keep?: ReadonlySet<string>) => void;
 }
 
 export const createPaneTreePauseSlice: StateCreator<
@@ -39,10 +40,14 @@ export const createPaneTreePauseSlice: StateCreator<
     else if (draft.paneTreePaused[ptyId]) delete draft.paneTreePaused[ptyId];
   }),
 
-  hydratePaneTreePaused: (entries) => set((draft: StoreState) => {
+  hydratePaneTreePaused: (entries, keep) => set((draft: StoreState) => {
     const next: Record<string, PaneTreePausedInfo> = {};
     for (const entry of entries) {
-      if (entry && typeof entry.ptyId === 'string' && entry.paused && typeof entry.paused.at === 'number') next[entry.ptyId] = entry.paused;
+      if (entry && typeof entry.ptyId === 'string' && !keep?.has(entry.ptyId) && entry.paused && typeof entry.paused.at === 'number') next[entry.ptyId] = entry.paused;
+    }
+    for (const id of keep ?? []) {
+      const current = draft.paneTreePaused[id];
+      if (current) next[id] = current;
     }
     draft.paneTreePaused = next;
   }),
