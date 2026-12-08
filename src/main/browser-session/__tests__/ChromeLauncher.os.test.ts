@@ -109,6 +109,8 @@ describe('ChromeLauncher', () => {
     expect(args).toContain('--disable-blink-features=AutomationControlled');
     // Without it Chrome drops cookies that carry no expiry on every restart.
     expect(args).toContain('--restore-last-session');
+    // Built-in extension workers attach with no browser context.
+    expect(args).toContain('--disable-component-extensions-with-background-pages');
   });
 
   describe('a Chrome that is slow to start', () => {

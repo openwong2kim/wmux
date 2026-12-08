@@ -2805,6 +2805,10 @@ export class ChromeLauncher implements ChromeBackendClient {
         '--disable-blink-features=AutomationControlled',
         '--no-first-run',
         '--no-default-browser-check',
+        // No built-in extensions that run a background worker. Their workers
+        // attach to a CDP client with no browser context; the client's
+        // connection has no use for them.
+        '--disable-component-extensions-with-background-pages',
         // Chrome drops cookies without an expiry (sign-ins without "stay signed
         // in") on every start that neither restores the last session nor
         // follows a crash. The flag is the startup choice "continue where you

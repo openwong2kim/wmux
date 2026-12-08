@@ -137,7 +137,7 @@
     "node-pty": "1.2.0-beta.17",
     "onnxruntime-web": "1.30.0",
     "pdfjs-dist": "6.3.289",
-    "playwright-core": "^1.58.2",
+    "playwright-core": "^1.65.1",
     "qrcode-generator": "2.0.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",

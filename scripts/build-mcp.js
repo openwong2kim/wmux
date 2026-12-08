@@ -15,11 +15,11 @@ const { buildPlaywrightChunk } = require('./lib/playwright-chunk.cjs');
  *                         (require path computed at runtime, so esbuild can't
  *                         re-inline it).
  *
- * playwright-core uses require.resolve("../../../package.json") to find its
- * root directory. In a single-file bundle, this relative path breaks.
- * Since we only use connectOverCDP (never launch browsers), we patch the
- * bundled output to stub the resolve with inline package metadata — the
- * patch now applies to the CHUNK (where the library lives).
+ * playwright-core reads package.json and browsers.json from its package root
+ * (`__dirname/..`). In a single-file bundle, that path breaks. Since we only
+ * use connectOverCDP (never launch browsers), we patch the chunk to read a
+ * package.json stand-in and an inlined browsers.json
+ * (scripts/lib/playwright-chunk.cjs).
  */
 const outdir = 'dist/mcp-bundle';
 // index.js is the compile-cache entry agent configs name; server.js is the
