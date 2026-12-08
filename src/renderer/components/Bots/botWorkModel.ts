@@ -80,8 +80,12 @@ export function shownWorkRows(items: readonly WorkItemView[], expanded: boolean)
   return { rows: items.slice(0, WORK_GROUP_ROWS), more: items.length - WORK_GROUP_ROWS };
 }
 
-/** The days without a change that make an item stale. Pure. */
-export const workStaleDays = (status: WorkItemStatus): number => (status === 'planned' ? WORK_ITEM_STALE_DAYS.planned : WORK_ITEM_STALE_DAYS.other);
+/** Whole days a stale item has gone without a change: never fewer than
+ *  the days that made it stale. Pure. */
+export function workIdleDays(item: Pick<WorkItemView, 'status' | 'updatedAt'>, now: number): number {
+  const threshold = item.status === 'planned' ? WORK_ITEM_STALE_DAYS.planned : WORK_ITEM_STALE_DAYS.other;
+  return Math.max(threshold, Math.floor((now - item.updatedAt) / 86_400_000));
+}
 
 /** One status call's items for "Cancel all stale": each at the revision
  *  shown, at most the bulk limit. Pure. */

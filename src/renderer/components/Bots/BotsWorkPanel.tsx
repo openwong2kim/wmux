@@ -23,7 +23,7 @@ import Button from '../ui/Button';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import { InlineConfirm } from './InlineConfirm';
 import {
-  FOLDED_WORK_GROUPS, NO_SNOOZE_STATE, groupWorkItems, shownWorkRows, staleCancelBatch, workSnoozeState, workStaleDays,
+  FOLDED_WORK_GROUPS, NO_SNOOZE_STATE, groupWorkItems, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays,
   type WorkGroupKey, type WorkSnoozeState,
 } from './botWorkModel';
 
@@ -247,7 +247,7 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
                   onClick={() => setUnfolded((s) => toggle(s, key))}
                   className={`wmux-bots-work-fold ${FOCUS_RING}`}
                 >
-                  <span aria-hidden="true" className="wmux-bots-work-chevron" data-open={isOpen ? 'true' : undefined}><IconChevron size={12} /></span>
+                  <span aria-hidden="true" className="wmux-bots-items-chevron" data-open={isOpen ? 'true' : undefined}><IconChevron size={12} /></span>
                   {groupLabel}
                   <span className="tabular-nums text-[var(--text-muted)]">{list.length}</span>
                 </button>
@@ -282,10 +282,10 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
                   <li key={item.n}>
                     <button type="button" data-bots-work-item={item.n} onClick={() => onOpen(item.n)} className={`wmux-bots-work-row ${FOCUS_RING}`}>
                       <span className="block truncate text-[13px] text-[var(--text-main)]">{item.title}</span>
-                      <span className="wmux-bots-work-meta">
+                      <span className="wmux-bots-items-meta">
                         <StatusWord status={item.status} t={t} />
                         {item.status === 'waiting' && item.waitingOn && <span className="truncate">{` · ${item.waitingOn}`}</span>}
-                        {item.stale && <span data-bots-work-stale className="shrink-0">{` · ${t('botsPage.items.staleFor', { count: workStaleDays(item.status) })}`}</span>}
+                        {item.stale && <span data-bots-work-stale className="shrink-0">{` · ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
                       </span>
                     </button>
                   </li>
@@ -382,16 +382,16 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
   return (
     <div data-bots-work-detail={item.n} className="wmux-bots-work-detail">
       <h3 className="text-[14px] font-[var(--title-weight,500)] text-[var(--text-main)]">{item.title}</h3>
-      <p className="wmux-bots-work-meta">
+      <p className="wmux-bots-items-meta">
         <StatusWord status={item.status} t={t} />
         {item.status === 'waiting' && item.waitingOn && <span>{` · ${item.waitingOn}`}</span>}
         {snoozed && <span>{` · ${t('botsPage.items.group.snoozed')}`}</span>}
-        {item.stale && <span>{` · ${t('botsPage.items.staleFor', { count: workStaleDays(item.status) })}`}</span>}
+        {item.stale && <span>{` · ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
       </p>
       {item.links.length > 0 && (
         <p className="wmux-bots-work-links" data-bots-work-links>
           {item.links.map((link) => (link.kind === 'ask' && link.cardId && !link.gone ? (
-            <button key={`${link.kind}:${link.id}`} type="button" data-bots-work-link="ask" onClick={() => onOpenAsk(link.cardId!)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
+            <button key={`${link.kind}:${link.id}`} type="button" data-bots-work-link="ask" onClick={() => onOpenAsk(link.cardId!)} className={`wmux-bots-items-link ${FOCUS_RING}`}>
               {linkText(link, t)}
             </button>
           ) : (

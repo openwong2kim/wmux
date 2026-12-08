@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WORK_ITEM_LIMITS, type WorkItemStatus, type WorkItemView } from '../../../../shared/botWorkItem';
 import type { InboxRow } from '../../../../shared/inbox';
-import { groupWorkItems, shownWorkRows, staleCancelBatch, workSnoozeState, workStaleDays } from '../botWorkModel';
+import { groupWorkItems, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays } from '../botWorkModel';
 
 const item = (n: number, status: WorkItemStatus, over: Partial<WorkItemView> = {}): WorkItemView => ({
   n, title: `item ${n}`, status, revision: n + 10, links: [], createdAt: 1, updatedAt: 100 + n, events: [], stale: false, ...over,
@@ -69,9 +69,15 @@ describe('workSnoozeState', () => {
 });
 
 describe('stale helpers', () => {
-  it('five days, fifteen for planned', () => {
-    expect(workStaleDays('working')).toBe(5);
-    expect(workStaleDays('planned')).toBe(15);
+  it('a stale row says how many days it sat, at least five, fifteen for planned', () => {
+    const DAY = 86_400_000;
+    const now = 100 * DAY;
+    // How long it has sat, in whole days, not the threshold.
+    expect(workIdleDays({ status: 'working', updatedAt: now - 8 * DAY - 1000 }, now)).toBe(8);
+    expect(workIdleDays({ status: 'planned', updatedAt: now - 20 * DAY }, now)).toBe(20);
+    // Never below the days that made it stale.
+    expect(workIdleDays({ status: 'working', updatedAt: now - 5 * DAY + 1000 }, now)).toBe(5);
+    expect(workIdleDays({ status: 'planned', updatedAt: now - 15 * DAY }, now)).toBe(15);
   });
   it('a bulk cancel names each item at its revision, at most the bulk limit', () => {
     expect(staleCancelBatch([item(1, 'working'), item(2, 'planned')])).toEqual([{ n: 1, expectedRevision: 11 }, { n: 2, expectedRevision: 12 }]);

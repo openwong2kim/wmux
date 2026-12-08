@@ -999,8 +999,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   closed in Closed, snoozed in Snoozed, stale in Stale, else by status;
   empty groups are not drawn. Each group shows five rows, then a muted
   "Show N more". A row is the title in 13px and one 11px muted line: the
-  status word, "· what it waits on", and on a stale row "· No change in 5
-  days" (15 for Planned). Colour sits on the status word only (Needs you
+  status word, "· what it waits on", and on a stale row "· No change in N
+  days", the days it has sat (stale after 5, 15 for Planned). Colour sits on the status word only (Needs you
   in the needs-you text, Done green, the rest muted); no row fill but
   hover. The Stale header carries a muted **Cancel all stale**, which asks
   in place (InlineConfirm) before it cancels them in one move. A row opens

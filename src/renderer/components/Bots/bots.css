@@ -817,12 +817,12 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-work-label,
 .wmux-bots-work-fold { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; color: var(--text-sub); border-radius: 4px; }
 .wmux-bots-work-fold:hover { color: var(--text-main); }
-.wmux-bots-work-chevron { display: inline-flex; color: var(--text-muted); transition: transform 120ms ease; }
-.wmux-bots-work-chevron[data-open='true'] { transform: rotate(90deg); }
+.wmux-bots-items-chevron { display: inline-flex; color: var(--text-muted); transition: transform 120ms ease; }
+.wmux-bots-items-chevron[data-open='true'] { transform: rotate(90deg); }
 .wmux-bots-work-rows { margin: 2px 0 0; padding: 0; list-style: none; }
 .wmux-bots-work-row { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; }
 .wmux-bots-work-row:hover { background: var(--hover-fill); }
-.wmux-bots-work-meta { display: flex; min-width: 0; margin: 0; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.wmux-bots-items-meta { display: flex; min-width: 0; margin: 0; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .wmux-bots-work-action { font-size: 12px; color: var(--text-muted); border-radius: 4px; padding: 2px 4px; }
 .wmux-bots-work-action:not(:disabled):hover { color: var(--text-main); }
 .wmux-bots-work-action:disabled { opacity: 0.5; }
@@ -831,8 +831,8 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-work-detail { display: flex; flex-direction: column; gap: 10px; padding: 8px 4px 0; }
 .wmux-bots-work-detail h3 { margin: 0; }
 .wmux-bots-work-links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; font-size: 12px; }
-.wmux-bots-work-link { color: var(--text-sub); text-decoration: underline; text-underline-offset: 2px; border-radius: 4px; }
-.wmux-bots-work-link:hover { color: var(--text-main); }
+.wmux-bots-items-link { color: var(--text-sub); text-decoration: underline; text-underline-offset: 2px; border-radius: 4px; }
+.wmux-bots-items-link:hover { color: var(--text-main); }
 .wmux-bots-work-link-text { color: var(--text-sub); }
 .wmux-bots-work-link-text[data-gone='true'] { color: var(--text-muted); }
 .wmux-bots-work-field { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text-main); }
