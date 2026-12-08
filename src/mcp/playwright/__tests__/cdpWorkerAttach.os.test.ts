@@ -23,7 +23,7 @@ afterEach(async () => {
 interface FakeBrowser {
   endpoint: string;
   /** Every CDP command received, in order. */
-  commands: Array<{ method: string; params?: { sessionId?: string } }>;
+  commands: Array<{ method: string; params?: { sessionId?: string }; sessionId?: string }>;
   /** Sends a CDP event on the root session of the open connection. */
   emit: (method: string, params: object) => void;
 }
@@ -40,9 +40,18 @@ async function fakeBrowser(): Promise<FakeBrowser> {
       socket = ws;
       ws.on('message', (data) => {
         const c = JSON.parse(data.toString()) as { id: number; method: string; params?: { sessionId?: string }; sessionId?: string };
-        commands.push({ method: c.method, params: c.params });
+        commands.push({ method: c.method, params: c.params, sessionId: c.sessionId });
         const reply = (result: Record<string, unknown>) => ws.send(JSON.stringify({ id: c.id, result, ...(c.sessionId !== undefined && { sessionId: c.sessionId }) }));
         switch (c.method) {
+          case 'Target.detachFromTarget':
+            // Chrome resolves the session in the attachment table of the
+            // session the command arrives on: the worker hangs off the root.
+            if (c.sessionId !== undefined) {
+              ws.send(JSON.stringify({ id: c.id, sessionId: c.sessionId, error: { code: -32602, message: 'No session with given id' } }));
+              return;
+            }
+            reply({});
+            return;
           case 'Browser.getVersion':
             reply({ protocolVersion: '1.3', product: 'Chrome/140.0.0.0', revision: '@0', userAgent: 'Mozilla/5.0 Chrome/140.0.0.0', jsVersion: '14.0' });
             return;
@@ -102,7 +111,8 @@ describe('a background worker with no browser context attaches', () => {
     });
 
     await vi.waitFor(() => {
-      expect(fake.commands).toContainEqual({ method: 'Target.detachFromTarget', params: { sessionId: WORKER_SESSION } });
+      // Sent on the root session, where the worker is attached.
+      expect(fake.commands).toContainEqual({ method: 'Target.detachFromTarget', params: { sessionId: WORKER_SESSION }, sessionId: undefined });
     }, { timeout: 5_000 });
     await deliberateSleep(100, 'a rejection from the attach handler lands on a later tick than the detach');
     expect(rejections).toEqual([]);

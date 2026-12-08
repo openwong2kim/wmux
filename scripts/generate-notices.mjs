@@ -102,7 +102,8 @@ function readLicenseText(pkgDir) {
 //     in Microsoft-authored packages (e.g. playwright-core) where vendored
 //     sub-dependencies are not separate npm packages and therefore would not
 //     appear in our own lockfile walk
-// Both are returned concatenated when present; either may be null.
+//   - lib/*.LICENSE — per-bundle sidecars, for the same vendored code
+// All are returned concatenated when present; either may be null.
 function readNoticeText(pkgDir) {
   let files;
   try {
@@ -123,7 +124,19 @@ function readNoticeText(pkgDir) {
       lower === 'third_party_notices.md'
     );
   });
-  if (noticeCandidates.length === 0) return null;
+  // A package that bundles its dependencies into files under lib/ can keep
+  // their notices beside each bundle as a `<bundle>.LICENSE` sidecar
+  // (playwright-core since 1.65); those are what ship in our MCP chunk.
+  let sidecars = [];
+  try {
+    sidecars = readdirSync(join(pkgDir, 'lib'))
+      .filter((f) => f.endsWith('.LICENSE'))
+      .sort()
+      .map((f) => `lib/${f}`);
+  } catch {
+    // no lib/ folder
+  }
+  if (noticeCandidates.length === 0 && sidecars.length === 0) return null;
   // Stable ordering: NOTICE first, ThirdPartyNotices second.
   noticeCandidates.sort((a, b) => {
     const aIsNotice = a.toLowerCase().startsWith('notice');
@@ -133,7 +146,7 @@ function readNoticeText(pkgDir) {
     return a.localeCompare(b);
   });
   const parts = [];
-  for (const f of noticeCandidates) {
+  for (const f of [...noticeCandidates, ...sidecars]) {
     try {
       const body = lf(readFileSync(join(pkgDir, f), 'utf8')).trim();
       if (!body) continue;
