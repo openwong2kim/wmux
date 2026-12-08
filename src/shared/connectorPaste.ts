@@ -25,6 +25,7 @@ import {
   isCredentialHeader,
   isRefusedConnectorEnvKey,
   isReservedConnectorName,
+  parseConnectorShape,
   type ConnectorDraft,
   type ConnectorSecret,
 } from './botConnector';
@@ -49,7 +50,8 @@ export type ConnectorPasteRefusalCode =
   | 'envValue'
   | 'envRefused'
   | 'keyName'
-  | 'headerValue';
+  | 'headerValue'
+  | 'invalid';
 
 /** Why a paste (or one entry of it) was not read. `subject` is a name the
  *  paste gave (an entry, variable, header or key name) or an argument
@@ -89,6 +91,7 @@ const MESSAGES: Record<ConnectorPasteRefusalCode, string> = {
   envRefused: '{subject} may not be set by a connection.',
   keyName: '{subject} cannot be stored as a key.',
   headerValue: 'The header {subject} holds a key or a placeholder, but it is not a credential header.',
+  invalid: 'The pasted server has a {subject} value a connection cannot hold.',
 };
 
 /** The English words for a refusal (the dialog uses its own locale). */
@@ -169,6 +172,8 @@ function tokenize(line: string, backslashEscapes: boolean): Tokenized | null {
     }
     diverges ||= backslashEscapes && ch === '\\' && i + 1 >= line.length;
     diverges ||= ';&|<>`'.includes(ch) || (ch === '#' && !inToken) || (ch === '$' && '({\'"'.includes(line[i + 1] ?? '\0'));
+    // Pathname and tilde expansion: the shell would rewrite the word.
+    diverges ||= '*?['.includes(ch) || (ch === '~' && !inToken);
     current += ch;
     inToken = true;
     i++;
@@ -192,7 +197,7 @@ function expandsVariable(line: string, backslashEscapes: boolean): boolean {
       i += 1;
       continue;
     }
-    if (ch === '$' && /[A-Za-z_]/.test(line[i + 1] ?? '')) return true;
+    if (ch === '$' && /[A-Za-z_0-9@*#?$!-]/.test(line[i + 1] ?? '')) return true;
     if (quote === '"') {
       if (ch === '"') quote = null;
     } else if (ch === "'" || ch === '"') {
@@ -228,6 +233,8 @@ interface RawServer {
   /** The entry's key, as the paste wrote it ('' when it gave none). */
   configName: string;
   fields: Fields;
+  /** One entry of a JSON block: refused alone, the others are kept. */
+  fromBlock?: boolean;
 }
 
 function record(v: unknown): Record<string, unknown> | null {
@@ -311,7 +318,7 @@ function jsonServers(text: string, skipped: Array<{ name: string; refusal: Conne
   if (!root) return refuse('badJson');
   const read = (entries: Record<string, unknown>): RawServer[] => Object.entries(entries).flatMap(([name, raw]) => {
     try {
-      return [{ configName: name, fields: entryFields(name, raw) }];
+      return [{ configName: name, fields: entryFields(name, raw), fromBlock: true }];
     } catch (e) {
       if (!(e instanceof PasteRefusal)) throw e;
       skipped.push({ name, refusal: e.refusal });
@@ -592,6 +599,16 @@ function isPlaceholder(v: string): boolean {
 
 const holdsKey = (v: string): boolean => secretValueKind(v) !== null;
 
+/** `name`, or a numbered key name (still read as a credential) that
+ *  nothing in `used` holds. */
+function uniqueKeyName(name: string, used: ReadonlySet<string>): string {
+  if (!used.has(name)) return name;
+  for (let n = 2; ; n++) {
+    const candidate = `${name.slice(0, 54).replace(/_+$/, '')}_${n}_KEY`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
 /** A key name made from the connection name and a header name. */
 function mintedKeyName(connectorName: string, header: string, bearer: boolean): string {
   const base = `${connectorName}_${bearer ? 'MCP_TOKEN' : header}`.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
@@ -601,9 +618,14 @@ function mintedKeyName(connectorName: string, header: string, bearer: boolean): 
 function toDraft(name: string, fields: Fields, platform: NodeJS.Platform): PastedConnector {
   const secrets: ConnectorSecret[] = [];
   const keyValues: Record<string, string> = {};
-  const keyed = (secret: ConnectorSecret, value: string): void => {
+  const keyed = (given: ConnectorSecret, value: string): void => {
+    let secret = given;
     if (!isBotSecretName(secret.secret)) refuse('keyName', secret.secret);
-    if (secrets.some((s) => s.secret === secret.secret)) refuse('keyName', secret.secret);
+    // A variable's key name is the variable itself; a minted one is renamed.
+    if (secrets.some((s) => s.secret === secret.secret)) {
+      if (secret.as === 'env') refuse('keyName', secret.secret);
+      secret = { ...secret, secret: uniqueKeyName(secret.secret, new Set(secrets.map((s) => s.secret))) };
+    }
     secrets.push(secret);
     if (!isPlaceholder(value)) keyValues[secret.secret] = value;
   };
@@ -615,7 +637,7 @@ function toDraft(name: string, fields: Fields, platform: NodeJS.Platform): Paste
     enabled: false,
   };
   if (fields.kind === 'stdio') {
-    if (commandRefusal(fields.command.trim(), platform)) refuse('command');
+    if (commandRefusal(fields.command.trim(), platform) || holdsKey(fields.command)) refuse('command');
     if (fields.args.length > CONNECTOR_LIMITS.ARGS) refuse('badCommand');
     fields.args.forEach((a, i) => {
       if (isPlaceholder(a) || holdsKey(a)) refuse('argValue', String(i + 1));
@@ -684,9 +706,13 @@ export function parseConnectorPaste(
     for (const raw of raws) {
       const name = connectorNameOf(raw.configName) ?? nameFromDetail(raw.fields) ?? 'server';
       try {
-        byName.set(name, toDraft(name, raw.fields, platform));
+        const pasted = toDraft(name, raw.fields, platform);
+        // What main would refuse on save is refused here, by field.
+        const shape = parseConnectorShape(pasted.draft, platform);
+        if (!shape.ok) refuse('invalid', shape.field);
+        byName.set(name, pasted);
       } catch (e) {
-        if (!(e instanceof PasteRefusal) || raws.length === 1 || raw.configName === '') throw e;
+        if (!(e instanceof PasteRefusal) || !raw.fromBlock) throw e;
         skipped.push({ name: raw.configName, refusal: e.refusal });
       }
     }
@@ -710,12 +736,15 @@ export function parseConnectorPaste(
 /** A remote draft's minted key names, made again from `name`. */
 function renameKeys(s: PastedConnector, name: string): PastedConnector {
   const keyValues: Record<string, string> = {};
+  const used = new Set<string>();
   const secrets = s.draft.secrets.map((sec) => {
     if (sec.as !== 'header') {
+      used.add(sec.secret);
       if (sec.secret in s.keyValues) keyValues[sec.secret] = s.keyValues[sec.secret];
       return sec;
     }
-    const secret = mintedKeyName(name, sec.header, sec.scheme === 'bearer' && /^authorization$/i.test(sec.header));
+    const secret = uniqueKeyName(mintedKeyName(name, sec.header, sec.scheme === 'bearer' && /^authorization$/i.test(sec.header)), used);
+    used.add(secret);
     if (sec.secret in s.keyValues) keyValues[secret] = s.keyValues[sec.secret];
     return { ...sec, secret };
   });

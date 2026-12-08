@@ -170,12 +170,42 @@ describe('parseConnectorPaste: refusals', () => {
     ['{"command": "npx", "env": {"NODE_OPTIONS": "--inspect"}}', 'envRefused', 'NODE_OPTIONS'],
     ['{"command": "npx", "env": {"WMUX_TOKEN": "abcdefgh"}}', 'envRefused', 'WMUX_TOKEN'],
     ['{"url": "https://x.dev/mcp", "headers": {"X-Team": "${TEAM}"}}', 'headerValue', 'X-Team'],
+    ['npx server ~/data/*.json', 'badCommand'],
+    ['npx server ~/data', 'badCommand'],
+    ['npx server data?.json', 'badCommand'],
+    ['npx server $1', 'variable'],
+    ['npx server $$', 'variable'],
+    ['npx server "$@"', 'variable'],
+    ['{"command": "npx", "env": {"mode": "test"}}', 'invalid', 'env'],
+    ['{"command": "npx", "args": ["a\\u0007b"]}', 'invalid', 'args'],
   ];
   it.each(cases)('%s → %s', (text, code, subject) => {
     const r = refusal(paste(text));
     expect(r?.code).toBe(code);
     if (subject !== undefined) expect(r?.subject).toBe(subject);
     if (r) expect(connectorPasteMessage(r)).toBeTruthy();
+  });
+
+  it('keeps quoted globs and tildes as literal arguments', () => {
+    expect(servers(paste("npx server '~/data/*.json'"))[0].draft.stdio?.args).toEqual(['server', '~/data/*.json']);
+  });
+
+  it('refuses a key in the command path', () => {
+    expect(refusal(paste(`/opt/${GH}/server`))).toEqual({ code: 'command' });
+  });
+
+  it('skips a refused block entry even when its name is empty, keeping the rest', () => {
+    const r = paste('{"mcpServers":{"good":{"url":"https://x.dev/mcp"},"":{"command":"sudo"}}}');
+    expect(r.ok && r.servers.map((s) => s.draft.name)).toEqual(['good']);
+    expect(r.ok && r.skipped.map((s) => s.refusal.code)).toEqual(['command']);
+  });
+
+  it('keeps minted key names distinct after a rename truncates them', () => {
+    const long = (c: string) => `AUTH${'A'.repeat(43)}${c}`;
+    const got = servers(paste(JSON.stringify({ 'acme-tools': { url: 'https://x.dev/mcp', headers: { [long('B')]: 'one-value-123', [long('C')]: 'two-value-456' } } }), 'darwin', new Set(['acme-tools'])));
+    const names = got[0].draft.secrets.map((s) => s.secret);
+    expect(new Set(names).size).toBe(2);
+    expect(Object.values(got[0].keyValues).sort()).toEqual(['one-value-123', 'two-value-456']);
   });
 
   it('refuses a key-shaped value outside a key slot, naming the slot', () => {
