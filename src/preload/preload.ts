@@ -1812,6 +1812,9 @@ const electronAPI = {
     // made, extended and taken back from this window only; changes arrive
     // as BOT_EVENT {type:'hands-changed'}.
     hands: {
+      // A real boolean: the browser build's shim answers every member it
+      // lacks with a callable stub, so only this says the bridge is here.
+      available: true,
       list: (req?: { botId?: string }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.list, req ?? {}) as Promise<{ ok: true; grants: import('../shared/botHand').HandGrant[] } | { ok: false; code: string; message: string }>,
       grant: (req: import('../shared/botHand').HandGrantRequest) =>

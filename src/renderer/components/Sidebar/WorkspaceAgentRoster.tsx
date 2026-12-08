@@ -1,4 +1,5 @@
 // Adapted from MonoCode (hardbeat920/monocode@6bd432ca, src/app/shell/Sidebar.tsx), MIT License, Copyright (c) 2026 Nick
+import { HandRowMarker } from '../Pane/HandChip';
 import { Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
@@ -685,6 +686,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
                       </>
                     )}
                     <LeaseMarker leases={rowLeases} />
+                    <HandRowMarker ptyId={row.ptyId} />
                   </span>
                   {row.stashed && (
                     // The ICON is the verb slot: eye-off at rest ("not on your

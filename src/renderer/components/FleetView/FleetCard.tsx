@@ -1,4 +1,5 @@
 // Adapted from MonoCode (hardbeat920/monocode@6bd432ca, src/app/shell/Sidebar.tsx), MIT License, Copyright (c) 2026 Nick
+import { FleetHandLine } from '../Pane/HandChip';
 import { memo, useId, useMemo } from 'react';
 import type { FleetPane, FleetRow } from '../../stores/selectors/fleet';
 import { fleetRow, fleetTargetPtyId, GENERIC_TERMINAL_TITLE, selectLatestCompletionEvidenceTask } from '../../stores/selectors/fleet';
@@ -327,6 +328,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
           {/* The operator-assigned role (Role… in the row menu): plain text, not a state. */}
           {role && <span data-fleet-chip="role" title={t('deck.fleetPreferredRole')}>{role}</span>}
           {lease && <span data-fleet-lease className="flex min-w-0" title={leaseTitle(leases)}><LeaseWord leases={leases} /></span>}
+          <FleetHandLine ptyIds={[card.ptyId, card.attentionPtyId]} />
           {resource && resource.rss > 0 && (
             <span data-fleet-resource data-rss-bytes={resource.rss} title={`${agentLabel(resource.image)}: ${formatRss(resource.rss)}`}>
               {formatRss(resource.rss)}

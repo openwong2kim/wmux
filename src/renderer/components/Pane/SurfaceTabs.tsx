@@ -14,6 +14,8 @@ import ProviderWaitChip from './ProviderWaitChip';
 import PaneTreePausedChip from './PaneTreePausedChip';
 import SiblingCollisionChip from './SiblingCollisionChip';
 import PaneFenceChip from './PaneFenceChip';
+import HandChip from './HandChip';
+import { openHandDialog } from '../Bots/HandDialog';
 import { setTabWorkerFence } from '../../utils/paneFence';
 import { computePaneAutoName, paneDisplayName, paneLabelRejectionKey, paneTag } from '../../utils/paneNaming';
 import { startTabDrag, endTabDrag } from './tabDragSource';
@@ -24,7 +26,7 @@ import { moveRefusalMessage, requestMoveSurface } from '../../utils/moveSurface'
 import PaneDragGrip from './PaneDragGrip';
 import { FOCUS_RING } from '../focusRing';
 import { HIT_TARGET_24 } from '../hitArea';
-import { IconSplitRight, IconSplitDown, IconBrowser, IconExternalLink, IconEyeOff, IconPencil, IconGrid, IconComputer, IconLock, IconBellOff, IconBell, IconCornerUpLeft, IconHash } from '../icons';
+import { IconSplitRight, IconSplitDown, IconBrowser, IconExternalLink, IconEyeOff, IconPencil, IconGrid, IconComputer, IconLock, IconBellOff, IconBell, IconCornerUpLeft, IconHash, IconRobot } from '../icons';
 import { isPrivateBrowserSurface } from '../../../shared/privateBrowser';
 import { BrowserAgentTabMark } from '../Browser/BrowserAgentControls';
 import { LOCAL_PC_ID, isShadowWorkspaceId } from '../../../shared/pcRail';
@@ -115,7 +117,7 @@ const NO_MOVE_TO_PANE_ROWS: ReadonlyArray<string | null> = [];
 // 'mute-notifications': a shadow pane's notifications come from the remote
 // host's own path, which never reads this pane's mute flag.
 // The move-tab entries (#3547) reshape the layout too, so they go with split.
-const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['split-right', 'split-down', 'move-tab-right', 'move-tab-down', MOVE_TAB_TO_PANE_KEY, 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence']);
+const HIDDEN_ON_SHADOW: ReadonlySet<string> = new Set(['split-right', 'split-down', 'move-tab-right', 'move-tab-down', MOVE_TAB_TO_PANE_KEY, 'new-remote', 'split-right-remote', 'split-down-remote', 'mute-notifications', 'share-remote-pane', PANE_CONTINUE_IN_AGENT_KEY, 'worker-fence', 'hand-to-bot']);
 
 /** Rendered width (px) of the COLLAPSED cluster: the ⋮ trigger alone, which
  *  opens the same actions as a vertical menu. Same outer box as the full
@@ -851,6 +853,17 @@ export default function SurfaceTabs({
       onSelect: () => setTabWorkerFence(fenceTab.id, fenceTab.ptyId || undefined, !fenceOn, fenceAgentRunning),
     }];
   }, [fenceTab, fenceOn, fenceAgentRunning, t]);
+  // Hand to bot… for the active terminal tab (Bots/HandDialog.tsx).
+  const handItems: PaneActionItem[] = useMemo(() => {
+    if (!fenceTab?.ptyId) return [];
+    const ptyId = fenceTab.ptyId;
+    return [{
+      key: 'hand-to-bot',
+      label: t('hand.menu'),
+      icon: <IconRobot size={14} />,
+      onSelect: () => openHandDialog({ workspaceId: workspace.id, ptyId }),
+    }];
+  }, [fenceTab, workspace.id, t]);
   useEffect(() => {
     if (menu !== 'main') return;
     reloadChromeProfiles();
@@ -1024,6 +1037,7 @@ export default function SurfaceTabs({
     ...continueInAgentItems,
     ...claudeRewindItems,
     ...fenceItems,
+    ...handItems,
     ...(canShareRemote ? [{
       key: 'share-remote-pane',
       label: sharePeers.length === 1 ? t('a2aShare.menuOne', { pc: sharePeers[0] }) : t('a2aShare.menu'),
@@ -1079,7 +1093,7 @@ export default function SurfaceTabs({
   ].filter((item) => !shadow || !(HIDDEN_ON_SHADOW.has(item.key) || item.key.startsWith('snap-'))), [
     t, onSplitHorizontal, onSplitVertical, moveTabItems, onAddBrowser, newBrowserLabel, onAddPrivateBrowser, chromeProfile.mainItems, browserPolicy.mainItems, onAddRemote,
     onSplitHorizontalRemote, onSplitVerticalRemote, startPaneRename,
-    menuTabSurface, startRename, canLinkRemote, canShareRemote, sharePeers, paneMuted, togglePaneMuted, continueAccount.mainItems, continueInAgentItems, claudeRewindItems, fenceItems,
+    menuTabSurface, startRename, canLinkRemote, canShareRemote, sharePeers, paneMuted, togglePaneMuted, continueAccount.mainItems, continueInAgentItems, claudeRewindItems, fenceItems, handItems,
     stashChord, stashDisabled, stashTooltip, stashThisPane, isZoomed, toggleZoom,
     layoutTemplates, shadow, splitRightKey, splitDownKey,
   ]);
@@ -1467,6 +1481,7 @@ export default function SurfaceTabs({
       <AgentStallChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
       <SiblingCollisionChip workspace={workspace} paneId={paneId} readOnly={readOnly} />
       <PaneFenceChip surface={surfaces.find((sf) => sf.id === activeSurfaceId)} />
+      <HandChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
       {supervision && (
         <span
           data-pane-supervision={supervision.status}

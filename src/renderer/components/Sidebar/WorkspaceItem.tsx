@@ -4,6 +4,8 @@ import { keepMenuInWindow, keepSubmenuInWindow } from '../../utils/keepSubmenuIn
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
 import type { GitSyncStatus, PrStatus, WorkspaceMetadata } from '../../../shared/types';
 import { useStore } from '../../stores';
+import { isShadowWorkspaceId } from '../../../shared/pcRail';
+import { openHandDialog } from '../Bots/HandDialog';
 import { useRowStore } from '../../stores/rowStore';
 import { remoteAgentKey } from '../../../shared/remoteHosts';
 import { revealablePath, focusedPtyId } from '../../utils/revealPath';
@@ -1790,6 +1792,16 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
           >
             {t('workspace.duplicate')}
           </button>
+          {!isShadowWorkspaceId(workspaceId) && (
+            <button
+              className="w-full text-left px-3 py-1.5 text-xs transition-colors hover:bg-[var(--bg-overlay)]"
+              style={{ color: 'var(--text-main)' }}
+              onClick={() => { setMenuPos(null); openHandDialog({ workspaceId }); }}
+              data-workspace-action="hand-to-bot"
+            >
+              {t('hand.menu')}
+            </button>
+          )}
           {/* #1011 — the non-destructive exit: same session teardown as Close,
               but the workspace comes back from the Archived section intact. */}
           <button

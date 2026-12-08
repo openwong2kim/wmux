@@ -13,6 +13,7 @@
 // New conversation, Stop, Delete bot) act at once, as they always have.
 // Leaving with unsaved changes asks first (BotsPage holds the ask).
 
+import BotHandedPanes from './BotHandedPanes';
 import { BotLookAroundRows, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -425,6 +426,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.askers.title')} testId="askers">
                   <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />
+                </Row>
+                <Row label={t('hand.settings.label')} testId="handed">
+                  <BotHandedPanes botId={bot.id} t={t} />
                 </Row>
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
