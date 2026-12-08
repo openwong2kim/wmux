@@ -70,6 +70,7 @@
 // is not an approval, approves nothing.
 
 import { messageFromSuggestion } from './lookPending';
+import { BOT_IMPORT_APPS, BOT_IMPORT_APP_NAMES, type BotImportApp } from '../../shared/botImportApps';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -802,6 +803,14 @@ function firstLine(r: Pick<StoredApproval, 'skill' | 'reason'>, profile: BotProf
   return r.skill?.template || r.skill?.imported ? r.reason : askLine(profile, r.reason);
 }
 
+/** Where an imported skill came from: a bot file, or another app's bot. */
+export type ImportOrigin = { file: string } | { app: BotImportApp };
+
+/** How a bot is told where an imported skill came from. Pure. */
+function importedFromWords(skill: { importedApp?: BotImportApp }): string {
+  return skill.importedApp ? 'the bot you were brought over from' : 'the file you were added from';
+}
+
 export class ApprovalService {
   private requests = new Map<string, StoredApproval>();
   private rules = new Map<string, ApprovalRule>();
@@ -1333,7 +1342,7 @@ export class ApprovalService {
    *  (BotSkillStore.prepareProposal); its hash must be `hash`. */
   proposeImportedSkill(
     bot: Pick<BotBinding, 'botId' | 'workspaceId'>,
-    input: { name: string; hash: string; version: string; files: { content: string; references: Array<{ name: string; content: string }> }; fileName: string },
+    input: { name: string; hash: string; version: string; files: { content: string; references: Array<{ name: string; content: string }> }; from: ImportOrigin },
   ): { ok: true; request: ApprovalView } | Refusal {
     let profile: BotProfile | null = null;
     try {
@@ -1348,8 +1357,12 @@ export class ApprovalService {
     if (waiting) return { ok: true, request: approvalView(waiting) };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
-    const file = [...input.fileName].filter((c) => c >= ' ' && c !== '"').join('').slice(0, 80);
-    const reason = `This skill came with the file "${file}" you added. Nothing loads until you approve it.`;
+    const from = input.from;
+    const app = 'app' in from && (BOT_IMPORT_APPS as readonly string[]).includes(from.app) ? from.app : null;
+    const file = 'file' in from ? [...from.file].filter((c) => c >= ' ' && c !== '"').join('').slice(0, 80) : '';
+    const reason = app
+      ? `This skill came from your ${BOT_IMPORT_APP_NAMES[app]} bot on this computer. Nothing loads until you approve it.`
+      : `This skill came with the file "${file}" you added. Nothing loads until you approve it.`;
     const skillLines = skillCardLines(false, skillFilesDiff(null, input.files), ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
     const posted = skillLines ? redactStoredSecrets([reason, ...skillLines].join('\n')) : '';
     if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
@@ -1359,7 +1372,7 @@ export class ApprovalService {
       action: 'skill',
       repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
       repoPath: '',
-      skill: { name: input.name, hash: input.hash, version: input.version, update: false, imported: true },
+      skill: { name: input.name, hash: input.hash, version: input.version, update: false, imported: true, ...(app ? { importedApp: app } : {}) },
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: dmThreadId(bot.botId),
@@ -1835,7 +1848,7 @@ export class ApprovalService {
         // A native tool hears the answer in its own turn.
         if (next.action === 'native_tool') this.answerNativeTool(next, false);
         else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with your recipe.`, 'Do not propose it yourself unless the owner asks for it.');
-        else if (next.skill?.imported) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with the file you were added from.`, 'Do not propose it yourself unless the owner asks for it.');
+        else if (next.skill?.imported) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else this.tellDecided(next, `The owner denied: ${ACTION_TITLE[next.action]} ${subject(next)}.`, 'Do not ask for it again unless the owner says so.');
         return { ok: true, request: approvalView(next) };
       }
@@ -1945,7 +1958,7 @@ export class ApprovalService {
     this.changed(next.workspaceId);
     // A merge is told once it ran (merged, or refused); any other act now.
     if (next.action === 'skill') {
-      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} that came with your recipe.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with the file you were added from.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
+      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} that came with your recipe.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
     } else if (next.action === 'owner_profile') {
       this.tellDecided(next, 'The owner approved the change to their profile.', 'Every bot\'s next session starts with it.');
     } else if (next.action === 'bot_memory') {

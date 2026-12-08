@@ -1656,6 +1656,10 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.INBOX_LIST) as Promise<import('../shared/inbox').InboxListResult>,
     inboxMark: (patches: import('../shared/inbox').InboxMarkPatch[]) =>
       ipcRenderer.invoke(IPC.INBOX_MARK, { patches }) as Promise<import('../shared/inbox').InboxMarkResult>,
+    listImportApps: () =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_LIST) as Promise<import('../shared/botImportApps').BotImportAppsListResult>,
+    pickImportApp: (req: import('../shared/botImportApps').BotImportAppsPickRequest) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_PICK, req) as Promise<import('../shared/botPackage').BotImportPickResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>

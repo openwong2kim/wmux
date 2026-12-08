@@ -24,13 +24,16 @@ import { addBotFromPackage, BotPackageTokens, buildBotPackage, readBotPackage } 
 import { getBotStore } from '../../factory/botStore';
 import { getBotSkillStore, skillFilesDiff } from '../../factory/botSkills';
 import { getConnectorStore } from '../../factory/connectorStore';
-import { getApprovalService, skillCardLines } from '../../factory/approvals';
+import { getApprovalService, skillCardLines, type ImportOrigin } from '../../factory/approvals';
 import { redactStoredSecrets } from '../../factory/secretRedaction';
 import { offerImportedSkills } from '../../pipe/handlers/skill.rpc';
 import { assertNotLiveWmuxPath, dataSuffix } from '../../../shared/constants';
 import { cdpTestOptIn } from '../../browser-session/cdpTestOptIn';
 import { isMainWindowSender } from '../mainWindowSender';
 import { BOT_EVENT } from '../../../shared/bot';
+import { randomUUID } from 'node:crypto';
+import { BOT_IMPORT_APP_NAMES, type BotImportAppsListResult } from '../../../shared/botImportApps';
+import { entryOf, findImportableBots, homeDir, markFound, readAppBot, type FindDeps, type FoundBot } from '../../factory/botImportApps';
 
 const NOT_OPERATOR = { ok: false as const, code: 'refused' as const, message: 'Only the wmux window can do this.' };
 /** The longest first line an imported skill's card may carry (a file name
@@ -79,9 +82,11 @@ export interface BotPackageHandlerDeps {
   store?: typeof getBotStore;
   pickOpen?: (win: BrowserWindow | null) => Promise<string | null>;
   pickSave?: (win: BrowserWindow | null, suggested: string) => Promise<string | null>;
-  offer?: (bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], fileName: string) => number;
+  offer?: (bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], from: ImportOrigin) => number;
   tokens?: BotPackageTokens;
   optOut?: (botId: string) => boolean;
+  /** Finding other apps' bots: home and env (tests). */
+  findDeps?: () => FindDeps;
 }
 
 function gather(botId: unknown, store: ReturnType<typeof getBotStore>) {
@@ -110,18 +115,22 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
     const r = win && !win.isDestroyed() ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     return r.canceled ? null : r.filePath ?? null;
   });
-  const offer = deps.offer ?? ((bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], fileName: string) => {
+  const offer = deps.offer ?? ((bot: BotProfile, skills: Parameters<typeof offerImportedSkills>[2], from: ImportOrigin) => {
     const emit = (payload: Parameters<Parameters<typeof offerImportedSkills>[0]['emit']>[0]): void => {
       const win = getWindow();
       if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
     };
-    return offerImportedSkills({ store: getBotSkillStore, approvals: getApprovalService, emit }, { botId: bot.id, workspaceId: bot.workspaceId }, skills, fileName);
+    return offerImportedSkills({ store: getBotSkillStore, approvals: getApprovalService, emit }, { botId: bot.id, workspaceId: bot.workspaceId }, skills, from);
   });
   const optOut = deps.optOut ?? ((botId: string): boolean => {
     const lib = getConnectorStore();
     if (!lib) return true; // no library yet: nothing is shared to get
     return lib.list().filter((c) => c.scope.kind === 'all').every((c) => lib.setOffForBot(c.id, botId, true).ok);
   });
+  // The bots another app keeps, as last listed for each window: Pick takes
+  // only a key from this list; nothing the renderer sends is a path.
+  const found = new Map<number, { bots: FoundBot[]; token: string; expiresAt: number }>();
+  const findDeps = deps.findDeps ?? ((): FindDeps => ({ home: homeDir(), env: process.env }));
   type Ev = { sender?: { id?: number } | unknown; senderFrame?: unknown };
   const senderId = (e: Ev): number => (e.sender && typeof (e.sender as { id?: unknown }).id === 'number' ? (e.sender as { id: number }).id : -1);
 
@@ -170,11 +179,41 @@ export function createBotPackageHandlers(getWindow: () => BrowserWindow | null, 
       const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
       // Taken before anything awaits: a second Add finds nothing.
       const held = tokens.take(r.token, senderId(e));
-      if (!held) return { ok: false, code: 'expired', message: 'Pick the file again: this preview has expired.' };
+      if (!held) return { ok: false, code: 'expired', message: 'Pick it again: this preview has expired.' };
       const store = storeOf();
-      return addBotFromPackage(store, held.doc, r.workspaceId, (bot, skills) => offer(bot, skills, held.fileName), optOut, (botId) => {
+      return addBotFromPackage(store, held.doc, r.workspaceId, (bot, skills) => offer(bot, skills, held.importedFrom ? { app: held.importedFrom.app } : { file: held.fileName }), optOut, (botId) => {
         try { store?.remove(botId); } catch (err) { console.warn(`[factory] the bot added from a file (${botId}) could not be taken back: ${String(err)}`); }
-      });
+      }, held.importedFrom);
+    },
+    importAppsList: async (e: Ev): Promise<BotImportAppsListResult> => {
+      if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
+      const store = storeOf();
+      const r = findImportableBots(findDeps(), store?.list() ?? []);
+      const token = randomUUID();
+      const sid = senderId(e);
+      for (const [k, v] of found) if (v.expiresAt <= Date.now()) found.delete(k);
+      // A closed window's list goes with it.
+      if (!found.has(sid)) {
+        const sender = e.sender as { once?: (ev: 'destroyed', fn: () => void) => void } | undefined;
+        sender?.once?.('destroyed', () => found.delete(sid));
+      }
+      found.set(sid, { bots: r.bots, token, expiresAt: Date.now() + BOT_PACKAGE_LIMITS.TOKEN_TTL_MS });
+      return { ok: true, token, entries: r.bots.map(entryOf), looked: r.looked };
+    },
+    importAppsPick: async (e: Ev, req: unknown): Promise<BotImportPickResult> => {
+      if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
+      const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as Record<string, unknown>) : {};
+      const held = found.get(senderId(e));
+      if (held && held.expiresAt <= Date.now()) found.delete(senderId(e));
+      if (!held || held.token !== r.token || held.expiresAt <= Date.now()) return { ok: false, code: 'expired', message: 'This list has expired.' };
+      const listed = held.bots.find((b) => b.key === r.key);
+      if (!listed) return { ok: false, code: 'invalid', message: 'That bot is not in the list.' };
+      // Marked again now: a bot may have started using this profile since.
+      const bot = markFound(findDeps(), listed, storeOf()?.list() ?? []);
+      if (bot.usedBy) return { ok: false, code: 'refused', message: `${bot.usedBy.name} already runs on this Hermes profile.` };
+      const read = readAppBot(bot, skillFitsCard);
+      if (!read.ok) return { ok: false, code: read.code, message: read.message };
+      return { ok: true, token: tokens.hold(read.doc, `${BOT_IMPORT_APP_NAMES[bot.app]} on this computer`, senderId(e), { app: bot.app, key: bot.key }), preview: read.preview };
     },
   };
 }
