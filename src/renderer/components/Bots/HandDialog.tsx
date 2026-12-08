@@ -110,7 +110,12 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
     return () => { live = false; };
   }, [ws?.id, ptyKey, port]);
 
-  const levels = Object.values(picked);
+  // A pane another bot holds, or one main can no longer read, cannot be
+  // handed: it may start ticked (the tab the dialog opened from), but it is
+  // neither counted nor sent, so it never blocks the panes that can be.
+  const unavailable = (ptyId: string): boolean => !!handOfPty(hands, ptyId) || checks[ptyId]?.live === false;
+  const handable = rows.filter((r) => picked[r.ptyId] && !unavailable(r.ptyId));
+  const levels = handable.map((r) => picked[r.ptyId]);
   useEffect(() => {
     if (!durationTouched) setDuration(defaultHandDuration(levels));
   }, [levels.join(','), durationTouched]);
@@ -118,7 +123,7 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
   const until = handUntilFor(duration, now());
   const choices = HAND_DURATIONS.filter((d) => handUntilFor(d, now()) !== null);
   const anyDrive = levels.includes('drive');
-  const bypassUnknown = Object.entries(picked).some(([id, lvl]) => lvl === 'drive' && checks[id]?.bypassUnknown);
+  const bypassUnknown = handable.some((r) => picked[r.ptyId] === 'drive' && checks[r.ptyId]?.bypassUnknown);
   const blocked = !botId ? 'hand.dialog.noBots' : levels.length === 0 ? 'hand.dialog.pickPane' : until === null ? 'hand.dialog.pickTime' : null;
 
   const toggle = (ptyId: string) => setPicked((cur) => {
@@ -138,7 +143,7 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
         botId,
         workspaceId: ws.id,
         until,
-        panes: rows.filter((r) => picked[r.ptyId]).map((r) => ({ ptyId: r.ptyId, level: picked[r.ptyId], tag: r.tag })),
+        panes: handable.map((r) => ({ ptyId: r.ptyId, level: picked[r.ptyId], tag: r.tag })),
       });
       if (!res.ok) {
         setError(res.message);
@@ -168,12 +173,12 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
             {rows.map((r) => {
               const check = checks[r.ptyId];
               const held = handOfPty(hands, r.ptyId);
-              const unavailable = !!held || (check !== undefined && !check.live);
-              const on = !!picked[r.ptyId];
+              const off = unavailable(r.ptyId);
+              const on = !!picked[r.ptyId] && !off;
               return (
                 <div key={r.ptyId} data-hand-pane={r.ptyId} className="ui-section-row w-full text-[13px]">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                    <input type="checkbox" className={FOCUS_RING} checked={on} disabled={unavailable} onChange={() => toggle(r.ptyId)} data-hand-pane-pick={r.ptyId} />
+                    <input type="checkbox" className={FOCUS_RING} checked={on} disabled={off} onChange={() => toggle(r.ptyId)} data-hand-pane-pick={r.ptyId} />
                     <span className="min-w-0 truncate">{r.name}</span>
                     <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">#{r.tag}</span>
                   </label>

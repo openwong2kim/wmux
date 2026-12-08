@@ -23,6 +23,7 @@ const WS = {
 } as unknown as Workspace;
 
 let checks: HandPaneCheck[] = [];
+let held: unknown[] = [];
 const grant = vi.fn(async () => ({ ok: true as const, grant: {} as never }));
 let container: HTMLDivElement;
 let root: Root;
@@ -32,13 +33,14 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
+  held = [];
   checks = [
     { ptyId: 'pty-api', live: true, canDrive: true, bypassUnknown: true },
     { ptyId: 'pty-sh', live: true, canDrive: false, noDrive: 'no_agent' },
   ];
   useStore.setState({ workspaces: [WS], paneLabel: {}, surfaceAgent: {} } as never);
   setFactoryBotPort({ available: true, list: async () => [{ bot: BOT, status: null }], subscribe: () => () => undefined } as unknown as FactoryBotPort);
-  setBotHandPort({ available: true, list: async () => ({ ok: true, grants: [] }), grant, extend: vi.fn(), takeBack: vi.fn(), check: async () => ({ ok: true, panes: checks }) } as unknown as BotHandPort);
+  setBotHandPort({ available: true, list: async () => ({ ok: true, grants: held }), grant, extend: vi.fn(), takeBack: vi.fn(), check: async () => ({ ok: true, panes: checks }) } as unknown as BotHandPort);
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -103,6 +105,18 @@ describe('HandDialog', () => {
     change(q<HTMLInputElement>('[data-hand-pane-pick="pty-sh"]')!);
     await act(async () => { q<HTMLButtonElement>('[data-hand-submit]')!.click(); });
     expect(q('[data-hand-error]')?.textContent).toBe('a pane runs no agent');
+  });
+});
+
+describe('HandDialog from a pane another bot holds', () => {
+  it('leaves that pane unticked and out of the grant, so the other panes can still be handed', async () => {
+    held = [{ grantId: 'g-0', botId: 'bot-0000000b', workspaceId: 'ws-dev', createdAt: 0, until: NOW + 3_600_000, log: [], panes: [{ ptyId: 'pty-api', level: 'watch', tag: 'w1-1', incarnationId: 'i' }] }];
+    await open('pty-api');
+    expect(q<HTMLInputElement>('[data-hand-pane-pick="pty-api"]')?.checked).toBe(false);
+    expect(q<HTMLButtonElement>('[data-hand-submit]')?.disabled).toBe(true);
+    change(q<HTMLInputElement>('[data-hand-pane-pick="pty-sh"]')!);
+    await act(async () => { q<HTMLButtonElement>('[data-hand-submit]')!.click(); });
+    expect(grant).toHaveBeenCalledWith(expect.objectContaining({ panes: [{ ptyId: 'pty-sh', level: 'watch', tag: 'w1-2' }] }));
   });
 });
 
