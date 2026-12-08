@@ -213,6 +213,9 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     }
     if (action === 'close' && status !== undefined && status !== 'done' && status !== 'cancelled') return refuse('INVALID_ARGUMENT', 'close with status done or cancelled');
 
+    // Reserved before the PR lookup's await: no other request of this wake
+    // can pass the count check in between.
+    writes.set(turn.wakeId, used + 1);
     // A close as done is judged against the item's open work. PR state is
     // looked up first (it reads the branch cache); ledger state in the write.
     let guard: DoneGuard | undefined;
@@ -223,7 +226,6 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       guard = { openWork: (item) => openWorkOf(item, bot, p, prs), ...(forceReason ? { forceReason } : {}) };
     }
 
-    writes.set(turn.wakeId, used + 1);
     const result = await p.store.mutate(bot.id, 'bot', (file, at): { ok: true; item: WorkItem } | Refusal => {
       // Judged again in the write's own turn: the same wake, still allowed.
       if (p.turn(bot.id)?.wakeId !== turn.wakeId || isWakeStoppedByOwner(turn.wakeId)) return refuse('FAILED_PRECONDITION', 'the wake that asked for it has ended');

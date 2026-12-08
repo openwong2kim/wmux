@@ -170,6 +170,17 @@ describe('work item caps', () => {
     expect(await call({ action: 'add', title: 'over' })).toMatchObject({ ok: false, code: 'RESOURCE_EXHAUSTED' });
   });
 
+  it('does not let two concurrent closes share the last write of a wake', async () => {
+    const { call } = harness();
+    expect((await call({ action: 'add', title: 'a' })).ok).toBe(true);
+    expect((await call({ action: 'add', title: 'b' })).ok).toBe(true);
+    for (let i = 2; i < WORK_ITEM_LIMITS.writesPerWake - 1; i++) expect((await call({ action: 'add', title: `t${i}` })).ok).toBe(true);
+    // One write left; both closes await the PR lookup before writing.
+    const [first, second] = await Promise.all([call({ action: 'close', n: 1 }), call({ action: 'close', n: 2 })]);
+    expect([first.ok, second.ok].sort()).toEqual([false, true]);
+    expect([first, second].find((r) => !r.ok)).toMatchObject({ code: 'RESOURCE_EXHAUSTED' });
+  });
+
   it('refuses a bot write past the byte cap', async () => {
     const store = new BotWorkItemStore(dir);
     const big: WorkItemsFile = { version: 1, nextN: 1, items: [] };
