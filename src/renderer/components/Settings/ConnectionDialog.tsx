@@ -138,9 +138,27 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
   const stored = useMemo(() => new Set(editing ? editing.secrets.map((s) => s.secret).filter((n) => !editing.missingKeys.includes(n)) : []), [editing]);
   const usedBy = editing ? (editing.scope.kind === 'all' ? bots.filter((b) => !editing.offFor.includes(b.bot.id)).length : editing.scope.botIds.length) : 0;
 
+  // Paste a config: the text is cleared as soon as it is read, and the
+  // servers not picked (with their key values) are dropped on pick, on a
+  // preset and on close.
+  const [pasteText, setPasteText] = useState('');
+  const [found, setFound] = useState<PastedConnector[] | null>(null);
+  const [pasteRefusal, setPasteRefusal] = useState<ConnectorPasteRefusal | null>(null);
+  const [skipped, setSkipped] = useState<Array<{ name: string; refusal: ConnectorPasteRefusal }>>([]);
+  const [filled, setFilled] = useState(false);
+  // The fill in flight: a newer fill, a preset or a close supersedes it.
+  const fillRun = useRef(0);
+  const clearPaste = () => {
+    fillRun.current += 1;
+    setFound(null);
+    setPasteRefusal(null);
+    setSkipped([]);
+    setFilled(false);
+  };
+
   const pickPreset = (id: string) => {
     // A preset replaces a pasted form, and its notes with it.
-    setFilled(false);
+    clearPaste();
     if (id === 'custom') {
       const f = formOf(customConnectorDraft(), 'custom');
       setForm({ ...f, scope: form.scope, botIds: form.botIds, terminalAccess: form.terminalAccess });
@@ -150,17 +168,18 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
     if (p) setForm({ ...formOf(p.draft, id), scope: form.scope, botIds: form.botIds, terminalAccess: form.terminalAccess });
   };
 
-  // Paste a config: the text is cleared as soon as it is read, and the
-  // servers not picked (with their key values) are dropped on pick and close.
-  const [pasteText, setPasteText] = useState('');
-  const [found, setFound] = useState<PastedConnector[] | null>(null);
-  const [pasteRefusal, setPasteRefusal] = useState<ConnectorPasteRefusal | null>(null);
-  const [skipped, setSkipped] = useState<Array<{ name: string; refusal: ConnectorPasteRefusal }>>([]);
-  const [filled, setFilled] = useState(false);
   const refusalWords = (r: ConnectorPasteRefusal): string => (r.code === 'badEntry' && !r.subject
     ? t('connectors.paste.refusal.badEntryUnnamed')
     : t(`connectors.paste.refusal.${r.code}`, { subject: r.subject ?? '' }));
   const applyPasted = (p: PastedConnector) => {
+    setFound(null);
+    // The form keeps arguments one per line and values trimmed: a value it
+    // would change on save is refused rather than saved changed.
+    const changes = (v: string) => v.trim() !== v || /[\r\n]/.test(v);
+    const stdio = p.draft.stdio;
+    if (stdio?.args.some((a) => a === '' || changes(a))) { setPasteRefusal({ code: 'invalid', subject: 'args' }); return; }
+    if (stdio && Object.values(stdio.env).some(changes)) { setPasteRefusal({ code: 'invalid', subject: 'env' }); return; }
+    if (p.draft.remote && Object.values(p.draft.remote.headers).some(changes)) { setPasteRefusal({ code: 'invalid', subject: 'headers' }); return; }
     const f = formOf(p.draft, 'custom');
     setForm((cur) => ({
       ...f,
@@ -168,20 +187,19 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
       ...(presetBotId ? { scope: 'bots' as const, botIds: [presetBotId] } : {}),
       terminalAccess: cur.terminalAccess,
     }));
-    setFound(null);
     setFilled(true);
   };
   const fill = async () => {
     const text = pasteText;
     setPasteText('');
-    setPasteRefusal(null);
-    setSkipped([]);
-    setFound(null);
+    clearPaste();
+    const run = fillRun.current;
     let taken = new Set<string>();
     try {
       const listed = await port.list();
       if (listed.ok) taken = new Set(listed.connectors.map((c) => c.name));
     } catch { /* main refuses a taken name on save */ }
+    if (run !== fillRun.current) return;
     const r = parseConnectorPaste(text, window.electronAPI?.platform ?? 'darwin', taken);
     if (!r.ok) {
       setPasteRefusal(r.refusal);
@@ -193,7 +211,7 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
   };
 
   const clearValues = () => setForm((cur) => ({ ...cur, keys: cur.keys.map((k) => ({ ...k, value: '' })) }));
-  const close = () => { clearValues(); setPasteText(''); setFound(null); onClose(); };
+  const close = () => { clearValues(); setPasteText(''); clearPaste(); onClose(); };
 
   const save = async () => {
     if (busy) return;

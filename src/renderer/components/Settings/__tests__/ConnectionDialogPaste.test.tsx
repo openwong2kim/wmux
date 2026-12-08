@@ -6,7 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ConnectionDialog } from '../ConnectionDialog';
 import type { BotConnectorPort } from '../../Room/botConnectors';
-import type { ConnectorView } from '../../../../shared/botConnector';
+import type { ConnectorListResult, ConnectorView } from '../../../../shared/botConnector';
 import type { FactoryBotRow } from '../../Room/factoryPorts';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -132,6 +132,44 @@ describe('ConnectionDialog: paste a config', () => {
     expect(q('[data-testid="connection-paste-off"]')).not.toBeNull();
     await act(async () => { q('[data-connection-preset="github"]')?.click(); });
     expect(q('[data-testid="connection-paste-off"]')).toBeNull();
+  });
+
+  it('a preset takes away a refusal, a skipped list and an open picker', async () => {
+    await mount(<ConnectionDialog t={t} bots={[]} onClose={() => undefined} port={fakePort()} />);
+    await paste(JSON.stringify({ mcpServers: { a1: { url: 'https://x.dev/mcp' }, b1: { url: 'https://y.dev/mcp' }, odd: { url: 'https://x.dev/mcp', cwd: '/tmp' } } }));
+    expect(q('[data-testid="connection-paste-pick"]')).not.toBeNull();
+    expect(q('[data-testid="connection-paste-skipped"]')).not.toBeNull();
+    await act(async () => { q('[data-connection-preset="github"]')?.click(); });
+    expect(q('[data-testid="connection-paste-pick"]')).toBeNull();
+    expect(q('[data-testid="connection-paste-skipped"]')).toBeNull();
+    await paste('npx server $HOME');
+    expect(q('[data-testid="connection-paste-error"]')).not.toBeNull();
+    await act(async () => { q('[data-connection-preset="github"]')?.click(); });
+    expect(q('[data-testid="connection-paste-error"]')).toBeNull();
+  });
+
+  it('a preset picked while a fill waits on the library is kept', async () => {
+    const port = fakePort();
+    let release: () => void = () => undefined;
+    port.list = vi.fn(() => new Promise<ConnectorListResult>((resolve) => { release = () => resolve({ ok: true, connectors: [] }); }));
+    await mount(<ConnectionDialog t={t} bots={[]} onClose={() => undefined} port={port} />);
+    const box = q('[data-testid="connection-paste"]') as HTMLTextAreaElement;
+    await act(async () => { type(box, 'https://mcp.linear.app/mcp'); });
+    await act(async () => { q('[data-testid="connection-paste-fill"]')?.click(); });
+    await act(async () => { q('[data-connection-preset="github"]')?.click(); });
+    await act(async () => { release(); });
+    await tick();
+    expect((q('[data-testid="connection-name"]') as HTMLInputElement).value).toBe('github');
+    expect(q('[data-testid="connection-paste-off"]')).toBeNull();
+  });
+
+  it('refuses values the form would change on save', async () => {
+    await mount(<ConnectionDialog t={t} bots={[]} onClose={() => undefined} port={fakePort()} />);
+    await paste('{"command":"npx","args":["", " x "]}');
+    expect(q('[data-testid="connection-paste-error"]')?.textContent).toBe('connectors.paste.refusal.invalid(args)');
+    expect((q('[data-testid="connection-command"]') as HTMLInputElement).value).toBe('');
+    await paste('{"command":"npx","args":["x"],"env":{"MODE":" x "}}');
+    expect(q('[data-testid="connection-paste-error"]')?.textContent).toBe('connectors.paste.refusal.invalid(env)');
   });
 
   it('has no paste box when editing a connection', async () => {
