@@ -37,7 +37,7 @@ const CLEAN_ONLY_TOOLS: readonly BotToolName[] = [
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read', 'terminal_read', 'workspace_list', 'pane_list',
   'fleet_triage', 'wmux_events_poll', 'a2a_task_query',
   // Work, and anything saved for later.
-  'fanout_start', 'ledger_update', 'worker_resume', 'worker_message', 'stop_my_work', 'bot_park',
+  'fanout_start', 'ledger_update', 'worker_resume', 'worker_message', 'pane_send', 'stop_my_work', 'bot_park',
   'pr_verdict', 'plan_propose', 'job_set', 'routine_set', 'routine_pause',
   'workflow_create', 'workflow_advance', 'work_item', 'approval_request', 'skill_propose',
   // The bot's own saved work and skills: a guest's reply does not need them.

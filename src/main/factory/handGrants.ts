@@ -176,6 +176,13 @@ export class HandGrants {
     return 0;
   }
 
+  /** The agent in `ptyId` exited: the pane leaves its grant if it was
+   *  handed with an agent (a shell pane, handed with none, stays). */
+  endPaneAgent(ptyId: string): number {
+    const g = this.holderOf(ptyId);
+    return g?.panes.find((p) => p.ptyId === ptyId)?.incarnationId ? this.endPane(ptyId, 'agent_changed') : 0;
+  }
+
   /** Every grant of a bot ends (off, parked, stopped, deleted, or taken back). */
   endBot(botId: string, reason: HandEndReason): number {
     let n = 0;
@@ -294,6 +301,11 @@ export function getHandReads(): HandReads {
     setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), reset: (botId) => reads.endConversation(botId) });
   }
   return readsSingleton;
+}
+
+/** A bot parked, disabled or removed: its grants end. */
+export function endHandsOnLifecycle(botId: string, event: string): void {
+  if (event === 'parked' || event === 'disabled' || event === 'removed') getHandGrants().endBot(botId, 'bot_off');
 }
 
 let handChangeListener: HandGrantsDeps['onChange'] | null = null;

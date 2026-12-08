@@ -32,6 +32,7 @@ import { ACCESS_RPC } from './botAskers';
 import type { RpcMethod } from './rpc';
 import type { BotBinding, BotRole, BotSurfaceNarrowing } from './bot';
 import { BOT_RPC, isBotRole } from './bot';
+import { PANE_SEND_RPC } from './botHand';
 import { FACT_RPC } from './facts';
 import { ASK_PERSON_RPC, HANDOFF_RPC } from './handoff';
 import { ROOM_RPC } from './room';
@@ -77,6 +78,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_RPC.setJob, BOT_RPC.stopMyWork, BOT_RPC.resumeWorker,
   // A bot steers its own live worker and closes its own questions.
   BOT_RPC.workerMessage, BOT_RPC.questionClose,
+  // A bot's message to a pane its owner handed it (shared/botHand.ts).
+  PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
   // The owner's controls for a bot's routines (operator only).
   ROUTINE_RPC.ownerSet, ROUTINE_RPC.ownerPause, ROUTINE_RPC.ownerRemove, ROUTINE_RPC.ownerRun,
@@ -126,6 +129,7 @@ export const BOT_TOOL_RPC = {
   stop_my_work: [BOT_RPC.stopMyWork],
   worker_resume: [BOT_RPC.resumeWorker],
   worker_message: [BOT_RPC.workerMessage],
+  pane_send: [PANE_SEND_RPC],
   question_close: [BOT_RPC.questionClose],
   routine_set: [ROUTINE_RPC.set],
   routine_list: [ROUTINE_RPC.list],
@@ -242,6 +246,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   // workers (terminal_read reaches the panes of the bot's workspace and its own
   // task panes, main-scoped; what it reads is labeled untrusted)
   'fanout_start', 'ledger_update', 'terminal_read', 'workspace_list', 'worker_resume', 'worker_message',
+  // panes the owner handed the bot (terminal_read reads them; pane_send drives them)
+  'pane_send',
   // repository reads
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read',
   // outputs main records

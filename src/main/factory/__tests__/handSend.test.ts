@@ -108,4 +108,28 @@ describe('deliverHandSend', () => {
     release();
     expect(await first).toEqual({ ok: true });
   });
+
+  describe('the read A, send A rule (owner decision)', () => {
+    it('read C, then send B: refused', async () => {
+      const r = rig({ conversationTainted: () => true });
+      r.reads.note(A, 'pty-c', { handed: false, taintedNow: false });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'read_other_pane' });
+      expect(r.submit).not.toHaveBeenCalled();
+    });
+
+    it('tainted before the first handed read: Drive refused', async () => {
+      const r = rig({ conversationTainted: () => true });
+      r.reads.note(A, 'pty-api', { handed: true, taintedNow: true });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'tainted' });
+      expect(r.submit).not.toHaveBeenCalled();
+    });
+
+    it('read P, then send P from a clean owner wake: allowed', async () => {
+      // The handed read itself tainted the conversation; that alone does not stop P.
+      const r = rig({ conversationTainted: () => true, wake: () => ({ ok: true }) });
+      r.reads.note(A, 'pty-api', { handed: true, taintedNow: false });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toEqual({ ok: true });
+      expect(r.submit).toHaveBeenCalledTimes(1);
+    });
+  });
 });

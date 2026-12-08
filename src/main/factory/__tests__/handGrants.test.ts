@@ -92,6 +92,14 @@ describe('HandGrants ends', () => {
     expect(r.g.endPane('pty-logs', 'pane_closed')).toBe(0);
   });
 
+  it('an agent exiting ends a pane handed with an agent, not a shell pane', () => {
+    const r = rig();
+    r.g.grant(r.req(), r.agentOf);
+    expect(r.g.endPaneAgent('pty-logs')).toBe(0);
+    expect(r.g.endPaneAgent('pty-api')).toBe(1);
+    expect(r.g.lookup(A, 'pty-logs')).not.toBeNull();
+  });
+
   it('take back by grant, by bot or by pane; a bot going off and the bots switch end theirs', () => {
     const r = rig();
     r.g.grant(r.req(), r.agentOf);

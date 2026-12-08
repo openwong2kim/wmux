@@ -12,6 +12,7 @@ import './botSkills';
 import './botMemory';
 import './botLookAround';
 import './botWorkers';
+import './botHand';
 import './factorySecrets';
 import './botWorkflow';
 import './botWorkItem';

@@ -69,6 +69,7 @@ import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRun
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getFactoryStopPorts, stopFactoryWork } from '../../factory/factoryStop';
+import { endHandsOnLifecycle } from '../../factory/handGrants';
 
 type Refusal = { ok: false; code: 'not_authorized' | 'not_started' | 'invalid_argument'; message: string };
 
@@ -369,7 +370,10 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
               }
             : null;
         },
-        onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
+        onBotLifecycle: (botId, event) => {
+          onBotLifecycle(getRoutineStore(), botId, event);
+          endHandsOnLifecycle(botId, event);
+        },
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
       const syncSwitch = () => {

@@ -80,7 +80,8 @@ export interface HandGrant {
 export interface HandGrantRequest {
   botId: string;
   workspaceId: string;
-  panes: Array<{ ptyId: string; level: HandLevel }>;
+  /** `tag`: the pane's `#tag` as the window shows it, if any. */
+  panes: Array<{ ptyId: string; level: HandLevel; tag?: string }>;
   until: number;
   goal?: string;
 }
@@ -115,7 +116,7 @@ export const BOT_HAND_IPC = {
 } as const;
 
 /** The RPC method behind a bot's pane_send. */
-export const PANE_SEND_RPC = 'bot.paneSend';
+export const PANE_SEND_RPC = 'bot.paneSend' as const;
 
 /**
  * A bot's text with every control character dropped but the newline: C0
