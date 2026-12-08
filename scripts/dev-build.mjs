@@ -74,12 +74,14 @@ function run(label, command, args) {
  * and `outputs` are still the files that run wrote. `outputs` may be a
  * function, for a step whose file names are only known after it ran.
  */
-async function stamped(name, { inputs, extra = [], outputs, keepStale = false }, work) {
+async function stamped(name, { inputs, extra = [], outputs, keepStale = false, required = [] }, work) {
   const key = fingerprint(root, inputs, extra);
   const list = () => (typeof outputs === 'function' ? outputs() : outputs).map((o) => abs(o));
   const outs = list();
   if (!force && isFresh(stampOf(name), key, outs)) return 'up to date';
-  if (keepStale && outs.length > 0 && outs.every((o) => existsSync(o))) return 'kept existing build (WMUX_DEV_SKIP_WEB=1)';
+  // Kept only when the files a finished build ends with are there, not what a
+  // failed run left half-written.
+  if (keepStale && required.length > 0 && required.every((o) => existsSync(abs(o)))) return 'kept existing build (WMUX_DEV_SKIP_WEB=1)';
   await work();
   writeStamp(stampOf(name), key, list());
   return 'built';
@@ -88,7 +90,8 @@ async function stamped(name, { inputs, extra = [], outputs, keepStale = false },
 // What goes into every bundle besides its own sources: the dependency set and
 // this build's own definition.
 const MCP_SOURCES = ['mcp', 'shared', 'daemon', 'cli'];
-const COMMON = ['package.json', 'package-lock.json', 'scripts/dev-build.mjs', 'scripts/lib/build-stamp.mjs', 'scripts/lib/ascii-only-files.mjs'];
+// postinstall patches node_modules without changing the lock.
+const COMMON = ['package.json', 'package-lock.json', 'patches', 'scripts/apply-patches.mjs', 'scripts/fix-node-pty.js', 'scripts/dev-build.mjs', 'scripts/lib/build-stamp.mjs', 'scripts/lib/ascii-only-files.mjs'];
 
 const steps = {
   // Rust terminal core. Its script does its own staleness check.
@@ -129,6 +132,8 @@ const steps = {
     extra: [`web-debug:${process.env.WMUX_WEB_DEBUG === '1'}`],
     outputs: () => filesUnder('dist/daemon-web'),
     keepStale: skipWeb,
+    // csp.json is written last (build-daemon-web.mjs).
+    required: ['dist/daemon-web/terminal.html', 'dist/daemon-web/app.html', 'dist/daemon-web/sw.js', 'dist/daemon-web/csp.json'],
   }, async () => {
     await build({
       entryPoints: [abs('src/daemon/web/webCsp.ts')],

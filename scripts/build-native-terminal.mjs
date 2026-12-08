@@ -20,12 +20,32 @@ const flagAt = argv.indexOf('--profile');
 const profile = (flagAt >= 0 ? argv[flagAt + 1] : process.env.WMUX_TERMINAL_CORE_PROFILE) || 'release';
 if (!['release', 'dev-fast'].includes(profile)) throw new Error(`Unknown terminal-core profile: ${profile}`);
 const force = argv.includes('--force');
+// package/make: a release core staged with no stamp (the CI artifact, or one
+// built before the stamps) is packaged as it is, as before.
+const reuseStaged = argv.includes('--reuse-staged');
 
 // Nothing to do when the crate, its toolchain and the profile are unchanged:
 // skips cargo, the license scan and the hash, not just the compile.
 const stageDir = path.join(root, 'dist/wmux-native');
 // Outside dist/wmux-native: that whole directory is packaged.
 const stampFile = path.join(root, 'dist/.build-stamps/native-terminal');
+if (!force && reuseStaged && profile === 'release' && !fs.existsSync(stampFile) && stagedReleaseCore()) {
+  console.log('build-native-terminal: packaging the staged release core (no build stamp); --force to rebuild');
+  process.exit(0);
+}
+
+/** A complete release core for this target in the stage, its binary matching the manifest. */
+function stagedReleaseCore() {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(stageDir, 'manifest.json'), 'utf8'));
+    if (manifest.profile !== undefined || manifest.target !== target || manifest.binary !== binary) return false;
+    if (!['index.cjs', 'THIRD_PARTY_NOTICES'].every((f) => fs.existsSync(path.join(stageDir, f)))) return false;
+    return crypto.createHash('sha256').update(fs.readFileSync(path.join(stageDir, binary))).digest('hex') === manifest.sha256;
+  } catch {
+    return false;
+  }
+}
+
 const rustc = execFileSync('rustc', ['--version', '--verbose'], { encoding: 'utf8' });
 const stampKey = fingerprint(root, [
   'core/wmux-term/src', 'core/wmux-term/vendor', 'core/wmux-term/Cargo.toml', 'core/wmux-term/Cargo.lock',
@@ -33,8 +53,12 @@ const stampKey = fingerprint(root, [
   'scripts/lib/native-terminal-targets.mjs', 'node_modules/@napi-rs/cli/package.json',
   'node_modules/@xterm/addon-unicode11/src/UnicodeV11.ts',
 ], [target, profile, rustc, process.env.RUSTFLAGS ?? '', process.env.CARGO_ENCODED_RUSTFLAGS ?? '']);
-// Everything packaging checks for in the stage.
-const staged = ['manifest.json', binary, 'index.cjs', 'THIRD_PARTY_NOTICES'].map((file) => path.join(stageDir, file));
+// Everything packaging checks for in the stage, and the build output tests
+// load through WMUX_TERMINAL_CORE_MODULE.
+const staged = [
+  ...['manifest.json', binary, 'index.cjs', 'THIRD_PARTY_NOTICES'].map((file) => path.join(stageDir, file)),
+  ...['index.cjs', binary].map((file) => path.join(root, 'core/wmux-term/dist/native-core', file)),
+];
 if (!force && isFresh(stampFile, stampKey, staged)) {
   console.log(`build-native-terminal: up to date (${profile}); --force to rebuild`);
   process.exit(0);
