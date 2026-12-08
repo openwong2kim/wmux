@@ -128,6 +128,31 @@ describe('inboxItems: work items', () => {
     expect(items[2].at).toBe(stalePlanned.updatedAt + 15 * DAY);
   });
 
+  it('labels the question card its needs_you item asked with, on that one to-do row', () => {
+    const q = card({ kind: 'question', state: 'open', refs: { handoffId: 'h-1' } });
+    const other = card({ kind: 'question', state: 'open', refs: { handoffId: 'h-2' } });
+    const asks = item({ status: 'needs_you', title: 'Ship the release', links: [{ kind: 'task', id: 't-1' }, { kind: 'ask', id: 'h-1' }] });
+    const unlabeled = inboxItems(ports({ roomCards: [q, other] })).items;
+    const { items } = inboxItems(ports({ roomCards: [q, other], workItems: (id) => (id === 'bot-a' ? [asks] : []) }));
+    expect(items.map((i) => i.key)).toEqual([`card:ws-1:${q.id}`, `card:ws-1:${other.id}`]);
+    expect(items[0]).toMatchObject({ kind: 'card', todo: true, workItem: { n: asks.n, title: 'Ship the release' } });
+    expect(items[1].workItem).toBeUndefined();
+    // Not a change the owner answers: a snooze until it changes holds.
+    expect(items[0].sig).toBe(unlabeled[0].sig);
+  });
+
+  it('labels only from an item that still waits on the owner, of the bot that asked', () => {
+    const q = card({ kind: 'question', state: 'open', refs: { handoffId: 'h-1' } });
+    const ask = [{ kind: 'ask' as const, id: 'h-1' }];
+    const read = (workItems: InboxSourcePorts['workItems']) => inboxItems(ports({ roomCards: [q], bots: () => [bot('bot-a'), bot('bot-b')], workItems })).items;
+    expect(read(() => [item({ status: 'working', links: ask })])[0].workItem).toBeUndefined();
+    expect(read((id) => (id === 'bot-b' ? [item({ status: 'needs_you', links: ask })] : []))[0].workItem).toBeUndefined();
+    // A store that cannot be read labels nothing; the card is still listed.
+    const unread = read(() => null);
+    expect(unread.map((i) => i.key)).toEqual([`card:ws-1:${q.id}`]);
+    expect(unread[0].workItem).toBeUndefined();
+  });
+
   it('never lists an item that waits on the owner, however old', () => {
     const { items } = inboxItems(ports({ workItems: () => [item({ status: 'needs_you', updatedAt: NOW - 50 * DAY, links: [{ kind: 'ask', id: 'h-1' }] })] }));
     expect(items).toEqual([]);
