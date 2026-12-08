@@ -252,6 +252,35 @@ describe('BotSettingsPage', () => {
   });
 });
 
+describe('its routines on the profile', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a routine line opens Schedules with it selected, even while the profile is read-only', async () => {
+    vi.stubGlobal('electronAPI', {
+      factory: {
+        listRoutines: async () => [{
+          id: 'r-abcdefgh01', botId: ID, workspaceId: 'ws-1', title: 'Check open PRs', prompt: 'p',
+          schedule: { kind: 'interval', everyMs: 2 * 60 * 60_000 }, state: 'active', createdAt: 1, updatedAt: 1,
+        }],
+        listBots: async () => ({ bots: [] }),
+      },
+    });
+    act(() => useStore.setState({ appRoute: 'bots', botsLeaveGuard: null, schedulesRoutineId: null, schedulesSelectedId: 'auto-1' } as never));
+    await act(async () => root.render(
+      <BotSettingsPage row={row()} workers={[]} workspaceName="App" t={t} port={{ remove: vi.fn(async () => ({ ok: true })) }} stopPort={{}} readOnly onBack={() => undefined} onDirtyChange={() => undefined} leaveAsk={null} />,
+    ));
+    expect(q<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true);
+    const link = q<HTMLAnchorElement>('[data-bot-routine="r-abcdefgh01"] [data-bot-routine-open]')!;
+    expect(link.textContent).toContain('Check open PRs');
+    // jsdom's click() skips anything under a disabled fieldset; Chrome only
+    // disables form controls there, so a link still clicks. Dispatch the event.
+    await act(async () => { link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
+    expect(useStore.getState().appRoute).toBe('schedules');
+    expect(useStore.getState().schedulesRoutineId).toBe('r-abcdefgh01');
+    expect(useStore.getState().schedulesSelectedId).toBeNull();
+  });
+});
+
 describe('openBotSettings', () => {
   it('asks the Bots page for that bot\'s settings page', () => {
     act(() => useStore.setState({ roomStatus: { running: true, enabled: true, hqWorkspaceId: null } } as never));

@@ -430,8 +430,18 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   {routines.length > 0 && (
                     <ul className="mt-1 space-y-0.5 text-[12px]" data-bots-profile-routines>
                       {routines.map((r) => (
-                        <li key={r.id} data-bot-routine={r.id} className={`truncate ${r.state !== 'active' ? 'text-[var(--text-muted)]' : 'text-[var(--text-sub)]'}`}>
-                          {`${r.title} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`}
+                        <li key={r.id} data-bot-routine={r.id} className="min-w-0">
+                          {/* Opens Schedules with this routine selected, where it is run, paused or
+                              deleted. A link, not a button: the form's fieldset is disabled while the
+                              profile is read-only or saving, and looking at a routine changes nothing. */}
+                          <a
+                            href="#"
+                            className={`block max-w-full truncate rounded text-left hover:underline ${FOCUS_RING} ${r.state !== 'active' ? 'text-[var(--text-muted)]' : 'text-[var(--text-sub)]'}`}
+                            onClick={(e) => { e.preventDefault(); useStore.getState().openRoutineInSchedules(r.id); }}
+                            data-bot-routine-open
+                          >
+                            {`${r.title} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`}
+                          </a>
                         </li>
                       ))}
                     </ul>
