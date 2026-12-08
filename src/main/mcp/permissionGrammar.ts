@@ -72,6 +72,14 @@ const KNOWN_CAPABILITIES = new Set<string>([
   // rewriting task status, and a ledger grant must not open channel posts.
   'ledger.read',
   'ledger.write',
+  // Named resource leases (lease.claim / lease.release / lease.list). Its own
+  // pair: holding a lock blocks other panes, which no ledger or channel grant
+  // should cover.
+  'lease.read',
+  'lease.write',
+  // wmux_search_history: what agents said in the caller's workspace, closed
+  // panes included. Its own id: no terminal or pane.search grant covers it.
+  'history.read',
   // Task lifecycle (task.gate.* / task.adopt / task.close / task.pr and the
   // read-only git/gh views). Its own pair rather than a ride on ledger.*: the
   // ledger records what happened to a task, these RUN a gate, write to a
@@ -154,7 +162,7 @@ export function globToRegex(glob: string): RegExp {
  * against. A scoped grant for one would read as narrower than it is, so the
  * grammar refuses it rather than letting it pass as unrestricted.
  */
-const UNSCOPABLE_CAPABILITIES: ReadonlySet<string> = new Set(['automation.read', 'automation.write', 'agent.state.read', 'agent.state.read.all', 'ui.rail-page', 'fs.read', 'fs.write']);
+const UNSCOPABLE_CAPABILITIES: ReadonlySet<string> = new Set(['automation.read', 'automation.write', 'agent.state.read', 'agent.state.read.all', 'ui.rail-page', 'fs.read', 'fs.write', 'lease.read', 'lease.write', 'history.read']);
 
 export function parsePermission(spec: unknown): PermissionParseResult {
   if (typeof spec !== 'string') {

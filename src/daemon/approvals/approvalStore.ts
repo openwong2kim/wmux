@@ -17,7 +17,7 @@ import path from 'node:path';
 import { atomicReadJSONSync, atomicWriteJSON } from '../util/atomicWrite';
 import { sanitizeChoices, sanitizeOptions, sanitizeQuestion, sanitizeQuestionShape } from './askUserQuestion';
 import { boundRecordText, TERMINAL_PROMPT_SUMMARY_MAX, TERMINAL_PROMPT_TOOL_NAME_MAX } from './terminalPrompt';
-import type { ApprovalDecision, ApprovalRequest, ApprovalState } from './types';
+import type { ApprovalChoiceScope, ApprovalDecision, ApprovalRequest, ApprovalState } from './types';
 import { sanitizeNewPackages } from './installPackageLookup';
 
 const STATE_FILE = 'approvals.json';
@@ -58,6 +58,8 @@ const STATES: ReadonlySet<string> = new Set<ApprovalState>([
 ]);
 
 const DECISIONS: ReadonlySet<string> = new Set<ApprovalDecision>(['approve', 'deny']);
+
+const CHOICE_SCOPES: ReadonlySet<string> = new Set<ApprovalChoiceScope>(['once', 'session', 'rule', 'mode', 'deny']);
 
 const KINDS: ReadonlySet<string> = new Set<ApprovalRequest['kind']>([
   'awaiting_input',
@@ -130,6 +132,16 @@ function coerceRequest(raw: unknown): ApprovalRequest | null {
   if (typeof o['selectedChoiceKey'] === 'string' && /^\d{1,2}$/.test(o['selectedChoiceKey'])) {
     out.selectedChoiceKey = o['selectedChoiceKey'];
   }
+  // Which option a dialog's answer picked, and who answered it in the pane.
+  // Closed sets, and agent-authored text bounded like `reason`.
+  if (o['settledBy'] === 'desk') out.settledBy = 'desk';
+  const choiceLabel = boundRecordText(o['choiceLabel'], TERMINAL_PROMPT_SUMMARY_MAX);
+  if (choiceLabel) out.choiceLabel = choiceLabel;
+  if (typeof o['choiceScope'] === 'string' && CHOICE_SCOPES.has(o['choiceScope'])) {
+    out.choiceScope = o['choiceScope'] as ApprovalChoiceScope;
+  }
+  const savedRule = boundRecordText(o['savedRule'], TERMINAL_PROMPT_SUMMARY_MAX);
+  if (savedRule) out.savedRule = savedRule;
   // Closed set of one: anything else on disk is dropped rather than passed
   // through, so a hand-edited file cannot invent a risk level a client would
   // then have to interpret.

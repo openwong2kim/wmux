@@ -3,6 +3,8 @@ import { paneTaskFoldKey } from '../../utils/sidebarLayout';
 import type { StoreState } from '../index';
 import type { Pane, PaneBranch, PaneLeaf, StashedPane, Workspace, AgentStatus } from '../../../shared/types';
 import type { AgentSlug } from '../../../shared/events';
+import type { TurnStopper } from '../../../shared/hooks/signal-types';
+import type { ChatV2Agent } from '../../../shared/chatv2/ipc';
 import {
   createLeafPane,
   generateId,
@@ -306,6 +308,13 @@ export interface PaneSlice {
   // surfaceSubagents. Transient — never persisted.
   surfaceShellPrompt: Record<string, ShellPromptSignal>;
   setSurfaceShellPrompt: (ptyId: string, prompt: ShellPromptSignal | null) => void;
+  // #3275 — the chat-v2 agent whose chat holds each pane, keyed by ptyId. From
+  // METADATA_UPDATE.chatHolds (the daemon's chat host); '' clears. While set,
+  // the anchor shell idling at its prompt is not "the agent left", and the tab
+  // is named for the agent. Cleared at the same teardown sites as
+  // surfaceShellPrompt. Transient — never persisted.
+  surfaceChatHolds: Record<string, ChatV2Agent>;
+  setSurfaceChatHolds: (ptyId: string, agent: ChatV2Agent | null) => void;
   /**
    * #1176 — the pendingQuestion text the user has already laid eyes on (they
    * focused the pane while it was blocked). The dot stays red — the agent IS
@@ -373,6 +382,12 @@ export interface PaneSlice {
   // the first turn-ending status, not on repeats). Fleet's Ready to review ages and orders
   // finished tasks by it; output stamps move with every TUI redraw.
   surfaceTurnEndAt: Record<string, number>;
+  // Who stopped each pty's interrupted turn (Claude Code's Interrupt hook):
+  // the Fleet row says it while the pane is at rest. Withdrawn by the next
+  // turn's start or another turn end, never by byte-rate 'running' (typing
+  // the next prompt echoes bytes).
+  surfaceStoppedBy: Record<string, TurnStopper>;
+  setSurfaceStoppedBy: (ptyId: string, by: TurnStopper) => void;
   markSurfaceTurnOpen: (ptyId: string) => void;
   clearSurfaceTurnOpen: (ptyId: string) => void;
   /**
@@ -742,6 +757,34 @@ export function teardownPaneScopedState(state: StoreState, wsId: string, leafId:
   if (state.zoomedPaneId === leafId) state.zoomedPaneId = null;
 }
 
+/**
+ * How stale a byte-'running' stamp (`surfaceActivityAt`) may be left before
+ * markSurfaceRunning writes it again. Its readers are all coarser: the
+ * activity clock ticks every 2 s and decays 'running' after HOOK_RUNNING_TTL_MS
+ * (120 s), idle time shows after a minute in whole minutes, and prompt-cache
+ * warmth runs for minutes. Picking the most recently active pane (Composer)
+ * can only differ between panes stamped within this window of each other.
+ */
+export const RUNNING_STAMP_RESOLUTION_MS = 1_000;
+
+/**
+ * A pane's newest byte-'running' stamp while markSurfaceRunning left it
+ * unwritten (`latest`), with the stored stamp it was held back against
+ * (`base`), per store (keyed by its `set`). A write, a settle, clearing the
+ * activity and closing the pane remove the entry, so it holds at most one per
+ * open pane. Not state: nothing renders from it. clearSurfaceAgent reads it,
+ * because whether a stamp is newer than a liveness snapshot is a comparison
+ * finer than RUNNING_STAMP_RESOLUTION_MS; it applies only while the stored
+ * stamp is still `base`.
+ */
+interface UnwrittenRunningStamp { base: number; latest: number }
+const latestRunningAtByStore = new WeakMap<object, Map<string, UnwrittenRunningStamp>>();
+function latestRunningAt(set: object): Map<string, UnwrittenRunningStamp> {
+  let map = latestRunningAtByStore.get(set);
+  if (!map) latestRunningAtByStore.set(set, (map = new Map()));
+  return map;
+}
+
 export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]], [], PaneSlice> = (set, get) => ({
   paneNotificationRing: {},
 
@@ -776,6 +819,9 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     } else if (status === 'running') {
       delete state.surfaceTurnEndAt[ptyId];
     }
+    // An interrupted turn's "stopped by" stands until another turn end; a turn
+    // start withdraws it in markSurfaceTurnOpen / openDaemonTurn.
+    if (status === 'complete' || status === 'error' || status === 'awaiting_input') delete state.surfaceStoppedBy[ptyId];
     if (status && ATTENTION_STATUSES.has(status)) {
       state.surfaceAgentStatus[ptyId] = status;
     } else {
@@ -828,7 +874,14 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     // main's settle edges withdraw it when the agent really is gone.
     const at = state.surfaceActivityAt[ptyId];
     if (evidenceBefore !== undefined && at !== undefined && at <= evidenceBefore) {
-      delete state.surfaceActivityAt[ptyId];
+      // A running stamp left unwritten under RUNNING_STAMP_RESOLUTION_MS may
+      // be the newer evidence: it is written now instead of dropped.
+      const unwritten = latestRunningAt(set).get(ptyId);
+      latestRunningAt(set).delete(ptyId);
+      // Only against the stamp it was held back from, and never a time ahead
+      // of now (a clock that stepped back since).
+      if (unwritten && unwritten.base === at && unwritten.latest > evidenceBefore && unwritten.latest <= Date.now()) state.surfaceActivityAt[ptyId] = unwritten.latest;
+      else delete state.surfaceActivityAt[ptyId];
     }
     const mates = state.surfaceTeammatesAt[ptyId];
     if (evidenceBefore !== undefined && mates !== undefined && mates <= evidenceBefore) {
@@ -896,11 +949,17 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
   surfaceTurnOpenAt: {},
   surfaceTurnOpenByDaemon: {},
   surfaceTurnEndAt: {},
+  surfaceStoppedBy: {},
+  setSurfaceStoppedBy: (ptyId, by) => set((state: StoreState) => {
+    if (!ptyId) return;
+    state.surfaceStoppedBy[ptyId] = by;
+  }),
   surfacePendingQuestion: {},
   surfaceLastMessage: {},
   surfaceSubagents: {},
   surfaceSubagentsAt: {},
   surfaceShellPrompt: {},
+  surfaceChatHolds: {},
   surfaceQuestionSeen: {},
   surfaceDismissedQuestion: {},
   agentClockMs: Date.now(),
@@ -931,6 +990,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     } else {
       delete state.surfaceActivity[ptyId];
       delete state.surfaceActivityAt[ptyId];
+      latestRunningAt(set).delete(ptyId);
     }
   }),
 
@@ -982,6 +1042,12 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     else delete state.surfaceShellPrompt[ptyId];
   }),
 
+  setSurfaceChatHolds: (ptyId, agent) => set((state: StoreState) => {
+    if (!ptyId) return;
+    if (agent) state.surfaceChatHolds[ptyId] = agent;
+    else delete state.surfaceChatHolds[ptyId];
+  }),
+
   markSurfaceQuestionSeen: (ptyId) => set((state: StoreState) => {
     if (!ptyId) return;
     const question = state.surfacePendingQuestion[ptyId];
@@ -1001,17 +1067,31 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     delete state.surfaceQuestionSeen[ptyId];
   }),
 
-  markSurfaceRunning: (ptyId) => set((state: StoreState) => {
+  markSurfaceRunning: (ptyId) => {
     if (!ptyId) return;
-    // Byte-based 'running' with no tool name: stamp only the freshness clock,
-    // NOT the activity string (leave the card's raw-tail fallback in place).
-    state.surfaceActivityAt[ptyId] = Date.now();
-    // Bytes are moving in this pane — it is not sitting on an unanswered
-    // question. Same reasoning as setSurfaceActivity; this is the path that
-    // covers agents with no tool hooks at all.
-    delete state.surfacePendingQuestion[ptyId];
-    delete state.surfaceQuestionSeen[ptyId];
-  }),
+    // A busy pane is stamped several times a second, and every write notifies
+    // every store subscriber. A stamp under RUNNING_STAMP_RESOLUTION_MS old,
+    // with no question to clear, changes nothing any reader can see (see the
+    // constant), so it is not written.
+    const now = Date.now();
+    const prev = get();
+    const age = now - (prev.surfaceActivityAt[ptyId] ?? -Infinity);
+    if (age >= 0 && age < RUNNING_STAMP_RESOLUTION_MS && !(ptyId in prev.surfacePendingQuestion) && !(ptyId in prev.surfaceQuestionSeen)) {
+      latestRunningAt(set).set(ptyId, { base: prev.surfaceActivityAt[ptyId], latest: now });
+      return;
+    }
+    latestRunningAt(set).delete(ptyId);
+    set((state: StoreState) => {
+      // Byte-based 'running' with no tool name: stamp only the freshness clock,
+      // NOT the activity string (leave the card's raw-tail fallback in place).
+      state.surfaceActivityAt[ptyId] = now;
+      // Bytes are moving in this pane — it is not sitting on an unanswered
+      // question. Same reasoning as setSurfaceActivity; this is the path that
+      // covers agents with no tool hooks at all.
+      delete state.surfacePendingQuestion[ptyId];
+      delete state.surfaceQuestionSeen[ptyId];
+    });
+  },
 
   markSurfaceTeammatesWorking: (ptyId) => set((state: StoreState) => {
     if (!ptyId) return;
@@ -1033,6 +1113,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     state.surfaceTurnOpenAt[ptyId] = Date.now();
     if (state.surfaceTurnOpenByDaemon) delete state.surfaceTurnOpenByDaemon[ptyId];
     delete state.surfaceTurnEndAt[ptyId];
+    delete state.surfaceStoppedBy[ptyId];
     // A dismissal covers one turn's question. A new prompt starts a new turn,
     // so the same text asked at its end is a new question and must show. Only
     // this hook-tagged turn start clears it: byte-rate 'running' and activity
@@ -1055,6 +1136,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     state.surfaceTurnOpenAt[ptyId] = Date.now();
     (state.surfaceTurnOpenByDaemon ??= {})[ptyId] = true;
     delete state.surfaceTurnEndAt[ptyId];
+    delete state.surfaceStoppedBy[ptyId];
   }),
 
   closeDaemonTurn: (ptyId) => set((state: StoreState) => {
@@ -1075,6 +1157,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     delete state.surfaceTurnOpenAt[ptyId];
     if (state.surfaceTurnOpenByDaemon) delete state.surfaceTurnOpenByDaemon[ptyId];
     delete state.surfaceActivityAt[ptyId];
+    latestRunningAt(set).delete(ptyId);
     delete state.surfaceStalledAt[ptyId];
     delete state.surfaceStallCompactions[ptyId];
   }),
@@ -1312,9 +1395,11 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
             delete state.surfaceSubagents[s.ptyId];
             delete state.surfaceSubagentsAt[s.ptyId];
             delete state.surfaceShellPrompt[s.ptyId];
+            delete state.surfaceChatHolds[s.ptyId];
             delete state.surfaceQuestionSeen[s.ptyId];
             delete state.surfaceDismissedQuestion[s.ptyId];
             delete state.surfaceActivityAt[s.ptyId];
+            latestRunningAt(set).delete(s.ptyId);
             delete state.surfaceTeammatesAt[s.ptyId];
             // A reused ptyId must not inherit a dead pane's open turn — the
             // latch outranks the byte heuristic, so a leaked one would pin the
@@ -1322,6 +1407,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
             delete state.surfaceTurnOpenAt[s.ptyId];
             if (state.surfaceTurnOpenByDaemon) delete state.surfaceTurnOpenByDaemon[s.ptyId];
             delete state.surfaceTurnEndAt[s.ptyId];
+            delete state.surfaceStoppedBy[s.ptyId];
             delete state.surfaceOutputAt[s.ptyId];
             delete state.surfaceStalledAt[s.ptyId];
             delete state.surfaceStallCompactions[s.ptyId];

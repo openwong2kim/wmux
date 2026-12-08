@@ -110,6 +110,9 @@ export type BotProfilePatch = Partial<Pick<BotProfile, 'name' | 'enabled' | 'tem
   /** A picked folder: main makes it the bot's repository as Add bot does. */
   repoFolder?: string;
   budget?: Partial<Omit<BotProfile['budget'], 'maxTurnsPerHour'>> & { maxTurnsPerHour?: number | null };
+  /** With `enabled: true` on a bot added from a file: sent only by the
+   *  first turn-on confirm, which listed what wakes it. */
+  fromFileConfirmed?: true;
 };
 
 export interface FactoryBotPort {

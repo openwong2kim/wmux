@@ -238,6 +238,7 @@ pub fn snapshot(with_details: bool) -> Result<Vec<ProcessRow>, CallError> {
                 created: None,
                 cmdline: None,
                 linux: None,
+                darwin: None,
             };
             // Only the detailed table joins the two reads and may drop a row.
             // The liveness table (no details) keeps every Toolhelp row, so a
@@ -738,6 +739,7 @@ mod tests {
             created: None,
             cmdline: None,
             linux: None,
+            darwin: None,
         };
         // A differing handle time would read as a reused pid (false).
         assert!(read_details(&mut row, own.created.expect("listed time")).unwrap());
@@ -752,6 +754,7 @@ mod tests {
             created: None,
             cmdline: None,
             linux: None,
+            darwin: None,
         }
     }
 
@@ -875,6 +878,7 @@ mod tests {
             created: None,
             cmdline: None,
             linux: None,
+            darwin: None,
         };
         let listed = |ppid: u32, name: &str| Listed {
             ppid,

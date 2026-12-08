@@ -52,7 +52,10 @@ describe('status blink clock', () => {
 });
 
 describe('status marks in globals.css', () => {
-  const css = readFileSync(path.join(__dirname, '..', '..', 'styles', 'globals.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // LF line endings: a Windows checkout can give the file CRLF, and the rules below span lines.
+  const css = readFileSync(path.join(__dirname, '..', '..', 'styles', 'globals.css'), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
 
   it('no status mark runs a CSS animation: each dims only under the clock attribute', () => {
     for (const name of ['notification-ring-pulse', 'pane-complete-blink', 'tab-status-blink', 'sidebar-dot-breathe']) {

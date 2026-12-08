@@ -19,6 +19,8 @@ import { stripPassiveInput } from '../../../shared/terminal/passiveInput';
 import { sanitizePtyText } from '../../../shared/types';
 import { isShadowWorkspaceId } from '../../../shared/pcRail/shadowId';
 import { resolveSpawnEnv } from '../../pty/resolveSpawnEnv';
+import { idleRiseTracker, paneUsageAccount } from '../../usage/idleRise';
+import { launchInlineEnvKeys } from '../../../shared/accountQuota';
 import { accountSourcedKeys, setWslAccountKeys } from '../../../shared/wslAccountHome';
 import { paneAccountKeys, requestedAccountRefusal } from '../../account/wslAccountSpawn';
 import { withFreshWindowsPath } from '../../../shared/windowsPathEnv';
@@ -1342,6 +1344,12 @@ export function registerPTYHandlers(
         // Connect session data pipe
         await daemonClient.connectSessionPipe(sessionId);
       });
+      // Idle rise (usage/idleRise.ts): the account this pane runs Claude on.
+      // A launch line that sets the folder itself runs elsewhere: unknown.
+      const inlineConfigDir = [options?.initialCommand, execCommand]
+        .some((line) => launchInlineEnvKeys(line).some((k) => k.toUpperCase() === 'CLAUDE_CONFIG_DIR'));
+      idleRiseTracker.notePaneAccount(sessionId, inlineConfigDir ? null : paneUsageAccount(
+        resolvedEnv, getAccountStore().listAccounts(), path.join(homedir(), '.claude'), isWslShell(shell)));
 
       // #3049 — a user shell is recorded (ids, never values) so main can start
       // it with its credentials after a restart; anything else is forgotten,
@@ -1503,8 +1511,16 @@ export function registerPTYHandlers(
       const localRequestedDistro = requestedWslDistro(options);
       const localPlace = launchPlace(isWslShell(createShell(options)), localRequestedDistro, undefined);
       const pool = withPoolAccount(options, false, localPlace);
+      // Named by the caller or the pool, not by a rotated launch (which stageCreate may add).
+      const namedAccount = pool.options?.accountId;
       const staged = await stageCreate(pool.options, botWorker, undefined, pool.pinned, localPlace);
       options = staged.options;
+      // #3266 — as on the daemon path: the account this create names, resolved
+      // by main, and its folder in the pane env, so the account the spawn runs
+      // on is the one the vault check below reads. A named account whose
+      // folder is missing refuses the create.
+      const accountOverride = createAccountOverride(options, { missingFolder: namedAccount === undefined ? 'skip' : 'refuse' });
+      if (accountOverride) options = { ...options, env: withAccountFolderEnv(options?.env, accountOverride) };
       const paneFence = paneFenceOf(options);
       // An account's vault, too, reaches a pane only through the daemon: a
       // Claude launch on an account signed in only with a token would start
@@ -1512,8 +1528,11 @@ export function registerPTYHandlers(
       const launchLine = options?.initialCommand;
       if (launchLine && namesClaude(launchLine) && !namesCodex(launchLine)) {
         const store = getAccountStore();
+        // #3266 — the account the spawn runs on (its folder is in the pane env
+        // above): a quota switch's pick, or one the create names, in place of
+        // the bound one.
         const tokenOnly = await vaultOnlyClaudeAccount(
-          vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor)),
+          vaultAccountsForCreate(options, botWorker, (ws, vendor) => store.getBinding(ws, vendor), accountOverride),
           {
             entries: (id) => appAccountVault().list(id),
             account: (id) => store.getAccount(id),

@@ -445,7 +445,7 @@ describe.skipIf(process.platform === 'win32')('a task with signed-in connections
     const first = settings.hooks.PreToolUse[0];
     expect(first.matcher).toBe('.*');
     expect(first.hooks[0].timeout).toBe(WORKER_GATE_TIMEOUT_S);
-    const gate = new RegExp(`^ELECTRON_RUN_AS_NODE=1 "${RUNTIME}" "([^"]+)" \\|\\| exit 2$`).exec(first.hooks[0].command)![1];
+    const gate = new RegExp(`^ELECTRON_RUN_AS_NODE=1 '${RUNTIME}' '([^']+)' \\|\\| exit 2$`).exec(first.hooks[0].command)![1];
     expect(path.isAbsolute(gate) && gate.startsWith(path.join(dir, 'factory', 'worker-hooks'))).toBe(true);
     const script = fs.readFileSync(gate, 'utf8');
     expect(script).toContain('"prefixes":["mcp__notion__"]');

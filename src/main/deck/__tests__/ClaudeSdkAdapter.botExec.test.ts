@@ -185,6 +185,33 @@ describe('bot options with commands', () => {
     expect(await canUse(on)('Write', { file_path: 'out.md', content: 'x' })).toMatchObject({ behavior: 'deny' });
   });
 
+  it('a look around holds no command tool, even with the sandbox and commands on, and its gate leaves repository reads only', async () => {
+    running = wake({ kind: 'look', slot: 1 });
+    const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-repo-')));
+    fs.writeFileSync(path.join(repo, 'a.ts'), 'x');
+    try {
+      const o = await botOptions({ exec: true, repoRoot: repo });
+      expect(o.tools).toEqual(['Read', 'Grep', 'Glob']);
+      expect(o.sandbox).toBeUndefined();
+      expect(o.systemPrompt).not.toContain(BOT_EXEC_PROMPT);
+      const first = (o.hooks as { PreToolUse: Array<{ hooks: Hook[] }> }).PreToolUse[0].hooks[0];
+      for (const name of ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'TodoWrite', 'SomeToolAddedLater']) {
+        expect(await first({ tool_name: name, tool_input: {} }), name).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('looking around can only read') } });
+        expect(await canUse(o)(name, { command: 'ls', file_path: 'a.ts', content: 'x' }), name).toMatchObject({ behavior: 'deny' });
+      }
+      for (const name of ['Read', 'Grep', 'Glob', 'mcp__wmux_repo__git_show', 'mcp__wmux_repo__git_diff', 'mcp__wmux__look_suggest']) {
+        expect(await first({ tool_name: name, tool_input: {} }), name).toEqual({});
+      }
+      expect(await canUse(o)('Read', { file_path: 'a.ts' })).toMatchObject({ behavior: 'allow' });
+      // Back in an owner turn, the same bot has its commands again.
+      running = wake({ kind: 'human', text: 'run it', source: 'desktop' });
+      const owner = await botOptions({ exec: true, repoRoot: repo });
+      expect(owner.tools).toEqual(expect.arrayContaining(['Bash', 'Write', 'Edit']));
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it('with a repository too: repository reads plus the command tools', async () => {
     const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-repo-')));
     fs.writeFileSync(path.join(repo, 'a.ts'), 'x');

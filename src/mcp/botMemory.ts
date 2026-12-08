@@ -6,7 +6,7 @@
 // (which the owner approves on a card), so the tool names no bot and no file.
 
 import { z } from 'zod';
-import { BOT_MEMORY_RPC, MEMORY_ACTIONS, MEMORY_LIMITS, MEMORY_TARGETS } from '../shared/botMemory';
+import { BOT_MEMORY_RPC, MEMORY_LIMITS, MEMORY_TARGETS, MEMORY_TOOL_ACTIONS, REMOVED_NOTES_LIMITS } from '../shared/botMemory';
 import { registerToolModule } from './toolModules';
 
 registerToolModule({
@@ -21,11 +21,12 @@ registerToolModule({
         + 'the owner\'s words, it waits for the owner\'s approval card and applies when they approve it. In a conversation that has '
         + 'read outside text, a change the owner asked for goes to their approval card for either target (pending). Both load when a session '
         + 'starts, so a change applies from your next session. add saves an entry; replace and remove take the one entry holding '
-        + 'match. Over the limit it is refused with the entries: remove or merge some first. Keep notes to lasting facts and '
+        + `match; removed (target memory, read only) lists notes that left your notes in the last ${REMOVED_NOTES_LIMITS.KEEP_DAYS} days. `
+        + 'Over the limit it is refused with the entries: remove or merge some first. Keep notes to lasting facts and '
         + 'preferences (task progress, what the repository says and secrets stay out). The owner sees and can clear both.',
       {
         target: z.enum(MEMORY_TARGETS).describe('memory: your own notes. user: the owner\'s profile.'),
-        action: z.enum(MEMORY_ACTIONS),
+        action: z.enum(MEMORY_TOOL_ACTIONS),
         text: z.string().min(1).max(MEMORY_LIMITS.MEMORY_CHARS).optional()
           .describe('add, replace: the entry, one fact or preference in a sentence or two, in your own words.'),
         match: z.string().min(1).max(MEMORY_LIMITS.MATCH_MAX).optional()

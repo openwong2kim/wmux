@@ -426,6 +426,26 @@ describe('AutomationEngine — completion & caps', () => {
     expect(reread.engine.listRuns()[0]).toMatchObject({ state: 'failed', reason: 'login_needed' });
   });
 
+  describe('an account with a long-lived token in the vault, which a scheduled run does not get (#3266)', () => {
+    it('is refused when the status command cannot tell: no pane, no signed-out notice', async () => {
+      const lost: string[] = [];
+      const h = harness({ ports: { signedOut: async () => null, vaultSignIn: () => true, authLost: (agent) => lost.push(agent) } });
+      const run = await startedRun(h);
+      expect(run).toMatchObject({ state: 'failed', reason: 'login_needed' });
+      expect(h.created).toEqual([]);
+      expect(lost).toEqual([]);
+    });
+
+    it('runs when its own folder is signed in; without a token an unknown answer still runs, as before', async () => {
+      const signedIn = harness({ ports: { signedOut: async () => false, vaultSignIn: () => true } });
+      expect((await startedRun(signedIn)).state).not.toBe('failed');
+      expect(signedIn.created).toHaveLength(1);
+      const noToken = harness({ ports: { signedOut: async () => null, vaultSignIn: () => false } });
+      expect((await startedRun(noToken)).state).not.toBe('failed');
+      expect(noToken.created).toHaveLength(1);
+    });
+  });
+
   it('PTY exit decides by exit code', async () => {
     for (const [code, expected] of [[0, { state: 'completed' }], [3, { state: 'failed', reason: 'process_exit' }], [null, { state: 'unknown' }]] as const) {
       const h = harness();

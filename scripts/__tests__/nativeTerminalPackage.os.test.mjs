@@ -27,6 +27,12 @@ describe('copied native terminal resource integrity', () => {
   it('accepts a complete copy for the package target', () => {
     expect(() => verifyIntegrity(directory, 'win32', 'x64')).not.toThrow();
   });
+  it('refuses a core built with a profile other than release', () => {
+    fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({ ...manifest, profile: 'dev-fast' }));
+    expect(() => verifyIntegrity(directory, 'win32', 'x64')).toThrow(/dev-fast build/);
+    fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({ ...manifest, profile: 'release' }));
+    expect(() => verifyIntegrity(directory, 'win32', 'x64')).not.toThrow();
+  });
   it.each(['manifest.json', 'index.cjs', 'THIRD_PARTY_NOTICES', 'wmux-term.win32-x64-msvc.node'])(
     'rejects a package missing %s', file => {
       fs.unlinkSync(path.join(directory, file));

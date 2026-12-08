@@ -273,6 +273,9 @@ describe('parseFactDraft', () => {
     expect(parseFactDraft({ kind: 'task.done', actor: { kind: 'root' } }, 0).ok).toBe(false);
     expect(parseFactDraft({ kind: 'task.done', payload: [] }, 0).ok).toBe(false);
     expect(parseFactDraft({ kind: 'task.done', at: 'now' }, 0).ok).toBe(false);
+    // Mail and calendar facts come from wmux's own reader, never fact.emit.
+    expect(parseFactDraft({ kind: 'mail.received', ref: { botId: 'bot-0000000a' }, payload: { account: 'a', messageId: 'm' } }, 0)).toMatchObject({ ok: false });
+    expect(parseFactDraft({ kind: 'calendar.starting_soon' }, 0).ok).toBe(false);
   });
 
   it('stores the repo key in its canonical spelling, so dedupe keys match repo watch', () => {

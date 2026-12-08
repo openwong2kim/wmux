@@ -11,9 +11,10 @@ import type { OrchestratorRoleBindings } from './orchestratorRole';
 import type { PcRailPersisted } from './pcRail';
 import type { SleepPreventionMode } from './sleepPrevention';
 import type { StarPromptState } from './starPrompt';
-import type { AgentSignalKind } from './hooks/signal-types';
+import type { AgentSignalKind, TurnStopper } from './hooks/signal-types';
 import type { DeadPaneRecovery } from './ptyRecovery';
 import type { ShellPromptSignal } from './shellPrompt';
+import type { ChatV2Agent } from './chatv2/ipc';
 import type { WorkspaceCompany } from './company';
 
 /** BYOB M0 — which runtime serves as a workspace's orchestrator brain.
@@ -597,6 +598,13 @@ export interface MetadataUpdatePayload {
    */
   subagents?: number;
   /**
+   * #3275 — the chat-v2 agent whose chat holds this pane, or '' once none does
+   * (closed, handed off). Published by the daemon's chat host (chatv2/paneState):
+   * while set, the pane's anchor shell idling at its prompt is not "the agent
+   * left", and its tab is named for the agent. Per-ptyId only, like `subagents`.
+   */
+  chatHolds?: ChatV2Agent | '';
+  /**
    * A pane with no agent whose command waits on stdin (daemon/shellPrompt):
    * the prompt, or null to clear. Per-ptyId only, like `subagents`. A `secret`
    * carries no question.
@@ -641,6 +649,12 @@ export interface MetadataUpdatePayload {
    * both; a plain idle still only ends the latch.
    */
   settled?: boolean;
+  /**
+   * With a settle that ended an interrupted turn: who stopped it, from Claude
+   * Code's `Interrupt` hook (2.1.335+). The Fleet row says it instead of a
+   * finished turn; any later status other than idle clears it.
+   */
+  stoppedBy?: TurnStopper;
   /** Daemon-owned agent turn; excludes boot paints and bare shell submissions. */
   daemonTurnOpen?: boolean;
   /** The daemon reads the pane's Claude turn as stuck: no progress since this time. Null clears it. */

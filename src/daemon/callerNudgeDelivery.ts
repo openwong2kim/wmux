@@ -37,10 +37,13 @@ export interface CallerNudgeDeps {
   /** deliverScheduledPrompt bound to the session, slug and incarnation. */
   deliver: (opts: Pick<ScheduledPromptDeliveryDeps, 'authorized' | 'onWrite'>) => Promise<SessionPromptScheduleResult>;
   quietMs?: number;
+  /** Which fixed template the line must match (default: the caller nudge's).
+   *  The lease nudge passes its own (shared/leases isLeaseNudge). */
+  accepts?: (text: string) => boolean;
 }
 
 export async function deliverCallerNudge(prompt: string, deps: CallerNudgeDeps): Promise<CallerNudgeReply> {
-  if (!isCallerNudge(prompt)) return { result: 'error', pasted: false };
+  if (!(deps.accepts ?? isCallerNudge)(prompt)) return { result: 'error', pasted: false };
   if (deps.usageHeld()) return { result: 'held', pasted: false };
   const input = deps.input();
   if (!input) return { result: 'unavailable', pasted: false };

@@ -47,6 +47,7 @@ import {
 import { terminalFontFamilyCss } from '../utils/terminalFont';
 import { createPathLinkProvider, type PathLocation } from '../terminal/pathLinkProvider';
 import { openTerminalFileLink, type OpenFailure } from '../terminal/openTerminalFileLink';
+import { noteTypedInto } from '../terminal/terminalTyping';
 import { createHardWrappedLinkProvider } from '../terminal/hardWrappedLinkProvider';
 import { resolveNewlineKeyByte, wantsAltEnterNewline, foldAtPromptCarry, noteCodexEndedByPrompt, clearCodexEndedOnSlug } from '../terminal/newlineKeys';
 import { resolveMacLineDeleteByte } from '../terminal/macLineDeleteKey';
@@ -105,6 +106,7 @@ import { reconnectPtyWithRetry as reconnectPtyWithRetryImpl, type ReconnectSettl
 import { resumesOnStart, type ResumeHint } from '../stores/selectors/surfaceShown';
 import { awaitsReconcile, requestReconcile } from './reconcileRequest';
 import { adoptTerminal, parkTerminal, restoreParkedViewport, type ParkedTerminal } from '../terminal/terminalPark';
+import { toPlatformClipboardText } from '../../shared/clipboardText';
 import { captureColdFrame, clearPersistedColdFrames, coldFrameFits, dropColdFrame, persistColdFrames, splitTrailingEscape, takeColdFrame, WarmFrameSwap, COLD_FRAME_MAX_ENTRIES, FULL_RESET, REPAINT_BEGIN, REPAINT_END, type ColdFrame } from '../terminal/coldFrame';
 
 // One detector for every pane in this renderer: the ESC-pair state is keyed by
@@ -972,7 +974,7 @@ export function copySelectionWithFeedback(
     resolve: ptyId ? (text) => resolveCopyText(ptyId, text) : undefined,
     // Newest copy wins, explicit or copy-on-select (cleanCopyResolve startCopy).
     isCurrent: startCopy(),
-    write: (text) => window.clipboardAPI.writeText(text),
+    write: (text) => window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)),
     // `keepSelection` leaves the highlight in place after a successful copy.
     // The right-click copy path uses this so the selection survives the
     // gesture: the old async clearSelection() wiped it a tick later, and a
@@ -2132,7 +2134,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // Replayed bytes are stored output, not a request — see writeReplayed().
       isReplaying: () => isReplayMuted(replayMuteRef.current),
       writeClipboard: (text) => {
-        void window.clipboardAPI.writeText(text).catch(() => {
+        void window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)).catch(() => {
           // OSC 52 is fire-and-forget from the app's view (it already drew its
           // own "copied" UI); a size-cap/lock rejection has no app-visible
           // channel, so swallow it rather than surfacing a wmux toast the user
@@ -2492,6 +2494,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         console.warn('WebGL addon failed, using DOM renderer');
         webglAddonRef.current = null;
         webglBuildFailed = true;
+        // The pool counted this grant: give the slot back, it holds no context.
+        webglContextPool.notifyDisposed(webglTokenRef.current);
       }
     }
     loadWebglRef.current = wongttyModule ? null : loadWebgl;
@@ -2599,7 +2603,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // it on webglUpgradeQueue. The first-resize gate (a fresh mount) and an
     // adoption's first fit both wait for it rather than fit the DOM cell.
     const webglUpgradePending = () => isVisibleRef.current && !!loadWebglRef.current && !webglAddonRef.current
-      && !webglBuildFailed && !webglContextPool.acquireWouldEvict(webglTokenRef.current);
+      && !webglBuildFailed && !webglContextPool.acquireWouldEvictShown(webglTokenRef.current);
     resizeGateRef.current?.dispose();
     const firstResizeGate = adopted || carry || wongttyModule || fixedGeometryRef.current
       ? null
@@ -2832,7 +2836,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     const autoCopy = createAutoSelectionCopy({
       // Silent on the web too: a refused auto-copy is not kept for the next
       // key, which could be the ⌘V meant to paste what the clipboard holds.
-      write: (text) => window.clipboardAPI.writeText(text, { keepIfRefused: false }),
+      write: (text) => window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform), { keepIfRefused: false }),
       resolve: (text) => resolveCopyText(ptyId, text),
     });
     const selectionDisposable = terminal.onSelectionChange(() => {
@@ -3001,6 +3005,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       useStore.getState().clearResumeHint(ptyId);
       deadInputWatchdog.onData();
       noteTerminalInput(terminal);
+      noteTypedInto(ptyId);
       if (interruptKeystrokes.observe(ptyId, data)) {
         useStore.getState().clearSurfaceTurnOpen(ptyId);
       }
@@ -5124,6 +5129,15 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     fit();
   }, [fixedCols, fixedRows, fit]);
 
+  // Tell the pool whether this terminal is on screen: a shown terminal can
+  // take a hidden one's context. A layout effect: one workspace switch hides
+  // some terminals and shows others in the same commit, and every layout
+  // effect runs before any passive one, so the reveals below already see the
+  // switch's hidden terminals as hidden.
+  useLayoutEffect(() => {
+    webglContextPool.setShown(webglTokenRef.current, isVisible);
+  }, [isVisible]);
+
   // Manage WebGL lifecycle based on visibility.
   // Request a WebGL context when visible (GPU-accelerated rendering); a hidden
   // terminal keeps it until the pool evicts it. Also re-fit so a terminal
@@ -5175,13 +5189,15 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // pool bounds the live context count below Chromium's cap, so no
       // terminal is ever force-evicted into a blank pane.
       //
-      // A grant that would take another terminal's context is not asked for:
-      // the pane keeps the DOM renderer it was left with. Evicting on reveal
-      // rebuilt a renderer (~0.5 s, synchronous) before the pane could paint,
-      // on every step of cycling workspaces once terminals outnumber the
-      // budget; doing it a moment after the paint instead swapped renderers
-      // under the reader's eyes, and the two lay glyphs out up to a pixel
-      // apart. Such a pane takes a context on a later reveal once one is free.
+      // A grant that would take a SHOWN terminal's context is not asked for:
+      // the pane keeps the DOM renderer it was left with, and takes a context
+      // on a later reveal once one is free. Taking one on screen swapped
+      // renderers under the reader's eyes, and the two lay glyphs out up to a
+      // pixel apart. When the budget is full but a HIDDEN terminal holds a
+      // context, the pane takes that one through the queued build below (the
+      // hidden terminal drops to the DOM renderer, unseen). Without that, the
+      // newest workspace stayed on DOM on every reveal once terminals
+      // outnumber the budget, while hidden ones kept their contexts.
       //
       // A pane that holds no context yet (a cold-parked workspace remounting,
       // the first reveal after start) does not build one here either: that is
@@ -5218,7 +5234,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       if (
         loadWebglRef.current &&
         disposeWebglRef.current &&
-        !webglContextPool.acquireWouldEvict(token)
+        !webglContextPool.acquireWouldEvictShown(token)
       ) {
         if (webglAddonRef.current) {
           webglContextPool.acquire(token, loadWebglRef.current, disposeWebglRef.current);
@@ -5232,6 +5248,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
           // callbacks, so the queued build may never run: show the pane after
           // a bounded wait whatever happens.
           let hideTimer: ReturnType<typeof setTimeout> | null = null;
+          // Set when the bounded wait showed the pane before its build ran.
+          let shownByTimer = false;
           // Until the build is done no fit runs and no measured size goes out
           // (revealHoldRef): the first reveal of a pane mounted hidden (a
           // background workspace after start) used to send the DOM cell's
@@ -5283,13 +5301,16 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
           const show = showAfterUpgrade;
           // The bounded wait shows the pane with the cell it has: the hold
           // goes, and a build that comes later still refits below.
-          hideTimer = setTimeout(() => show(false, true), WEBGL_UPGRADE_HIDE_MAX_MS);
+          hideTimer = setTimeout(() => { shownByTimer = true; show(false, true); }, WEBGL_UPGRADE_HIDE_MAX_MS);
           cancelUpgrade = webglUpgradeQueue.enqueue(() => {
             if (
               !isVisibleRef.current ||
               !loadWebglRef.current ||
               !disposeWebglRef.current ||
-              webglContextPool.acquireWouldEvict(token)
+              webglContextPool.acquireWouldEvictShown(token) ||
+              // Already on screen with its DOM frame: taking a hidden
+              // terminal's context now would swap renderers under the reader.
+              (shownByTimer && webglContextPool.acquireWouldEvict(token))
             ) {
               show(true, true);
               return;
@@ -5364,7 +5385,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     }
     // Hidden: keep the WebGL context ("A hidden terminal KEEPS its WebGL
     // context", near the top of this file). The pool evicts it if a visible
-    // terminal needs the slot.
+    // terminal needs the slot, hidden terminals first (setShown above).
   }, [isVisible, fit, startResync, sendResize]);
 
   // #766 — visibility-based size ownership. Report to the daemon whether this

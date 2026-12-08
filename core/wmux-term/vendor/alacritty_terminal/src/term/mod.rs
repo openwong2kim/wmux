@@ -1256,6 +1256,66 @@ impl<T: EventListener> Handler for Term<T> {
         }
     }
 
+    /// wmux: a run of printable ASCII, written as `input` writes it one
+    /// character at a time. Every character is one cell wide and maps to
+    /// itself under the ASCII charset, so outside insert mode the cells up to
+    /// the row's edge are stored in one loop. A pending wrap and a cell
+    /// holding part of a wide glyph take `input` for that character.
+    #[inline(never)]
+    fn input_ascii_run(&mut self, run: &str) {
+        let cursor = &self.grid.cursor;
+        if self.mode.contains(TermMode::INSERT)
+            || cursor.charsets[cursor.active_charset] != StandardCharset::Ascii
+        {
+            run.chars().for_each(|c| self.input(c));
+            return;
+        }
+
+        let columns = self.columns();
+        let mut run = run.as_bytes();
+        while let Some((&first, rest)) = run.split_first() {
+            if self.grid.cursor.input_needs_wrap {
+                self.input(first as char);
+                run = rest;
+                continue;
+            }
+
+            let point = self.grid.cursor.point;
+            let fits = run.len().min(columns - point.column.0);
+            let template = &self.grid.cursor.template;
+            let (fg, bg, flags, extra) = (template.fg, template.bg, template.flags, template.extra.clone());
+            let row = &mut self.grid[point.line];
+            let mut written = 0;
+            for &byte in &run[..fits] {
+                let cell = &mut row[point.column + written];
+                if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
+                    break;
+                }
+                cell.c = byte as char;
+                cell.fg = fg;
+                cell.bg = bg;
+                cell.flags = flags | (cell.flags & Flags::WRAPLINE);
+                cell.extra = extra.clone();
+                written += 1;
+            }
+
+            let column = point.column.0 + written;
+            if written < fits {
+                // `input` clears the wide glyph under this cell.
+                self.grid.cursor.point.column = Column(column);
+                self.input(run[written] as char);
+                run = &run[written + 1..];
+            } else if column < columns {
+                self.grid.cursor.point.column = Column(column);
+                run = &run[fits..];
+            } else {
+                self.grid.cursor.point.column = Column(columns - 1);
+                self.grid.cursor.input_needs_wrap = true;
+                run = &run[fits..];
+            }
+        }
+    }
+
     #[inline]
     fn decaln(&mut self) {
         trace!("Decalnning");

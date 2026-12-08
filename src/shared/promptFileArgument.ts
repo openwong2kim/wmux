@@ -342,3 +342,31 @@ export function launchLineForShell(
 export function isCmdShellPath(shell: string | undefined | null): boolean {
   return typeof shell === 'string' && /(^|[\\/])cmd(\.exe)?$/i.test(shell.trim());
 }
+
+// A drive path cmdPromptFileArgument accepts and nothing else contains, so the
+// preview can swap it for the dialog's own words.
+const PREVIEW_PROMPT_PATH = 'C:/WMUX_PROMPT_FILE';
+
+/**
+ * The prompt argument the fan-out dialog previews for `agentCmd`: the one
+ * FanOutService appends, as the task pane's `shell` takes it, with
+ * `promptFile` standing for the file's path. A batch-file launcher
+ * (`codex.cmd`) gets the "Read your task from this file" form, a WSL or cmd
+ * pane its own form, and PowerShell's argv quoting stage reads `…`. Only the
+ * launcher's `.cmd`/`.bat` suffix marks a batch file here: the PATH lookup
+ * for a bare name (main/pty/batchLauncher) runs in main. Pure.
+ */
+export function promptArgumentPreview(
+  agentCmd: string,
+  promptFile: string,
+  platform: NodeJS.Platform,
+  shell: string | undefined,
+): string {
+  const argument = promptFileArgument(PREVIEW_PROMPT_PATH, platform);
+  const line = launchLineForShell(`${agentCmd} ${argument}`, shell, platform);
+  return line
+    .slice(agentCmd.length + 1)
+    .replace(` | ${PS_LEGACY_ARGV_QUOTE}`, ' | …')
+    .replace(toWslPath(PREVIEW_PROMPT_PATH) ?? PREVIEW_PROMPT_PATH, promptFile)
+    .replace(PREVIEW_PROMPT_PATH, promptFile);
+}

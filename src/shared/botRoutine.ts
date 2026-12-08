@@ -31,11 +31,11 @@ export const ROUTINE_RPC = {
    *  one, or change one the owner wrote (routineId). It runs in the bot's
    *  1:1 chat. */
   ownerSet: 'routine.ownerSet',
-  /** The owner pauses or resumes one of a My Hermes bot's routines (operator only). */
+  /** The owner pauses or resumes one of a bot's routines (operator only); the bot cannot resume what the owner paused. */
   ownerPause: 'routine.ownerPause',
-  /** The owner deletes one of a My Hermes bot's routines (operator only). */
+  /** The owner deletes one of a bot's routines (operator only). */
   ownerRemove: 'routine.ownerRemove',
-  /** The owner runs one of their own routines of a My Hermes bot now (operator only). */
+  /** The owner runs one of a bot's routines now, as its slot would (operator only); on My Hermes, only one the owner wrote. */
   ownerRun: 'routine.ownerRun',
 } as const;
 
@@ -47,6 +47,11 @@ export const ROUTINE_LIMITS = {
   /** How far ahead a one-time routine may be set. */
   ONCE_MAX_AHEAD_MS: 365 * 24 * 3_600_000,
 } as const;
+
+/** The title prefixes of main's "Couldn't start" card (RoutineStore
+ *  couldNotStart): a routine's wake the queue dropped by its own rule. The
+ *  inbox tells these cards by them (main/factory/inboxSources.ts). */
+export const ROUTINE_NOT_STARTED_TITLE = { first: "Couldn't start: ", again: "Couldn't run again: " } as const;
 
 /** `r-` + 8..32 url-safe characters, minted by main. */
 export const ROUTINE_ID_RE = /^r-[A-Za-z0-9_-]{8,32}$/;
@@ -138,4 +143,6 @@ export interface RoutineOwnerSetParams {
 
 export type RoutineResult =
   | { ok: true; routine: BotRoutine }
-  | { ok: false; code: 'not_authorized' | 'invalid_argument' | 'not_found' | 'too_many' | 'not_started' | 'not_implemented'; message: string };
+  | { ok: false; code: 'not_authorized' | 'invalid_argument' | 'not_found' | 'too_many' | 'not_started' | 'not_implemented'; message: string }
+  /** Run now while a wake of that routine is still queued, parked or running. */
+  | { ok: false; code: 'already_running'; message: string };

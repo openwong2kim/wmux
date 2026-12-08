@@ -127,7 +127,7 @@ export function isRefusedConnectorEnvKey(key: string): boolean {
 }
 
 /** A header whose literal value would be a credential: it must be a key. */
-function isCredentialHeader(name: string): boolean {
+export function isCredentialHeader(name: string): boolean {
   return /^(authorization|proxy-authorization|cookie)$/i.test(name) || /(token|secret|key|password|auth)/i.test(name);
 }
 

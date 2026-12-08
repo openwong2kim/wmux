@@ -226,6 +226,9 @@ export function resolveAgentSlug(cmdline: string | undefined): AgentSlug | undef
       continue;
     }
     const form = lookupForm(c);
+    // A Python-hosted agent runs from its extensionless console script (or
+    // `python -m`): a `.py` file named like it, at any path, is the user's own.
+    if (/\.pyw?$/i.test(c) && PYTHON_PACKAGES[form as AgentSlug] !== undefined) continue;
     if (AGENT_SLUG_SET.has(form)) return form as AgentSlug;
     const alias = ALIAS_TO_SLUG.get(form);
     if (alias) return alias;
@@ -728,7 +731,7 @@ const AGENT_PACKAGES: ReadonlyMap<AgentSlug, ReadonlySet<string>> = new Map(
 );
 
 /** Python packages a python-hosted agent ships in (`site-packages/aider`). */
-const PYTHON_PACKAGES: Partial<Record<AgentSlug, string>> = { aider: 'aider', hermes: 'hermes_cli' };
+const PYTHON_PACKAGES: Partial<Record<AgentSlug, string>> = { aider: 'aider', hermes: 'hermes_cli', vibe: 'vibe' };
 
 /** Python distributions whose `<name>-<version>.dist-info` in an environment
  *  also proves the agent is installed there. An editable install (Hermes'

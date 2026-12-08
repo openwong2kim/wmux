@@ -84,8 +84,30 @@ describe('DaemonPTYBridge — shared answered path', () => {
       h.feed('.');
       expect(h.active).toEqual(['sess-1']);
     }
-    expect(byKey.answered).toEqual([{ sessionId: 'sess-1', reason: 'input' }]);
+    expect(byKey.answered).toEqual([{ sessionId: 'sess-1', reason: 'input', desk: { key: '1', keyRevision: expect.any(Number) } }]);
     expect(byScreen.answered).toEqual([{ sessionId: 'sess-1', reason: 'screen-cleared' }]);
+  });
+
+  it.each([
+    ['a digit', '2', '2'],
+    ['Esc', '\x1b', 'esc'],
+    ['a bare Enter', '\r', 'enter'],
+  ])('%s that answers names its key, with the key revision right after it', (_label, chunk, key) => {
+    const h = fresh();
+    h.bridge.noteAgentStatus('awaiting_input');
+    h.bridge.noteInput(chunk);
+    expect(h.answered).toEqual([{ sessionId: 'sess-1', reason: 'input', desk: { key, keyRevision: h.bridge.getKeyInputRevision() } }]);
+  });
+
+  it('a submit carrying text names no key; a forced submit (wmux\'s own send) is not typed into the pane', () => {
+    const typed = fresh();
+    typed.bridge.noteAgentStatus('awaiting_input');
+    typed.bridge.noteInput('yes\r');
+    expect(typed.answered).toEqual([{ sessionId: 'sess-1', reason: 'input', desk: { keyRevision: expect.any(Number) } }]);
+    const forced = fresh();
+    forced.bridge.noteAgentStatus('awaiting_input');
+    forced.bridge.noteInput('\r', true);
+    expect(forced.answered).toEqual([{ sessionId: 'sess-1', reason: 'input' }]);
   });
 
   it('clearAwaiting on a pane that is not awaiting does nothing', () => {
@@ -127,7 +149,8 @@ describe('DaemonPTYBridge — shared answered path', () => {
     h.bridge.noteAgentStatus('awaiting_input');
     h.bridge.noteInput(chunk);
     expect(h.bridge.getAgentStatus()).not.toBe('awaiting_input');
-    expect(h.answered).toEqual([{ sessionId: 'sess-1', reason: 'input' }]);
+    // Typed into the pane, but not one lone key: no key is named for it.
+    expect(h.answered).toEqual([{ sessionId: 'sess-1', reason: 'input', desk: { keyRevision: expect.any(Number) } }]);
   });
 
   it('focus in/out reports are stripped before the lone-key test', () => {

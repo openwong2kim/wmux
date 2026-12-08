@@ -1,10 +1,13 @@
 //! `wmux-native claude-hook <Event> [flags…]`: the Claude hook bridge,
-//! integrations/claude/bin/wmux-bridge.mjs, run natively. Unix only; on
-//! Windows the Claude hooks stay on the Node bridge.
+//! integrations/claude/bin/wmux-bridge.mjs, run natively. It builds on every
+//! platform; the hook installer names it on macOS and Linux only, so Windows
+//! Claude hooks stay on the Node bridge until the installer moves them.
 //!
 //! Before anything else, and before stdin is touched, the run is handed to
 //! the Node bridge beside this binary (`node <exe dir>/wmux-bridge.mjs
-//! <Event> [flags…]`, exec'd so the process and its parent stay the same):
+//! <Event> [flags…]`, exec'd so the process and its parent stay the same; on
+//! Windows, which has no exec, node runs as a child with the same standard
+//! handles and its exit code is the run's):
 //!   1. the kill switch: WMUX_HOOK_RUNTIME=node, or a `native-disabled` file
 //!      beside the binary;
 //!   2. a bridge this port was not made from: its SHA-256 (CRLF read as LF)
@@ -59,6 +62,7 @@ use crate::js::{self, js, JsStr, Json};
 use crate::paths;
 use crate::rpc::Target;
 use crate::sha256;
+#[cfg(unix)]
 use crate::unix_sys;
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -95,7 +99,7 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_ERROR: &str = "RangeError: Maximum call stack size exceeded";
 
 /// HOOK_TO_KIND.
-const HOOK_TO_KIND: [(&str, &str); 10] = [
+const HOOK_TO_KIND: [(&str, &str); 11] = [
     ("PreToolUse", "agent.awaiting_input"),
     ("PostToolUse", "agent.activity"),
     ("Stop", "agent.stop"),
@@ -104,6 +108,7 @@ const HOOK_TO_KIND: [(&str, &str); 10] = [
     ("SessionEnd", "agent.session_end"),
     ("UserPromptSubmit", "agent.user_prompt_submit"),
     ("StopFailure", "agent.stop_failure"),
+    ("Interrupt", "agent.stop"),
     ("PermissionRequest", "agent.awaiting_input"),
     ("Notification", "agent.awaiting_input"),
 ];
@@ -174,11 +179,34 @@ fn finish(outcome: Result<(), String>, log: Log) -> i32 {
 /// write failed or the wait cannot go on (the reader went away, poll fails or
 /// cannot watch the descriptor); the caller logs the loss and keeps its exit
 /// code.
+#[cfg(unix)]
 fn write_out(fd: i32, bytes: &[u8]) -> bool {
     write_waiting(fd, bytes, |fd| crate::claude_rpc::poll_fd(fd, unix_sys::POLLOUT, -1))
 }
 
+/// All of `bytes` to stdout (fd 1) or stderr (fd 2). Windows has no
+/// non-blocking standard handle to wait on: the write blocks until the
+/// reader takes it, as Node's synchronous pipe write does. False when the
+/// write failed (the reader went away).
+#[cfg(windows)]
+fn write_out(fd: i32, bytes: &[u8]) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    let handle = if fd == 1 {
+        std::io::stdout().as_raw_handle()
+    } else {
+        std::io::stderr().as_raw_handle()
+    };
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: the standard handle stays open for the whole process, and
+    // ManuallyDrop never closes it. Unbuffered, unlike std's console writer.
+    let mut out = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle) });
+    out.write_all(bytes).is_ok()
+}
+
 /// write_out with its wait for writability given: the revents, or poll's error.
+#[cfg(unix)]
 fn write_waiting(fd: i32, bytes: &[u8], wait: impl Fn(i32) -> std::io::Result<i16>) -> bool {
     use std::os::fd::FromRawFd;
     // SAFETY: fd 1 and 2 stay open for the whole process, and ManuallyDrop
@@ -235,9 +263,19 @@ impl Handover {
         let Some(bridge) = self.bridge.as_ref().filter(|_| !self.node_missing) else {
             return;
         };
-        use std::os::unix::process::CommandExt;
-        let _ = std::process::Command::new("node").arg(bridge).args(args).exec();
-        crate::unix_sys::ignore_sigpipe();
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let _ = std::process::Command::new("node").arg(bridge).args(args).exec();
+            crate::unix_sys::ignore_sigpipe();
+        }
+        // Windows has no exec: node runs as a child with this process's
+        // standard handles (stdin still unread), and its exit code is this
+        // run's, so a block (exit 2) stays a block.
+        #[cfg(windows)]
+        if let Ok(status) = std::process::Command::new("node").arg(bridge).args(args).status() {
+            std::process::exit(status.code().unwrap_or(0));
+        }
         self.node_missing = true;
         log("impl-fallback", vec![("reason", Some(Json::Str(js("node-missing"))))]);
     }
@@ -437,6 +475,9 @@ fn hand_over(
 }
 
 fn run(start: Start, log: Log) {
+    // The run's first moment: an Interrupt's envelope carries it as the
+    // interrupt's time.
+    let started_at = now_ms();
     let Start { hook, kind, modes } = start;
     let hook_field = || s(&hook);
 
@@ -616,8 +657,11 @@ fn run(start: Start, log: Log) {
     if leftover_work > 0 {
         js::assign(&mut body, js("wmux_leftover_work"), Json::Num(leftover_work as f64));
     }
+    if hook == "Interrupt" {
+        js::assign(&mut body, js("wmux_turn_reason"), Json::Str(js("aborted")));
+    }
     let envelope_cwd = payload_cwd.cloned().unwrap_or_else(cwd);
-    let ts = now_ms();
+    let ts = if hook == "Interrupt" { started_at } else { now_ms() };
     let meta: Vec<(&str, Option<Json>)> = vec![
         ("kind", s(kind)),
         ("agent", s("claude")),
@@ -857,10 +901,14 @@ fn where_env() -> WhereEnv {
 }
 
 /// `process.ppid`, sent on macOS only.
+#[cfg(not(target_os = "macos"))]
 fn agent_pid() -> Option<Json> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
+    None
+}
+
+/// `process.ppid`, sent on macOS only.
+#[cfg(target_os = "macos")]
+fn agent_pid() -> Option<Json> {
     extern "C" {
         fn getppid() -> i32;
     }
@@ -1061,7 +1109,8 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../integrations/claude/bin/wmux-bridge.mjs"
         );
-        let source = std::fs::read_to_string(path).unwrap();
+        // LF only: with core.autocrlf (the Windows default) the checkout is CRLF.
+        let source = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let (first, second) = GATE_LOST_TEXT.split_at(GATE_LOST_TEXT.find("Do not").unwrap());
         let second = second.strip_suffix('\n').unwrap();
         assert!(
@@ -1087,6 +1136,7 @@ mod tests {
         assert_eq!(finish(Ok(()), &log), 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn output_stops_when_the_wait_cannot_go_on() {
         // A full non-blocking descriptor whose poll fails, or cannot watch it
@@ -1114,6 +1164,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn output_waits_on_a_full_non_blocking_reader_and_reports_a_gone_one() {
         use std::io::Read;
@@ -1275,6 +1326,7 @@ mod tests {
         }
         assert_eq!(kind_of("PermissionRequest"), Some("agent.awaiting_input"));
         assert_eq!(kind_of("StopFailure"), Some("agent.stop_failure"));
+        assert_eq!(kind_of("Interrupt"), Some("agent.stop"));
     }
 
     #[test]
@@ -1292,7 +1344,10 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../integrations/claude/bin/wmux-bridge.mjs"
         );
-        let source = std::fs::read(path).unwrap();
+        let checkout = std::fs::read(path).unwrap();
+        assert!(ported_from(&checkout));
+        // LF, whatever the checkout (core.autocrlf makes it CRLF on Windows).
+        let source: Vec<u8> = String::from_utf8(checkout).unwrap().replace("\r\n", "\n").into_bytes();
         assert!(ported_from(&source));
         // A Windows checkout's CRLF hashes the same; any other change does not.
         let crlf: Vec<u8> = source

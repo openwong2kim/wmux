@@ -649,6 +649,19 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 }
 .wmux-bots-new-pill:hover { color: var(--text-main); }
 
+/* Look around's suggestions, above the working rail (BotLookAround.tsx). */
+.wmux-bots-suggestions {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 28px 0;
+}
+.wmux-bots-suggestion-row {
+  display: flex;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 /* The working rail right above the composer: running turns, then workers. */
 .wmux-bots-rail {
   display: flex;
@@ -811,6 +824,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   .wmux-bots-messages { padding-left: 12px; padding-right: 12px; }
   .wmux-bots-composer { padding-left: 12px; padding-right: 12px; }
   .wmux-bots-rail { padding-left: 20px; padding-right: 20px; }
+  .wmux-bots-suggestions { padding-left: 20px; padding-right: 20px; }
 }
 
 /* A bot named in a message: its small mark and its name in its colour. */

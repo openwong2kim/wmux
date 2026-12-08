@@ -400,3 +400,25 @@ describe('the Linux process table in ps columns', () => {
     expect(native.processTable).not.toHaveBeenCalled();
   });
 });
+
+describe('macOS process names on the native process table', () => {
+  it('reads the names from one walk, and answers undefined under the kill switch', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    native.processTable.mockResolvedValue([
+      { pid: 1, ppid: 0, name: 'launchd' },
+      { pid: 2, ppid: 1, name: 'VoiceOver' },
+    ] satisfies Row[]);
+    vi.resetModules();
+    const table = await import('../nativeProcessTable');
+    expect(await table.readDarwinProcessNames()).toEqual(['launchd', 'VoiceOver']);
+    expect(native.load).toHaveBeenCalledWith('process-table-v1');
+    expect(native.processTable).toHaveBeenCalledWith(false);
+    // The win32 reader keeps its own latch: off this platform it stays unusable.
+    expect(table.nativeProcessTable()).toBeUndefined();
+
+    process.env.WMUX_NATIVE_PROCESS_TABLE = 'off';
+    vi.resetModules();
+    const off = await import('../nativeProcessTable');
+    expect(await off.readDarwinProcessNames()).toBeUndefined();
+  });
+});

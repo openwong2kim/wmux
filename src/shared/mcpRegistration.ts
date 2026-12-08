@@ -14,6 +14,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import {
   MCP_TARGETS,
   WMUX_SERVER_KEY,
@@ -38,9 +40,11 @@ import {
   type WmuxLauncher,
   type WmuxLauncherInput,
   isWmuxOwnedNotify,
+  codexNotifyNativeBinary,
   upsertNotifyToml,
   removeNotifyToml,
   codexVersionSupportsHooks,
+  codexHookRunsNative,
   findCodexHooksBlock,
   removeCodexHooksToml,
   upsertCodexHooksToml,
@@ -440,6 +444,128 @@ export interface RegisterNotifyResult {
 
 const norm = (p: string): string => p.replace(/\\/g, '/');
 
+/** What `wmux-native codex --self-test` prints: the SHA-256 (CRLF read as LF)
+ *  of each bridge the binary was ported from. */
+const CODEX_SELF_TEST = /^wmux-codex protocol 1 hooks ([0-9a-f]{64}) notify ([0-9a-f]{64}) thread ([0-9a-f]{64})$/;
+const CODEX_SELF_TEST_TIMEOUT_MS = 5000;
+
+function lfSha256(file: string): string | null {
+  try {
+    const text = fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n');
+    return createHash('sha256').update(Buffer.from(text, 'latin1')).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Where self-test answers are kept, beside the binary: one per binary path,
+ *  valid while the file keeps its size and mtime. A boot then judges a copy
+ *  without running it. */
+const SELF_TEST_CACHE = '.wmux-codex-native-selftest.json';
+
+type SelfTestCache = Record<string, { size: number; mtimeMs: number; line: string }>;
+
+function selfTestCachePath(binary: string): string {
+  return path.join(path.dirname(binary), SELF_TEST_CACHE);
+}
+
+/** The cached self-test answer of the bytes now at `binary`, or null. */
+export function cachedCodexSelfTest(binary: string): string | null {
+  try {
+    const st = fs.statSync(binary);
+    const cache = JSON.parse(fs.readFileSync(selfTestCachePath(binary), 'utf8')) as SelfTestCache;
+    const hit = cache[binary];
+    return hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && typeof hit.line === 'string' ? hit.line : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remember what the bytes now at `binary` answered. Best effort. */
+export function cacheCodexSelfTest(binary: string, line: string): void {
+  try {
+    const st = fs.statSync(binary);
+    let cache: SelfTestCache = {};
+    try { cache = JSON.parse(fs.readFileSync(selfTestCachePath(binary), 'utf8')) as SelfTestCache; } catch { /* first entry */ }
+    cache[binary] = { size: st.size, mtimeMs: st.mtimeMs, line };
+    writeFileAtomic(selfTestCachePath(binary), `${JSON.stringify(cache)}\n`);
+  } catch { /* the next check runs the binary again */ }
+}
+
+export interface CodexNativePins { hooks: boolean; notify: boolean; reason: string | null }
+
+/** Judge a self-test answer against the installed bridges: an entry passes
+ *  when its bridge, and the thread module beside it, are the files the
+ *  binary was ported from. */
+export function codexPinsFromSelfTest(
+  line: string,
+  bridges: { hooks?: string; notify?: string; thread: string },
+): CodexNativePins {
+  const pins = CODEX_SELF_TEST.exec(line.trim());
+  if (!pins) return { hooks: false, notify: false, reason: 'self-test answered something else' };
+  const thread = lfSha256(bridges.thread) === pins[3];
+  const hooks = thread && !!bridges.hooks && lfSha256(bridges.hooks) === pins[1];
+  const notify = thread && !!bridges.notify && lfSha256(bridges.notify) === pins[2];
+  return { hooks, notify, reason: hooks && notify ? null : 'ported from other bridges than the ones installed' };
+}
+
+/** Which Codex entries may run `binary`. Runs its self-test once (cached by
+ *  the binary's size and mtime); anything else (it does not start, times
+ *  out, prints something else) passes nothing. For the CLI: it blocks. */
+export function checkCodexNativePins(
+  binary: string,
+  bridges: { hooks?: string; notify?: string; thread: string },
+): CodexNativePins {
+  const none = (reason: string) => ({ hooks: false, notify: false, reason });
+  if (!fs.existsSync(binary)) return none('not installed');
+  let line = cachedCodexSelfTest(binary);
+  if (line === null) {
+    const run = spawnSync(binary, ['codex', '--self-test'], {
+      encoding: 'utf8', timeout: CODEX_SELF_TEST_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (run.error || run.status !== 0) return none(`self-test did not run (${run.error?.message ?? `exit ${run.status}`})`);
+    line = run.stdout.trim();
+    if (CODEX_SELF_TEST.test(line)) cacheCodexSelfTest(binary, line);
+  }
+  return codexPinsFromSelfTest(line, bridges);
+}
+
+/** checkCodexNativePins without running anything: from the cached answer
+ *  alone, or undefined when none is cached. Safe on the app's main thread. */
+function cachedCodexNativePins(
+  binary: string,
+  bridges: { hooks?: string; notify?: string; thread: string },
+): CodexNativePins | undefined {
+  const line = cachedCodexSelfTest(binary);
+  return line === null ? undefined : codexPinsFromSelfTest(line, bridges);
+}
+
+const threadBeside = (script: string): string => path.join(path.dirname(script), 'wmux-codex-thread.mjs');
+
+/**
+ * Which program a wmux Codex entry should run. `native` is the native bridge
+ * to name (it passed its pin check), null is node. Undefined means the caller
+ * has not checked (the app's boot registration): the form in place stays,
+ * unless it names a native binary that is gone, or one whose cached
+ * self-test says it was not ported from the bridge the entry runs (the bridge
+ * was refreshed, the binary was not). Such an entry goes back to node.
+ * Nothing is run to decide: an uncached binary keeps its entry.
+ */
+function desiredRuntime(
+  current: string | null,
+  native: string | null | undefined,
+  passes: (binary: string) => boolean | undefined,
+): string | null {
+  if (native !== undefined) return native;
+  return current && (!fs.existsSync(current) || passes(current) === false) ? null : current;
+}
+
+/** The Codex entries' own copy (lifecycleIntegrations' codexNativeBasename),
+ *  which no older wmux refreshes, unlike the shared `wmux-native`. */
+const isCodexNativeCopy = (binary: string): boolean => /(?:^|[\\/])wmux-codex-native(?:\.exe)?$/i.test(binary);
+
+const sameProgram = (a: string | null, b: string | null): boolean => norm(a ?? '') === norm(b ?? '');
+
 /** Preserve any present root notify value we cannot prove is wmux-owned. */
 function inspectNotifySlot(parsed: Record<string, unknown>): {
   present: boolean;
@@ -460,7 +586,7 @@ function inspectNotifySlot(parsed: Record<string, unknown>): {
   return { present: true, validStringArray: true, notify: raw as string[] };
 }
 
-export function registerCodexNotify(home: string, notifyScript: string): RegisterNotifyResult {
+export function registerCodexNotify(home: string, notifyScript: string, native?: string | null): RegisterNotifyResult {
   const target = getMcpTarget('codex');
   if (!target) return { configPath: '', skipped: 'absent', wrote: false };
   const configPath = target.configPath(home);
@@ -487,13 +613,16 @@ export function registerCodexNotify(home: string, notifyScript: string): Registe
     return { configPath, skipped: 'foreign', wrote: false };
   }
   const notify = slot.notify;
-  if (isWmuxOwnedNotify(notify) && norm(notify?.[1] ?? '') === norm(notifyScript)) {
+  const current = codexNotifyNativeBinary(notify);
+  const runtime = desiredRuntime(current, native,
+    (binary) => cachedCodexNativePins(binary, { notify: notifyScript, thread: threadBeside(notifyScript) })?.notify);
+  if (isWmuxOwnedNotify(notify) && norm(notify?.[1] ?? '') === norm(notifyScript) && sameProgram(current, runtime)) {
     return { configPath, skipped: null, wrote: false }; // already current — idempotent
   }
 
   let newText: string;
   try {
-    newText = upsertNotifyToml(text, notifyScript);
+    newText = upsertNotifyToml(text, notifyScript, runtime);
   } catch {
     return { configPath, skipped: 'malformed', wrote: false };
   }
@@ -533,6 +662,8 @@ export interface CodexNotifyStatus {
   state: 'wmux' | 'foreign' | 'malformed' | 'none';
   /** Our script path when state === 'wmux'. */
   path: string | null;
+  /** The native bridge the entry runs the script with; null or absent for node. */
+  native?: string | null;
 }
 
 /** Read-only snapshot of Codex notify registration. Never creates / throws. */
@@ -545,17 +676,17 @@ export function readCodexNotifyStatus(home: string): CodexNotifyStatus {
   } catch {
     configExists = false;
   }
-  if (!configExists) return { configPath, configExists, state: 'none', path: null };
+  if (!configExists) return { configPath, configExists, state: 'none', path: null, native: null };
   try {
     const parsed = parseConfig(fs.readFileSync(configPath, 'utf8'), 'toml');
     const slot = inspectNotifySlot(parsed);
-    if (!slot.present) return { configPath, configExists, state: 'none', path: null };
+    if (!slot.present) return { configPath, configExists, state: 'none', path: null, native: null };
     if (!slot.validStringArray || !isWmuxOwnedNotify(slot.notify)) {
-      return { configPath, configExists, state: 'foreign', path: null };
+      return { configPath, configExists, state: 'foreign', path: null, native: null };
     }
-    return { configPath, configExists, state: 'wmux', path: slot.notify?.[1] ?? null };
+    return { configPath, configExists, state: 'wmux', path: slot.notify?.[1] ?? null, native: codexNotifyNativeBinary(slot.notify) };
   } catch {
-    return { configPath, configExists, state: 'malformed', path: null };
+    return { configPath, configExists, state: 'malformed', path: null, native: null };
   }
 }
 
@@ -610,8 +741,16 @@ function readInstallStamp(): string | null {
   }
 }
 
-function writeInstallStamp(): void {
-  writeFileAtomic(codexHooksInstallStatePath(), `${JSON.stringify({ installedAt: new Date().toISOString() }, null, 2)}\n`);
+function writeInstallStamp(at: Date = new Date()): void {
+  writeFileAtomic(codexHooksInstallStatePath(), `${JSON.stringify({ installedAt: at.toISOString() }, null, 2)}\n`);
+}
+
+/** True when the hooks bridge logged after the block was last written: the
+ *  operator approved it and Codex runs it (readCodexHooksStatus's 'active'). */
+function hooksFiredSinceInstall(): boolean {
+  const lastFiredAt = readLastFiredAt();
+  const stamp = readInstallStamp();
+  return !!lastFiredAt && (!stamp || lastFiredAt > stamp);
 }
 
 /** Newest bridge log timestamp, or null when the bridge has never logged.
@@ -660,6 +799,7 @@ export function registerCodexHooks(
   home: string,
   bridgeScript: string,
   codexVersionOutput: string | null,
+  native?: string | null,
 ): CodexHooksRegisterResult {
   const target = getMcpTarget('codex');
   if (!target) return { configPath: '', skipped: 'absent', wrote: false };
@@ -692,22 +832,47 @@ export function registerCodexHooks(
   if (!block && hasForeignCodexHooks(parsed)) {
     return { configPath, skipped: 'foreign', wrote: false };
   }
-  if (block && block.commandPath
+  const current = block ? block.commandNative : null;
+  // What a render for that binary would actually run here: on Windows a path
+  // with a space keeps node in `commandWindows`.
+  let runtime = codexHookRunsNative(bridgeScript, desiredRuntime(current, native,
+    (binary) => cachedCodexNativePins(binary, { hooks: bridgeScript, thread: threadBeside(bridgeScript) })?.hooks));
+  const structureCurrent = !!block && !!block.commandPath
     && block.commandPath.replace(/\\/g, '/') === bridgeScript.replace(/\\/g, '/')
     && CODEX_HOOK_EVENTS.every((event) =>
-      block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`))) {
+      block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`));
+  // Codex trusts a hook by a hash of its definition, so a new command line is
+  // untrusted until the operator approves it again, and until then it runs
+  // nothing, silently. A block that has fired since it was written is trusted
+  // and working, so it keeps its runtime when that runtime still works on its
+  // own: node, or the Codex entries' own native copy, which hands every run
+  // to node when its pins no longer match. A block naming any other binary
+  // (the shared wmux-native an older wmux may replace), or one that is gone,
+  // switches anyway.
+  const keepsWorking = !current || (isCodexNativeCopy(current) && fs.existsSync(current));
+  if (structureCurrent && !sameProgram(current, runtime) && keepsWorking && hooksFiredSinceInstall()) {
+    runtime = current;
+  }
+  if (structureCurrent && sameProgram(current, runtime)) {
     // Already ours and structurally current (same bridge path, every event
     // section present — Codex's own trust annotations inside the region are
     // none of our business and are preserved by NOT rewriting). Re-stamp ONLY
     // when the stamp is missing, so idempotent re-runs never move the
     // goalposts past firing evidence.
-    if (!readInstallStamp()) writeInstallStamp();
+    if (!readInstallStamp()) {
+      // A block that already fired keeps that evidence: the stamp goes just
+      // before its last firing, so it stays 'active' (and keeps its runtime)
+      // on the next run instead of reading as written-but-never-fired.
+      const lastFiredAt = readLastFiredAt();
+      const firedAt = lastFiredAt ? Date.parse(lastFiredAt) : NaN;
+      writeInstallStamp(Number.isFinite(firedAt) ? new Date(firedAt - 1) : new Date());
+    }
     return { configPath, skipped: null, wrote: false };
   }
 
   let newText: string;
   try {
-    newText = upsertCodexHooksToml(text, bridgeScript);
+    newText = upsertCodexHooksToml(text, bridgeScript, runtime);
   } catch {
     return { configPath, skipped: 'malformed', wrote: false };
   }
@@ -792,8 +957,10 @@ export function readCodexHooksStatus(home: string, managedBridgeScript: string):
   }
   const pathMatches = !!block.commandPath
     && block.commandPath.replace(/\\/g, '/') === managedBridgeScript.replace(/\\/g, '/');
+  // A block naming a native bridge that is gone fails every event: stale.
   const structureCurrent = pathMatches && CODEX_HOOK_EVENTS.every((event) =>
-    block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`));
+    block.text.includes(`[[hooks.${event}]]`) && block.text.includes(`[[hooks.${event}.hooks]]`))
+    && (!block.commandNative || fs.existsSync(block.commandNative));
   const lastFiredAt = readLastFiredAt();
   const stamp = readInstallStamp();
   if (!structureCurrent) {
