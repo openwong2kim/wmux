@@ -28,6 +28,7 @@ import '../pipe/handlers/routine.rpc';
 import '../pipe/handlers/workerResume.rpc';
 import '../pipe/handlers/workerMessage.rpc';
 import './botWorkflowModule';
+import './botWorkItemsModule';
 import '../pipe/handlers/memory.rpc';
 import '../pipe/handlers/look.rpc';
 import './inboxMarks';

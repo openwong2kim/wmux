@@ -47,6 +47,7 @@ import { registerWorkLinkHandlers } from './handlers/workLink.handler';
 import { registerCompanyHandlers } from './handlers/company.handler';
 import { registerTrackRecordHandlers } from './handlers/trackRecord.handler';
 import { registerWorkflowHandlers } from './handlers/workflow.handler';
+import { registerWorkItemHandlers } from './handlers/workItem.handler';
 import { registerFactoryHandlers } from './handlers/factory.handler';
 import { registerGitShipHandlers } from './handlers/gitShip.handler';
 import { registerGhLoginHandlers } from './handlers/ghLogin.handler';
@@ -271,6 +272,7 @@ export function registerAllHandlers(
   const cleanupTrackRecord = registerTrackRecordHandlers(getWindow);
   // Agent factory bots: list, status and settings for the renderer.
   const cleanupWorkflows = registerWorkflowHandlers(getWindow);
+  const cleanupWorkItems = registerWorkItemHandlers(getWindow, options.invokeRendererRpc);
   const cleanupFactory = registerFactoryHandlers(getWindow, {
     cwdOf: getCwd,
     // A WSL pane's distro, for its Linux cwd (botCreate.ts workspaceFolders).
@@ -682,6 +684,7 @@ export function registerAllHandlers(
     cleanupCompany();
     cleanupTrackRecord();
     cleanupWorkflows();
+    cleanupWorkItems();
     cleanupFactory();
     cleanupGitShip();
     cleanupGhLogin();

@@ -743,6 +743,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'workflow.create':     { capability: 'wmux.internal' },
   'workflow.read':       { capability: 'wmux.internal' },
   'workflow.advance':    { capability: 'wmux.internal' },
+  'workItem.call':       { capability: 'wmux.internal' },
   'botApproval.request': { capability: 'wmux.internal' },
   'botApproval.list':    { capability: 'wmux.internal' },
   'botSecret.request':   { capability: 'wmux.internal' },

@@ -402,6 +402,7 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'workflow.create',
   'workflow.read',
   'workflow.advance',
+  'workItem.call',
   'botApproval.request',
   'botApproval.list',
   'botSecret.request',

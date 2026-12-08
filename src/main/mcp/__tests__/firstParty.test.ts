@@ -192,6 +192,7 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'workflow.create',
       'workflow.read',
       'workflow.advance',
+      'workItem.call',
       'botApproval.request',
       'botApproval.list',
       'botSecret.request',

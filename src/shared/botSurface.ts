@@ -41,6 +41,7 @@ import { BOT_SECRET_RPC } from './botSecret';
 import { LOOK_RPC } from './botLookAround';
 import { ROUTINE_RPC } from './botRoutine';
 import { WORKFLOW_RPC } from './botWorkflow';
+import { WORK_ITEM_RPC } from './botWorkItem';
 import { BOT_SKILL_RPC } from './botSkill';
 import { BOT_MEMORY_RPC } from './botMemory';
 
@@ -80,6 +81,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   // The owner's controls for a bot's routines (operator only).
   ROUTINE_RPC.ownerSet, ROUTINE_RPC.ownerPause, ROUTINE_RPC.ownerRemove, ROUTINE_RPC.ownerRun,
   WORKFLOW_RPC.create, WORKFLOW_RPC.read, WORKFLOW_RPC.advance,
+  // A bot's own work items (shared/botWorkItem.ts).
+  WORK_ITEM_RPC,
   BOT_APPROVAL_RPC.request, BOT_APPROVAL_RPC.list,
   BOT_SECRET_RPC.request, BOT_SECRET_RPC.list, BOT_SECRET_RPC.loginRequest,
   // A bot's own skills (shared/botSkill.ts).
@@ -130,6 +133,7 @@ export const BOT_TOOL_RPC = {
   workflow_create: [WORKFLOW_RPC.create],
   workflow_read: [WORKFLOW_RPC.read],
   workflow_advance: [WORKFLOW_RPC.advance],
+  work_item: [WORK_ITEM_RPC],
   approval_request: [BOT_APPROVAL_RPC.request],
   approval_list: [BOT_APPROVAL_RPC.list],
   secret_request: [BOT_SECRET_RPC.request],
@@ -230,7 +234,7 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'room_post', 'room_read', 'room_search', 'handoff_send', 'ask_person', 'question_close', 'bot_list',
   // own profile and work
   'job_set', 'routine_set', 'routine_list', 'routine_pause', 'stop_my_work',
-  'workflow_create', 'workflow_read', 'workflow_advance',
+  'workflow_create', 'workflow_read', 'workflow_advance', 'work_item',
   // own skills (proposals wait for the owner's approval)
   'skill_propose', 'skill_read',
   // own memory and the owner's profile (loaded when a session starts)

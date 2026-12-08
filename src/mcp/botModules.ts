@@ -14,3 +14,4 @@ import './botLookAround';
 import './botWorkers';
 import './factorySecrets';
 import './botWorkflow';
+import './botWorkItem';

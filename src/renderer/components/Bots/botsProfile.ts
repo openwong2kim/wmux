@@ -23,7 +23,7 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
   { key: 'botsPage.canDo.fanout', tools: ['fanout_start', 'worker_resume', 'worker_message', 'workflow_create', 'workflow_read', 'workflow_advance'] },
   { key: 'botsPage.canDo.workspaces', tools: ['workspace_list'] },
   { key: 'botsPage.canDo.terminals', tools: ['terminal_read'] },
-  { key: 'botsPage.canDo.tasks', tools: ['ledger_update'] },
+  { key: 'botsPage.canDo.tasks', tools: ['ledger_update', 'work_item'] },
   { key: 'botsPage.canDo.read', tools: ['pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read'] },
   { key: 'botsPage.canDo.verdict', tools: ['pr_verdict'] },
   { key: 'botsPage.canDo.plan', tools: ['plan_propose'] },

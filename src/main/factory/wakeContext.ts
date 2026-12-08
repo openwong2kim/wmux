@@ -27,6 +27,8 @@ import type { SkillIndexEntry } from '../../shared/botSkill';
 import type { BotProfile } from '../../shared/bot';
 import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
+import { isOpenWorkItemStatus } from '../../shared/botWorkItem';
+import { getBotWorkItemStore, type BotWorkItemStore } from './botWorkItems';
 import type { BotGroup } from '../../shared/botGroup';
 import type { WakeApprovalSummary, WakeClock, WakeConnectorSummary, WakeGroup, WakeLanguage, WakePromptInput, WakeRunReply } from './wakePrompt';
 
@@ -48,6 +50,8 @@ export interface WakeContextPorts {
   connectors?: () => Pick<ConnectorStore, 'forBot'> | null;
   /** The bot skills store (default: the running one). */
   skills?: () => Partial<Pick<BotSkillStore, 'index' | 'archivedNames' | 'approvalStatus'>> | null;
+  /** The bots' work items (botWorkItems.ts). */
+  workItems?: () => Pick<BotWorkItemStore, 'read'> | null;
   /** The bot key store (default: the running one). */
   secrets?: () => Pick<SecretStore, 'deletedFor'> | null;
   /** Cards of a room (a thread, or every thread), oldest first: the newest
@@ -284,6 +288,7 @@ export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: 
     clock: wakeClock(now, ports.timeZone?.()),
     connectors: wakeConnectors(ports, profile),
     skills: wakeSkills(ports, profile),
+    openWorkItems: wakeOpenWorkItems(ports, profile),
     archivedSkills: wakeArchivedSkills(ports, profile),
     deletedKeys: wakeDeletedKeys(ports, profile),
     group: wakeGroup(ports, profile, item),
@@ -320,6 +325,16 @@ export function wakeConnectors(ports: WakeContextPorts, profile: BotProfile): Wa
 
 /** The bot's approved skills (name and description) for its wake; a
  *  proposal waiting for the owner is never listed. */
+/** How many open work items the bot has: a count only, never their text. */
+export function wakeOpenWorkItems(ports: WakeContextPorts, profile: BotProfile): number {
+  try {
+    const file = (ports.workItems ?? getBotWorkItemStore)()?.read(profile.id);
+    return file ? file.items.filter((i) => isOpenWorkItemStatus(i.status)).length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function wakeSkills(ports: WakeContextPorts, profile: BotProfile): SkillIndexEntry[] {
   try {
     return (ports.skills ?? getBotSkillStore)()?.index?.(profile.id) ?? [];
