@@ -63,6 +63,8 @@ for (const pkg of metadata.packages) {
   for (const file of files) if (fs.statSync(path.join(directory, file)).isFile()) notices.push(fs.readFileSync(path.join(directory, file), 'utf8'));
 }
 fs.writeFileSync(path.join(stage, 'THIRD_PARTY_NOTICES'), notices.join('\n\n--------------------\n\n'));
+// A non-release build says so, and packaging refuses it (verify-native-terminal-package.cjs).
 fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ abi: 1, platform: process.platform, arch: process.arch, target, binary,
+  ...(profile === 'release' ? {} : { profile }),
   sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(stage, binary))).digest('hex') }, null, 2) + '\n');
 writeStamp(stampFile, stampKey, staged);

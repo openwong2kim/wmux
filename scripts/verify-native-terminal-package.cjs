@@ -10,6 +10,9 @@ function verifyIntegrity(directory, platform, arch) {
   assert.equal(manifest.platform, platform, 'Native terminal package platform mismatch');
   assert.equal(manifest.arch, arch, 'Native terminal package architecture mismatch');
   assert.match(manifest.binary, /^wmux-term\.[a-z0-9-]+\.node$/, 'Invalid native binary filename');
+  // Only the release profile ships; `npm start` stages a dev-fast core.
+  const profile = manifest.profile ?? 'release';
+  assert.equal(profile, 'release', `The staged terminal core is a ${profile} build; run npm run build:terminal-core before packaging`);
   const digest = crypto.createHash('sha256')
     .update(fs.readFileSync(path.join(directory, manifest.binary))).digest('hex');
   assert.equal(digest, manifest.sha256, 'Native terminal package checksum mismatch');
