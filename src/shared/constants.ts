@@ -733,6 +733,11 @@ export const IPC = {
   // main → renderer push of the whole map, and the renderer's boot read.
   USAGE_LIMIT_WINDOWS: 'usageLimit:windows',
   USAGE_LIMIT_WINDOWS_LIST: 'usageLimit:windowsList',
+  // A Codex pane waiting on its provider (shared/providerWait). Main → renderer
+  // push of one pane's wait (`{ ptyId, wait: PaneProviderWait | null }`, null =
+  // cleared) and the renderer's boot list. Shown only, never acted on.
+  PROVIDER_WAIT_CHANGED: 'providerWait:changed',
+  PROVIDER_WAIT_LIST: 'providerWait:list',
   // N4 — an agent's lost sign-in (shared/agentAuthLost): main's entries, and the status check behind [Sign in again].
   AGENT_AUTH_LOST_CHANGED: 'agentAuth:lostChanged',
   AGENT_AUTH_LOST_LIST: 'agentAuth:lostList',

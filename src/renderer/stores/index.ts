@@ -22,6 +22,7 @@ import { createRemoteWorkspacesSlice, type RemoteWorkspacesSlice } from './slice
 import { createOrphanSessionsSlice, type OrphanSessionsSlice } from './slices/orphanSessionsSlice';
 import { createSchedulesSlice, type SchedulesSlice } from './slices/schedulesSlice';
 import { createUsageLimitSlice, type UsageLimitSlice } from './slices/usageLimitSlice';
+import { createProviderWaitSlice, type ProviderWaitSlice } from './slices/providerWaitSlice';
 import { createAgentAuthSlice, type AgentAuthSlice } from './slices/agentAuthSlice';
 import { createWorkspaceSettleSlice, type WorkspaceSettleSlice } from './slices/workspaceSettleSlice';
 import { createWorkspaceGroupSlice, type WorkspaceGroupSlice } from './slices/workspaceGroupSlice';
@@ -33,7 +34,7 @@ import { createExternalSessionsSlice, type ExternalSessionsSlice } from './slice
 import { createAgentMarkerSlice, type AgentMarkerSlice } from './slices/agentMarkerSlice';
 import { registerCloseTabConfirmInvariant } from './closeTabConfirm';
 
-export type StoreState = WorkspaceSlice & PaneSlice & SurfaceSlice & UISlice & NotificationSlice & A2aSlice & ApprovalInboxSlice & BrowserHelpSlice & ToastSlice & SearchSlice & ProjectConfigSlice & SupervisionSlice & ResumeSlice & AgentToolbarSlice & ChromePresetSlice & RemoteInboxSlice & ChannelsSlice & WorkTaskSlice & RemoteWorkspacesSlice & OrphanSessionsSlice & SchedulesSlice & UsageLimitSlice & AgentAuthSlice & WorkspaceSettleSlice & WorkspaceGroupSlice & A2aRemoteSlice & PcRailSlice & RoomSlice & PtyLifecycleSlice & ExternalSessionsSlice & AgentMarkerSlice;
+export type StoreState = WorkspaceSlice & PaneSlice & SurfaceSlice & UISlice & NotificationSlice & A2aSlice & ApprovalInboxSlice & BrowserHelpSlice & ToastSlice & SearchSlice & ProjectConfigSlice & SupervisionSlice & ResumeSlice & AgentToolbarSlice & ChromePresetSlice & RemoteInboxSlice & ChannelsSlice & WorkTaskSlice & RemoteWorkspacesSlice & OrphanSessionsSlice & SchedulesSlice & UsageLimitSlice & ProviderWaitSlice & AgentAuthSlice & WorkspaceSettleSlice & WorkspaceGroupSlice & A2aRemoteSlice & PcRailSlice & RoomSlice & PtyLifecycleSlice & ExternalSessionsSlice & AgentMarkerSlice;
 
 export const useStore = create<StoreState>()(
   immer((...args) => ({
@@ -59,6 +60,7 @@ export const useStore = create<StoreState>()(
     ...createOrphanSessionsSlice(...args),
     ...createSchedulesSlice(...args),
     ...createUsageLimitSlice(...args),
+    ...createProviderWaitSlice(...args),
     ...createAgentAuthSlice(...args),
     ...createWorkspaceSettleSlice(...args),
     ...createWorkspaceGroupSlice(...args),

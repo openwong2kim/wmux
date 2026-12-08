@@ -3,6 +3,7 @@ import type { BrokerDownReason } from '../../shared/mcpSessions';
 import { registerLabsHandlers } from './handlers/labs.handler';
 import { registerQuickCommandHandlers } from './handlers/quickCommand.handler';
 import { registerUsageLimitHandlers } from '../usageLimit/usageLimit.handler';
+import { registerProviderWaitHandlers } from '../providerWait/providerWait.handler';
 import { registerExternalSessionsHandlers } from '../externalSessions/externalSessions.handler';
 import { registerAgentAuthHandlers } from '../agentAuth/agentAuthLost';
 import { registerRemoteApprovalNotifications } from '../a2aRemote/approvalNotification';
@@ -214,6 +215,7 @@ export function registerAllHandlers(
 ): () => void {
   const cleanupPty = registerPTYHandlers(ptyManager, ptyBridge, daemonClient, getWindow, { daemonMayReturn: options.daemonMayReturn });
   const cleanupUsageLimit = registerUsageLimitHandlers(daemonClient, getWindow);
+  const cleanupProviderWait = registerProviderWaitHandlers(daemonClient, getWindow);
   const cleanupExternalSessions = registerExternalSessionsHandlers(daemonClient, getWindow);
   const cleanupAgentAuth = registerAgentAuthHandlers(daemonClient, getWindow);
   // Another PC's allow or deny typed into a pane here: a notification (never the command).
@@ -657,6 +659,7 @@ export function registerAllHandlers(
   return () => {
     cleanupPty();
     cleanupUsageLimit();
+    cleanupProviderWait();
     cleanupExternalSessions();
     cleanupAgentAuth();
     cleanupRemoteApprovalNotices();

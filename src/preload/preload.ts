@@ -97,6 +97,7 @@ import type { AgentMarkerEntry } from '../shared/computer/agentMarker';
 import type { QuickLaunchSettingsPayload } from '../shared/quickLaunch';
 import type { ResumeBinding } from '../shared/agentResume';
 import type { PaneUsageLimit, PaneUsageLimitPatch, PaneUsageWindow } from '../shared/usageLimit';
+import type { PaneProviderWait } from '../shared/providerWait';
 import type { AuthLostEntry } from '../shared/agentAuthLost';
 import type { DictationAssetsResult, DictationMicAccess, DictationModelState } from '../shared/dictation';
 import type { PreviewChangedEvent, PreviewLinkEvent, PreviewOpenResult } from '../shared/filePreview';
@@ -2423,6 +2424,18 @@ const electronAPI = {
       const listener = (_event: Electron.IpcRendererEvent, windows: Record<string, PaneUsageWindow>) => callback(windows);
       ipcRenderer.on(IPC.USAGE_LIMIT_WINDOWS, listener);
       return () => { ipcRenderer.removeListener(IPC.USAGE_LIMIT_WINDOWS, listener); };
+    },
+  },
+  // Codex panes waiting on their provider (shared/providerWait). The daemon
+  // owns the state; `list` hydrates on boot, `onChanged` streams per-pane
+  // changes (null = cleared). Shown only, never acted on.
+  providerWait: {
+    list: () => ipcRenderer.invoke(IPC.PROVIDER_WAIT_LIST) as Promise<Array<{ ptyId: string; wait: PaneProviderWait }>>,
+    onChanged: (callback: (payload: { ptyId: string; wait: PaneProviderWait | null }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId: string; wait: PaneProviderWait | null }) =>
+        callback(payload);
+      ipcRenderer.on(IPC.PROVIDER_WAIT_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.PROVIDER_WAIT_CHANGED, listener); };
     },
   },
   // External sessions (shared/externalSessions.ts): agents running outside

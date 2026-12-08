@@ -28,6 +28,9 @@ export interface ProviderWait {
   message?: string;
 }
 
+/** One pane's wait as main and the renderer hold it (`daemon.providerWait.list`, `session.providerWait`). */
+export type PaneProviderWait = ProviderWait & { since: number; updatedAt: number };
+
 const MESSAGE_MAX = 160;
 // The header, after an optional activity glyph, and the timer that follows it.
 // After an HTTP 429 the TUI shows "Server is busy, reconnecting {n}/{max}"

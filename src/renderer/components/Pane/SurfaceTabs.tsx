@@ -10,6 +10,7 @@ import { surfaceAttentionStatus } from '../../stores/selectors/fleet';
 import { tokenAttrs } from '../../themes';
 import UsageLimitChip from './UsageLimitChip';
 import AgentStallChip from './AgentStallChip';
+import ProviderWaitChip from './ProviderWaitChip';
 import SiblingCollisionChip from './SiblingCollisionChip';
 import PaneFenceChip from './PaneFenceChip';
 import { setTabWorkerFence } from '../../utils/paneFence';
@@ -1459,6 +1460,7 @@ export default function SurfaceTabs({
         paneId={paneId}
         cwd={surfaces.find((sf) => sf.id === activeSurfaceId)?.cwd}
       />
+      <ProviderWaitChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} />
       <AgentStallChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
       <SiblingCollisionChip workspace={workspace} paneId={paneId} readOnly={readOnly} />
       <PaneFenceChip surface={surfaces.find((sf) => sf.id === activeSurfaceId)} />

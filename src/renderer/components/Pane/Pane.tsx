@@ -885,6 +885,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     const pair = findBringBackPair(s, stripPtyId);
     return !!pair && Date.now() >= bringBackAt(pair, s);
   });
+  // The provider-wait mark takes the same place (ProviderWaitChip).
+  const hasProviderWait = useStore((s) => !!stripPtyId && !!s.providerWaits[stripPtyId]);
   const customAgents = useStore((s) => s.customAgents);
   const headerExtraChrome = paneHeaderExtraChromeWidth({
     chatToggle: chatViewEnabled && isTerminalSurfaceType(activeSurfaceType),
@@ -893,7 +895,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       surfaceType: activeSurfaceType,
       customAgents,
     }),
-    usageLimitChip: hasUsageLimit,
+    usageLimitChip: hasUsageLimit || hasProviderWait,
     remoteSpawnChip: !!readRemoteSpawnedBy(workspace),
   });
   // While the work area is expanded the terminal strip sizes to its content,

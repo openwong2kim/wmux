@@ -20,6 +20,7 @@ import { selectSidebarUnseenWorkspaces, visibleWorkspaceIds } from '../../stores
 import { attentionPulseClass } from './attentionBlink';
 import { usePrefersReducedMotion } from '../ui/MediaPreview';
 import { workspaceHasUsageLimitWaiting } from '../../stores/slices/usageLimitSlice';
+import { workspaceHasProviderWaiting } from '../../stores/slices/providerWaitSlice';
 import { workspaceHasAuthLost } from '../../stores/slices/agentAuthSlice';
 import { selectWorkspaceAttentionClasses } from '../../stores/selectors/fleet';
 import { IconCopy, IconX, IconGear, IconChevron, IconBell, IconFolder, IconTerminal, IconExternalLink, IconCheck, IconGitBranch, IconWorktree, IconWarning, IconFanOut, IconPin, IconBookmark, IconOrgChart, IconGrid } from '../icons';
@@ -623,6 +624,8 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
   // A pane here is waiting out a usage limit: when nothing louder is going on
   // the workspace row draws the waiting clock instead of nothing (or a red ✕).
   const usageWaiting = useRowStore((s) => workspaceHasUsageLimitWaiting(s, workspaceId));
+  // A Codex pane here waits on its provider: the same clock, its own word.
+  const providerWaiting = useRowStore((s) => workspaceHasProviderWaiting(s, workspaceId));
   // N4 — an agent here lost its sign-in; it says so until the account works again.
   const authLost = useRowStore((s) => workspaceHasAuthLost(s, workspaceId));
   // Glance board (2026-09-25): something here changed since it was last in
@@ -1200,7 +1203,7 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
     : unverifiableMinutes > 0 ? t('workspace.agentUnverifiable', { time: formatStaleMinutes(unverifiableMinutes) })
       : authLost ? t('agentAuth.signedOutShort')
         : markStatus !== 'idle' ? t(AGENT_STATUS_ICON[markStatus].labelKey)
-          : usageWaiting ? t('usageLimit.waiting') : undefined;
+          : usageWaiting ? t('usageLimit.waiting') : providerWaiting ? t('providerWait.waiting') : undefined;
   const groupWord = multiviewGroup !== undefined ? t('sidebar.multiviewGroup', { n: multiviewGroup }) : undefined;
   const rowLabel = [displayName, groupWord, statusWord, question].filter(Boolean).join(', ');
 
@@ -1409,12 +1412,12 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
             // breathe on its own (Off means still).
             quiet={needsYou}
             unverifiable={unverifiableMinutes > 0}
-            usageWaiting={usageWaiting}
+            usageWaiting={usageWaiting || providerWaiting}
             label={unverifiableMinutes > 0
               ? t('workspace.agentUnverifiable', { time: formatStaleMinutes(unverifiableMinutes) })
               : authLost ? t('agentAuth.signedOutShort')
                 : markStatus !== 'idle' ? t(AGENT_STATUS_ICON[markStatus].labelKey)
-                  : usageWaiting ? t('usageLimit.waiting') : undefined}
+                  : usageWaiting ? t('usageLimit.waiting') : providerWaiting ? t('providerWait.waiting') : undefined}
           />
         </span>
 

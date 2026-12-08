@@ -1749,8 +1749,9 @@ leaves the page.
 - **Workspace filter:** the filter button (or Ctrl/Cmd+F) opens a popover —
   the text search on top, then checks for **bookmarks** (Bookmarked only),
   **status** (Needs you, Running,
-  Waiting (usage limit), Idle — the sidebar's own classification; Waiting
-  applies where the row would otherwise be idle, like its clock mark),
+  Waiting (usage limit), Waiting (provider), Idle — the sidebar's own
+  classification; Waiting applies where the row would otherwise be idle, like
+  its clock mark, and a usage limit wins over a provider wait),
   **kind** (has an agent, terminal only), **agent** (Claude Code, Codex,
   other) and **other** (has a PR, has changes, fan-out tasks only, or hide
   fan-out tasks). Checks in one group widen; groups narrow each other. While
@@ -2203,6 +2204,7 @@ always neutral (the fill ladder).
   (`AGENT_STATUS_ICON.mark`): running = filled muted dot · needs input =
   `--attention` ring · error = red ✕ (SVG) · complete = muted check ·
   unconfirmed = hollow `--accent` ring · usage-limit hold = muted clock ·
+  provider wait = the same muted clock, named "Waiting (provider)" ·
   idle = no mark. Selection is never painted as a status. The collapsed
   rail draws the same marks (`StatusMarkView`), never text glyphs, and names
   each workspace `name, status` for assistive tech.
@@ -2226,6 +2228,7 @@ always neutral (the fill ladder).
   - **A handoff waits for the reset.** A handoff from a pane at or close to its limit is recorded on the tab it left, and a held pane's Resume automatically is turned off: the work goes on in the other tab until the owner brings it back. In the usage-limit card of a held pane, one muted line under the agent buttons says so. The two tabs carry a muted mark before their titles (an out-arrow on the tab the work left, a back-arrow on the tab it went to) whose name, like the tooltip, says "Continued in …" / "Continued from …".
   - **Back after the reset.** From the reset, the chip of either tab reads a muted clock, "Limit has reset" in `--text-sub` and "Bring back" in `--text-main` at the title weight, then × (leave the work there). It opens the bring-back card, the usage-limit card's popover: "<agent> is back", one line with the reset and since when the other agent had the work, "What <other> did" with the note wmux writes from the other agent's own transcript (the latest request there, the commits it made, the files with their line counts since the handoff, the end of its last reply, its transcript) in the preview block with its length, a "Close the <other> tab after" checkbox (off), then Stay in <other> (ghost) and Bring back to <agent> (primary), and one muted line that the note is typed into that tab, which comes to the front, and nothing is sent until Enter.
   - **Colour.** The share in `--accent-yellow` (caution) while close to the limit; nothing else.
+- **Waiting (provider).** Shown while a Codex pane's own retry row says it is waiting on the provider (Reconnecting… N/M, Server is busy): the sidebar row and roster, Fleet and the pane read "Waiting (provider)" with the same muted clock and grammar as Waiting (usage limit), and the pane is neither running nor needs you. In the pane it takes the usage-limit chip's place in the tab strip: the clock and the words, nothing to click. It clears when Codex resumes. No action is attached; a usage limit on the same pane wins.
 - **Stuck-turn chip and card** (owner approval 2026-10-25).
   - **The chip.** A pane whose Claude turn the daemon reads as stuck (no transcript progress, no tool in flight, nobody asked) shows one chip in its tab strip's flow beside the usage-limit chip: the word "Seems stuck" in `--accent-yellow`, nothing else coloured. It shows only while the stall lasts. Clicking it opens the card.
   - **The card.** The usage-limit card's popover (`placePopover`; Escape, an outside click or a resize closes it): one line saying how long nothing moved and that wmux never stops a turn on its own, then Stop and prefill (secondary) and Keep waiting (ghost). Stop and prefill interrupts the turn and puts the last prompt back into an empty input, unsent. A stop that fails keeps the card open with one line.
