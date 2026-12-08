@@ -14,16 +14,7 @@ npm test        # run tests
 
 Requires Node.js 22+ (on Windows, avoid 24.16–24.20 and 26.0–26.7, whose libuv mishandles `fs.watch` on 8.3 short paths such as the CI runner's `%TEMP%`; 24.21.0+ and 26.8.0+ carry the fix, #984) with **npm 11** (`npm install -g npm@11` if your Node bundles npm 10 — npm 11 owns the lockfile lineage, and `npm ci` under npm 10 rejects the lock) and Windows 10/11 (ConPTY).
 
-Also requires a Rust toolchain (`rustup`, stable): the terminal core in `core/wmux-term` is wmux's only terminal engine. `npm run start` builds it first, and `npm run package` refuses to package without it (it builds the shipping `release` profile itself first). Tests that start a real terminal need it too: set `WMUX_TERMINAL_CORE_MODULE` to the absolute path of `core/wmux-term/dist/native-core/index.cjs`.
-
-### What `npm run start` builds
-
-`npm run start` runs `scripts/dev-build.mjs`, which builds the terminal core, the daemon, the MCP server and the wmux-web pages **in parallel** and skips any step whose inputs have not changed since it last ran (a warm start spends well under a second there). To keep it fast it differs from `npm run package` in two ways:
-
-- The daemon and MCP bundles come straight from TypeScript through esbuild, with no `tsc` step. Type errors are not reported at start; `npm run typecheck` (and CI) report them.
-- The terminal core is built with the `dev-fast` Cargo profile (optimised, no fat LTO, incremental). Set `WMUX_TERMINAL_CORE_PROFILE=release` to build the shipping profile instead.
-
-Changing the renderer re-runs the ~20 s wmux-web Vite build; `WMUX_DEV_SKIP_WEB=1 npm run start` keeps an existing wmux-web build instead. `npm run build:dev -- --force` rebuilds everything, and `npm run start:full` runs the old sequential release-style build.
+Also requires a Rust toolchain (`rustup`, stable): the terminal core in `core/wmux-term` is wmux's only terminal engine. `npm run start` and `npm run package` build it for you. `npm run start` does not check types, so run `npm run typecheck` before opening a PR. Tests that start a real terminal need it too: set `WMUX_TERMINAL_CORE_MODULE` to the absolute path of `core/wmux-term/dist/native-core/index.cjs`.
 
 ## Pull Requests
 
