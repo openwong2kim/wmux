@@ -1,0 +1,276 @@
+// ─── Hand grants: which panes the owner handed which bot, until when ──────
+//
+// Memory only, like leases: an app restart ends every grant. Main is the
+// only writer; the owner's window makes, extends and takes back grants
+// (BOT_HAND_IPC), and the pieces that see a pane close, an agent change,
+// a bot go off or the bots switch go off call the end paths here.
+//
+// A pane is handed to one bot at a time, so "who drives this pane" has one
+// answer. A grant whose last pane ends is gone.
+//
+// HandReads records, per bot conversation, which panes the bot has read
+// (handed or not) and whether anything but its handed reads tainted the
+// conversation: a drive send goes only to the one pane the conversation has
+// read, so a pane's words cannot be carried to another.
+import { BOT_ID_RE } from '../../shared/bot';
+import {
+  HAND_LEVELS,
+  HAND_LIMITS,
+  handUntilValid,
+  type HandEndReason,
+  type HandGrant,
+  type HandGrantRequest,
+  type HandLevel,
+  type HandLogEntry,
+  type HandResult,
+  type HandedPane,
+} from '../../shared/botHand';
+
+export interface HandGrantsDeps {
+  now?: () => number;
+  newId?: () => string;
+  /** A grant changed or ended (null grant: it is gone). */
+  onChange?: (botId: string, grant: HandGrant | null, ended?: { reason: HandEndReason; ptyIds: string[] }) => void;
+}
+
+const PTY_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function refuse(code: Extract<HandResult, { ok: false }>['code'], message: string): Extract<HandResult, { ok: false }> {
+  return { ok: false, code, message };
+}
+
+let counter = 0;
+
+export class HandGrants {
+  private readonly grants = new Map<string, HandGrant>();
+  private readonly now: () => number;
+  private readonly newId: () => string;
+  private readonly onChange: NonNullable<HandGrantsDeps['onChange']>;
+
+  constructor(deps: HandGrantsDeps = {}) {
+    this.now = deps.now ?? Date.now;
+    this.newId = deps.newId ?? (() => `hand-${Date.now().toString(36)}-${(counter++).toString(36)}`);
+    this.onChange = deps.onChange ?? (() => undefined);
+  }
+
+  /** Every live grant (of one bot), oldest first. Expired ones end here. */
+  list(botId?: string): HandGrant[] {
+    this.sweep();
+    return [...this.grants.values()].filter((g) => !botId || g.botId === botId).map(copy);
+  }
+
+  /**
+   * Make a grant. `agentOf` gives a pane's agent session now (absent: no
+   * agent, a shell) and its tag; a pane that is not live is refused.
+   */
+  grant(req: unknown, agentOf: (ptyId: string) => { live: boolean; incarnationId?: string; tag?: string }): HandResult<{ grant: HandGrant }> {
+    const r = (req && typeof req === 'object' ? req : {}) as Partial<HandGrantRequest>;
+    const now = this.now();
+    if (typeof r.botId !== 'string' || !BOT_ID_RE.test(r.botId)) return refuse('invalid_argument', 'botId must be a bot id');
+    if (typeof r.workspaceId !== 'string' || !r.workspaceId) return refuse('invalid_argument', 'workspaceId is required');
+    if (!Array.isArray(r.panes) || r.panes.length === 0 || r.panes.length > HAND_LIMITS.PANES_MAX) {
+      return refuse('invalid_argument', `hand 1 to ${HAND_LIMITS.PANES_MAX} panes`);
+    }
+    if (!handUntilValid(r.until, now)) return refuse('invalid_argument', 'the end time must be between a minute and a day from now');
+    if (r.goal !== undefined && (typeof r.goal !== 'string' || r.goal.length > HAND_LIMITS.GOAL_MAX)) {
+      return refuse('invalid_argument', `the goal is at most ${HAND_LIMITS.GOAL_MAX} characters`);
+    }
+    this.sweep();
+    const panes: HandedPane[] = [];
+    const seen = new Set<string>();
+    for (const p of r.panes) {
+      const ptyId = (p as { ptyId?: unknown })?.ptyId;
+      const level = (p as { level?: unknown })?.level;
+      if (typeof ptyId !== 'string' || !PTY_ID_RE.test(ptyId) || seen.has(ptyId)) return refuse('invalid_argument', 'each pane once, by its id');
+      if (!HAND_LEVELS.includes(level as HandLevel)) return refuse('invalid_argument', 'a level is watch or drive');
+      seen.add(ptyId);
+      const holder = this.holderOf(ptyId);
+      if (holder) return refuse('invalid_argument', `a pane is already handed to a bot (${ptyId}); take it back first`);
+      const agent = agentOf(ptyId);
+      if (!agent.live) return refuse('not_found', `no live pane ${ptyId}`);
+      panes.push({
+        ptyId,
+        level: level as HandLevel,
+        ...(agent.tag ? { tag: agent.tag } : {}),
+        ...(agent.incarnationId ? { incarnationId: agent.incarnationId } : {}),
+      });
+    }
+    const grant: HandGrant = { grantId: this.newId(), botId: r.botId, workspaceId: r.workspaceId, panes, createdAt: now, until: r.until as number, log: [] };
+    this.grants.set(grant.grantId, grant);
+    this.onChange(grant.botId, copy(grant));
+    return { ok: true, grant: copy(grant) };
+  }
+
+  extend(grantId: unknown, until: unknown): HandResult<{ grant: HandGrant }> {
+    this.sweep();
+    const g = typeof grantId === 'string' ? this.grants.get(grantId) : undefined;
+    if (!g) return refuse('not_found', 'no such grant');
+    if (!handUntilValid(until, this.now())) return refuse('invalid_argument', 'the end time must be between a minute and a day from now');
+    g.until = until;
+    this.onChange(g.botId, copy(g));
+    return { ok: true, grant: copy(g) };
+  }
+
+  /** The owner takes back a grant, a bot's grants, or one pane. */
+  takeBack(sel: unknown): HandResult<{ ended: number }> {
+    const s = (sel && typeof sel === 'object' ? sel : {}) as { grantId?: unknown; botId?: unknown; ptyId?: unknown };
+    if (typeof s.grantId === 'string') {
+      const g = this.grants.get(s.grantId);
+      if (!g) return refuse('not_found', 'no such grant');
+      this.end(g, 'taken_back');
+      return { ok: true, ended: 1 };
+    }
+    if (typeof s.botId === 'string') return { ok: true, ended: this.endBot(s.botId, 'taken_back') };
+    if (typeof s.ptyId === 'string') return { ok: true, ended: this.endPane(s.ptyId, 'taken_back') };
+    return refuse('invalid_argument', 'name a grant, a bot or a pane');
+  }
+
+  /** The grant and pane a bot holds on `ptyId`, live now, else null. */
+  lookup(botId: string, ptyId: string): { grant: HandGrant; pane: HandedPane } | null {
+    this.sweep();
+    for (const g of this.grants.values()) {
+      if (g.botId !== botId) continue;
+      const pane = g.panes.find((p) => p.ptyId === ptyId);
+      if (pane) return { grant: copy(g), pane: { ...pane } };
+    }
+    return null;
+  }
+
+  /** A bot's handed pane by `#tag` (or bare tag) or id, within its own grants only. */
+  resolve(botId: string, ref: string): { grant: HandGrant; pane: HandedPane } | null {
+    const want = ref.startsWith('#') ? ref.slice(1) : ref;
+    this.sweep();
+    for (const g of this.grants.values()) {
+      if (g.botId !== botId) continue;
+      const pane = g.panes.find((p) => p.ptyId === ref || (p.tag !== undefined && p.tag === want));
+      if (pane) return { grant: copy(g), pane: { ...pane } };
+    }
+    return null;
+  }
+
+  /** Append to a grant's log (newest LOG_MAX kept). */
+  note(grantId: string, entry: HandLogEntry): void {
+    const g = this.grants.get(grantId);
+    if (!g) return;
+    g.log.push({ ...entry, text: entry.text.slice(0, HAND_LIMITS.TEXT_MAX) });
+    if (g.log.length > HAND_LIMITS.LOG_MAX) g.log.splice(0, g.log.length - HAND_LIMITS.LOG_MAX);
+    this.onChange(g.botId, copy(g));
+  }
+
+  /** A pane closed, its agent changed, or the owner took it back: that
+   *  pane leaves its grant. Returns how many grants it was in (0 or 1). */
+  endPane(ptyId: string, reason: HandEndReason): number {
+    for (const g of [...this.grants.values()]) {
+      const i = g.panes.findIndex((p) => p.ptyId === ptyId);
+      if (i < 0) continue;
+      g.panes.splice(i, 1);
+      if (g.panes.length === 0) {
+        this.grants.delete(g.grantId);
+        this.onChange(g.botId, null, { reason, ptyIds: [ptyId] });
+      } else {
+        this.onChange(g.botId, copy(g), { reason, ptyIds: [ptyId] });
+      }
+      return 1;
+    }
+    return 0;
+  }
+
+  /** Every grant of a bot ends (off, parked, stopped, deleted, or taken back). */
+  endBot(botId: string, reason: HandEndReason): number {
+    let n = 0;
+    for (const g of [...this.grants.values()]) {
+      if (g.botId !== botId) continue;
+      this.end(g, reason);
+      n++;
+    }
+    return n;
+  }
+
+  /** Every grant ends (the bots switch went off). */
+  endAll(reason: HandEndReason): number {
+    const all = [...this.grants.values()];
+    for (const g of all) this.end(g, reason);
+    return all.length;
+  }
+
+  /** Grants past their end time end now. */
+  sweep(): void {
+    const now = this.now();
+    for (const g of [...this.grants.values()]) if (g.until <= now) this.end(g, 'expired');
+  }
+
+  private holderOf(ptyId: string): HandGrant | null {
+    for (const g of this.grants.values()) if (g.panes.some((p) => p.ptyId === ptyId)) return g;
+    return null;
+  }
+
+  private end(g: HandGrant, reason: HandEndReason): void {
+    if (!this.grants.delete(g.grantId)) return;
+    this.onChange(g.botId, null, { reason, ptyIds: g.panes.map((p) => p.ptyId) });
+  }
+}
+
+function copy(g: HandGrant): HandGrant {
+  return { ...g, panes: g.panes.map((p) => ({ ...p })), log: g.log.map((e) => ({ ...e })) };
+}
+
+/** What one bot conversation has read from panes. */
+interface ReadRecord {
+  reads: Set<string>;
+  /** Something other than its handed reads tainted the conversation:
+   *  before its first handed read, or since (noteOtherTaint). */
+  otherTaint: boolean;
+  /** It has read a handed pane (and so is tainted from then on). */
+  handed: boolean;
+}
+
+/**
+ * Per bot conversation: every pane it read (own-workspace, task and handed
+ * panes alike), whether a handed read tainted it, and whether anything else
+ * did. Ends with the conversation (endConversation).
+ */
+export class HandReads {
+  private readonly byBot = new Map<string, ReadRecord>();
+
+  /** A pane read. `handed`: through a hand grant; `taintedNow`: the
+   *  conversation's mark before this read. */
+  note(botId: string, ptyId: string, opts: { handed: boolean; taintedNow: boolean }): void {
+    let r = this.byBot.get(botId);
+    if (!r) {
+      r = { reads: new Set(), otherTaint: false, handed: false };
+      this.byBot.set(botId, r);
+    }
+    if (opts.handed && !r.handed) {
+      r.handed = true;
+      if (opts.taintedNow) r.otherTaint = true;
+    }
+    r.reads.add(ptyId);
+  }
+
+  /**
+   * Whether a drive send to `ptyId` stays within what this conversation
+   * read: nothing read yet, or only that pane; and a conversation tainted
+   * before its first handed read sends nothing. `taintedNow` is the
+   * conversation's mark now.
+   */
+  mayDrive(botId: string, ptyId: string, taintedNow: boolean): { ok: true } | { ok: false; code: 'read_other_pane' | 'tainted' } {
+    const r = this.byBot.get(botId);
+    if (!r) return taintedNow ? { ok: false, code: 'tainted' } : { ok: true };
+    if ([...r.reads].some((id) => id !== ptyId)) return { ok: false, code: 'read_other_pane' };
+    // Tainted only by its own handed reads of this pane: still clean enough to drive it.
+    if (taintedNow && (!r.handed || r.otherTaint)) return { ok: false, code: 'tainted' };
+    return { ok: true };
+  }
+
+  /** The conversation was tainted by something other than a handed read
+   *  (a wake with outside text): no drive send from it any more. */
+  noteOtherTaint(botId: string): void {
+    const r = this.byBot.get(botId);
+    if (r) r.otherTaint = true;
+  }
+
+  /** The bot's conversation ended: its record goes. */
+  endConversation(botId: string): void {
+    this.byBot.delete(botId);
+  }
+}
