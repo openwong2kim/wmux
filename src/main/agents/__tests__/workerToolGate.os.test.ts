@@ -62,15 +62,37 @@ describe.skipIf(WIN)('the tool allowlist', () => {
 });
 
 describe('the gate command', () => {
-  it('runs the given runtime by its absolute path, as node', () => {
+  it('runs the given runtime by its absolute path, as node, each path single-quoted', () => {
     expect(workerToolGateCommand('/Applications/wmux.app/Contents/MacOS/wmux', '/Users/me/.wmux/factory/worker-hooks/0123456789ab.cjs'))
-      .toBe('ELECTRON_RUN_AS_NODE=1 "/Applications/wmux.app/Contents/MacOS/wmux" "/Users/me/.wmux/factory/worker-hooks/0123456789ab.cjs" || exit 2');
+      .toBe("ELECTRON_RUN_AS_NODE=1 '/Applications/wmux.app/Contents/MacOS/wmux' '/Users/me/.wmux/factory/worker-hooks/0123456789ab.cjs' || exit 2");
+    expect(workerToolGateCommand("/opt/it's/wmux", '/w/gate.cjs')).toBe("ELECTRON_RUN_AS_NODE=1 '/opt/it'\\''s/wmux' '/w/gate.cjs' || exit 2");
   });
 
-  it('refuses a runtime from PATH and a path a shell would read', () => {
+  it('refuses a runtime from PATH, a relative gate, and a control character (NUL, a newline)', () => {
     expect(workerToolGateCommand('node', '/w/gate.cjs')).toBeNull();
-    expect(workerToolGateCommand('/opt/$(x)/wmux', '/w/gate.cjs')).toBeNull();
-    expect(workerToolGateCommand('/opt/wmux', '/w/"gate.cjs')).toBeNull();
     expect(workerToolGateCommand('/opt/wmux', 'gate.cjs')).toBeNull();
+    expect(workerToolGateCommand('/opt/wm\nux', '/w/gate.cjs')).toBeNull();
+    expect(workerToolGateCommand('/opt/wmux', '/w/ga\u0000te.cjs')).toBeNull();
+    expect(workerToolGateCommand('/opt/wmux', '/w/ga\rte.cjs')).toBeNull();
+  });
+
+  // #3269: a home with `@` (directory-service logins), an app copy named `wmux (1).app`, non-ASCII.
+  it.skipIf(WIN)('carries @, parentheses, a quote, spaces, non-ASCII and shell syntax to the exact argv through /bin/sh', () => {
+    const odd = fs.realpathSync(fs.mkdtempSync(path.join('/tmp', 'wg-')));
+    try {
+      const dir = path.join(odd, "user@example.com (1) it's 작업 $(x) `y` \"z\"");
+      fs.mkdirSync(dir);
+      const runtime = path.join(dir, 'wmux (1)');
+      // A runtime that prints what it was given: its own path, its arguments, and the node switch.
+      fs.writeFileSync(runtime, '#!/bin/sh\nprintf \'%s\\n\' "$0" "$@" "E=$ELECTRON_RUN_AS_NODE"\nexit 0\n', { mode: 0o755 });
+      const gate = path.join(dir, 'gate @(x).cjs');
+      const command = workerToolGateCommand(runtime, gate);
+      expect(command).not.toBeNull();
+      const r = spawnSync('/bin/sh', ['-c', command!], { encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      expect(r.stdout.split('\n').slice(0, 3)).toEqual([runtime, gate, 'E=1']);
+    } finally {
+      fs.rmSync(odd, { recursive: true, force: true });
+    }
   });
 });

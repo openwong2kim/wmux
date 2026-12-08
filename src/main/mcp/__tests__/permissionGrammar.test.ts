@@ -47,6 +47,18 @@ describe('permissionGrammar.parsePermission', () => {
     expect(parsePermission('automation.write:/work/**').ok).toBe(false);
   });
 
+  it('refuses a scope on lease.* (nothing enforces a name scope, so it would grant every name)', () => {
+    expect(parsePermission('lease.read').ok).toBe(true);
+    expect(parsePermission('lease.write').ok).toBe(true);
+    expect(parsePermission('lease.write:sim:ios').ok).toBe(false);
+    expect(parsePermission('lease.read:*').ok).toBe(false);
+  });
+
+  it('knows history.read and refuses a scope on it', () => {
+    expect(parsePermission('history.read').ok).toBe(true);
+    expect(parsePermission('history.read:*').ok).toBe(false);
+  });
+
   it('rejects non-string input', () => {
     expect(parsePermission(42).ok).toBe(false);
     expect(parsePermission(null).ok).toBe(false);

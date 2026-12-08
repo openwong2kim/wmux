@@ -240,6 +240,11 @@ export const CHATV2_BLOCK_ID = /^[0-9]{1,15}\.[0-9]{1,6}$/;
 export type ChatV2Agent = Extract<HarnessId, 'claude' | 'codex'>;
 export const CHATV2_AGENTS: readonly ChatV2Agent[] = ['claude', 'codex'];
 
+/** An agent chat v2 drives (CHATV2_AGENTS), for values from the wire. */
+export function isChatV2Agent(value: unknown): value is ChatV2Agent {
+  return (CHATV2_AGENTS as readonly unknown[]).includes(value);
+}
+
 /**
  * What each chat-v2 agent can do, read by the host and the composer: a
  * capability on the agent's row, not a branch on its slug (#1904).

@@ -179,5 +179,10 @@ export default defineConfig({
     // dev. Forcing 127.0.0.1 keeps the served URL and the loaded URL on the same
     // stack.
     host: '127.0.0.1',
+    // Dev only: convert the app's source as soon as the server starts, while
+    // Electron Forge is still building main and preload, instead of waiting
+    // for the window to ask. Vite follows each file's static imports, so the
+    // entry is enough.
+    warmup: { clientFiles: ['./src/renderer/index.tsx'] },
   },
 });

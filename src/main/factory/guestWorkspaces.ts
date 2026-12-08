@@ -263,10 +263,12 @@ export function factInIsland(botWorkspaceId: string, fact: { workspaceId?: strin
  *  workspace holds no repository, no Coordinator, only bots of the `lead`
  *  role (the others' default triggers reach across workspaces) and only
  *  engines that hold their tools back per call. Pure. */
-export function guestWorkspaceBotRefusals(bot: Pick<BotProfile, 'role' | 'template' | 'engine' | 'repo'>): string[] {
+export function guestWorkspaceBotRefusals(bot: Pick<BotProfile, 'role' | 'template' | 'engine' | 'repo'> & Partial<Pick<BotProfile, 'googleRules'>>): string[] {
   const out: string[] = [];
   const template = botTemplate(bot);
   if (bot.repo) out.push('a bot in a guest workspace has no repository');
+  // Its rules would read the owner's mail and calendar.
+  if (bot.googleRules?.length) out.push('a bot in a guest workspace has no Gmail or Calendar rules');
   if (template === 'coordinator' || bot.role === 'moa') out.push('a guest workspace has no Coordinator');
   else if (bot.role !== 'lead' || template === 'reviewer' || template === 'issue') out.push('a bot in a guest workspace is a Developer, Researcher or Custom bot');
   if (!botEngineGatesTools(bot.engine)) out.push('a bot in a guest workspace runs on an engine that holds its tools back for guest messages (Claude SDK)');
@@ -274,6 +276,6 @@ export function guestWorkspaceBotRefusals(bot: Pick<BotProfile, 'role' | 'templa
 }
 
 /** The first rule a bot breaks to be in a guest workspace, or null. Pure. */
-export function guestWorkspaceBotRefusal(bot: Pick<BotProfile, 'role' | 'template' | 'engine' | 'repo'>): string | null {
+export function guestWorkspaceBotRefusal(bot: Pick<BotProfile, 'role' | 'template' | 'engine' | 'repo'> & Partial<Pick<BotProfile, 'googleRules'>>): string | null {
   return guestWorkspaceBotRefusals(bot)[0] ?? null;
 }

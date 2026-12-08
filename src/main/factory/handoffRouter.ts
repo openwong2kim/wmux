@@ -1870,6 +1870,12 @@ export class HandoffRouter {
     }
   }
 
+  /** The question card an ask_person handoff raised, once it is raised. */
+  questionCard(id: string): string | null {
+    const h = this.records.get(id);
+    return h ? this.questionCardId(h) : null;
+  }
+
   private questionCardId(h: Handoff): string | null {
     const ws = partyWorkspace(h.from);
     const rooms = this.opts.rooms();

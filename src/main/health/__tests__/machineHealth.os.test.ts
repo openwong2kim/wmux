@@ -23,7 +23,7 @@ import {
   sampleMachineHealth,
   SYSTEM_DAEMON_HOG_BYTES,
 } from '../machineHealth';
-import { loadMachineHealthSpawnPolicy, setMachineHealthSpawnPolicy, spawnGateVerdict } from '../spawnGate';
+import { loadMachineHealthAutoPause, loadMachineHealthSpawnPolicy, setMachineHealthSpawnPolicy, spawnGateVerdict } from '../spawnGate';
 
 const GB = 1024 ** 3;
 const meminfo = (totalKb: number, availableKb: number, swapTotalKb = 0, swapFreeKb = 0) =>
@@ -224,5 +224,21 @@ describe('spawn gate', () => {
     expect(await setMachineHealthSpawnPolicy('nope', dir)).toBe('hold');
     fs.writeFileSync(path.join(dir, 'machine-health.json'), '{broken');
     expect(loadMachineHealthSpawnPolicy(dir)).toBe('warn');
+  });
+
+  it('reads auto-pause off by default, from the file or its .bak, and keeps it through a policy save', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-auto-'));
+    expect(loadMachineHealthAutoPause(dir)).toBe('off');
+    fs.writeFileSync(path.join(dir, 'machine-health.json.bak'), JSON.stringify({ autoPause: 'pause-top' }));
+    expect(loadMachineHealthAutoPause(dir)).toBe('pause-top');
+    fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ spawnPolicy: 'warn', autoPause: 'pause-top' }));
+    await setMachineHealthSpawnPolicy('hold', dir);
+    expect(loadMachineHealthAutoPause(dir)).toBe('pause-top');
+    // A readable file without the key is off, whatever an older .bak said.
+    fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ spawnPolicy: 'warn' }));
+    expect(loadMachineHealthAutoPause(dir)).toBe('off');
+    fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ autoPause: 'everything' }));
+    fs.rmSync(path.join(dir, 'machine-health.json.bak'), { force: true });
+    expect(loadMachineHealthAutoPause(dir)).toBe('off');
   });
 });

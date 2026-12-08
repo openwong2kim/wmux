@@ -17,6 +17,8 @@
 // for that one spawn, not in the environment — see
 // main/factory/botTokenHandoff.ts and src/mcp/botTokenHandoff.ts).
 
+import type { BotAskers } from './botAskers';
+import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
 import type { FactFilter, FactKind } from './facts';
 
@@ -286,9 +288,23 @@ export interface BotProfile {
    *  carries it: a later first run finds this one instead of making another.
    *  Written once, at create. */
   firstRun?: true;
+  /** Added from a file (shared/botPackage.ts) and not turned on since: the
+   *  first turn-on asks first, listing what wakes it. Set at create,
+   *  dropped by the store when it is turned on. */
+  fromFile?: true;
   /** `until`: an error park at the provider's usage limit, lifted by
    *  itself then (an older build reads it as a plain error park). */
   parked?: { reason: 'budget' | 'error' | 'human'; at: number; until?: number };
+  /** The Gmail and Calendar rules it listens with (googleTriggers.ts): only
+   *  these wake it on `mail.received` / `calendar.starting_soon`. Its own
+   *  field, not a trigger kind, so a build without it keeps the bot and drops
+   *  the rules. Set by the owner only (bot.update); hidden from other bots. */
+  googleRules?: GoogleRule[];
+  /** Whose GitHub or GitLab activity may wake it (botAskers.ts); absent:
+   *  the factory's trusted authors and the owner, as before. Its own field,
+   *  so a build without it keeps the bot. Set by the owner only (bot.update);
+   *  hidden from bots. */
+  askers?: BotAskers;
   createdAt: number;
   updatedAt: number;
 }

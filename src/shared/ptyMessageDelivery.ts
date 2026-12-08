@@ -219,7 +219,9 @@ export function resolveAgentSlug(agent?: string | null): AgentSlug | undefined {
  * `usage_limited`: the pane hit its provider's usage limit and is held until
  * the window resets (shared/usageLimit); nothing was written.
  * `user_typing`: a `waitQuiet` delivery found a draft in the composer or keys
- * still arriving within its wait; nothing was written.
+ * still arriving within its wait; nothing was written. After the paste (a
+ * `waitQuiet` delivery, or a plain one written under the daemon's pane lock,
+ * #3396): input reached the pane past the delivery's own writes, so no Enter.
  */
 export interface GatedSubmitRefusal {
   ok: false;
@@ -231,7 +233,8 @@ export interface GatedSubmitRefusal {
     | 'fresh_context_busy'
     | 'usage_limited'
     /** A `waitQuiet` delivery: the person kept typing (or left a draft) in
-     *  the pane, so nothing was written (or, after the paste, no Enter). */
+     *  the pane, so nothing was written (or, after the paste, no Enter). A
+     *  plain delivery: a key after its paste, so no Enter (#3396). */
     | 'user_typing'
     /** A `waitQuiet` delivery: the agent it was aimed at left the pane or was
      *  replaced (or the pane is back at a shell). */

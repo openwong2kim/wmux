@@ -100,11 +100,15 @@ describe('parseWslDistros', () => {
       .toEqual(['alpine', 'Ubuntu', '우분투', 'docker-desktop']);
     // The assertion above passes on an English worker under the OLD code too,
     // so pin the mechanism as well: the module asks for the 'en' collation
-    // instead of whatever the process locale is (review, #1404).
+    // instead of whatever the process locale is (review, #1404). It is built on
+    // first use, not at import: ICU data costs every importer (the MCP server)
+    // ~5 ms at start.
     vi.resetModules();
     const collator = vi.spyOn(Intl, 'Collator');
     try {
-      await import('../wslDistro');
+      const fresh = await import('../wslDistro');
+      expect(collator).not.toHaveBeenCalled();
+      fresh.parseWslDistros('Ubuntu\nalpine\n');
       expect(collator).toHaveBeenCalledWith('en');
     } finally {
       collator.mockRestore();

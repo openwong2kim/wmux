@@ -47,6 +47,7 @@ export class WorkspaceMirror {
   private setAt = 0;
   private populated = false;
   private sessionRestored = false;
+  private sessionLoadSettled = false;
   private readonly snapshotListeners = new Set<() => void>();
   private readonly now: () => number;
 
@@ -66,6 +67,7 @@ export class WorkspaceMirror {
     this.paneIds = payload.paneIds ? [...payload.paneIds] : null;
     this.paneTags = payload.paneTags ?? null;
     this.sessionRestored = payload.sessionRestored === true;
+    this.sessionLoadSettled = payload.sessionLoadSettled === true;
     this.viewed = payload.viewed ? { ...payload.viewed } : null;
     this.panelWorkspaceId = payload.panelWorkspaceId ?? null;
     // Stamp with our own clock, not the renderer's `payload.ts`: `peek().ageMs`
@@ -178,6 +180,15 @@ export class WorkspaceMirror {
    */
   isSessionRestored(): boolean {
     return this.sessionRestored;
+  }
+
+  /**
+   * Whether the last push came after the renderer's startup session load
+   * finished, whatever it found: the tree is the real one, also on a profile
+   * with nothing saved. False before any push and for an old renderer.
+   */
+  isSessionLoadSettled(): boolean {
+    return this.sessionLoadSettled;
   }
 
   /** The workspace + pane the human is viewing, or null when unknown (nothing

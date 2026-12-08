@@ -14,6 +14,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
+import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -713,6 +714,25 @@ describe('a bot\'s reply links the owner message its wake answers', () => {
     // Another bot does not post into this 1:1; a 1:1 lives in its bot's room.
     expect(await handleRoomPost({ kind: 'status', title: 'x', threadId: `dm:${dev.id}` }, asBot(lead), r.deps)).toMatchObject({ ok: false, code: 'invalid' });
     expect(await handleRoomPost({ workspaceId: 'ws2', kind: 'human', title: 'x', threadId: `dm:${dev.id}` }, OPERATOR, r.deps)).toMatchObject({ ok: false, code: 'invalid' });
+  });
+
+  it('after Start, every owner message to that bot carries the suggestion until the draft is cleared; other bots\' do not', async () => {
+    const lead = bot('ws1', 'lead');
+    const dev = bot('ws1', 'maintainer');
+    const r = rig([lead, dev]);
+    setPendingSuggestion(dev.id, 'sg-1', 'Review PR #12 and say what blocks it');
+    await r.owner('review it', { threadId: `dm:${lead.id}` });
+    await r.owner('review #12', { threadId: `dm:${dev.id}` });
+    await r.owner('and then?', { threadId: `dm:${dev.id}` });
+    // A message never uses it up (a failed send is retried marked too).
+    expect(r.wakes.map((w) => [w.botId, w.reason.kind === 'human' ? w.reason.suggestion : 'x'])).toEqual([[lead.id, undefined], [dev.id, 'sg-1'], [dev.id, 'sg-1']]);
+    // Cleared (the drafted words left the box): a message of the owner's
+    // own words carries nothing; the drafted words pasted back still do.
+    clearPendingSuggestion(dev.id);
+    await r.owner('something else', { threadId: `dm:${dev.id}` });
+    expect(r.wakes.at(-1)?.reason).not.toHaveProperty('suggestion');
+    await r.owner('pls: Review PR #12 and say what blocks it', { threadId: `dm:${dev.id}` });
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ suggestion: 'sg-1' });
   });
 
   it('two owner messages back to back: each wake\'s cards answer its own message', async () => {
