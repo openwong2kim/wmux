@@ -35,6 +35,8 @@ export interface HandSendPorts {
   /** The running wake: clean by origin, and the owner's own words or a
    *  routine the owner wrote; else why not. */
   wake: (botId: string) => { ok: true } | { ok: false; code: 'not_owner_words' | 'tainted'; message: string };
+  /** The id of the wake the bot is running now, or null. */
+  wakeId: (botId: string) => string | null;
   /** Whether the bot's live conversation is tainted (none: yes). */
   conversationTainted: (botId: string) => boolean;
   /** Whether the workspace lets automation answer approvals. */
@@ -61,14 +63,10 @@ const inFlight = new Set<string>();
 export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: unknown): Promise<HandResult> {
   const p = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as { pane?: unknown; text?: unknown };
   if (typeof p.pane !== 'string' || !p.pane.trim()) return refuse('invalid_argument', 'pane is the #tag or id of a pane your owner handed you');
-  if (typeof p.text !== 'string') return refuse('invalid_argument', 'text is required');
-  const text = handTextClean(p.text).trim();
-  if (!text) return refuse('invalid_argument', 'text is empty');
-  if (text.length > HAND_LIMITS.TEXT_MAX) return refuse('invalid_argument', `text is at most ${HAND_LIMITS.TEXT_MAX} characters`);
-
   const found = ports.grants.resolve(botId, p.pane.trim());
   if (!found) return refuse('not_handed', 'that pane is not handed to you (or its grant ended)');
   const { grant, pane } = found;
+  const text = typeof p.text === 'string' ? handTextClean(p.text).trim() : '';
   const now = ports.now ?? Date.now;
   const log = (ok: boolean, reason?: string) =>
     ports.grants.note(grant.grantId, { at: now(), ptyId: pane.ptyId, text, ok, ...(reason ? { reason } : {}) });
@@ -76,6 +74,9 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
     log(false, code);
     return refuse(code, message);
   };
+  // Every attempt at a handed pane is in its grant's log, a malformed one too.
+  if (!text) return refused('invalid_argument', 'text is empty');
+  if (text.length > HAND_LIMITS.TEXT_MAX) return refused('invalid_argument', `text is at most ${HAND_LIMITS.TEXT_MAX} characters`);
 
   if (pane.level !== 'drive') return refused('watch_only', 'your owner handed you that pane to read, not to type in');
   if (!pane.incarnationId) return refused('not_an_agent', 'that pane runs no agent; you can only send messages to an agent');
@@ -83,6 +84,8 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   if (why) return refused('not_authorized', why);
   const wake = ports.wake(botId);
   if (!wake.ok) return refused(wake.code, wake.message);
+  // The send belongs to this turn: a later turn does not carry it on.
+  const startWake = ports.wakeId(botId);
   const reads = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
   if (!reads.ok) {
     return refused(reads.code, reads.code === 'read_other_pane'
@@ -110,16 +113,20 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   if (inFlight.has(pane.ptyId)) return refused('busy', 'a message to that pane is still being delivered; wait for it');
 
   // Asked again right before the paste and right before the Enter.
-  const stillOk = (): string | null => {
+  const stillOk = async (): Promise<string | null> => {
     const live = ports.grants.lookup(botId, pane.ptyId);
     if (!live || live.grant.grantId !== grant.grantId || live.pane.level !== 'drive' || live.pane.incarnationId !== pane.incarnationId) {
       return 'the pane is no longer handed to you';
     }
     const r = ports.refusal(botId);
     if (r) return r;
+    if (ports.wakeId(botId) !== startWake) return 'the turn that sent it has ended';
     const w = ports.wake(botId);
     if (!w.ok) return w.message;
     if (ports.approvalPress(grant.workspaceId)) return 'that pane\'s workspace now lets automation answer approvals';
+    // A switch to bypassed prompts during the wait stops it too.
+    const b = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
+    if (b !== false) return 'that pane\'s agent may now run with its permission prompts bypassed';
     const again = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
     return again.ok ? null : 'this conversation may no longer send to that pane';
   };

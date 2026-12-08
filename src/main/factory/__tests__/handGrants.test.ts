@@ -142,6 +142,14 @@ describe('HandGrants lookup and resolve', () => {
     expect(r.g.lookup(B, 'pty-api')).not.toBeNull();
   });
 
+  it('a grant asked for before a Stop or a bot going off is refused', () => {
+    const r = rig();
+    const epoch = r.g.epoch();
+    r.g.endBot(A, 'bot_off');
+    expect(r.g.grant(r.req(), r.agentOf, { epoch })).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(r.g.grant(r.req(), r.agentOf, { epoch: r.g.epoch() }).ok).toBe(true);
+  });
+
   it('keeps the newest sends in the log, capped', () => {
     const r = rig();
     r.g.grant(r.req(), r.agentOf);
@@ -167,6 +175,15 @@ describe('HandReads', () => {
     expect(r.mayDrive(A, 'pty-own', true)).toEqual({ ok: false, code: 'read_other_pane' });
     r.startFresh(A);
     expect(r.mayDrive(A, 'pty-api', false)).toEqual({ ok: true });
+  });
+
+  it('a read with no record (not seen starting fresh) leaves it unable to drive, even its own pane', () => {
+    const r = new HandReads();
+    r.note(A, 'pty-api', { handed: true, taintedNow: false });
+    expect(r.mayDrive(A, 'pty-api', true)).toEqual({ ok: false, code: 'read_other_pane' });
+    r.startFresh(A);
+    r.note(A, 'pty-api', { handed: true, taintedNow: false });
+    expect(r.mayDrive(A, 'pty-api', true)).toEqual({ ok: true });
   });
 
   it('a conversation tainted before its first handed read, or by anything since, drives nothing', () => {

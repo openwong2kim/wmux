@@ -5,7 +5,8 @@ import { registerPaneRpc } from '../pane.rpc';
 import { PANE_METADATA_MAX_BYTES } from '../../../../shared/types';
 import { EventBus } from '../../../events/EventBus';
 import { MetadataStore } from '../../../metadata/MetadataStore';
-import { mintCommanderToken, revokeCommanderToken } from '../../../deck/commanderTrust';
+import { mintBotToken, mintCommanderToken, revokeCommanderToken } from '../../../deck/commanderTrust';
+import { __resetHandForTesting, getHandGrants } from '../../../factory/handGrants';
 
 const { sendToRendererMock } = vi.hoisted(() => ({
   sendToRendererMock: vi.fn(),
@@ -2052,6 +2053,19 @@ describe('pane.rpc — pane.resolveName', () => {
     sendToRendererMock.mockResolvedValue({ error: 'pane gate not ready', retryable: true });
     const response = await register().dispatch({ id: 'n2', method: 'pane.resolveName', params: { name: '#w1-1' } });
     expect(response.ok).toBe(false);
+  });
+
+  it('answers a bot\'s handed tag from its grants first, and nobody else\'s', async () => {
+    __resetHandForTesting();
+    getHandGrants().grant({ botId: 'bot-0000abcd', workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-p', level: 'watch' }], until: Date.now() + 30 * 60_000 }, () => ({ live: true, tag: 'api' }));
+    sendToRendererMock.mockResolvedValue({ ok: true, target: { ptyId: 'pty-q', paneTag: 'api' } });
+    const bot = mintBotToken({ workspaceId: 'ws-mine', botId: 'bot-0000abcd', role: 'lead' });
+    const mine = await register().dispatch({ id: 'n4', method: 'pane.resolveName', params: { name: '#api' }, commanderToken: bot } as never);
+    expect(mine).toMatchObject({ ok: true, result: { ok: true, target: { ptyId: 'pty-p' } } });
+    const other = mintBotToken({ workspaceId: 'ws-mine', botId: 'bot-0000beef', role: 'lead' });
+    const theirs = await register().dispatch({ id: 'n5', method: 'pane.resolveName', params: { name: '#api' }, commanderToken: other } as never);
+    expect(theirs).toMatchObject({ ok: true, result: { ok: true, target: { ptyId: 'pty-q' } } });
+    __resetHandForTesting();
   });
 
   it('refuses a non-string scope instead of widening to every workspace', async () => {

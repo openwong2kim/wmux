@@ -105,14 +105,21 @@ export async function grantFromWindow(
   if (!getFactorySettings().enabled) return { ok: false, code: 'not_authorized', message: 'bots are off' };
   const profile = typeof r.botId === 'string' ? getBotStore()?.get(r.botId) ?? null : null;
   if (!profile || !profile.enabled || profile.parked) return { ok: false, code: 'not_found', message: 'no such bot that is on' };
+  // Taken before any await: a Stop or a bot going off meanwhile refuses it.
+  const epoch = getHandGrants().epoch();
   const facts = new Map<string, { live: boolean; incarnationId?: string; tag?: string }>();
+  let unknownAgent = false;
   if (Array.isArray(r.panes) && r.panes.length <= HAND_LIMITS.PANES_MAX && typeof r.workspaceId === 'string') {
     const dc = deps.getDaemonClient();
     await Promise.all(r.panes.map(async (p) => {
       const ptyId = (p as { ptyId?: unknown })?.ptyId;
       if (typeof ptyId !== 'string' || facts.has(ptyId)) return;
       const owner = await deps.resolvePtyWorkspace(ptyId).catch(() => null);
+      // No answer is not "no agent": a grant made on it would skip the
+      // agent check for good. The daemon answers a shell pane with a state
+      // whose agentName is null; null itself means it could not be read.
       const state = dc?.isConnected ? await dc.getAgentState(ptyId, { timeoutMs: 1_000 }).catch(() => null) : null;
+      if (!state) unknownAgent = true;
       const tag = (p as { tag?: unknown }).tag;
       facts.set(ptyId, {
         live: owner === r.workspaceId,
@@ -121,7 +128,11 @@ export async function grantFromWindow(
       });
     }));
   }
-  return getHandGrants().grant(raw, (ptyId) => facts.get(ptyId) ?? { live: false });
+  if (unknownAgent) return { ok: false, code: 'not_found', message: 'a pane\'s agent could not be read right now; try again' };
+  // Read again after the awaits.
+  const now = typeof r.botId === 'string' ? getBotStore()?.get(r.botId) ?? null : null;
+  if (!getFactorySettings().enabled || !now || !now.enabled || now.parked) return { ok: false, code: 'not_authorized', message: 'the bot was stopped or turned off; hand it again' };
+  return getHandGrants().grant(raw, (ptyId) => facts.get(ptyId) ?? { live: false }, { epoch });
 }
 
 /** The main-window IPC handlers (the owner only). Each answers only the main
@@ -162,6 +173,7 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
         botName: (botId) => getBotStore()?.get(botId)?.name || 'the bot',
         refusal: handBotRefusal,
         wake: handWakeVerdict,
+        wakeId: (botId) => currentWakeItem(botId)?.id ?? null,
         conversationTainted,
         approvalPress: (workspaceId) => {
           const entry = readWorkspaceAutonomyEntry(workspaceId);

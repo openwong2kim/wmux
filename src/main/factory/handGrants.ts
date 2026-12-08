@@ -44,6 +44,9 @@ let counter = 0;
 
 export class HandGrants {
   private readonly grants = new Map<string, HandGrant>();
+  /** Counts every bot-wide end (a bot off or stopped, bots off): a grant
+   *  asked for before one of them is refused (grant's `epoch`). */
+  private revocations = 0;
   private readonly now: () => number;
   private readonly newId: () => string;
   private readonly onChange: NonNullable<HandGrantsDeps['onChange']>;
@@ -64,9 +67,16 @@ export class HandGrants {
    * Make a grant. `agentOf` gives a pane's agent session now (absent: no
    * agent, a shell) and its tag; a pane that is not live is refused.
    */
-  grant(req: unknown, agentOf: (ptyId: string) => { live: boolean; incarnationId?: string; tag?: string }): HandResult<{ grant: HandGrant }> {
+  grant(
+    req: unknown,
+    agentOf: (ptyId: string) => { live: boolean; incarnationId?: string; tag?: string },
+    opts: { epoch?: number } = {},
+  ): HandResult<{ grant: HandGrant }> {
     const r = (req && typeof req === 'object' ? req : {}) as Partial<HandGrantRequest>;
     const now = this.now();
+    if (opts.epoch !== undefined && opts.epoch !== this.revocations) {
+      return refuse('not_authorized', 'the bot was stopped or turned off while the grant was being made; hand it again');
+    }
     if (typeof r.botId !== 'string' || !BOT_ID_RE.test(r.botId)) return refuse('invalid_argument', 'botId must be a bot id');
     if (typeof r.workspaceId !== 'string' || !r.workspaceId) return refuse('invalid_argument', 'workspaceId is required');
     if (!Array.isArray(r.panes) || r.panes.length === 0 || r.panes.length > HAND_LIMITS.PANES_MAX) {
@@ -187,8 +197,14 @@ export class HandGrants {
     return g?.panes.find((p) => p.ptyId === ptyId)?.incarnationId ? this.endPane(ptyId, 'agent_changed') : 0;
   }
 
+  /** The revocation count now: pass it to `grant` from before any await. */
+  epoch(): number {
+    return this.revocations;
+  }
+
   /** Every grant of a bot ends (off, parked, stopped, deleted, or taken back). */
   endBot(botId: string, reason: HandEndReason): number {
+    this.revocations++;
     let n = 0;
     for (const g of [...this.grants.values()]) {
       if (g.botId !== botId) continue;
@@ -200,6 +216,7 @@ export class HandGrants {
 
   /** Every grant ends (the bots switch went off). */
   endAll(reason: HandEndReason): number {
+    this.revocations++;
     const all = [...this.grants.values()];
     for (const g of all) this.end(g, reason);
     return all.length;
@@ -225,6 +242,9 @@ export class HandGrants {
 function copy(g: HandGrant): HandGrant {
   return { ...g, panes: g.panes.map((p) => ({ ...p })), log: g.log.map((e) => ({ ...e })) };
 }
+
+/** Stands in the read set for reads made before this record existed. */
+const UNKNOWN_READS = '(reads before this record)';
 
 /** What one bot conversation has read from panes. */
 interface ReadRecord {
@@ -253,7 +273,9 @@ export class HandReads {
   note(botId: string, ptyId: string, opts: { handed: boolean; taintedNow: boolean }): void {
     let r = this.byBot.get(botId);
     if (!r) {
-      r = { reads: new Set(), otherTaint: false, handed: false };
+      // Not seen starting fresh: what it read before is unknown, so it stays
+      // unable to drive until a fresh conversation (UNKNOWN_READS).
+      r = { reads: new Set([UNKNOWN_READS]), otherTaint: false, handed: false };
       this.byBot.set(botId, r);
     }
     if (opts.handed && !r.handed) {

@@ -2664,6 +2664,10 @@ export function registerInputRpc(
           throw new Error('input.readScreen: that pane is no longer handed to you');
         }
         const read = await readScreenFor(getWindow, { ...p, ptyId: handed.pane.ptyId, workspaceId: handed.grant.workspaceId }, true);
+        // Taken back while the screen was read: its text is not returned.
+        if (getHandGrants().lookup(bot.botId, handed.pane.ptyId)?.grant.grantId !== handed.grant.grantId) {
+          throw new Error('input.readScreen: that pane is no longer handed to you');
+        }
         // Only text that came back counts as read (a pane moved out of the
         // grant's workspace answers an error and is not read).
         if (screenTextOf(read)) noteBotRead(bot.botId, handed.pane.ptyId, true);
@@ -2681,7 +2685,7 @@ export function registerInputRpc(
       );
       if (access.lane !== 'task-owner') {
         const read = await readScreenFor(getWindow, p, !!bot);
-        if (bot) noteBotRead(bot.botId, p['ptyId'], false);
+        if (bot && screenTextOf(read)) noteBotRead(bot.botId, p['ptyId'], false);
         return withLabel(read, botLabel);
       }
       // What a signed-in task's worker shows is what it read with the
@@ -2697,7 +2701,7 @@ export function registerInputRpc(
         ...p,
         workspaceId: access.taskWorkspaceId,
       }, !!bot);
-      if (bot) noteBotRead(bot.botId, p['ptyId'], false);
+      if (bot && screenTextOf(read)) noteBotRead(bot.botId, p['ptyId'], false);
       return withLabel(read, untrustedLabel(access));
     }
 
@@ -2710,7 +2714,7 @@ export function registerInputRpc(
         : undefined;
     if (readPtyId) {
       await assertCallerMayAccessPty(getWindow, readPtyId, callerWs, 'input.readScreen', undefined);
-      if (bot) noteBotRead(bot.botId, readPtyId, false);
+      if (bot && screenTextOf(result)) noteBotRead(bot.botId, readPtyId, false);
     } else if (bot && screenTextOf(result)) {
       // Text from a pane that did not say which: it counts as another pane.
       noteBotRead(bot.botId, UNNAMED_PANE_READ, false);

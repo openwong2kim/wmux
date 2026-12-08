@@ -80,19 +80,33 @@ describe('grantFromWindow', () => {
   });
 
   it('refuses while bots are off, and for a bot that does not exist', async () => {
+    const agent = { agentName: 'claude', incarnationId: 'inc-7' };
     h.factoryOn = false;
-    expect(await grantFromWindow(req, deps('ws-dev', null))).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(await grantFromWindow(req, deps('ws-dev', agent))).toMatchObject({ ok: false, code: 'not_authorized' });
     h.factoryOn = true;
-    expect(await grantFromWindow({ ...req, botId: 'bot-ffffffff' }, deps('ws-dev', null))).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await grantFromWindow({ ...req, botId: 'bot-ffffffff' }, deps('ws-dev', agent))).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
+  it('a Stop while the panes are looked up refuses the grant', async () => {
+    const slow = {
+      resolvePtyWorkspace: async () => { getHandGrants().endBot(BOT, 'bot_off'); return 'ws-dev'; },
+      getDaemonClient: () => ({ isConnected: true, getAgentState: async () => ({ agentName: 'claude', incarnationId: 'inc-7' }) }) as never,
+    };
+    expect(await grantFromWindow(req, slow)).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(getHandGrants().list()).toEqual([]);
   });
 
   it('refuses a pane that is not in the named workspace', async () => {
-    expect(await grantFromWindow(req, deps('ws-other', null))).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await grantFromWindow(req, deps('ws-other', { agentName: 'claude', incarnationId: 'inc-7' }))).toMatchObject({ ok: false, code: 'not_found' });
   });
 
   it('a pane with no agent is handed as a shell (no drive send can reach it)', async () => {
-    const res = await grantFromWindow(req, deps('ws-dev', null));
+    const res = await grantFromWindow(req, deps('ws-dev', { agentName: undefined, incarnationId: 'inc-sh' }));
     expect(res.ok && res.grant.panes[0].incarnationId).toBe(undefined);
+  });
+
+  it('refuses when a pane\'s agent could not be read (not the same as no agent)', async () => {
+    expect(await grantFromWindow(req, deps('ws-dev', null))).toMatchObject({ ok: false, code: 'not_found' });
   });
 });
 

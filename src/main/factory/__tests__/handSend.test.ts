@@ -27,6 +27,7 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     botName: () => 'Release helper',
     refusal: () => null,
     wake: () => ({ ok: true }),
+    wakeId: () => 'w-1',
     conversationTainted: () => false,
     approvalPress: () => false,
     bypass: async () => false,
@@ -54,7 +55,10 @@ describe('deliverHandSend', () => {
     expect(await deliverHandSend(rig().ports, 'bot-0000000b', { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_handed' });
     expect(await deliverHandSend(rig({}, 'watch').ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'watch_only' });
     expect(await deliverHandSend(rig().ports, A, { pane: '#sh', text: 'ls' })).toMatchObject({ ok: false, code: 'not_an_agent' });
-    expect(await deliverHandSend(rig().ports, A, { pane: '#api', text: '\x03\x7f ' })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    const bad = rig();
+    expect(await deliverHandSend(bad.ports, A, { pane: '#api', text: '\x03\x7f ' })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    // A malformed attempt at a handed pane is still in its log.
+    expect(bad.grants.list(A)[0].log.at(-1)).toMatchObject({ ok: false, reason: 'invalid_argument' });
     expect(await deliverHandSend(rig().ports, A, { pane: '#api', text: 'x'.repeat(2_001) })).toMatchObject({ ok: false, code: 'invalid_argument' });
     expect(await deliverHandSend(rig().ports, A, { pane: '#api' })).toMatchObject({ ok: false, code: 'invalid_argument' });
   });
@@ -99,7 +103,7 @@ describe('deliverHandSend', () => {
     const r = rig();
     r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
       r.grants.takeBack({ grantId: 'g-1' });
-      const why = getDeliveryCheck((opts as { guardKey: string }).guardKey)?.beforePaste?.() ?? null;
+      const why = (await getDeliveryCheck((opts as { guardKey: string }).guardKey)?.beforePaste?.()) ?? null;
       return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
     });
     expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
@@ -122,7 +126,7 @@ describe('deliverHandSend', () => {
     r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
       r.grants.takeBack({ grantId: 'g-1' });
       r.grants.grant({ botId: A, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level: 'drive' }], until: Date.now() + 30 * 60_000 }, () => ({ live: true, incarnationId: 'inc-1' }));
-      const why = getDeliveryCheck(opts.guardKey)?.beforePaste?.() ?? null;
+      const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
       return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
     });
     expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
@@ -167,5 +171,20 @@ describe('deliverHandSend', () => {
       expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toEqual({ ok: true });
       expect(r.submit).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('stops before the paste when the turn changed or the agent switched to bypassed prompts during the wait', async () => {
+    for (const change of ['turn', 'bypass'] as const) {
+      let wake = 'w-1';
+      let bypass = false;
+      const r = rig({ wakeId: () => wake, bypass: async () => bypass });
+      r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
+        if (change === 'turn') wake = 'w-2';
+        else bypass = true;
+        const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
+        return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
+      });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' }), change).toMatchObject({ ok: false, code: 'gate' });
+    }
   });
 });
