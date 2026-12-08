@@ -722,6 +722,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     setView('chat');
     // A thread a bot row asked to open is opened once, never on a later visit.
     setThreadAsk(null);
+    setWorkAsk(null);
   });
   const openSettingsOf = (botId: string) => () => openSettings(botId);
   const openSettings = (botId: string) => guard(() => {
@@ -745,8 +746,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   const openAsk = useStore((s) => s.botsOpenAsk);
   useEffect(() => {
     if (!openAsk) return;
-    useStore.setState({ botsOpenAsk: null });
     const conversationId = botConversationId(openAsk.botId);
+    // Held until the bots are read (the page may have just mounted).
+    if (!model.conversations.some((c) => c.id === conversationId)) return;
+    useStore.setState({ botsOpenAsk: null });
     const thread = openAsk.thread;
     const groupId = thread ? groupThreadGroup(thread.threadId) : null;
     if (groupId && model.conversations.some((c) => c.id === groupConversationId(groupId))) {
@@ -756,8 +759,9 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     select(conversationId);
     if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
     if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
-    // `select` is a fresh closure each render; only a new ask matters.
-  }, [openAsk]);
+    // `select` is a fresh closure each render; only a new ask, or the bots
+    // it waits for, matters.
+  }, [openAsk, model.conversations]);
   // A bot row whose waiting cards are all in a group chat leads there, with
   // the newest one's thread beside the group's chat (its own thread is the
   // chat itself): the needs-you count on the row is answered where it is.

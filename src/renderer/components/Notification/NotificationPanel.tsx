@@ -342,6 +342,7 @@ export interface NotificationPanelViewProps {
   onListKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   firstUnreadRef?: React.Ref<HTMLDivElement>;
   markAllReadBtnRef?: React.Ref<HTMLButtonElement>;
+  closeBtnRef?: React.Ref<HTMLButtonElement>;
   listRef?: React.Ref<HTMLDivElement>;
   onListScroll?: React.UIEventHandler<HTMLDivElement>;
   panelRef?: React.Ref<HTMLDivElement>;
@@ -363,7 +364,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
     securityNotices, securityHeadingLabel = '', securityGoToPaneLabel = '', securityAckLabel = '',
     onSecurityGoToPane, onSecurityAcknowledge,
     inboxDisplay, inboxLabels, picks, note, onEntryOpen, onPick, onBulk, onListKeyDown,
-    firstUnreadRef, markAllReadBtnRef, listRef, onListScroll, panelRef,
+    firstUnreadRef, markAllReadBtnRef, closeBtnRef, listRef, onListScroll, panelRef,
   } = props;
 
   const todos = props.todos ?? [];
@@ -519,7 +520,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
             <span className="truncate text-[13px] font-semibold leading-5 text-[var(--text-main)]" {...tokenAttrs('textMain', 'text')}>{dialogLabel}</span>
             {unreadCount > 0 && <Badge>{unreadCount}</Badge>}
           </div>
-          <Button variant="icon" className="h-7 w-7 shrink-0" onClick={onClose} aria-label={closeLabel}>
+          <Button ref={closeBtnRef} variant="icon" className="h-7 w-7 shrink-0" onClick={onClose} aria-label={closeLabel}>
             <IconX size={12} />
           </Button>
         </div>
@@ -633,6 +634,7 @@ export default function NotificationPanel() {
 
   const firstUnreadRef = useRef<HTMLDivElement>(null);
   const markAllReadBtnRef = useRef<HTMLButtonElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -780,7 +782,8 @@ export default function NotificationPanel() {
 
   const onListKeyDown = useInboxKeyboard({
     listRef,
-    fallbackFocusRef: markAllReadBtnRef,
+    // Mounted while the list is empty, unlike Mark all read.
+    fallbackFocusRef: closeBtnRef,
     orderedKeys,
     onToggleRead: toggleRead,
     onArchive: archive,
@@ -1037,6 +1040,7 @@ export default function NotificationPanel() {
       onListKeyDown={onListKeyDown}
       firstUnreadRef={firstUnreadRef}
       markAllReadBtnRef={markAllReadBtnRef}
+      closeBtnRef={closeBtnRef}
       listRef={listRef}
       onListScroll={handleListScroll}
       panelRef={panelRef}

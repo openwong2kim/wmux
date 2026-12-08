@@ -195,6 +195,17 @@ describe('the Inbox', () => {
     expect(document.activeElement).toBe(rowEl(LOOK));
   });
 
+  it('archiving the last row leaves focus in the panel', async () => {
+    rows = [];
+    act(() => { useStore.setState((s) => { s.notifications = [notif('n1', 250, false)]; s.a2aTasks = {}; }); });
+    act(() => { botEvent?.(); });
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-inbox-key]')).toHaveLength(1), { timeout: 5_000 });
+    rowEl('notif:n1').focus();
+    press(rowEl('notif:n1'), { key: 'e', code: 'KeyE' });
+    expect(useStore.getState().notifications).toEqual([]);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close inbox');
+  });
+
   it('u toggles read on a notification and on bot news', () => {
     rowEl('notif:n2').focus();
     press(rowEl('notif:n2'), { key: 'u', code: 'KeyU' });

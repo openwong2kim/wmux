@@ -2417,6 +2417,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setOpenFile(open);
   }, []);
   const toggleWork = useCallback(() => {
+    setItemAsk(null);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
@@ -2458,9 +2459,12 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (threadAsk) onThread(threadAsk.workspaceId, threadAsk.threadId);
     // Only a new ask opens it: closing the panel is not undone on re-render.
   }, [askedNonce]);
+  // The asked item opens once: closing or toggling Work forgets it.
+  const [itemAsk, setItemAsk] = useState<{ n: number; nonce: number } | null>(null);
   const workNonce = workAsk?.nonce;
   useEffect(() => {
     if (!workAsk) return;
+    setItemAsk(workAsk);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
@@ -2728,9 +2732,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={title}
         t={t}
         readOnly={readOnly}
-        onClose={() => setWorkOpen(false)}
+        onClose={() => { setItemAsk(null); setWorkOpen(false); }}
         onOpenAsk={openAsk}
-        {...(workAsk ? { itemAsk: workAsk } : {})}
+        {...(itemAsk ? { itemAsk } : {})}
         style={sideStyle}
       />
     )}

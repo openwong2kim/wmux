@@ -324,4 +324,17 @@ it("the Inbox's Enter on a work item opens the bot's Work panel on that item, on
   expect(useStore.getState().botsOpenAsk).toBeNull();
   expect(q('[data-bots-work-panel]')).not.toBeNull();
   expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
+  // Closing Work forgets the ask: opened again, it shows the list.
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-open]');
+  expect(q('[data-bots-work-panel]')).not.toBeNull();
+  expect(q('[data-bots-work-detail]')).toBeNull();
+});
+
+it('an Inbox ask made before the Bots page has its bots waits for them', async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' })];
+  act(() => { useStore.setState({ botsOpenAsk: { botId: LEAD, workItem: 4, nonce: 1 } } as never); });
+  await openChat();
+  expect(useStore.getState().botsOpenAsk).toBeNull();
+  expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
 });

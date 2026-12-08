@@ -5,7 +5,7 @@
 // one more queued. A mark shows at once and is then read back.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
-import type { InboxMark, InboxMarkPatch, InboxRow } from '../../../shared/inbox';
+import { INBOX_LIMITS, type InboxMark, type InboxMarkPatch, type InboxRow } from '../../../shared/inbox';
 
 type FactoryBridge = Partial<Pick<ElectronAPI['factory'], 'inboxList' | 'inboxMark' | 'onBotEvent'>>;
 type RoomsBridge = Partial<Pick<ElectronAPI['rooms'], 'onEvent'>>;
@@ -89,7 +89,12 @@ export function useInboxRows(open: boolean): {
     setRows((prev) => applyPatchesLocally(prev, patches));
     const send = bridges().factory?.inboxMark;
     if (!send) return;
-    void send(patches).catch(() => null).then(() => read());
+    // Main takes at most PATCH_MAX patches a call.
+    const calls: Promise<unknown>[] = [];
+    for (let i = 0; i < patches.length; i += INBOX_LIMITS.PATCH_MAX) {
+      calls.push(send(patches.slice(i, i + INBOX_LIMITS.PATCH_MAX)).catch(() => null));
+    }
+    void Promise.all(calls).then(() => read());
   }, [read]);
 
   return { rows, marks, mark };
