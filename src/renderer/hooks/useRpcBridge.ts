@@ -3396,11 +3396,14 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     // Reuse now actually navigates the webview (store write + navigate
     // event) — the old in-place setState only changed browserUrl, which the
     // mounted webview never reads.
+    // #3123 — main's attested caller terminal (callerPaneOf), never the caller's own words.
+    const sourcePtyId = typeof params.sourcePtyId === 'string' && params.sourcePtyId ? params.sourcePtyId : undefined;
     const result = openUrlInBrowserPane(url, {
       workspaceId: targetWsId,
       partition,
       focusPane: false,
       ...(params.newTab === true && { newTab: true }),
+      ...(sourcePtyId && { sourcePtyId }),
     });
 
     if (!result.ok) {

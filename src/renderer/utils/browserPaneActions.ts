@@ -17,6 +17,7 @@ import {
   type OpenUrlResult,
 } from './browserPane';
 import { isPrivateBrowserPartition } from '../../shared/privateBrowser';
+import { typedIntoRecently } from '../terminal/terminalTyping';
 
 /**
  * #517 external backend: when the browser backend is 'external', every request
@@ -53,6 +54,7 @@ export function openUrlInBrowserPane(url?: string, opts: OpenUrlOptions = {}): O
     getState: () => useStore.getState(),
     dispatchNavigate: (detail: BrowserNavigateDetail) =>
       document.dispatchEvent(new CustomEvent<BrowserNavigateDetail>(BROWSER_NAVIGATE_EVENT, { detail })),
+    typedIntoRecently: (ptyId) => typedIntoRecently(ptyId),
   });
 }
 

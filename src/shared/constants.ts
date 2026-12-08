@@ -563,6 +563,26 @@ export const IPC = {
   // Settings › Factory's "Add bot" (shared/botCreate.ts); main window only.
   FACTORY_BOT_CREATE: 'factory:bot:create',
   FACTORY_BOT_CREATE_TEAM: 'factory:bot:create-team',
+  // A bot as a file (shared/botPackage.ts): the export preview and save,
+  // and "Add from a file…" (pick = main's open dialog and the preview;
+  // import = the owner's Add); main window only.
+  FACTORY_BOT_EXPORT_PREVIEW: 'factory:bot:exportPreview',
+  FACTORY_BOT_EXPORT: 'factory:bot:export',
+  FACTORY_BOT_IMPORT_PICK: 'factory:bot:importPick',
+  FACTORY_BOT_IMPORT: 'factory:bot:import',
+  // A bot's look around (shared/botLookAround.ts): its view and settings,
+  // Look now, Dismiss, Start (the ask, recorded as pending in main) and the
+  // draft's clearing; main window only.
+  FACTORY_LOOK_VIEW: 'factory:look:view',
+  FACTORY_LOOK_SET: 'factory:look:set',
+  FACTORY_LOOK_NOW: 'factory:look:now',
+  FACTORY_LOOK_DISMISS: 'factory:look:dismiss',
+  FACTORY_LOOK_START: 'factory:look:start',
+  FACTORY_LOOK_CLEAR_DRAFT: 'factory:look:clearDraft',
+  // The owner's inbox (shared/inbox.ts): what waits on the owner, with the
+  // owner's read, archive and snooze marks; main window only.
+  INBOX_LIST: 'inbox:list',
+  INBOX_MARK: 'inbox:mark',
   // A bot's picture (shared/botCreate.ts): pick = main's open dialog, set =
   // save or clear; main window only.
   FACTORY_BOT_PICK_AVATAR: 'factory:bot:pickAvatar',

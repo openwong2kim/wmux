@@ -35,7 +35,9 @@ mod mcp_shim;
 mod os_random;
 mod paths;
 mod rpc;
+mod sha1;
 mod sha256;
+mod statusline;
 mod targets;
 #[cfg(test)]
 mod testenv;
@@ -62,6 +64,7 @@ fn main() {
     let names_bridge = basename == Some(BRIDGE_BASENAME);
     let names_codex_hooks = basename == Some(codex::HOOKS_BRIDGE_BASENAME);
     let names_codex_notify = basename == Some(codex::NOTIFY_BASENAME);
+    let names_statusline = basename == Some(statusline::BASENAME);
     // On unix only `/` separates: `\` is a file name character there.
     #[cfg(unix)]
     let names_claude_bridge = sub
@@ -75,6 +78,7 @@ fn main() {
         _ if names_claude_bridge => claude_hook::run_process(args.collect(), sub.map(std::path::PathBuf::from)),
         _ if names_codex_hooks => codex::run_hooks_process(sub.map(std::path::PathBuf::from)),
         _ if names_codex_notify => codex::run_notify_process(sub.map(std::path::PathBuf::from), args.collect()),
+        _ if names_statusline => statusline::run_process(sub.map(std::path::PathBuf::from), args.collect()),
         _ if names_bridge => {
             let flavour = args.next().map(|a| paths::os_to_js(&a));
             let event = args.next().map(|a| paths::os_to_js(&a));
@@ -88,6 +92,9 @@ fn main() {
         Some("claude-hook") => claude_hook::run_process(args.collect(), None),
         Some("codex") if args.next().as_deref() == Some(std::ffi::OsStr::new("--self-test")) => {
             println!("{}", codex::self_test_line());
+        }
+        Some("statusline") if args.next().as_deref() == Some(std::ffi::OsStr::new("--self-test")) => {
+            println!("{}", statusline::self_test_line());
         }
         Some("mcp-shim") => mcp_shim::run(&args.collect::<Vec<_>>()),
         Some("--version") => {

@@ -130,6 +130,13 @@ export interface WorkspaceMirrorPushPayload {
    */
   sessionRestored?: boolean;
   /**
+   * The startup session load has finished, whatever it found (a saved
+   * session, none, or one that failed to load): from here the tree is the
+   * real one. Unlike `sessionRestored`, true on a profile with nothing saved.
+   * An old renderer omits it, which counts as false.
+   */
+  sessionLoadSettled?: boolean;
+  /**
    * Workspace ids pinned to the top of the sidebar (`sidebarPinnedIds`). The
    * settle rules exempt a pinned workspace. An old renderer omits the field,
    * which main reads as "nothing pinned".

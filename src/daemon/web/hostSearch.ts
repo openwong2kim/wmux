@@ -312,6 +312,24 @@ export class SearchAdmission {
   get size(): number { return this.callers.size; }
 }
 
+/**
+ * The daemon-wide count of searches running at once, shared by every caller
+ * that runs one (the web route and the MCP history search), so neither can
+ * hold more than MAX_CONCURRENT_SEARCHES between them.
+ */
+export class SearchSlots {
+  private running = 0;
+  constructor(readonly max = MAX_CONCURRENT_SEARCHES) {}
+  /** Takes a slot; false when every slot is in use. */
+  take(): boolean {
+    if (this.running >= this.max) return false;
+    this.running += 1;
+    return true;
+  }
+  release(): void { this.running = Math.max(0, this.running - 1); }
+  get inFlight(): number { return this.running; }
+}
+
 // --- ordering and the cursor ------------------------------------------------
 
 /**
@@ -459,8 +477,20 @@ export interface SearchPane {
 
 export interface HistoryEntry { id: string; sessionId: string; workspace: string; agent: string; at: number; summary: string }
 
-/** One backward page of a transcript: `lineEnds[i]` belongs to `events[i]`. */
-export interface TurnPage { events: TurnEvent[]; lineEnds: number[]; bytes: number; done: boolean }
+/**
+ * One backward page of a transcript: `lineEnds[i]` belongs to `events[i]`.
+ * `replaced`: the file is no longer the one this read is bounded to; every
+ * hit the pane gave in this search is dropped.
+ */
+export interface TurnPage {
+  events: TurnEvent[];
+  lineEnds: number[];
+  bytes: number;
+  done: boolean;
+  replaced?: true;
+  /** Where the readable part of the file ends now (its size, or the read's `endAt`). */
+  readableEnd?: number;
+}
 
 export type TurnSource =
   /** A transcript file read newest page first; `next` answers null when the file became unreadable. */
@@ -549,12 +579,12 @@ class TopHits {
   }
 }
 
-function yieldToLoop(): Promise<void> {
+export function yieldToLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
 /** `work`, or `undefined` once `ms` has passed. The work itself is not cancelled. */
-async function beforeDeadline<T>(work: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
+export async function beforeDeadline<T>(work: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
   if (ms <= 0) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
@@ -589,6 +619,8 @@ export async function runSearch(
    * last hit, so no cursor can promise the next page continues exactly.
    */
   let unpageable = false;
+  /** Panes whose transcript turned out to be another file mid-read: none of their hits is kept. */
+  const replaced = new Set<string>();
   /** The first place in the order a scrollback pane left unread would occupy; the page ends before it. */
   let pageEnd: SortKey | null = null;
   const skip = (sessionId: string, scope: SearchScope, reason: string) => {
@@ -676,6 +708,7 @@ export async function runSearch(
           let page: TurnPage | null;
           try { page = await source.next(); } catch { page = null; }
           if (!page) { failed = true; break; }
+          if (page.replaced) { replaced.add(pane.sessionId); break; }
           read += page.bytes;
           totalBytes += page.bytes;
           const cursorFor = source.cursorFor;
@@ -685,6 +718,7 @@ export async function runSearch(
           });
           if (page.done) { complete = true; break; }
         }
+        if (replaced.has(pane.sessionId)) { skip(pane.sessionId, scope, 'replaced'); continue; }
         if (read > 0) searched.add(pane.sessionId);
         // A file that failed partway keeps the hits it gave.
         if (failed) skip(pane.sessionId, scope, 'unreadable');
@@ -765,7 +799,9 @@ export async function runSearch(
   }
 
   const end: SortKey | null = pageEnd;
-  const kept = end === null ? hits.take() : hits.take().filter((hit) => compareKeys(hit.key, end) < 0);
+  const taken = replaced.size === 0 ? hits.take()
+    : hits.take().filter((hit) => !(hit.key.kind === 'turn' && replaced.has(hit.key.sessionId)));
+  const kept = end === null ? taken : taken.filter((hit) => compareKeys(hit.key, end) < 0);
   const page = kept.slice(0, request.limit);
   const last = page[page.length - 1];
   const more = kept.length > request.limit || end !== null;

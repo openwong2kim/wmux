@@ -35,7 +35,8 @@ export interface SurfaceSlice {
    *  (`pending`), or main refused a fenced launch (`refused`). */
   paneFenceNotice: Record<string, { kind: 'pending' } | { kind: 'refused'; reason: string }>;
   setPaneFenceNotice: (ptyId: string, notice: { kind: 'pending' } | { kind: 'refused'; reason: string } | null) => void;
-  addBrowserSurface: (paneId: string, url?: string, partition?: string, workspaceId?: string) => void;
+  /** `opts.sourceSurfaceId` (#3123): the terminal tab whose agent opened it (activateSurface). */
+  addBrowserSurface: (paneId: string, url?: string, partition?: string, workspaceId?: string, opts?: { sourceSurfaceId?: string }) => void;
   /** #1086/#1091 — mirror a session on a paired remote host as a surface in
    * an ordinary LOCAL workspace's own pane tree (stage 1: store only, no
    * SSE attach yet — that's the renderer wiring in Pane.tsx, a follow-up).
@@ -52,10 +53,10 @@ export interface SurfaceSlice {
    *  scrolls the viewer to that line. The path is normalised first, so the same
    *  file spelled two ways (`\\wsl.localhost` vs `\\wsl$`, `/` vs `\`, drive
    *  case) reuses one tab. */
-  addEditorSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string; line?: number }) => void;
+  addEditorSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string; line?: number; sourceSurfaceId?: string }) => void;
   /** #2150 — read-only image/PDF tab in the pane's work area. Same rules as
    *  addEditorSurface: one tab per file per pane, never in a shadow workspace. */
-  addPreviewSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string }) => void;
+  addPreviewSurface: (paneId: string, filePath: string, opts?: { workspaceId?: string; sourceSurfaceId?: string }) => void;
   /** Company mode: show the workspace's board and focus it. One board per
    *  workspace; a new one opens beside the CEO when the CEO's pane is in the
    *  layout, else in the active pane. A workspace that is not a company has none. */
@@ -73,7 +74,8 @@ export interface SurfaceSlice {
   /** Activate a surface tab. `workspaceId` lets RPC/helper callers target a
    * non-active workspace (defaults to the active one — existing callers are
    * unchanged). */
-  setActiveSurface: (paneId: string, surfaceId: string, workspaceId?: string) => void;
+  /** `opts.sourceSurfaceId` (#3123): the terminal tab whose agent asked for this one (activateSurface). */
+  setActiveSurface: (paneId: string, surfaceId: string, workspaceId?: string, opts?: { sourceSurfaceId?: string }) => void;
   nextSurface: (paneId: string) => void;
   prevSurface: (paneId: string) => void;
   updateSurfacePtyId: (paneId: string, surfaceId: string, ptyId: string) => void;
@@ -223,7 +225,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     else delete state.paneFenceNotice[ptyId];
   }),
 
-  addBrowserSurface: (paneId, url, partition, workspaceId) => set((state: StoreState) => {
+  addBrowserSurface: (paneId, url, partition, workspaceId, opts) => set((state: StoreState) => {
     const targetWsId = workspaceId || state.activeWorkspaceId;
     const ws = state.workspaces.find((w: Workspace) => w.id === targetWsId);
     if (!ws) return;
@@ -240,7 +242,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       browserPartition: partition || 'persist:wmux-default',
     };
     pane.surfaces.push(surface);
-    activateSurface(pane, surface.id);
+    activateSurface(pane, surface.id, opts?.sourceSurfaceId);
   }),
 
   addRemoteSurface: (paneId, hostId, sessionId, shell, cwd, workspaceId, owned, remoteWorkspaceId) => set((state: StoreState) => {
@@ -272,7 +274,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     const existing = pane.surfaces.find((s) => s.surfaceType === 'editor'
       && s.editorFilePath !== undefined && normalizeHostPath(s.editorFilePath) === filePath);
     if (existing) {
-      activateSurface(pane, existing.id);
+      activateSurface(pane, existing.id, opts?.sourceSurfaceId);
       if (line !== undefined) {
         existing.editorLine = line;
         // Bumped on every request so a repeat click on the same line still
@@ -293,7 +295,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       ...(line !== undefined && { editorLine: line }),
     };
     pane.surfaces.push(surface);
-    activateSurface(pane, surface.id);
+    activateSurface(pane, surface.id, opts?.sourceSurfaceId);
   }),
 
   addPreviewSurface: (paneId, rawFilePath, opts) => set((state: StoreState) => {
@@ -307,7 +309,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     const existing = pane.surfaces.find((s) => s.surfaceType === 'preview'
       && s.previewFilePath !== undefined && normalizeHostPath(s.previewFilePath) === filePath);
     if (existing) {
-      activateSurface(pane, existing.id);
+      activateSurface(pane, existing.id, opts?.sourceSurfaceId);
       return;
     }
     const surface: Surface = {
@@ -320,7 +322,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
       previewFilePath: filePath,
     };
     pane.surfaces.push(surface);
-    activateSurface(pane, surface.id);
+    activateSurface(pane, surface.id, opts?.sourceSurfaceId);
   }),
 
   openCompanyBoard: (workspaceId) => {
@@ -460,6 +462,7 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     if (closedPtyId && state.surfaceSubagents) delete state.surfaceSubagents[closedPtyId];
     if (closedPtyId && state.surfaceSubagentsAt) delete state.surfaceSubagentsAt[closedPtyId];
     if (closedPtyId && state.surfaceShellPrompt) delete state.surfaceShellPrompt[closedPtyId];
+    if (closedPtyId && state.surfaceChatHolds) delete state.surfaceChatHolds[closedPtyId];
     if (closedPtyId && state.surfaceQuestionSeen) delete state.surfaceQuestionSeen[closedPtyId];
     if (closedPtyId && state.surfaceDismissedQuestion) delete state.surfaceDismissedQuestion[closedPtyId];
     // Drop per-surface ports and agent status too (fleet-activity adversarial
@@ -544,13 +547,13 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
     }
   },
 
-  setActiveSurface: (paneId, surfaceId, workspaceId) => set((state: StoreState) => {
+  setActiveSurface: (paneId, surfaceId, workspaceId, opts) => set((state: StoreState) => {
     const ws = state.workspaces.find((w: Workspace) => w.id === (workspaceId || state.activeWorkspaceId));
     if (!ws) return;
     const pane = findLeafPane(ws.rootPane, paneId);
     if (!pane) return;
     if (pane.surfaces.some((s) => s.id === surfaceId)) {
-      activateSurface(pane, surfaceId);
+      activateSurface(pane, surfaceId, opts?.sourceSurfaceId);
     }
   }),
 

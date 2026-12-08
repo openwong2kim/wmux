@@ -78,13 +78,24 @@ export function splitShownTerminal<S extends { id: string; surfaceType?: string 
 /**
  * Give `surfaceId` the leaf's focus (inside a store producer). A terminal-kind
  * tab giving it up is remembered as the one the split keeps drawing.
+ *
+ * `sourceSurfaceId` (#3123): the terminal tab whose agent asked for this tab,
+ * for a work tab opened from a background terminal tab. When it is a
+ * terminal-kind tab of this leaf, the split draws it instead of the tab that
+ * had the focus; anything else is ignored.
  */
 export function activateSurface(
   leaf: { surfaces: ReadonlyArray<{ id: string; surfaceType?: string }>; activeSurfaceId: string; splitTerminalId?: string },
   surfaceId: string,
+  sourceSurfaceId?: string,
 ): void {
+  const source = sourceSurfaceId && sourceSurfaceId !== surfaceId
+    ? leaf.surfaces.find((s) => s.id === sourceSurfaceId && isTerminalKindSurfaceType(s.surfaceType))
+    : undefined;
   const leaving = leaf.surfaces.find((s) => s.id === leaf.activeSurfaceId);
-  if (leaving && leaving.id !== surfaceId && isTerminalKindSurfaceType(leaving.surfaceType)) {
+  if (source) {
+    leaf.splitTerminalId = source.id;
+  } else if (leaving && leaving.id !== surfaceId && isTerminalKindSurfaceType(leaving.surfaceType)) {
     leaf.splitTerminalId = leaving.id;
   }
   leaf.activeSurfaceId = surfaceId;

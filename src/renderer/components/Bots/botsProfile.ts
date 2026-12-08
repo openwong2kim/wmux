@@ -23,7 +23,7 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
   { key: 'botsPage.canDo.fanout', tools: ['fanout_start', 'worker_resume', 'worker_message', 'workflow_create', 'workflow_read', 'workflow_advance'] },
   { key: 'botsPage.canDo.workspaces', tools: ['workspace_list'] },
   { key: 'botsPage.canDo.terminals', tools: ['terminal_read'] },
-  { key: 'botsPage.canDo.tasks', tools: ['ledger_update'] },
+  { key: 'botsPage.canDo.tasks', tools: ['ledger_update', 'work_item'] },
   { key: 'botsPage.canDo.read', tools: ['pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read'] },
   { key: 'botsPage.canDo.verdict', tools: ['pr_verdict'] },
   { key: 'botsPage.canDo.plan', tools: ['plan_propose'] },
@@ -40,8 +40,9 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
 export const CAN_DO_COORDINATOR = 'botsPage.canDo.coordinator';
 
 /** Surface tools with no owner phrase: event feeds the bot reads to follow
- *  the factory, not powers the owner grants. */
-export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll']);
+ *  the factory, not powers the owner grants, and look_suggest, which works
+ *  only in a look around the owner turns on per bot. */
+export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest']);
 
 /** A My Hermes bot's phrases: the wmux tools it holds (room_post), then its
  *  Hermes's own tools (no wmux tool stands for them). */

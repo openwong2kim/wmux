@@ -13,6 +13,8 @@
 // New conversation, Stop, Delete bot) act at once, as they always have.
 // Leaving with unsaved changes asks first (BotsPage holds the ask).
 
+import { BotLookAroundRows, useLookAround } from './BotLookAround';
+import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
@@ -59,6 +61,18 @@ export function botSettingsSections(row: FactoryBotRow): BotSettingsSection[] {
   return SECTIONS.filter((s) => !(own && (s === 'work' || s === 'connections')));
 }
 
+/** Look around's rows (BotLookAround.tsx); nothing until main answers. */
+function LookRows({ botId, t }: { botId: string; t: (key: string, vars?: Record<string, string | number>) => string }) {
+  const look = useLookAround(botId);
+  if (!look.view) return null;
+  return (
+    <>
+      <BotLookAroundRows botId={botId} view={look.view} t={t} onChange={(next) => void look.set(next)} onLookNow={() => void look.lookNow()} Row={Row} />
+      {look.error && <p role="alert" data-bot-look-error className="m-0 text-[12px] text-[var(--accent-red)]">{look.error}</p>}
+    </>
+  );
+}
+
 function Row({ label, htmlFor, hint, children, testId }: { label: string; htmlFor?: string; hint?: React.ReactNode; children: React.ReactNode; testId?: string }) {
   return (
     <div className="wmux-bot-settings-row" {...(testId ? { 'data-bot-settings-row': testId } : {})}>
@@ -76,6 +90,8 @@ function Row({ label, htmlFor, hint, children, testId }: { label: string; htmlFo
  *  bot that is off). */
 function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: BotSettingsPort; t: T; readOnly: boolean }) {
   const [busy, setBusy] = useState(false);
+  // A bot added from a file asks before its first turn-on (BotFirstOnConfirm).
+  const [firstOn, setFirstOn] = useState(false);
   const view = botBudgetView(row.bot, row.status);
   const actions = botActionsFor(row);
   const presence = useProfilePresenceKey(row);
@@ -130,7 +146,10 @@ function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: Bot
       )}
       {counts.map((c) => <span key={c} className="tabular-nums text-[var(--text-sub)]">{c}</span>)}
       <span className="flex-1" />
-      {button && <Button size="sm" variant="secondary" data-testid={button.id} disabled={busy} onClick={() => void run(button.go)}>{t(button.key)}</Button>}
+      {button && <Button size="sm" variant="secondary" data-testid={button.id} disabled={busy} onClick={() => (button.id === 'bots-turn-on-bot' && row.bot.fromFile ? setFirstOn(true) : void run(button.go))}>{t(button.key)}</Button>}
+      {firstOn && button && (
+        <BotFirstOnConfirm name={row.bot.name} triggers={row.bot.triggers} engine={row.bot.engine} template={row.bot.template} t={t} onCancel={() => setFirstOn(false)} onTurnOn={() => { setFirstOn(false); if (update) void run(() => update(row.bot.id, { enabled: true, fromFileConfirmed: true })); }} />
+      )}
     </div>
   );
 }
@@ -361,6 +380,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
+                <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
                   {routines.length > 0 && (
@@ -429,6 +449,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
           <section data-bot-settings-section="remove" className="wmux-bot-settings-section wmux-bot-settings-form">
             {heading('remove')}
             {!readOnly && <StopBot row={row} port={stopPort} t={t} />}
+            {!readOnly && <BotExportRow botId={row.bot.id} t={t} />}
             <DeleteBot row={row} port={port.remove ? { remove: port.remove } : undefined} t={t} />
           </section>
         </div>

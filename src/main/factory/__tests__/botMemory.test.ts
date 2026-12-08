@@ -59,7 +59,8 @@ describe('the file', () => {
     add('one');
     add('two');
     expect(fs.readFileSync(fileOf(), 'utf8')).toBe(`one\n${MEMORY_DELIMITER}\ntwo\n`);
-    expect(fs.readdirSync(botMemoryDir(dir))).toEqual([`${BOT}.txt`]);
+    // Beside the notes, only their history (botMemoryHistory.ts).
+    expect(fs.readdirSync(botMemoryDir(dir)).sort()).toEqual([`${BOT}.history.json`, `${BOT}.txt`]);
   });
 
   it('a failed write keeps nothing half-written and says so', () => {
@@ -146,7 +147,7 @@ describe('the owner\'s remove and clear', () => {
     fs.writeFileSync(path.join(botMemoryDir(dir), 'bot-deadbeef.txt'), 'gone');
     add('owner fact', 'user');
     expect(forgetMemoryOfRemovedBots(dir, (id) => id === BOT)).toBe(1);
-    expect(fs.readdirSync(botMemoryDir(dir)).sort()).toEqual([`${BOT}.txt`, 'owner.txt']);
+    expect(fs.readdirSync(botMemoryDir(dir)).sort()).toEqual([`${BOT}.history.json`, `${BOT}.txt`, 'owner.txt']);
   });
 });
 

@@ -40,6 +40,10 @@ export const CHATV2_ANSWER_ARM_MS = 1_500;
  * the interrupt ends its turn within a second or two.
  */
 export const CHATV2_STOP_GRACE_MS = 10_000;
+
+/** #3275 — while a chat's turn runs, its pane state is published again at most
+ *  this often (paneState.ts), so a long turn stays fresh in the sidebar and Fleet. */
+export const CHATV2_RUNNING_REFRESH_MS = 60_000;
 /** The folded record is persisted at most this long after a change (sooner on turn end, decisions, handoff, close). */
 export const CHATV2_PERSIST_DEBOUNCE_MS = 1_000;
 /** clientMessageIds remembered per record for duplicate detection. */

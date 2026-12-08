@@ -227,16 +227,85 @@ function capJsonObject(
 }
 
 /**
+ * Cap a result that is a single JSON OBJECT labeled `untrusted: true` (pane
+ * text and other data a caller must not take as instructions): the label
+ * fields are kept whole, and only the longest other string field is cut,
+ * head+tail. When the bulk is not in that field (arrays of events or rows),
+ * the arrays lose trailing items as capJsonObject cuts them, every other
+ * field kept. Only when neither fits is the result the label alone, with a
+ * `_truncated` note and no data: the label is never the part a cut drops.
+ * Returns null when the text is not such a document.
+ */
+function capLabeledObject(
+  text: string,
+  capBytes: number,
+  totalBytes: number,
+  declaresMaxBytes: boolean,
+): string | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.untrusted !== true) return null;
+  // Already cut by this guard (the label alone may exceed a tiny cap): a
+  // second pass leaves it as it is.
+  if ('_truncated' in record) return text;
+  const label: Record<string, unknown> = { untrusted: true };
+  if (typeof record.untrustedNote === 'string') label.untrustedNote = record.untrustedNote;
+  const field = Object.keys(record)
+    .filter((key) => !(key in label) && typeof record[key] === 'string')
+    .sort((a, b) => (record[b] as string).length - (record[a] as string).length)[0];
+  const note = {
+    totalBytes,
+    ...(declaresMaxBytes && { raise: `pass maxBytes up to ${MAX_RESULT_CAP_BYTES}` }),
+  };
+  const labelOnly = JSON.stringify({ ...label, _truncated: { ...note, dropped: 'all data' } }, null, 2);
+  // Bulk held in arrays (events, rows) is trimmed by item, which keeps every
+  // other field, the label included; the label alone is the last resort.
+  const byItems = (): string => capJsonObject(text, capBytes, totalBytes, declaresMaxBytes) ?? labelOnly;
+  if (field === undefined) return byItems();
+  const value = record[field] as string;
+  const render = (budget: number): string =>
+    JSON.stringify({
+      ...label,
+      ...record,
+      [field]: truncateText(value, budget, (elided) => `\n[truncated: ${elided} bytes elided]\n`).text,
+      _truncated: { ...note, field },
+    }, null, 2);
+  // The largest budget for the field that keeps the whole document in the cap.
+  let low = 0;
+  let high = Buffer.byteLength(value, 'utf8');
+  if (Buffer.byteLength(render(0), 'utf8') > capBytes) return byItems();
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(render(mid), 'utf8') <= capBytes) low = mid;
+    else high = mid - 1;
+  }
+  return render(low);
+}
+
+/**
  * Cap one text string, head+tail, on UTF-8 codepoint boundaries. The marker
  * counts INSIDE the budget: the returned string never exceeds `capBytes`,
  * so a second application over already-capped text is a no-op. A result that
  * is a single top-level JSON array is capped by dropping trailing items
- * instead, so it stays parseable.
+ * instead, so it stays parseable. A JSON object labeled `untrusted` keeps its
+ * label whole; when even the label cannot fit the cap, the label alone is
+ * returned, the one case that may exceed a cap smaller than it.
  */
 export function capText(text: string, capBytes: number, options?: ResultCapOptions): string {
   const totalBytes = Buffer.byteLength(text, 'utf8');
   if (totalBytes <= capBytes) return text;
   const declaresMaxBytes = options?.declaresMaxBytes === true;
+  // A labeled result keeps its label, whatever the cap (see capLabeledObject).
+  const asLabeled = capLabeledObject(text, capBytes, totalBytes, declaresMaxBytes);
+  if (asLabeled !== null) return asLabeled;
   const asJson = capJsonArray(text, capBytes, totalBytes, declaresMaxBytes);
   if (asJson !== null) return asJson;
   const asJsonObject = capJsonObject(text, capBytes, totalBytes, declaresMaxBytes);

@@ -47,6 +47,7 @@ import {
 import { terminalFontFamilyCss } from '../utils/terminalFont';
 import { createPathLinkProvider, type PathLocation } from '../terminal/pathLinkProvider';
 import { openTerminalFileLink, type OpenFailure } from '../terminal/openTerminalFileLink';
+import { noteTypedInto } from '../terminal/terminalTyping';
 import { createHardWrappedLinkProvider } from '../terminal/hardWrappedLinkProvider';
 import { resolveNewlineKeyByte, wantsAltEnterNewline, foldAtPromptCarry, noteCodexEndedByPrompt, clearCodexEndedOnSlug } from '../terminal/newlineKeys';
 import { resolveMacLineDeleteByte } from '../terminal/macLineDeleteKey';
@@ -3004,6 +3005,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       useStore.getState().clearResumeHint(ptyId);
       deadInputWatchdog.onData();
       noteTerminalInput(terminal);
+      noteTypedInto(ptyId);
       if (interruptKeystrokes.observe(ptyId, data)) {
         useStore.getState().clearSurfaceTurnOpen(ptyId);
       }

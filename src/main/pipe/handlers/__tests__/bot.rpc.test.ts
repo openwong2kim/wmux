@@ -130,6 +130,28 @@ describe('bot.list in a wake not known clean', () => {
   });
 });
 
+describe('bot.list and Gmail/Calendar rules', () => {
+  it('a bot caller never sees another bot\'s (or its own) Google rules; the operator does', async () => {
+    const store = new BotStore(botsFilePath(dir));
+    const a = store.create({ workspaceId: 'ws-1', name: 'Alpha' });
+    if (!a.ok) throw new Error('create');
+    const rule = { id: 'r1', source: 'gmail', event: 'new_email', account: 'me@example.com', from: ['boss@acme.com'] };
+    expect(store.update(a.bot.id, { googleRules: [rule] })).toMatchObject({ ok: true });
+    const runtime = { status: () => null } as unknown as BotRuntime;
+    const { router, handlers } = captureRouter();
+    registerBotRpcHandlers(router, () => ({ store, runtime, queue: {} as WakeQueue }));
+    const rules = async (ctx: RpcContext) => ((await (handlers.get('bot.list') as Handler)({}, ctx)) as { bots: Array<{ bot: { googleRules?: unknown } }> }).bots[0].bot.googleRules;
+    const asBot = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId: a.bot.id, role: 'lead' } } as RpcContext;
+    expect(await rules(OPERATOR)).toEqual([rule]);
+    expect(await rules(asBot)).toBeUndefined();
+    // Who can ask it is hidden from bots too.
+    expect(store.update(a.bot.id, { askers: { mode: 'only-me' } })).toMatchObject({ ok: true });
+    const askers = async (ctx: RpcContext) => ((await (handlers.get('bot.list') as Handler)({}, ctx)) as { bots: Array<{ bot: { askers?: unknown } }> }).bots[0].bot.askers;
+    expect(await askers(OPERATOR)).toEqual({ mode: 'only-me' });
+    expect(await askers(asBot)).toBeUndefined();
+  });
+});
+
 describe('bot.remove', () => {
   function rigRemove(withStop: boolean, workerStops = true) {
     const store = new BotStore(botsFilePath(dir));

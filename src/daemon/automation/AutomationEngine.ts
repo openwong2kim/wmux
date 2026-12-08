@@ -67,7 +67,7 @@ import {
   validateBrowserIdentity,
   validateDraft,
 } from './draft';
-import { buildAutomationCommand, buildAutomationEnv, resolveAccountEnv } from './launch';
+import { accountHoldsVaultSignIn, buildAutomationCommand, buildAutomationEnv, resolveAccountEnv } from './launch';
 import { FolderTrustRefusedError } from '../folderTrustState';
 import { TRANSIENT_RETRY_DELAY_MS, TRANSIENT_RETRY_READY_GRACE_MS } from './transientFailure';
 import {
@@ -133,9 +133,16 @@ export interface AutomationEnginePorts {
   isDirectory?: (p: string) => boolean;
   /**
    * True when the agent's own status command says this run's account is signed
-   * out (daemon/agentLoginGate). Absent = not checked.
+   * out (daemon/agentLoginGate), false when it says signed in, null when it
+   * cannot tell. Absent = not checked.
    */
-  signedOut?: (agent: AutomationAgent, env: Record<string, string>) => Promise<boolean>;
+  signedOut?: (agent: AutomationAgent, env: Record<string, string>) => Promise<boolean | null>;
+  /**
+   * #3266 — whether the run's account signs in with a long-lived token from
+   * wmux's vault, which a scheduled run does not get. Defaults to reading the
+   * vault's entry names (launch.ts accountHoldsVaultSignIn).
+   */
+  vaultSignIn?: (agent: AutomationAgent, accountId: string | undefined) => boolean;
   /** A run was refused because its account is signed out: raise the desktop notice. */
   authLost?: (agent: AutomationAgent, env: Record<string, string>) => void;
   /** buildAgentLaunch against the installed CLI (env: the run's env, for CODEX_HOME). Throws when unavailable. */
@@ -1018,11 +1025,19 @@ export class AutomationEngine {
     const env = buildAutomationEnv(ptyId, this.ports.parentEnv, account.env);
     // A signed-out account would sit on the agent's sign-in screen until the
     // ready check gave up; say so now instead.
-    if (await this.ports.signedOut?.(action.agent, env).catch(() => false)) {
+    const signedOut = this.ports.signedOut ? await this.ports.signedOut(action.agent, env).catch(() => null) : null;
+    // #3266 — an account with a long-lived token in wmux's vault: the run does
+    // not get it, so it starts only when the account's own folder is signed in
+    // (the status command says so). An unknown answer is refused too, as main
+    // refuses a launch it cannot get the token to.
+    const vaultSignIn = (this.ports.vaultSignIn ?? ((agent, id) => accountHoldsVaultSignIn(this.ports.wmuxDir, agent, id)))(action.agent, action.accountId);
+    if (signedOut === true || (vaultSignIn && signedOut !== false)) {
       if (isFinalRunState(run.state)) return; // cancelled while checking
-      this.ports.log('warn', `[automation] run ${run.id} refused: ${action.agent} is signed out`);
+      this.ports.log('warn', signedOut === true
+        ? `[automation] run ${run.id} refused: ${action.agent} is signed out`
+        : `[automation] run ${run.id} refused: the account signs in with a long-lived token, which a scheduled run does not get, and its own folder is not known to be signed in`);
       this.finish(run, 'failed', 'login_needed');
-      this.ports.authLost?.(action.agent, env);
+      if (signedOut === true) this.ports.authLost?.(action.agent, env);
       delete run.ptyId;
       await this.persistRuns();
       return;

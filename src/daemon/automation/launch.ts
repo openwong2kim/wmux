@@ -18,6 +18,8 @@ import {
 } from '../../shared/automation';
 import { CLAUDE_SANDBOXED_ENV } from '../../shared/agentFirstRun';
 import { buildWebPaneEnv } from '../web/webPaneEnv';
+import { VENDOR_AUTH_NAMES, isContinueSignInName } from '../../shared/agentAuthNames';
+import { agentRow } from '../../shared/agentIdentity';
 
 /**
  * Unattended runs (claude auto/bypass, codex scoped/bypass) get no wmux MCP
@@ -153,6 +155,29 @@ export type AccountEnvResult =
  * The account must exist, match the agent's vendor, and its config dir must
  * still be a directory. No account id → no override (the CLI's default dir).
  */
+/**
+ * #3266 — whether an account's vault (main's `accounts/vault.json`) holds a
+ * Claude sign-in variable its panes get: a long-lived token, which reaches a
+ * pane only through main, so a scheduled run does not get it. Entry names and
+ * the inject flag only; the encrypted values are never read. A missing,
+ * unreadable or other-version file: false (the run is decided as before).
+ */
+export function accountHoldsVaultSignIn(wmuxDir: string, agent: AutomationAgent, accountId: string | undefined): boolean {
+  // Only an agent that signs in from such a variable (its row's continueOnAccount: Claude).
+  if (!accountId || agentRow(agent)?.continueOnAccount !== true) return false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(wmuxDir, 'accounts', 'vault.json'), 'utf8')) as { version?: unknown; entries?: unknown };
+    if (!raw || raw.version !== 1 || !Array.isArray(raw.entries)) return false;
+    return raw.entries.some((e) => {
+      const r = e as { accountId?: unknown; name?: unknown; inject?: unknown } | null;
+      return !!r && r.accountId === accountId && r.inject === true && typeof r.name === 'string'
+        && VENDOR_AUTH_NAMES.get(r.name) === agent && isContinueSignInName(r.name);
+    });
+  } catch {
+    return false;
+  }
+}
+
 export function resolveAccountEnv(wmuxDir: string, agent: AutomationAgent, accountId: string | undefined): AccountEnvResult {
   if (!accountId) return { ok: true, env: {} };
   try {

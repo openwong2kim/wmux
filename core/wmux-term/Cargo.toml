@@ -54,3 +54,14 @@ napi-build = "2"
 # 벤치·산출물 릴리스 프로파일 — lto로 vte 인라이닝 최대화(V4 처리량 게이트).
 lto = true
 codegen-units = 1
+
+[profile.dev-fast]
+# `npm start` (scripts/dev-build.mjs): release optimisations, but thin-local
+# codegen and incremental compilation, so an edit to the crate relinks in
+# seconds instead of re-running fat LTO over everything. Still optimised, so the
+# terminal stays usable (a plain debug build parses far too slowly). Never
+# shipped: `npm run package` / `make` build the `release` profile above.
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

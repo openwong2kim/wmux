@@ -293,29 +293,148 @@ describe('the owner\'s routines of a bot on My Hermes', () => {
     expect(await r.call('routine.ownerPause', { botId: A, routineId: id, paused: true }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'paused' } });
     expect(await r.call('routine.ownerRemove', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: true });
     expect(r.store.get(id)).toBeNull();
-    // Moved off My Hermes: the owner can still pause and delete their own
-    // routines (none is left that no one can stop), but not write or run one.
+    // Moved off My Hermes: the owner still pauses, resumes, runs and
+    // deletes it, but writes no new one.
     const again = await r.call('routine.ownerSet', { botId: A, ...params }, OPERATOR) as { routine: { id: string } };
     r.bots.set(A, profile(A));
+    expect(await r.call('routine.ownerSet', { botId: A, ...params, title: 'New' }, OPERATOR)).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(await r.call('routine.ownerRun', { botId: A, routineId: again.routine.id }, OPERATOR)).toMatchObject({ ok: true });
     expect(await r.call('routine.ownerPause', { botId: A, routineId: again.routine.id, paused: true }, OPERATOR)).toMatchObject({ ok: true });
-    expect(await r.call('routine.ownerRun', { botId: A, routineId: again.routine.id }, OPERATOR)).toMatchObject({ ok: false, code: 'not_authorized' });
     expect(await r.call('routine.ownerRemove', { botId: A, routineId: again.routine.id }, OPERATOR)).toMatchObject({ ok: true });
     for (const m of ['routine.ownerPause', 'routine.ownerRemove', 'routine.ownerRun']) {
       expect(await r.call(m, { botId: A, routineId: 'r-zzzzzzzz', paused: true }, asBot(A)), m).toMatchObject({ ok: false, code: 'not_authorized' });
     }
   });
 
-  it('off My Hermes, the owner can resume or delete a bot\'s routine wmux paused as refused, and only that one', async () => {
+  it('on My Hermes, run now takes only a routine the owner wrote; pause, resume and delete take the bot\'s own too', async () => {
     const r = ownRig();
     const refused = r.store.set({ botId: A, workspaceId: 'ws-1' }, params as never);
-    const kept = r.store.set({ botId: A, workspaceId: 'ws-1' }, { ...params, title: 'Other' } as never);
-    if (!refused.ok || !kept.ok) throw new Error('set');
+    if (!refused.ok) throw new Error('set');
     expect(r.store.pauseRefused(A, refused.routine.id)).toBe(true);
-    r.bots.set(A, profile(A));
-    expect(await r.call('routine.ownerPause', { botId: A, routineId: kept.routine.id, paused: true }, OPERATOR)).toMatchObject({ ok: false, code: 'not_found' });
     expect(await r.call('routine.ownerPause', { botId: A, routineId: refused.routine.id, paused: false }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'active' } });
-    expect(r.store.pauseRefused(A, refused.routine.id)).toBe(true);
+    expect(await r.call('routine.ownerRun', { botId: A, routineId: refused.routine.id }, OPERATOR)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(r.queued).toHaveLength(0);
     expect(await r.call('routine.ownerRemove', { botId: A, routineId: refused.routine.id }, OPERATOR)).toMatchObject({ ok: true });
     expect(r.store.get(refused.routine.id)).toBeNull();
+  });
+});
+
+describe('the owner\'s controls for any bot\'s routines', () => {
+  function anyRig(file = routinesPath(dir)) {
+    const queued: WakeItem[] = [];
+    const bots = new Map<string, BotProfile>([[A, profile(A)], [B, profile(B)]]);
+    const store = new RoutineStore({
+      file,
+      bots: () => ({ get: (id: string) => bots.get(id) ?? null }),
+      wakes: () => ({
+        enqueue: (w: Record<string, unknown>) => {
+          const item = { ...w, id: `w-${queued.length + 1}`, state: 'queued' } as unknown as WakeItem;
+          queued.push(item);
+          return item;
+        },
+        list: () => queued,
+        drop: () => true,
+      }) as never,
+      factLog: () => null,
+      rooms: () => null,
+      factoryEnabled: () => true,
+      log: () => undefined,
+    });
+    stores.push(store);
+    store.load();
+    const handlers = new Map<string, (raw: unknown, ctx?: RpcContext) => Promise<unknown>>();
+    registerRoutineHandlers({ register: (m, h) => handlers.set(m, h as never) }, {
+      store: () => store,
+      ownerWords: () => true,
+      guestWake: () => false,
+      conversationTainted: () => false,
+      defaultKey: () => undefined,
+      bot: (id) => bots.get(id) ?? null,
+    });
+    const call = (method: string, raw: unknown, ctx?: RpcContext) => (handlers.get(method) as (r: unknown, c?: RpcContext) => Promise<unknown>)(raw, ctx);
+    return { store, call, queued, bots };
+  }
+  const own = (r: ReturnType<typeof anyRig>, botId = A) => {
+    const set = r.store.set({ botId, workspaceId: 'ws-1' }, params as never);
+    if (!set.ok) throw new Error('set');
+    return set.routine.id;
+  };
+
+  it('no bot (its own or another\'s), guest, outside wire or unnamed caller reaches them', async () => {
+    const r = anyRig();
+    const id = own(r);
+    const guest: RpcContext = { origin: 'local', bot: { workspaceId: 'ws-guest', botId: B, role: 'lead' } as BotBinding };
+    for (const ctx of [asBot(A), asBot(B), guest, WIRE, { origin: 'local' } as RpcContext, undefined]) {
+      for (const m of ['routine.ownerPause', 'routine.ownerRemove', 'routine.ownerRun']) {
+        expect(await r.call(m, { botId: A, routineId: id, paused: true }, ctx), m).toMatchObject({ ok: false, code: 'not_authorized' });
+      }
+    }
+    expect(r.store.get(id)).toMatchObject({ state: 'active' });
+    expect(r.queued).toHaveLength(0);
+  });
+
+  it('the owner pauses, resumes, runs and deletes a routine the bot wrote, on any engine, and only that bot\'s', async () => {
+    const r = anyRig();
+    const id = own(r);
+    expect(await r.call('routine.ownerPause', { botId: B, routineId: id, paused: true }, OPERATOR)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await r.call('routine.ownerRun', { botId: B, routineId: id }, OPERATOR)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await r.call('routine.ownerRemove', { botId: B, routineId: id }, OPERATOR)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await r.call('routine.ownerPause', { botId: A, routineId: id, paused: true }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'paused', paused: { reason: 'owner' } } });
+    expect(await r.call('routine.ownerRun', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(await r.call('routine.ownerPause', { botId: A, routineId: id, paused: false }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'active' } });
+    expect(await r.call('routine.ownerRun', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: true });
+    expect(await r.call('routine.ownerRemove', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: true });
+    expect(r.store.get(id)).toBeNull();
+  });
+
+  it('run now queues the same routine wake a slot does, and none for a bot that is off', async () => {
+    const r = anyRig();
+    const id = own(r);
+    expect(await r.call('routine.ownerRun', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: true });
+    const slot = r.store.get(id)?.nextDueAt ?? 0;
+    await r.store.flush();
+    // The slot's own firing, for comparison.
+    const timed = new RoutineStore({ file: routinesPath(dir), bots: () => ({ get: (x: string) => r.bots.get(x) ?? null }), wakes: () => ({ enqueue: (w: Record<string, unknown>) => { r.queued.push(w as never); return w as never; }, list: () => [], drop: () => true }) as never, factLog: () => null, rooms: () => null, factoryEnabled: () => true, log: () => undefined, now: () => slot + 1 });
+    stores.push(timed);
+    timed.load();
+    timed.tick();
+    expect(r.queued).toHaveLength(2);
+    const [ran, fired] = r.queued as unknown as Array<Record<string, unknown>>;
+    for (const k of ['botId', 'workspaceId', 'priority', 'threadId'] as const) expect(ran[k], k).toEqual(fired[k]);
+    expect(ran.reason).toMatchObject({ kind: 'routine', routineId: id });
+    expect(fired.reason).toMatchObject({ kind: 'routine', routineId: id });
+    // The run-now wake ended, so only the off switch refuses the next one.
+    r.queued[0].state = 'done';
+    r.bots.set(A, profile(A, { enabled: false }));
+    expect(await r.call('routine.ownerRun', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(r.queued).toHaveLength(2);
+  });
+
+  it('a routine the owner paused stays paused: the bot cannot resume it, and it holds across a restart, a park and the bot\'s off switch', async () => {
+    const r = anyRig();
+    const id = own(r);
+    await r.call('routine.ownerPause', { botId: A, routineId: id, paused: true }, OPERATOR);
+    expect(await r.call('routine.pause', { routineId: id, paused: false }, asBot(A))).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(r.store.get(id)).toMatchObject({ state: 'paused', paused: { reason: 'owner' } });
+    for (const e of ['parked', 'resumed', 'disabled', 'enabled'] as const) onBotLifecycle(r.store, A, e, () => true);
+    expect(r.store.get(id)).toMatchObject({ state: 'paused', paused: { reason: 'owner' } });
+    await r.store.flush();
+    const reloaded = anyRig();
+    expect(reloaded.store.get(id)).toMatchObject({ state: 'paused', paused: { reason: 'owner' } });
+    expect(reloaded.store.tick()).toEqual([]);
+    expect(await reloaded.call('routine.ownerPause', { botId: A, routineId: id, paused: false }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'active' } });
+    // The owner's pause takes over one paused for another reason.
+    const off = own(reloaded, B);
+    onBotLifecycle(reloaded.store, B, 'disabled', () => true);
+    expect(await reloaded.call('routine.ownerPause', { botId: B, routineId: off, paused: true }, OPERATOR)).toMatchObject({ ok: true, routine: { state: 'paused', paused: { reason: 'owner' } } });
+    onBotLifecycle(reloaded.store, B, 'enabled', () => true);
+    expect(reloaded.store.get(off)).toMatchObject({ state: 'paused', paused: { reason: 'owner' } });
+    const mine = own(reloaded, B);
+    await reloaded.call('routine.pause', { routineId: mine, paused: true }, asBot(B));
+    await reloaded.call('routine.ownerPause', { botId: B, routineId: mine, paused: true }, OPERATOR);
+    expect(await reloaded.call('routine.pause', { routineId: mine, paused: false }, asBot(B))).toMatchObject({ ok: false, code: 'not_authorized' });
+    // A bot's own pause it still lifts itself.
+    await reloaded.call('routine.pause', { routineId: id, paused: true }, asBot(A));
+    expect(await reloaded.call('routine.pause', { routineId: id, paused: false }, asBot(A))).toMatchObject({ ok: true, routine: { state: 'active' } });
   });
 });
