@@ -403,6 +403,8 @@ describe('the owner\'s controls for any bot\'s routines', () => {
     for (const k of ['botId', 'workspaceId', 'priority', 'threadId'] as const) expect(ran[k], k).toEqual(fired[k]);
     expect(ran.reason).toMatchObject({ kind: 'routine', routineId: id });
     expect(fired.reason).toMatchObject({ kind: 'routine', routineId: id });
+    // The run-now wake ended, so only the off switch refuses the next one.
+    r.queued[0].state = 'done';
     r.bots.set(A, profile(A, { enabled: false }));
     expect(await r.call('routine.ownerRun', { botId: A, routineId: id }, OPERATOR)).toMatchObject({ ok: false, code: 'not_authorized' });
     expect(r.queued).toHaveLength(2);

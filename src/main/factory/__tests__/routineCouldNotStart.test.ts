@@ -63,6 +63,33 @@ function rig() {
   return { queue, store, cards, make, notStarted };
 }
 
+describe('run now while a run of that routine is live', () => {
+  it('a failed attempt queued for retry still counts as that run; once the wake finishes or is dropped, run now queues a new one', () => {
+    const r = rig();
+    const id = r.make();
+    const live = () => r.queue.list({ botId: A, states: ['queued', 'parked', 'running'] }).filter((w) => w.reason.kind === 'routine' && w.reason.routineId === id);
+    expect(r.store.runNow(A, id)).toMatchObject({ ok: true });
+    const first = live()[0];
+    r.queue.start(first.id);
+    expect(r.store.runNow(A, id)).toMatchObject({ ok: false, code: 'already_running' });
+    // The retry is the same run.
+    r.queue.retry(first.id);
+    expect(r.store.runNow(A, id)).toMatchObject({ ok: false, code: 'already_running' });
+    r.queue.start(first.id);
+    r.queue.finish(first.id);
+    clock += 1;
+    expect(r.store.runNow(A, id)).toMatchObject({ ok: true });
+    const second = live()[0];
+    expect(second.id).not.toBe(first.id);
+    // Failed for good: the queue drops it, and run now works again.
+    r.queue.start(second.id);
+    r.queue.drop(second.id, 'expired');
+    clock += 1;
+    expect(r.store.runNow(A, id)).toMatchObject({ ok: true });
+    expect(live()).toHaveLength(1);
+  });
+});
+
 describe("a routine wake that couldn't start", () => {
   it('a wake past its time posts exactly one text card in the routine\'s thread, and only when the queue drops it', () => {
     const r = rig();
