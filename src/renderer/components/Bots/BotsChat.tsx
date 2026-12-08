@@ -2541,12 +2541,28 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
+  // One older than the mounted rows is revealed first, then scrolled to
+  // once it mounts.
+  const pendingAsk = useRef<string | null>(null);
+  const scrollToCard = (cardId: string): boolean => {
+    const el = [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])].find((n) => n.dataset.roomCardId === cardId);
+    el?.scrollIntoView?.({ block: 'center' });
+    return !!el;
+  };
+  const { reveal: revealRow, visible: visibleRows } = timelineWindow;
   const openAsk = useCallback((cardId: string) => {
     const card = roomCards.find((c) => c.id === cardId);
     if (card && !isConversationThread(card.threadId)) { onThread(card.workspaceId, card.threadId); return; }
-    const el = [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])].find((n) => n.dataset.roomCardId === cardId);
-    el?.scrollIntoView?.({ block: 'center' });
-  }, [roomCards, onThread]);
+    if (scrollToCard(cardId)) return;
+    const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)));
+    if (at < 0) return;
+    pendingAsk.current = cardId;
+    revealRow(at);
+  }, [roomCards, onThread, shownItems, revealRow]);
+  useEffect(() => {
+    const id = pendingAsk.current;
+    if (id && scrollToCard(id)) pendingAsk.current = null;
+  }, [visibleRows]);
   const empty = shownItems.length === 0;
 
   return (

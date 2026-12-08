@@ -6774,6 +6774,7 @@ export const en = {
   'botsPage.items.back': "Back to the list",
   'botsPage.items.loading': "Loading…",
   'botsPage.items.loadFailed': "Couldn't load the work items.",
+  'botsPage.items.refreshFailed': "Couldn't refresh the work items. What you see may be out of date.",
   'botsPage.items.empty': "No work items yet. {name} adds them as it takes work on.",
   'botsPage.items.status.planned': "Planned",
   'botsPage.items.status.working': "In progress",

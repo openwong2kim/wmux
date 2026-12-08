@@ -165,6 +165,7 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
       </div>
       <div ref={listRef} className="wmux-bots-side-scroll wmux-bots-work-scroll">
         {note && <p role="status" data-bots-work-note className="wmux-bots-work-muted">{note}</p>}
+        {work.failed && work.items && <p role="status" data-bots-work-refresh-failed className="wmux-bots-work-muted">{t('botsPage.items.refreshFailed')}</p>}
         {open ? (
           <WorkItemDetail
             key={open.n}
@@ -266,7 +267,7 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
                 </button>
               )}
             </div>
-            {key === 'stale' && confirming && (
+            {key === 'stale' && confirming && !readOnly && (
               <div className="wmux-bots-work-confirm">
                 <InlineConfirm
                   text={list.length === 1 ? t('botsPage.items.cancelAllStaleConfirmOne') : t('botsPage.items.cancelAllStaleConfirm', { count: staleCancelBatch(list).length })}
@@ -367,7 +368,8 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
     pending.current = { text: words, id };
     if (await run(() => call({ botId, workspaceId, n: item.n, expectedRevision: item.revision, text: words, clientPostId: id }))) {
       pending.current = null;
-      setText('');
+      // Only what was sent: a draft typed meanwhile stays.
+      setText((cur) => (cur.trim() === words ? '' : cur));
     }
   };
   const cancel = () => {
@@ -389,7 +391,7 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
   return (
     <div data-bots-work-detail={item.n} className="wmux-bots-work-detail">
       <h3 className="text-[14px] font-[var(--title-weight,500)] text-[var(--text-main)]">{item.title}</h3>
-      <p className="wmux-bots-items-meta">
+      <p className="wmux-bots-items-meta is-detail">
         <StatusWord status={item.status} t={t} />
         {item.status === 'waiting' && item.waitingOn && <span>{`· ${item.waitingOn}`}</span>}
         {snoozed && <span>{`· ${t('botsPage.items.group.snoozed')}`}</span>}

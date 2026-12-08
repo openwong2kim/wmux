@@ -262,3 +262,55 @@ it('snooze is offered only on an item the inbox lists: a timed snooze, until it 
   const third = (factory.inboxMark.mock.calls[2] as unknown as [Array<{ key: string; op: string }>])[0];
   expect(third).toEqual([{ key: `item:${LEAD}:6`, op: 'unsnooze' }]);
 });
+
+it('a failed refresh after a good read says the list may be out of date, in the list and in a detail', async () => {
+  items = [item(3, 'working')];
+  await openChat();
+  await click('[data-bots-work-open]');
+  expect(q('[data-bots-work-refresh-failed]')).toBeNull();
+  factory.workItemsList.mockResolvedValueOnce({ ok: false, code: 'unavailable' } as never);
+  const onEvent = factory.onBotEvent.mock.calls.at(-1)![0];
+  await act(async () => { onEvent(); });
+  await flush();
+  // The rows read before stay, with a word that they may be old.
+  expect(q('[data-bots-work-item="3"]')).not.toBeNull();
+  expect(q('[data-bots-work-refresh-failed]')!.textContent).toContain('out of date');
+  await click('[data-bots-work-item="3"]');
+  expect(q('[data-bots-work-refresh-failed]')).not.toBeNull();
+  // A good read clears it.
+  await act(async () => { onEvent(); });
+  await flush();
+  expect(q('[data-bots-work-refresh-failed]')).toBeNull();
+});
+
+it('an open Cancel all stale confirm goes away when Bots pause, so nothing is cancelled from a read-only view', async () => {
+  items = [item(1, 'working', { stale: true })];
+  await openChat();
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-cancel-stale]');
+  expect(q('[data-testid="bots-work-cancel-stale-confirm"]')).not.toBeNull();
+  act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
+  await flush();
+  expect(q('[data-testid="bots-work-cancel-stale-confirm"]')).toBeNull();
+  expect(factory.workItemsStatus).not.toHaveBeenCalled();
+});
+
+it('a draft typed while a comment sends is kept; only the sent words are cleared', async () => {
+  items = [item(3, 'working')];
+  await openChat();
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-item="3"]');
+  const box = q<HTMLTextAreaElement>('[data-bots-work-comment]')!;
+  const type = async (v: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(box, v); box.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
+  let finish: (v: unknown) => void = () => undefined;
+  factory.workItemsComment.mockImplementationOnce(() => new Promise((res) => { finish = res; }) as never);
+  await type('First note');
+  await act(async () => { q('[data-bots-work-send]')!.click(); });
+  await type('Second thought');
+  await act(async () => { finish({ ok: true, items }); });
+  await flush();
+  expect(box.value).toBe('Second thought');
+});

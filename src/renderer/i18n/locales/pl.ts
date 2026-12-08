@@ -6702,6 +6702,7 @@ export const pl = {
   'botsPage.items.back': "Wróć do listy",
   'botsPage.items.loading': "Wczytywanie…",
   'botsPage.items.loadFailed': "Nie udało się wczytać elementów pracy.",
+  'botsPage.items.refreshFailed': "Nie udało się odświeżyć elementów pracy. To, co widzisz, może być nieaktualne.",
   'botsPage.items.empty': "Brak elementów pracy. {name} doda je, gdy podejmie się zadania.",
   'botsPage.items.status.planned': "Zaplanowane",
   'botsPage.items.status.working': "W toku",

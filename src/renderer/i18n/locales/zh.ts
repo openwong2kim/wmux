@@ -5879,6 +5879,7 @@ export const zh = {
   'botsPage.items.back': "返回列表",
   'botsPage.items.loading': "正在加载…",
   'botsPage.items.loadFailed': "无法加载工作项。",
+  'botsPage.items.refreshFailed': "无法刷新工作项。当前显示的内容可能已过时。",
   'botsPage.items.empty': "还没有工作项。{name} 接手工作时会添加到这里。",
   'botsPage.items.status.planned': "已计划",
   'botsPage.items.status.working': "进行中",
