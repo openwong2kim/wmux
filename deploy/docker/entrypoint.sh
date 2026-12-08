@@ -39,7 +39,9 @@ until wmux daemon status >/dev/null 2>&1; do
 done
 
 set -- web --expose --port "$port"
-[ "${WMUX_ALLOW_INPUT:-1}" = "1" ] && set -- "$@" --allow-input
+# TLS is the reverse proxy's job here, so input over the container's plain
+# HTTP listener is acknowledged explicitly.
+[ "${WMUX_ALLOW_INPUT:-1}" = "1" ] && set -- "$@" --allow-input --allow-plaintext-input
 if [ -n "${WMUX_ALLOW_HOST:-}" ]; then
   old_ifs=$IFS; IFS=,
   for h in $WMUX_ALLOW_HOST; do set -- "$@" --allow-host "$h"; done

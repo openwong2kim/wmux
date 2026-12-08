@@ -188,3 +188,6 @@ export function planWebStart(
 
   return { port, explicitHost, expose, tailscale, allowedHosts, grants, tls, kept, narrowed };
 }
+
+/** Opt-in for typing over plain HTTP on a network-reachable bind (the daemon refuses it otherwise). */
+export const PLAINTEXT_INPUT_FLAG = '--allow-plaintext-input';

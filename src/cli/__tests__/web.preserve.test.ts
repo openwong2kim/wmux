@@ -234,3 +234,17 @@ describe('planWebStart (tailnet paths, no tailscale shell-out)', () => {
     expect(dropped.narrowed.join(' ')).toContain('native HTTPS');
   });
 });
+
+describe('wmux web --allow-plaintext-input', () => {
+  it('forwards the opt-in only when given, so the daemon keeps it otherwise', async () => {
+    daemon(exposedWithTranscript);
+    await handleWeb(['--allow-input', '--allow-plaintext-input'], false);
+    expect(startParams()).toMatchObject({ allowInput: true, allowPlaintextInput: true });
+    sendDaemonStringRequestMock.mockClear();
+    await handleWeb(['--allow-upload'], false);
+    expect(startParams()).not.toHaveProperty('allowPlaintextInput');
+    sendDaemonStringRequestMock.mockClear();
+    await handleWeb(['--no-allow-plaintext-input'], false);
+    expect(startParams()).toMatchObject({ allowPlaintextInput: false });
+  });
+});

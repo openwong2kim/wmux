@@ -11,7 +11,7 @@ import type { RpcResponse } from '../../shared/rpc';
 import type { WebTlsConfig, WebTrustedProxyInfo, WebTrustedProxyWire } from '../../shared/web';
 import { GITHUB_LOGIN } from '../../shared/phoneGitWrite';
 import { isPermissionGateInstalled } from './setupHooks';
-import { planWebStart, type PreviousWebShape } from '../webStartPlan';
+import { PLAINTEXT_INPUT_FLAG, planWebStart, type PreviousWebShape } from '../webStartPlan';
 import { getWmuxDir } from '../../daemon/config';
 import { loadWebState } from '../../daemon/web/webStateStore';
 import { parseTrustedProxyConfig } from '../../daemon/web/trustedProxy';
@@ -249,6 +249,16 @@ export async function handleWeb(args: string[], jsonMode: boolean): Promise<void
     process.exit(1);
     return;
   }
+  // The daemon refuses input over plain HTTP on a network bind unless the
+  // operator says HTTPS is terminated in front of it. Sent only when given:
+  // otherwise the daemon keeps the running (or persisted) choice.
+  const plaintextOn = hasFlag(args, `--${PLAINTEXT_INPUT_FLAG.slice(2)}`);
+  const plaintextOff = hasFlag(args, `--no-${PLAINTEXT_INPUT_FLAG.slice(2)}`);
+  if (plaintextOn && plaintextOff) {
+    console.error(`Error: ${PLAINTEXT_INPUT_FLAG} and --no-${PLAINTEXT_INPUT_FLAG.slice(2)} cannot be used together`);
+    process.exit(1);
+    return;
+  }
   const { port, grants } = plan;
   // Inline images (#1641) are on unless the operator says otherwise. Sent only
   // when given: the daemon keeps the running or persisted choice otherwise.
@@ -330,6 +340,7 @@ export async function handleWeb(args: string[], jsonMode: boolean): Promise<void
         port,
         host,
         ...grantParams,
+        ...(plaintextOn || plaintextOff ? { allowPlaintextInput: plaintextOn } : {}),
         ...(imagesOn || imagesOff ? { inlineImages: imagesOn } : {}),
         ...gitWrite,
         ...(trustedProxy ? { trustedProxy } : {}),
