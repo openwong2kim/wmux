@@ -1,5 +1,377 @@
 ## [Unreleased]
 
+## [4.19.0] — 2026-12-08
+
+### Added
+
+- **Fleet orders waiting agents by prompt-cache cool-down.** In Needs you, an agent waiting on you whose prompt cache goes cold soonest now sits on top, so you can answer it before its context has to be processed again. Hovering a row says until when its cache stays warm, or that it has likely gone cold. Each agent's cache lifetime is a setting in Settings › Appearance: Claude Code defaults to 5 minutes, and you can set 60 if it runs on a Claude subscription within plan usage. Agents that publish no lifetime follow the warm ones in the usual order.
+
+- **A turn you interrupt settles at once, and Fleet says who stopped it.**
+  With Claude Code 2.1.335 or newer, `wmux setup-hooks` registers Claude
+  Code's new `Interrupt` hook. Before, pressing Esc or Ctrl+C mid-turn fired
+  no Stop: a pane could stay "running" until the next prompt, or settle only
+  through the optional claude-mod a second later. Now the pane goes idle at
+  once with no "work finished" alert, and its Fleet row reads Stopped, with
+  "Stopped by you", "Stopped by another session" or "Stopped by system" on
+  its line. It is registered only when every Claude Code installed has the
+  hook; older versions keep today's behaviour, and for them the claude-mod
+  is still the way to settle an interrupted turn.
+
+- **Evidence when Claude usage rises while nothing runs.** When a Claude account's 5-hour or 7-day usage rises by 5 points or more while no wmux pane on that account has a running turn and no wmux background run (Command Deck, bots, A2A workers) is going, wmux records it. Settings → Accounts shows one line under the account, for example "5h +12 pts 02:10–04:40 with no wmux agent working", and Copy details puts a plain-text report on the clipboard for a bug report. wmux never says what used it: usage from outside wmux (another machine, another terminal, the web or desktop app) is possible. The records stay on this computer. Before, nothing linked the usage curve to whether any agent was working (#3602).
+
+- **Fleet warns before memory pressure stalls the machine.** wmux now samples memory pressure, swap and the processes holding the most memory every 20 seconds, on this computer only. While pressure is high or critical, Fleet shows one quiet line such as "Memory pressure high · swap 9.2 GB · fseventsd 24 GB", with Details for the top three. A system daemon holding more than 8 GB, like fseventsd on a Mac with many worktrees, is called out by name. `wmux doctor` prints the same reading. Before, the first sign was everything freezing at once.
+
+- **Fan-out under critical memory pressure follows a new setting.** Settings › Roles & fan-out › *Under memory pressure* (`machineHealth.spawnPolicy`) applies to an agent's fan-out (`fanout_start`) and to agents another PC starts here, when the machine is at critical pressure. **Start with a warning** (the default) starts them and adds a warning that names the pressure and the biggest holder. **Hold new workers** refuses the fan-out with a reason the caller can retry on, and leaves an approved remote spawn waiting until memory frees up. Fan-out started from the wmux window itself is not affected.
+
+- **Fleet shows which option answered a permission prompt.** Fleet → Approvals has a collapsed "Answered" list of recently answered agent permission prompts. Each shows where it was answered and, when wmux could tell, the option picked: once, for this session, a saved rule (with the rule) or a permission-mode change. A prompt answered in the terminal with no option wmux could confirm says "Answered at the desk" (#3639).
+
+- **Agents can hold a named lock on a shared resource.** The new `lease`
+  tool lets an agent claim a name such as `sim:ios`, `port:5173` or
+  `db/test` before it uses a simulator, a dev port or a test database that
+  other agents share. Another agent that claims the same name either gets
+  told it is taken or waits in line. When the lease frees while it waits,
+  it gets the lease, or one line saying it is reserved for it for a minute.
+  A lease ends when its agent releases it, when the agent or its pane goes
+  away, or when the agent's turn has been idle longer than the lease's TTL.
+  `lease list` shows who holds what and who waits. Before, parallel agents
+  coordinated these by hand with lock files and "taking it" posts in a
+  channel. Leases are advisory and per machine, and restarting wmux's
+  background service drops them. The limits (TTL, waiting time, reservation
+  window, force release) are settings under `leases` in `config.json`. The
+  daemon table is from #3649. (#3651)
+
+- **The sidebar and Fleet show who holds a shared resource.** An agent row
+  in the sidebar, and its row in Fleet, now ends in a muted `holds sim:ios`
+  while that agent holds a lease, or `waits for sim:ios` while it is queued
+  for one or has one reserved for it. Every name is in the tooltip. The
+  `fleet_triage` tool reports the same names, so an orchestrating agent can
+  see who holds what without asking. Before, the only way to see the holders
+  was the `lease list` action. (#3654)
+
+- **wmux recognises Mistral Vibe.** A pane running Mistral's terminal coding
+  agent (`vibe`) is named Vibe instead of a plain shell, and resuming it opens
+  Vibe's own session picker (`vibe --resume`). Its status (working, idle,
+  waiting for approval) is not read yet, and wmux does not add itself to
+  Vibe's MCP servers. (#3658)
+
+- **Thirteen more bot recipes.** Add bot's Recipe list now also offers pull
+  request review, security check, release readiness, release notes, issue
+  triage and docs upkeep for GitHub. It adds backlog cleanup for Linear,
+  incident notes for Slack, and support triage, bug report intake, feedback
+  digest and replies you owe for Slack with Linear. Spec drafting covers
+  Slack with Google Docs. Like the recipes before them, each one only reads
+  and reports. Anything to post, label or change is drafted in the chat for
+  you. (#3665)
+
+- **Agents can search what was said in their workspace, closed panes included.** The new MCP tool `wmux_search_history` (full and core profiles) searches the turns and run history of every pane in the calling agent's workspace, whatever agent ran there, and returns short snippets with the pane, the agent and the time. A turn hit carries a `ref` that reads the whole turn back. It covers the panes in the workspace now and the panes closed in it while the daemon ran and the app saw the close: their turns for agents that keep a transcript file, and their run history for every agent. Panes of other workspaces are never included, and neither is a pane whose agent conversation went on in a pane outside the workspace. The workspace is the caller's own pane's, so the tool works only for an agent running in a wmux pane, and it answers "not ready" until the app has finished loading its session at startup. Results are capped at 20 hits and 64 KiB, a whole turn at 32 KiB, and a `ref` expires after 24 hours or when the daemon restarts. Plugins need the new `history.read` capability to call it. (#3666)
+
+- **A recipe's skills come with the bot.** When you add a bot from a recipe
+  that comes with template skills, such as Pull request review with its
+  review checklist, each skill is offered in the bot's 1:1. You approve or
+  deny each one on its own card, as you would a skill the bot proposed
+  itself. Nothing loads until you approve it. Add bot's recipe note names the
+  skills that come with it. (#3667)
+
+- **A connection tick asks before it widens a bot's reach.** On a bot's
+  settings page, ticking a connection that reaches anything now shows what
+  the bot's workers would reach through it first: a local program run as
+  you, the host it sends to, the key or sign-in it acts with, its tools, and
+  whether every bot has it. A connection that reaches far says so, lists
+  what you could narrow, and offers Edit connection. Unticking, or ticking a
+  connection with no tool picked, still acts at once. (#3668)
+
+- Bots on the Claude SDK engine can hold Gmail and Calendar rules: each rule names a Google account and wakes the bot on new mail (filtered by sender, recipient, subject or label) or before a meeting starts. Such a wake runs in a conversation of its own, sees the mail's headers only, and lands in the bot's 1:1; a meeting wakes it at once. Nothing reads Gmail or Calendar yet; that comes in a later release.
+
+- **A bot tidies its notes at night, with Undo.** Between 3 and 6 AM, one short Claude call merges a bot's repeated notes and drops a note another note already holds word for word, in the notes' own words. The latest tidy-up can be undone. Rules and notes you approved on a card are never touched. The bot's chat shows "Tidied its notes · N changes"; Review lists each change before and after, with Undo. Settings › Memory & skills has a Memory upkeep row: the switch (on for the subscription, off for a Claude API key), Review and Tidy now.
+
+- Each bot can have its own list of who may ask it: whose GitHub or GitLab issues and pull requests may wake it. The default stays the factory's trusted authors and you; a bot can instead take only you, or you and people you name, each for one repository. When a bot does not take an issue or pull request someone opened only because of who opened it, the ask is now recorded so you can allow or deny it, once wmux knows your own forge login (the screens for this come in a later release).
+
+- **Export a bot to a file, and add a bot from one.** Bot settings › Stop or remove › "Export to a file…" writes a `.wmuxbot` file with the bot's name, job, triggers, picture and approved skills, never its notes, repository, limits, Gmail and Calendar rules or keys; a bot added from a file takes the default limits. Add bot › "Add from a file…" shows what the file brings before you add it. The bot arrives off, each skill waits on its own approval card, no connection is turned on, and the first time you turn it on wmux lists what will wake it.
+
+- When people whose issues or pull requests a bot did not take ask it to work, a card in the bot's chat lists them, each with what they opened and how often, and with Deny, Not now and Allow…. Allow first shows what such a request can reach: the one repository it is for, no commands or file edits in those turns (and none in your own turns with that bot until you start a new conversation), the stored keys its workers could be given, and public actions that always wait for your approval. A bot gets at most one new card an hour; later asks join it. The card shows read-only on the phone.
+
+- A bot's settings page has Who can ask under Work: the trusted authors (the default), only you, or you and the people you list, each for its repository. Saving someone new asks first with the same summary.
+
+- **wmux can tell which pane's processes hold the memory.** While this computer's memory pressure is high, wmux now adds up the memory and process count of each pane's process tree: the agent, everything it started, and processes left running on the pane's terminal after their parent exited. On macOS it counts each process's full memory, compressed pages included, the way Activity Monitor does (resident memory when that reading is unavailable); on Linux, resident memory. `wmux doctor` lists the three largest. Nothing is read while memory is fine, and Windows is not covered yet. Naming the pane in Fleet and pausing it come in later releases. (#3675)
+
+- **A pane's processes can be paused, resumed and stopped as one group (no screen for it yet).** wmux can now freeze everything one pane started, the agent and its tools, and later let it carry on exactly where it was, or end it all while keeping the pane and its scrollback. Messages to a paused pane wait instead of being typed into a frozen terminal. Nothing is left frozen when the pane closes or wmux quits, even after a crash. macOS and Linux only. The buttons for this come in a later release. (#3676)
+
+- A GitHub comment can wake a bot: a line that starts with `/wmux <handle>` names it (the handle shows under Who can ask in the bot's settings). It wakes the bot when the comment's author may ask it; anyone else's comment becomes an access request on the bot's card, without its text. The bot answers in a conversation of its own, with no commands, and anything public it asks for waits for your approval.
+
+- **Bring over a bot from OpenClaw or Hermes.** Add bot › "Bring over from OpenClaw or Hermes…" lists the bots those apps keep on this computer. Picking one shows what comes over before you add it: its persona as the job and its own skills, each on its own approval card. The bot arrives off. Its key and sign-in files, channels, notes, schedules and tools are never read, and a persona or skill holding a key is left out.
+
+- **wmux can pause the one pane that is about to freeze your computer, if you turn it on (the setting's switch comes in a later release).** When memory pressure stays critical and one pane's processes are by far the largest and still growing, wmux freezes that pane, once, and says so. It never picks a pane you typed into in the last minute, never acts when a single program outside wmux (its processes added up) holds more, and never resumes the pane for you. Off by default: until you turn it on, wmux only warns. (#3679)
+
+- Bots: the groundwork for looking around, a read-only scheduled turn in which a Claude bot with a repository suggests next steps. It cannot run commands, edit files, post, start workers or write memory, and a failed look never stops the bot. The setting to turn it on comes with the bot settings change that follows.
+
+- Bots can look around: turn it on in a bot's settings (Work), choose how often, and the bot's chat lists what it suggests. Start puts a suggestion in the message box unsent and Dismiss hides it. A message sent from a suggestion counts as outside text: the bot runs no commands from it, and you merge anything it starts.
+
+- **A card when a routine couldn't run.** When a bot's routine run waited more than 24 hours (the bot was busy, parked or out of turns), or the bot's queue was full, a card in the routine's thread now says "Couldn't start" and why. Pausing, changing or deleting a routine posts no such card (#3684).
+
+- A bot keeps the notes it or its nightly tidy-up removes for 30 days, and can read them back to keep one again. What you remove or clear is never kept, nor anything it became.
+
+- Each bot now keeps a 30-day history of the changes to its notes: who made each change, and which notes it added and removed. The notes are named by hash, never stored as text. Only you can undo one change; the bot cannot. What you remove leaves no trace in it.
+
+- A bot's settings now show the history of its notes: under Memory, History lists the last 30 days of changes to its notes, who made each one and what it added or removed. Select a change and choose "Undo this change" to put it back; one that can't be undone says why.
+
+- **Bots keep a list of their work items.** A bot can record what it has
+  taken on with the new `work_item` tool: a title, what done means, and
+  where it stands (planned, working, waiting on something, waiting on you,
+  done or cancelled), linked to its own tasks, workflows and questions. The
+  list lasts across its sessions; each wake tells the bot how many items
+  are open. The main window can read, move, cancel and comment on a bot's
+  items; a comment reaches the bot as your message in its 1:1. Items
+  disappear when their bot is deleted. The Bots page view comes later.
+  (#3696)
+
+- **Paste an MCP server config to add a connection.** Add connection now has a
+  "Paste a config" box. It takes an `mcpServers` JSON block or one entry of
+  it, a `claude mcp add` or `codex mcp add` line, a URL, or a start command,
+  and fills in the form for you to check before saving. Values for keys
+  (a token variable, an `Authorization: Bearer` header) go into masked key
+  rows and are stored encrypted, and the pasted text is cleared as soon as it
+  is read. A pasted connection is saved off, with no tools picked, and goes
+  only to the bot whose page you added it from. A paste with a shell
+  expression or an OAuth client setting is refused, and so is a recognizable
+  key (a GitHub, OpenAI or similar token) or a placeholder in an argument or
+  the URL; the message names the field, never the value. Other values in
+  arguments and the URL are shown as written, so check them before saving.
+  Before, every field was typed by hand. (#3698)
+
+- **A bot's waiting and stale work items reach the inbox.** A work item
+  that waits on something else, or has gone without a change for 5 days
+  (15 while planned), is listed in the inbox as news. It can be read,
+  archived or snoozed like other news; "until it changes" ends when the
+  item's status or revision moves. Its marks go once the item leaves the
+  list or its bot is deleted. The inbox view comes later. (#3699)
+
+- **A Codex pane waiting on OpenAI now reads "Waiting (provider)".** While Codex retries on its own, for example after "Selected model is at capacity", the sidebar, Fleet and the pane show it with the same clock as "Waiting (usage limit)" instead of as working, and the workspace filter can pick it out. It clears once Codex resumes. (#3703)
+
+- **Run, pause or delete a bot's routine from Schedules.** A routine under
+  "Bot routines" now opens in the main pane like a schedule. It shows the
+  bot, the schedule, its state and what the bot is told, with Run now, Pause
+  or Resume, and Delete (after a confirm). On a bot's profile, each routine
+  line opens it there. Before, routines were read-only and could be changed
+  only by asking the bot in chat. (#3704)
+
+- **See which pane is filling your memory, and pause it.** When memory pressure is high and one pane's processes hold the most, Fleet's machine-health line names that pane, and its details list the panes holding the most, each with Pause, Stop… and Go to pane. (#3705)
+
+- **A paused pane says so.** The pane shows "Paused · 14 GB" in its tab strip. Its card offers Resume or Stop the tree…, and the sidebar row reads "Paused". Typing and messages to the pane wait until you resume. (#3705)
+
+- **Optional automatic pause.** Settings › Roles & fan-out › The pane freezing the machine can pause, at most once per episode of critical memory pressure, the one pane that is about to freeze the machine. It never resumes the pane for you. It is off by default and not shown on Windows. (#3705)
+
+- **Run again on a routine that couldn't start.** When a bot's routine did
+  not run (it waited too long, or the bot's queue was full), its "Couldn't
+  start" card now has a Run again button. It runs that routine once; the
+  card then reads "Ran again" and the button is gone. (#3706)
+
+- **Hand panes to a bot (backend).** The owner can now hand a bot chosen
+  panes for a set time. A bot can then read those panes or, at the Drive
+  level, send one message at a time to the agent in a pane. It never sends
+  keys. A hand-off ends when the owner takes it back, when its time is up,
+  when the pane closes or gets a new agent, when the owner stops the bot's
+  work, when the bot is parked or turned off, or when bots are turned off.
+  It does not survive a restart. The controls in the window come
+  separately. (#3707)
+
+- **A bot's Work panel.** A bot's 1:1 chat has a Work button that lists what the bot has taken on, grouped into Needs you, In progress, Waiting and Planned, with Snoozed, Stale and Closed folded below. Open an item to see what done means, its links and its history, write to the bot about it, cancel it, or snooze it for an hour, a day, a week or until it changes. Stale items can be cancelled all at once. Before, a bot's ongoing work was only visible by reading back through the chat. (#3708)
+
+- **The notification panel is now your Inbox.** Ctrl+I opens one list of what waits on you: a *Needs you* group with your bots' open questions, plans, proposals and requests and agent tasks waiting on your input, above *Everything else*: notifications, routines that could not start, look around suggestions and bot work items that are waiting or stale. A question that a bot's work item waits on names that item, and words from outside (an issue, a PR, a guest) are marked as such. Enter takes you to where you answer it: the bot's chat or thread, its Work panel, or the pane that asked. Something that still needs you stays until you answer it there. (#3710)
+
+- **Triage the Inbox from the keyboard.** On a row, J and K move, U marks read or unread, E archives and moves to the next row, X picks (Shift+X picks a range), Esc drops the picks and Shift+Esc marks everything read. Picked rows can be marked read, marked unread or archived together from the panel header. The keys work with a Korean or other input method active, and the keyboard shortcut sheet lists them. (#3710)
+
+### Changed
+
+- **Less disk writing for open panes.** wmux saves each pane's scrollback so it can bring it back after a restart or a crash. It used to rewrite a pane's whole saved scrollback (up to 8 MB by default) every 30 seconds whenever the pane had printed anything, and every five minutes even when it had not. It now writes only what is new since the last save: a pane that prints steadily writes a few times less than before, an agent working in a pane writes a tiny fraction of what it did, and a quiet pane writes nothing. The scrollback you get back is the same. (#3571)
+
+- **Deep text reads of a pane come back much sooner on macOS while other panes print heavily.** The daemon now gives its sockets a larger kernel send buffer once a client has authenticated. A 5000-row read, which took about 2 s during an output flood across 20 panes, now takes about 25 ms, and live output reaches the window with a shorter worst-case delay (#3575).
+
+- **A pane printing faster than its window reads falls behind and repaints less often.** Past 1 MiB of output waiting for the window, wmux now pauses reading that pane until the window catches up, so the program waits in its own write instead of a backlog growing until the pane is repainted from scratch. A window that stays stalled past the pause can still fall behind as before. A pause lasts at most 500 ms, and a Ctrl+C typed in the pane ends it. `wmux doctor --performance` shows how often panes were paused (#3579).
+
+- **Codex hook and notify events no longer start a node process each.**
+  `wmux setup-hooks` now registers Codex's hooks and `notify` with wmux's
+  native bridge where the app ships one. Each event takes about 5 ms instead
+  of about 33 ms. Before, every Codex turn start, turn end and approval
+  prompt started node to forward one status update. When the native bridge
+  is missing, or older than the scripts installed beside it, the entries
+  keep running the node scripts. Codex asks you to approve a changed hook
+  before it runs it, so a hooks block Codex already runs is left on node;
+  the `notify` entry moves either way. Before downgrading wmux to an older
+  version, run `wmux uninstall-integrations` from the current one: older
+  versions do not recognise the native `notify` entry as wmux's own and
+  leave it in place. (#3584)
+
+- **The `wmux` command starts faster.** It now loads only the code for the command you run. On a Mac, `wmux --help` returns in about 55 ms instead of about 79 ms (#3587).
+
+- **Checking an agent pane's screen no longer re-reads all of its output.** Permission-dialog checks, message delivery and draft checks used to parse the pane's whole output buffer on every read, up to about 90 ms each with a full buffer. The daemon now keeps each read pane's screen up to date and parses only what was written since the last read, so a read takes about 1 ms and the daemon spends far less CPU while agents work (#3588).
+
+- **Lower CPU with busy agent panes.** The scan that reads each pane's output for agent status, approval prompts and risky commands now does most of its work in the native terminal core. It also no longer re-reads the last 4 KB of output on every read, and looks for approval questions again only in output that could end one. On recorded Claude Code output, a pane streaming a long answer now costs the background service about a fifth of what it did, and six busy agent panes about a seventh. Without the native core, wmux uses the previous scan.
+
+- **Less CPU while agents run and nothing else moves.** The status dots, unread rings and done blinks now pulse on one shared timer instead of continuous animations that redrew the window every frame. On a Mac with ten agent panes, the window's renderer and GPU together use about 145 ms/s of CPU instead of about 280. The marks hold steady while the window is hidden or in the background (#3591).
+
+- **Less CPU while terminals stream output.** The IME position fix now runs only in the terminal you are typing in, not in every pane on every frame. On a Mac with two panes streaming, the app's interface spends about a fifth less CPU time on JavaScript (#3592).
+
+- **Less CPU while a pane prints heavily.** The checks wmux runs on each piece of terminal output before drawing it now skip output they cannot act on. On Claude Code's output, these checks cost about half as much in the window and a quarter as much in the background process. A plain-text flood costs about a quarter as much as before.
+
+- **Chat view replies are easier to read.** Paragraphs sit on an even 22px
+  line with a clearer pause between them, list items no longer run together,
+  headings step up in size, each new prompt starts with more room above it,
+  and code blocks, inline code and tables have more breathing space. Before,
+  a second-level heading was the same size as the body text and list items
+  touched (#3599).
+
+- **Less CPU and GPU while a page covers your terminals.** Terminals hidden behind Fleet, Bots, Schedules, Remote, Git or Settings stop drawing until you come back, but they keep reading their output, so they are up to date the moment you return. On a Mac with four panes streaming output under the Fleet page, the GPU spends about three quarters less time drawing and the interface process about a seventh less CPU (#3600).
+
+- **`wmux` commands start faster after the first run.** The CLI keeps the code Node compiles for it in the wmux data dir (`~/.wmux/cli-compile-cache`) and reuses it, so a short command such as `wmux --help` starts about 15 ms sooner (41 to 25 ms on a Mac). Set `NODE_DISABLE_COMPILE_CACHE=1` to turn it off (#3601).
+
+- **A pane printing lots of build or log output costs the daemon less CPU.** The agent detector's native row scan checked every log line that held a path for dangerous commands. It split the line into commands three times, once per rule. It now splits once, and skips lines that name no command or shell it looks for. Two panes flooding build logs kept the daemon busy for 11 s instead of 19 s and finished in 10 s instead of 18 s (#3606).
+
+- **Less CPU when several panes stream at once.** When more than one visible pane is printing, wmux now draws their output together, about 30 times a second, instead of redrawing the window for each pane's output separately. With six agent panes streaming, the window's drawing work and the GPU cost drop by about a fifth. A single streaming pane, and the pane you are typing in, draw as soon as output arrives, as before.
+
+- **Busy panes cost the daemon about a third less CPU.** For every pane not running Grok, the agent detector split each piece of output into lines and cleaned up every line, only to rule out Grok's screen. It now skips that unless the text can spell "grok". Two panes flooding Claude Code-like output kept the daemon busy for 10 s instead of 15 s and finished in 9 s instead of 15 s (#3612).
+
+- **Less CPU with four or more panes streaming.** When four or more visible panes are printing at once, wmux now draws their output together about 20 times a second instead of 30. With six agent panes streaming, the GPU and the window's drawing work each drop by about 15%. With two or three streaming panes, the rate stays at about 30 times a second. A single streaming pane, and the pane you are typing in, still draw as soon as output arrives.
+
+- **More of wmux in Simplified Chinese.** 343 more labels and messages are now translated into Simplified Chinese, taken from a community fork's translation.
+
+- **Less background CPU with busy panes.** To follow each pane's terminal modes, the background service no longer converts the pane's output back to UTF-8; it reads the bytes it already has. With 12 panes streaming output, that work costs about 60% less (#3621).
+
+- **Continue in chat names the pane that already holds the conversation.**
+  When another pane in this window has the same Claude conversation open,
+  the refusal now says which one, by its tag and workspace (for example
+  `#w2-1 (api)`), with a Go to it button that focuses that pane. A holder in
+  another window still gets the plain message. Before, it only said the
+  conversation was open in another pane, and you had to find it yourself.
+
+- **Claude Code hooks on Windows no longer start Node for every event.** Until now, every Claude Code hook on Windows started `node`, and that includes the permission check before each tool call. On Windows 11 that costs about 120 ms per tool call. Now `wmux setup-hooks` (and the Install and Update buttons in Settings) runs them with the native hook runner that macOS and Linux already use, copied to `~/.wmux/hooks/wmux-claude-hook.exe`, once that copy passes its self-test. Claude Code starts these hooks directly rather than through a shell, so they work with or without Git Bash, and from a home folder whose name has spaces. This needs Claude Code 2.1.139 or later. With an older one installed, or a build that does not ship the runner, the hooks stay on Node. `wmux setup-hooks --runtime node` puts them back on Node for good. Run it before you go back to an older wmux on Windows: otherwise each hook runs twice. (#3628)
+
+- **A flooding pane no longer makes the daemon re-read its whole history for previews.** While a pane prints fast (at least 256 KiB/s), Fleet's preview, an agent's read of a background pane, and the stall estimate reuse their last answer for up to 5 seconds instead of re-parsing the pane's 8 MiB history on every poll. The first read after output pauses is fresh. Safety checks such as approvals still read the screen every time. In a 1.64 MiB/s flood, the daemon's parse time for these reads fell from 76 to 24 ms per second (#3634).
+
+- **The daemon spends less CPU keeping a pane's restorable screen up to date while it prints colored output.** The daemon now reads each common color and cursor-move code in that output once instead of about seven times. That cuts the work by about 12% on build-log output and 21% on a status line that redraws in place (#3636).
+
+- **The daemon spends less CPU keeping a pane's restorable screen up to date while a program prints text.** Runs of printable ASCII are now written into the screen at once instead of one character at a time; other characters still go one at a time. That roughly halves the work on build-log output and cuts about a third on a status line that redraws in place (#3638).
+
+- **The Claude Code statusline starts about five times faster on macOS and Linux.** `wmux setup-statusline` now points the statusline at wmux's native helper where the app ships one. Each refresh takes about 5 ms instead of about 28 ms. Claude Code redraws the line several times a second while a pane is working, and before, every redraw started node. The line is unchanged, byte for byte. Windows and WSL panes stay on node. If the helper is missing, or older than the statusline script installed beside it, the entry runs the node script as before, and wmux restores the node entry at startup if the helper's copy is gone (#3646).
+
+- **A web server on a network address without native TLS starts read-only.**
+  This applies whether it is started from the CLI or the desktop popover, or
+  restored at boot. To type in it, use `--tls-cert`/`--tls-key` or Tailscale,
+  or start it with `wmux web --allow-plaintext-input` behind a reverse proxy
+  that serves HTTPS (the Docker image passes it). A saved server without that
+  option comes back read-only. (#3652)
+
+- **The daemon keeps `~/.wmux` owner-only.** This applies on macOS and Linux. (#3652)
+
+- **wmux's MCP tools start faster on Windows.** An agent session there starts wmux's full MCP server with Node, and that start now takes about 71 ms instead of about 94 ms, measured on a Mac stand-in. Node now reuses the code it compiled on an earlier run, and the in-app browser scripting runtime loads only when `browser_repl` is first called. The same applies to bot sessions and to any session the shared MCP server can't take. Other sessions on macOS and Linux already start through the native launcher (#3653).
+
+- A chat-only chat (Claude Code or Codex) reports its state in the sidebar, Fleet and its tab from the daemon, with or without its view open. When it needs your approval or answer, or a turn it ran ends, you get the same notification a terminal agent sends, under the same settings. A turn you stopped, or an agent that failed to start, sends none.
+
+- A downgrade to an earlier version drops a bot's Gmail and Calendar rules and keeps the bot; a rule a later version adds is skipped and the others are kept.
+
+- A downgrade to an earlier version drops a bot's own list of who may ask it; after upgrading again the bot follows the trusted authors.
+
+- **The owner's routine controls reach every bot.** The owner can pause, resume, run now and delete the routines of any bot, not only a bot on My Hermes. Only the main window can do this. A routine the owner paused stays paused until the owner resumes it, through a restart too, and the bot cannot resume it. Run now starts the same turn the routine's schedule would, within the bot's budget. On a bot on My Hermes, Run now takes only a routine the owner wrote; pause, resume and delete take the bot's own too (#3682).
+
+- The nightly tidy-up of a bot's notes now leaves notes that record your decisions as they are ("owner picked…", "approved by the owner").
+
+- Undoing a nightly tidy-up now removes the merged notes for good, as your own Remove does, and refuses to bring back a note that would no longer be accepted.
+
+- Pane text a bot reads now always comes labelled as untrusted data, as text from its tasks' panes already did.
+
+- **`npm start` is about twice as fast for contributors.** The dev build now
+  runs its steps in parallel, skips unchanged ones and no longer runs `tsc`;
+  `npm run start:full` keeps the previous sequence. (#3694)
+
+- **A key typed into a connection's argument, URL or env value is turned away.** When something shaped like a known key (for example a GitHub or OpenAI token) is new in one of those fields, saving the connection names the field and asks you to add it under Keys, where it is stored encrypted. Connections already saved are unchanged. (#3709)
+
+### Fixed
+
+- **macOS window glass keeps sidebar text readable.** The sidebar and titlebar text stays readable when a bright or dark window sits behind wmux. As on Windows, each theme's glass coverage is worked out from its own colours, here against a measured bound for the macOS glass material. A theme that cannot stay readable through glass is opaque, and Settings says why (#3284).
+
+- **Esc on a Claude Code question no longer locks the pane on Claude Code 2.1.332 and newer.** Claude Code reworded the report it prints when a question is declined, so wmux kept treating the question as open and refused to type into that pane (`input.send`, `sendKey`, `wmux send`) until a prompt was typed by hand. wmux now reads the new wording, and also confirms answers sent from wmux against the reworded answered report (#3564).
+
+- **Fan-out workers whose agent is a native CLI start again on Windows PowerShell 5.1.** A prompt containing quoted text reached agents that parse their command line with `CommandLineToArgvW` (Go programs, agy) split at the next space, so the worker exited with "unexpected argument" instead of starting. wmux now escapes the prompt so every argv parser reads it as one argument; only a prompt whose spaces all sit inside quotes keeps the old form (#3574).
+
+- **A batch-file agent no longer runs commands hidden in its prompt.** When a fan-out worker's agent is a `.cmd` or `.bat` file (an npm shim named directly, such as `codex.cmd`, or your own wrapper, including a bare name that resolves to one on PATH), PowerShell starts it through cmd.exe, which reads the prompt raw: quoted text holding `&`, `|` or `>` could run as a command. Such an agent is now handed the path of its prompt file, the way a Command Prompt pane already was; if that path holds a character cmd.exe would expand, the worker is refused with the reason instead of starting (#3574).
+
+- **Esc closes the chat composer's ⋯ menu.** Esc used to do nothing while focus was still on the ⋯ button, and in an empty composer mid-reply it stopped the reply instead. Now Esc closes the menu and returns focus to the message box, and the key goes nowhere else while the menu is open (#3582).
+
+- **A Claude Code hook no longer hangs when its input is never closed.** The wmux hook now stops waiting for its input after 3 seconds and goes on with what it received, so a stuck pipe can no longer keep a Stop hook running for minutes.
+
+- **Ctrl+click opens a long path that Claude Code wrapped onto the next line.** A path cut at the right edge of the pane and continued on the next row now opens whole, instead of opening the cut first half.
+
+- **Copying from a pane on Windows now uses CRLF line endings, so it pastes into RDP sessions and other Windows apps line by line.** Copies of an agent's reply, copies an app makes itself (such as Claude Code's), and the chat view's copy buttons used to put LF-only text on the clipboard, and pasting it into PowerShell over Remote Desktop failed. Other platforms are unchanged. (#3616)
+
+- **GPU rendering for the workspace you switch to, even with many terminals open.** Once more than 15 terminals were open, the panes of the newest workspace drew without GPU acceleration every time you showed them, because terminals in hidden workspaces kept every GPU slot. A pane you show now takes the slot of the terminal hidden the longest, and that terminal takes one back when you return to it (#3619).
+
+- **`wmux setup-hooks --json` reports the Codex runtime actually written.** `codexNative.hooks` and `codexNative.notify` now match the entries in Codex's `config.toml`. Before, they could name the native binary when the hooks entry still ran Node: under a home path with a space on Windows, or when an existing hooks block Codex already runs was kept. When setup left a native hooks entry in place without registering it, they reported Node instead (#3622).
+
+- **A cancelled tool call is no longer read as a refusal.** When a Claude
+  Code turn is aborted around a tool call, Claude Code marks that call
+  `cancelled`, but the agent is told "the user doesn't want to take this
+  action". wmux now records such a call as cancelled: a pane's
+  `lastRefusal` in `pane.list` carries `kind: "cancelled"`, and a bot
+  worker's turn that stopped on one reports "stopped after a cancelled tool
+  call (the turn was aborted; nobody refused it)". Before, the call either
+  went unread or could be reported as the person's own refusal.
+
+- **The Multi Task dialog previews the launch command a task pane really runs.** On Windows, a batch-file agent such as `codex.cmd` now shows the "Read your task from this file" form it is launched with, and PowerShell, Command Prompt and WSL panes show their own prompt argument. Before, the preview always showed `"$(cat <prompt file>)"` (#3627).
+
+- **Remote and phone approval works again for Claude Code's unsandboxed Bash prompts on 2.1.337 and newer.** With Claude Code's sandbox turned on, a command that asks to run outside it raises a prompt titled "Bash command · unsandboxed" from 2.1.337 on; before, the title read "Bash command (unsandboxed)". wmux read only the old title, so it could not tie the prompt to the command that raised it: the phone and remote approval showed the prompt as information only, and it had to be answered in the pane. wmux now reads both titles. It still binds such a prompt only to a call that asked to run outside the sandbox, and still marks it critical (#3635).
+
+- **A pane's restorable screen no longer drops a control that arrives between two characters cut across reads.** When one read finished a multibyte character, such as an accented letter or Hangul, that the previous read had cut off, and then ended partway through another, the daemon's copy of the screen skipped the bytes in between, so a backspace there never moved the cursor (#3641).
+
+- **`wmux setup-hooks` no longer prints Node's DEP0190 warning on Windows, and names Claude Code's version once.** Checking the installed Codex version started `codex` through a shell, which Node 24 warns about on every run; it now runs Codex's command shim directly. The note explaining why hooks stay on node for an older Claude Code read "Claude Code 2.1.138 (Claude Code) cannot start…" and now reads "Claude Code 2.1.138 cannot start…" (#3643).
+
+- **A key you press while wmux is typing a message into an agent's pane no
+  longer gets sent with it.** wmux pastes a message, waits a moment, then
+  presses Enter. If you typed in that pane during the wait, the Enter now
+  stops: the message stays in the input box, unsent and untouched, next to
+  what you typed. Before, the Enter went ahead, and could send your keys along
+  with the message or a message whose start your key had deleted. This covers
+  ordinary deliveries such as task and mention nudges, written while the
+  background service holds the pane. An older background service, a pane wmux
+  runs without it, and the Git page's hand-off keep their earlier checks.
+  (#3655)
+
+- **An account that signs in with a long-lived token no longer starts
+  scheduled runs or rotated launches signed out.** A schedule already set to
+  such an account now runs only when the account's own folder is signed in;
+  otherwise the run is refused as signed out instead of opening Claude on a
+  login screen. When wmux runs without its background service and "Switch
+  accounts by quota" moves a launch to such an account, the launch is refused
+  with the same message as the other token-account launches. Before, it was
+  checked against the workspace's own account. (#3656)
+
+- **A bot task with a signed-in connection now starts when wmux's own path
+  has unusual characters.** Its worker failed with "the tool gate's runtime or
+  path cannot be quoted" when the app or your home folder had an `@` (common
+  with directory-service logins), parentheses (such as `wmux (1).app`), a
+  quote, or any non-ASCII character in its path. (#3657)
+
+- **A Codex chat is called Codex.** A chat started with Codex was reported
+  as "Claude Code" to the phone and to wmux's own reads of the pane; it now
+  carries Codex's name. (#3660)
+
+- **Renaming a chat tab starts from the name it shows.** The rename field of
+  a tab a chat holds was filled with the shell's title ("Zsh"); it now starts
+  from the agent's name the tab shows. (#3660)
+
+- In a pane with several terminal tabs, when an agent in a background tab opens a page in that pane's browser tab (`wmux open`, the MCP browser tools), the terminal column beside it now shows that agent's tab instead of the tab that last had the focus. A terminal you typed in during the last 3 seconds stays in the column, and a background new tab (`wmux open --new`) leaves the column as it was. (#3662)
+
+- **wmux now notices when Codex is waiting on OpenAI rather than working.** When Codex shows its "Reconnecting... 2/5" row, for example after "Selected model is at capacity", wmux records that the pane is waiting on its provider, with the try count and the reason, and clears it once Codex moves on. It is available to other tools through the daemon (`daemon.providerWait.list` and the `session.providerWait` event). wmux does not act on it: Codex retries by itself. (#3701)
+
+- **Browser tools no longer stop when Chrome starts a background worker.** A
+  built-in Chrome extension's background worker attaching while wmux was
+  connected to Chrome could end the browser tools' process, both for the
+  Chrome wmux opens and when attached to your own Chrome. Such a worker is
+  now let go, and the Chrome wmux opens no longer starts those built-in
+  extension workers. (#3702)
+
+### Security
+
+- **Windows: commands run through cmd.exe are always quoted.** wmux now uses cross-spawn 7.1.1. When wmux starts an agent or CLI through a `.cmd` shim on Windows, cmd.exe gets the program name quoted as a single name (GHSA-w3gc-668g-rf8f) (#3642).
+
 ## [4.18.0] — 2026-11-30
 
 ### Added
