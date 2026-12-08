@@ -19,4 +19,24 @@ describe('lazyPlaywright', () => {
     // Second call returns the cached module.
     expect(seam.loadPlaywright()).toBe(pw);
   });
+
+  it('refuses a Node older than playwright-core accepts, instead of loading it', async () => {
+    const { playwrightNodeRefusal } = await import('../lazyPlaywright');
+    expect(playwrightNodeRefusal('18.20.4')).toBe('The browser tools need Node.js 20 or later; this MCP server runs on Node.js 18.20.4.');
+    expect(playwrightNodeRefusal('20.0.0')).toBeNull();
+    expect(playwrightNodeRefusal('24.11.1')).toBeNull();
+  });
+
+  it('throws the refusal from loadPlaywright on an older Node and loads nothing', async () => {
+    vi.resetModules();
+    const seam = await import('../lazyPlaywright');
+    const real = process.versions.node;
+    Object.defineProperty(process.versions, 'node', { value: '18.20.4', configurable: true });
+    try {
+      expect(() => seam.loadPlaywright()).toThrow('need Node.js 20 or later');
+      expect(seam.__isPlaywrightLoaded()).toBe(false);
+    } finally {
+      Object.defineProperty(process.versions, 'node', { value: real, configurable: true });
+    }
+  });
 });

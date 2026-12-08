@@ -19,8 +19,24 @@ import type * as PlaywrightCore from 'playwright-core';
 
 let mod: typeof PlaywrightCore | null = null;
 
+/** playwright-core ends the process when loaded on an older Node. */
+export const PLAYWRIGHT_MIN_NODE_MAJOR = 20;
+
+/**
+ * Why playwright-core cannot load on Node `version`, or null when it can.
+ * Its bootstrap calls process.exit below Node 20, which would end the whole
+ * MCP server; refusing first fails only the browser tool that asked.
+ */
+export function playwrightNodeRefusal(version: string): string | null {
+  const major = Number(version.split('.')[0]);
+  if (major >= PLAYWRIGHT_MIN_NODE_MAJOR) return null;
+  return `The browser tools need Node.js ${PLAYWRIGHT_MIN_NODE_MAJOR} or later; this MCP server runs on Node.js ${version}.`;
+}
+
 export function loadPlaywright(): typeof PlaywrightCore {
   if (mod) return mod;
+  const refusal = playwrightNodeRefusal(process.versions.node);
+  if (refusal) throw new Error(refusal);
   const chunk = path.join(__dirname, 'playwright-chunk.js');
   // Fall back to node_modules ONLY when the chunk file itself is absent
   // (dev/tsc/vitest layouts). A chunk that exists but fails to load is a

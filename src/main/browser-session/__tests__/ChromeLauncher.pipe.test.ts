@@ -168,6 +168,8 @@ describe('ChromeLauncher over a debugging pipe', () => {
     expect(args.some((a) => a.startsWith('--remote-debugging-port'))).toBe(false);
     expect(args).not.toContain('--remote-allow-origins=*');
     expect(args).toContain('--disable-blink-features=AutomationControlled');
+    // Built-in extension workers attach with no browser context.
+    expect(args).toContain('--disable-component-extensions-with-background-pages');
     // stderr is read, so a failed start can quote Chrome.
     expect(opts.stdio).toEqual(['ignore', 'ignore', 'pipe', 'pipe', 'pipe']);
     // The child inherits process.env.

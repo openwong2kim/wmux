@@ -25,20 +25,35 @@ async function buildPlaywrightChunk(outdir) {
   });
   fs.rmSync(chunkEntry, { force: true });
 
-  // Patch playwright's package.json self-resolve inside the chunk.
+  // playwright-core finds its package root as `__dirname/..` and reads
+  // package.json and browsers.json from there at load time. In the chunk,
+  // `__dirname` is the chunk's own folder, so both reads are pointed at
+  // files the build provides: package.json at the stand-in written below,
+  // browsers.json inlined.
   let code = fs.readFileSync(chunkFile, 'utf8');
-  let patched = 0;
-  code = code.replace(
-    /require\.resolve\("\.\.\/\.\.\/\.\.\/package\.json"\)/g,
-    () => { patched++; return '__dirname + "/playwright-core-package.json"'; }
+  const patchOnce = (pattern, replacement, what) => {
+    let patched = 0;
+    code = code.replace(pattern, () => { patched++; return replacement; });
+    if (patched === 0) {
+      throw new Error(
+        `playwright-core ${what} read not found in the chunk — the library ` +
+        'changed how it finds its package root; update the patch in ' +
+        'scripts/lib/playwright-chunk.cjs'
+      );
+    }
+  };
+  patchOnce(
+    /require\(import_path\d*\.default\.join\(packageRoot, "package\.json"\)\)/g,
+    'require(__dirname + "/playwright-core-package.json")',
+    'package.json',
   );
-  if (patched === 0) {
-    throw new Error(
-      'playwright-core self-resolve pattern not found in the chunk — the ' +
-      'library changed its package.json resolution; update the patch in ' +
-      'scripts/lib/playwright-chunk.cjs'
-    );
-  }
+  const pwRoot = path.dirname(require.resolve('playwright-core/package.json'));
+  const browsersJson = JSON.stringify(JSON.parse(fs.readFileSync(path.join(pwRoot, 'browsers.json'), 'utf8')));
+  patchOnce(
+    /require\(import_path\d*\.default\.join\(packageRoot, "browsers\.json"\)\)/g,
+    `(${browsersJson})`,
+    'browsers.json',
+  );
   fs.writeFileSync(chunkFile, code);
 
   // Minimal package.json for playwright-core's version detection (same dir
