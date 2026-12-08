@@ -235,7 +235,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'skill_propose', 'skill_read',
   // own memory and the owner's profile (loaded when a session starts)
   'memory_update',
-  // workers (terminal_read reaches only the bot's own task panes, main-scoped)
+  // workers (terminal_read reaches the panes of the bot's workspace and its own
+  // task panes, main-scoped; what it reads is labeled untrusted)
   'fanout_start', 'ledger_update', 'terminal_read', 'workspace_list', 'worker_resume', 'worker_message',
   // repository reads
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read',
