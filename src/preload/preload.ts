@@ -10,6 +10,7 @@ import {
   type AllowPrivateNetworkState,
 } from '../shared/browserBackend';
 import { WORKFLOW_OWNER_IPC } from '../shared/botWorkflow';
+import { WORK_ITEM_OWNER_IPC } from '../shared/botWorkItem';
 import type { BrokerSetting, BrokerSettingPayload } from '../shared/mcpBroker';
 import type { TerminalCoreSettings } from '../shared/terminalCoreSettings';
 import type { LabsSettings, LabsStatus } from '../shared/labsSettings';
@@ -1660,6 +1661,14 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_LIST) as Promise<import('../shared/botImportApps').BotImportAppsListResult>,
     pickImportApp: (req: import('../shared/botImportApps').BotImportAppsPickRequest) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_PICK, req) as Promise<import('../shared/botPackage').BotImportPickResult>,
+    // A bot's work items (shared/botWorkItem.ts): the owner reads, moves and
+    // comments on them; snooze is an inbox mark (inboxMark).
+    workItemsList: (req: import('../shared/botWorkItem').OwnerWorkItemsRequest) =>
+      ipcRenderer.invoke(WORK_ITEM_OWNER_IPC.list, req) as Promise<import('../shared/botWorkItem').OwnerWorkItemsResult>,
+    workItemsStatus: (req: import('../shared/botWorkItem').OwnerWorkItemStatusRequest) =>
+      ipcRenderer.invoke(WORK_ITEM_OWNER_IPC.status, req) as Promise<import('../shared/botWorkItem').OwnerWorkItemsResult>,
+    workItemsComment: (req: import('../shared/botWorkItem').OwnerWorkItemCommentRequest) =>
+      ipcRenderer.invoke(WORK_ITEM_OWNER_IPC.comment, req) as Promise<import('../shared/botWorkItem').OwnerWorkItemsResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>

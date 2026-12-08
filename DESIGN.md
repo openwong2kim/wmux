@@ -977,7 +977,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen
   before it runs, so the panel starts at the agent's own screen. Under a 720px chat area the panel covers the chat until Close.
-  One side panel at a time: a worker's or a thread's.
+  One side panel at a time: a worker's, a thread's or the bot's Work.
   A file a bot attached opens in that side panel from its chip (44px header:
   the name, "· its size", Save a copy, Close). An HTML file opens as Preview,
   the same Preview / Code control in the header before Save a copy, the page
@@ -988,6 +988,38 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   browser or an editor stays on Workspaces (their state would not survive
   the move): the panel says so in one muted line, with Open in Workspaces
   (secondary).
+- **Work (2026-12-09):** what a bot took on — its work items — shows in
+  its 1:1's side panel, opened by a **Work** text button in the chat
+  header's right end (the 28px icon buttons' look, filled while open; a
+  second press closes it). Header: "Work" and Close. The items are a grouped
+  list, never columns: **Needs you**, **In progress**, **Waiting**,
+  **Planned**, then the folded **Snoozed**, **Stale** and **Closed** (done
+  and cancelled). A group header is 12px/500 `--text-sub` with its count
+  muted; a folded one is a chevron toggle. An item sits in one group only:
+  closed in Closed, snoozed in Snoozed, stale in Stale, else by status;
+  empty groups are not drawn. Each group shows five rows, then a muted
+  "Show N more". A row is the title in 13px and one 11px muted line: the
+  status word, "· what it waits on", and on a stale row "· No change in 5
+  days" (15 for Planned). Colour sits on the status word only (Needs you
+  in the needs-you text, Done green, the rest muted); no row fill but
+  hover. The Stale header carries a muted **Cancel all stale**, which asks
+  in place (InlineConfirm) before it cancels them in one move. A row opens
+  its **detail in the panel's place** (a back chevron in the header, the
+  item's number beside it, returns to the list with its folds as they
+  were): the title in 14px/500, the status line, the links (a raised
+  question as a link that opens its card — its thread in this panel, or
+  the card in the chat when it was asked in the 1:1; a task as "PR #12 ·
+  merged"; a link whose target is gone in muted text), Done when and Note
+  under 11px muted labels, then **Cancel item** and **Snooze** as muted
+  text buttons, the history newest first ("You · Commented", "<bot> ·
+  Added", in 12px with muted times), and a comment box over a `--stroke`
+  hairline whose Send (the panel's one primary) posts the owner's words
+  to the bot's 1:1. Snooze uses the Worktrees grammar — 1 hour, 1 day, 1
+  week, Until it changes, replacing the actions in place — and the
+  inbox's own mark, so it is offered only on an item the inbox lists
+  (waiting or stale); a snoozed one shows Unsnooze. A move refused because
+  the item changed meanwhile reads the list again and says so in one
+  muted line. Read on open and on every bot event.
 - **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
   job in one muted line, and three first messages as chips (the composer's
   chip style) that fill the composer (they never send by themselves).

@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+// A bot's Work panel in its 1:1's side panel: opened from the chat head,
+// list → detail → back, the comment, Cancel all stale and snooze.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useStore } from '../../../stores';
+import { ALL_THREADS, timelineKey } from '../../../stores/slices/roomSlice';
+import { setRoomsApiForTests, type RoomsApi } from '../../../hooks/useRoomSync';
+import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
+import { setBotGroupPort, type BotGroupPort } from '../../Room/botGroups';
+import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../../shared/bot';
+import type { WorkItemStatus, WorkItemView } from '../../../../shared/botWorkItem';
+import type { InboxRow } from '../../../../shared/inbox';
+import type { Pane, Workspace } from '../../../../shared/types';
+import BotsPage from '../BotsPage';
+
+vi.mock('../../Terminal/Terminal', () => ({ default: () => null }));
+vi.mock('../../Preview/PdfView', () => ({ default: () => null, PdfView: () => null }));
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const LEAD = 'bot-0000000a';
+const leaf = (id: string): Pane => ({ id: `${id}-p`, type: 'leaf', ordinal: 1, surfaces: [], activeSurfaceId: '' }) as unknown as Pane;
+const ws = (id: string, name: string): Workspace => ({ id, name, wsOrdinal: 1, rootPane: leaf(id), activePaneId: `${id}-p` }) as Workspace;
+
+const item = (n: number, status: WorkItemStatus, over: Partial<WorkItemView> = {}): WorkItemView => ({
+  n, title: `Item ${n}`, status, revision: n * 10, links: [], createdAt: 1, updatedAt: 1_000 + n, events: [], stale: false, ...over,
+});
+const inboxRow = (n: number, snoozed: boolean): InboxRow => ({
+  key: `item:${LEAD}:${n}`, kind: 'item', todo: false, at: 1, sig: 's', title: 't', botId: LEAD, workspaceId: 'w1',
+  target: { kind: 'item', botId: LEAD, n }, read: false, snoozed,
+});
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+let items: WorkItemView[] = [];
+let rows: InboxRow[] = [];
+const factory = {
+  workItemsList: vi.fn(async () => ({ ok: true as const, items })),
+  workItemsStatus: vi.fn(async () => ({ ok: true as const, items })),
+  workItemsComment: vi.fn(async () => ({ ok: true as const, items })),
+  inboxList: vi.fn(async () => ({ ok: true as const, items: rows, marks: {} })),
+  inboxMark: vi.fn(async (patches: Array<{ key: string }>) => ({ ok: true as const, results: patches.map((p) => ({ key: p.key, ok: true as const })) })),
+  onBotEvent: vi.fn(() => () => undefined),
+};
+
+beforeEach(() => {
+  for (const f of Object.values(factory)) f.mockClear();
+  items = [];
+  rows = [];
+});
+afterEach(() => {
+  if (root) act(() => root!.unmount());
+  root = null;
+  container?.remove();
+  setFactoryBotPort(null);
+  setBotGroupPort(null);
+  setRoomsApiForTests(undefined);
+  vi.unstubAllGlobals();
+});
+
+const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); }); };
+const q = <E extends Element = HTMLElement>(sel: string) => container!.querySelector<E & HTMLElement>(sel);
+const click = async (sel: string) => {
+  const el = q(sel);
+  if (!el) throw new Error(`no ${sel}`);
+  await act(async () => { el.click(); });
+  await flush();
+};
+
+async function openChat(): Promise<void> {
+  const bot: BotProfile = {
+    version: 1, id: LEAD, workspaceId: 'w1', role: 'lead', name: 'Lead', engine: { kind: 'claude-sdk' }, triggers: [],
+    budget: DEFAULT_BOT_BUDGETS.lead, enabled: true, createdAt: 2, updatedAt: 2,
+  };
+  const bots: FactoryBotRow[] = [{ bot, status: { botId: LEAD, presence: 'idle', queueDepth: 0, budgetLeft: { turnsHour: 5, turnsDay: 30, workerHoursDay: 4 } } }];
+  setFactoryBotPort({ available: true, list: async () => bots, subscribe: () => () => undefined, act: async () => ({ ok: true }) } as FactoryBotPort);
+  setBotGroupPort({ available: true, list: async () => ({ ok: true, groups: [] }) } as unknown as BotGroupPort);
+  setRoomsApiForTests({
+    status: vi.fn(async () => ({ running: true, enabled: true, hqWorkspaceId: 'hq' })),
+    read: vi.fn(async (p: { workspaceId: string }) => ({ ok: true as const, workspaceId: p.workspaceId, threadId: null, cards: [], nextSinceSeq: 0, hasMore: false })),
+    threads: vi.fn(async (workspaceId: string) => ({ ok: true as const, workspaceId, threads: [] })),
+    decision: vi.fn(async () => ({ decision: null })),
+    actors: vi.fn(async () => ({ actors: {} })),
+    onEvent: vi.fn(() => () => undefined),
+  } as unknown as RoomsApi);
+  vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory });
+  act(() => useStore.setState({
+    roomStatus: { running: true, enabled: true, hqWorkspaceId: 'hq' },
+    workspaces: [ws('hq', 'Headquarters'), ws('w1', 'api')],
+    activeWorkspaceId: 'hq',
+    activeRemoteKey: null,
+    appRoute: 'bots',
+    roomThreads: { hq: [], w1: [] },
+    roomTimelines: {
+      [timelineKey('hq', ALL_THREADS)]: { cards: [], nextSinceSeq: 0, hasMore: false },
+      [timelineKey('w1', ALL_THREADS)]: { cards: [], nextSinceSeq: 0, hasMore: false },
+    },
+    roomActors: {},
+    fanoutOrigin: {},
+    surfaceAgentStatus: {},
+    botsWorkerPanel: null,
+  } as never));
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<BotsPage />); });
+  await flush();
+  await click(`[data-bots-row="bot:${LEAD}"]`);
+}
+
+it('opens from the chat head with the groups, five rows and Show N more; Closed stays folded', async () => {
+  items = [
+    ...Array.from({ length: 7 }, (_, i) => item(i + 1, 'working')),
+    item(20, 'needs_you'),
+    item(21, 'waiting', { waitingOn: 'the API key' }),
+    item(30, 'done'),
+  ];
+  await openChat();
+  expect(q('[data-bots-work-panel]')).toBeNull();
+  await click('[data-bots-work-open]');
+  expect(q('[data-bots-work-panel]')).not.toBeNull();
+  expect(factory.workItemsList).toHaveBeenCalledWith({ botId: LEAD, workspaceId: 'w1' });
+  expect(factory.inboxList).toHaveBeenCalled();
+  const groups = [...container!.querySelectorAll('[data-bots-work-group]')].map((g) => g.getAttribute('data-bots-work-group'));
+  expect(groups).toEqual(['needs_you', 'working', 'waiting', 'closed']);
+  expect(container!.querySelectorAll('[data-bots-work-group="working"] [data-bots-work-item]')).toHaveLength(5);
+  expect(q('[data-bots-work-more="working"]')!.textContent).toBe('Show 2 more');
+  // Closed is folded: no rows until opened.
+  expect(container!.querySelectorAll('[data-bots-work-group="closed"] [data-bots-work-item]')).toHaveLength(0);
+  await click('[data-bots-work-fold="closed"]');
+  expect(container!.querySelectorAll('[data-bots-work-group="closed"] [data-bots-work-item]')).toHaveLength(1);
+  await click('[data-bots-work-more="working"]');
+  expect(container!.querySelectorAll('[data-bots-work-group="working"] [data-bots-work-item]')).toHaveLength(7);
+  // The status word carries the colour.
+  expect(q('[data-bots-work-group="needs_you"] [data-bots-work-status="needs_you"]')!.className).toContain('attention-text');
+  // The head control closes it again.
+  await click('[data-bots-work-open]');
+  expect(q('[data-bots-work-panel]')).toBeNull();
+});
+
+it('list → detail → back; a comment names the revision and one id, kept for a retry of the same words', async () => {
+  items = [item(3, 'working', { doneMeans: 'Tests pass', note: 'Halfway', events: [{ at: 5, by: 'bot', kind: 'made' }, { at: 9, by: 'owner', kind: 'comment' }] })];
+  await openChat();
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-item="3"]');
+  expect(q('[data-bots-work-detail="3"]')).not.toBeNull();
+  expect(q('[data-bots-work-detail]')!.textContent).toContain('Tests pass');
+  const events = [...container!.querySelectorAll('[data-bots-work-events] li')].map((li) => li.textContent);
+  expect(events[0]).toContain('You · Commented');
+  expect(events[1]).toContain('Lead · Added');
+
+  const box = q<HTMLTextAreaElement>('[data-bots-work-comment]')!;
+  const type = async (v: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(box, v); box.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
+  await type('Please split it');
+  factory.workItemsComment.mockResolvedValueOnce({ ok: false, code: 'post_failed' } as never);
+  await click('[data-bots-work-send]');
+  expect(q('[data-bots-work-note]')!.textContent).toContain("wasn't sent");
+  await click('[data-bots-work-send]');
+  const calls = factory.workItemsComment.mock.calls as unknown as Array<[{ n: number; expectedRevision: number; text: string; clientPostId: string }]>;
+  expect(calls).toHaveLength(2);
+  expect(calls[0][0]).toMatchObject({ botId: LEAD, workspaceId: 'w1', n: 3, expectedRevision: 30, text: 'Please split it' });
+  expect(calls[0][0].clientPostId).toBeTruthy();
+  expect(calls[1][0].clientPostId).toBe(calls[0][0].clientPostId);
+  expect(box.value).toBe('');
+
+  await click('[data-bots-work-back]');
+  expect(q('[data-bots-work-detail]')).toBeNull();
+  expect(q('[data-bots-work-item="3"]')).not.toBeNull();
+});
+
+it('a changed item reads the list again and says so', async () => {
+  items = [item(3, 'working')];
+  await openChat();
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-item="3"]');
+  const before = factory.workItemsList.mock.calls.length;
+  factory.workItemsStatus.mockResolvedValueOnce({ ok: false, code: 'revision_conflict' } as never);
+  await click('[data-bots-work-cancel]');
+  expect(factory.workItemsStatus).toHaveBeenCalledWith({ botId: LEAD, workspaceId: 'w1', items: [{ n: 3, expectedRevision: 30 }], status: 'cancelled' });
+  expect(factory.workItemsList.mock.calls.length).toBeGreaterThan(before);
+  expect(q('[data-bots-work-note]')!.textContent).toContain('changed meanwhile');
+});
+
+it('Cancel all stale asks in place, then cancels every stale item at its revision in one call', async () => {
+  items = [item(1, 'working', { stale: true }), item(2, 'planned', { stale: true }), item(3, 'working')];
+  await openChat();
+  await click('[data-bots-work-open]');
+  expect(container!.querySelectorAll('[data-bots-work-group="working"] [data-bots-work-item]')).toHaveLength(1);
+  expect(q('[data-bots-work-group="stale"]')).not.toBeNull();
+  await click('[data-bots-work-cancel-stale]');
+  expect(factory.workItemsStatus).not.toHaveBeenCalled();
+  await click('[data-testid="bots-work-cancel-stale-confirm"]');
+  expect(factory.workItemsStatus).toHaveBeenCalledTimes(1);
+  expect(factory.workItemsStatus).toHaveBeenCalledWith({
+    botId: LEAD, workspaceId: 'w1', status: 'cancelled',
+    items: expect.arrayContaining([{ n: 1, expectedRevision: 10 }, { n: 2, expectedRevision: 20 }]),
+  });
+});
+
+it('snooze is offered only on an item the inbox lists: a timed snooze, until it changes, and unsnooze', async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' }), item(5, 'working'), item(6, 'waiting')];
+  rows = [inboxRow(4, false), inboxRow(6, true)];
+  await openChat();
+  await click('[data-bots-work-open]');
+  // A snoozed item sits in Snoozed.
+  await click('[data-bots-work-fold="snoozed"]');
+  expect(q('[data-bots-work-group="snoozed"] [data-bots-work-item="6"]')).not.toBeNull();
+
+  await click('[data-bots-work-item="5"]');
+  expect(q('[data-bots-work-snooze]')).toBeNull();
+  await click('[data-bots-work-back]');
+
+  await click('[data-bots-work-item="4"]');
+  await click('[data-bots-work-snooze]');
+  const now = Date.now();
+  await click('[data-bots-work-snooze-choice="day"]');
+  const first = (factory.inboxMark.mock.calls[0] as unknown as [Array<{ key: string; op: string; until?: number }>])[0];
+  expect(first).toHaveLength(1);
+  expect(first[0]).toMatchObject({ key: `item:${LEAD}:4`, op: 'snooze' });
+  expect(first[0].until!).toBeGreaterThanOrEqual(now + 24 * 3_600_000 - 1_000);
+  await click('[data-bots-work-snooze]');
+  await click('[data-bots-work-snooze-choice="change"]');
+  const second = (factory.inboxMark.mock.calls[1] as unknown as [Array<{ key: string; op: string; until?: number }>])[0];
+  expect(second).toEqual([{ key: `item:${LEAD}:4`, op: 'snooze' }]);
+  await click('[data-bots-work-back]');
+
+  await click('[data-bots-work-item="6"]');
+  await click('[data-bots-work-unsnooze]');
+  const third = (factory.inboxMark.mock.calls[2] as unknown as [Array<{ key: string; op: string }>])[0];
+  expect(third).toEqual([{ key: `item:${LEAD}:6`, op: 'unsnooze' }]);
+});
