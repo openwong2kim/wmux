@@ -92,7 +92,7 @@ export async function handlePhoneWorkspaces(command: string, payload: Record<str
   // A guest bot's read: answered only in a guest workspace.
   if (command === GUEST_ROOM_CARDS_COMMAND) return handleGuestCards(payload);
   // The agent factory's rooms (read-only); null for any other command.
-  const room = handlePhoneRoomCommand(command, payload);
+  const room = handlePhoneRoomCommand(command, payload, undefined, { owner: true });
   if (room) return room;
   // The Bots page's list (read-only).
   const bots = handlePhoneBotsCommand(command);

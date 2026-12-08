@@ -106,6 +106,8 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/factory/approvals.ts#ApprovalService.closeCard': { kind: 'one-workspace', why: 'the request\'s own card' },
+  'src/main/factory/triggerEngine.ts#close': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
+  'src/main/factory/triggerEngine.ts#refresh': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
   'src/main/factory/approvals.ts#ApprovalService.onFact': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/approvals.ts#ApprovalService.onMerged': { kind: 'guest-skip', why: 'the request\'s card; repo watchers skip guest workspaces' },
   'src/main/factory/approvals.ts#ApprovalService.onOwnerCard': { kind: 'one-workspace', why: 'the owner card\'s own room' },

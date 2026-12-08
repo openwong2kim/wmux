@@ -41,6 +41,12 @@ import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
 import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
 import { InlineConfirm } from './InlineConfirm';
+import { BotAskers } from './BotAskers';
+import { AskerGrantConfirm } from './AskerGrantConfirm';
+import { saveConfirm, type SaveConfirm } from './botAskersForm';
+import { getFactorySettingsPort } from '../Room/factoryPorts';
+import { useFactoryBots } from '../Room/useFactoryBots';
+import { normalizeRepoKey } from '../../../shared/repoKey';
 import { DeleteBot, StopBot, useProfilePresenceKey } from './BotsChat';
 import type { BotsStopPort } from './botsStop';
 import type { BotWorker } from './botsModel';
@@ -166,6 +172,28 @@ function useWorkerAgents(list: BotSettingsPort['workerAgents']): BotWorkerAgentO
   return options;
 }
 
+/** Who the confirm names: the people, the trusted authors, or both. */
+function askerLabel(ask: SaveConfirm, trustedCount: number, t: T): string {
+  const people = ask.identities.length === 0 ? ''
+    : ask.identities.length === 1 ? ask.identities[0]
+      : t('botReach.asker.people', { first: ask.identities[0], count: ask.identities.length - 1 });
+  const authors = ask.trusted ? t('botReach.asker.trustedAuthors', { count: trustedCount }) : '';
+  return people && authors ? t('botReach.asker.and', { a: authors, b: people }) : people || authors;
+}
+
+/** The trusted authors (Settings › Factory), read once; null until read. */
+function useTrustedAuthors(read: boolean): string[] | null {
+  const [list, setList] = useState<string[] | null>(null);
+  useEffect(() => {
+    const p = getFactorySettingsPort();
+    if (!read || !p.available) return undefined;
+    let live = true;
+    p.get().then((s) => { if (live) setList(s?.trustedAuthors ?? []); }, () => { if (live) setList([]); });
+    return () => { live = false; };
+  }, [read]);
+  return list;
+}
+
 export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
   row: FactoryBotRow;
   /** Its live workers (the strip's count and the profile's Today). */
@@ -203,10 +231,23 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const routines = (useBotRoutines()?.routines ?? []).filter((r) => r.botId === id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<BotSettingsSection>('basics');
+  const trusted = useTrustedAuthors(sections.includes('work'));
+  // Every bot it could hand work to, in any workspace.
+  const allBots = useFactoryBots(null);
+  // Who Save would let in, waiting on the reach confirm.
+  const [grantAsk, setGrantAsk] = useState<SaveConfirm | null>(null);
+  const repoKey = normalizeRepoKey(bot.repo?.repoKey);
+  const whoSaveLetsIn = (): SaveConfirm | null => saveConfirm(base.askers, form.askers, {
+    repoKey, repoChanged: !!form.repoFolder, trustedCount: trusted?.length ?? 0,
+  });
 
-  const save = async () => {
+  // `confirmed`: the confirm's key; a save whose additions changed since asks again.
+  const save = async (confirmed?: string) => {
     const plan = settingsSave(bot, base, form, startingJob, t);
     if (!plan.ok) { setError(plan.error); return; }
+    const ask = plan.patch.askers !== undefined || plan.patch.repoFolder ? whoSaveLetsIn() : null;
+    if (ask && ask.key !== confirmed) { setGrantAsk(ask); return; }
+    setGrantAsk(null);
     setSaving(true);
     setError(null);
     try {
@@ -381,6 +422,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 <LookRows botId={bot.id} t={t} />
+                <Row label={t('botsPage.askers.title')} testId="askers">
+                  <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} />
+                </Row>
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
                   {routines.length > 0 && (
@@ -479,6 +523,22 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
             </>
           )}
         </div>
+      )}
+      {grantAsk && (
+        <AskerGrantConfirm
+          t={t}
+          botId={id}
+          botName={bot.name}
+          facts={{
+            identity: askerLabel(grantAsk, trusted?.length ?? 0, t),
+            repoKey: repoKey ?? '',
+            otherBots: allBots.filter((b) => b.bot.id !== id).length,
+            onlyMe: grantAsk.onlyMe,
+          }}
+          busy={saving}
+          onConfirm={() => void save(grantAsk.key)}
+          onCancel={() => setGrantAsk(null)}
+        />
       )}
     </section>
   );

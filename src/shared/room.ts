@@ -153,7 +153,19 @@ export type CardKind =
   | 'secret_request'  // a bot asks for a named secret (refs.secretName); [Enter] opens the modal
   | 'login_request'   // a bot asks the owner to log in (refs.url for a website)
   | 'job_changed'     // a bot's job changed (RoomCard.jobChange) with Undo
-  | 'guest';          // an outside agent's message (shared/guestBots.ts), always external
+  | 'guest'           // an outside agent's message (shared/guestBots.ts), always external
+  // Main-written, the owner's only (OWNER_ONLY_CARD_KINDS):
+  | 'access_request'; // people a bot did not let ask it (refs.accessRequestId) with Allow / Deny / Not now
+
+/** Card kinds only the owner reads: no bot reader of a room gets them
+ *  (RoomWriter's read, find, search and openCards leave them out unless the
+ *  caller is the owner's view). */
+export const OWNER_ONLY_CARD_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['access_request']);
+
+/** Whether only the owner reads this card. Pure. */
+export function isOwnerOnlyCard(card: Pick<RoomCard, 'kind'>): boolean {
+  return OWNER_ONLY_CARD_KINDS.has(card.kind);
+}
 
 /** The card kinds a bot may post with `room.post` (the rest are written by
  *  main: facts, questions via ask.person, human messages, refusals, budget,
@@ -197,6 +209,10 @@ export interface RoomCard {
     requestCardId?: string;
     /** `secret_request` card: the env name asked for (never a value). */
     secretName?: string;
+    /** `access_request` card: the first request it was written for
+     *  (main/factory/accessRequests.ts); later requests of the same bot may
+     *  join it, each naming the card. */
+    accessRequestId?: string;
     /** Main-written, on a Finished / Stopped pointer card written where the
      *  owner asked for work that ran in a thread no conversation opened
      *  (Handoff.askedIn): the pointer links that thread without tying it to

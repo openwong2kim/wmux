@@ -450,7 +450,7 @@ describe('kindLabel', () => {
   const ALL: Record<CardKind, true> = {
     fact: true, dispatch: true, status: true, triage: true, verdict: true, report: true, plan: true, proposal: true, opinion: true,
     question: true, human: true, refusal: true, budget: true, approval: true, routine: true, secret_request: true, login_request: true,
-    job_changed: true, guest: true,
+    job_changed: true, guest: true, access_request: true,
   };
 
   it.each(['en', 'ko', 'pl', 'zh'] as const)('names every card kind in %s, never by its key', (locale) => {

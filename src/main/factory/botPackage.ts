@@ -15,6 +15,7 @@
 // write, with its triggers and budget and no repository, then offers each
 // skill on its own tainted approval card. Nothing is ticked.
 
+import { isDefaultAskers } from '../../shared/botAskers';
 import { randomUUID } from 'node:crypto';
 import { BOT_TEMPLATES, HERMES_BOT_ENGINE, isHermesEngine, normalizeBotJob, normalizeBotName, type BotEngine, type BotProfile, type BotTemplate } from '../../shared/bot';
 import { connectorsForBot, CONNECTOR_NAME_RE, type Connector } from '../../shared/botConnector';
@@ -58,7 +59,7 @@ function keyIn(text: string, where: string, storedSecret?: (text: string) => boo
 /** The document an export writes, and what its preview shows; or why it
  *  cannot be exported. Pure. */
 export function buildBotPackage(
-  bot: Pick<BotProfile, 'id' | 'name' | 'job' | 'template' | 'engine' | 'triggers' | 'budget' | 'recipe' | 'avatar' | 'workerAgent' | 'googleRules' | 'repo'>,
+  bot: Pick<BotProfile, 'id' | 'name' | 'job' | 'template' | 'engine' | 'triggers' | 'budget' | 'recipe' | 'avatar' | 'workerAgent' | 'googleRules' | 'repo' | 'askers'>,
   skills: ReadonlyArray<{ name: string; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }>,
   library: readonly Connector[],
   checks: { cardFits?: (files: { content: string; references: Array<{ name: string; content: string }> }) => boolean; storedSecret?: (text: string) => boolean } = {},
@@ -69,6 +70,8 @@ export function buildBotPackage(
   if (bot.workerAgent) notIncluded.push("Its workers' engine");
   if (bot.repo) notIncluded.push('Its repository');
   if (bot.googleRules?.length) notIncluded.push('Its Gmail and Calendar rules');
+  // A bot added from the file follows the trusted authors.
+  if (!isDefaultAskers(bot.askers)) notIncluded.push('Who can ask it (a bot added from the file follows the trusted authors)');
   notIncluded.push('Its notes and conversations');
   notIncluded.push('Its limits (a bot added from the file takes the defaults)');
   const outSkills: BotPackageSkill[] = [];

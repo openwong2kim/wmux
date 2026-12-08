@@ -411,7 +411,8 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
       )}
       <div className="wmux-bots-prose break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
       {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
-      {body && !editing && (
+      {/* An access request's body is the phone's line; here its rows say it. */}
+      {body && !editing && card.kind !== 'access_request' && (
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
@@ -454,7 +455,9 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   // An outside agent the owner let in (shared/guestBots.ts): always named,
   // always marked external.
   const guest = card.kind === 'guest';
-  const showName = guest || group || (!!ctx.selfBot && !!botId && botId !== ctx.selfBot);
+  // wmux's access request names its author (wmux), as a guest's card does.
+  const access = card.kind === 'access_request';
+  const showName = guest || access || group || (!!ctx.selfBot && !!botId && botId !== ctx.selfBot);
   const name = human ? t('room.actor.you')
     : guest ? t('botsPage.guest.author', { name: card.guest?.name ?? t('botsPage.guest.unnamed') })
     : actorLabel(card.actor, t, ctx.bots, ctx.actors);
@@ -467,7 +470,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   const question = card.kind === 'question' && !ctx.readOnly;
   // An approval card always shows its request's state (answers only while
   // the bots run); a plan or proposal its answers while it waits.
-  const answers = !human && ((!ctx.readOnly && waiting) || card.kind === 'approval');
+  const answers = !human && ((!ctx.readOnly && waiting) || card.kind === 'approval' || access);
   const line = human && card.id in ctx.sent ? deliveryLine(ctx.sent[card.id], ctx.bots, t, ctx.started.has(card.id), ctx.actors) : null;
   const linked = linkedThread(card);
   const chip = (id: ThreadId) => <ThreadChip threadId={id} t={t} onPick={(th) => ctx.onThread(card.workspaceId, th)} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} />;

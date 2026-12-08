@@ -59,6 +59,7 @@
 
 import type { BotEngine, BotProfile, BotStatus, BotWorkerAgent } from '../../../shared/bot';
 import type { BotWorkerAgentOption } from '../../../shared/botWorkerAgent';
+import type { BotAskers } from '../../../shared/botAskers';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import type { BotsPlanConsent, ClaudeAuthMode } from '../../../shared/factorySettings';
 import type { OwnerWorkflowCancelRequest, OwnerWorkflowCancelResult, OwnerWorkflowReadResult, OwnerWorkflowRequest } from '../../../shared/botWorkflow';
@@ -110,6 +111,9 @@ export type BotProfilePatch = Partial<Pick<BotProfile, 'name' | 'enabled' | 'tem
   /** A picked folder: main makes it the bot's repository as Add bot does. */
   repoFolder?: string;
   budget?: Partial<Omit<BotProfile['budget'], 'maxTurnsPerHour'>> & { maxTurnsPerHour?: number | null };
+  /** Who can ask the bot (shared/botAskers.ts); null puts it back on the
+   *  default. */
+  askers?: BotAskers | null;
   /** With `enabled: true` on a bot added from a file: sent only by the
    *  first turn-on confirm, which listed what wakes it. */
   fromFileConfirmed?: true;

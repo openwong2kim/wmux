@@ -33,6 +33,7 @@ import { useStore } from '../../stores';
 import { ProposalAnswers, useWorkspaceNames } from './CardAnswers';
 import { ApprovalAnswers } from './ApprovalAnswers';
 import { OwnerRequestAnswers } from './OwnerRequestAnswers';
+import { AccessRequestAnswers } from './AccessRequestAnswers';
 import type { RoomsApi } from '../../hooks/useRoomSync';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -244,6 +245,7 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
             <ProposalAnswers card={card} workspaceId={workspaceId} t={t} api={roomsBridge === undefined ? roomsApi() : roomsBridge} />
           )}
           {card.kind === 'approval' && <ApprovalAnswers card={card} t={t} />}
+          {card.kind === 'access_request' && <AccessRequestAnswers card={card} t={t} />}
           <OwnerRequestAnswers card={card} t={t} />
           {openQuestion && loaded && (
             <p data-card-question-waiting className="mt-1 text-[11px] text-[var(--text-muted)]">{t('room.question.waiting')}</p>

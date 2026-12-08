@@ -1729,6 +1729,28 @@ const electronAPI = {
       const r = resp?.ok === true ? resp.result : undefined;
       return { ok: false, code: typeof r?.code === 'string' ? r.code : 'failed', message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
     },
+    // Access requests (renderer/components/Room/accessRequestsStore.ts):
+    // the asks bots dropped because of who asked, and the owner's answer.
+    access: {
+      list: async (): Promise<{ ok: true; requests: import('../shared/botAskers').AccessRequestView[]; overflow: Record<string, number> } | { ok: false; message: string }> => {
+        const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'access.list', {})) as { ok?: unknown; result?: { ok?: unknown; requests?: unknown; overflow?: unknown; message?: unknown }; error?: unknown } | null;
+        if (resp?.ok !== true || resp.result?.ok !== true || !Array.isArray(resp.result.requests)) {
+          return { ok: false, message: typeof resp?.result?.message === 'string' ? resp.result.message : typeof resp?.error === 'string' ? resp.error : 'access requests are not available' };
+        }
+        const overflow = resp.result.overflow && typeof resp.result.overflow === 'object' ? resp.result.overflow as Record<string, number> : {};
+        return { ok: true, requests: resp.result.requests as import('../shared/botAskers').AccessRequestView[], overflow };
+      },
+      decide: async (id: string, decision: 'allow' | 'deny' | 'dismiss'): Promise<{ ok: boolean; code?: string; message?: string }> => {
+        const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'access.decide', { id, decision })) as { ok?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown }; error?: unknown } | null;
+        if (resp?.ok !== true) return { ok: false, message: typeof resp?.error === 'string' ? resp.error : 'the answer was not sent' };
+        if (resp.result?.ok === true) return { ok: true };
+        return {
+          ok: false,
+          ...(typeof resp.result?.code === 'string' ? { code: resp.result.code } : {}),
+          message: typeof resp.result?.message === 'string' ? resp.result.message : 'refused',
+        };
+      },
+    },
     // Bot secrets and logins (renderer/components/Room/botSecrets.ts): names
     // and use come back, never a value.
     secrets: {

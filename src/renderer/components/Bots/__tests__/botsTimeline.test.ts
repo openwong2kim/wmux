@@ -51,6 +51,15 @@ describe('buildTimeline', () => {
     expect(kinds).toEqual(['day', 'message', 'day', 'message']);
   });
 
+  it('shows an access request as its own message, never folded into the system lines around it', () => {
+    const s1 = card({ at: T0, actor: { kind: 'system' }, kind: 'fact', threadId: 'dm:b1' });
+    const access = card({ at: T0 + 1, actor: { kind: 'system' }, kind: 'access_request', threadId: 'dm:b1', state: 'open' });
+    const s2 = card({ at: T0 + 2, actor: { kind: 'system' }, kind: 'fact', threadId: 'dm:b1' });
+    const items = buildTimeline(entries([s1, access, s2]), { waits: never }).filter((i) => i.kind !== 'day' && i.kind !== 'new');
+    expect(items.map((i) => i.kind)).toEqual(['system', 'message', 'system']);
+    expect(items[1].kind === 'message' && items[1].card.id).toBe(access.id);
+  });
+
   it('divides days and merges consecutive system cards of one thread, never across threads', () => {
     const s1 = card({ at: T0, actor: { kind: 'system' }, kind: 'fact', threadId: 'task:t1' });
     const s2 = card({ at: T0 + 1, actor: { kind: 'system' }, kind: 'refusal', threadId: 'task:t1' });

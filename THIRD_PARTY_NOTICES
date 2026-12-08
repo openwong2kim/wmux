@@ -21194,6 +21194,13 @@ Adapted from its source at commit 0d01757c8:
   around settings rows and the suggestion list with Start and Dismiss,
   redrawn in the wmux bot settings rows and chat foot. wmux file:
   src/renderer/components/Bots/BotLookAround.tsx.
+- From src/shared/bots/bot-access-reach.ts (botAccessGrantFacts,
+  botAccessConfirm, botAccessAdvice) and src/shared/bots/bot-access-copy.ts:
+  the confirm before someone may ask a bot, its rows, tier line and
+  advice, retargeted onto what a turn an issue or a PR started can do in
+  wmux. wmux files: the asker part of src/shared/botReach.ts and
+  src/renderer/components/Bots/AskerGrantConfirm.tsx (it carries a
+  header naming its source).
 - At commit f44bf463 (a later one than above), from
   src/renderer/src/components/activity/inbox/activity-inbox-order.ts
   and activity-inbox-entry-state.ts: the activity inbox's order (to-dos

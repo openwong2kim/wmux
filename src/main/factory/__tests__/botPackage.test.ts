@@ -37,6 +37,14 @@ describe('export', () => {
     expect(read(text)).toMatchObject({ ok: true });
   });
 
+  it('leaves a bot\'s own Who can ask out of the file, and says so', () => {
+    const askers = { mode: 'these' as const, people: [{ identity: 'github.com/carol', repoKey: 'github.com/acme/app', at: 1 }] };
+    const built = buildBotPackage(bot({ askers }), [], library);
+    expect(built.ok && JSON.stringify(built.doc)).not.toContain('carol');
+    expect(built.preview.notIncluded).toContain('Who can ask it (a bot added from the file follows the trusted authors)');
+    expect(buildBotPackage(bot(), [], library).preview.notIncluded.some((l) => l.startsWith('Who can ask'))).toBe(false);
+  });
+
   it('refuses a saved secret, and leaves out what an import would drop', () => {
     const secret = buildBotPackage(bot({ job: 'The deploy password is hunter2-zebra.' }), [], library, { storedSecret: (t) => t.includes('hunter2') });
     expect(secret.preview.refusal).toMatch(/Its job holds a key or a saved secret/);
