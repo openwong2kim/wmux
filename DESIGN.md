@@ -998,11 +998,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   muted; a folded one is a chevron toggle. An item sits in one group only:
   closed in Closed, snoozed in Snoozed, stale in Stale, else by status;
   empty groups are not drawn. Each group shows five rows, then a muted
-  "Show N more". A row is the title in 13px and one 11px muted line: the
-  status word, "· what it waits on", and on a stale row "· No change in N
-  days", the days it has sat (stale after 5, 15 for Planned). Colour sits on the status word only (Needs you
-  in the needs-you text, Done green, the rest muted); no row fill but
-  hover. The Stale header carries a muted **Cancel all stale**, which asks
+  "Show N more". A row is the title in 13px. In a status group a second
+  11px muted line shows only what the group name doesn't say: what a
+  Waiting row waits on. In the folded groups, which mix states, the line
+  is the status word, "· what it waits on", and on a stale row "· No
+  change in N days", the days it has sat (stale after 5, 15 for Planned).
+  Colour sits on the status word only (Needs you in the needs-you text,
+  Done green, the rest muted); no row fill but hover. The Stale header carries a muted **Cancel all stale**, which asks
   in place (InlineConfirm) before it cancels them in one move. A row opens
   its **detail in the panel's place** (a back chevron in the header, the
   item's number beside it, returns to the list with its folds as they

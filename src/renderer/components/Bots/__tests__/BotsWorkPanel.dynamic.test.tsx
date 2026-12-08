@@ -131,10 +131,18 @@ it('opens from the chat head with the groups, five rows and Show N more; Closed 
   expect(container!.querySelectorAll('[data-bots-work-group="closed"] [data-bots-work-item]')).toHaveLength(0);
   await click('[data-bots-work-fold="closed"]');
   expect(container!.querySelectorAll('[data-bots-work-group="closed"] [data-bots-work-item]')).toHaveLength(1);
+  // A status group's rows don't repeat its name; a waiting row says what it waits on.
+  const row = (n: number) => q(`[data-bots-work-item="${n}"]`)!;
+  expect(row(7).textContent).toBe('Item 7');
+  expect(row(20).textContent).toBe('Item 20');
+  expect(row(21).textContent).toBe('Item 21the API key');
+  // A folded group mixes states, so each row keeps its status word.
+  expect(row(30).textContent).toBe('Item 30Done');
   await click('[data-bots-work-more="working"]');
   expect(container!.querySelectorAll('[data-bots-work-group="working"] [data-bots-work-item]')).toHaveLength(7);
-  // The status word carries the colour.
-  expect(q('[data-bots-work-group="needs_you"] [data-bots-work-status="needs_you"]')!.className).toContain('attention-text');
+  // The status word carries the colour, where a row shows it.
+  expect(q('[data-bots-work-group="needs_you"] [data-bots-work-status]')).toBeNull();
+  expect(q('[data-bots-work-group="closed"] [data-bots-work-status="done"]')!.className).toContain('accent-green');
   // The head control closes it again.
   await click('[data-bots-work-open]');
   expect(q('[data-bots-work-panel]')).toBeNull();

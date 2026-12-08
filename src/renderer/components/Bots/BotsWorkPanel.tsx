@@ -234,6 +234,9 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
       {groups.map(({ key, items: list }) => {
         const folds = FOLDED_WORK_GROUPS.has(key);
         const isOpen = !folds || unfolded.has(key);
+        // The folded groups mix states, so their rows say each one's status;
+        // a status group's rows would only repeat its name.
+        const mixed = folds;
         const { rows, more } = shownWorkRows(list, expanded.has(key));
         const groupLabel = t(`botsPage.items.group.${GROUP_KEY[key]}`);
         return (
@@ -282,11 +285,15 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
                   <li key={item.n}>
                     <button type="button" data-bots-work-item={item.n} onClick={() => onOpen(item.n)} className={`wmux-bots-work-row ${FOCUS_RING}`}>
                       <span className="block truncate text-[13px] text-[var(--text-main)]">{item.title}</span>
-                      <span className="wmux-bots-items-meta">
-                        <StatusWord status={item.status} t={t} />
-                        {item.status === 'waiting' && item.waitingOn && <span className="truncate">{`· ${item.waitingOn}`}</span>}
-                        {item.stale && <span data-bots-work-stale className="shrink-0">{`· ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
-                      </span>
+                      {mixed ? (
+                        <span className="wmux-bots-items-meta">
+                          <StatusWord status={item.status} t={t} />
+                          {item.status === 'waiting' && item.waitingOn && <span className="truncate">{`· ${item.waitingOn}`}</span>}
+                          {item.stale && <span data-bots-work-stale className="shrink-0">{`· ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
+                        </span>
+                      ) : item.status === 'waiting' && item.waitingOn && (
+                        <span className="wmux-bots-items-meta"><span className="truncate">{item.waitingOn}</span></span>
+                      )}
                     </button>
                   </li>
                 ))}
