@@ -2,6 +2,7 @@
 // cancelled ("stopped by owner") without waking their bots, running gates
 // cancelled, worker processes stopped; idempotent; the main window only.
 import * as fs from 'node:fs';
+import { __resetHandForTesting, getHandGrants } from '../handGrants';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,6 +91,19 @@ function ports(over: Partial<FactoryStopPorts> = {}) {
 }
 
 describe('stopFactoryWork', () => {
+  it('takes back the panes the owner handed the stopped bot, and only that bot\'s', async () => {
+    __resetHandForTesting();
+    const live = () => ({ live: true });
+    getHandGrants().grant({ botId: LEAD, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-a', level: 'watch' }], until: Date.now() + 30 * 60_000 }, live);
+    getHandGrants().grant({ botId: TRIAGE, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-b', level: 'watch' }], until: Date.now() + 30 * 60_000 }, live);
+    await stopFactoryWork(ports().p, { botId: LEAD });
+    expect(getHandGrants().list(LEAD)).toEqual([]);
+    expect(getHandGrants().list(TRIAGE)).toHaveLength(1);
+    await stopFactoryWork(ports().p, { off: true });
+    expect(getHandGrants().list()).toEqual([]);
+    __resetHandForTesting();
+  });
+
   it('forgets the fan-outs the stopped bot had held for a worker slot, and their queued wakes', async () => {
     const queue = new WakeQueue(wakeQueuePath(dir));
     queue.load();

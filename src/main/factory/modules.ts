@@ -27,6 +27,7 @@ import '../pipe/handlers/skill.rpc';
 import '../pipe/handlers/routine.rpc';
 import '../pipe/handlers/workerResume.rpc';
 import '../pipe/handlers/workerMessage.rpc';
+import '../pipe/handlers/handSend.rpc';
 import './botWorkflowModule';
 import './botWorkItemsModule';
 import '../pipe/handlers/memory.rpc';

@@ -25,6 +25,7 @@
 // owner lane grants it from the validated token — so the grant and the
 // "untrusted worker text" label stay in one place (ptyOwnership.ts).
 
+import { getHandGrants } from '../../factory/handGrants';
 import type { BrowserWindow } from 'electron';
 import type { RpcRouter } from '../RpcRouter';
 import { resolvePtyOwnerWorkspace, resolveSurfaceOwnerWorkspace } from '../../workspace/ptyOwnership';
@@ -127,6 +128,13 @@ export function registerDeckRpc(router: RpcRouter, getWindow: GetWindow, deps: D
       throw new Error('deck.resolvePaneRoute: missing required param "ptyId"');
     }
     const target = ptyId ? `PTY "${ptyId}"` : `surface "${surfaceId}"`;
+    // A pane the owner handed this bot, by id or tag: routed as the bot's
+    // own, so its read reaches main, which reads it in the grant's
+    // workspace (input.readScreen). Other bots' grants are not looked at.
+    if (ptyId) {
+      const handBot = botTokenBinding(token);
+      if (handBot && getHandGrants().resolve(handBot.botId, ptyId)) return { workspaceId: tokenWorkspaceId };
+    }
     // Same ownership oracle assertWorkspaceOwnsPty consults — mirror-first
     // with the renderer's live workspace tree as fallback/deny authority
     // (workspace/ptyOwnership.ts).

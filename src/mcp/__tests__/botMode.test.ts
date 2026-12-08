@@ -113,6 +113,26 @@ describe('--bot surface', () => {
     }
   });
 
+  it('terminal_read: a name of the bot\'s own workspace resolves as before; an unknown one goes to main as written (a handed pane)', async () => {
+    mockSendRpc.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'pane.resolveName') {
+        return params.name === '#own' ? { ok: true, target: { ptyId: 'pty-own', paneTag: 'own' } } : { ok: false, reason: 'not_found', error: 'no pane' };
+      }
+      if (method === 'deck.resolvePaneRoute') return { workspaceId: 'ws-bot' };
+      if (method === 'input.readScreen') return { text: 'SCREEN' };
+      throw new Error('rpc-down');
+    });
+    const client = await connect({ botRole: 'lead', token: 'tok' });
+    try {
+      await client.callTool({ name: 'terminal_read', arguments: { ptyId: '#own' } });
+      await client.callTool({ name: 'terminal_read', arguments: { ptyId: '#api' } });
+      const reads = mockSendRpc.mock.calls.filter((c) => c[0] === 'input.readScreen').map((c) => (c[1] as { ptyId?: string }).ptyId);
+      expect(reads).toEqual(['pty-own', '#api']);
+    } finally {
+      await client.close();
+    }
+  });
+
   it.each(BOT_ROLES)('%s gets the bot instructions, not the commander\'s', async (role) => {
     const client = await connect({ botRole: role, token: 'tok' });
     try {

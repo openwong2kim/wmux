@@ -85,6 +85,7 @@ import type { WakeQueue } from './wakeQueue';
 import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
+import { endHandsOnLifecycle } from './handGrants';
 import { conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, startConversation, type ConversationMarks } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
@@ -826,6 +827,12 @@ export class BotRuntime {
   }
 
   private lifecycle(botId: string, event: BotLifecycleEvent): void {
+    // Ended here, not through a port, so no module's start can skip it.
+    try {
+      endHandsOnLifecycle(botId, event);
+    } catch (err) {
+      console.warn(`[factory] bot ${botId} ${event}: hand grants not ended: ${String(err)}`);
+    }
     try {
       ports.onBotLifecycle?.(botId, event);
     } catch (err) {
@@ -1288,7 +1295,7 @@ export class BotRuntime {
     this.live.set(profile.id, live);
     // A guest's conversation of its own counts as tainted; a resumed one
     // carries its record's marks (none recorded: unknown).
-    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS);
+    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, { fresh: !opts.ephemeral && !saved });
     return { ok: true, live };
   }
 

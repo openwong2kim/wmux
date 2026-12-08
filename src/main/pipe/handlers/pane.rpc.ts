@@ -1,4 +1,5 @@
 import { isHostedCaller, hostedBindingOf } from '../../../shared/rpc';
+import { getHandGrants } from '../../factory/handGrants';
 import { RetryableRpcError } from '../RetryableRpcError';
 import { parsePluginAgentSnapshot, parsePluginAllAgentSnapshot } from '../../../shared/pluginAgentState';
 import type { BrowserWindow } from 'electron';
@@ -284,9 +285,17 @@ export function registerPaneRpc(
    * tell "no such name" from "wmux is unreachable". Resolution grants nothing:
    * callers route the returned ids through their usual authorization.
    */
-  router.register('pane.resolveName', async (params) => {
+  router.register('pane.resolveName', async (params, ctx?: RpcContext) => {
     const name = params['name'];
     if (typeof name !== 'string') throw new Error('pane.resolveName: "name" must be a string');
+    // A bot's own hand grants answer first: the tag it was handed names
+    // that pane, whatever another pane is called now.
+    if (ctx?.bot) {
+      const handed = getHandGrants().resolve(ctx.bot.botId, name.trim());
+      if (handed && name.trim().startsWith('#')) {
+        return { ok: true, target: { ptyId: handed.pane.ptyId, paneTag: handed.pane.tag ?? '', workspaceId: handed.grant.workspaceId } };
+      }
+    }
     // A malformed scope must not widen to every workspace (fleet.triage's rule).
     const rawScope = params['workspaceId'];
     if (rawScope !== undefined && typeof rawScope !== 'string') {

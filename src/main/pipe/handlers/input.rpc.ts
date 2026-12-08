@@ -86,6 +86,9 @@ import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, type Pe
 import { eventBus } from '../../events/EventBus';
 import { isRemoteTaskId } from '../../../shared/a2aRemote';
 import { taskSignedIn } from '../../factory/wakeTaint';
+import { getHandGrants, getHandReads } from '../../factory/handGrants';
+import { conversationTainted, markConversation } from '../../factory/conversationMarks';
+import type { HandedPane } from '../../../shared/botHand';
 import { hasRedactedSecrets, redactStoredSecrets } from '../../factory/secretRedaction';
 import type { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { STOP_KEYS, nothingToStopMessage } from '../../../shared/stopKeys';
@@ -628,6 +631,25 @@ const SECRET_CONTEXT_ROWS = 64;
  * across the tail's top edge is masked as one value. Any other read goes to
  * the renderer as it is (RpcRouter still masks a bot's result).
  */
+/**
+ * A bot read pane `ptyId`: the hand-read record keeps it, so a drive send
+ * goes only to the one pane its conversation has read. A handed pane's
+ * text is from a terminal the owner runs, so reading it taints the
+ * conversation (a drive send to that same pane stays allowed, HandReads).
+ */
+/** The id a read is recorded under when the pane it came from is not named. */
+const UNNAMED_PANE_READ = '(unnamed pane)';
+
+/** Whether a renderer read answered screen text (not an error). */
+function screenTextOf(read: unknown): boolean {
+  return !!read && typeof read === 'object' && typeof (read as { text?: unknown }).text === 'string' && !('error' in read);
+}
+
+function noteBotRead(botId: string, ptyId: string, handed: boolean): void {
+  getHandReads().note(botId, ptyId, { handed, taintedNow: conversationTainted(botId) });
+  if (handed) markConversation(botId, 'tainted', { handRead: true });
+}
+
 async function readScreenFor(getWindow: GetWindow, params: Record<string, unknown>, forBot: boolean): Promise<unknown> {
   if (!forBot || !hasRedactedSecrets() || params['full_scrollback'] === true) {
     return sendToRenderer(getWindow, 'input.readScreen', params);
@@ -2629,6 +2651,30 @@ export function registerInputRpc(
     // Whatever pane text a bot reads carries the untrusted label.
     const botLabel: Record<string, unknown> = bot ? { untrusted: true, untrustedNote: BOT_PANE_UNTRUSTED_NOTE } : {};
 
+    // A pane the owner handed this bot (handGrants.ts), by id or tag: read in
+    // the grant's workspace, and only while the pane's agent is the one it
+    // was handed with. Looked up before any lane, so a handed pane is always
+    // counted as one.
+    if (bot && typeof p['ptyId'] === 'string' && p['ptyId'].length > 0) {
+      const handed = getHandGrants().resolve(bot.botId, p['ptyId']);
+      if (handed) {
+        await assertHandAgentHolds(handed.pane, handed.grant.grantId);
+        // Taken back while the agent was checked: not handed any more.
+        if (getHandGrants().lookup(bot.botId, handed.pane.ptyId)?.grant.grantId !== handed.grant.grantId) {
+          throw new Error('input.readScreen: that pane is no longer handed to you');
+        }
+        const read = await readScreenFor(getWindow, { ...p, ptyId: handed.pane.ptyId, workspaceId: handed.grant.workspaceId }, true);
+        // Taken back while the screen was read: its text is not returned.
+        if (getHandGrants().lookup(bot.botId, handed.pane.ptyId)?.grant.grantId !== handed.grant.grantId) {
+          throw new Error('input.readScreen: that pane is no longer handed to you');
+        }
+        // Only text that came back counts as read (a pane moved out of the
+        // grant's workspace answers an error and is not read).
+        if (screenTextOf(read)) noteBotRead(bot.botId, handed.pane.ptyId, true);
+        return withLabel(read, botLabel);
+      }
+    }
+
     if (typeof p['ptyId'] === 'string' && p['ptyId'].length > 0) {
       const access = await assertCallerMayAccessPty(
         getWindow,
@@ -2638,7 +2684,9 @@ export function registerInputRpc(
         bot ? botTaskLane(bot) : taskOwnerLane(p, ctx),
       );
       if (access.lane !== 'task-owner') {
-        return withLabel(await readScreenFor(getWindow, p, !!bot), botLabel);
+        const read = await readScreenFor(getWindow, p, !!bot);
+        if (bot && screenTextOf(read)) noteBotRead(bot.botId, p['ptyId'], false);
+        return withLabel(read, botLabel);
       }
       // What a signed-in task's worker shows is what it read with the
       // owner's sign-in: no bot reads that pane. Its result reaches the bot
@@ -2653,6 +2701,7 @@ export function registerInputRpc(
         ...p,
         workspaceId: access.taskWorkspaceId,
       }, !!bot);
+      if (bot && screenTextOf(read)) noteBotRead(bot.botId, p['ptyId'], false);
       return withLabel(read, untrustedLabel(access));
     }
 
@@ -2665,9 +2714,27 @@ export function registerInputRpc(
         : undefined;
     if (readPtyId) {
       await assertCallerMayAccessPty(getWindow, readPtyId, callerWs, 'input.readScreen', undefined);
+      if (bot && screenTextOf(result)) noteBotRead(bot.botId, readPtyId, false);
+    } else if (bot && screenTextOf(result)) {
+      // Text from a pane that did not say which: it counts as another pane.
+      noteBotRead(bot.botId, UNNAMED_PANE_READ, false);
     }
     return withLabel(result, botLabel);
   });
+
+  /** A handed pane is read only while its agent is the one it was handed
+   *  with: another one ends that pane's grant. A shell pane (no agent at
+   *  grant time) holds until it closes. */
+  async function assertHandAgentHolds(pane: HandedPane, grantId: string): Promise<void> {
+    if (!pane.incarnationId) return;
+    const dc = getDaemonClient?.();
+    const state = dc?.isConnected ? await dc.getAgentState(pane.ptyId, { timeoutMs: 1_000 }).catch(() => null) : null;
+    if (!state) throw new Error('input.readScreen: the handed pane\'s agent could not be read right now; try again');
+    if (state.incarnationId !== pane.incarnationId) {
+      getHandGrants().endPane(pane.ptyId, 'agent_changed', grantId);
+      throw new Error('input.readScreen: the agent in that pane changed, so it is no longer handed to you');
+    }
+  }
 
   /**
    * terminal.readEvents — return structured OSC 133 prompt/command events

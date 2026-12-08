@@ -113,6 +113,8 @@ import { registerComputerRpc } from './pipe/handlers/computer.rpc';
 import { resolvePtyOwnerWorkspace } from './workspace/ptyOwnership';
 import { createFanoutCallerSubmit } from './deck/fanoutCallerSubmit';
 import { setWorkerPaneSubmit } from './factory/workerReportNudge';
+import { setHandPaneSubmit } from './pipe/handlers/handSend.rpc';
+import { getHandGrants } from './factory/handGrants';
 import { COMPUTER_ABORT_ACCELERATOR, createComputerService, disposeComputerUse, registerComputerUseIpc } from './computer';
 import { createComputerConsentRequester } from './computer/computerConsent';
 import type { ComputerService } from './computer/ComputerService';
@@ -1381,6 +1383,10 @@ const fanoutCallerSubmit = createFanoutCallerSubmit({
 });
 // A factory worker's report reminder and a resumed worker's message
 // (factory/workerReportNudge.ts): the gated submit, held while someone types.
+// A bot's message to a pane the owner handed it (factory/handSend.ts): the
+// same gated submit, aimed at the agent session it was handed with.
+setHandPaneSubmit((ptyId, text, { guardKey, expectIncarnation }) =>
+  inputRpc.gatedSubmit(ptyId, text, null, { waitQuiet: true, deadlineAt: Date.now() + 120_000, guardKey, expectIncarnation }));
 setWorkerPaneSubmit(async (ptyId, text, guardKey) =>
   (await inputRpc.gatedSubmit(ptyId, text, null, { waitQuiet: true, deadlineAt: Date.now() + 120_000, ...(guardKey ? { guardKey } : {}) })).ok === true);
 // Check the sender like the other main-window handlers: these answer the
@@ -2951,7 +2957,14 @@ app.on('ready', async () => {
     onInstall: async (client) => {
       daemonClient = client;
       // A pane's agent process ended: what main stored to type into it is dropped.
-      client.on('session:agentProcessExit', ({ sessionId }: { sessionId: string }) => inputRpc.agentEnded(sessionId));
+      client.on('session:agentProcessExit', ({ sessionId }: { sessionId: string }) => {
+        inputRpc.agentEnded(sessionId);
+        // The agent a pane was handed with is gone: that pane's grant ends.
+        getHandGrants().endPaneAgent(sessionId);
+      });
+      // A closed pane leaves its hand grant.
+      client.on('session:died', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
+      client.on('session:destroyed', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
       console.log('[Main] Connected to wmux-daemon (auth verified)');
       // Each pane's last refused tool call (agents/toolRefusals.ts), as this client holds it.
       setToolRefusalSource((ptyId) => client.toolRefusalOf(ptyId));
