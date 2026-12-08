@@ -18,12 +18,18 @@ vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
 
 const BOT = { workspaceId: 'ws-bot', botId: 'bot-0a1b2c3d', role: 'lead' as const };
 const OTHER = { workspaceId: 'ws-bot', botId: 'bot-0a1b2c3e', role: 'lead' as const };
-const PANE_OWNERS: Record<string, string> = { 'pty-own': 'ws-bot', 'pty-api': 'ws-dev', 'pty-logs': 'ws-dev' };
+const PANE_OWNERS: Record<string, string> = { 'pty-own': 'ws-bot', 'pty-task': 'ws-task', 'pty-api': 'ws-dev', 'pty-logs': 'ws-dev' };
+/** An open task the bot started: its worker's pane is pty-task. */
+const TASK = { id: 't-1', ownerWorkspaceId: 'ws-bot', taskWorkspaceId: 'ws-task', status: 'working', dispatch: { origin: { kind: 'bot', botId: 'bot-0a1b2c3d' } } };
 
 let incarnation = 'inc-1';
 
 function wire(): RpcRouter {
-  const ledger = { list: () => [], findByTaskWorkspace: () => null, get: () => null } as unknown as TaskLedger;
+  const ledger = {
+    list: (f: { ownerWorkspaceId?: string } = {}) => (f.ownerWorkspaceId === undefined || f.ownerWorkspaceId === TASK.ownerWorkspaceId ? [TASK] : []),
+    findByTaskWorkspace: (ws: string) => (ws === TASK.taskWorkspaceId ? TASK : null),
+    get: (id: string) => (id === TASK.id ? TASK : null),
+  } as unknown as TaskLedger;
   const daemon = {
     isConnected: true,
     getAgentState: async (ptyId: string) => (ptyId === 'pty-api' ? { agentName: 'claude', incarnationId: incarnation } : null),
@@ -100,17 +106,17 @@ describe('input.readScreen — a handed pane', () => {
     expect((await read(router, { ptyId: '#api' })).ok).toBe(true);
     expect(conversationTainted(BOT.botId)).toBe(true);
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', true)).toEqual({ ok: true });
-    // Reading a pane of its own workspace counts too.
-    expect((await read(router, { ptyId: 'pty-own' })).ok).toBe(true);
+    // Reading a worker's pane counts too.
+    expect((await read(router, { ptyId: 'pty-task' })).ok).toBe(true);
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', true)).toEqual({ ok: false, code: 'read_other_pane' });
   });
 
-  it('a read of the active pane (no ptyId) is recorded under the pane it resolved to', async () => {
+  it('a bot reads no other pane of its workspace and not the active pane; a refused read records nothing', async () => {
     hand('drive');
     const router = wire();
-    expect((await read(router, {})).ok).toBe(true);
-    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
-    expect(getHandReads().mayDrive(BOT.botId, 'pty-own', false)).toEqual({ ok: true });
+    expect((await read(router, {})).ok).toBe(false);
+    expect((await read(router, { ptyId: 'pty-own' })).ok).toBe(false);
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: true });
   });
 
   it('a new agent in the pane ends that pane\'s grant and refuses the read', async () => {
@@ -139,8 +145,8 @@ describe('input.readScreen — a handed pane', () => {
   it('a resumed conversation keeps what it read; only a fresh one clears it', async () => {
     hand('drive');
     const router = wire();
-    // An own-workspace read does not taint, but it counts.
-    expect((await read(router, { ptyId: 'pty-own' })).ok).toBe(true);
+    // A worker's pane read does not taint, but it counts.
+    expect((await read(router, { ptyId: 'pty-task' })).ok).toBe(true);
     endConversation(BOT.botId);
     startConversation(BOT.botId, { tainted: false, signedIn: false });
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
@@ -154,14 +160,9 @@ describe('input.readScreen — a handed pane', () => {
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
   });
 
-  it('text from a read that names no pane counts as another pane; an error read of a handed pane counts as nothing', async () => {
+  it('an error read of a handed pane counts as nothing', async () => {
     hand('drive');
     const router = wire();
-    sendToRendererMock.mockImplementationOnce(async () => ({ text: 'SOMETHING' }));
-    expect((await read(router, {})).ok).toBe(true);
-    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
-
-    startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
     sendToRendererMock.mockImplementationOnce(async () => ({ error: 'not in workspace' }));
     await read(router, { ptyId: '#api' });
     expect(conversationTainted(BOT.botId)).toBe(false);

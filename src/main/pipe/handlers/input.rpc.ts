@@ -637,8 +637,8 @@ const SECRET_CONTEXT_ROWS = 64;
  * text is from a terminal the owner runs, so reading it taints the
  * conversation (a drive send to that same pane stays allowed, HandReads).
  */
-/** The id a read is recorded under when the pane it came from is not named. */
-const UNNAMED_PANE_READ = '(unnamed pane)';
+/** What a bot is told for a pane outside its read scope. */
+const BOT_READ_SCOPE = 'input.readScreen: a bot reads the panes of the workers it started and the panes its owner handed it; name one of those by its id or #tag';
 
 /** Whether a renderer read answered screen text (not an error). */
 function screenTextOf(read: unknown): boolean {
@@ -2684,9 +2684,10 @@ export function registerInputRpc(
         bot ? botTaskLane(bot) : taskOwnerLane(p, ctx),
       );
       if (access.lane !== 'task-owner') {
-        const read = await readScreenFor(getWindow, p, !!bot);
-        if (bot && screenTextOf(read)) noteBotRead(bot.botId, p['ptyId'], false);
-        return withLabel(read, botLabel);
+        // A bot reads its own workers' panes and the panes its owner handed
+        // it, not every pane of its workspace.
+        if (bot) throw new Error(BOT_READ_SCOPE);
+        return withLabel(await readScreenFor(getWindow, p, false), botLabel);
       }
       // What a signed-in task's worker shows is what it read with the
       // owner's sign-in: no bot reads that pane. Its result reaches the bot
@@ -2705,7 +2706,9 @@ export function registerInputRpc(
       return withLabel(read, untrustedLabel(access));
     }
 
-    const result = await readScreenFor(getWindow, p, !!bot);
+    // No pane named: the active pane, never a bot's to read.
+    if (bot) throw new Error(BOT_READ_SCOPE);
+    const result = await readScreenFor(getWindow, p, false);
     const readPtyId =
       result !== null &&
       typeof result === 'object' &&
@@ -2714,10 +2717,6 @@ export function registerInputRpc(
         : undefined;
     if (readPtyId) {
       await assertCallerMayAccessPty(getWindow, readPtyId, callerWs, 'input.readScreen', undefined);
-      if (bot && screenTextOf(result)) noteBotRead(bot.botId, readPtyId, false);
-    } else if (bot && screenTextOf(result)) {
-      // Text from a pane that did not say which: it counts as another pane.
-      noteBotRead(bot.botId, UNNAMED_PANE_READ, false);
     }
     return withLabel(result, botLabel);
   });
