@@ -326,3 +326,88 @@ describe('plain secret grants', () => {
     }
   });
 });
+
+describe('a known key shape typed into an argument, the URL or an env value', () => {
+  const GHP = `ghp_${'x'.repeat(36)}`;
+  const SK = `sk-${'y'.repeat(40)}`;
+  const GLPAT = `glpat-${'z'.repeat(24)}`;
+  const local = (over: Partial<NonNullable<ConnectorDraft['stdio']>> = {}): ConnectorDraft => ({
+    name: 'files', transport: 'stdio', stdio: { command: 'npx', args: ['-y', 'srv'], env: {}, ...over }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'all' }, enabled: true,
+  });
+  const remote = (url: string) => draft({ secrets: [], remote: { url, headers: {} } });
+
+  it('refuses each field kind, naming the field', async () => {
+    expect(await saveConnector({ connector: local({ args: ['-y', `--token=${GHP}`] }) }, deps))
+      .toMatchObject({ ok: false, code: 'invalid', field: 'args', message: 'Argument 2 looks like a key. Add it under Keys instead, so it is stored encrypted.' });
+    expect(await saveConnector({ connector: remote(`https://api.example.com/mcp?token=${GHP}`) }, deps))
+      .toMatchObject({ ok: false, field: 'url', message: 'The URL holds what looks like a key. Add it under Keys instead, so it is stored encrypted.' });
+    for (const v of [SK, GLPAT]) {
+      expect(await saveConnector({ connector: local({ env: { FOO: v } }) }, deps))
+        .toMatchObject({ ok: false, field: 'env', message: 'FOO\'s value looks like a key. Add it under Keys instead, so it is stored encrypted.' });
+    }
+    expect(store.list()).toEqual([]);
+  });
+
+  it('does not use the random rule: an api_key query and long ids pass', async () => {
+    expect((await saveConnector({ connector: remote('https://api.example.com/mcp?api_key=Q7vT2mXk9LpR4sWz8NbY3cHd') }, deps)).ok).toBe(true);
+    expect((await saveConnector({ connector: local({ args: ['--id', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6'] }) }, deps)).ok).toBe(true);
+  });
+
+  it('keeps an existing record listing and saving unchanged after an Edit; only new text is refused', async () => {
+    const old = store.save({ ...local({ args: ['-y', GHP], env: { FOO: SK } }), stdio: { command: '/usr/bin/npx', args: ['-y', GHP], env: { FOO: SK } } });
+    const oldUrl = store.save({ ...remote(`https://api.example.com/mcp?k=${GHP}`), name: 'web' });
+    if (!old.ok || !oldUrl.ok || !old.connector.stdio) throw new Error('setup');
+    const oldStdio = old.connector.stdio;
+    expect(listConnectors(deps)).toMatchObject({ ok: true, connectors: [{ name: 'files' }, { name: 'web' }] });
+    const edited = await saveConnector({ connector: { ...old.connector, purpose: 'reads files' } }, deps);
+    expect(edited).toMatchObject({ ok: true, connector: { stdio: { args: ['-y', GHP], env: { FOO: SK } } } });
+    expect((await saveConnector({ connector: { ...oldUrl.connector, purpose: 'web' } }, deps)).ok).toBe(true);
+    const added = await saveConnector({ connector: { ...old.connector, stdio: { ...oldStdio, args: ['-y', GHP, GLPAT] } } }, deps);
+    expect(added).toMatchObject({ ok: false, field: 'args', message: expect.stringContaining('Argument 3') });
+    const changedEnv = await saveConnector({ connector: { ...old.connector, stdio: { ...oldStdio, env: { FOO: GLPAT } } } }, deps);
+    expect(changedEnv).toMatchObject({ ok: false, field: 'env' });
+  });
+
+  it('never puts the value, or a slice of it, in a reply, a thrown error or a log line', async () => {
+    const mainFrame = {};
+    const webContents = { mainFrame };
+    const win = { isDestroyed: () => false, webContents } as unknown as Electron.BrowserWindow;
+    const logged: unknown[] = [];
+    const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation((...a) => { logged.push(...a); }));
+    const logStore = new ConnectorStore(path.join(dir, 'factory', 'logged.json'), { botIds: () => bots, log: (m) => logged.push(m) });
+    logStore.load();
+    const ipcDeps = { ...deps, store: () => logStore };
+    const off = registerConnectorIpc(() => win, ipcDeps);
+    const save = ipcHandlers.get(CONNECTOR_IPC.save);
+    if (!save) throw new Error('setup');
+    const cases: Array<[ConnectorDraft, string, string]> = [
+      [local({ args: [GHP] }), GHP, 'args'],
+      [remote(`https://api.example.com/mcp?token=${GHP}`), GHP, 'url'],
+      [local({ env: { FOO: SK } }), SK, 'env'],
+      [local({ env: { FOO: GLPAT } }), GLPAT, 'env'],
+    ];
+    const replies: unknown[] = [];
+    try {
+      for (const [d, v, field] of cases) {
+        let direct: unknown;
+        try {
+          direct = await saveConnector({ connector: d }, ipcDeps);
+        } catch (err) {
+          direct = { thrown: err instanceof Error ? err.message : String(err) };
+        }
+        const reply = await save({ sender: webContents, senderFrame: mainFrame }, { connector: d });
+        expect(reply).toMatchObject({ ok: false, code: 'invalid', field });
+        expect(direct).toMatchObject({ ok: false, field });
+        replies.push(direct, reply);
+        const text = JSON.stringify([direct, reply, logged.map(String)]);
+        // No slice of 6 or more characters of the value appears anywhere.
+        for (let i = 0; i + 6 <= v.length; i++) expect(text).not.toContain(v.slice(i, i + 6));
+      }
+    } finally {
+      off();
+      for (const s of spies) s.mockRestore();
+      await logStore.flush().catch(() => undefined);
+    }
+    expect(replies).toHaveLength(cases.length * 2);
+  });
+});
