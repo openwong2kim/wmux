@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
 import type { MemoryHistoryRowView } from '../../../../shared/botMemory';
-import { BotMemoryHistory, historySummary, type BotMemoryHistoryPort } from '../BotMemoryHistory';
+import { BotMemoryHistory, dayLabel, historySummary, type BotMemoryHistoryPort } from '../BotMemoryHistory';
 import { BotMemory, type BotMemoryPort } from '../BotMemory';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,6 +47,26 @@ describe('BotMemoryHistory', () => {
     expect(historySummary(t, view('b', { added: ['x'], removed: ['y'] }))).toBe('bots.memoryHistory.replaced');
     expect(historySummary(t, view('c', { kind: 'owner', removedCount: 2 }))).toBe('bots.memoryHistory.removedMany:{"count":2}');
     expect(historySummary(t, view('d', { kind: 'tidy', added: ['m'], removed: ['a', 'b'] }))).toBe('bots.memoryHistory.tidied:{"count":3}');
+  });
+
+  it('counts a change whose notes are partly no longer kept, rather than misname it', () => {
+    expect(historySummary(t, view('e', { added: ['B'], unresolved: 1 }))).toBe('bots.memoryHistory.changedMany:{"count":2}');
+  });
+
+  it('starts Yesterday at the previous local midnight, across a clock change', () => {
+    // March 8, 2026 is 23 hours long in New York: 24 hours back from March
+    // 9 is March 7, 23:00.
+    const tz = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      const now = new Date(2026, 2, 9, 12, 0);
+      expect(dayLabel(t, new Date(2026, 2, 8, 0, 30).getTime(), now)).toBe('bots.memoryHistory.yesterday');
+      expect(dayLabel(t, new Date(2026, 2, 7, 23, 30).getTime(), now)).not.toBe('bots.memoryHistory.yesterday');
+      expect(dayLabel(t, new Date(2026, 2, 9, 0, 0).getTime(), now)).toBe('bots.memoryHistory.today');
+    } finally {
+      if (tz === undefined) delete process.env.TZ;
+      else process.env.TZ = tz;
+    }
   });
 
   it('shows the empty state', async () => {

@@ -50,12 +50,13 @@ export function setBotMemoryHistoryPort(next: BotMemoryHistoryPort | null): void
   port = next;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function dayLabel(t: T, at: number, now: Date): string {
+/** The day a change is listed under. Yesterday starts at the previous local
+ *  midnight, never 24 hours back, so a clock change keeps calendar days. */
+export function dayLabel(t: T, at: number, now: Date): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
   if (at >= today) return t('bots.memoryHistory.today');
-  if (at >= today - DAY_MS) return t('bots.memoryHistory.yesterday');
+  if (at >= yesterday) return t('bots.memoryHistory.yesterday');
   return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
@@ -69,6 +70,9 @@ export function historySummary(t: T, r: MemoryHistoryRowView): string {
   const removed = r.removed.length + (r.removedCount ?? 0);
   if (r.kind === 'tidy') return t('bots.memoryHistory.tidied', { count: added + removed + r.unresolved });
   if (r.kind === 'undo') return t('bots.memoryHistory.undid');
+  // A note whose text is no longer kept could be on either side: the
+  // specific words could misname the change, so it is counted instead.
+  if (r.unresolved > 0) return t('bots.memoryHistory.changedMany', { count: added + removed + r.unresolved });
   if (added === 1 && removed === 1) return t('bots.memoryHistory.replaced');
   if (added > 0 && removed > 0) return t('bots.memoryHistory.changedMany', { count: added + removed });
   if (added > 0) return added === 1 ? t('bots.memoryHistory.added') : t('bots.memoryHistory.addedMany', { count: added });
