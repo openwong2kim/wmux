@@ -183,7 +183,6 @@ export default defineConfig({
     // Electron Forge is still building main and preload, instead of waiting
     // for the window to ask. Vite follows each file's static imports, so the
     // entry is enough.
-    // WMUX_DEV_NO_WARMUP=1 turns it off, for scripts/bench-dev-start.mjs.
-    warmup: process.env.WMUX_DEV_NO_WARMUP === '1' ? undefined : { clientFiles: ['./src/renderer/index.tsx'] },
+    warmup: { clientFiles: ['./src/renderer/index.tsx'] },
   },
 });
