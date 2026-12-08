@@ -1288,7 +1288,7 @@ export class BotRuntime {
     this.live.set(profile.id, live);
     // A guest's conversation of its own counts as tainted; a resumed one
     // carries its record's marks (none recorded: unknown).
-    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS);
+    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, { fresh: !opts.ephemeral && !saved });
     return { ok: true, live };
   }
 

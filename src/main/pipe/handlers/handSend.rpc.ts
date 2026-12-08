@@ -21,6 +21,7 @@ import { getHandGrants, getHandReads } from '../../factory/handGrants';
 import { deliverHandSend, type HandSendPorts } from '../../factory/handSend';
 import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceFactsFeed';
 import { turnOnOwnerWords } from './routine.rpc';
+import { callerPaneRunsBypass } from '../../worktask/fanoutInheritedMode';
 
 type HandSubmit = HandSendPorts['submit'];
 
@@ -40,7 +41,8 @@ export function handWakeVerdict(botId: string): ReturnType<HandSendPorts['wake']
   if (runningWakeTainted(botId) || conversationSignedIn(botId)) {
     return { ok: false, code: 'tainted', message: 'this turn carries outside text, so it sends nothing to a pane' };
   }
-  if (turnOnOwnerWords(botId)) return { ok: true };
+  // The owner's own message, an answered handoff, or the owner's Run.
+  if (turnOnOwnerWords(botId) || item.reason.kind === 'manual') return { ok: true };
   if (item.reason.kind === 'routine' && getRoutineStore()?.get(item.reason.routineId)?.author === 'owner') return { ok: true };
   return { ok: false, code: 'not_owner_words', message: 'only your owner\'s own words, or a routine your owner wrote, may send to a pane' };
 }
@@ -143,15 +145,25 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
           const entry = readWorkspaceAutonomyEntry(workspaceId);
           return !!entry?.mode && entry.mode !== 'off' && entry.approvalPress === true;
         },
+        paneWorkspace: (ptyId) => hostDeps.resolvePtyWorkspace(ptyId),
+        bypass: (ptyId) => {
+          const dc = hostDeps.getDaemonClient();
+          return dc?.isConnected ? callerPaneRunsBypass(ptyId, (method, params) => dc.rpc(method, params)) : Promise.resolve(false);
+        },
         submit: (ptyId, text, opts): Promise<GatedSubmitResult> => submit(ptyId, text, opts),
       };
     },
   });
   let off: (() => void) | null = null;
   let offIpc: (() => void) | null = null;
+  let sweepTimer: ReturnType<typeof setInterval> | null = null;
   return {
     start() {
       offIpc = registerHandIpc(hostDeps);
+      // Ends fire at their time, not only at the next use, so the window's
+      // who-drives marker goes when the grant does.
+      sweepTimer = setInterval(() => getHandGrants().sweep(), 15_000);
+      sweepTimer.unref?.();
       // The bots switch going off ends every grant.
       off = onFactorySettingsChanged(() => {
         if (!getFactorySettings().enabled) getHandGrants().endAll('bots_off');
@@ -160,6 +172,8 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
     dispose() {
       off?.();
       off = null;
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = null;
       offIpc?.();
       offIpc = null;
       getHandGrants().endAll('bots_off');

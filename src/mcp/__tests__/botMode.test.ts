@@ -113,18 +113,21 @@ describe('--bot surface', () => {
     }
   });
 
-  it('terminal_read sends a pane tag to main as written: main resolves it within the bot\'s handed panes', async () => {
-    mockSendRpc.mockImplementation(async (method: string) => {
+  it('terminal_read: a name of the bot\'s own workspace resolves as before; an unknown one goes to main as written (a handed pane)', async () => {
+    mockSendRpc.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'pane.resolveName') {
+        return params.name === '#own' ? { ok: true, target: { ptyId: 'pty-own', paneTag: 'own' } } : { ok: false, reason: 'not_found', error: 'no pane' };
+      }
       if (method === 'deck.resolvePaneRoute') return { workspaceId: 'ws-bot' };
       if (method === 'input.readScreen') return { text: 'SCREEN' };
       throw new Error('rpc-down');
     });
     const client = await connect({ botRole: 'lead', token: 'tok' });
     try {
+      await client.callTool({ name: 'terminal_read', arguments: { ptyId: '#own' } });
       await client.callTool({ name: 'terminal_read', arguments: { ptyId: '#api' } });
-      expect(mockSendRpc.mock.calls.map((c) => c[0])).not.toContain('pane.resolveName');
-      const read = mockSendRpc.mock.calls.find((c) => c[0] === 'input.readScreen');
-      expect(read?.[1]).toMatchObject({ ptyId: '#api' });
+      const reads = mockSendRpc.mock.calls.filter((c) => c[0] === 'input.readScreen').map((c) => (c[1] as { ptyId?: string }).ptyId);
+      expect(reads).toEqual(['pty-own', '#api']);
     } finally {
       await client.close();
     }

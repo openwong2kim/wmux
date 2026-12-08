@@ -8,8 +8,8 @@
 // A grant is made, extended and taken back from the wmux window only
 // (BOT_HAND_IPC, the main-window sender), lives in main's memory, and ends
 // at the first of: take back, its end time, the pane closing, the pane's
-// agent changing, the bot going off, parked, stopped or deleted, the bots
-// switch going off, or an app restart.
+// agent changing, the owner stopping the bot's work, the bot being
+// disabled, parked or deleted, the bots switch going off, or an app restart.
 import { neutralName } from './typedLineName';
 
 export type HandLevel = 'watch' | 'drive';
@@ -21,8 +21,6 @@ export const HAND_LIMITS = {
   PANES_MAX: 16,
   /** Characters of one pane_send text, after control characters are dropped. */
   TEXT_MAX: 2_000,
-  /** The owner's goal for the kickoff. */
-  GOAL_MAX: 4_000,
   /** Sends a grant's log keeps (newest kept). */
   LOG_MAX: 50,
   /** The longest a grant may run from now; there is no "forever". */
@@ -83,7 +81,6 @@ export interface HandGrantRequest {
   /** `tag`: the pane's `#tag` as the window shows it, if any. */
   panes: Array<{ ptyId: string; level: HandLevel; tag?: string }>;
   until: number;
-  goal?: string;
 }
 
 export type HandRefusalCode =

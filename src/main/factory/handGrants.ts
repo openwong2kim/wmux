@@ -73,9 +73,6 @@ export class HandGrants {
       return refuse('invalid_argument', `hand 1 to ${HAND_LIMITS.PANES_MAX} panes`);
     }
     if (!handUntilValid(r.until, now)) return refuse('invalid_argument', 'the end time must be between a minute and a day from now');
-    if (r.goal !== undefined && (typeof r.goal !== 'string' || r.goal.length > HAND_LIMITS.GOAL_MAX)) {
-      return refuse('invalid_argument', `the goal is at most ${HAND_LIMITS.GOAL_MAX} characters`);
-    }
     this.sweep();
     const panes: HandedPane[] = [];
     const seen = new Set<string>();
@@ -235,7 +232,9 @@ interface ReadRecord {
 /**
  * Per bot conversation: every pane it read (own-workspace, task and handed
  * panes alike), whether a handed read tainted it, and whether anything else
- * did. Ends with the conversation (endConversation).
+ * did. It outlives a session that ends and is resumed (the resumed
+ * conversation still holds what it read) and is cleared only when a fresh
+ * conversation starts. A guest's conversation of its own adds to it.
  */
 export class HandReads {
   private readonly byBot = new Map<string, ReadRecord>();
@@ -277,7 +276,7 @@ export class HandReads {
     if (r) r.otherTaint = true;
   }
 
-  /** The bot's conversation ended: its record goes. */
+  /** The bot started a fresh conversation: the old one's record goes. */
   endConversation(botId: string): void {
     this.byBot.delete(botId);
   }

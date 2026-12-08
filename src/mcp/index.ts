@@ -1846,9 +1846,11 @@ server.tool(
   `Read the recent text from a terminal: by default the last ${DEFAULT_READ_TAIL_LINES} lines, which is the recent screen plus enough history to judge an agent's latest turn. Omit ptyId for the active terminal. The bound is deliberate — escalate on purpose, not by reflex: widen with tail_lines (e.g. 800), and only as a last resort pull the whole backlog with full_scrollback. rowsBelowCursor counts returned lines below the cursor; if the app has exited they may be stale. For structured command boundaries / exit codes use terminal_read_events instead.`,
   TERMINAL_READ_SHAPE,
   async ({ ptyId, tail_lines, full_scrollback }) => {
-    // A bot names panes the owner handed it by tag; main resolves those
-    // within its own grants (pane.resolveName is not a bot's to call).
-    const ref = BOT_ROLE !== undefined && ptyId !== undefined && classifyPaneRef(ptyId) !== 'id' ? ptyId.trim() : await resolvePtyRef(ptyId, paneNameRpc);
+    // A name the bot's own workspace does not know may be a pane the owner
+    // handed it: main resolves that within the bot's grants.
+    const ref = BOT_ROLE !== undefined && ptyId !== undefined && classifyPaneRef(ptyId) !== 'id'
+      ? await resolvePtyRef(ptyId, paneNameRpc).catch(() => ptyId.trim())
+      : await resolvePtyRef(ptyId, paneNameRpc);
     const route = await resolveTerminalRouteBound(ref);
     const params: Record<string, unknown> = { workspaceId: route.workspaceId };
     if (route.ptyId) params.ptyId = route.ptyId;

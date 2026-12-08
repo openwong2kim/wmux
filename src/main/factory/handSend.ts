@@ -7,7 +7,8 @@
 // the Enter it asks again whether the grant, the bot and the conversation
 // still allow it (a take-back in between stops it there). A pane whose
 // workspace lets automation answer approvals takes no drive send, and an
-// approval or trust prompt on screen refuses it (the delivery gate).
+// approval or trust prompt on screen refuses it (the delivery gate), and so
+// does an agent wmux can tell runs with its permission prompts bypassed.
 //
 // Who may send: the bot that holds the grant, in a wake that came clean
 // (no outside text), on the owner's own words or a routine the owner wrote,
@@ -38,6 +39,11 @@ export interface HandSendPorts {
   conversationTainted: (botId: string) => boolean;
   /** Whether the workspace lets automation answer approvals. */
   approvalPress: (workspaceId: string) => boolean;
+  /** The workspace that holds the pane now (null: none, or unknown). */
+  paneWorkspace: (ptyId: string) => Promise<string | null>;
+  /** Whether the pane's agent runs with its permission prompts bypassed,
+   *  as far as wmux can tell from its launch (unknown: false). */
+  bypass: (ptyId: string) => Promise<boolean>;
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -82,9 +88,19 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
       ? 'this conversation has read another pane, so it sends only to that one; ask your owner to start a new conversation'
       : 'this conversation has taken in outside text, so it sends nothing to a pane');
   }
+  // A pane moved out of the workspace it was handed in leaves its grant.
+  if ((await ports.paneWorkspace(pane.ptyId).catch(() => null)) !== grant.workspaceId) {
+    log(false, 'not_handed');
+    ports.grants.endPane(pane.ptyId, 'pane_closed');
+    return refuse('not_handed', 'that pane is no longer in the workspace it was handed in');
+  }
   if (ports.approvalPress(grant.workspaceId)) {
     return refused('drive_refused', 'that pane\'s workspace lets automation answer approvals, so no bot types into it');
   }
+  if (await ports.bypass(pane.ptyId).catch(() => false)) {
+    return refused('drive_refused', 'the agent in that pane runs with its permission prompts bypassed, so no bot types into it');
+  }
+  // No await between this check and inFlight.add below.
   if (inFlight.has(pane.ptyId)) return refused('busy', 'a message to that pane is still being delivered; wait for it');
 
   // Asked again right before the paste and right before the Enter.

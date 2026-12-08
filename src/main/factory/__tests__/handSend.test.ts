@@ -27,6 +27,8 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     wake: () => ({ ok: true }),
     conversationTainted: () => false,
     approvalPress: () => false,
+    bypass: async () => false,
+    paneWorkspace: async () => 'ws-dev',
     submit,
     ...over,
   };
@@ -60,6 +62,12 @@ describe('deliverHandSend', () => {
     expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_authorized' });
     r = rig({ wake: () => ({ ok: false, code: 'not_owner_words', message: 'a timer woke you' }) });
     expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_owner_words' });
+    const m = rig({ paneWorkspace: async () => 'ws-auto' });
+    expect(await deliverHandSend(m.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_handed' });
+    expect(m.grants.lookup(A, 'pty-api')).toBeNull();
+    const b = rig({ bypass: async (id) => id === 'pty-api' });
+    expect(await deliverHandSend(b.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'drive_refused' });
+    expect(b.submit).not.toHaveBeenCalled();
     r = rig({ approvalPress: (ws) => ws === 'ws-dev' });
     expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'drive_refused' });
     expect(r.submit).not.toHaveBeenCalled();

@@ -11,7 +11,7 @@ import type { PTYManager } from '../../../pty/PTYManager';
 import type { DaemonClient } from '../../../DaemonClient';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { __resetHandForTesting, getHandGrants, getHandReads } from '../../../factory/handGrants';
-import { __resetConversationMarksForTesting, conversationTainted, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationTainted, endConversation, markConversation, startConversation } from '../../../factory/conversationMarks';
 
 const { sendToRendererMock } = vi.hoisted(() => ({ sendToRendererMock: vi.fn() }));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
@@ -124,5 +124,28 @@ describe('input.readScreen — a handed pane', () => {
     expect(getHandGrants().lookup(BOT.botId, 'pty-api')).toBeNull();
     // Its other pane stays handed.
     expect(getHandGrants().lookup(BOT.botId, 'pty-logs')).not.toBeNull();
+  });
+
+  it('read P in one turn, send P in the next clean turn: allowed; another taint after it stops Drive', async () => {
+    hand('drive');
+    const router = wire();
+    expect((await read(router, { ptyId: '#api' })).ok).toBe(true);
+    // The next turn: the conversation carries the handed read's mark only.
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', conversationTainted(BOT.botId))).toEqual({ ok: true });
+    // A later wake with outside text marks the conversation itself.
+    markConversation(BOT.botId, 'tainted');
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', conversationTainted(BOT.botId))).toEqual({ ok: false, code: 'tainted' });
+  });
+
+  it('a resumed conversation keeps what it read; only a fresh one clears it', async () => {
+    hand('drive');
+    const router = wire();
+    // An own-workspace read does not taint, but it counts.
+    expect((await read(router, { ptyId: 'pty-own' })).ok).toBe(true);
+    endConversation(BOT.botId);
+    startConversation(BOT.botId, { tainted: false, signedIn: false });
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
+    startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: true });
   });
 });

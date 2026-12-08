@@ -49,7 +49,6 @@ describe('HandGrants.grant', () => {
       { panes: [{ ptyId: 'pty-gone', level: 'watch' }] },
       { until: r.now() + 10_000 },
       { until: r.now() + 25 * 3_600_000 },
-      { goal: 'x'.repeat(HAND_LIMITS.GOAL_MAX + 1) },
     ]) {
       expect(r.g.grant(r.req(over), r.agentOf).ok, JSON.stringify(over).slice(0, 60)).toBe(false);
     }

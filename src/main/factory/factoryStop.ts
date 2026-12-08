@@ -43,6 +43,7 @@
 // processes were confirmed gone are counted, and a turn that could not be
 // interrupted or a gate that could not be cancelled makes the stop partial.
 
+import { getHandGrants } from './handGrants';
 import type { LedgerEntry } from '../../shared/ledger';
 import type { LedgerListFilter, LedgerUpdateInput, LedgerUpdateResult } from '../../daemon/ledger/TaskLedger';
 import { markStoppedByOwner, unmarkStoppedByOwner } from '../deck/fanoutCallerNotify';
@@ -361,6 +362,14 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
   let loadingFailures = 0;
   // Failures that were only a pane left running, and why one was (#2388).
   const leftRunning: { count: number; reason: string | null } = { count: 0, reason: null };
+
+  // 0. Panes the owner handed the stopped bots are taken back (handGrants.ts).
+  try {
+    if (scope.botId !== undefined) getHandGrants().endBot(scope.botId, 'bot_off');
+    else getHandGrants().endAll(off ? 'bots_off' : 'bot_off');
+  } catch (err) {
+    log(`[factory] hand grants not ended on stop: ${String(err)}`);
+  }
 
   // 1. Turns first: the wake is marked stopped at once (no further launch
   //    passes the fan-out check), then interrupted; a task its fan-out was

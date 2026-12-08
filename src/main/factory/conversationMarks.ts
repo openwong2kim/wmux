@@ -45,21 +45,23 @@ const marks = new Map<string, ConversationMarks>();
  *  read as signed-in for that wake only, never saved (holdSignedInForWake). */
 const heldForWake = new Set<string>();
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
-/** The hand-read record (handGrants.ts HandReads): told when a conversation
- *  starts or ends, and of every taint that is not a handed read's own. */
+/** The hand-read record (handGrants.ts HandReads): told when a fresh
+ *  conversation starts, and of every taint that is not a handed read's own. */
 let handHooks: { otherTaint: (botId: string) => void; reset: (botId: string) => void } | null = null;
 
-/** A conversation starts (or is resumed) for `botId`. */
-export function startConversation(botId: string, init: ConversationMarks): void {
+/** A conversation starts (or is resumed) for `botId`. `fresh`: a new
+ *  conversation of the bot's own (not a resumed one, not a guest's), the
+ *  only start that clears what the hand-read record holds: a resumed
+ *  conversation still has in it what it read before. */
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
-  handHooks?.reset(botId);
+  if (opts.fresh) handHooks?.reset(botId);
 }
 
 /** The bot's conversation ended. */
 export function endConversation(botId: string): void {
   marks.delete(botId);
   heldForWake.delete(botId);
-  handHooks?.reset(botId);
 }
 
 /** The bot's running wake may carry a signed-in task's data but cannot be
