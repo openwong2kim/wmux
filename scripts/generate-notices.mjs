@@ -867,7 +867,19 @@ const BORROWED_SOURCES = [
       '  the visit until its time moves) and its rule that a to-do is answered,\n' +
       '  never read or cleared. Retargeted onto marks main keeps per item key,\n' +
       '  with archive and snooze. wmux file: src/shared/inbox.ts (it carries a\n' +
-      '  header naming its source).',
+      '  header naming its source).\n' +
+      '- At commit 99b48372 (a later one than above), from\n' +
+      '  src/shared/bot-tool-paste.ts, src/shared/mcp/mcp-add-command-paste.ts,\n' +
+      '  src/shared/mcp/agent-mcp-config-entry.ts, src/shared/bot-tools.ts,\n' +
+      '  src/shared/source-control/ai/generation/commit-message-prompt.ts and\n' +
+      '  src/shared/shell/launch/command-environment.ts: reading a pasted MCP\n' +
+      '  server config (an mcpServers block or entry, claude and codex mcp add\n' +
+      '  lines, a URL or a start command) by each CLI\'s own rules, refusing\n' +
+      '  what it cannot carry, and naming a server from its host or package.\n' +
+      '  Retargeted onto drafts of owner-reviewed bot connections, with values\n' +
+      '  for keys kept apart. wmux file: src/shared/connectorPaste.ts, and its\n' +
+      '  test cases from src/shared/bot-tool-paste.test.ts (both carry a header\n' +
+      '  naming their source).',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');
