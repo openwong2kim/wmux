@@ -65,6 +65,14 @@ describe('the workflow', () => {
     expect(doc.jobs.rerun.steps).toHaveLength(1);
   });
 
+  it('reads the run again right before the rerun and sends it only while the run is on its first attempt', () => {
+    const before = script.indexOf('rerun-failed-jobs');
+    const recheck = script.indexOf('now.run_attempt !== 1');
+    expect(recheck).toBeGreaterThan(0);
+    expect(recheck).toBeLessThan(before);
+    expect(script.match(/rerun-failed-jobs/g)).toHaveLength(1);
+  });
+
   it('names jobs that exist in CI', () => {
     const ci = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
     expect(ci).toContain(`name: ${CORE}`);

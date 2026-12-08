@@ -75,5 +75,14 @@ jobs:
           }
           const verdict = decide(attempt, jobs);
           console.log(`run ${runId} attempt ${attempt}: ${verdict.rerun ? 'rerun' : 'no rerun'} (${verdict.why})`);
-          if (verdict.rerun) await api(`/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' });
+          if (verdict.rerun) {
+            // Someone may have rerun the run since: the request names no
+            // attempt, so it is sent only while the run is still on its first.
+            const now = await api(`/actions/runs/${runId}`);
+            if (now.run_attempt !== 1 || now.status !== 'completed') {
+              console.log(`run ${runId} is now on attempt ${now.run_attempt} (${now.status}): no rerun`);
+            } else {
+              await api(`/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' });
+            }
+          }
           JS
