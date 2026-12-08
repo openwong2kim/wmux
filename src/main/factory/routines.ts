@@ -63,7 +63,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
-import { WAKE_LIMITS, type WakeItem } from '../../shared/wake';
+import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
 export const ROUTINES_FILENAME = 'routines.json';
@@ -552,11 +552,14 @@ export class RoutineStore {
 
   /** The owner runs a routine of `botId` now (with `ownerOnly`, only one
    *  they wrote): its wake is queued like a slot's (and checked like one
-   *  when it runs). */
+   *  when it runs). Refused while a wake of that routine is still queued,
+   *  parked or running, so a repeated call starts one run. */
   runNow(botId: string, routineId: unknown, opts: { ownerOnly?: boolean } = {}): RoutineResult {
     if (typeof routineId !== 'string' || !ROUTINE_ID_RE.test(routineId)) return bad('routineId is not a routine id');
     const r = this.routines.find((x) => x.id === routineId);
     if (!r || r.botId !== botId || (opts.ownerOnly === true && r.author !== 'owner')) return { ok: false, code: 'not_found', message: `no routine ${routineId} of yours for this bot` };
+    // Before the done check: a one-time routine run now is done at once.
+    if (this.hasLiveWake(r)) return { ok: false, code: 'already_running', message: 'this routine is already queued or running; run it again once that run ends' };
     if (r.state === 'done') return bad('this one-time routine is done; give it a new time first');
     if (r.state === 'paused') return bad('this routine is paused; resume it first');
     const bot = this.botOf(r.botId);
@@ -573,6 +576,20 @@ export class RoutineStore {
     }
     this.changed([r.botId]);
     return { ok: true, routine: publicCopy(r) };
+  }
+
+  /** Whether a wake of `r` is queued, parked with its bot or running. A
+   *  queue that cannot list its wakes reads as none. */
+  private hasLiveWake(r: StoredRoutine): boolean {
+    try {
+      const q = this.deps.wakes();
+      if (!q?.list) return false;
+      const live: readonly WakeState[] = ['queued', 'parked', 'running'];
+      return q.list({ botId: r.botId, states: live }).some((w) => live.includes(w.state) && w.reason.kind === 'routine' && w.reason.routineId === r.id);
+    } catch (err) {
+      this.log(`routine ${r.id}: wakes not listed: ${String(err)}`);
+      return false;
+    }
   }
 
   /** A done one-time routine is history, not a routine the bot keeps. */

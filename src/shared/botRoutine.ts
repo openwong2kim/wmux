@@ -143,4 +143,6 @@ export interface RoutineOwnerSetParams {
 
 export type RoutineResult =
   | { ok: true; routine: BotRoutine }
-  | { ok: false; code: 'not_authorized' | 'invalid_argument' | 'not_found' | 'too_many' | 'not_started' | 'not_implemented'; message: string };
+  | { ok: false; code: 'not_authorized' | 'invalid_argument' | 'not_found' | 'too_many' | 'not_started' | 'not_implemented'; message: string }
+  /** Run now while a wake of that routine is still queued, parked or running. */
+  | { ok: false; code: 'already_running'; message: string };
