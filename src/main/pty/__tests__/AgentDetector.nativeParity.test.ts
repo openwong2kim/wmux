@@ -1,4 +1,4 @@
-// The native row scan (line_scan.rs, `line-scan-v1`) against the TS split it
+// The native row scan (line_scan.rs, `line-scan-v2`) against the TS split it
 // stands in for. Every detector the AgentDetector test files make here is four:
 // the native scan and the TS split fed what the test feeds, and the two again
 // fed each read cut at seeded random points. After every call the pairs must
@@ -22,7 +22,11 @@ import './AgentDetector.trustedIdentity.test';
 import './AgentDetector.qwen.test';
 import './AgentDetector.hintTail.test';
 
-const native = nativeLineScanCritical();
+/** Run against the native scan: the core offers it, and the run did not ask for the TS split (WMUX_DETECTOR_SCAN=ts). */
+function nativeRun(): ReturnType<typeof nativeLineScanCritical> {
+  return process.env.WMUX_DETECTOR_SCAN === 'ts' ? null : nativeLineScanCritical();
+}
+const native = nativeRun();
 
 /** mulberry32: seeded, so a failure replays. */
 function rng(seed: number): () => number {
@@ -114,7 +118,8 @@ vi.mock('../AgentDetector', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../AgentDetector')>();
   const Real = mod.AgentDetector;
   // Asked here: the imports above load this module before the file's body runs.
-  if (!(await import('../agentDetectorNative')).nativeLineScanCritical()) return mod;
+  // A run that asked for the TS split gets the real detector, unwrapped.
+  if (process.env.WMUX_DETECTOR_SCAN === 'ts' || !(await import('../agentDetectorNative')).nativeLineScanCritical()) return mod;
   let seed = 0x9a11;
 
   /** Four detectors: what the test feeds (native, ts), and each read cut at random (native, ts). */
@@ -135,9 +140,13 @@ vi.mock('../AgentDetector', async (importOriginal) => {
 
     constructor(options: ConstructorParameters<typeof RealDetector>[0] = {}) {
       super(options);
-      if ((this as unknown as { lineScan: unknown }).lineScan === null) throw new Error('the parity detector did not get the native path');
+      // One test may ask for the TS split for its own detector (a run that
+      // asks for it gets no parity detectors): then all four are TS.
+      if ((this as unknown as { lineScan: unknown }).lineScan === null && process.env.WMUX_DETECTOR_SCAN !== 'ts') {
+        throw new Error('the parity detector did not get the native path');
+      }
       this.ts = make(Real, options, 'ts');
-      this.cutNative = make(Real, options, 'native');
+      this.cutNative = make(Real, options, process.env.WMUX_DETECTOR_SCAN === 'ts' ? 'ts' : 'native');
       this.cutTs = make(Real, options, 'ts');
       this.logs = [record(this), record(this.ts), record(this.cutNative), record(this.cutTs)];
       this.next = rng(seed++);

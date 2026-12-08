@@ -9,10 +9,27 @@ export interface TerminalPty extends IPty {
   readonly backend?: 'node' | 'rust';
   readonly pendingInputBytes?: number;
   onInputDrain?: (listener: () => void) => { dispose(): void };
-  onNativeData?: (listener: (chunk: NativeOutputChunk) => void) => { dispose(): void };
+  /**
+   * A chunk is disposed once its listeners return, unless one of them calls
+   * `keep`: it returns true to the first caller only, which then owns the
+   * chunk and disposes it itself, exactly once.
+   */
+  onNativeData?: (listener: (chunk: NativeOutputChunk, keep: () => boolean) => void) => { dispose(): void };
   dispose?: () => void;
   /** Names the session in this PTY's log lines; set by its owner (absent: the pid). */
   label?: string;
+  /**
+   * Stop reading output while any named reason holds it, so a producer that
+   * outpaces its reader blocks in its own write. pause()/resume() are the
+   * reason 'flow' (XON/XOFF); a viewer holds under its own name. A release
+   * only drops its own reason; the child's exit drops them all.
+   */
+  hold?(reason: string): void;
+  release?(reason: string): void;
+  /** Whether any reason holds the output now. */
+  readonly outputHeld?: boolean;
+  /** How long the native reader has waited on output nobody took (held or not yet read), in ms. */
+  readonly readerBlockedMs?: number;
 }
 const backends = new WeakMap<IPty, 'node' | 'rust'>();
 export const ptyBackend = (pty: IPty): 'node' | 'rust' => backends.get(pty) ?? 'node';
@@ -86,12 +103,13 @@ class RustPty implements TerminalPty {
   private readonly transport: NativeTransport;
   private readonly decoder = new StringDecoder('utf8');
   private readonly data = new Set<(data: string) => void>();
-  private readonly nativeData = new Set<(chunk: NativeOutputChunk) => void>();
+  private readonly nativeData = new Set<(chunk: NativeOutputChunk, keep: () => boolean) => void>();
   readonly onNativeData?: TerminalPty['onNativeData'];
   private readonly exit = new Set<(event: { exitCode: number; signal?: number }) => void>();
   private readonly drain = new Set<() => void>();
   private scheduled = false;
-  private paused = false;
+  /** The reasons output is not read (see TerminalPty.hold); empty: reading. */
+  private readonly holds = new Set<string>();
   private ended = false;
   /** Input the native queue refused, oldest first; flushed on the writer thread's wakes. */
   private readonly queued: Buffer[] = [];
@@ -213,8 +231,20 @@ class RustPty implements TerminalPty {
     if (this.ended) return false;
     return this.transport.setParentWindow?.(handle) ?? false;
   }
-  pause(): void { this.paused = true; }
-  resume(): void { this.paused = false; this.wake(); }
+  pause(): void { this.hold('flow'); }
+  resume(): void { this.release('flow'); }
+  // A core with `transport-holds-v1` keeps the reasons itself; `holds` stays empty then.
+  hold(reason: string): void {
+    if (this.ended) return;
+    if (this.transport.hold) this.transport.hold(reason);
+    else this.holds.add(reason);
+  }
+  release(reason: string): void {
+    const last = this.transport.release ? this.transport.release(reason) : this.holds.delete(reason) && this.holds.size === 0;
+    if (last) this.wake();
+  }
+  get outputHeld(): boolean { return this.transport.held ?? this.holds.size > 0; }
+  get readerBlockedMs(): number | undefined { return this.transport.readerBlockedMs; }
   kill(signal?: string): void {
     if (this.ended) return;
     const number = signal === undefined ? undefined : os.constants.signals[signal as keyof typeof os.constants.signals];
@@ -231,13 +261,15 @@ class RustPty implements TerminalPty {
     this.flushInput();
     let result: Omit<ReturnType<NativeTransport['read']>, 'data'> & { data?: Buffer };
     let chunk: NativeOutputChunk | undefined;
+    // Set once a listener takes the chunk (onNativeData's `keep`): it disposes it then.
+    let kept = false;
     let bytesRead = 0;
     try {
       if (this.transport.readChunk) {
-        const read = this.transport.readChunk(this.paused);
+        const read = this.transport.readChunk(this.holds.size > 0);
         chunk = read.chunk; bytesRead = read.bytesRead;
         result = read;
-      } else result = this.transport.read(this.paused);
+      } else result = this.transport.read(this.holds.size > 0);
     }
     catch (error) {
       if (!isNativeAllocFailure(error)) { this.fail(); return; }
@@ -257,7 +289,8 @@ class RustPty implements TerminalPty {
       if (result.pendingInputBytes + this.queuedBytes < 4 * 1024 * 1024) for (const listener of this.drain) listener();
       if (chunk) {
         if (chunk.byteLength) {
-          for (const listener of this.nativeData) listener(chunk);
+          const keep = () => !kept && (kept = true);
+          for (const listener of this.nativeData) listener(chunk, keep);
           if (this.data.size) { const text = chunk.text; for (const listener of this.data) listener(text); }
         }
         // An incomplete UTF-8 read still consumed a queue entry; keep draining.
@@ -273,7 +306,7 @@ class RustPty implements TerminalPty {
       if (!isNativeAllocFailure(error)) throw error;
       console.error(`[terminal-core] PTY output session=${this.name}: ${describeNativeError(error)}`);
       this.fail(); return;
-    } finally { chunk?.dispose(); }
+    } finally { if (!kept) chunk?.dispose(); }
     // The reader gave up whenever `error` is present, an empty string included; it is
     // absent (undefined or null) only on a clean EOF.
     if (result.error != null) {
@@ -281,7 +314,8 @@ class RustPty implements TerminalPty {
       try { this.transport.kill(globalThis.process.platform === 'win32' ? undefined : os.constants.signals.SIGKILL); }
       catch { this.fail(); return; }
     }
-    if (result.childExited && this.paused) { this.paused = false; this.wake(); }
+    // The child is gone: no reason may keep its last output (and the exit behind it) unread.
+    if (result.childExited && this.holds.size) { this.holds.clear(); this.wake(); }
     if (result.exitCode != null) {
       const tail = this.decoder.end();
       if (tail) for (const listener of this.data) listener(tail);

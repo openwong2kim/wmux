@@ -3798,6 +3798,9 @@ export function registerBrowserRpc(
       // say. In shadow the old request-derived value is passed through
       // unchanged, so the rollback lever still restores the previous behaviour.
       ...(workspaceId && { workspaceId }),
+      // #3123 — the caller's terminal, only as main attested it (callerPaneOf): a tab opened in its
+      // pane keeps it in the split's terminal column. Never a request field.
+      ...((() => { const source = callerPaneOf(ctx); return source ? { sourcePtyId: source } : {}; })()),
     });
     // Whatever came back — a fresh surface, or the unclaimed one just adopted —
     // now belongs to this caller, so its unsaid calls stay on it. Never a

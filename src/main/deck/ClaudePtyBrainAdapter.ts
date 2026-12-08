@@ -36,6 +36,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getWmuxDir } from '../../daemon/config';
 import { resolveBackgroundLaunch } from '../account/backgroundLaunchAccount';
+import { trackBackgroundClaudeRun } from '../usage/idleRise';
 import { COMMANDER_MODE_ARG, COMMANDER_TOOL_SURFACE, COMMANDER_ONLY_TOOLS } from '../../shared/commanderSurface';
 import { ENV_KEYS, BRAIN_PTY_ID_PREFIX } from '../../shared/constants';
 import { mintCommanderToken, revokeCommanderToken } from './commanderTrust';
@@ -1697,7 +1698,18 @@ export class ClaudePtyBrainAdapter implements BrainAdapter {
     return `${parts.join('\n\n---\n\n')}\n\n---\n\n${text}`;
   }
 
+  /** One turn, tracked as a paneless Claude run for idle rises
+   *  (usage/idleRise.ts) until it finishes, throws or is abandoned. */
   async *send(text: string, opts: BrainSendOptions = {}): AsyncIterable<BrainEvent> {
+    const endRun = trackBackgroundClaudeRun('terminal brain');
+    try {
+      yield* this.sendTurn(text, opts);
+    } finally {
+      endRun();
+    }
+  }
+
+  private async *sendTurn(text: string, opts: BrainSendOptions): AsyncIterable<BrainEvent> {
     if (this._disposed) {
       yield { type: 'error', message: 'commander session disposed' };
       return;

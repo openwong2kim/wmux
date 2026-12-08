@@ -52,8 +52,8 @@ describe('status blink clock', () => {
 });
 
 describe('status marks in globals.css', () => {
+  // LF line endings: a Windows checkout can give the file CRLF, and the rules below span lines.
   const css = readFileSync(path.join(__dirname, '..', '..', 'styles', 'globals.css'), 'utf8')
-    // A Windows checkout (core.autocrlf) has CRLF; the rules below are written with \n.
     .replace(/\r\n/g, '\n')
     .replace(/\/\*[\s\S]*?\*\//g, '');
 

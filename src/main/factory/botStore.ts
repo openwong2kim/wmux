@@ -38,6 +38,8 @@
 // taken out of the Bots page's Archive) is dropped by an older build on its
 // next write, so after a downgrade those 1:1s show in the Archive again.
 
+import { ASKER_LIMITS, isDefaultAskers, sanitizeBotAskers } from '../../shared/botAskers';
+import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -51,6 +53,8 @@ import {
   isBotRole,
   isBotTemplate,
   normalizeBotJob,
+  botEngineGatesTools,
+  isOwnHermesEngine,
   normalizeBotName,
   storedBotName,
   templateOfRole,
@@ -202,14 +206,24 @@ function sanitizeFilter(raw: unknown): FactFilter | null {
   return out;
 }
 
-/** Well-formed triggers (fresh objects), or null when any one is malformed. */
-export function sanitizeTriggers(raw: unknown): BotTrigger[] | null {
+/** Why a bot on `engine` may not hold a grant to ask it, or null. Pure. */
+export function askerGrantRefusal(engine: BotEngine | undefined): string | null {
+  if (isOwnHermesEngine(engine)) return 'a bot on your own Hermes takes no wake but yours, so no one else can be let ask it';
+  if (!botEngineGatesTools(engine)) return 'only a bot on an engine that holds its tools back for outside messages (Claude SDK) can let others ask it';
+  return null;
+}
+
+/** Well-formed triggers (fresh objects), or null when any one is malformed.
+ *  A profile's triggers never name a Google kind (those wake only through
+ *  googleRules); a queued wake's trigger may (`wake`). */
+export function sanitizeTriggers(raw: unknown, opts: { wake?: boolean } = {}): BotTrigger[] | null {
   if (!Array.isArray(raw) || raw.length > TRIGGERS_MAX) return null;
   const out: BotTrigger[] = [];
   for (const t of raw) {
     if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const r = t as Record<string, unknown>;
-    if (!isFactKind(r.kind)) return null;
+    // A Google kind wakes only through the bot's own rules (googleRules).
+    if (!isFactKind(r.kind) || (!opts.wake && isGoogleFactKind(r.kind))) return null;
     const filter = sanitizeFilter(r.filter);
     if (!filter) return null;
     const trigger: BotTrigger = { kind: r.kind };
@@ -318,6 +332,11 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
   const triggers = sanitizeTriggers(r.triggers);
   const budget = sanitizeBudget(r.budget, DEFAULT_BOT_BUDGETS[r.role], { read: true });
   if (!name || !engine || !triggers || !budget || typeof r.enabled !== 'boolean') return null;
+  // A rule this build cannot read (a newer build's shape) is dropped; the
+  // others and the bot are kept.
+  const googleRules = r.googleRules === undefined ? undefined : sanitizeGoogleRules(r.googleRules, { read: true });
+  // A list this build cannot read is read as only the owner: never wider.
+  const askers = r.askers === undefined ? undefined : sanitizeBotAskers(r.askers, { read: true }) ?? undefined;
   const repo = r.repo === undefined ? undefined : sanitizeRepo(r.repo);
   const parked = r.parked === undefined ? undefined : sanitizeParked(r.parked);
   if (repo === null || parked === null) return null;
@@ -350,7 +369,10 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
     ...(r.firstRun === true ? { firstRun: true as const } : {}),
+    ...(r.fromFile === true && r.enabled === false ? { fromFile: true as const } : {}),
     ...(parked ? { parked } : {}),
+    ...(googleRules?.length ? { googleRules } : {}),
+    ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
   };
@@ -431,19 +453,26 @@ export interface BotCreateInput {
   budget?: unknown;
   repo?: unknown;
   enabled?: unknown;
+  /** Gmail and Calendar rules (update only; null clears them). */
+  googleRules?: unknown;
+  /** Who can ask (update only; null puts it back to the default). */
+  askers?: unknown;
   /** Settings' Add bot only (botCreate.ts); bot.create never passes it. */
   avatar?: unknown;
   /** Add bot's recipe (shared/botRecipes.ts), display only; Add bot only. */
   recipe?: unknown;
   /** The first run's bot (BotProfile.firstRun); the first run only. */
   firstRun?: unknown;
+  /** Added from a file (BotProfile.fromFile); botPackage.ts only, with
+   *  `enabled: false`. */
+  fromFile?: unknown;
 }
 
 /** The fields `update` may change (identity — id, workspace, role — never).
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'fromFileConfirmed'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -745,6 +774,7 @@ export class BotStore implements BotDirectoryApi {
       ...(hue !== undefined ? { hue } : {}),
       enabled: input.enabled ?? true,
       ...(input.firstRun === true ? { firstRun: true as const } : {}),
+      ...(input.fromFile === true && input.enabled === false ? { fromFile: true as const } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -824,7 +854,44 @@ export class BotStore implements BotDirectoryApi {
     }
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
+      // A bot added from a file is turned on only through the confirm that
+      // lists what wakes it (BotFirstOnConfirm), which says so.
+      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file: turn it on from its settings, which first lists what wakes it.');
       next.enabled = patch.enabled;
+      // Turned on: no longer a bot that has never run since its file.
+      if (patch.enabled) delete next.fromFile;
+    }
+    if (patch.googleRules !== undefined) {
+      if (patch.googleRules === null) {
+        delete next.googleRules;
+      } else {
+        const rules = sanitizeGoogleRules(patch.googleRules);
+        if (!rules) return refuse('invalid_argument', `googleRules are malformed (at most ${MAX_GOOGLE_RULES}, each naming its account)`);
+        if (rules.length > 0) next.googleRules = rules;
+        else delete next.googleRules;
+      }
+    }
+    if (patch.askers !== undefined) {
+      if (patch.askers === null) {
+        delete next.askers;
+      } else {
+        const askers = sanitizeBotAskers(patch.askers);
+        if (!askers) return refuse('invalid_argument', `askers are malformed (mode everyone-trusted, only-me or these; at most ${ASKER_LIMITS.GRANTS_MAX} grants, each host/login for a repository on that host)`);
+        if (isDefaultAskers(askers)) delete next.askers;
+        else next.askers = askers;
+      }
+    }
+    // A person granted the right to ask wakes it with outside text: only an
+    // engine that holds its tools back per call, and never My Hermes on the
+    // owner's own Hermes (it takes no wake but the owner's), may hold one.
+    const grants = (next.askers?.extra?.length ?? 0) + (next.askers?.people?.length ?? 0);
+    if (grants > 0 && (patch.askers !== undefined || patch.engine !== undefined) && askerGrantRefusal(next.engine)) {
+      return refuse('invalid_argument', askerGrantRefusal(next.engine) as string);
+    }
+    // A mail or calendar wake is handled as a guest's: only an engine that
+    // holds its tools back per call takes one.
+    if (next.googleRules?.length && !botEngineGatesTools(next.engine) && (patch.googleRules !== undefined || patch.engine !== undefined)) {
+      return refuse('invalid_argument', 'Gmail and Calendar rules need a bot on an engine that holds its tools back for outside messages (Claude SDK)');
     }
     const guestRule = this.guestRuleRefusal(next, cur);
     if (guestRule) return refuse('invalid_argument', guestRule);

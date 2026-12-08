@@ -121,6 +121,7 @@ const CAPABILITY_LABEL_KEYS: Record<string, TranslationKey> = {
   'agent.state.read.all': 'plugins.page.cap.agentStateAll',
   'pane.read': 'plugins.page.cap.paneRead',
   'terminal.read': 'plugins.page.cap.terminalRead',
+  'history.read': 'plugins.page.cap.historyRead',
 };
 
 export interface PluginPermissionLine {

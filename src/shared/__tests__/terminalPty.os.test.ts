@@ -322,6 +322,43 @@ describe('native output chunks', () => {
     expect(chunk.readBytes).not.toHaveBeenCalled(); expect(transport.read).not.toHaveBeenCalled();
     expect(transport.close).toHaveBeenCalledOnce();
   });
+  it('a chunk a listener keeps is left to it: the pump does not dispose it, the text readers still get it', async () => {
+    const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
+    chunkTransport(chunk);
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    let keep: (() => void) | undefined;
+    pty.onNativeData?.((value, k) => { expect(value).toBe(chunk); keep = k; k(); });
+    const text = vi.fn(); pty.onData(text);
+    await tick(); await tick();
+    expect(keep).toBeTypeOf('function');
+    expect(text).toHaveBeenCalledExactlyOnceWith('kept');
+    expect(chunk.dispose).not.toHaveBeenCalled();
+  });
+  it('a chunk kept by a listener that then throws is still left to it', async () => {
+    const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
+    chunkTransport(chunk);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+      const exit = vi.fn(); pty.onExit(exit);
+      // A refused copy ends only this session; the pump handles it, so nothing escapes.
+      pty.onNativeData?.((_value, keep) => { keep(); throw nativeAllocError('ALLOC_FAILED: could not allocate 4 bytes for a viewer copy'); });
+      await tick(); await tick();
+      expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: 1 });
+      expect(chunk.dispose).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
+  });
+  it('only the first listener to keep a chunk owns it', async () => {
+    const chunk = { text: 'kept', byteLength: 4, readBytes: vi.fn(), dispose: vi.fn() };
+    chunkTransport(chunk);
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    const granted: boolean[] = [];
+    pty.onNativeData?.((_value, keep) => { granted.push(keep()); });
+    pty.onNativeData?.((_value, keep) => { granted.push(keep()); });
+    await tick(); await tick();
+    expect(granted).toEqual([true, false]);
+    expect(chunk.dispose).not.toHaveBeenCalled();
+  });
   function chunkTransport(chunk: object) {
     const readChunk = vi.fn().mockReturnValueOnce({ ...idle, chunk, bytesRead: 6 }).mockReturnValue({ ...idle, bytesRead: 0 });
     vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
@@ -469,5 +506,137 @@ describe('RustPty console window owner (Windows sign-in pickers)', () => {
     wake(); await tick();
     expect(pty.setParentWindow?.(hwnd)).toBe(false);
     expect(setParentWindow).not.toHaveBeenCalled();
+  });
+});
+
+describe('RustPty output holds', () => {
+  /** The `paused` argument of each read since the last call. */
+  const reads = () => transport.read.mock.calls.splice(0).map(([paused]) => paused as boolean);
+  const spawnHeldWith = (...reasons: string[]) => {
+    const pty = spawnTerminalPty('sh', [], { handleFlowControl: true }) as TerminalPty;
+    for (const reason of reasons) pty.hold?.(reason);
+    return pty;
+  };
+
+  it('reads nothing while any reason holds, and reads again once the last one is released', async () => {
+    const pty = spawnHeldWith('viewer:a');
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+    pty.release?.('viewer:a');
+    await tick();
+    expect(pty.outputHeld).toBe(false);
+    expect(reads()).toEqual([false]);
+  });
+
+  it('keeps XON/XOFF and a viewer hold apart: neither releases the other', async () => {
+    const pty = spawnHeldWith('viewer:a');
+    pty.write('\x13'); // XOFF: the flow reason
+    pty.write('\x11'); // XON drops only the flow reason
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+    pty.write('\x13');
+    pty.release?.('viewer:a'); // the viewer lets go; XOFF still holds
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+    pty.write('\x11');
+    await tick();
+    expect(reads()).toEqual([false]);
+  });
+
+  it('a release names its own reason: another pipe\'s late release leaves this hold', async () => {
+    const pty = spawnHeldWith('viewer:new');
+    pty.release?.('viewer:old');
+    wake(); await tick();
+    expect(pty.outputHeld).toBe(true);
+    expect(reads()).toEqual([true]);
+  });
+
+  it('does not spin while held: a wake reads once and schedules nothing', async () => {
+    spawnHeldWith('viewer:a');
+    wake(); await tick(); await tick(); await tick();
+    expect(reads()).toEqual([true]);
+  });
+
+  it('clears every reason when the child exits, and delivers the last output and the exit', async () => {
+    const pty = spawnHeldWith('viewer:a', 'flow');
+    const exit = vi.fn(); pty.onExit(exit);
+    transport.read.mockReturnValueOnce({ ...idle, childExited: true })
+      .mockReturnValueOnce({ ...idle, data: Buffer.from('last'), childExited: true })
+      .mockReturnValue({ ...idle, eof: true, childExited: true, exitCode: 0 });
+    const data: string[] = []; pty.onData((text) => data.push(text));
+    wake(); await tick(); await tick(); await tick();
+    expect(reads().slice(0, 2)).toEqual([true, false]);
+    expect(data.join('')).toBe('last');
+    expect(exit).toHaveBeenCalledOnce();
+  });
+
+  it('still writes input while held', async () => {
+    const pty = spawnHeldWith('viewer:a');
+    pty.write('\x03');
+    wake(); await tick();
+    expect(transport.write).toHaveBeenCalled();
+    expect(Buffer.from(transport.write.mock.calls[0][0] as Uint8Array).toString()).toBe('\x03');
+  });
+
+  it('takes no hold after it ended', async () => {
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    transport.read.mockReturnValue({ ...idle, eof: true, childExited: true, exitCode: 0 });
+    wake(); await tick();
+    pty.hold?.('viewer:a');
+    expect(pty.outputHeld).toBe(false);
+  });
+});
+
+describe('RustPty output holds on a core that keeps them (transport-holds-v1)', () => {
+  /** The core's side, modelled: a set of reasons the reads honour themselves. */
+  let reasons: Set<string>;
+  beforeEach(() => {
+    reasons = new Set();
+    Object.assign(transport, {
+      hold: vi.fn((reason: string) => { reasons.add(reason); return true; }),
+      release: vi.fn((reason: string) => reasons.delete(reason) && reasons.size === 0),
+    });
+    Object.defineProperty(transport, 'held', { configurable: true, get: () => reasons.size > 0 });
+    Object.defineProperty(transport, 'readerBlockedMs', { configurable: true, get: () => 42 });
+  });
+  afterEach(() => {
+    const t = transport as Record<string, unknown>;
+    delete t.hold; delete t.release; delete t.held; delete t.readerBlockedMs;
+  });
+  const core = () => transport as unknown as { hold: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> };
+
+  it('hands every reason to the core, XON/XOFF included, and never pauses a read itself', async () => {
+    const pty = spawnTerminalPty('sh', [], { handleFlowControl: true }) as TerminalPty;
+    pty.hold?.('viewer:a');
+    pty.write('\x13');
+    expect(core().hold.mock.calls.map(([reason]) => reason)).toEqual(['viewer:a', 'flow']);
+    expect(pty.outputHeld).toBe(true);
+    wake(); await tick();
+    expect(transport.read.mock.calls.map(([paused]) => paused)).toEqual([false]);
+  });
+
+  it('reads again only when the core reports the last reason released', async () => {
+    const pty = spawnTerminalPty('sh', [], { handleFlowControl: true }) as TerminalPty;
+    pty.hold?.('viewer:a');
+    pty.pause();
+    transport.read.mockClear();
+    pty.release?.('viewer:a');
+    await tick();
+    expect(transport.read).not.toHaveBeenCalled();
+    pty.resume();
+    await tick();
+    expect(transport.read).toHaveBeenCalledOnce();
+    expect(pty.outputHeld).toBe(false);
+  });
+
+  it('asks the core for no hold once ended, and reports the reader\'s wait', async () => {
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    expect(pty.readerBlockedMs).toBe(42);
+    pty.dispose?.();
+    pty.hold?.('viewer:a');
+    expect(core().hold).not.toHaveBeenCalled();
   });
 });

@@ -18,6 +18,7 @@ import { SettingsSection, useOwnedDialog } from './SettingsLayout';
 import { AccountRotationControls, RotationQuotaBit, useAccountRotation } from './AccountRotationControls';
 import RemoteRowMenu, { type RemoteRowMenuItem } from '../Remote/RemoteRowMenu';
 import { AccountVaultPanel } from './AccountVaultPanel';
+import { IdleRiseLine, latestIdleRise, useIdleRises } from './IdleRiseLine';
 import { useStore } from '../../stores';
 import {
   startAccountLogin,
@@ -548,6 +549,7 @@ export function AccountsSection(): React.ReactElement | null {
   const [usage, setUsage] = useState<Map<string, AccountUsageEntry>>(new Map());
   const pending = useSyncExternalStore(subscribeAccountLogins, getPendingAccountLogins);
   const rotation = useAccountRotation();
+  const idleRises = useIdleRises();
 
   const reload = useCallback(() => {
     const api = window.electronAPI?.accounts;
@@ -784,6 +786,11 @@ export function AccountsSection(): React.ReactElement | null {
         rotationRow={rotation.state?.rows.find((x) => x.accountId === r.id)}
       />
       <AccountMenu label={t('accounts.rowMenu', { name: r.name })} items={rowMenu(r)} />
+      {/* An idle rise: its own full-width line under the row, from the name column on.
+          Only accounts with a usage trail (Claude) ever have records. */}
+      {latestIdleRise(idleRises[r.id], Date.now()) && (
+        <span className="min-w-0" style={{ gridColumn: '2 / -1' }}><IdleRiseLine records={idleRises[r.id]} /></span>
+      )}
     </div>
     {tokenPanel === r.id && (
       <TokenSignInPanel row={r} onSaved={reload} onClose={() => setTokenPanel(null)} />
@@ -827,6 +834,10 @@ export function AccountsSection(): React.ReactElement | null {
       >
         <AccountRotationControls state={rotation.state} reload={rotation.reload} />
         {removeNotice && <p className="settings-note">{removeNotice}</p>}
+        {/* The default login has no row here; its idle rise gets a line of its own. */}
+        {latestIdleRise(idleRises.default, Date.now()) && (
+          <p className="settings-note"><IdleRiseLine records={idleRises.default} prefix={t('accounts.idleRiseDefault')} /></p>
+        )}
         {loaded && rows.length === 0 && !adding && (
           <p className="settings-note">{t('accounts.empty')}</p>
         )}

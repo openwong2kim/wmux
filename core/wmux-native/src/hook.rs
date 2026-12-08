@@ -299,7 +299,7 @@ fn slice_units(s: &[u16], n: usize) -> JsStr {
 // ----- stdin -----------------------------------------------------------------
 
 /// readStdin: Ok(None) for an empty body, Err for one JSON.parse rejects.
-fn read_stdin() -> Result<Option<Json>, ()> {
+pub(crate) fn read_stdin() -> Result<Option<Json>, ()> {
     let held = read_capped(std::io::stdin().lock())?;
     let text = js::decode_utf8_trimmed(&held);
     if text.is_empty() {
@@ -348,7 +348,7 @@ fn read_capped(mut input: impl Read) -> Result<Vec<u8>, ()> {
 
 /// resolveTargets: the override is one target addressed to main, with main's
 /// token; otherwise the daemon, then main.
-fn resolve_targets() -> Vec<Target> {
+pub(crate) fn resolve_targets() -> Vec<Target> {
     match targets::pipe_override() {
         Some(pipe) => targets::main_token()
             .map(|token| Target {

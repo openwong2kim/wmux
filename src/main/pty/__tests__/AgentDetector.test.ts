@@ -270,6 +270,22 @@ describe('AgentDetector', () => {
     });
   });
 
+  describe('provider-wait rows', () => {
+    it('reports Codex\'s retry row only on a Codex pane, and clears on its next status row', () => {
+      const det = new AgentDetector();
+      const cb = vi.fn();
+      det.onProviderWait(cb);
+      det.feed('• Reconnecting... 2/5 (4m 58s • esc to interrupt)\n└ Selected model is at capacity. Please try a different model.\n');
+      expect(cb).not.toHaveBeenCalled(); // no Codex gate yet
+
+      det.feed('│ >_ OpenAI Codex (v0.174.0)\n');
+      det.feed('\x1b[2m•\x1b[0m Reconnecting... 2/5 (4m 58s • esc to interrupt)\n  └ Selected model is at capacity. Please try a different model.\n');
+      expect(cb.mock.calls.at(-1)?.[0]).toMatchObject({ provider: 'codex', retry: 2, maxRetries: 5, reason: 'capacity' });
+      det.feed('• Working (5m 02s • esc to interrupt)\n');
+      expect(cb.mock.calls.at(-1)?.[0]).toBeNull();
+    });
+  });
+
   describe('shell return clears launch-owned screen evidence', () => {
     it('does not attach an old Claude question to a new launch option row', () => {
       const det = new AgentDetector();
@@ -858,7 +874,19 @@ describe('AgentDetector', () => {
     const { startup, working, replyEnd, tool, trust } = piCapture.chunks;
 
     it('takes the pane from the startup title and nothing later in the session emits', () => {
-      for (let split = 0; split <= startup.length; split++) {
+      // Every read cut across the title and 64 units around it, and every
+      // 61st elsewhere. A cut at each of the ~3,200 offsets built ~3,200
+      // detectors, each opening its own native row scanner, which took 5-7 s
+      // on a loaded CI runner, past the 5 s unit timeout. The rest of the
+      // screen is CUP rows and SGR; AgentDetector.nativeParity.test.ts feeds
+      // the same reads cut at seeded random points.
+      const titleStart = startup.indexOf('\u001b]0;');
+      const titleEnd = startup.indexOf('\u0007', titleStart) + 1;
+      expect(titleStart).toBeGreaterThan(0);
+      const splits = new Set([0, startup.length]);
+      for (let split = Math.max(0, titleStart - 64); split <= Math.min(startup.length, titleEnd + 64); split++) splits.add(split);
+      for (let split = 0; split <= startup.length; split += 61) splits.add(split);
+      for (const split of splits) {
         const det = new AgentDetector();
         const cb = vi.fn();
         det.onEvent(cb);

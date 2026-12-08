@@ -154,6 +154,7 @@ import { showsScreenReaderKeyRow } from './screenReaderKeyRow';
 import type { PhoneDecisionsConfig } from './decisionConfig';
 import { boundDecisionForm, nativeV2Answer } from './decisionForm';
 import { sanitizeNewPackages, type NewPackageNote } from './installPackageLookup';
+import { deskPick, optionScope, ruleFromLabel, type DeskAnswer, type DeskDialogOption, type DeskDialogRead, type RuleSuggestion } from './deskAnswer';
 
 /** The pane's state at one instant: output bytes, key-carrying input, the PTY incarnation. */
 export interface PromptScreenMark {
@@ -203,6 +204,8 @@ export async function awaitAnswerConfirmed(opts: {
 
 /** No remote answer to a `terminal_prompt` this soon after it appeared (reflex / script guard). */
 export const TERMINAL_PROMPT_MIN_ANSWER_AGE_MS = 1_500;
+/** Dialog reads kept for desk answers (see dialogReads): far more than ever pend at once. */
+const DIALOG_READS_MAX = 256;
 /** How long after a dialog key at the desk a dismissed question's record is looked for (see noteDialogKey). */
 export const QUESTION_DISMISS_CHECK_MS = 2_000;
 /** Renders an answer may take when the pane keeps moving under it. */
@@ -391,6 +394,11 @@ interface TerminalPromptIdentity {
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
   topCut: boolean;
+  /**
+   * The rule the bound call's PermissionRequest hook offered
+   * (TerminalPromptNote.ruleSuggestion). Display-only (savedRule).
+   */
+  ruleSuggestion?: RuleSuggestion;
 }
 type WithIdentity = ApprovalRequest & { [IDENTITY]?: TerminalPromptIdentity };
 const identityOf = (r: ApprovalRequest): TerminalPromptIdentity | undefined => (r as WithIdentity)[IDENTITY];
@@ -447,6 +455,8 @@ interface PermissionEvidence {
   mark: { keyInputRevision: number; incarnation: string | null } | null;
   /** When the hook arrived (registry clock). */
   at: number;
+  /** See TerminalPromptNote.ruleSuggestion. */
+  ruleSuggestion?: RuleSuggestion;
 }
 
 /** One line of log-safe text: control characters gone, capped. */
@@ -682,6 +692,12 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * Set by a hook note, dropped by every sweep of the pane's records.
    */
   private readonly permissionEvidence = new Map<string, PermissionEvidence[]>();
+  /**
+   * Per pending `terminal_prompt` record: the dialog read it was built from,
+   * options and mark, so a key typed into the pane can be read against it
+   * (deskAnswer.ts). In memory only; dropped when the record settles.
+   */
+  private readonly dialogReads = new Map<string, DeskDialogRead>();
   /**
    * Native requests (`adapter|requestId`) whose answer is on its way to the
    * agent's server. Keyed by the agent's request, not the record, so two
@@ -1396,6 +1412,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       ...(note.promptId ? { promptId: note.promptId } : {}),
       mark: mark ? { keyInputRevision: mark.keyInputRevision, incarnation: mark.incarnation } : null,
       at: this.now(),
+      ...(note.ruleSuggestion ? { ruleSuggestion: note.ruleSuggestion } : {}),
     });
     this.permissionEvidence.set(note.sessionId, list);
     return true;
@@ -1874,9 +1891,53 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         : {}),
       matched: bound,
       topCut: bound && topCut,
+      ...(bound && binding && this.evidenceAgrees(note.sessionId, binding) && this.soleEvidence(note.sessionId)?.ruleSuggestion
+        ? { ruleSuggestion: this.soleEvidence(note.sessionId)!.ruleSuggestion }
+        : {}),
     };
     Object.defineProperty(record, IDENTITY, { value: identity, enumerable: false });
+    if (parsed && read && parsed.options.length > 0) this.rememberDialogRead(record.id, parsed.options, read.mark);
     return record;
+  }
+
+  /** Keep the dialog read a record was built from (see dialogReads), bounded. */
+  private rememberDialogRead(id: string, options: readonly DeskDialogOption[], mark: PromptScreenMark): void {
+    this.dialogReads.set(id, {
+      options: options.map((o) => ({ key: o.key, label: o.label, selected: o.selected, ...(o.cut ? { cut: true as const } : {}) })),
+      mark: { bytes: mark.bytes, keyInputRevision: mark.keyInputRevision, incarnation: mark.incarnation },
+    });
+    if (this.dialogReads.size > DIALOG_READS_MAX) this.dialogReads.delete(this.dialogReads.keys().next().value as string);
+  }
+
+  /**
+   * A key typed into the pane answered `r`: it says so (`settledBy`), and
+   * which option the key picked when that is known (deskPick). Never a guess.
+   */
+  private settleAtDesk(r: ApprovalRequest, desk: DeskAnswer): void {
+    r.settledBy = 'desk';
+    const pick = deskPick(desk, this.dialogReads.get(r.id));
+    if (!pick) return;
+    if (pick.declined) {
+      r.choiceScope = 'deny';
+      return;
+    }
+    if (pick.key) this.recordChoice(r, pick.key, pick.label, pick.cut);
+  }
+
+  /** The picked option on the record: its key, label, scope and rule. Display-only. */
+  private recordChoice(r: ApprovalRequest, key: string, label: string | undefined, cut?: boolean): void {
+    r.selectedChoiceKey = key;
+    const shown = boundRecordText(label, TERMINAL_PROMPT_SUMMARY_MAX);
+    if (shown) r.choiceLabel = shown;
+    let scope = optionScope(label, r.agent, cut);
+    // Claude's own offer for the bound call decides where the rule goes: one
+    // it holds for the session only is not a saved rule, whatever the label.
+    const offered = identityOf(r)?.ruleSuggestion;
+    if (scope === 'rule' && offered?.sessionOnly) scope = 'session';
+    if (scope) r.choiceScope = scope;
+    if (scope !== 'rule') return;
+    const rule = offered ? offered.rule : ruleFromLabel(label, cut);
+    if (rule) r.savedRule = rule;
   }
 
   /**
@@ -1964,6 +2025,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       topCut: false,
     };
     Object.defineProperty(record, IDENTITY, { value: identity, enumerable: false });
+    // A key typed into the pane is read against this read too (deskAnswer.ts).
+    if (parsed.options.length > 0) this.rememberDialogRead(record.id, parsed.options, mark);
     return record;
   }
 
@@ -1992,6 +2055,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     reason: ApprovalExpiryReason,
     kind?: ApprovalRequest['kind'],
     answered?: Readonly<Record<string, string>>,
+    desk?: DeskAnswer,
   ): Promise<void> {
     // Stamped at call time. The cooldown remembers WHICH dialog was released,
     // so only a repeat of that same dialog is held back.
@@ -2023,6 +2087,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       (r) => r.sessionId === sessionId && (kind === undefined || r.kind === kind),
       reason,
       answered,
+      reason === 'answered-locally' ? desk : undefined,
     ));
   }
 
@@ -2645,7 +2710,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           };
         }
         record.decision = expected;
-        record.selectedChoiceKey = choice.key;
+        this.recordChoice(record, choice.key, choice.label);
         record.resolvedBy = sanitizeResolvedBy(params.resolvedBy);
         return {
           events: [{ type: 'press', request: copyRequest(record) }],
@@ -3913,6 +3978,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       // A stepwise answer owns the record from its first key: never replaced.
       if (record.state !== 'pending' || record.pressedAt !== undefined || record.step) return { result: null };
       keepAutoDenyAt(fresh, record);
+      this.dialogReads.delete(record.id);
       record.state = 'superseded';
       record.resolvedAt = this.now();
       fresh.createdAt = this.now();
@@ -4004,6 +4070,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     match: (r: ApprovalRequest) => boolean,
     reason: ApprovalExpiryReason,
     answered?: Readonly<Record<string, string>>,
+    desk?: DeskAnswer,
   ): ApprovalEvent[] {
     const events: ApprovalEvent[] = [];
     for (const r of this.requests) {
@@ -4033,6 +4100,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const unconfirmed = r.step?.uncertainBy;
       const asTyped = unconfirmed !== undefined && reason === 'answered-locally' && this.answeredAsTyped(r.id, answered);
       this.typedAnswers.delete(r.id);
+      // Before the read is dropped: only a dialog no remote answer touched.
+      if (desk && r.kind === 'terminal_prompt' && r.pressedAt === undefined && !asTyped && !isNative(r)) this.settleAtDesk(r, desk);
+      this.dialogReads.delete(r.id);
       if (r.pressedAt !== undefined || asTyped) {
         r.state = 'resolved';
         r.resolvedAt = this.now();

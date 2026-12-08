@@ -592,7 +592,7 @@ describe('the owner\'s routines', () => {
     expect(r.store.get(made.routine.id)?.state).toBe('done');
   });
 
-  it('run now: only the owner\'s own active routine, recorded as fired', () => {
+  it('run now: an active routine, recorded as fired; with ownerOnly, only one the owner wrote', () => {
     const r = rig();
     const owner = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 'Build', prompt: 'Check the build.', schedule: hourly });
     if (!owner.ok) throw new Error('ownerSet');
@@ -602,7 +602,26 @@ describe('the owner\'s routines', () => {
     expect(r.store.runNow(A, owner.routine.id)).toMatchObject({ ok: false, message: expect.stringMatching(/paused/) });
     const bots = set(r);
     if (!bots.ok) throw new Error('create');
-    expect(r.store.runNow(A, bots.routine.id)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(r.store.runNow(A, bots.routine.id, { ownerOnly: true })).toMatchObject({ ok: false, code: 'not_found' });
+    expect(r.store.runNow(A, bots.routine.id)).toMatchObject({ ok: true });
+    expect(r.store.runNow(B, bots.routine.id)).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
+  it('run now twice starts one run: the second is refused as already running while the wake is queued, parked or running', () => {
+    const r = rig();
+    const owner = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 'Build', prompt: 'Check the build.', schedule: hourly });
+    if (!owner.ok) throw new Error('ownerSet');
+    expect(r.store.runNow(A, owner.routine.id)).toMatchObject({ ok: true });
+    for (const state of ['queued', 'parked', 'running']) {
+      r.queued[0].state = state;
+      expect(r.store.runNow(A, owner.routine.id)).toMatchObject({ ok: false, code: 'already_running' });
+    }
+    expect(r.wakes).toHaveLength(1);
+    // Another routine of the same bot still runs.
+    const other = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 'Lint', prompt: 'Check lint.', schedule: hourly });
+    if (!other.ok) throw new Error('ownerSet');
+    expect(r.store.runNow(A, other.routine.id)).toMatchObject({ ok: true });
+    expect(r.wakes).toHaveLength(2);
   });
 
   it('run now on a one-time routine uses its one run: its slot does not fire it again', () => {
@@ -610,6 +629,8 @@ describe('the owner\'s routines', () => {
     const owner = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 'Once', prompt: 'Check once.', schedule: { kind: 'once', at: clock + HOUR } });
     if (!owner.ok) throw new Error('ownerSet');
     expect(r.store.runNow(A, owner.routine.id)).toMatchObject({ ok: true, routine: { state: 'done' } });
+    // A second click while that run waits is told it is running, not that the routine is done.
+    expect(r.store.runNow(A, owner.routine.id)).toMatchObject({ ok: false, code: 'already_running' });
     clock += HOUR;
     expect(r.store.tick()).toEqual([]);
     expect(r.wakes).toHaveLength(1);

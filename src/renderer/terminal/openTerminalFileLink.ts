@@ -41,6 +41,7 @@ const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
 interface Located {
   workspaceId: string;
   paneId: string;
+  surfaceId: string;
   shell: string;
   cwd: string;
 }
@@ -50,7 +51,7 @@ function locatePty(ptyId: string | undefined): Located | null {
   for (const ws of useStore.getState().workspaces) {
     for (const pane of getLeafPanes(ws.rootPane)) {
       const surface = pane.surfaces.find((s) => s.ptyId === ptyId);
-      if (surface) return { workspaceId: ws.id, paneId: pane.id, shell: surface.shell, cwd: surface.cwd };
+      if (surface) return { workspaceId: ws.id, paneId: pane.id, surfaceId: surface.id, shell: surface.shell, cwd: surface.cwd };
     }
   }
   return null;
@@ -104,7 +105,8 @@ export async function openTerminalFileLink(
   }
 
   if (isPreviewablePath(link.hostPath)) {
-    state.addPreviewSurface(owner.paneId, link.hostPath, { workspaceId: owner.workspaceId });
+    // #3123 — the terminal the link was in stays in the split's terminal column.
+    state.addPreviewSurface(owner.paneId, link.hostPath, { workspaceId: owner.workspaceId, sourceSurfaceId: owner.surfaceId });
     return;
   }
 
@@ -121,6 +123,7 @@ export async function openTerminalFileLink(
   }
   state.addEditorSurface(owner.paneId, link.hostPath, {
     workspaceId: owner.workspaceId,
+    sourceSurfaceId: owner.surfaceId,
     // The provider strips `:line:col` from the matched text and reports it
     // separately, so `location` carries it for plain path clicks.
     ...((link.line ?? location?.line) !== undefined && { line: (link.line ?? location?.line) as number }),

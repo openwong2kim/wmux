@@ -31,6 +31,7 @@ import type { ApprovalScreenReader } from '../shared/approvalScreen';
 import { PROGRAM_STATUS_OSC, ProgramStatusStore, parseProgramStatus, type ProgramStatusRecord } from './programStatus';
 import { noteScreenOutput } from './screenCheckpoint';
 import { isLoopSaturated } from './loopSaturation';
+import type { DeskAnswerKey } from './approvals/deskAnswer';
 
 /**
  * #1965 — the answer the daemon gives the bundled OpenConsole's startup DA1.
@@ -116,6 +117,7 @@ const PROGRAM_SETTLED_MESSAGE: Record<'idle' | 'done' | 'error', string> = {
  *  - 'notification' → { sessionId, event: TerminalNotification & { ts } }
  *  - 'critical' → { sessionId: string, event: CriticalEvent }
  *  - 'usageLimit' → { sessionId: string, event: UsageLimitLineEvent }
+ *  - 'providerWait' → { sessionId: string, wait: ProviderWait | null }
  *  - 'turnInterrupted' → { sessionId: string, agent: string } — the agent
  *                 printed its own "turn interrupted" row (not inside a
  *                 resize redraw or a muted replay)
@@ -129,8 +131,10 @@ const PROGRAM_SETTLED_MESSAGE: Record<'idle' | 'done' | 'error', string> = {
  *                 preTurn marks silence after a SessionStart with no turn
  *                 started since (see isPreTurn)
  *  - 'exit'     → { sessionId: string, exitCode, signal }
- *  - 'answered' → { sessionId, reason: 'input' | 'screen-cleared' } — the
- *                 dialog the pane was blocked on closed
+ *  - 'answered' → { sessionId, reason: 'input' | 'screen-cleared', desk? } —
+ *                 the dialog the pane was blocked on closed. `desk`: input
+ *                 typed into the pane answered it ({ key?, keyRevision }, see
+ *                 noteInput); absent for every other release
  *  - 'awaitingActivity' → { sessionId, cause: 'input' | 'output', ... } —
  *                 stdin or output while the pane is blocked on a human
  *  - 'fenceInput' → { sessionId } — a key, click, release or wheel reached stdin
@@ -174,6 +178,7 @@ export class DaemonPTYBridge extends EventEmitter {
   private agentUnsubscribe: (() => void) | null = null;
   private criticalUnsubscribe: (() => void) | null = null;
   private usageLimitUnsubscribe: (() => void) | null = null;
+  private providerWaitUnsubscribe: (() => void) | null = null;
   private interruptedUnsubscribe: (() => void) | null = null;
   /** See noteInput: typed or pasted composer text not yet submitted. */
   private draftPending = false;
@@ -681,7 +686,18 @@ export class DaemonPTYBridge extends EventEmitter {
       });
     }
     if (!answered) return;
-    this.startAnsweredTurn(wasAwaiting, 'input', promptSubmitted);
+    // The one key that answered, for the record of which option was picked
+    // (deskAnswer.ts): only a lone digit, Esc or bare Enter with nothing glued
+    // to it. Anything else answered with no key named.
+    const deskKey: DeskAnswerKey | undefined = !wasAwaiting || this.inputInBracketedPaste || keyProbe !== data
+      ? undefined
+      : /^[1-9]$/.test(data) ? data as DeskAnswerKey
+        : isEscapeChunk(data) ? 'esc'
+          : data === '\r' ? 'enter'
+            : undefined;
+    // A forced submit is wmux's own send, not input typed into the pane.
+    this.startAnsweredTurn(wasAwaiting, 'input', promptSubmitted,
+      forceSubmitted ? undefined : { ...(deskKey ? { key: deskKey } : {}), keyRevision: this.keyInputRevision });
     if (answerKey && isEscapeChunk(keyProbe)) this.watchDialogCancel();
   }
 
@@ -792,7 +808,12 @@ export class DaemonPTYBridge extends EventEmitter {
    * take, so an answer recognised from a key and one recognised from the
    * screen leave the bridge in the same state.
    */
-  private startAnsweredTurn(wasAwaiting: boolean, reason: 'input' | 'screen-cleared', promptSubmitted = false): void {
+  private startAnsweredTurn(
+    wasAwaiting: boolean,
+    reason: 'input' | 'screen-cleared',
+    promptSubmitted = false,
+    desk?: { key?: DeskAnswerKey; keyRevision: number },
+  ): void {
     // An answer resumes the episode it interrupted; a submit into a running
     // turn is queued by the agent's own composer. Anything else starts one.
     if (!wasAwaiting) {
@@ -851,7 +872,7 @@ export class DaemonPTYBridge extends EventEmitter {
     // The dialog is closed. On a hook-governed pane bytes cannot relight the
     // status (main mutes the byte heuristic while the turn latch is held), so
     // the daemon broadcasts `running` and cancels a still-held awaiting window.
-    if (wasAwaiting && this.sessionId) this.emit('answered', { sessionId: this.sessionId, reason });
+    if (wasAwaiting && this.sessionId) this.emit('answered', { sessionId: this.sessionId, reason, ...(desk ? { desk } : {}) });
     this.reportMidTurn();
   }
 
@@ -2665,6 +2686,9 @@ export class DaemonPTYBridge extends EventEmitter {
     this.usageLimitUnsubscribe = agentDetector.onUsageLimit((event) => {
       this.emit('usageLimit', { sessionId, event });
     });
+    this.providerWaitUnsubscribe = agentDetector.onProviderWait((wait) => {
+      this.emit('providerWait', { sessionId, wait });
+    });
     // The interrupt row stays in the transcript: a resize redraw or a muted
     // recovery replay prints it again for a turn that is long over.
     this.interruptedUnsubscribe = agentDetector.onInterrupted(({ agent }) => {
@@ -2716,6 +2740,14 @@ export class DaemonPTYBridge extends EventEmitter {
       at: number;
       /** False when the ring write threw: the analysis after it was skipped then too. */
       stored: boolean;
+      /**
+       * The chunk's own bytes, for the interpreter to read without a copy of
+       * `data`. The PTY disposes the chunk when its callback returns, unless
+       * the entry is still queued then: the entry then owns it (`owned`) and
+       * disposes it when it leaves the queue (see `release`).
+       */
+      native?: NativeOutputChunk;
+      owned?: boolean;
     };
     const queue: PendingChunk[] = [];
     // The last stored chunk ended inside an OSC sequence (see store()).
@@ -2725,9 +2757,10 @@ export class DaemonPTYBridge extends EventEmitter {
     // Set when this PTY reports its exit: output it delivers later is analysed at once.
     let exited = false;
 
-    // What capture() did with a stored chunk around its forward. Interpreted
-    // from the text: the native chunk is disposed when the PTY callback returns.
-    const analyse = (data: string, end: number): void => {
+    // What capture() did with a stored chunk around its forward. The
+    // interpreter reads the native chunk's bytes when the entry has them, else
+    // the text: the same output, without encoding the text again.
+    const analyse = (data: string, end: number, native?: NativeOutputChunk): void => {
       // Before the titles in this chunk are read (see ClaudeTitleTurnEdge.noteOutput).
       titleTurnEdge.noteOutput(data);
       // RIS removes every OSC 7501 record, in stream order against this
@@ -2744,7 +2777,7 @@ export class DaemonPTYBridge extends EventEmitter {
       }
       // The tracker's offsets are in the ring's own coordinate system: the
       // counter as this chunk's write left it, not as later chunks moved it.
-      interpreter.feed(data, end);
+      interpreter.feed(data, end, native);
       // After the mode tracker saw this chunk: the checkpoint follows the screen it switched to.
       noteScreenOutput(ringBuffer, interpreter.modes, screenSize);
       if (risAfterReports) this.resetProgramStatus();
@@ -2823,7 +2856,7 @@ export class DaemonPTYBridge extends EventEmitter {
       }
       if (chunk.stored) {
         try {
-          analyse(chunk.data, chunk.end);
+          analyse(chunk.data, chunk.end, chunk.native);
         } catch {
           // The bytes went out already; a parse failure only loses its analysis.
         }
@@ -2841,18 +2874,34 @@ export class DaemonPTYBridge extends EventEmitter {
       try {
         // By index: an entry leaves the queue only once its analysis finished.
         while (queue.length > 0) {
+          const chunk = queue[0];
+          running = chunk;
           try {
-            run(queue[0]);
+            run(chunk);
           } catch (error) {
             console.error(`[pty] ${sessionId}: output analysis failed: ${error instanceof Error ? error.message : String(error)}`);
           } finally {
             current = null;
-            queue.shift();
+            running = null;
+            // A drop() during the analysis already took it out of the queue.
+            if (queue[0] === chunk) queue.shift();
+            release(chunk);
           }
         }
       } finally {
         draining = false;
       }
+    };
+    // The entry being analysed: a drop() during its analysis leaves its chunk
+    // to the drain, which releases it once the analysis returns.
+    let running: PendingChunk | null = null;
+    // An entry leaving the queue lets go of its chunk; one it owns is disposed
+    // here, exactly once. Unowned, the PTY callback still holds it and disposes it.
+    const release = (chunk: PendingChunk): void => {
+      const native = chunk.native;
+      if (!native) return;
+      chunk.native = undefined;
+      if (chunk.owned) native.dispose();
     };
     const enqueue = (chunk: PendingChunk): void => {
       queue.push(chunk);
@@ -2862,7 +2911,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.analysis = {
       flush: drain,
       drop: () => {
-        queue.length = 0;
+        for (const chunk of queue.splice(0)) if (chunk !== running) release(chunk);
         if (scheduled) clearImmediate(scheduled);
         scheduled = null;
       },
@@ -2872,7 +2921,7 @@ export class DaemonPTYBridge extends EventEmitter {
     promptLog?.setBeforeRead(() => this.flushPendingDetection());
 
     // Store a chunk, queue its analysis, then forward it.
-    const store = (kind: 'live' | 'replay', data: string, at: number, byteLength: number, buf?: Buffer, nativeChunk?: NativeOutputChunk): void => {
+    const store = (kind: 'live' | 'replay', data: string, at: number, byteLength: number, buf?: Buffer, nativeChunk?: NativeOutputChunk, keep?: () => boolean): void => {
       // Detached sessions need retention/analysis, but no JS byte copy. Snapshot
       // tees and live clients subscribe to data and materialize exactly once.
       let delivery = buf;
@@ -2910,15 +2959,29 @@ export class DaemonPTYBridge extends EventEmitter {
       oscOpen = oscAt >= 0
         ? data.indexOf('\x07', oscAt) < 0 && data.indexOf('\x1b\\', oscAt) < 0
         : oscOpen && !data.includes('\x07') && !data.includes('\x1b\\');
-      // Queued before the forward: a reader a data listener calls flushes this chunk too.
-      enqueue({ kind, data, byteLength, end: ringBuffer.totalBytesWritten, at, stored });
-      if (beforeForward || isLoopSaturated()) drain();
-      forward();
+      // Only the native interpreter reads the chunk's bytes, and only a PTY
+      // that can hand the chunk over (`keep`) lets it outlive its callback.
+      const entry: PendingChunk = { kind, data, byteLength, end: ringBuffer.totalBytesWritten, at, stored,
+        native: keep && stored && interpreter.backend === 'rust' ? nativeChunk : undefined };
+      try {
+        // Queued before the forward: a reader a data listener calls flushes this chunk too.
+        enqueue(entry);
+        if (beforeForward || isLoopSaturated()) drain();
+        forward();
+      } finally {
+        // Still queued as the callback ends (also when a listener threw): the
+        // entry takes the chunk from the PTY, which would dispose it on return.
+        // Refused (another listener owns it), the entry reads the text instead.
+        if (entry.native) {
+          if (keep?.()) entry.owned = true;
+          else entry.native = undefined;
+        }
+      }
     };
     this.captureChunk = (data: string, buf: Buffer) => store('replay', data, Date.now(), buf.length, buf);
 
     // PTY data handler
-    const onOutput = (data: string, nativeChunk?: NativeOutputChunk) => {
+    const onOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => boolean) => {
       // Ahead of the mute check: a recovered session is muted at spawn, and
       // its startup query is exactly the one nobody else will answer.
       if (this.startupDa1) this.checkStartupDa1(data, ptyProcess);
@@ -2962,11 +3025,11 @@ export class DaemonPTYBridge extends EventEmitter {
         enqueue({ kind: 'muted', data, byteLength, end: ringBuffer.totalBytesWritten, at, stored: false });
         return;
       }
-      store('live', data, at, byteLength, buf, nativeChunk);
+      store('live', data, at, byteLength, buf, nativeChunk, keep);
     };
     const nativePty = ptyProcess as TerminalPty;
     const onDataDisposable = nativePty.onNativeData
-      ? nativePty.onNativeData(chunk => onOutput(chunk.text, chunk))
+      ? nativePty.onNativeData((chunk, keep) => onOutput(chunk.text, chunk, keep))
       : ptyProcess.onData(onOutput);
     this.dataDisposable = () => onDataDisposable.dispose();
 
@@ -3201,6 +3264,8 @@ export class DaemonPTYBridge extends EventEmitter {
     this.criticalUnsubscribe = null;
     this.usageLimitUnsubscribe?.();
     this.usageLimitUnsubscribe = null;
+    this.providerWaitUnsubscribe?.();
+    this.providerWaitUnsubscribe = null;
     this.interruptedUnsubscribe?.();
     this.interruptedUnsubscribe = null;
 

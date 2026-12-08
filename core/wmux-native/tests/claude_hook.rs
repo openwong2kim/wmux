@@ -860,3 +860,56 @@ fn each_mode_on_a_run_with_nothing_to_decide() {
     }
     let _ = std::fs::remove_file(&socket);
 }
+
+/// A stub main that hands back the first request line it reads.
+fn capturing_main(tag: &str) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader, Write};
+    let socket = std::env::temp_dir().join(format!("wmux-{tag}-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let id = line
+                .split(r#""id":""#)
+                .nth(1)
+                .and_then(|r| r.split('"').next())
+                .unwrap_or("")
+                .to_string();
+            let _ = writeln!(stream, r#"{{"id":"{id}","ok":true,"result":{{"ok":true}}}}"#);
+            let _ = tx.send(line);
+        }
+    });
+    (socket.display().to_string(), rx)
+}
+
+#[test]
+fn an_interrupt_goes_out_as_an_interrupted_stop() {
+    // kind-interrupt-session: Claude Code 2.1.335's Interrupt is sent as the
+    // interrupted Stop the claude-mod replays, its `source` kept.
+    let case = with_token("interrupt");
+    std::fs::write(case.dir.join("home/.wmux-claude-hook-test-auth-token"), "m").unwrap();
+    let (socket, lines) = capturing_main("interrupt");
+    let env = [
+        ("WMUX_PIPE_NAME", socket.as_str()),
+        ("WMUX_HOOKS_TO_MAIN", "1"),
+        ("WMUX_PTY_ID", "pty-1"),
+        ("CLAUDE_CODE_ENTRYPOINT", "cli"),
+    ];
+    let payload =
+        r#"{"session_id":"s1","cwd":"/work/repo","hook_event_name":"Interrupt","source":"session","reason":"stop"}"#;
+    quiet(&case.run(&["Interrupt"], &env, true, payload));
+    let line = lines.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(line.contains(r#""kind":"agent.stop""#), "{line}");
+    assert!(
+        line.contains(
+            r#""hook_event_name":"Interrupt","source":"session","reason":"stop","wmux_turn_reason":"aborted"}"#
+        ),
+        "{line}"
+    );
+    assert_eq!(case.log(), ["ok"]);
+    let _ = std::fs::remove_file(&socket);
+}

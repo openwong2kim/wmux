@@ -21,10 +21,14 @@ export interface ScreenReadCounters {
   joins: number;
   /** Read the ring and parsed. */
   misses: number;
+  /** Answered from the previous read while its pane was flooding (fencedRead's `hold`). */
+  held: number;
 }
 
 interface Entry<T> {
   fence: string;
+  /** performance.now() when the fence `value` describes was taken. */
+  at?: number;
   value?: T;
   pending?: Promise<T>;
 }
@@ -44,7 +48,7 @@ const KINDS_PER_SESSION = 6;
 function count(kind: string): ScreenReadCounters {
   const family = kind.split(':', 1)[0];
   let c = counters.get(family);
-  if (!c) counters.set(family, (c = { hits: 0, joins: 0, misses: 0 }));
+  if (!c) counters.set(family, (c = { hits: 0, joins: 0, misses: 0, held: 0 }));
   return c;
 }
 
@@ -55,13 +59,17 @@ function count(kind: string): ScreenReadCounters {
  * `settle` names the fence the answer actually describes, taken in the same
  * synchronous step as the ring copy behind it, or null when the answer must
  * not be reused (a failure, a partial read, a pane that went away).
+ * `settle` may also name when that fence was taken (`at`, else the settle
+ * time). `hold`, given the kept answer's fence and that time, may answer it
+ * although the fence moved (a display read while its pane floods).
  */
 export function fencedRead<T>(
   owner: object,
   kind: string,
   fence: string,
   read: () => Promise<T>,
-  settle: (value: T) => string | null,
+  settle: (value: T) => string | { fence: string; at: number } | null,
+  hold?: (keptFence: string, keptAt: number) => boolean,
 ): Promise<T> {
   let byKind = entries.get(owner);
   if (!byKind) entries.set(owner, (byKind = new Map()));
@@ -74,15 +82,26 @@ export function fencedRead<T>(
     c.hits++;
     return Promise.resolve(known.value as T);
   }
+  if (hold && known && 'value' in known && !known.pending && known.at !== undefined && hold(known.fence, known.at)) {
+    byKind.delete(kind); // still in use: keep it the newest kind
+    byKind.set(kind, known as Entry<unknown>);
+    c.held++;
+    return Promise.resolve(known.value as T);
+  }
   c.misses++;
   const entry: Entry<T> = { fence };
   const pending = read().then(
     (value) => {
       // A newer read of this kind may have replaced the entry meanwhile.
       if (byKind.get(kind) === entry) {
-        const at = settle(value);
-        if (at === null) byKind.delete(kind);
-        else { entry.fence = at; entry.value = value; delete entry.pending; }
+        const settled = settle(value);
+        if (settled === null) byKind.delete(kind);
+        else {
+          entry.fence = typeof settled === 'string' ? settled : settled.fence;
+          entry.at = typeof settled === 'string' ? performance.now() : settled.at;
+          entry.value = value;
+          delete entry.pending;
+        }
       }
       return value;
     },

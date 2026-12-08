@@ -4,6 +4,7 @@ import { useStore } from '../../stores';
 import { useShallow } from 'zustand/react/shallow';
 import { useT } from '../../hooks/useT';
 import { usageWindowsText } from '../StatusBar/UsageWidget';
+import { MachineHealthLine, useMachineHealth } from './MachineHealthLine';
 import {
   selectFleetBoard,
   groupFleetByDevice,
@@ -67,7 +68,9 @@ import {
 import { TicketDetail, TicketRow, ticketKey } from './TicketList';
 import FleetRequestPanel from './FleetRequestPanel';
 import PlanApprovalList from './PlanApprovalList';
+import AnsweredApprovals from './AnsweredApprovals';
 import { usePlanApprovals } from '../../hooks/usePlanApprovals';
+import { useAnsweredApprovals } from '../../hooks/useAnsweredApprovals';
 import { flattenAgentText } from '../../../shared/assistantPreview';
 import { fleetAskOf, lastErrorLine, lastErrorLineIndex, promptChoices } from './nowDoing';
 import { isBotTask, selectBotTaskOwners, selectOwnerWorkspaces } from '../Sidebar/botTasks';
@@ -148,6 +151,7 @@ export default function FleetView() {
   // id list is the shared selector the sidebar rollup counts with (#1508).
   const reviewIds = useStore(useShallow(selectReviewQueueIds));
   const surfaceTurnEndAt = useStore((s) => s.surfaceTurnEndAt);
+  const surfaceStoppedBy = useStore((s) => s.surfaceStoppedBy);
   const setFleetFocusReview = useStore((s) => s.setFleetFocusReview);
   const fleetFocusReview = useStore((s) => s.fleetFocusReview);
   const surfaceLastMessage = useStore((s) => s.surfaceLastMessage);
@@ -620,6 +624,7 @@ export default function FleetView() {
   );
   // Claude's plan dialogs (Plan cards), held by the daemon's approval registry.
   const plans = usePlanApprovals();
+  const answered = useAnsweredApprovals();
 
   // LanLink PR-5 remote inbox — pure derivation of off-machine peer messages
   // (PR-2 built the slice + selector; this is the first consumer). dismissRemoteItem
@@ -1291,6 +1296,8 @@ export default function FleetView() {
       handOutPick, closeHandOutPick]);
 
   // Summary strip: account usage, the next scheduled run, phones watching.
+  // Under the strip: memory pressure, only while it is warning or worse.
+  const machineHealth = useMachineHealth();
   const usage = useStore((s) => (s.anthropicUsageEnabled ? s.anthropicUsage.snapshot : null));
   const scheduleNav = useStore(useShallow(selectScheduleNavSummary));
   const [phones, setPhones] = useState(0);
@@ -1337,6 +1344,8 @@ export default function FleetView() {
   const nextRun = scheduleNav.nextRunAt !== null && scheduleNav.nextRunAt > now ? scheduleNav.nextRunAt : null;
   const chips = visibleChips([
     { id: 'approvals', count: inbox.length + plans.length },
+    // Nothing waits, but dialogs were answered: the way to their history.
+    { id: 'answered', count: inbox.length + plans.length === 0 ? answered.length : 0 },
     { id: 'lan', count: remoteInbox.length },
     { id: 'usage', text: usage ? t('fleetBoard.usage', { windows: usageWindowsText(usage) }) : '' },
     { id: 'next', text: nextRun !== null ? t('fleetBoard.nextSchedule', { time: formatNextShort(nextRun, now) }) : '' },
@@ -1344,10 +1353,11 @@ export default function FleetView() {
   ]);
   // With no agents the page is a call to action, but waiting approvals and
   // LAN messages still need their way in.
-  const stripChips = empty ? chips.filter((c) => c.id === 'approvals' || c.id === 'lan') : chips;
+  const stripChips = empty ? chips.filter((c) => c.id === 'approvals' || c.id === 'answered' || c.id === 'lan') : chips;
   const chipLabel = (chip: BoardChip): string => {
     if (chip.text) return chip.text;
     if (chip.id === 'approvals') return t('fleetBoard.approvals', { count: chip.count ?? 0 });
+    if (chip.id === 'answered') return t('fleetBoard.answered', { count: chip.count ?? 0 });
     if (chip.id === 'lan') return t('fleetBoard.lan', { count: chip.count ?? 0 });
     return t('fleetBoard.phones', { count: chip.count ?? 0 });
   };
@@ -1448,6 +1458,7 @@ export default function FleetView() {
           hideHost={place.hideHost}
           cacheWarmUntil={cacheWarmUntil.get(row)}
           now={cacheWarmUntil.has(row) ? now : undefined}
+          stoppedBy={surfaceStoppedBy[fleetTargetPtyId(card)]}
         />
         {/* Pointer twin of Space: out of the listbox's tree. */}
         <button type="button" className="wmux-fleet-row-detail" tabIndex={-1} aria-hidden="true" data-fleet-detail-toggle
@@ -1850,7 +1861,7 @@ export default function FleetView() {
           </div>
         )}
         {stripChips.map((chip) => {
-          const opens = chip.id === 'approvals' ? 'approvals' : chip.id === 'lan' ? 'remote' : null;
+          const opens = chip.id === 'approvals' || chip.id === 'answered' ? 'approvals' : chip.id === 'lan' ? 'remote' : null;
           const body = <span>{chipLabel(chip)}</span>;
           return opens ? (
             <button key={chip.id} type="button" className="wmux-board-stat is-action" data-fleet-stat={chip.id}
@@ -1866,6 +1877,7 @@ export default function FleetView() {
           </button>
         )}
       </div>
+      <MachineHealthLine snapshot={machineHealth} />
 
       <div ref={bodyRef} className="wmux-board-body">
         {tab === 'approvals' || tab === 'remote' ? (
@@ -1881,6 +1893,7 @@ export default function FleetView() {
                 ) : plans.length === 0 ? (
                   <p className="wmux-board-quiet">{t('fleet.approvals.empty')}</p>
                 ) : null}
+                <AnsweredApprovals rows={answered} />
                 <RecentAutoRuns />
               </>
             ) : remoteInbox.length > 0 ? (

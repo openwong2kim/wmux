@@ -129,13 +129,14 @@ import {
 } from '../../../shared/fanoutPreset';
 import { validateFanoutTaskGraph, type FanoutTaskGraph } from '../../../shared/fanoutTaskGraph';
 import { agentRow } from '../../../shared/agentIdentity';
+import { machineHealthSpawnGate, type SpawnGateVerdict } from '../../health/spawnGate';
 import { noteUsageReserveHeld, usageReserveHoldForAccount, usageReserveHoldForWorkspace, usageReserveRefusalText, type UsageReserveHold } from '../../usage/usageReserve';
 import { defaultTaskPaneShell, heldHomeKey, notePoolCallerFallback, openWorkersOn, pickFromPool, pickPoolTask, poolAllHeld, poolCandidates, poolClaudeAccounts, poolFallsBackToCaller, poolHeldInPlace, poolTaskCallerLine, poolUsageKey, preparePool, registerPoolCreateReserveHold, type PreparedPool } from '../../worktask/fanoutAccountPool';
 import { getWslAccountState, type WslAccountState, type WslPlace } from '../../account/wslAccountState';
 import { POOL_DEFAULT_ACCOUNT, poolRefusalText } from '../../../shared/fanoutAccountPool';
 import { getAccountStore } from '../../account/accountStore';
 import { botTemplate, type BotBinding, type BotProfile } from '../../../shared/bot';
-import { SHARED_SURFACE } from '../../../shared/botSurface';
+import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSurface';
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
@@ -166,7 +167,7 @@ import { originUrlRepoKey, readRawOriginUrl } from '../../worktask/workerGit';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
@@ -714,6 +715,9 @@ export interface FanOutRpcDeps {
   /** The usage reserve's hold on the account a workspace's workers run on
    *  (default: main/usage/usageReserve.ts). */
   usageReserveHold?: (workspaceId: string) => UsageReserveHold | null;
+  /** Machine health's word on starting workers on this machine
+   *  (default: main/health/spawnGate.ts). */
+  machineHealthGate?: (what: string) => SpawnGateVerdict;
   /** A launch was held by the reserve: the owner is told once per hold. */
   noteUsageReserveHeld?: (hold: UsageReserveHold) => void;
   /** The reserve's hold on one account ('default' or an id): a pool worker's
@@ -1709,6 +1713,9 @@ export function registerFanOutRpc(
       if (botPort.wakeGuestSourced(bot.botId, wakeId)) {
         return deny('FAILED_PRECONDITION', `task.fanout.start: ${GUEST_TURN_STARTS_NO_WORKERS}`);
       }
+      // A look around only reads (RpcRouter already refuses this method in
+      // one): it starts no workers, whatever reaches here.
+      if (lookGate(bot.botId)) return deny('FAILED_PRECONDITION', `task.fanout.start: ${LOOK_TURN_SURFACE_REFUSAL}`);
       botWakeId = wakeId;
       // Read in the same tick as the wake id, before any await: the wake can
       // end while the worktrees are being made.
@@ -2127,6 +2134,13 @@ export function registerFanOutRpc(
       : parsed.titles.flatMap((_, k) => (parsed.roles[k] ? [] : [undefined]));
     const reserve = reserveHoldOf(knownAgents);
     if (reserve) return deny('RESOURCE_EXHAUSTED', reserveRefusal(reserve, true));
+
+    // ── Machine health ────────────────────────────────────────────────────
+    // Under critical memory pressure the workers would start on a machine
+    // already stalling: machineHealth.spawnPolicy says warn (start, with a
+    // warning) or hold (refuse, retryable). Anything less changes nothing.
+    const health = (deps.machineHealthGate ?? machineHealthSpawnGate)('Fan-out workers');
+    if (health.kind === 'hold') return deny('RESOURCE_EXHAUSTED', health.reason);
 
     const guards = guardsOf();
     const reservation = guards.reserve(key, parsed.titles.length, { ownerWorkspaceId: callerWorkspaceId, ...(bot ? { botId: bot.botId } : {}) });
@@ -2729,7 +2743,10 @@ export function registerFanOutRpc(
       }
     })();
 
-    const warnings = selection.kind === 'agents' ? selection.warnings : [];
+    const warnings = [
+      ...(selection.kind === 'agents' ? selection.warnings : []),
+      ...(health.kind === 'warn' ? [health.warning] : []),
+    ];
     return {
       ok: true as const,
       status: 'accepted' as const,

@@ -10,6 +10,7 @@
 
 import type { Pane, PaneLeaf, Surface } from '../../shared/types';
 import { isPrivateBrowserPartition, isPrivateBrowserSurface } from '../../shared/privateBrowser';
+import { splitShownTerminal } from '../components/Pane/surfaceKinds';
 
 /** CustomEvent name BrowserPanel listens on for imperative navigation. */
 export const BROWSER_NAVIGATE_EVENT = 'wmux:browser-navigate';
@@ -97,11 +98,11 @@ export interface BrowserPaneStoreApi {
   activeWorkspaceId: string;
   zoomedPaneId: string | null;
   splitPane: (paneId: string, direction: 'horizontal' | 'vertical', workspaceId?: string) => string | false;
-  addBrowserSurface: (paneId: string, url?: string, partition?: string, workspaceId?: string) => void;
+  addBrowserSurface: (paneId: string, url?: string, partition?: string, workspaceId?: string, opts?: { sourceSurfaceId?: string }) => void;
   clearSplitCwdSeed: (paneId: string) => void;
   updateBrowserUrl: (surfaceId: string, url: string) => void;
   updateBrowserPartition: (partition: string, surfaceId?: string) => void;
-  setActiveSurface: (paneId: string, surfaceId: string, workspaceId?: string) => void;
+  setActiveSurface: (paneId: string, surfaceId: string, workspaceId?: string, opts?: { sourceSurfaceId?: string }) => void;
   setActivePane: (paneId: string) => void;
   togglePaneZoom: (paneId: string) => void;
 }
@@ -109,6 +110,8 @@ export interface BrowserPaneStoreApi {
 export interface BrowserPaneDeps {
   getState: () => BrowserPaneStoreApi;
   dispatchNavigate: (detail: BrowserNavigateDetail) => void;
+  /** #3123 — the person typed into this pty's terminal just now (terminalTyping). */
+  typedIntoRecently?: (ptyId: string) => boolean;
 }
 
 export interface OpenUrlOptions {
@@ -128,6 +131,13 @@ export interface OpenUrlOptions {
   /** Open a new tab in the existing browser pane instead of navigating its
    * tab (#2140). With no browser pane yet, a new pane is split as usual. */
   newTab?: boolean;
+  /**
+   * #3123 — the pty of the terminal whose agent asked, as main attested it
+   * (never a request field). When the browser tab lands in a leaf where that
+   * terminal is a tab, the split's terminal column shows it rather than the
+   * tab that had the focus. Anything else: today's behaviour.
+   */
+  sourcePtyId?: string;
 }
 
 export type OpenUrlResult =
@@ -203,11 +213,21 @@ export function openUrlInBrowserPaneImpl(
     if (existing) {
       const { paneId } = existing;
       let surface = existing.surface;
+      // The asking agent's own terminal tab in that leaf, if it is one (activateSurface checks the kind),
+      // unless the person is typing in the terminal the column shows now: never moved away from under them.
+      const sourceLeaf = opts.sourcePtyId ? findLeafById(ws.rootPane, paneId) : null;
+      const shownPty = sourceLeaf ? splitShownTerminal(sourceLeaf)?.ptyId : undefined;
+      const typing = !!shownPty && shownPty !== opts.sourcePtyId && deps.typedIntoRecently?.(shownPty) === true;
+      const sourceSurfaceId = sourceLeaf && !typing
+        ? sourceLeaf.surfaces.find((s) => s.ptyId === opts.sourcePtyId)?.id
+        : undefined;
+      const source = sourceSurfaceId ? { sourceSurfaceId } : undefined;
       if (opts.newTab) {
         // The tab the user is on, which need not be the first browser tab.
         const priorActiveId = findLeafById(ws.rootPane, paneId)?.activeSurfaceId ?? surface.id;
         // The new tab keeps the pane's session unless the caller named one.
-        state.addBrowserSurface(paneId, targetUrl, opts.partition ?? surface.browserPartition, targetWsId);
+        // A background tab (focusPane:false) leaves the person's view alone, its terminal column included.
+        state.addBrowserSurface(paneId, targetUrl, opts.partition ?? surface.browserPartition, targetWsId, focusPane ? source : undefined);
         const ws2 = deps.getState().workspaces.find((w) => w.id === targetWsId);
         const leaf = ws2 ? findLeafById(ws2.rootPane, paneId) : null;
         const added = leaf?.surfaces.find((s) => s.id === leaf.activeSurfaceId);
@@ -230,7 +250,7 @@ export function openUrlInBrowserPaneImpl(
         if (targetUrl) state.updateBrowserUrl(surface.id, targetUrl);
         if (opts.partition) state.updateBrowserPartition(opts.partition, surface.id);
       }
-      state.setActiveSurface(paneId, surface.id, targetWsId);
+      state.setActiveSurface(paneId, surface.id, targetWsId, source);
 
       // Un-zoom only when another pane of THIS workspace hides the browser.
       const fresh = deps.getState();

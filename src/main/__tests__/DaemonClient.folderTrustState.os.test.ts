@@ -4,7 +4,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 vi.mock('electron', () => ({ BrowserWindow: class {} }));
@@ -21,10 +20,20 @@ import { RingBuffer } from '../../daemon/RingBuffer';
 
 const TOKEN = 'test-token-folder-trust';
 
+// A Unix socket path is capped near 104 bytes, and a wmux task pane's own
+// TMPDIR (wmux-task-XXXX under /var/folders on macOS) pushes os.tmpdir() past
+// it: listen fails with EINVAL. Sockets live in a short private dir instead.
+const socketDirs: string[] = [];
+afterEach(() => {
+  for (const dir of socketDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function pipeName(): string {
   const id = crypto.randomUUID().slice(0, 8);
   if (process.platform === 'win32') return `\\\\.\\pipe\\wmux-test-foldertrust-${id}`;
-  return path.join(os.tmpdir(), `wmux-test-foldertrust-${id}.sock`);
+  const dir = fs.mkdtempSync('/tmp/wmux-ft-');
+  socketDirs.push(dir);
+  return path.join(dir, 'daemon.sock');
 }
 
 describe('DaemonClient.folderTrustState', () => {

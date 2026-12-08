@@ -54,6 +54,7 @@
 // main reads only the field). The picks reset after each send. Typing `@`
 // in a group suggests its bots.
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { TidyReviewFromChat } from './BotMemoryTidy';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
@@ -99,6 +100,7 @@ import BotsWorkflowCard from './BotsWorkflowCard';
 import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './botsWorkflow';
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
+import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -1184,6 +1186,9 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const [expanded, setExpanded] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
+  // A memory tidy-up's line opens its review (BotMemoryTidy.tsx).
+  const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
+  const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
@@ -1204,8 +1209,13 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply) && (
+        {(foldable || chip || onResume || onApply || tidyBot) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {tidyBot && (
+              <button type="button" data-bots-tidy-review onClick={() => setReviewing(true)} className={`text-[11px] text-[var(--text-sub)] underline-offset-2 hover:underline ${FOCUS_RING}`}>
+                {t('bots.memoryTidy.review')}
+              </button>
+            )}
             {onApply && <ApplyButton run={onApply} t={t} onResult={setApplied} />}
             {onResume && (
               <Button
@@ -1230,6 +1240,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
+        {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>
   );
@@ -1349,15 +1360,19 @@ function workerPanelView(workspaceId: string, workers: readonly BotWorker[], tre
   return { name: displayWorkspaceName(ws?.name ?? '', true), state: null, attention: false };
 }
 
-function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill }: {
+function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
   conversation: Conversation;
   threadId: ThreadId;
   /** The room to post in when it is not the conversation's (a thread a 1:1
    *  holds from another room). */
   workspaceId?: string;
   /** Text to put in the box (a suggested first message); a new nonce puts
-   *  it in again. */
-  prefill?: { text: string; nonce: number };
+   *  it in again. `suggested`: a look's suggestion (Start), shown with a line
+   *  while its words are in the box. */
+  prefill?: { text: string; nonce: number; suggested?: true };
+  /** A suggestion's drafted words left the box: `sent` in a message that
+   *  went, else cleared, retyped or the box closed. */
+  onDraftGone?: (sent: boolean) => void;
   /** The cards the conversation shows (the approve chip counts theirs). */
   cards?: readonly RoomCardData[];
   bots: readonly FactoryBotRow[];
@@ -1378,12 +1393,30 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The drafted suggestions still in the box (BotLookAround.tsx).
+  const [suggested, setSuggested] = useState<readonly string[]>([]);
+  const draftGone = useRef(onDraftGone);
+  draftGone.current = onDraftGone;
+  const suggestedNow = useRef<readonly string[]>([]);
+  suggestedNow.current = suggested;
   useEffect(() => {
     if (!prefill) return;
-    textNow.current = prefill.text;
-    setText(prefill.text);
+    // A suggestion joins what the owner already typed; a first-message
+    // chip replaces it (and the drafts it replaces are gone).
+    const next = prefill.suggested && textNow.current.trim() ? `${textNow.current.trimEnd()}\n\n${prefill.text}` : prefill.text;
+    if (!prefill.suggested && suggestedNow.current.length > 0) draftGone.current?.(false);
+    textNow.current = next;
+    setText(next);
+    setSuggested(prefill.suggested ? [...suggestedNow.current, prefill.text] : []);
     inputRef.current?.focus();
   }, [prefill]);
+  useEffect(() => {
+    if (suggested.length === 0 || suggested.some((d) => draftStillSuggested(d, text))) return;
+    setSuggested([]);
+    draftGone.current?.(false);
+  }, [suggested, text]);
+  // The box closes (another chat, the settings) with a draft in it.
+  useEffect(() => () => { if (suggestedNow.current.length > 0) draftGone.current?.(false); }, []);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1444,6 +1477,12 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
           textNow.current = '';
           setText('');
           picks.reset();
+        }
+        // The drafted suggestions went in this message (even if the box was
+        // edited while it was sending).
+        if (suggestedNow.current.some((d) => draftStillSuggested(d, submitted))) {
+          setSuggested([]);
+          draftGone.current?.(true);
         }
         // The photos this message took leave the draft; one added while it
         // was sending stays for the next message.
@@ -1763,6 +1802,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
           </svg>
         </button>
     </form>
+      {suggested.length > 0 && (
+        <p data-testid="bots-composer-suggested" className="text-[11px] text-[var(--text-muted)]">{t('bots.look.fromSuggestion')}</p>
+      )}
       {line && (
         <p role={error ? 'alert' : 'status'} data-testid="bots-composer-status" className={`text-[11px] ${error ? 'text-[var(--accent-red)]' : 'text-[var(--text-muted)]'}`}>
           {line}
@@ -2173,7 +2215,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const [openThread, setOpenThread] = useState<{ workspaceId: string; threadId: ThreadId } | null>(null);
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number } | undefined>(undefined);
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
+  // The draft's bot, while paused too: its draft is still cleared.
+  const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
+  const look = useLookAround(lookBotId);
   const actors = useStore((s) => s.roomActors);
   const roomThreads = useStore((s) => s.roomThreads);
   const cards = useMemo(() => chatCards(conversation, roomCards, null, roomThreads), [conversation, roomCards, roomThreads]);
@@ -2544,6 +2589,14 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       </div>
 
       <div className="wmux-bots-column wmux-bots-foot">
+        {!readOnly && look.view && look.view.settings.on && look.view.unavailable === null && (
+          <BotSuggestions
+            view={look.view}
+            t={t}
+            onStart={(s) => void look.start(s).then((ask) => { if (ask !== null) setPrefill({ text: ask, nonce: Date.now(), suggested: true }); })}
+            onDismiss={(s) => void look.dismiss(s)}
+          />
+        )}
         <WorkingRail turns={turns} tasks={railTasks} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
         {removedBot ? (
           <>
@@ -2563,6 +2616,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             readOnly={readOnly}
             cards={cards}
             prefill={prefill}
+            onDraftGone={look.clearDraft}
           />
         </div>
         )}

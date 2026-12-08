@@ -55,6 +55,53 @@ export const CLIENT_RELEASE_MS = 500;
  */
 export const SESSION_PIPE_RESYNC_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Live output queued for the client past which the pipe holds the session's
+ * PTY reads (onHoldChange) until the socket drains: a producer that outpaces
+ * the viewer then blocks in its own write instead of growing this queue. The
+ * part of a replay still queued does not count, as for the resync bound.
+ */
+export const PIPE_HOLD_BYTES = 1024 * 1024;
+
+/**
+ * The longest one hold lasts. A viewer that has not drained by then is
+ * stalled, not slow: the hold is let go, and none is taken again until the
+ * socket drains, so output goes back to queueing up to
+ * SESSION_PIPE_RESYNC_BYTES and a re-flush. It bounds how long a stalled
+ * viewer stops a program.
+ */
+export const PIPE_HOLD_MAX_MS = 500;
+
+/** A hold during which the wall clock ran this much further than the
+ *  monotonic one (which stops while the machine sleeps) spanned a sleep: its
+ *  release is counted apart from the deadline. An event-loop stall moves both. */
+const PIPE_HOLD_SLEEP_MS = 1_000;
+
+/** Ctrl+C in the kitty keyboard protocol (CSI 99 ; 5 u, with optional event and text fields). */
+// eslint-disable-next-line no-control-regex -- the sequence starts with ESC
+const KITTY_CTRL_C = /\x1b\[99(?::\d+)*;5(?::\d+)?(?:;[\d:]*)?u/;
+
+/** Deadline releases between two daemon log lines, per pipe: the first, then one per this many. */
+const PIPE_HOLD_LOG_EVERY = 60;
+
+export type PipeHoldReleaseReason = 'drain' | 'deadline' | 'wake' | 'input' | 'behind' | 'release' | 'teardown';
+
+/** One pipe's queue and hold counters (daemon.ping with includeMemory). */
+export interface SessionPipeDiagnostics {
+  socketQueuedBytes: number;
+  socketPeakQueuedBytes: number;
+  resyncQueuedBytes: number;
+  /** Whether the pipe holds its PTY's reads now. */
+  held: boolean;
+  /** Holds taken, and the time they lasted in total. */
+  holds: number;
+  heldMs: number;
+  /** Holds let go at PIPE_HOLD_MAX_MS, and by a timer that fired late (the machine slept). */
+  deadlineReleases: number;
+  wakeReleases: number;
+  lastReleaseReason: PipeHoldReleaseReason | null;
+}
+
 /** While behind and drained, how often the pipe repeats its re-flush request
  *  until one starts: a lost request is asked again, never left behind. */
 export const SESSION_PIPE_RESYNC_RETRY_MS = 5_000;
@@ -109,6 +156,20 @@ export class SessionPipe {
    *  in that count: a replay still queued does not count against the bound. */
   private outputWritten = 0;
   private replayEnd = 0;
+  /** The PTY is held for this pipe's client (PIPE_HOLD_BYTES), since holdStartedAt (wall and monotonic). */
+  private holding = false;
+  private holdStartedAt = 0;
+  private holdStartedMono = 0;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The socket that takes no new hold until it drains: a hold on it was let
+   *  go with its queue still long. A re-flush on it does not clear this. */
+  private holdSuppressedFor: net.Socket | null = null;
+  /** The socket whose next 'drain' is already listened for. */
+  private holdDrainArmedFor: net.Socket | null = null;
+  private readonly holdStats = {
+    holds: 0, heldMs: 0, deadlineReleases: 0, wakeReleases: 0,
+    lastReleaseReason: null as PipeHoldReleaseReason | null,
+  };
   private connectionRate = { count: 0, resetAt: 0 };
   private readonly markers: SessionPipeMarkers;
   private readonly reportAllocFailure = createNativeAllocReporter('session-pipe', () => this.sessionId);
@@ -131,6 +192,15 @@ export class SessionPipe {
   onResyncNeeded?: (ask: number) => void;
   /** SESSION_PIPE_RESYNC_RETRY_MS; a test seam. */
   resyncRetryMs = SESSION_PIPE_RESYNC_RETRY_MS;
+
+  /**
+   * Fired when this pipe takes (true) or lets go (false) its hold on the
+   * session's PTY reads; the daemon holds and releases the PTY under this
+   * pipe's own reason. It returns whether the PTY is held: a hold the holder
+   * declined (a replaced pipe, an ended PTY) is not taken. Every true that
+   * returned true is followed by one false.
+   */
+  onHoldChange?: (held: boolean) => boolean;
 
   // A single session pipe is legitimately consumed by at most one renderer at a time.
   // Anything above this cap in a 1-second window is brute-force / scanner traffic.
@@ -178,12 +248,91 @@ export class SessionPipe {
   }
 
   /** Counters only; the peak covers this pipe object's lifetime, including replay. */
-  getMemoryDiagnostics(): { socketQueuedBytes: number; socketPeakQueuedBytes: number; resyncQueuedBytes: number } {
+  getMemoryDiagnostics(): SessionPipeDiagnostics {
     return {
       socketQueuedBytes: this.client && !this.client.destroyed ? this.client.writableLength : 0,
       socketPeakQueuedBytes: this.socketPeakQueuedBytes,
       resyncQueuedBytes: this.resyncQueuedBytes,
+      held: this.holding,
+      ...this.holdStats,
     };
+  }
+
+  /** The part of the last replay still queued: history the client asked for, not a backlog. */
+  private replayQueued(socket: net.Socket): number {
+    return Math.max(0, this.replayEnd - (this.outputWritten - socket.writableLength));
+  }
+
+  /** Whether this pipe holds the session's PTY reads now (a test seam, and the diagnostics' view). */
+  get isHolding(): boolean {
+    return this.holding;
+  }
+
+  /**
+   * Hold the PTY while more than PIPE_HOLD_BYTES of live output is queued.
+   * The queue is measured as for the resync bound: a replay still queued is
+   * history the client asked for, not a backlog.
+   */
+  private holdIfBacklogged(socket: net.Socket, replayQueued: number): void {
+    if (this.holding || this.holdSuppressedFor === socket || !this.onHoldChange) return;
+    if (socket.writableLength - replayQueued <= PIPE_HOLD_BYTES) return;
+    // Past the resync bound a hold is not the answer (writeToClient falls behind there).
+    if (socket.writableLength > SESSION_PIPE_RESYNC_BYTES + replayQueued) return;
+    let held = false;
+    try {
+      held = this.onHoldChange(true);
+    } catch {
+      /* not held: the PTY side is gone with its session */
+    }
+    if (!held) return;
+    this.holding = true;
+    this.holdStartedAt = Date.now();
+    this.holdStartedMono = performance.now();
+    this.holdStats.holds++;
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      const slept = (Date.now() - this.holdStartedAt) - (performance.now() - this.holdStartedMono) > PIPE_HOLD_SLEEP_MS;
+      this.releaseHold(slept ? 'wake' : 'deadline');
+    }, PIPE_HOLD_MAX_MS);
+    this.holdTimer.unref?.();
+    if (this.holdDrainArmedFor !== socket) {
+      this.holdDrainArmedFor = socket;
+      socket.once('drain', () => {
+        if (this.holdDrainArmedFor === socket) this.holdDrainArmedFor = null;
+        if (this.holdSuppressedFor === socket) this.holdSuppressedFor = null;
+        if (this.client === socket) this.releaseHold('drain');
+      });
+    }
+  }
+
+  /**
+   * Let go of the hold, if one is taken. A release that leaves the queue long
+   * (the deadline, a late timer, a Ctrl+C typed) takes no new hold on that
+   * socket until it drains.
+   */
+  private releaseHold(reason: PipeHoldReleaseReason): void {
+    if (!this.holding) return;
+    this.holding = false;
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+    const heldMs = Math.max(0, Date.now() - this.holdStartedAt);
+    this.holdStats.heldMs += heldMs;
+    this.holdStats.lastReleaseReason = reason;
+    if (reason === 'deadline') this.holdStats.deadlineReleases++;
+    if (reason === 'wake') this.holdStats.wakeReleases++;
+    if (reason === 'deadline' || reason === 'wake' || reason === 'input') {
+      this.holdSuppressedFor = this.client;
+      const n = this.holdStats.deadlineReleases + this.holdStats.wakeReleases;
+      if (reason !== 'input' && (n === 1 || n % PIPE_HOLD_LOG_EVERY === 0)) {
+        // eslint-disable-next-line no-console
+        console.log(`[SessionPipe] sessionId=${this.sessionId} viewer hold released (${reason}, ${n} so far) after ${heldMs} ms, ${this.client?.writableLength ?? 0} bytes queued`);
+      }
+    }
+    try {
+      this.onHoldChange?.(false);
+    } catch {
+      /* the PTY side is gone with its session */
+    }
   }
 
   private writeOutput(socket: net.Socket, data: Buffer): void {
@@ -230,6 +379,9 @@ export class SessionPipe {
 
   /** Back to writing live output: a re-flush or a new client covers what was not written. */
   private catchUp(): void {
+    // A new client, a re-flush or the end of this one: the hold ends. A
+    // socket that has not drained since a deadline still takes no new hold.
+    this.releaseHold('teardown');
     this.behind = false;
     this.clearBehindRetry();
   }
@@ -633,8 +785,13 @@ export class SessionPipe {
     this.writeOutput(socket, data);
     // The part of the last replay still queued is history the client asked for,
     // not a backlog: it shrinks as the client reads it.
-    const replayQueued = Math.max(0, this.replayEnd - (this.outputWritten - socket.writableLength));
-    if (socket.writableLength > SESSION_PIPE_RESYNC_BYTES + replayQueued) this.fallBehind(socket);
+    const replayQueued = this.replayQueued(socket);
+    if (socket.writableLength > SESSION_PIPE_RESYNC_BYTES + replayQueued) {
+      this.releaseHold('behind');
+      this.fallBehind(socket);
+      return;
+    }
+    this.holdIfBacklogged(socket, replayQueued);
   }
 
   /** Register callback for client input (forwarded to PTY stdin). */
@@ -655,6 +812,10 @@ export class SessionPipe {
   }
 
   private forwardInput(data: Buffer): void {
+    // A Ctrl+C typed in the viewer: the program's output is read again, as on
+    // Windows the console host acts on it only while it can write that output.
+    // Other input (keys, terminal replies) leaves the hold.
+    if (data.includes(0x03) || KITTY_CTRL_C.test(data.toString('latin1'))) this.releaseHold('input');
     try {
       if (this.inputCallback?.(data) === false) {
         // A paused socket has at most one unread callback in flight. Keep its
@@ -690,6 +851,7 @@ export class SessionPipe {
     if (!client || client.destroyed) return;
     this.flushed = false;
     this.replayPending = false;
+    this.releaseHold('release');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, timeoutMs);
       client.once('close', () => { clearTimeout(timer); resolve(); });
@@ -936,6 +1098,8 @@ export class SessionPipe {
         this.replayDone();
         if (tailRaw && tailRaw.length > 0) {
           this.writeOutput(socket, tailRaw);
+          // The tail is live output (after the replay's end): a long one holds the PTY like any.
+          this.holdIfBacklogged(socket, this.replayQueued(socket));
         }
         // eslint-disable-next-line no-console
         console.log(

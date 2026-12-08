@@ -62,6 +62,9 @@ describe('rpc:invoke allowlist', () => {
       'bot.wake',
       'events.poll',
       'routine.list',
+      'routine.ownerPause',
+      'routine.ownerRemove',
+      'routine.ownerRun',
       'task.mission.list',
     ]);
     expect(Object.isFrozen(RENDERER_RPC_METHODS)).toBe(true);

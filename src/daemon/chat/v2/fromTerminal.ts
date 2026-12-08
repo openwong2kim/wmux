@@ -147,7 +147,8 @@ export async function checkTerminal(deps: FromTerminalDeps, paneId: string, opts
     if (!opts.tombstone) return refuse('No Claude conversation runs in this pane.');
     if (!(await deps.paneFree(paneId))) return refuse('Something is running in this pane. Finish it first.');
   }
-  if (deps.otherOwners(paneId, binding.sessionId).length > 0) return refuse('This conversation is open in another pane.');
+  const [holderPaneId] = deps.otherOwners(paneId, binding.sessionId);
+  if (holderPaneId) return { ok: false, error: { ...refuse('This conversation is open in another pane.').error, holderPaneId } };
   const own = new Set(tree ? [tree.root.pid, ...tree.descendants.map((e) => e.pid)] : []);
   let holders: ProcessTreeEntry[];
   try {

@@ -60,6 +60,7 @@ import { readLastAssistantMessage } from '../../claude/lastAssistantMessage';
 import { deliverBrainPtyHookSignal } from '../../deck/brainPtyHookBus';
 import { getWorkspaceMirror, type WorkspaceMirror } from '../../workspace/WorkspaceMirror';
 import { isStaleInterruptedStop, normalizeHookCue, type CompletionAlarm } from '../../../shared/hooks/CompletionAlarm';
+import { interruptedStopSettle } from '../../notification/turnSettle';
 import { isHookIdentityCandidate } from '../../../shared/hooks/detectorIdentity';
 import type { AgentLastMessage } from '../../../shared/events';
 import type { NotificationCategory } from '../../../shared/types';
@@ -788,7 +789,10 @@ export function registerHooksRpc(
     if (boundary) {
       const win = getWindow();
       if (win) {
-        broadcastMetadataUpdate(win, { ptyId, ...boundary });
+        // An interrupted turn settles to idle, not a finished one (as the
+        // daemon path does in DaemonNotificationRouter).
+        const interrupted = boundary.agentStatus === 'complete' ? interruptedStopSettle(ptyId, signal) : null;
+        broadcastMetadataUpdate(win, { ptyId, ...boundary, ...(interrupted ?? {}) });
       }
     }
 

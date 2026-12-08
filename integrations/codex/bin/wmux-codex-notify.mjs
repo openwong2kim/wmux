@@ -54,6 +54,7 @@ import { createConnection } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import {
   inspectCodexThread, codexSessionsRoot, codexRolloutMissing, notifierOriginLookup, attributeThread,
+  resolveThreadOwner, applyThreadOwner,
 } from './wmux-codex-thread.mjs';
 
 // Hard cap on the RPC walk so we never stall a Codex turn. Only a stop whose
@@ -80,7 +81,10 @@ const AGENT_TURN_COMPLETE = 'agent-turn-complete';
 //   0.8.0 — an origin lookup that ran out of its budget logs
 //           `origin-lookup-timeout` and goes to the thread's recorded owner
 //           when there is one, else to the pane as before (#2376).
-const BRIDGE_VERSION = '0.8.0';
+//   0.9.0 — after an origin lookup that ran out of its budget, a thread the
+//           rollout recheck finds to be a sub-agent goes to its root's
+//           recorded owner, as it would have had the rollout been there first.
+const BRIDGE_VERSION = '0.9.0';
 // A rollout can land just after the turn-complete notify; look again before
 // telling the daemon it is missing (#1765).
 const ROLLOUT_RECHECK_MS = [250, 500, 750];
@@ -454,6 +458,13 @@ async function main() {
       if (rolloutMissing === false && !confirmed) {
         ({ confirmed, ...thread } = classify());
         if (thread.subagent) rolloutMissing = undefined;
+        // Attribution ran before the root was known: on a timed-out origin
+        // lookup it fell back to the pane, which a sub-agent's root owner
+        // overrides, as attributeThread would have.
+        if (origin === 'timeout' && thread.subagent && thread.rootId) {
+          const owner = await resolveThreadOwner(thread.rootId);
+          if (owner) applyThreadOwner(owner);
+        }
       }
     } catch {
       rolloutMissing = undefined;

@@ -29,6 +29,7 @@ import { installShellPromptModeReset, shellPromptModeResetFor } from '../../../s
 import { holdNewXtermReplies } from '../../../shared/terminal/replyParity';
 import { fitsHeld, onFitsReleased } from '../../utils/layoutTransitionGate';
 import type { RemoteSendSource } from '../../../shared/remoteUpload';
+import { toPlatformClipboardText } from '../../../shared/clipboardText';
 import { registerMirrorDropTarget, showRemoteSendNotice, type RegisterDrop } from './mirrorFileSend';
 
 export interface RemoteMirrorTerminalProps {
@@ -848,7 +849,7 @@ export default function RemoteMirrorTerminal({ attachId, error, insecureTranspor
     // Auto-copy on selection, debounced exactly like a local pane's. Silent on
     // failure: the explicit Ctrl+C path surfaces its own error when retried.
     const autoCopy = createAutoSelectionCopy({
-      write: (text) => window.clipboardAPI.writeText(text),
+      write: (text) => window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)),
     });
     const selectionDisposable = term.onSelectionChange(() => {
       autoCopy.onSelection(term.getSelection());
@@ -910,7 +911,7 @@ export default function RemoteMirrorTerminal({ attachId, error, insecureTranspor
           : translate('remote.clipboardCopiedFromRemote'));
         // Fire-and-forget, as on a local pane: the app already showed its own
         // "copied" feedback and has no channel for a rejection.
-        void window.clipboardAPI.writeText(text).catch(() => { /* size cap / lock — nothing to report */ });
+        void window.clipboardAPI.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)).catch(() => { /* size cap / lock — nothing to report */ });
       },
     }));
 

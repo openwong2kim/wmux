@@ -129,6 +129,7 @@ export class RingBuffer {
   readonly backend: 'node' | 'rust';
   private buffer: Buffer;
   private readonly capacity: number;  // logical ceiling — the max this ring will ever hold
+  private lastWrite = 0;              // performance.now() of the last write (lastWriteAt)
   private physical: number;           // bytes currently allocated (<= capacity), grown on demand
   private writePos: number;   // next write position (0..physical-1)
   private length: number;     // bytes currently stored (<= physical)
@@ -160,11 +161,14 @@ export class RingBuffer {
   private wokeAt = 0;
   private mutations = 0; // bumps on every content change, including clear()
   private clears = 0; // bumps on every clear(); see clearGeneration
+  private geometryGen = 0; // bumps on every size call; see geometryGeneration
   private lastDump: { path: string; mutations: number } | null = null;
   // What the `.buf` this ring last dumped to holds: the stream bytes
   // [end - fileBytes, end), with a sidecar naming the ring's part when `meta`
   // (bufferDumpFile.ts). Null when unknown: the next dump rewrites the file.
   private dumpFile: { path: string; fileBytes: number; end: number; clears: number; meta: boolean } | null = null;
+  // The `.buf` an async append holds open; see dumpToFileSyncAtomic.
+  private appendingTo: string | null = null;
   // `config.session.ringCompression` on the node backend: the stored bytes are
   // closed `chunkSize` chunks, brotli-compressed, oldest first, then an open
   // uncompressed tail in `buffer` [0..writePos). `length` still counts raw
@@ -256,6 +260,7 @@ export class RingBuffer {
     if (this.disposed) throw new Error('Ring disposed');
     const dataLen = data.length;
     if (dataLen === 0) return;
+    this.lastWrite = performance.now();
     if (!this.wake(false)) { this.writeWhileAsleep(data); return; }
     this.mutations++;
     if (this.native) {
@@ -345,6 +350,7 @@ export class RingBuffer {
     if (this.disposed) throw new Error('Ring disposed');
     // Hibernated (no native ring): write() wakes it, or holds the bytes.
     if (chunk.byteLength === 0) return;
+    this.lastWrite = performance.now();
     if (this.native?.writeChunk) {
       this.mutations++;
       try { this.native.writeChunk(chunk); }
@@ -449,6 +455,7 @@ export class RingBuffer {
    */
   noteGeometry(cols: number, rows: number, applied = true): void {
     if (this.disposed) throw new Error('Ring disposed');
+    this.geometryGen++;
     if (this.native) {
       if (cols > 0 && rows > 0) {
         // A refused mark leaves the previous size in force for later bytes.
@@ -500,11 +507,25 @@ export class RingBuffer {
    * The replay of a viewer that attached is out (the session pipe's flush
    * finished): the size it holds now is applied, so a provisional newest
    * mark is kept.
+   *
+   * Leaves geometryGeneration alone: the marks a read returns are the same
+   * before and after (a provisional mark is read like any other), and every
+   * viewer attach ends here, at whatever size it holds.
    */
   settleGeometry(): void {
     if (this.disposed) return;
     if (this.native) { this.native.settleGeometry?.(); return; }
     this.geometryTailProvisional = false;
+  }
+
+  /**
+   * Bumps on every noteGeometry() call, whether or not it changed a mark. A
+   * reader that keeps a screen parsed up to some byte compares it, without
+   * copying the ring: an unchanged value means no size mark was added or
+   * dropped since. settleGeometry() does not move it (see there).
+   */
+  get geometryGeneration(): number {
+    return this.geometryGen;
   }
 
   /** Whether the newest geometry mark is provisional (tests and diagnostics). */
@@ -660,6 +681,11 @@ export class RingBuffer {
     return this.capacity;
   }
 
+  /** performance.now() of the last write that carried bytes; 0 before the first. */
+  get lastWriteAt(): number {
+    return this.lastWrite;
+  }
+
   /** Bytes currently committed for backing storage (grows on demand toward the ceiling). */
   get allocatedBytes(): number {
     if (this.native) return this.native.allocatedBytes;
@@ -680,7 +706,8 @@ export class RingBuffer {
    * still in the ring, only the bytes written since are appended (positional
    * write, truncate), then the sidecar is replaced to name the new end
    * (bufferDumpFile.ts). A reader therefore never takes a half-written append
-   * for scrollback: the sidecar moves only after the bytes are written.
+   * for scrollback: the sidecar moves only after the bytes are written. (On a
+   * filesystem without creation times it does; see readBufferDump.)
    *
    * Otherwise the file is rewritten whole: the first dump of this ring, after
    * clear(), once the ring has dropped bytes the file never got, once the
@@ -828,22 +855,27 @@ export class RingBuffer {
     const offset = file.fileBytes;
     let id: BufferFileId;
     try {
-      // No create: a file deleted meanwhile is not brought back holding only the new bytes.
-      const fh = await open(filePath, fsConstants.O_WRONLY);
+      this.appendingTo = filePath;
       try {
-        let done = 0;
-        while (done < bytes.length) {
-          done += (await fh.write(bytes, done, bytes.length - done, offset + done)).bytesWritten;
+        // No create: a file deleted meanwhile is not brought back holding only the new bytes.
+        const fh = await open(filePath, fsConstants.O_WRONLY);
+        try {
+          let done = 0;
+          while (done < bytes.length) {
+            done += (await fh.write(bytes, done, bytes.length - done, offset + done)).bytesWritten;
+          }
+          await fh.truncate(offset + bytes.length);
+          // No fsync before the sidecar moves. The sidecar's checksum covers only
+          // the last 4 KiB of the window, so after a power loss that kept the
+          // sidecar but not an appended block, that block can come back as NUL
+          // bytes. The rewrite path (tmp + rename, no fsync) has the same
+          // durability.
+          id = await fh.stat({ bigint: true });
+        } finally {
+          await fh.close();
         }
-        await fh.truncate(offset + bytes.length);
-        // No fsync before the sidecar moves. The sidecar's checksum covers only
-        // the last 4 KiB of the window, so after a power loss that kept the
-        // sidecar but not an appended block, that block can come back as NUL
-        // bytes. The rewrite path (tmp + rename, no fsync) has the same
-        // durability.
-        id = await fh.stat({ bigint: true });
       } finally {
-        await fh.close();
+        this.appendingTo = null;
       }
       if (this.disposed) return;
       await this.writeMeta(filePath, offset + bytes.length, window, newest, id);
@@ -918,6 +950,13 @@ export class RingBuffer {
     if (!this.wakeForDump()) { this.appendPendingTo(filePath); return; }
     const end = this.totalBytesWritten;
     const data = this.readAll();
+    // An exit during an async append (shutdown timeout, uncaughtException):
+    // that append still holds the `.buf` open, and Windows cannot rename over
+    // an open file. Append after the same committed bytes instead. Elsewhere
+    // the rename is safe (the append keeps the replaced file), while an append
+    // here could still meet the async append's truncate if it is already
+    // queued on the thread pool.
+    if (process.platform === 'win32' && this.appendingTo === filePath && this.appendSync(filePath, data, end)) return;
     const tmpPath = `${filePath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
     try {
       writeFileSync(tmpPath, data, { mode: 0o600 });
@@ -931,6 +970,44 @@ export class RingBuffer {
       try { unlinkSync(tmpPath); } catch { /* tmp may already be gone */ }
       throw err;
     }
+  }
+
+  /**
+   * appendDump, synchronously: write the bytes since the last dump at the
+   * committed length, truncate, then replace the sidecar. False when the file
+   * cannot take an append (state unknown, bytes evicted) or the append fails;
+   * the caller then rewrites the file whole. The file can pass twice the ring
+   * here; the next dump rewrites it.
+   */
+  private appendSync(filePath: string, data: Buffer, end: number): boolean {
+    const file = this.dumpFile;
+    if (!file || file.path !== filePath || file.clears !== this.clears) return false;
+    const fresh = end - file.end;
+    if (fresh <= 0 || fresh > data.length) return false;
+    const bytes = data.subarray(data.length - fresh);
+    const length = file.fileBytes + fresh;
+    const metaPath = bufferMetaPath(filePath);
+    const tmpPath = `${metaPath}.tmp.${crypto.randomBytes(6).toString('hex')}`;
+    try {
+      const fd = openSync(filePath, fsConstants.O_WRONLY);
+      let id: BufferFileId;
+      try {
+        let done = 0;
+        while (done < bytes.length) done += writeSync(fd, bytes, done, bytes.length - done, file.fileBytes + done);
+        ftruncateSync(fd, length);
+        id = fstatSync(fd, { bigint: true });
+      } finally {
+        closeSync(fd);
+      }
+      writeFileSync(tmpPath, encodeBufferMeta(length, data.length, data, id), { mode: 0o600 });
+      renameSync(tmpPath, metaPath);
+    } catch {
+      try { unlinkSync(tmpPath); } catch { /* never written, or renamed */ }
+      return false;
+    }
+    this.dumpFile = { path: filePath, fileBytes: length, end, clears: file.clears, meta: true };
+    this.lastDump = { path: filePath, mutations: this.mutations };
+    return true;
   }
 
   /** True while the stored bytes live only in the `.buf` (see hibernate). */

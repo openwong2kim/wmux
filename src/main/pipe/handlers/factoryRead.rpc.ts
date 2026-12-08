@@ -39,7 +39,7 @@ import type { FactoryRouter } from '../../factory/factoryHost';
 import type { BotDirectoryApi } from '../../factory/botStore';
 import type { RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from '../../factory/conversationMarks';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { isGithubForgeHost, type PrGate } from '../../github/PrProvider';
@@ -193,7 +193,9 @@ export function workspaceRepo(bots: BotDirectoryApi | null, workspaceId: string)
   return repoPath ? { repoPath } : null;
 }
 
-export type RepoScope = { repoPath: string; repoKey: string; workspaceId: string };
+/** `look`: read in a look around (wakeTaint.ts lookGate): its own repository
+ *  only, and nobody is asked to connect a host. */
+export type RepoScope = { repoPath: string; repoKey: string; workspaceId: string; look?: true };
 
 /** The repository a call reads (see the header), or a refusal. */
 export async function repoScope(
@@ -205,11 +207,13 @@ export async function repoScope(
   if (asked !== undefined && (typeof asked !== 'string' || !WORKSPACE_RE.test(asked))) return refusal('invalid', 'workspaceId is not a workspace id');
   let workspaceId: string;
   let repoPath: string | null = null;
+  let look = false;
   const bots = deps.bots();
   if (caller.kind === 'bot') {
     const own = bots?.get(caller.bot.botId) ?? null;
     if (!own || !own.enabled || own.workspaceId !== caller.bot.workspaceId) return refusal('not_attributed', 'this bot is not running in the factory');
-    if (asked !== undefined && asked !== own.workspaceId && !isCoordinatorBot(own)) {
+    look = lookGate(own.id);
+    if (asked !== undefined && asked !== own.workspaceId && (look || !isCoordinatorBot(own))) {
       return refusal('cross_workspace', 'a bot reads its own workspace\'s repository; another workspace is a Coordinator\'s read');
     }
     workspaceId = (asked as string | undefined) ?? own.workspaceId;
@@ -223,7 +227,7 @@ export async function repoScope(
   if (!repoPath) return refusal('no_repo', `workspace ${workspaceId} has no bot with a repository`);
   const repoKey = await deps.repoKeyOf(repoPath).catch(() => null);
   if (!repoKey) return refusal('no_repo', 'the repository has no GitHub or GitLab remote wmux can read');
-  return { repoPath, repoKey, workspaceId };
+  return { repoPath, repoKey, workspaceId, ...(look ? { look: true as const } : {}) };
 }
 
 function positiveInt(v: unknown, max: number): number | null {
@@ -282,7 +286,8 @@ export function createHostSetupGate(ports: HostSetupGatePorts): (scope: RepoScop
       return null;
     }
     if (gate.reason === 'unreachable') return { code: 'read_failed', message: `${gate.message}; try again later.` };
-    if (!asked.has(host)) {
+    // A look only reads: it leaves the owner no card.
+    if (!asked.has(host) && !scope.look) {
       asked.add(host);
       try {
         ports.ask(scope.workspaceId, host, gate.message);
