@@ -13,6 +13,7 @@
 // conversation: a drive send goes only to the one pane the conversation has
 // read, so a pane's words cannot be carried to another.
 import { BOT_ID_RE } from '../../shared/bot';
+import { setHandReadHooks } from './conversationMarks';
 import {
   HAND_LEVELS,
   HAND_LIMITS,
@@ -273,4 +274,39 @@ export class HandReads {
   endConversation(botId: string): void {
     this.byBot.delete(botId);
   }
+}
+
+let grantsSingleton: HandGrants | null = null;
+let readsSingleton: HandReads | null = null;
+
+/** Main's hand grants (created on first use). */
+export function getHandGrants(): HandGrants {
+  grantsSingleton ??= new HandGrants({ onChange: (botId, grant, ended) => handChangeListener?.(botId, grant, ended) });
+  return grantsSingleton;
+}
+
+/** Main's hand-read record, kept in step with the bots' conversations
+ *  (conversationMarks.ts) from its first use. */
+export function getHandReads(): HandReads {
+  if (!readsSingleton) {
+    const reads = new HandReads();
+    readsSingleton = reads;
+    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), reset: (botId) => reads.endConversation(botId) });
+  }
+  return readsSingleton;
+}
+
+let handChangeListener: HandGrantsDeps['onChange'] | null = null;
+
+/** Told when a grant changes or ends (the window's push, the 1:1 line). */
+export function setHandChangeListener(fn: HandGrantsDeps['onChange'] | null): void {
+  handChangeListener = fn ?? null;
+}
+
+/** Test-only. */
+export function __resetHandForTesting(): void {
+  grantsSingleton = null;
+  readsSingleton = null;
+  handChangeListener = null;
+  setHandReadHooks(null);
 }

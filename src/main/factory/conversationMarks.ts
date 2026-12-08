@@ -45,16 +45,21 @@ const marks = new Map<string, ConversationMarks>();
  *  read as signed-in for that wake only, never saved (holdSignedInForWake). */
 const heldForWake = new Set<string>();
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
+/** The hand-read record (handGrants.ts HandReads): told when a conversation
+ *  starts or ends, and of every taint that is not a handed read's own. */
+let handHooks: { otherTaint: (botId: string) => void; reset: (botId: string) => void } | null = null;
 
 /** A conversation starts (or is resumed) for `botId`. */
 export function startConversation(botId: string, init: ConversationMarks): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
+  handHooks?.reset(botId);
 }
 
 /** The bot's conversation ended. */
 export function endConversation(botId: string): void {
   marks.delete(botId);
   heldForWake.delete(botId);
+  handHooks?.reset(botId);
 }
 
 /** The bot's running wake may carry a signed-in task's data but cannot be
@@ -71,8 +76,12 @@ export function releaseWakeHold(botId: string): void {
 }
 
 /** Set one mark on the bot's live conversation (none: nothing to mark). A
- *  signed-in one is tainted as well. */
-export function markConversation(botId: string, mark: keyof ConversationMarks): void {
+ *  signed-in one is tainted as well. `handRead`: the mark comes from the
+ *  bot reading a pane handed to it, which the hand-read record tracks
+ *  itself; any other mark is told to that record even when the
+ *  conversation was marked already. */
+export function markConversation(botId: string, mark: keyof ConversationMarks, opts: { handRead?: true } = {}): void {
+  if (!opts.handRead) handHooks?.otherTaint(botId);
   const m = marks.get(botId);
   if (!m || m[mark]) return;
   m[mark] = true;
@@ -113,6 +122,11 @@ export function signedInRefusal(what: string, botId: string): string {
  *  runs later (a routine, a job, a workflow). */
 export const TAINTED_CONVERSATION_SAVES_NOTHING = 'this conversation has taken in outside text, so it saves nothing that runs later, even on the owner\'s words; ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
+/** The hand-read record's hooks (handGrants.ts). */
+export function setHandReadHooks(hooks: typeof handHooks): void {
+  handHooks = hooks;
+}
+
 /** Told when a mark is set (the runtime saves it with the session record). */
 export function setConversationMarkListener(fn: ((botId: string, marks: ConversationMarks) => void) | null): void {
   listener = fn;
@@ -123,4 +137,5 @@ export function __resetConversationMarksForTesting(): void {
   marks.clear();
   heldForWake.clear();
   listener = null;
+  handHooks = null;
 }

@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
+import { __resetHandForTesting, getHandGrants } from '../../../factory/handGrants';
 import { RpcRouter } from '../../RpcRouter';
 import { registerDeckRpc } from '../deck.rpc';
 import { isReclaimedWorkerPane } from '../../../factory/workerReclaim';
@@ -137,6 +138,23 @@ describe('deck.resolvePaneRoute', () => {
 
     expect(res.ok).toBe(true);
     expect((res as { result: unknown }).result).toEqual({ workspaceId: 'ws-mine' });
+  });
+
+  it('routes a pane the owner handed the bot, by id or tag, and no other bot\'s or token\'s', async () => {
+    __resetHandForTesting();
+    const token = mintBotToken({ workspaceId: 'ws-mine', botId: 'bot-0000abcd', role: 'lead' });
+    const router = setup();
+    sendToRendererMock.mockResolvedValue({ workspaceId: 'ws-dev' });
+    expect((await router.dispatch({ id: '1', method: 'deck.resolvePaneRoute', params: { token, ptyId: 'pty-api' } })).ok).toBe(false);
+    getHandGrants().grant({ botId: 'bot-0000abcd', workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level: 'watch' }], until: Date.now() + 30 * 60_000 }, () => ({ live: true, tag: 'api' }));
+    for (const ptyId of ['pty-api', '#api']) {
+      const res = await router.dispatch({ id: '2', method: 'deck.resolvePaneRoute', params: { token, ptyId } });
+      expect(res).toMatchObject({ ok: true, result: { workspaceId: 'ws-mine' } });
+    }
+    const other = mintBotToken({ workspaceId: 'ws-mine', botId: 'bot-0000beef', role: 'lead' });
+    expect((await router.dispatch({ id: '3', method: 'deck.resolvePaneRoute', params: { token: other, ptyId: 'pty-api' } })).ok).toBe(false);
+    expect((await router.dispatch({ id: '4', method: 'deck.resolvePaneRoute', params: { token: mintCommanderToken('ws-mine'), ptyId: 'pty-api' } })).ok).toBe(false);
+    __resetHandForTesting();
   });
 
   // F16: a resumed worker of a bot's ended task (its own pane, or the new one
