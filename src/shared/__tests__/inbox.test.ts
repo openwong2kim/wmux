@@ -23,6 +23,7 @@ describe('inbox keys', () => {
   it('names its kind and refuses anything else', () => {
     expect(inboxKeyKind(inboxKey.card('ws-1', 'c-1'))).toBe('card');
     expect(inboxKeyKind(inboxKey.look('bot-1', 's-1'))).toBe('look');
+    expect(inboxKeyKind(inboxKey.item('bot-1', 7))).toBe('item');
     expect(inboxKeyKind(inboxKey.a2a('t-1'))).toBe('a2a');
     expect(inboxKeyKind('notes:x')).toBeNull();
     expect(inboxKeyKind('card:has space')).toBeNull();

@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import type { LookSuggestion } from '../../../shared/botLookAround';
+import type { WorkItem } from '../../../shared/botWorkItem';
 import type { RoomCard } from '../../../shared/room';
 import { inboxItems, isNotStartedCard, type InboxSourcePorts } from '../inboxSources';
 
@@ -22,6 +23,7 @@ function ports(over: Partial<InboxSourcePorts> & { roomCards?: RoomCard[] } = {}
     bots: () => [bot('bot-a')],
     cards: (ws, match) => ({ cards: roomCards.filter((c) => c.workspaceId === ws && match(c)), whole: true }),
     suggestions: () => [],
+    workItems: () => [],
     now: () => NOW,
     ...over,
   };
@@ -93,12 +95,56 @@ describe('inboxItems', () => {
     const q = card({ state: 'open' });
     const r = inboxItems(ports({ cards: () => ({ cards: [q], whole: false }) }));
     expect(r.items).toHaveLength(1);
-    expect([...r.complete]).toEqual(['look']);
+    expect([...r.complete].sort()).toEqual(['item', 'look']);
   });
 
   it('calls a kind complete only when its store was read', () => {
-    expect([...inboxItems(ports()).complete].sort()).toEqual(['card', 'look', 'routine']);
-    expect([...inboxItems(ports({ cards: () => null })).complete]).toEqual(['look']);
-    expect([...inboxItems(ports({ suggestions: () => null })).complete].sort()).toEqual(['card', 'routine']);
+    expect([...inboxItems(ports()).complete].sort()).toEqual(['card', 'item', 'look', 'routine']);
+    expect([...inboxItems(ports({ cards: () => null })).complete].sort()).toEqual(['item', 'look']);
+    expect([...inboxItems(ports({ suggestions: () => null })).complete].sort()).toEqual(['card', 'item', 'routine']);
+    expect([...inboxItems(ports({ workItems: () => null })).complete].sort()).toEqual(['card', 'look', 'routine']);
+  });
+});
+
+describe('inboxItems: work items', () => {
+  const DAY = 86_400_000;
+  let n = 0;
+  const item = (over: Partial<WorkItem>): WorkItem => ({
+    n: ++n, title: 'Rewrite the build', status: 'working', revision: 3, links: [], createdAt: NOW - 40 * DAY, updatedAt: NOW - DAY, events: [], ...over,
+  });
+
+  it('lists waiting and stale items as news, keyed by bot and number, with status and revision as the signature', () => {
+    const waiting = item({ status: 'waiting', waitingOn: 'CI', updatedAt: NOW - DAY });
+    const staleWorking = item({ status: 'working', updatedAt: NOW - 6 * DAY });
+    const stalePlanned = item({ status: 'planned', updatedAt: NOW - 16 * DAY });
+    const fresh = [item({ status: 'working' }), item({ status: 'planned', updatedAt: NOW - 10 * DAY })];
+    const closed = [item({ status: 'done', updatedAt: NOW - 90 * DAY, closedAt: NOW - 50 * DAY }), item({ status: 'cancelled', updatedAt: NOW - 90 * DAY })];
+    const { items } = inboxItems(ports({ workItems: (id) => (id === 'bot-a' ? [waiting, staleWorking, stalePlanned, ...fresh, ...closed] : []) }));
+    expect(items.map((i) => i.key)).toEqual([`item:bot-a:${waiting.n}`, `item:bot-a:${staleWorking.n}`, `item:bot-a:${stalePlanned.n}`]);
+    expect(items[0]).toMatchObject({ kind: 'item', todo: false, at: waiting.updatedAt, sig: 'waiting:3', botId: 'bot-a', workspaceId: 'ws-1', target: { kind: 'item', botId: 'bot-a', n: waiting.n } });
+    expect(items[0].outside).toBeUndefined();
+    // Going stale reads as new: its time is when it went stale.
+    expect(items[1].at).toBe(staleWorking.updatedAt + 5 * DAY);
+    expect(items[2].at).toBe(stalePlanned.updatedAt + 15 * DAY);
+  });
+
+  it('never lists an item that waits on the owner, however old', () => {
+    const { items } = inboxItems(ports({ workItems: () => [item({ status: 'needs_you', updatedAt: NOW - 50 * DAY, links: [{ kind: 'ask', id: 'h-1' }] })] }));
+    expect(items).toEqual([]);
+  });
+
+  it('keeps listing a stale item past the news age limit', () => {
+    const { items } = inboxItems(ports({ workItems: () => [item({ status: 'working', updatedAt: NOW - 45 * DAY })] }));
+    expect(items).toHaveLength(1);
+  });
+
+  it('still lists one bot\'s items when another bot\'s look around store is not running', () => {
+    const r = inboxItems(ports({
+      bots: () => [bot('bot-a'), bot('bot-b')],
+      suggestions: () => null,
+      workItems: (id) => (id === 'bot-b' ? [item({ status: 'waiting', waitingOn: 'review' })] : []),
+    }));
+    expect(r.items.map((i) => i.botId)).toEqual(['bot-b']);
+    expect(r.complete.has('item')).toBe(true);
   });
 });

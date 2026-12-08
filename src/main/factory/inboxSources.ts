@@ -12,18 +12,25 @@
 //   INBOX_LIMITS.NEWS_MAX_AGE_MS. A "Couldn't start" card leaves when the
 //   owner archives it or it ages out: a later slot of the routine being
 //   queued says nothing of whether that run started.
+// - News: a bot's open work items that wait on something else or have gone
+//   stale (shared/botWorkItem.ts), keyed `item:<botId>:<n>`. One that waits
+//   on the owner (`needs_you`) is not listed here. Such an item leaves when
+//   the bot or the owner moves it on, so no age limit applies: at most
+//   WORK_ITEM_LIMITS.open per bot are open.
 //
 // While Bots is off nothing is listed: nothing on the Bots page can be
 // answered then, and its badge counts nothing either.
 //
 // `complete` names the kinds whose stores were read in full this time (the
 // room writer for cards and routine cards, the look around store for
-// suggestions). Only for those does a missing key mean the item is gone, so
-// Bots being off or a store still starting never costs the owner a mark.
+// suggestions, every bot's work items file). Only for those does a missing
+// key mean the item is gone, so Bots being off or a store still starting
+// never costs the owner a mark.
 
 import type { BotProfile } from '../../shared/bot';
 import type { LookSuggestion } from '../../shared/botLookAround';
 import { ROUTINE_NOT_STARTED_TITLE } from '../../shared/botRoutine';
+import { WORK_ITEM_STALE_DAYS, workItemStale, type WorkItem } from '../../shared/botWorkItem';
 import { livePlanIds, waitsOnOwner } from '../../shared/botsWork';
 import { INBOX_LIMITS, inboxKey, type InboxItem, type InboxItemKind } from '../../shared/inbox';
 import { isGuestSourcedCard, type RoomCard } from '../../shared/room';
@@ -38,6 +45,9 @@ export interface InboxSourcePorts {
   cards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean } | null;
   /** Null while the look around store is not running. */
   suggestions(botId: string): readonly LookSuggestion[] | null;
+  /** The bot's work items; null while the store is not running or its file
+   *  cannot be read. */
+  workItems(botId: string): readonly WorkItem[] | null;
   now(): number;
 }
 
@@ -51,6 +61,18 @@ export function isNotStartedCard(c: RoomCard): boolean {
 
 const clip = (s: string): string => (s.length > INBOX_LIMITS.TITLE_MAX ? `${s.slice(0, INBOX_LIMITS.TITLE_MAX - 1)}…` : s);
 
+/** A work item as inbox news: waiting, or stale; never `needs_you`. Its
+ *  time is when it last changed, or, once stale, when it went stale, so
+ *  going stale reads as new. Pure. */
+export function workItemNews(item: WorkItem, now: number): { at: number } | null {
+  if (item.status === 'needs_you') return null;
+  if (workItemStale(item, now)) {
+    const days = item.status === 'planned' ? WORK_ITEM_STALE_DAYS.planned : WORK_ITEM_STALE_DAYS.other;
+    return { at: item.updatedAt + days * 86_400_000 };
+  }
+  return item.status === 'waiting' ? { at: item.updatedAt } : null;
+}
+
 export interface InboxGathered {
   items: InboxItem[];
   /** The kinds read in full: a key of such a kind not listed is gone. */
@@ -59,7 +81,7 @@ export interface InboxGathered {
 
 /** What waits on the owner now. Pure but for the ports. */
 export function inboxItems(p: InboxSourcePorts): InboxGathered {
-  const complete = new Set<InboxItemKind>(['card', 'routine', 'look']);
+  const complete = new Set<InboxItemKind>(['card', 'routine', 'look', 'item']);
   const bots = p.factoryOn() ? p.bots() : null;
   if (!bots) return { items: [], complete: new Set() };
   const now = p.now();
@@ -132,6 +154,28 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
         // A look reads the repository's PRs, issues and runs: outside text.
         outside: true,
         target: { kind: 'look', botId: bot.id, suggestionId: s.id },
+      });
+    }
+  }
+  for (const bot of bots) {
+    const workItems = p.workItems(bot.id);
+    if (!workItems) {
+      complete.delete('item');
+      continue;
+    }
+    for (const item of workItems) {
+      const news = workItemNews(item, now);
+      if (!news) continue;
+      out.push({
+        key: inboxKey.item(bot.id, item.n),
+        kind: 'item',
+        todo: false,
+        at: news.at,
+        sig: `${item.status}:${item.revision}`,
+        title: clip(item.title),
+        botId: bot.id,
+        workspaceId: bot.workspaceId,
+        target: { kind: 'item', botId: bot.id, n: item.n },
       });
     }
   }
