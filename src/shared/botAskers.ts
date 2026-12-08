@@ -32,7 +32,7 @@ export interface AccessRequestView {
   identity: string;
   repoKey: string;
   kind: string;
-  ref: { pr?: number; issue?: number };
+  ref: { pr?: number; issue?: number; comment?: number };
   firstAt: number;
   lastAt: number;
   count: number;

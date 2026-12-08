@@ -52,7 +52,8 @@ export interface AccessRequest {
   identity: string;
   repoKey: string;
   kind: FactKind;
-  ref: { pr?: number; issue?: number };
+  /** `comment`: a mention's comment id (its row links that comment). */
+  ref: { pr?: number; issue?: number; comment?: number };
   firstAt: number;
   lastAt: number;
   count: number;
@@ -102,6 +103,7 @@ export function parseAccessRequest(raw: unknown): AccessRequest | null {
   const ref: AccessRequest['ref'] = {};
   if (int(refRaw.pr, 1)) ref.pr = refRaw.pr;
   if (int(refRaw.issue, 1)) ref.issue = refRaw.issue;
+  if (int(refRaw.comment, 1)) ref.comment = refRaw.comment;
   if (!int(r.firstAt) || !int(r.lastAt) || !int(r.count, 1)) return null;
   if (typeof r.state !== 'string' || !(STATES as readonly string[]).includes(r.state)) return null;
   if (r.decidedAt !== undefined && !int(r.decidedAt)) return null;

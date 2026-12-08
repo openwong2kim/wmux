@@ -194,7 +194,7 @@ function clip(s: string, max: number): string {
 }
 
 /** `clip`, then shortened until its JSON form, without the quotes, takes at most `maxBytes` UTF-8 bytes. */
-function clipBytes(s: string, maxBytes: number): string {
+export function clipBytes(s: string, maxBytes: number): string {
   return shrink(clip(s, maxBytes), (c) => bytes(c) - 2 <= maxBytes);
 }
 

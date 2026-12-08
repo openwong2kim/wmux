@@ -16,6 +16,7 @@ import type { BotProfile } from '../../../shared/bot';
 import { botEngineGatesTools, isOwnHermesEngine } from '../../../shared/bot';
 import type { BotAskerMode, BotAskers as BotAskersValue } from '../../../shared/botAskers';
 import { normalizeRepoKey } from '../../../shared/repoKey';
+import type { HandleState } from '../../../shared/githubMention';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -33,8 +34,10 @@ export function askersEngineLimit(bot: Pick<BotProfile, 'engine' | 'name'>, t: T
   return null;
 }
 
-export function BotAskers({ bot, value, onChange, trusted, t, now = Date.now }: {
+export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date.now }: {
   bot: BotProfile;
+  /** Its mention handle on its repository (shared/githubMention.ts botHandles). */
+  handle?: HandleState;
   value: BotAskersValue;
   onChange: (next: BotAskersValue) => void;
   /** The trusted authors (Settings › Factory); null while unread. */
@@ -113,6 +116,15 @@ export function BotAskers({ bot, value, onChange, trusted, t, now = Date.now }: 
           )}
           {error && <p role="alert" className="text-[11px] text-[var(--accent-red)]">{error}</p>}
         </div>
+      )}
+      {/* Off GitHub by name the page cannot tell a GitLab host from a GitHub
+          Enterprise one gh is signed in to (the watch can): it says nothing. */}
+      {handle && !(handle.kind === 'none' && handle.reason === 'forge') && (
+        <p data-bot-askers-handle={handle.kind === 'handle' ? handle.handle : handle.reason} className="text-[12px] leading-snug text-[var(--text-sub)]">
+          {handle.kind === 'handle'
+            ? <>{t('botsPage.askers.mention')} <code className="font-mono">{`/wmux ${handle.handle} …`}</code></>
+            : t(`botsPage.askers.noHandle.${handle.reason as Exclude<typeof handle.reason, 'forge'>}`)}
+        </p>
       )}
       <p data-bot-askers-notes className="text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.askers.notes')}</p>
     </div>

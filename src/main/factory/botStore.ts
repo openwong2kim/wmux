@@ -223,7 +223,7 @@ export function sanitizeTriggers(raw: unknown, opts: { wake?: boolean } = {}): B
     if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const r = t as Record<string, unknown>;
     // A Google kind wakes only through the bot's own rules (googleRules).
-    if (!isFactKind(r.kind) || (!opts.wake && isGoogleFactKind(r.kind))) return null;
+    if (!isFactKind(r.kind) || (!opts.wake && (isGoogleFactKind(r.kind) || r.kind === 'mention.received'))) return null;
     const filter = sanitizeFilter(r.filter);
     if (!filter) return null;
     const trigger: BotTrigger = { kind: r.kind };
@@ -672,6 +672,12 @@ export class BotStore implements BotDirectoryApi {
 
   /** The enabled bots outside guest workspaces: closed by default, so a new
    *  reader never reaches across a guest workspace's boundary by accident. */
+  /** Every bot, enabled or not, guest workspaces' left out (the mention
+   *  watch: handles resolve over all of them, githubMention.ts). */
+  listOutsideGuest(): BotProfile[] {
+    return [...this.bots.values()].filter((b) => this.isGuestWs(b.workspaceId) === false).map(copyProfile);
+  }
+
   listEnabled(): BotProfile[] {
     return [...this.bots.values()].filter((b) => b.enabled && this.isGuestWs(b.workspaceId) === false).map(copyProfile);
   }

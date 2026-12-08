@@ -24,6 +24,7 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 
 /** What the person opened, as `repo#n`, and its web page when the forge has one. Pure. */
 export function accessSubject(r: Pick<AccessRequestView, 'repoKey' | 'ref'>): { text: string; url: string | null } {
+  const comment = r.ref.comment;
   const n = r.ref.pr ?? r.ref.issue;
   const repo = r.repoKey.replace(/^github\.com\//, '');
   const text = n !== undefined ? `${repo}#${n}` : repo;
@@ -31,7 +32,9 @@ export function accessSubject(r: Pick<AccessRequestView, 'repoKey' | 'ref'>): { 
   // a number), and only on github.com: another host may be GitHub
   // Enterprise or GitLab, whose page paths differ, so it stays plain text.
   const github = r.repoKey.startsWith('github.com/');
-  const url = github && n !== undefined ? `https://${r.repoKey}/${r.ref.pr !== undefined ? 'pull' : 'issues'}/${n}` : null;
+  const page = github && n !== undefined ? `https://${r.repoKey}/${r.ref.pr !== undefined ? 'pull' : 'issues'}/${n}` : null;
+  // A mention links its comment.
+  const url = page && comment !== undefined ? `${page}#issuecomment-${comment}` : page;
   return { text, url };
 }
 
@@ -63,7 +66,7 @@ function Row({ r, t, canAnswer, allow, noAllow, onAllow, api }: {
       setBusy(false);
     }
   };
-  const what = t(r.ref.pr !== undefined ? 'room.access.openedPr' : 'room.access.openedIssue');
+  const what = t(r.kind === 'mention.received' ? 'room.access.mentioned' : r.ref.pr !== undefined ? 'room.access.openedPr' : 'room.access.openedIssue');
   return (
     <li data-access-request={r.id} data-access-state={r.state} className="flex flex-col gap-1 py-1.5">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[13px]">
