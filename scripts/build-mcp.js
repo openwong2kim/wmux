@@ -21,15 +21,6 @@ const { buildPlaywrightChunk } = require('./lib/playwright-chunk.cjs');
  * bundled output to stub the resolve with inline package metadata — the
  * patch now applies to the CHUNK (where the library lives).
  */
-// --from-source (npm start): bundle the TypeScript straight from src/mcp with
-// esbuild instead of reading tsc's output. esbuild only strips types, so this
-// is much faster; type errors are `npm run typecheck`'s job. Release builds
-// (package/make/CI) keep the tsc step in front, unchanged.
-const FROM_SOURCE = process.argv.includes('--from-source');
-const entry = (name) => (FROM_SOURCE ? `src/mcp/${name}.ts` : `dist/mcp/mcp/${name}.js`);
-// tsconfig.mcp.json compiles to ES2020; match it when tsc is not in the way.
-const sourceOptions = FROM_SOURCE ? { target: 'es2020', tsconfig: 'tsconfig.mcp.json' } : {};
-
 const outdir = 'dist/mcp-bundle';
 // index.js is the compile-cache entry agent configs name; server.js is the
 // server it loads once the cache is on (src/mcp/compileCacheEntry.ts).
@@ -50,8 +41,7 @@ async function main() {
   //    server.js; index.js (1a) loads it, so agent-config registrations that
   //    name index.js keep working.
   await esbuild.build({
-    entryPoints: [entry('entry')],
-    ...sourceOptions,
+    entryPoints: ['dist/mcp/mcp/entry.js'],
     bundle: true,
     platform: 'node',
     outfile: serverFile,
@@ -65,8 +55,7 @@ async function main() {
   // 1a. The entry agents run: turns on the compile cache, then requires
   //     server.js, kept external so it compiles (and caches) after that.
   await esbuild.build({
-    entryPoints: [entry('compileCacheEntry')],
-    ...sourceOptions,
+    entryPoints: ['dist/mcp/mcp/compileCacheEntry.js'],
     bundle: true,
     platform: 'node',
     outfile,
@@ -79,8 +68,7 @@ async function main() {
   //     playwright chunk: the broker idles without playwright loaded and
   //     pays it ONCE (process-wide) on the first browser_* call.
   await esbuild.build({
-    entryPoints: [entry('broker')],
-    ...sourceOptions,
+    entryPoints: ['dist/mcp/mcp/broker.js'],
     bundle: true,
     platform: 'node',
     outfile: brokerFile,
@@ -95,8 +83,7 @@ async function main() {
   //     no SDK, no zod, no playwright. The size assert below is the tripwire
   //     against someone accidentally importing the heavy world into it.
   await esbuild.build({
-    entryPoints: [entry('shim')],
-    ...sourceOptions,
+    entryPoints: ['dist/mcp/mcp/shim.js'],
     bundle: true,
     platform: 'node',
     outfile: shimFile,

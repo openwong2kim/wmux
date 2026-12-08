@@ -68,7 +68,10 @@ export function isFresh(stampFile, key, outputs = []) {
   let saved;
   try { saved = JSON.parse(readFileSync(stampFile, 'utf8')); } catch { return false; }
   if (saved?.key !== key) return false;
-  return outputs.every((output) => saved.outputs?.[output] === outputSignature(output) && existsSync(output));
+  // Every file the stamped run recorded, and every one asked about, is unchanged.
+  const recorded = Object.keys(saved.outputs ?? {});
+  return [...new Set([...recorded, ...outputs])]
+    .every((output) => saved.outputs?.[output] === outputSignature(output) && existsSync(output));
 }
 
 /** Record `key`; call it after the build succeeded, with the files it wrote. */

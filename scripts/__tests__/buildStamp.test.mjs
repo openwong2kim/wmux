@@ -110,3 +110,20 @@ describe('build-stamp', () => {
     });
   });
 });
+
+describe('isFresh with files recorded by the stamped run', () => {
+  it('is stale when a recorded file is gone, even if the caller does not name it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wmux-stamp-'));
+    try {
+      const font = join(dir, 'font.woff2');
+      const stamp = join(dir, 'stamp');
+      writeFileSync(font, 'x');
+      writeStamp(stamp, 'key', [font]);
+      expect(isFresh(stamp, 'key', [])).toBe(true);
+      rmSync(font);
+      expect(isFresh(stamp, 'key', [])).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

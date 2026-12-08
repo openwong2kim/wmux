@@ -33,7 +33,9 @@ const stampKey = fingerprint(root, [
   'scripts/lib/native-terminal-targets.mjs', 'node_modules/@napi-rs/cli/package.json',
   'node_modules/@xterm/addon-unicode11/src/UnicodeV11.ts',
 ], [target, profile, rustc, process.env.RUSTFLAGS ?? '', process.env.CARGO_ENCODED_RUSTFLAGS ?? '']);
-if (!force && isFresh(stampFile, stampKey, [path.join(stageDir, 'manifest.json'), path.join(stageDir, binary)])) {
+// Everything packaging checks for in the stage.
+const staged = ['manifest.json', binary, 'index.cjs', 'THIRD_PARTY_NOTICES'].map((file) => path.join(stageDir, file));
+if (!force && isFresh(stampFile, stampKey, staged)) {
   console.log(`build-native-terminal: up to date (${profile}); --force to rebuild`);
   process.exit(0);
 }
@@ -63,4 +65,4 @@ for (const pkg of metadata.packages) {
 fs.writeFileSync(path.join(stage, 'THIRD_PARTY_NOTICES'), notices.join('\n\n--------------------\n\n'));
 fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ abi: 1, platform: process.platform, arch: process.arch, target, binary,
   sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(stage, binary))).digest('hex') }, null, 2) + '\n');
-writeStamp(stampFile, stampKey, [path.join(stage, 'manifest.json'), path.join(stage, binary)]);
+writeStamp(stampFile, stampKey, staged);
