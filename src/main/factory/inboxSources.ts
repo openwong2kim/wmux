@@ -32,9 +32,10 @@ export interface InboxSourcePorts {
   factoryOn(): boolean;
   /** Every bot, on or off; null while the bot store is not running. */
   bots(): readonly BotProfile[] | null;
-  /** The owner's view of a room's cards that match (RoomWriter.ownerCards);
-   *  null while the room writer is not running. */
-  cards(workspaceId: string, match: (c: RoomCard) => boolean): RoomCard[] | null;
+  /** The owner's view of a room's cards that match (RoomWriter.ownerCards):
+   *  `whole` false when the room's file could not be read; null while the
+   *  room writer is not running. */
+  cards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean } | null;
   /** Null while the look around store is not running. */
   suggestions(botId: string): readonly LookSuggestion[] | null;
   now(): number;
@@ -67,12 +68,13 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
   const workspaces = [...new Set(bots.map((b) => b.workspaceId))];
   for (const ws of workspaces) {
     // Every plan card too: a bot's live plan is its newest one.
-    const cards = p.cards(ws, (c) => c.state === 'open' || c.kind === 'plan' || isNotStartedCard(c));
-    if (!cards) {
+    const read = p.cards(ws, (c) => c.state === 'open' || c.kind === 'plan' || isNotStartedCard(c));
+    if (!read || !read.whole) {
       complete.delete('card');
       complete.delete('routine');
-      continue;
     }
+    if (!read) continue;
+    const cards = read.cards;
     const live = livePlanIds(cards);
     for (const c of cards) {
       if (waitsOnOwner(c, live)) {

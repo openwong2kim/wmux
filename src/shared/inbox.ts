@@ -127,8 +127,9 @@ export function inboxKeyKind(key: string): InboxItemKind | null {
 
 // ── Marks ───────────────────────────────────────────────────────────────────
 
-/** What the owner's mark says of an item now. A to-do is never read or
- *  archived. Pure. */
+/** What the owner's mark says of an item now: read or archived while the
+ *  mark is at the item's time or later. A to-do is never read or archived.
+ *  Pure. */
 export function inboxMarkState(item: Pick<InboxItem, 'todo' | 'at' | 'sig'>, mark: InboxMark | undefined, now: number): { read: boolean; archived: boolean; snoozed: boolean } {
   if (!mark) return { read: false, archived: false, snoozed: false };
   const snoozed = (mark.snoozeUntil !== undefined && mark.snoozeUntil > now)
@@ -182,7 +183,9 @@ export function applyInboxPatch(
   const a2a = inboxKeyKind(patch.key) === 'a2a';
   if (!item && !a2a) return { ok: false, code: 'not_found' };
   const todo = a2a || item?.todo === true;
-  const at = Math.max(now, item?.at ?? 0);
+  // The item's own time as observed: a change after it, however soon, moves
+  // `at` past the mark and reads as new.
+  const at = item?.at ?? now;
   const prev = marks[patch.key];
   const next: InboxMark = { ...(prev ?? {}), at: now };
   switch (patch.op) {

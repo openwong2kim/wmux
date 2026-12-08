@@ -854,7 +854,8 @@ const BORROWED_SOURCES = [
       '  around settings rows and the suggestion list with Start and Dismiss,\n' +
       '  redrawn in the wmux bot settings rows and chat foot. wmux file:\n' +
       '  src/renderer/components/Bots/BotLookAround.tsx.\n' +
-      '- From src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
+      '- At commit f44bf463 (a later one than above), from\n' +
+      '  src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
       '  and activity-inbox-entry-state.ts: the activity inbox\'s order (to-dos\n' +
       '  and unread above read, newest first, each row keeping its group for\n' +
       '  the visit until its time moves) and its rule that a to-do is answered,\n' +

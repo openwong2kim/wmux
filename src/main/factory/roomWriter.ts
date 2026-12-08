@@ -1034,12 +1034,12 @@ export class RoomWriter {
 
   /** The owner's view of the room's cards that match, in arrival order:
    *  guest-sourced ones included, stored bot secrets redacted (the owner's
-   *  inbox, main/factory/inboxSources.ts). Never handed to a bot. Null when
-   *  the room's file could not be read: its cards are unknown, not none. */
-  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): RoomCard[] | null {
+   *  inbox, main/factory/inboxSources.ts). Never handed to a bot. `whole`
+   *  is false when the room's file could not be read: the cards written
+   *  since are listed, the older ones are unknown, not none. */
+  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean } {
     const state = this.room(workspaceId);
-    if (state?.unreadable) return null;
-    return redactStoredSecretsDeep((state?.cards ?? []).filter(match));
+    return { cards: redactStoredSecretsDeep((state?.cards ?? []).filter(match)), whole: state?.unreadable !== true };
   }
 
   /** The first card of the room that matches, newest first. An external

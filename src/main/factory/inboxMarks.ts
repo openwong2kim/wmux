@@ -54,7 +54,12 @@ export class InboxMarkStore {
       this.unreadable = true;
       throw err;
     }
-    const stored = raw && raw.marks && typeof raw.marks === 'object' && !Array.isArray(raw.marks) ? raw.marks as Record<string, unknown> : {};
+    if (raw && (!raw.marks || typeof raw.marks !== 'object' || Array.isArray(raw.marks))) {
+      // A file of this version whose marks are not a map is not ours to rewrite.
+      this.unreadable = true;
+      throw new Error(`${this.opts.file} has no marks map`);
+    }
+    const stored = (raw?.marks ?? {}) as Record<string, unknown>;
     const marks: Record<string, InboxMark> = {};
     for (const [key, value] of Object.entries(stored)) {
       const mark = inboxKeyKind(key) ? cleanInboxMark(value) : null;

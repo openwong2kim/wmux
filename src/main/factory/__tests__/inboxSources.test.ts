@@ -20,7 +20,7 @@ function ports(over: Partial<InboxSourcePorts> & { roomCards?: RoomCard[] } = {}
   return {
     factoryOn: () => true,
     bots: () => [bot('bot-a')],
-    cards: (ws, match) => roomCards.filter((c) => c.workspaceId === ws && match(c)),
+    cards: (ws, match) => ({ cards: roomCards.filter((c) => c.workspaceId === ws && match(c)), whole: true }),
     suggestions: () => [],
     now: () => NOW,
     ...over,
@@ -87,6 +87,13 @@ describe('inboxItems', () => {
     const before = inboxItems(ports({ roomCards: [q] })).items[0].sig;
     const after = inboxItems(ports({ roomCards: [{ ...q, changedSeq: q.seq + 5 }] })).items[0].sig;
     expect(after).toBe(before);
+  });
+
+  it('lists the cards of a room whose file could not be read, without calling cards complete', () => {
+    const q = card({ state: 'open' });
+    const r = inboxItems(ports({ cards: () => ({ cards: [q], whole: false }) }));
+    expect(r.items).toHaveLength(1);
+    expect([...r.complete]).toEqual(['look']);
   });
 
   it('calls a kind complete only when its store was read', () => {

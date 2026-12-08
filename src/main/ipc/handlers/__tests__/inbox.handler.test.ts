@@ -36,7 +36,7 @@ describe('inbox handlers', () => {
     sources: {
       factoryOn: () => factoryOn,
       bots: () => [{ id: 'bot-a', workspaceId: 'ws-1' } as unknown as BotProfile],
-      cards: (_ws, match) => (writerUp ? cards.filter(match) : null),
+      cards: (_ws, match) => (writerUp ? { cards: cards.filter(match), whole: true } : null),
       suggestions: () => [],
       now: () => NOW,
     },
@@ -98,6 +98,16 @@ describe('inbox handlers', () => {
     expect(await h.mark(e, { patches: [{ key: 'routine:ws-1:c-r', op: 'read' }] })).toMatchObject({ ok: false, code: 'unavailable' });
     await persisterWritesSettled();
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).version).toBe(99);
+  });
+
+  it('treats a marks file whose marks are not a map as unreadable', () => {
+    for (const marks of [[], null, 'x']) {
+      const file = path.join(dir, 'inbox-marks.json');
+      fs.writeFileSync(file, JSON.stringify({ version: 1, marks }));
+      const s = new InboxMarkStore({ file });
+      expect(() => s.load()).toThrow();
+      expect(s.readOnly).toBe(true);
+    }
   });
 
   it('refuses a malformed call', async () => {

@@ -53,12 +53,14 @@ describe('applyInboxPatch', () => {
   const key = inboxKey.routine('ws-1', 'c-9');
 
   it('reads, archives and unarchives news', () => {
+    // Against the item's observed time, so any later change reads as new.
     const read = applyInboxPatch({}, { key, op: 'read' }, news, NOW);
-    expect(read).toMatchObject({ ok: true, marks: { [key]: { at: NOW, read: NOW } } });
+    expect(read).toMatchObject({ ok: true, marks: { [key]: { at: NOW, read: news.at } } });
+    expect(inboxMarkState({ ...news, at: news.at + 1 }, read.ok ? read.marks[key] : undefined, NOW).read).toBe(false);
     const archived = applyInboxPatch({}, { key, op: 'archive' }, news, NOW);
-    expect(archived.ok && archived.marks[key]).toMatchObject({ archived: NOW, read: NOW });
+    expect(archived.ok && archived.marks[key]).toMatchObject({ archived: news.at, read: news.at });
     const back = applyInboxPatch(archived.ok ? archived.marks : {}, { key, op: 'unarchive' }, news, NOW);
-    expect(back.ok && back.marks[key]).toEqual({ at: NOW, read: NOW });
+    expect(back.ok && back.marks[key]).toEqual({ at: NOW, read: news.at });
   });
 
   it('returns the same marks for a patch that changes nothing', () => {
