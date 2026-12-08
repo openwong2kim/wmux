@@ -820,6 +820,12 @@ const BORROWED_SOURCES = [
       '  touched. Retargeted onto rows that name notes by hash only, with the\n' +
       '  text read back from the notes and the removed notes. wmux file:\n' +
       '  src/main/factory/botMemoryHistory.ts.\n' +
+      '- From src/renderer/src/components/settings/bots/BotMemoryHistory.tsx\n' +
+      '  and src/shared/bots/bot-memory-history-copy.ts: the history list of a\n' +
+      '  bot\'s notes, grouped by day, each change worded by what it did and\n' +
+      '  who made it. Retargeted onto a dialog where the owner selects one\n' +
+      '  change and undoes it from the footer. wmux file:\n' +
+      '  src/renderer/components/Bots/BotMemoryHistory.tsx.\n' +
       '- From src/renderer/src/components/bots/use-bot-tidy-up.ts and\n' +
       '  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up\n' +
       '  (its changes, Undo, focus on Done) and the style of its words. wmux\n' +
