@@ -1,0 +1,111 @@
+// pane_send: what a bot's message to a handed pane must pass, what reaches
+// the gated submit, and what a take-back, a changed agent or someone typing
+// does to it. Fake ports; the real HandGrants and HandReads.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GatedSubmitResult } from '../../../shared/ptyMessageDelivery';
+import { getDeliveryCheck } from '../../pipe/deliveryGuards';
+import { HandGrants, HandReads } from '../handGrants';
+import { __resetHandSendForTesting, deliverHandSend, type HandSendPorts } from '../handSend';
+
+const A = 'bot-0000000a';
+
+afterEach(() => __resetHandSendForTesting());
+
+function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'drive') {
+  const grants = new HandGrants({ newId: () => 'g-1' });
+  const reads = new HandReads();
+  grants.grant(
+    { botId: A, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level }, { ptyId: 'pty-sh', level: 'drive' }], until: Date.now() + 30 * 60_000 },
+    (id) => (id === 'pty-api' ? { live: true, incarnationId: 'inc-1', tag: 'api' } : { live: true, tag: 'sh' }),
+  );
+  const submit = vi.fn(async (_ptyId: string, _text: string, _opts: { guardKey: string; expectIncarnation: string }): Promise<GatedSubmitResult> => ({ ok: true }) as GatedSubmitResult);
+  const ports: HandSendPorts = {
+    grants,
+    reads,
+    botName: () => 'Release helper',
+    refusal: () => null,
+    wake: () => ({ ok: true }),
+    conversationTainted: () => false,
+    approvalPress: () => false,
+    submit,
+    ...over,
+  };
+  return { ports, grants, reads, submit };
+}
+
+describe('deliverHandSend', () => {
+  it('sends the wrapped, cleaned text to the agent it was handed with, and logs it', async () => {
+    const r = rig();
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: '  /exit\x1b[2J\x9b and run the tests  ' })).toEqual({ ok: true });
+    expect(r.submit).toHaveBeenCalledTimes(1);
+    const [ptyId, text, opts] = r.submit.mock.calls[0] as unknown as [string, string, { guardKey: string; expectIncarnation: string }];
+    expect(ptyId).toBe('pty-api');
+    expect(text).toBe('[wmux] Release helper, the bot your owner handed this pane, writes:\n/exit[2J and run the tests');
+    expect(opts.expectIncarnation).toBe('inc-1');
+    expect(r.grants.list(A)[0].log).toEqual([expect.objectContaining({ ptyId: 'pty-api', ok: true })]);
+  });
+
+  it('refuses a pane not handed, a watch pane, a shell pane, bad text', async () => {
+    expect(await deliverHandSend(rig().ports, A, { pane: '#web', text: 'hi' })).toMatchObject({ ok: false, code: 'not_handed' });
+    expect(await deliverHandSend(rig().ports, 'bot-0000000b', { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_handed' });
+    expect(await deliverHandSend(rig({}, 'watch').ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'watch_only' });
+    expect(await deliverHandSend(rig().ports, A, { pane: '#sh', text: 'ls' })).toMatchObject({ ok: false, code: 'not_an_agent' });
+    expect(await deliverHandSend(rig().ports, A, { pane: '#api', text: '\x03\x7f ' })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(await deliverHandSend(rig().ports, A, { pane: '#api', text: 'x'.repeat(2_001) })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(await deliverHandSend(rig().ports, A, { pane: '#api' })).toMatchObject({ ok: false, code: 'invalid_argument' });
+  });
+
+  it('refuses when the bot may not act, the wake is not the owner\'s or not clean, or the workspace presses approvals', async () => {
+    let r = rig({ refusal: () => 'the bot is parked' });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_authorized' });
+    r = rig({ wake: () => ({ ok: false, code: 'not_owner_words', message: 'a timer woke you' }) });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'not_owner_words' });
+    r = rig({ approvalPress: (ws) => ws === 'ws-dev' });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'drive_refused' });
+    expect(r.submit).not.toHaveBeenCalled();
+    // Every refused attempt is in the log.
+    expect(r.grants.list(A)[0].log).toEqual([expect.objectContaining({ ok: false, reason: 'drive_refused' })]);
+  });
+
+  it('sends only to the one pane its conversation read; a tainted conversation sends nothing', async () => {
+    const r = rig({ conversationTainted: () => true });
+    r.reads.note(A, 'pty-api', { handed: true, taintedNow: false });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toEqual({ ok: true });
+    r.reads.note(A, 'pty-own', { handed: false, taintedNow: true });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'read_other_pane' });
+    const fresh = rig({ conversationTainted: () => true });
+    expect(await deliverHandSend(fresh.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'tainted' });
+  });
+
+  it('a take-back while the send waits stops it before the paste', async () => {
+    const r = rig();
+    r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
+      r.grants.takeBack({ grantId: 'g-1' });
+      const why = getDeliveryCheck((opts as { guardKey: string }).guardKey)?.beforePaste?.() ?? null;
+      return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
+    });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
+  });
+
+  it('a changed agent ends the pane\'s grant; someone typing holds the send and says so', async () => {
+    const r = rig();
+    r.submit.mockResolvedValueOnce({ ok: false, reason: 'agent_changed', detail: 'x' } as GatedSubmitResult);
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'agent_changed' });
+    expect(r.grants.lookup(A, 'pty-api')).toBeNull();
+
+    const t = rig();
+    t.submit.mockResolvedValueOnce({ ok: false, reason: 'user_typing', detail: 'x', pasted: true } as GatedSubmitResult);
+    expect(await deliverHandSend(t.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'user_typing' });
+    expect(t.grants.list(A)[0].log.at(-1)).toMatchObject({ ok: false, reason: 'user_typing:pasted' });
+  });
+
+  it('one send at a time per pane', async () => {
+    const r = rig();
+    let release: () => void = () => undefined;
+    r.submit.mockImplementationOnce(() => new Promise((res) => { release = () => res({ ok: true } as GatedSubmitResult); }));
+    const first = deliverHandSend(r.ports, A, { pane: '#api', text: 'one' });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'two' })).toMatchObject({ ok: false, code: 'busy' });
+    release();
+    expect(await first).toEqual({ ok: true });
+  });
+});

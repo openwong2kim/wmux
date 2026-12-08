@@ -102,7 +102,7 @@ export type HandRefusalCode =
   | 'busy'
   | 'gate';
 
-export type HandResult<T = Record<string, never>> =
+export type HandResult<T extends object = Record<never, never>> =
   | ({ ok: true } & T)
   | { ok: false; code: HandRefusalCode; message: string };
 
