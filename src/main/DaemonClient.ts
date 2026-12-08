@@ -1404,15 +1404,22 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
-  /** The daemon's lease table (shared/leases); empty when it is unreachable or predates leases. */
-  async listLeases(): Promise<LeaseRow[]> {
-    if (!this.isConnected) return [];
-    try {
-      const response = await this.rpc(LEASE_RPC.list, {}) as { rows?: unknown };
-      return Array.isArray(response.rows) ? response.rows as LeaseRow[] : [];
-    } catch {
-      return [];
+  /** The daemon's lease table (shared/leases). Empty from a daemon that
+   *  predates leases; null when it could not be read (not connected, or three
+   *  failed tries), so the caller keeps what it has. A successful empty list
+   *  is authoritative: a restarted daemon has no leases. */
+  async listLeases(): Promise<LeaseRow[] | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.isConnected) return null;
+      try {
+        const response = await this.rpc(LEASE_RPC.list, {}) as { ok?: unknown; rows?: unknown };
+        if (response.ok === true && Array.isArray(response.rows)) return response.rows as LeaseRow[];
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Unknown method')) return [];
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, 250 * (attempt + 1)).unref?.(); });
     }
+    return null;
   }
 
   /** Paused pane trees (shared/paneTreeUsage). Empty from a daemon that

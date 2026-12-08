@@ -53,8 +53,10 @@ export interface LeasesSlice {
   leasesByPty: Record<string, PaneLeases>;
   /** Set or replace one name's row; `null` forgets the name. */
   setLease: (name: string, row: LeaseRow | null) => void;
-  /** Replace the table from a `list()` snapshot. */
-  hydrateLeases: (rows: readonly LeaseRow[]) => void;
+  /** Replace the table from a `list()` snapshot. Names in `keep` changed by
+   *  an event after the list was asked for and keep their current row (or
+   *  stay absent). */
+  hydrateLeases: (rows: readonly LeaseRow[], keep?: ReadonlySet<string>) => void;
 }
 
 export const createLeasesSlice: StateCreator<StoreState, [['zustand/immer', never]], [], LeasesSlice> = (set) => ({
@@ -67,9 +69,13 @@ export const createLeasesSlice: StateCreator<StoreState, [['zustand/immer', neve
     draft.leasesByPty = leasesByPty(draft.leases);
   }),
 
-  hydrateLeases: (rows) => set((draft: StoreState) => {
+  hydrateLeases: (rows, keep) => set((draft: StoreState) => {
     const next: Record<string, LeaseRow> = {};
-    for (const row of rows) if (row && typeof row.name === 'string') next[row.name] = row;
+    for (const row of rows) if (row && typeof row.name === 'string' && !keep?.has(row.name)) next[row.name] = row;
+    for (const name of keep ?? []) {
+      const current = draft.leases[name];
+      if (current) next[name] = current;
+    }
     draft.leases = next;
     draft.leasesByPty = leasesByPty(next);
   }),

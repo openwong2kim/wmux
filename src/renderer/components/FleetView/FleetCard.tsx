@@ -11,7 +11,7 @@ import { getLocale, t } from '../../i18n';
 import { useStore } from '../../stores';
 import { IconCheck, IconChevronDir, IconExternalLink, IconReview, IconX } from '../icons';
 import { fleetTitle, stoppedByLabel } from './fleetPresentation';
-import { leaseLabel, leaseTitle } from '../LeaseMarker';
+import { LeaseWord, leaseLabel, leaseTitle } from '../LeaseMarker';
 import { paneLeasesOf } from '../../stores/slices/leasesSlice';
 import { nowDoingLine } from './nowDoing';
 import { fleetRequesterText } from '../../utils/fanoutProvenance';
@@ -326,7 +326,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
           {card.stashed && <span>{t('fleet.stashed')}</span>}
           {/* The operator-assigned role (Role… in the row menu): plain text, not a state. */}
           {role && <span data-fleet-chip="role" title={t('deck.fleetPreferredRole')}>{role}</span>}
-          {lease && <span data-fleet-lease title={leaseTitle(leases)}>{lease}</span>}
+          {lease && <span data-fleet-lease className="flex min-w-0" title={leaseTitle(leases)}><LeaseWord leases={leases} /></span>}
           {resource && resource.rss > 0 && (
             <span data-fleet-resource data-rss-bytes={resource.rss} title={`${agentLabel(resource.image)}: ${formatRss(resource.rss)}`}>
               {formatRss(resource.rss)}

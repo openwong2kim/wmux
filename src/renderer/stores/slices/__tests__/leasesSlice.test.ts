@@ -47,4 +47,14 @@ describe('leases slice', () => {
     useStore.getState().hydrateLeases([]);
     expect(useStore.getState().leases).toEqual({});
   });
+
+  it('a hydrate keeps names changed after the list was asked for', () => {
+    useStore.getState().hydrateLeases([row('sim', 'pa'), row('db', 'pc')]);
+    // Events after the list began: gpu claimed, db freed.
+    useStore.getState().setLease('gpu', row('gpu', 'pb'));
+    useStore.getState().setLease('db', null);
+    useStore.getState().hydrateLeases([row('sim', 'pz'), row('db', 'pc')], new Set(['gpu', 'db']));
+    expect(Object.keys(useStore.getState().leases).sort()).toEqual(['gpu', 'sim']);
+    expect(useStore.getState().leases.sim.holder?.ptyId).toBe('pz');
+  });
 });

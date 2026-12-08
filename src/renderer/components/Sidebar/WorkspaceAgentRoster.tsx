@@ -618,7 +618,9 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
                         <IconExternalLink size={9} />
                       </span>
                     )}
-                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[var(--text-main)]">
+                    {/* With a lease word beside it the title keeps a fifth of
+                        the row: the lease word shrinks first. */}
+                    <span className={`${leaseAria ? 'min-w-[20%]' : 'min-w-0'} flex-1 truncate text-[11px] font-semibold text-[var(--text-main)]`}>
                       {primary}
                     </span>
                     {/* Claude is the default agent and gets no mark; any other
