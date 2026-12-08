@@ -429,7 +429,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state
   of the page; Search opens a filter field under the header (Escape closes
-  and clears it). One row per conversation (8px 10px padding, inset 8px): a 32px avatar, the 13px/500 name
+  and clears it). The filter also matches message text; a row matched by its
+  messages shows the match in its preview line while the query stands. One row per conversation (8px 10px padding, inset 8px): a 32px avatar, the 13px/500 name
   with the newest message's time, and one 12px muted preview line (the
   owner's own as "You: …", a group's prefixed with who spoke; a bot whose
   newest post is in a group, "In <group>: …"). Every bot is

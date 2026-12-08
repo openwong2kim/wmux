@@ -25,8 +25,9 @@ import { getBotStore } from '../../factory/botStore';
 import type { RoomCard } from '../../../shared/room';
 import { wrapHandler } from '../wrapHandler';
 import { getWmuxDir } from '../../../daemon/config';
-import { ROOM_RPC } from '../../../shared/room';
-import { getRoomWriter, isRoomWorkspaceId, type RoomWriter } from '../../factory/roomWriter';
+import { GENERAL_THREAD, ROOM_LIMITS, ROOM_RPC, type ThreadId } from '../../../shared/room';
+import { getRoomWriter, isRoomWorkspaceId, oneLine, searchTerms, type RoomWriter } from '../../factory/roomWriter';
+import { getGroupStore } from '../../factory/groupStore';
 import { loadWorkspaceDecisions, type WorkspaceDecision } from '../../deck/deckDecisionStore';
 import { getFactorySettingsStore } from '../../factory/factorySettings';
 import { getRoomAttachmentStore, type RoomAttachmentStore } from '../../factory/roomAttachments';
@@ -75,6 +76,8 @@ export interface RoomIpcPorts {
   files?: () => RoomFileStore | null;
   /** Where to save a copy of a bot's file (a save dialog); null when cancelled. */
   pickSavePath?: (defaultName: string) => Promise<string | null>;
+  /** The rooms the Bots list's search reads (default: the bot and group stores'). */
+  searchScope?: () => ConversationSearchScope;
 }
 
 /** A bot as a card author. A removed one (`removed`) keeps its name, its
@@ -146,7 +149,7 @@ export function registerRoomIpcHandlers(getWindow: () => BrowserWindow | null, p
   };
   const bots = ports.bots ?? (() => getBotStore()?.list() ?? []);
   const removedBots = ports.removedBots ?? (() => getBotStore()?.listRemoved() ?? []);
-  const channels = [IPC.ROOM_STATUS, IPC.ROOM_READ, IPC.ROOM_THREADS, IPC.ROOM_POST, IPC.ROOM_RESOLVE, IPC.ROOM_DECISION, IPC.ROOM_ACTORS, IPC.ROOM_ATTACHMENT, IPC.ROOM_PICK_ATTACHMENTS, IPC.ROOM_FILE_READ, IPC.ROOM_FILE_SAVE];
+  const channels = [IPC.ROOM_STATUS, IPC.ROOM_READ, IPC.ROOM_THREADS, IPC.ROOM_SEARCH_CONVERSATIONS, IPC.ROOM_POST, IPC.ROOM_RESOLVE, IPC.ROOM_DECISION, IPC.ROOM_ACTORS, IPC.ROOM_ATTACHMENT, IPC.ROOM_PICK_ATTACHMENTS, IPC.ROOM_FILE_READ, IPC.ROOM_FILE_SAVE];
   for (const c of channels) ipcMain.removeHandler(c);
 
   // Every channel acts with the operator's authority, so every one checks
@@ -161,6 +164,8 @@ export function registerRoomIpcHandlers(getWindow: () => BrowserWindow | null, p
   }))));
   ipcMain.handle(IPC.ROOM_READ, wrapHandler(IPC.ROOM_READ, operatorOnly((raw) => call(ROOM_RPC.read, raw))));
   ipcMain.handle(IPC.ROOM_THREADS, wrapHandler(IPC.ROOM_THREADS, operatorOnly((raw) => call(ROOM_RPC.threads, raw))));
+  const searchScope = ports.searchScope ?? storeSearchScope;
+  ipcMain.handle(IPC.ROOM_SEARCH_CONVERSATIONS, wrapHandler(IPC.ROOM_SEARCH_CONVERSATIONS, operatorOnly((raw) => searchConversations(raw, writer(), searchScope()))));
   // The owner posts human cards only; the kind is fixed here.
   // Photos: the paths the owner picked are copied into the room's store
   // here, and only the stored records go on to room.post (postWithPhotos).
@@ -202,6 +207,101 @@ export function registerRoomIpcHandlers(getWindow: () => BrowserWindow | null, p
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
   };
+}
+
+// ── Conversation search ────────────────────────────────────────────────────
+
+/** A matching conversation's row snippet, at most this many characters. */
+export const CONVERSATION_SNIPPET_MAX = 160;
+/** Pages of room.search hits read per room (newest first). */
+const SEARCH_PAGES = 4;
+
+/** Which rooms the owner's conversation search reads, and how a room's
+ *  General maps to a conversation. */
+export interface ConversationSearchScope {
+  /** Every room a bot or group chat lives in. */
+  workspaceIds: readonly string[];
+  /** The live group chat living in the room's General, or null. */
+  generalGroup: (workspaceId: string) => string | null;
+  /** The room's only bot (live or deleted), whose 1:1 holds its General. */
+  soleBot: (workspaceId: string) => string | null;
+}
+
+/** One matching conversation: a bot's 1:1 or a group chat, with a one-line
+ *  excerpt of its newest matching message. */
+export interface ConversationMatch { kind: 'bot' | 'group'; id: string; snippet: string }
+
+export type ConversationSearchResult = { ok: true; matches: ConversationMatch[] } | RoomRefusal;
+
+function storeSearchScope(): ConversationSearchScope {
+  const bots = getBotStore();
+  const groups = getGroupStore();
+  const botsOf = new Map<string, Set<string>>();
+  for (const b of [...(bots?.list() ?? []), ...(bots?.listRemoved() ?? [])]) {
+    const set = botsOf.get(b.workspaceId) ?? new Set<string>();
+    set.add(b.id);
+    botsOf.set(b.workspaceId, set);
+  }
+  const groupList = groups?.list() ?? [];
+  return {
+    workspaceIds: [...new Set([...botsOf.keys(), ...groupList.map((g) => g.workspaceId)])],
+    generalGroup: (ws) => groups?.byThread(ws, GENERAL_THREAD)?.id ?? null,
+    soleBot: (ws) => {
+      const set = botsOf.get(ws);
+      return set && set.size === 1 ? [...set][0] : null;
+    },
+  };
+}
+
+/** ROOM_SEARCH_CONVERSATIONS: the conversations whose messages hold every
+ *  word of `query`, newest match first, one per conversation. Owner's view
+ *  (guests and owner-only cards included); an empty query matches nothing. */
+export function searchConversations(raw: unknown, writer: RoomWriter | null, scope: ConversationSearchScope): ConversationSearchResult {
+  const query = obj(raw).query;
+  if (typeof query !== 'string' || query.length > ROOM_LIMITS.SEARCH_QUERY_MAX) {
+    return { ok: false, code: 'invalid', message: `query must be text of at most ${ROOM_LIMITS.SEARCH_QUERY_MAX} characters` };
+  }
+  const terms = searchTerms(query.trim());
+  if (terms.length === 0) return { ok: true, matches: [] };
+  if (terms.length > ROOM_LIMITS.SEARCH_TERMS_MAX) {
+    return { ok: false, code: 'invalid', message: `query has more than ${ROOM_LIMITS.SEARCH_TERMS_MAX} distinct words` };
+  }
+  if (!writer) return { ok: true, matches: [] };
+  const found = new Map<string, ConversationMatch & { at: number }>();
+  for (const ws of scope.workspaceIds) {
+    if (!isRoomWorkspaceId(ws)) continue;
+    const owners = new Map<ThreadId, Pick<ConversationMatch, 'kind' | 'id'> | null>();
+    const ownerOf = (threadId: ThreadId) => {
+      if (owners.has(threadId)) return owners.get(threadId) ?? null;
+      const s = writer.summary(ws, threadId);
+      let owner: Pick<ConversationMatch, 'kind' | 'id'> | null = null;
+      if (s.dmBotId) owner = { kind: 'bot', id: s.dmBotId };
+      else if (s.groupId) owner = { kind: 'group', id: s.groupId };
+      else {
+        const group = scope.generalGroup(ws);
+        const bot = group ? null : scope.soleBot(ws);
+        owner = group ? { kind: 'group', id: group } : bot ? { kind: 'bot', id: bot } : null;
+      }
+      owners.set(threadId, owner);
+      return owner;
+    };
+    let before: number | undefined;
+    for (let page = 0; page < SEARCH_PAGES; page += 1) {
+      const r = writer.search(ws, terms, { limit: ROOM_LIMITS.SEARCH_MAX, guests: true, owner: true, ...(before !== undefined ? { before } : {}) });
+      for (const hit of r.hits) {
+        const owner = ownerOf(hit.threadId);
+        if (!owner) continue;
+        const key = `${owner.kind}:${owner.id}`;
+        const prev = found.get(key);
+        if (prev && prev.at >= hit.at) continue;
+        found.set(key, { ...owner, snippet: oneLine(hit.snippet, CONVERSATION_SNIPPET_MAX), at: hit.at });
+      }
+      if (!r.hasMore) break;
+      before = r.nextBefore;
+    }
+  }
+  const matches = [...found.values()].sort((a, b) => b.at - a.at).map(({ kind, id, snippet }) => ({ kind, id, snippet }));
+  return { ok: true, matches };
 }
 
 // ── Photos ─────────────────────────────────────────────────────────────────

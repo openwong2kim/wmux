@@ -685,6 +685,8 @@ export const IPC = {
   ROOM_STATUS: 'room:status',
   ROOM_READ: 'room:read',
   ROOM_THREADS: 'room:threads',
+  // The Bots list's search: which conversations' messages match a query.
+  ROOM_SEARCH_CONVERSATIONS: 'room:search-conversations',
   ROOM_POST: 'room:post',
   ROOM_RESOLVE: 'room:resolve',
   ROOM_DECISION: 'room:decision',
