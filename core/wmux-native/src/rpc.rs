@@ -390,7 +390,7 @@ pub mod transport {
 /// or read can return (what Node puts in `err.code`). ERROR_BROKEN_PIPE is
 /// end of file, not an error, on this path.
 #[cfg(any(windows, test))]
-fn win32_code_name(code: i32) -> Option<&'static str> {
+pub(crate) fn win32_code_name(code: i32) -> Option<&'static str> {
     Some(match code {
         1 => "EISDIR",              // ERROR_INVALID_FUNCTION
         2 | 3 => "ENOENT",          // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND

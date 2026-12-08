@@ -42,6 +42,12 @@ let turnStartedAt: number | undefined;
 let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; token: string }>; accept: boolean; dropped?: number } | null;
 /** How many of the daemon's next agent-state reads fail (a timeout). */
 let unreadable: number;
+/** How many times the daemon counts each held write (its chunks that landed). */
+let heldChunks: number;
+/** Runs on every sleep (the paste-submit delay among them): a key typed in that window. */
+let onSleep: () => void;
+/** Runs on every presence read, with its phase: a key typed while the Enter's is read. */
+let onPresence: (phase: string) => void;
 let stops: (ptyId: string) => void = () => undefined;
 let dropped: (ptyId: string) => void = () => undefined;
 
@@ -61,7 +67,7 @@ function harness() {
       }
       const lag = (lagReads[id] ?? 0) > 0 ? 1 : 0;
       if (lag) lagReads[id] -= 1;
-      const count = writes.filter((w) => w.id === id).length + (keys[id] ?? 0) - lag;
+      const count = writes.filter((w) => w.id === id).length * (daemonHold ? heldChunks : 1) + (keys[id] ?? 0) - lag;
       return {
         agentName: 'Claude Code', agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: 60_000,
@@ -74,7 +80,7 @@ function harness() {
       releasePaneLock: () => undefined,
       writeHeld: async (id: string, _token: string, data: string) => {
         writes.push({ id, data });
-        return { ok: true as const, written: 1 };
+        return { ok: true as const, written: heldChunks };
       },
       reportUnsentPaste: async (id: string, token: string) => {
         daemonHold?.reports.push({ id, token });
@@ -97,10 +103,16 @@ function harness() {
     undefined,
     {
       answerPolicy: async () => ({ allowed: false, reason: 'autonomy-off' }),
-      deliveryPresence: async () => (answers.length > 1 ? answers.shift() : answers[0]),
+      deliveryPresence: async (_id, _agent, check) => {
+        onPresence(check.phase);
+        return answers.length > 1 ? answers.shift() : answers[0];
+      },
       readScreenText: async () => FREE,
       readTurnStartedAt: () => turnStartedAt,
-      sleep: async (ms: number) => { clock += ms; },
+      sleep: async (ms: number) => {
+        clock += ms;
+        onSleep();
+      },
       now: () => clock,
       log: (line: string) => { logs.push(line); },
       readTaskState: async () => 'open',
@@ -146,6 +158,9 @@ beforeEach(() => {
   noCount = false;
   daemonHold = null;
   unreadable = 0;
+  heldChunks = 1;
+  onSleep = () => undefined;
+  onPresence = () => undefined;
   turnStartedAt = undefined;
   vi.mocked(sendToRenderer).mockImplementation(async (_w, method) => (method === 'input.findOwnerWorkspace' ? { workspaceId: 'ws-a' } : null));
 });
@@ -336,5 +351,60 @@ describe('a paste left unsent in the input box (#3390)', () => {
       expect(daemonHold.held['pty-a']).toBe(true);
       expect(logs.some((line) => line.includes('the daemon did not take the hold'))).toBe(false);
     });
+  });
+});
+
+describe('a key between the paste and the Enter on a plain delivery (#3396)', () => {
+  const PASTE = `\x1b[200~${REMINDER}\x1b[201~`;
+  /** One key on pty-a's pipe during the paste-submit delay, once. */
+  const keyAfterPaste = (): void => {
+    let typed = false;
+    onSleep = () => {
+      if (typed || written().length !== 1) return;
+      typed = true;
+      keys['pty-a'] = (keys['pty-a'] ?? 0) + 1;
+    };
+  };
+
+  beforeEach(() => {
+    daemonHold = { held: {}, reports: [], accept: true };
+  });
+
+  it('refuses the Enter and leaves the text (no Ctrl+U), held for the next delivery', async () => {
+    const wiring = harness();
+    keyAfterPaste();
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({
+      ok: false, reason: 'user_typing', detail: 'delivery: someone typed in the target pane', pasted: true, cleared: false,
+    });
+    expect(written()).toEqual([PASTE]);
+    expect(daemonHold?.held['pty-a']).toBe(true);
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: false, detail: expect.stringMatching(/still holds an earlier message/) });
+    expect(written()).toEqual([PASTE]);
+  });
+
+  it('a key while the Enter\'s presence check is read, after the first count read, still holds the Enter', async () => {
+    const wiring = harness();
+    onPresence = (phase) => {
+      if (phase === 'enter' && !keys['pty-a']) keys['pty-a'] = 1;
+    };
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: false, reason: 'user_typing', pasted: true, cleared: false });
+    expect(written()).toEqual([PASTE]);
+  });
+
+  it('with no key, the Enter is sent; its own writes, each counted per chunk, are not a key', async () => {
+    const wiring = harness();
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: true });
+    expect(written()).toEqual([PASTE, '\r']);
+    heldChunks = 3;
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: true });
+    expect(written()).toEqual([PASTE, '\r', PASTE, '\r']);
+  });
+
+  it('is not checked without the daemon\'s pane lock: a pipe write may be counted more than once', async () => {
+    daemonHold = null;
+    const wiring = harness();
+    keyAfterPaste();
+    expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: true });
+    expect(written()).toEqual([PASTE, '\r']);
   });
 });

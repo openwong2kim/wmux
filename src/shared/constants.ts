@@ -331,6 +331,13 @@ export const IPC = {
   IDLE_RISE_LIST: 'account:idle-rise:list',
   IDLE_RISE_UPDATE: 'account:idle-rise:update',
   IDLE_RISE_PANE_MOVED: 'account:idle-rise:pane-moved',
+  // Machine health (main/health/machineHealth.ts): GET pulls the latest
+  // sample; UPDATE (main → renderer) pushes a changed one; the spawn policy
+  // (main/health/spawnGate.ts) is read and written by Settings only.
+  MACHINE_HEALTH_GET: 'machine-health:get',
+  MACHINE_HEALTH_UPDATE: 'machine-health:update',
+  MACHINE_HEALTH_POLICY_GET: 'machine-health:policy:get',
+  MACHINE_HEALTH_POLICY_SET: 'machine-health:policy:set',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',
@@ -556,6 +563,26 @@ export const IPC = {
   // Settings › Factory's "Add bot" (shared/botCreate.ts); main window only.
   FACTORY_BOT_CREATE: 'factory:bot:create',
   FACTORY_BOT_CREATE_TEAM: 'factory:bot:create-team',
+  // A bot as a file (shared/botPackage.ts): the export preview and save,
+  // and "Add from a file…" (pick = main's open dialog and the preview;
+  // import = the owner's Add); main window only.
+  FACTORY_BOT_EXPORT_PREVIEW: 'factory:bot:exportPreview',
+  FACTORY_BOT_EXPORT: 'factory:bot:export',
+  FACTORY_BOT_IMPORT_PICK: 'factory:bot:importPick',
+  FACTORY_BOT_IMPORT: 'factory:bot:import',
+  // A bot's look around (shared/botLookAround.ts): its view and settings,
+  // Look now, Dismiss, Start (the ask, recorded as pending in main) and the
+  // draft's clearing; main window only.
+  FACTORY_LOOK_VIEW: 'factory:look:view',
+  FACTORY_LOOK_SET: 'factory:look:set',
+  FACTORY_LOOK_NOW: 'factory:look:now',
+  FACTORY_LOOK_DISMISS: 'factory:look:dismiss',
+  FACTORY_LOOK_START: 'factory:look:start',
+  FACTORY_LOOK_CLEAR_DRAFT: 'factory:look:clearDraft',
+  // The owner's inbox (shared/inbox.ts): what waits on the owner, with the
+  // owner's read, archive and snooze marks; main window only.
+  INBOX_LIST: 'inbox:list',
+  INBOX_MARK: 'inbox:mark',
   // A bot's picture (shared/botCreate.ts): pick = main's open dialog, set =
   // save or clear; main window only.
   FACTORY_BOT_PICK_AVATAR: 'factory:bot:pickAvatar',
@@ -614,6 +641,8 @@ export const IPC = {
   PLAN_APPROVALS_LIST: 'planApprovals:list',
   PLAN_APPROVALS_ANSWER: 'planApprovals:answer',
   PLAN_APPROVALS_CHANGED: 'planApprovals:changed',
+  ANSWERED_APPROVALS_LIST: 'answeredApprovals:list',
+  ANSWERED_APPROVALS_CHANGED: 'answeredApprovals:changed',
   // Git page ship button: the branch's status, commit / push / create PR
   GIT_SHIP_STATUS: 'gitShip:status',
   GIT_SHIP_COMMIT: 'gitShip:commit',

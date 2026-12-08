@@ -12,6 +12,7 @@ import { useT } from '../../hooks/useT';
 import { activityLabel, type ChatRow, type TurnReceipt } from './chatMessages';
 import { ChatSentImages } from './ChatAttachmentViews';
 import { withoutImageTokens } from './chatAttachments';
+import { toPlatformClipboardText } from '../../../shared/clipboardText';
 
 export const ChatPtyContext = createContext('');
 /** Where code-block bodies come from. Unset = the daemon's (a pane's chat);
@@ -104,7 +105,7 @@ function Receipt({ receipt, label }: { receipt: TurnReceipt; label?: string }) {
   const duration = start !== undefined && end !== undefined && end >= start ? formatDuration(end - start) : null;
   const copyTurn = async () => {
     try {
-      await window.clipboardAPI.writeText(await receiptText(ptyId, receipt, fetchCodeBlock));
+      await window.clipboardAPI.writeText(toPlatformClipboardText(await receiptText(ptyId, receipt, fetchCodeBlock), window.electronAPI?.platform));
       setCopy('copied');
       setTimeout(() => setCopy('idle'), 1500);
     } catch { setCopy('failed'); }

@@ -166,6 +166,80 @@ run('live screen fallback edges', () => {
     expect(screenParseCounters()['pane-live-drop-marks']?.parses).toBe(1);
   });
 
+  /** Seeds and drops by reason, and nothing else. */
+  const seedsAndDrops = () => Object.fromEntries(Object.entries(screenParseCounters())
+    .filter(([k]) => k.startsWith('pane-live-seed-') || k.startsWith('pane-live-drop-')).map(([k, c]) => [k, c.parses]));
+
+  it("a viewer attaching at the pane's size (the pipe's settle) keeps the screen, which reads what a fresh seed reads", async () => {
+    const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
+    ring.noteGeometry(118, 44);
+    const p = panes(ring, 118, 44);
+    for (const chunk of fixture.chunks.slice(0, half)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'before the attach');
+    ring.settleGeometry();
+    for (const chunk of fixture.chunks.slice(half)) ring.write(chunk.bytes);
+    const kept = await frames(p);
+    expectSameFrame(kept, 'after the attach');
+    expect(seedsAndDrops()).toEqual({ 'pane-live-seed-first': 1 });
+    expect(screenParseCounters()['pane-live']?.parses).toBe(1);
+    // Another pane object is another owner: its first read seeds from the ring as it is now.
+    const other: Pane = { ...p.live };
+    const fresh = await renderPaneScreen(() => other, generateTextSnapshot);
+    expect(seedsAndDrops()).toEqual({ 'pane-live-seed-first': 2 });
+    expect(fresh).not.toBeNull();
+    expect(kept.live).toEqual(fresh);
+  });
+
+  it('a viewer whose size was provisional until its replay went out: kept through the settle, seeded again by the next size call', async () => {
+    const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
+    ring.noteGeometry(118, 44);
+    const p = panes(ring, 118, 44);
+    for (const chunk of fixture.chunks.slice(0, half)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'before');
+    // The new viewer's size, sent before its replay is out.
+    for (const pane of [p.live, p.oracle]) { pane.meta = { cols: 100, rows: 44 }; pane.ptyProcess = { cols: 100, rows: 44 }; }
+    ring.noteGeometry(100, 44, false);
+    ring.write(Buffer.from('\x1b[1;1Hat 100 columns'));
+    expectSameFrame(await frames(p), 'provisional');
+    ring.settleGeometry();
+    for (const chunk of fixture.chunks.slice(half, half + 20)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'settled');
+    expect(seedsAndDrops()).toEqual({ 'pane-live-seed-first': 1, 'pane-live-drop-size': 1, 'pane-live-seed-size': 1 });
+    p.resize(118, 44);
+    for (const chunk of fixture.chunks.slice(half + 20)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'after the next size');
+    expect(seedsAndDrops()).toEqual({ 'pane-live-seed-first': 1, 'pane-live-drop-size': 2, 'pane-live-seed-size': 2 });
+  });
+
+  it('a same-size attach, then a resize: only the resize seeds again', async () => {
+    const ring = new RingBuffer(8 * 1024 * 1024, 'rust');
+    ring.noteGeometry(118, 44);
+    const p = panes(ring, 118, 44);
+    for (const chunk of fixture.chunks.slice(0, half)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'before');
+    ring.settleGeometry();
+    ring.write(fixture.chunks[half].bytes);
+    expectSameFrame(await frames(p), 'after the attach');
+    p.resize(118, 40);
+    for (const chunk of fixture.chunks.slice(half + 1)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'after the resize');
+    expect(seedsAndDrops()).toEqual({ 'pane-live-seed-first': 1, 'pane-live-drop-size': 1, 'pane-live-seed-size': 1 });
+  });
+
+  it('a same-size attach, then more bytes than the ring holds: only the gap seeds again', async () => {
+    const ring = new RingBuffer(8 * 1024, 'rust');
+    ring.noteGeometry(118, 44);
+    const p = panes(ring, 118, 44);
+    ring.write(fixture.chunks[0].bytes);
+    expectSameFrame(await frames(p), 'first');
+    ring.settleGeometry();
+    ring.write(fixture.chunks[1].bytes);
+    expectSameFrame(await frames(p), 'after the attach');
+    for (const chunk of fixture.chunks.slice(2)) ring.write(chunk.bytes);
+    expectSameFrame(await frames(p), 'after the gap');
+    expect(seedsAndDrops()).toEqual({ 'pane-live-seed-first': 1, 'pane-live-drop-evicted': 1, 'pane-live-seed-evicted': 1 });
+  });
+
   it('a synchronized update open at the read, then closed', async () => {
     const ring = new RingBuffer(1024 * 1024, 'rust');
     ring.noteGeometry(80, 24);

@@ -13,6 +13,7 @@ import type { ApprovalPressRefusal } from './approvalKeystrokes';
 import type { QuestionShape } from './askUserQuestion';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { NewPackageNote } from './installPackageLookup';
+import type { RuleSuggestion } from './deskAnswer';
 
 /** What the resolver asked for. Approve = affirmative, deny = reject. */
 export type ApprovalDecision = 'approve' | 'deny';
@@ -286,6 +287,29 @@ export interface ApprovalRequest {
    */
   selectedChoiceKey?: string;
   /**
+   * `terminal_prompt` only: `desk` when a key typed into the pane answered the
+   * dialog (DaemonPTYBridge.noteInput saw it), with or without the option it
+   * picked below. Absent on every other end (a remote answer, the turn's end,
+   * the dialog leaving the screen).
+   */
+  settledBy?: 'desk';
+  /**
+   * The label of the option that was picked, as the dialog drew it, when that
+   * is known (see deskAnswer.ts for a desk key; a remote answer's own choice).
+   * Agent-authored: capped and cleaned like `reason`. Display-only, never a
+   * key to press.
+   */
+  choiceLabel?: string;
+  /** What the picked option does, from its label's measured wording (see optionScope). */
+  choiceScope?: ApprovalChoiceScope;
+  /**
+   * The rule a `rule` option saves: the PermissionRequest hook's one
+   * `permission_suggestions` rule for the bound call, else (no suggestion)
+   * the label's own words when the label is whole. Agent-authored, capped,
+   * display-only.
+   */
+  savedRule?: string;
+  /**
    * `awaiting_input` expired as answered at the terminal: the option label
    * Claude reported for this question (PostToolUse `tool_response.answers`),
    * sanitized and capped. Lets main's Moa shadow judge compare its answer with
@@ -307,6 +331,12 @@ export interface ApprovalRequest {
    */
   screenTail?: string;
 }
+
+/**
+ * What a picked dialog option does: allow this call once, allow for the
+ * session, save a rule, switch the permission mode, or decline.
+ */
+export type ApprovalChoiceScope = 'once' | 'session' | 'rule' | 'mode' | 'deny';
 
 /**
  * How a decision's answer is delivered.
@@ -702,6 +732,12 @@ export interface TerminalPromptNote {
    * hook's path never waits on a file.
    */
   packageCheckPending?: Promise<PackageCheck | undefined>;
+  /**
+   * The rule the hook's `permission_suggestions` offers, and whether Claude
+   * holds it for the session only (ruleFromSuggestions): read-only, capped,
+   * used only on a record bound to the hook's own call.
+   */
+  ruleSuggestion?: RuleSuggestion;
 }
 
 /** A package line with the command it was read from. */

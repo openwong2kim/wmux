@@ -42,6 +42,7 @@ describe('the recipe catalog in every shipped language', () => {
     const keys = [
       'botRecipes.common.work', 'botRecipes.common.refused',
       'botsPage.profile.recipeState.ready', 'botsPage.profile.recipeState.readyKey', 'botsPage.profile.recipeReadyNote',
+      'settings.factory.addBotRecipeSkill', 'settings.factory.addBotRecipeSkills',
       ...BOT_RECIPES.flatMap((r) => [r.titleKey, r.hintKey, r.jobKey]),
     ];
     for (const [loc, dict] of Object.entries(LOCALES)) {
@@ -217,6 +218,12 @@ describe('Add bot\'s Recipe select', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('false');
     expect(job()).toBe(recipeJob(botRecipe('notionMeetingDigest')!, t));
     expect(host.querySelector('[data-testid="factory-add-bot-recipe-note"]')!.textContent).toContain('Notion');
+    // A recipe without template skills says nothing about skills; one with them names them.
+    expect(host.querySelector('[data-testid="factory-add-bot-recipe-note"]')!.textContent).not.toContain('skill');
+    await act(async () => { select.value = 'prReview'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('[data-testid="factory-add-bot-recipe-note"]')!.textContent)
+      .toContain(t('settings.factory.addBotRecipeSkill', { skills: 'pr-review-checklist' }));
+    await act(async () => { select.value = 'notionMeetingDigest'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     const name = host.querySelector('[data-testid="factory-add-bot-name"]') as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Notes');

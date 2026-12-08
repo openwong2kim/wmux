@@ -44,9 +44,13 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
+import { suggestionOfMessage } from './lookPending';
+import { LOOK_LIMITS } from '../../shared/botLookAround';
+import { getAccessRequestStore } from './accessRequests';
+import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage } from '../../shared/bot';
+import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
 import { WAKE_LIMITS, type WakeItem, type WakeReason } from '../../shared/wake';
@@ -69,6 +73,7 @@ import {
   rosterEntry,
   taskIdOfFactId,
   type WakeHandoffSummary,
+  type WakeLookContext,
   type WakePromptInput,
   type WakePromptThread,
   type WakeRosterEntry,
@@ -287,6 +292,14 @@ function runningTurn(item: WakeItem, startedAt: number): RunningTurn {
  *  the same name wins. */
 export interface BotRuntimePorts {
   systemPrompt?: (profile: BotProfile) => string;
+  /** A look around ended (main/factory/lookAround.ts): its suggestions are
+   *  kept on `done`, dropped otherwise; `engine` and `failed` count toward
+   *  turning it off. */
+  lookEnded?: (botId: string, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', startedAt: number) => void;
+  /** Why `profile` can no longer look around, or null (look.rpc.ts). */
+  lookRefused?: (profile: BotProfile) => string | null;
+  /** A look around's prompt context (main/factory/lookAround.ts). */
+  lookContext?: (botId: string) => WakeLookContext | null;
   resolveFacts?: (ids: readonly string[]) => Fact[];
   resolveHandoff?: (handoffId: string) => WakeHandoffSummary | null;
   /** The newest `n` cards of a room thread, oldest first, and whether older
@@ -296,6 +309,9 @@ export interface BotRuntimePorts {
    *  wake sees guest cards and runs in a conversation of its own, and so
    *  does one whose provenance is unknown. Absent: a `guest` wake only. */
   wakeGuest?: (item: WakeItem) => boolean | 'unknown';
+  /** Whether one fact of a queued facts wake is from an author who may no
+   *  longer ask the bot (triggerEngine.ts factAuthorRefused). Absent: never. */
+  factAuthorRefused?: (profile: BotProfile, trigger: BotTrigger, fact: Fact) => boolean;
   /** A routine as its wake shows it (the routines module). */
   resolveRoutine?: (routineId: string) => WakeRoutineSummary | null;
   /** The handoff a task wake answers (the one its tasks were started
@@ -382,7 +398,7 @@ export function notifyBotRemoved(botId: string): void {
 
 const CLEAN_MARKS: ConversationMarks = { tainted: false, signedIn: false };
 const UNKNOWN_MARKS: ConversationMarks = { tainted: true, signedIn: true };
-/** A guest's conversation of its own: tainted, and not signed in until a
+/** A guest's conversation of its own (and a mail or calendar wake's): tainted, and not signed in until a
  *  wake run in it carries a signed-in task's fact (one of unknown
  *  provenance can). */
 const GUEST_MARKS: ConversationMarks = { tainted: true, signedIn: false };
@@ -690,9 +706,11 @@ export class BotRuntime {
   ): WakeItem | null {
     const profile = this.deps.store.get(botId);
     if (!profile) return null;
+    const suggestion = opts.text !== undefined ? suggestionOfMessage(botId, opts.text) : undefined;
     const reason: WakeReason = opts.text !== undefined
       ? {
           kind: 'human',
+          ...(suggestion ? { suggestion } : {}),
           text: opts.text,
           source: opts.source ?? 'desktop',
           ...(opts.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
@@ -801,6 +819,8 @@ export class BotRuntime {
     if (removed) {
       this.lifecycle(botId, 'removed');
       notifyBotRemoved(botId);
+      // Its access requests go with it.
+      getAccessRequestStore()?.dropBot(botId);
     }
     return removed;
   }
@@ -847,6 +867,62 @@ export class BotRuntime {
       return v === false ? false : v === 'unknown' ? 'unknown' : true;
     } catch {
       return 'unknown';
+    }
+  }
+
+  /**
+   * Whether a wake carries a Google account's mail or calendar
+   * (googleTriggers.ts): its trigger is a Google rule's, or one of its facts
+   * is a Google kind (facts that cannot be read: yes). Such a wake runs in a
+   * conversation of its own, as a guest's does (the taint module also reads
+   * it as guest-sourced, wakeTaint.ts factGuest), so the mail never enters
+   * the conversation the owner's clean turns continue.
+   */
+  private googleWake(item: WakeItem): boolean {
+    if (item.reason.kind !== 'facts') return false;
+    if (isGoogleFactKind(item.reason.trigger.kind)) return true;
+    try {
+      return ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).some((f) => isGoogleFactKind(f.kind));
+    } catch {
+      return true;
+    }
+  }
+
+  /** A Google rule's wake none of whose facts' rules the bot still holds
+   *  (removed or moved while it waited): it runs no turn. Facts that cannot
+   *  be read: not stale. */
+  private googleWakeStale(profile: BotProfile, item: WakeItem): boolean {
+    if (item.reason.kind !== 'facts' || !isGoogleFactKind(item.reason.trigger.kind)) return false;
+    try {
+      const facts = (this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? null;
+      return facts !== null && facts.length > 0 && !facts.some((f) => heldGoogleRule(profile.googleRules, f) !== null);
+    } catch {
+      return false;
+    }
+  }
+
+  /** A facts wake whose authors the owner no longer lets ask the bot (who
+   *  can ask was narrowed while it waited): it runs no turn. Facts that
+   *  cannot be read, or no check wired: not refused. */
+  private authorsRefused(profile: BotProfile, item: WakeItem): boolean {
+    const refused = ports.factAuthorRefused;
+    if (item.reason.kind !== 'facts' || !refused) return false;
+    const trigger = item.reason.trigger;
+    try {
+      const own = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => f.kind === trigger.kind);
+      return own.length > 0 && refused !== undefined && own.every((f) => this.factRefused(profile, trigger, f));
+    } catch {
+      return false;
+    }
+  }
+
+  /** factAuthorRefused through the port; a check that throws refuses. */
+  private factRefused(profile: BotProfile, trigger: BotTrigger, fact: Fact): boolean {
+    if (!ports.factAuthorRefused) return false;
+    try {
+      return ports.factAuthorRefused(profile, trigger, fact);
+    } catch {
+      return true;
     }
   }
 
@@ -910,7 +986,17 @@ export class BotRuntime {
     // Bots with work, most urgent next item first.
     const ready: Array<{ profile: BotProfile; item: WakeItem }> = [];
     for (const botId of this.deps.queue.botsWithQueued()) {
-      if (this.running.has(botId)) continue;
+      if (this.running.has(botId)) {
+        // The owner first: their message waiting stops a running look.
+        const run = this.running.get(botId);
+        if (run && !run.interrupted && run.item.reason.kind === 'look' && this.deps.queue.next(botId)?.reason.kind === 'human') {
+          this.interrupt(botId);
+          // Also when the engine has not started yet (its sandbox probe):
+          // the turn's wait ends now.
+          run.stop();
+        }
+        continue;
+      }
       const profile = this.deps.store.get(botId);
       if (!profile || !profile.enabled) {
         this.deps.queue.dropAllFor(botId, 'bot_disabled');
@@ -1223,7 +1309,9 @@ export class BotRuntime {
     let routine: WakeRoutineSummary | null = null;
     let thread: WakePromptThread | null = null;
     try {
-      if (item.threadId) {
+      // A mail or calendar wake is shown none of the 1:1 it lands in: its
+      // turn starts from someone else's words.
+      if (item.threadId && !this.googleWake(item)) {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         if (tail) thread = { threadId: item.threadId, cards: tail.cards.slice(-WAKE_THREAD_TAIL_CARDS), truncated: tail.truncated, ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
@@ -1231,7 +1319,11 @@ export class BotRuntime {
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
         // prompt, whichever path queued the wake (a trigger, the gardener).
-        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id));
+        // A Google fact whose rule was removed or moved while it waited is
+        // left out, and so is one whose author may no longer ask the bot.
+        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id)
+          && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null)
+          && !this.factRefused(profile, r.trigger, f));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
         if (taskIds.length > 0) tasks = (this.deps.resolveTasks?.(taskIds) ?? []).map((t) => ({ ...t, ...taskFiles.get(t.taskId) }));
         const parentId = ports.taskHandoff?.(item);
@@ -1258,7 +1350,16 @@ export class BotRuntime {
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
-    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true });
+    let look: WakeLookContext | null | undefined;
+    if (item.reason.kind === 'look') {
+      try {
+        look = ports.lookContext?.(profile.id) ?? null;
+      } catch (err) {
+        console.warn(`[factory] the look context of ${profile.id} could not be read: ${String(err)}`);
+        look = null;
+      }
+    }
+    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -1272,17 +1373,37 @@ export class BotRuntime {
     // (LiveSession.ephemeral): the bot's own conversation never holds a
     // guest's words.
     const guestWake = this.wakeGuest(item) !== false;
+    // So does a wake that carries someone's mail or meeting (googleWake),
+    // and a look around: what it reads never marks the bot's conversation.
+    const look = item.reason.kind === 'look';
+    const ownConversation = guestWake || this.googleWake(item) || look;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
+    // A look that reached the model (its end is recorded; one dropped
+    // before, by the engine re-check, is not).
+    let lookRan = false;
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
-      if (guestWake && !botEngineGatesTools(profile.engine)) {
+      if ((guestWake || ownConversation) && !botEngineGatesTools(profile.engine)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
         outcome = 'done';
         return;
       }
-      const s = this.session(profile, { ephemeral: guestWake });
+      // A look queued for a bot that can no longer look (its repository
+      // removed, its workspace now a guest's) does not run.
+      if (look && ports.lookRefused?.(profile)) {
+        console.warn(`[factory] look ${item.id} not run: ${profile.id} can no longer look around`);
+        outcome = 'done';
+        return;
+      }
+      if (this.googleWakeStale(profile, item) || this.authorsRefused(profile, item)) {
+        // Nothing ran: the turn pump() counted is given back.
+        if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
+        outcome = 'done';
+        return;
+      }
+      const s = this.session(profile, { ephemeral: ownConversation });
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
         outcome = 'engine';
@@ -1353,7 +1474,9 @@ export class BotRuntime {
       // My Hermes is not shown photos: the adapter says one was sent.
       const photos = this.wakePhotos(profile, item);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
-      const result = await this.drive(s.live, prompt, profile.budget.turnTimeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
+      const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
+      lookRan = look;
+      const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
       // A failed turn that reached the model cost as much as a finished one.
       if (result.costUsd !== undefined) {
         const usd = result.costUsd;
@@ -1418,6 +1541,15 @@ export class BotRuntime {
     } finally {
       releaseWakeHold(botId);
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
+      if (lookRan) {
+        try {
+          // The provider's usage limit is not the look's failure.
+          const counted = (outcome === 'failed' || outcome === 'engine') && usageLimitNoticeOf(errorMessage) !== null ? 'interrupted' : outcome;
+          ports.lookEnded?.(botId, item, counted, turnStartedAt);
+        } catch (err) {
+          console.warn(`[factory] the end of look ${item.id} was not recorded: ${String(err)}`);
+        }
+      }
       this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true);
     }
   }
@@ -1541,7 +1673,15 @@ export class BotRuntime {
       this.transientRetries.delete(item.id);
       this.released.delete(item.id);
     }
-    if (outcome === 'done') {
+    if (item.reason.kind === 'look' && (outcome === 'failed' || outcome === 'engine')) {
+      // A look is the bot's own idea, never the owner's: a failed one ends
+      // here, with no retry and no park (the owner's messages keep running).
+      // lookEnded counts it toward turning looks off.
+      this.transientRetries.delete(item.id);
+      this.released.delete(item.id);
+      this.deps.queue.finish(item.id);
+      console.warn(`[factory] look ${item.id} of ${botId} failed: ${message.slice(0, 300)}`);
+    } else if (outcome === 'done') {
       this.deps.queue.finish(item.id);
       this.lastError.delete(botId);
       try {

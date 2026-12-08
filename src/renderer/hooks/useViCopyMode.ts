@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { Terminal } from '@xterm/xterm';
+import { toPlatformClipboardText } from '../../shared/clipboardText';
 
 export interface CursorPosition {
   row: number;
@@ -166,7 +167,7 @@ export function useViCopyMode(
   const copySelection = useCallback(async () => {
     if (!terminal) return;
     const text = terminal.getSelection() || getLineText(terminal, cursorRef.current.row);
-    if (text) await navigator.clipboard.writeText(text);
+    if (text) await navigator.clipboard.writeText(toPlatformClipboardText(text, window.electronAPI?.platform));
     exit();
   }, [terminal, exit]);
 
@@ -193,7 +194,7 @@ export function useViCopyMode(
         } else {
           text = getLineText(terminal, cur.row);
         }
-        navigator.clipboard.writeText(text).then(() => exit());
+        navigator.clipboard.writeText(toPlatformClipboardText(text, window.electronAPI?.platform)).then(() => exit());
         return;
       }
 

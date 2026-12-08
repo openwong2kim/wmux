@@ -8,6 +8,10 @@
 // whose fields are missing or of another shape says nothing: it is never
 // read as a refusal.
 //
+// A call the turn's abort stopped (`toolDenialKind: "cancelled"`) is read
+// as its own kind: nobody refused it, so it is never shown as the person's
+// refusal, even if a decision field on the same line names them.
+//
 // What it does not see: a macOS sandbox refusal of a file write (Claude Code
 // records none for it, only the command's own error), and a permission
 // prompt still waiting for its answer (that is the pane's awaiting-input
@@ -29,6 +33,8 @@ export type ToolRefusalKind =
   | 'user'
   /** It ran, and the sandbox refused a connection it made. */
   | 'sandbox-network'
+  /** The turn was aborted around the call (`toolDenialKind: "cancelled"`): nobody refused it. */
+  | 'cancelled'
   | 'other';
 
 export interface ToolRefusal {
@@ -53,7 +59,7 @@ export type TranscriptToolOutcome =
    *  changed (`version` names the writer), or the line holds several results. */
   | { type: 'unknown'; version: string | null };
 
-const KINDS: ReadonlySet<string> = new Set<ToolRefusalKind>(['rule', 'hook', 'auto-mode', 'mode', 'user', 'sandbox-network', 'other']);
+const KINDS: ReadonlySet<string> = new Set<ToolRefusalKind>(['rule', 'hook', 'auto-mode', 'mode', 'user', 'sandbox-network', 'cancelled', 'other']);
 const WORD_RE = /^[\x21-\x7e]{1,128}$/;
 const INTERRUPTED_PREFIX = '[Request interrupted by user';
 
@@ -111,10 +117,14 @@ export function toolOutcomeOfLine(line: string, now: number = Date.now()): Trans
   const result = results[0];
   const decision = j.permissionDecision;
   const toolUseId = word(result.tool_use_id);
+  const at = typeof j.timestamp === 'string' && Number.isFinite(Date.parse(j.timestamp)) ? Date.parse(j.timestamp) : now;
+  // Checked before the decision: a cancel is never the person's refusal.
+  if (j.toolDenialKind === 'cancelled' && toolUseId) {
+    return { type: 'refused', refusal: { toolUseId, kind: 'cancelled', source: 'abort', reasonCode: null, at } };
+  }
   if (!isRecord(decision) || typeof decision.decision !== 'string' || !toolUseId) {
     return { type: 'unknown', version: word(j.version, 32) };
   }
-  const at = typeof j.timestamp === 'string' && Number.isFinite(Date.parse(j.timestamp)) ? Date.parse(j.timestamp) : now;
   const source = word(decision.source, 64) ?? 'other';
   if (decision.decision === 'reject') {
     return { type: 'refused', refusal: { toolUseId, kind: kindOf(decision), source, reasonCode: word(decision.reasonCode), at } };
@@ -146,12 +156,13 @@ const KIND_WORDS: Readonly<Record<ToolRefusalKind, string>> = {
   mode: 'the permission mode',
   user: 'the person',
   'sandbox-network': 'the sandbox',
+  cancelled: 'the turn being aborted',
   other: 'a safety check',
 };
 
 /** One line for a turn that ended on it, e.g. "stopped after a refused tool call (a hook)". Pure. */
 export function refusalStopLine(r: Pick<ToolRefusal, 'kind'>): string {
-  return r.kind === 'sandbox-network'
-    ? 'stopped after the sandbox refused a network connection'
-    : `stopped after a refused tool call (${KIND_WORDS[r.kind]})`;
+  if (r.kind === 'sandbox-network') return 'stopped after the sandbox refused a network connection';
+  if (r.kind === 'cancelled') return 'stopped after a cancelled tool call (the turn was aborted; nobody refused it)';
+  return `stopped after a refused tool call (${KIND_WORDS[r.kind]})`;
 }

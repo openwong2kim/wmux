@@ -129,6 +129,7 @@ export class RingBuffer {
   readonly backend: 'node' | 'rust';
   private buffer: Buffer;
   private readonly capacity: number;  // logical ceiling — the max this ring will ever hold
+  private lastWrite = 0;              // performance.now() of the last write (lastWriteAt)
   private physical: number;           // bytes currently allocated (<= capacity), grown on demand
   private writePos: number;   // next write position (0..physical-1)
   private length: number;     // bytes currently stored (<= physical)
@@ -259,6 +260,7 @@ export class RingBuffer {
     if (this.disposed) throw new Error('Ring disposed');
     const dataLen = data.length;
     if (dataLen === 0) return;
+    this.lastWrite = performance.now();
     if (!this.wake(false)) { this.writeWhileAsleep(data); return; }
     this.mutations++;
     if (this.native) {
@@ -348,6 +350,7 @@ export class RingBuffer {
     if (this.disposed) throw new Error('Ring disposed');
     // Hibernated (no native ring): write() wakes it, or holds the bytes.
     if (chunk.byteLength === 0) return;
+    this.lastWrite = performance.now();
     if (this.native?.writeChunk) {
       this.mutations++;
       try { this.native.writeChunk(chunk); }
@@ -504,19 +507,22 @@ export class RingBuffer {
    * The replay of a viewer that attached is out (the session pipe's flush
    * finished): the size it holds now is applied, so a provisional newest
    * mark is kept.
+   *
+   * Leaves geometryGeneration alone: the marks a read returns are the same
+   * before and after (a provisional mark is read like any other), and every
+   * viewer attach ends here, at whatever size it holds.
    */
   settleGeometry(): void {
     if (this.disposed) return;
-    this.geometryGen++;
     if (this.native) { this.native.settleGeometry?.(); return; }
     this.geometryTailProvisional = false;
   }
 
   /**
-   * Bumps on every noteGeometry() and settleGeometry() call, whether or not
-   * it changed a mark. A reader that keeps a screen parsed up to some byte
-   * compares it, without copying the ring: an unchanged value means no size
-   * mark was added, dropped or settled since.
+   * Bumps on every noteGeometry() call, whether or not it changed a mark. A
+   * reader that keeps a screen parsed up to some byte compares it, without
+   * copying the ring: an unchanged value means no size mark was added or
+   * dropped since. settleGeometry() does not move it (see there).
    */
   get geometryGeneration(): number {
     return this.geometryGen;
@@ -673,6 +679,11 @@ export class RingBuffer {
   /** Logical ceiling in bytes — the most this ring will ever store. */
   get totalCapacity(): number {
     return this.capacity;
+  }
+
+  /** performance.now() of the last write that carried bytes; 0 before the first. */
+  get lastWriteAt(): number {
+    return this.lastWrite;
   }
 
   /** Bytes currently committed for backing storage (grows on demand toward the ceiling). */

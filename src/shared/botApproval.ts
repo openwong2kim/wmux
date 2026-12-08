@@ -174,7 +174,15 @@ export interface ApprovalRequest {
   ghLogin?: string;
   /** `skill`: the proposal the card shows (its content hash) and what it
    *  would make of the skill. `repoKey` is the bot's repository or ''. */
-  skill?: { name: string; hash: string; version: string; update: boolean };
+  skill?: {
+    name: string; hash: string; version: string; update: boolean;
+    /** Offered with the recipe the owner picked (a template skill), not
+     *  proposed by the bot. */
+    template?: true;
+    /** Came with the bot file the owner added (shared/botPackage.ts): text
+     *  from outside, so the request is tainted. */
+    imported?: true;
+  };
   /** `owner_profile`: the change the card shows. `old` is the entry it
    *  replaces or removes as it read when the bot asked; Approve applies the
    *  change only while that entry still reads so. */

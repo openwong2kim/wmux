@@ -130,6 +130,12 @@ import { resolveAttentionRemindMs } from '../Sidebar/attentionBlink';
 import Badge from '../ui/Badge';
 import TokenUsageTab from './tabs/TokenUsageTab';
 import './settings.css';
+import {
+  DEFAULT_MACHINE_HEALTH_SPAWN_POLICY,
+  MACHINE_HEALTH_SPAWN_POLICIES,
+  isMachineHealthSpawnPolicy,
+  type MachineHealthSpawnPolicy,
+} from '../../../shared/machineHealth';
 import { SettingsSection, SettingRow, SettingNote, OwnedDialogContext, useOwnedDialog } from './SettingsLayout';
 import { MAX_WORKSPACE_IDLE_DAYS, MIN_WORKSPACE_IDLE_DAYS } from '../../../shared/workspaceSettle';
 import { sendWorkspaceSettleIdleDays } from '../../hooks/useWorkspaceSettleBridge';
@@ -2248,6 +2254,8 @@ function FanoutWorkersSection() {
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const [fenceOff, setFenceOffState] = useState(false);
   const [mode, setMode] = useState<FanoutWorkerPermissionMode>(DEFAULT_FANOUT_WORKER_PERMISSION_MODE);
+  // Main-side: what a spawn here does under critical memory pressure.
+  const [spawnPolicy, setSpawnPolicy] = useState<MachineHealthSpawnPolicy>(DEFAULT_MACHINE_HEALTH_SPAWN_POLICY);
   // Shown as its own line under the row, not in the (one-line) description,
   // so a failure's text is never cut off behind Learn more.
   const [allowResult, setAllowResult] = useState<{ text: string; failed: boolean } | null>(null);
@@ -2255,6 +2263,11 @@ function FanoutWorkersSection() {
 
   useEffect(() => {
     let cancelled = false;
+    window.electronAPI?.machineHealth?.getSpawnPolicy?.()
+      .then((v) => {
+        if (!cancelled && isMachineHealthSpawnPolicy(v)) setSpawnPolicy(v);
+      })
+      .catch(() => undefined);
     window.electronAPI?.fanout?.getWorkerPermissionMode?.()
       .then((m) => {
         if (!cancelled && isFanoutWorkerPermissionMode(m)) setMode(m);
@@ -2342,6 +2355,14 @@ function FanoutWorkersSection() {
       .setWorkerPermissionMode(next)
       .then((stored) => setMode(stored))
       .catch(() => undefined);
+  };
+
+  // A failed save says so (useIpc's toast) and the row keeps the stored value.
+  const onSpawnPolicyChange = (next: string) => {
+    if (!isMachineHealthSpawnPolicy(next)) return;
+    void ipcInvoke(() => window.electronAPI.machineHealth.setSpawnPolicy(next)).then((res) => {
+      if (res.ok && isMachineHealthSpawnPolicy(res.data)) setSpawnPolicy(res.data);
+    });
   };
 
   const onRequireApprovalChange = (next: boolean) => {
@@ -2456,6 +2477,18 @@ function FanoutWorkersSection() {
           noLimitLabel={t('settings.noLimit')}
           onCommit={onHourlyTaskCapChange}
           testId="fanout-hourly-cap"
+        />
+      </SettingRow>
+      <SettingRow
+        id="machinehealthspawn"
+        label={t('settings.machineHealthSpawnPolicy')}
+        description={t('settings.machineHealthSpawnPolicyDesc')}
+      >
+        <SettingSelect
+          value={spawnPolicy}
+          onChange={onSpawnPolicyChange}
+          label={t('settings.machineHealthSpawnPolicy')}
+          options={MACHINE_HEALTH_SPAWN_POLICIES.map((p) => ({ value: p, label: t(`settings.machineHealthSpawnPolicy.${p}`) }))}
         />
       </SettingRow>
       <SettingRow

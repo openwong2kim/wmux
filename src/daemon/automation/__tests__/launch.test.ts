@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildExecArgs, PWSH_EXIT_TAIL } from '../../execWrapper';
 import {
+  accountHoldsVaultSignIn,
   buildAutomationCommand,
   buildAutomationEnv,
   permissionFlags,
@@ -128,5 +129,37 @@ describe('scheduled-run env', () => {
     expect(resolveAccountEnv(dir, 'claude', 'gone')).toEqual({ ok: false });
     expect(resolveAccountEnv(dir, 'claude', 'missing')).toEqual({ ok: false });
     expect(resolveAccountEnv(dir, 'claude', undefined)).toEqual({ ok: true, env: {} });
+  });
+});
+
+describe('accountHoldsVaultSignIn (#3266): a long-lived token in the account vault, by entry name only', () => {
+  const vault = (body: unknown): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-vault-'));
+    fs.mkdirSync(path.join(dir, 'accounts'));
+    fs.writeFileSync(path.join(dir, 'accounts', 'vault.json'), typeof body === 'string' ? body : JSON.stringify(body));
+    return dir;
+  };
+  const entry = (over: Record<string, unknown> = {}) => ({
+    accountId: 'a1', name: 'CLAUDE_CODE_OAUTH_TOKEN', cipher: 'not-a-real-cipher', inject: true, length: 40, createdAt: 1, updatedAt: 1, ...over,
+  });
+
+  it('an injected Claude sign-in entry of that account', () => {
+    const dir = vault({ version: 1, entries: [entry()] });
+    expect(accountHoldsVaultSignIn(dir, 'claude', 'a1')).toBe(true);
+    expect(accountHoldsVaultSignIn(dir, 'claude', 'a2')).toBe(false);
+    expect(accountHoldsVaultSignIn(dir, 'codex', 'a1')).toBe(false);
+    expect(accountHoldsVaultSignIn(dir, 'claude', undefined)).toBe(false);
+  });
+
+  it('not one the owner keeps out of panes, nor a non-sign-in or Codex name', () => {
+    expect(accountHoldsVaultSignIn(vault({ version: 1, entries: [entry({ inject: false })] }), 'claude', 'a1')).toBe(false);
+    expect(accountHoldsVaultSignIn(vault({ version: 1, entries: [entry({ name: 'GITHUB_TOKEN' })] }), 'claude', 'a1')).toBe(false);
+    expect(accountHoldsVaultSignIn(vault({ version: 1, entries: [entry({ name: 'OPENAI_API_KEY' })] }), 'claude', 'a1')).toBe(false);
+  });
+
+  it('a missing, unreadable or other-version file decides nothing', () => {
+    expect(accountHoldsVaultSignIn(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-vault-')), 'claude', 'a1')).toBe(false);
+    expect(accountHoldsVaultSignIn(vault('{not json'), 'claude', 'a1')).toBe(false);
+    expect(accountHoldsVaultSignIn(vault({ version: 2, entries: [entry()] }), 'claude', 'a1')).toBe(false);
   });
 });

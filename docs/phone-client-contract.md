@@ -1263,6 +1263,7 @@ What `/api/approvals` carries for this kind:
 | `choices`, `promptFingerprint` | never | only when the record is answerable, pending and not yet answered |
 | `hasDetail: true` (`GET /api/approvals/<id>/detail` has the full command) | never | with `choices`, on a server started with `--allow-transcript` |
 | `pressedAt`, `decision`, `selectedChoiceKey`, `resolvedBy`, `resolvedAt` | when set | when set |
+| `settledBy`, `choiceLabel`, `choiceScope`, `savedRule` (which option was picked, see **History**) | never | with `desk-answers` |
 
 Never `options` or `screenTail`. A record is **answerable** only when all of
 this holds when it is created:
@@ -1562,6 +1563,34 @@ that expired when its dialog closed are not answers anyone gave from a phone,
 and are not listed. A row may carry no `question` (an older client is never
 shown it; a record declined without Yes/No choices has none): render
 `toolName — summary` then, never "no question".
+
+**Answered in the pane** (client capability `desk-answers`, in
+`X-Wmux-Client-Caps` alongside any others). Such a client's
+`recentlyResolved` also lists a `terminal_prompt` answered by input typed
+into the pane (`settledBy: "desk"`, state `expired`): from the desktop, the
+web terminal, or another agent's key send; not an answer sent through
+`/api/approvals` or wmux's own text send. It says where the answer was typed,
+not who typed it. Every
+`terminal_prompt` it is shown carries, when known:
+
+- `selectedChoiceKey` — the option's digit (on a desk answer, only for this
+  client);
+- `choiceLabel` — the option's label as the dialog drew it (agent-authored,
+  ≤200 chars + `…`; render as text, display only);
+- `choiceScope` — `once`, `session`, `rule` (a saved permission rule), `mode`
+  (the permission mode switched) or `deny`, read from the label's measured
+  wording; absent when the wording is not one of those;
+- `savedRule` — with `choiceScope: "rule"`: the rule saved (`Bash(npm test:*)`,
+  from Claude's own offer for the bound call, else, when Claude offered none,
+  the label's words); may be absent. A rule Claude holds for the session only
+  reads `choiceScope: "session"`, with no `savedRule`.
+
+A desk answer names an option only when the daemon can prove it: one lone
+digit or Enter, with the pane's output unchanged and no other key since the
+dialog was read; Esc gives `choiceScope: "deny"` with no option. Otherwise
+the row has `settledBy: "desk"` and nothing else: render "answered in the
+terminal", never a guessed option. A client without `desk-answers` gets the same rows and
+fields as before.
 
 **It goes away** when the dialog is answered (a key in the pane, from anyone),
 when the daemon sees the dialog gone from the screen, when the turn ends, the
@@ -5279,6 +5308,8 @@ worded (the values listed); a value not listed means the English `title`.
 | `thread.finished` | `title` string | `Finished: {title}` | — |
 | `thread.stopped` | `title` string | `Stopped: {title}` | — |
 | `skill.archived` | `skill` string | `Skill archived: {skill}` | `skill`: the skill's name. |
+| `memory.tidied` | `count` number | `Tidied its notes · {count} changes` | `count`: how many changes the bot's nightly memory tidy-up applied. |
+| `memory.tidyOff` | — | `Stopped tidying its notes after several failed runs; turn it on again in Memory upkeep.` | — |
 | `secret.deleted` | `name` string | `Key deleted: {name}` | `name`: the key's name (never its value). |
 | `wake.refused` | `refusal` string | `My Hermes runs only routines you set for it yourself; a bot wrote this one, so it is paused.`<br>`My Hermes runs routines only in its 1:1 chat, so this one is paused.`<br>`wmux could not check that this conversation is clean, so this run of the routine was not sent to My Hermes.`<br>`This conversation has taken in outside text, so wmux paused this routine; start a new conversation with My Hermes, then resume it.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes. The routine is paused.`<br>`My Hermes answers only your own messages in its 1:1 chat, so this was not sent to it.`<br>`My Hermes talks with you one to one, so a message outside its 1:1 chat was not sent to it.`<br>`wmux could not confirm this message is yours alone, so it was not sent to My Hermes.`<br>`wmux could not read this chat to check who wrote in it, so this was not sent to My Hermes.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes.` | A bot on My Hermes was not sent a wake. One title per `refusal`, in this order: `routineBotWritten`, `routineOutsideDm`, `routineCleanUnknown`, `routineTainted`, `roomDirtyPaused`, `notOwnerMessage`, `outsideDm`, `notAttended`, `roomUnreadable`, `roomDirty`. |
 | `turn.unsettled` | — | `My Hermes did not stop the last turn cleanly, so wmux closed its connection to Hermes. Your next message reconnects, in a new conversation if this one cannot resume.` | A bot on My Hermes: its stopped turn did not end within wmux's bound, so wmux closed the Hermes process it started for the bot (never the owner's gateway). |

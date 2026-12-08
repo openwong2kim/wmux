@@ -1,8 +1,8 @@
 //! The Claude hook bridge's transport (sendRpc in wmux-bridge.mjs) over a
 //! unix socket: one request line out, the reply with the same id back, as
 //! an outcome object with Node's fields (`ok`, `error`, `detail`,
-//! `retryable`) or the server's own reply. Unix only: on Windows the Claude
-//! hooks stay on the Node bridge.
+//! `retryable`) or the server's own reply. On Windows the same exchange runs
+//! over a named pipe (claude_pipe.rs), decided by the same `Session`.
 //!
 //! One poll loop reads and writes, so a reply that arrives while request
 //! bytes are still unwritten settles the request. The servers destroy the
@@ -55,9 +55,14 @@
 
 use crate::js::Json;
 use crate::rpc::{failure, matching_reply, LineBuffer, Target, WalkPolicy};
+#[cfg(unix)]
 use crate::unix_sys::{self, PollFd, POLLERR, POLLHUP, POLLIN, POLLOUT};
-use std::io::{Error, ErrorKind, Read, Write};
+use std::io::Error;
+#[cfg(unix)]
+use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::time::Instant;
 
@@ -74,11 +79,20 @@ pub fn send_to_targets<'t>(
 
 /// sendRpc: one attempt on `pipe`, bounded by `deadline`.
 pub fn send_rpc(pipe: &str, line: &str, id: &[u16], deadline: Instant) -> Json {
-    let stream = match open(pipe) {
+    #[cfg(unix)]
+    let opened = open(pipe);
+    #[cfg(windows)]
+    let opened = crate::claude_pipe::open(pipe, deadline);
+    let stream = match opened {
         Ok(s) => s,
+        #[cfg(windows)]
+        Err(e) if crate::claude_pipe::is_busy(&e) => return failure("timeout", None, Some(true)),
         Err(e) => return failure("connect-error", Some(errno_name(&e)), Some(true)),
     };
-    exchange(stream, line.as_bytes(), id, deadline)
+    #[cfg(unix)]
+    return exchange(stream, line.as_bytes(), id, deadline);
+    #[cfg(windows)]
+    return crate::claude_pipe::exchange(stream, line.as_bytes(), id, deadline);
 }
 
 // ----- the outcome --------------------------------------------------------
@@ -152,16 +166,22 @@ impl<'a> Session<'a> {
     }
 }
 
+/// EPIPE as this platform's raw error (on Windows ERROR_NO_DATA, which
+/// libuv names EPIPE).
+#[cfg(unix)]
 const EPIPE: i32 = 32;
+#[cfg(windows)]
+const EPIPE: i32 = crate::claude_pipe::ERROR_NO_DATA;
 
 /// A socket error once connected: Node's `error` event after the write, so
 /// the request may have been delivered and is never sent again.
-fn lost(e: &Error) -> Json {
+pub(crate) fn lost(e: &Error) -> Json {
     failure("connect-error", Some(errno_name(e)), Some(false))
 }
 
 // ----- the exchange ---------------------------------------------------------
 
+#[cfg(unix)]
 /// Read and write until the session settles. Each round reads first; a write
 /// error is followed by a drain of what is readable now, then settles.
 fn exchange(mut stream: UnixStream, out: &[u8], id: &[u16], deadline: Instant) -> Json {
@@ -206,6 +226,7 @@ fn exchange(mut stream: UnixStream, out: &[u8], id: &[u16], deadline: Instant) -
     }
 }
 
+#[cfg(unix)]
 /// Read until the socket would block, feeding the session; a peer that
 /// never stops sending still ends at the deadline.
 fn drain(stream: &mut UnixStream, chunk: &mut [u8], session: &mut Session, deadline: Instant) -> Option<Json> {
@@ -226,6 +247,7 @@ fn drain(stream: &mut UnixStream, chunk: &mut [u8], session: &mut Session, deadl
     }
 }
 
+#[cfg(unix)]
 /// Write until done or the socket would block; the count written.
 fn write_some(stream: &mut UnixStream, out: &[u8]) -> std::io::Result<usize> {
     let mut written = 0;
@@ -240,6 +262,7 @@ fn write_some(stream: &mut UnixStream, out: &[u8]) -> std::io::Result<usize> {
     Ok(written)
 }
 
+#[cfg(unix)]
 /// Milliseconds left, rounded up so a poll never wakes just short of the
 /// deadline; None once it has passed.
 fn remaining_ms(deadline: Instant) -> Option<i32> {
@@ -252,12 +275,14 @@ fn remaining_ms(deadline: Instant) -> Option<i32> {
 
 // ----- the socket -------------------------------------------------------------
 
+#[cfg(unix)]
 #[derive(Debug, PartialEq)]
 pub struct Ready {
     pub read: bool,
     pub write: bool,
 }
 
+#[cfg(unix)]
 /// What a poll result allows. POLLERR and POLLHUP mean "read to find out";
 /// POLLNVAL, or any bit this loop never asked about, is a dead descriptor:
 /// fail now rather than spin on it.
@@ -271,6 +296,7 @@ pub fn classify(revents: i16) -> Result<Ready, Error> {
     })
 }
 
+#[cfg(unix)]
 /// A non-blocking, close-on-exec unix socket connected to `pipe`, as libuv
 /// makes it: a full backlog is an immediate error (EAGAIN on Linux,
 /// ECONNREFUSED on macOS), never a wait, and EINTR retries the connect.
@@ -308,12 +334,14 @@ fn open(pipe: &str) -> std::io::Result<UnixStream> {
     }
 }
 
+#[cfg(unix)]
 /// poll(2) on one fd: always for reading, and for writing when asked.
 /// Returns the revents (0 on timeout or EINTR).
 fn poll_one(fd: i32, want_write: bool, timeout_ms: i32) -> std::io::Result<i16> {
     poll_fd(fd, POLLIN | if want_write { POLLOUT } else { 0 }, timeout_ms)
 }
 
+#[cfg(unix)]
 /// poll(2) on one fd for `events`. Returns the revents (0 on timeout or
 /// EINTR); a failed poll is the error.
 pub(crate) fn poll_fd(fd: i32, events: i16, timeout_ms: i32) -> std::io::Result<i16> {
@@ -337,6 +365,15 @@ pub fn errno_name(e: &Error) -> String {
     let Some(n) = e.raw_os_error() else {
         return e.to_string();
     };
+    #[cfg(windows)]
+    return crate::rpc::win32_code_name(n).map_or_else(|| format!("Unknown system error -{n}"), str::to_string);
+    #[cfg(unix)]
+    return errno_name_unix(n);
+}
+
+/// libuv's name for a unix errno.
+#[cfg(unix)]
+fn errno_name_unix(n: i32) -> String {
     let common = match n {
         1 => Some("EPERM"),
         2 => Some("ENOENT"),
@@ -394,7 +431,10 @@ mod tests {
     use crate::claude::CLAUDE_POLICY;
     use crate::js;
     use crate::rpc::{send_rpc_with_retry, WalkPolicy};
+    #[cfg(unix)]
     use crate::unix_sys::POLLNVAL;
+    use std::io::{Read, Write};
+    #[cfg(unix)]
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -418,17 +458,20 @@ mod tests {
 
     struct Stub {
         path: String,
+        #[cfg(unix)]
         dir: String,
         accepted: Arc<AtomicUsize>,
         requests: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
+    #[cfg(unix)]
     impl Drop for Stub {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
+    #[cfg(unix)]
     fn dir(tag: &str) -> String {
         let dir = format!("/tmp/wcr-{tag}-{}", std::process::id());
         let _ = std::fs::remove_dir_all(&dir);
@@ -440,6 +483,7 @@ mod tests {
         format!(r#"{{"id":"{ID}","ok":true,"result":{{"ok":true}}}}"#)
     }
 
+    #[cfg(unix)]
     fn stub(tag: &str, mode: Mode) -> Stub {
         let dir = dir(tag);
         let path = format!("{dir}/s.sock");
@@ -462,7 +506,32 @@ mod tests {
         }
     }
 
-    fn serve(mut conn: UnixStream, mode: Mode, seen: Arc<Mutex<Vec<Vec<u8>>>>) {
+    /// The stub on a named pipe: a new instance waits for the next client as
+    /// soon as one connects, as a Node pipe server's do.
+    #[cfg(windows)]
+    fn stub(tag: &str, mode: Mode) -> Stub {
+        let path = format!(r"\\.\pipe\wcr-{tag}-{}", std::process::id());
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let (count, seen) = (Arc::clone(&accepted), Arc::clone(&requests));
+        // The first instance exists before the stub is returned.
+        let mut next = crate::claude_pipe::test_server::instance(&path);
+        let name = path.clone();
+        std::thread::spawn(move || loop {
+            let conn = crate::claude_pipe::test_server::accept(next);
+            next = crate::claude_pipe::test_server::instance(&name);
+            count.fetch_add(1, Ordering::SeqCst);
+            let (mode, seen) = (mode.clone(), Arc::clone(&seen));
+            std::thread::spawn(move || serve(conn, mode, seen));
+        });
+        Stub {
+            path,
+            accepted,
+            requests,
+        }
+    }
+
+    fn serve<C: Read + Write>(mut conn: C, mode: Mode, seen: Arc<Mutex<Vec<Vec<u8>>>>) {
         if matches!(mode, Mode::Reset) {
             return; // dropped unread
         }
@@ -620,7 +689,9 @@ mod tests {
 
     fn errno(name: &str) -> Error {
         let n = match name {
+            "EPIPE" if cfg!(windows) => 232,
             "EPIPE" => 32,
+            "ECONNRESET" if cfg!(windows) => 64,
             "ECONNRESET" if cfg!(target_os = "macos") => 54,
             "ECONNRESET" => 104,
             _ => unreachable!(),
@@ -687,6 +758,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_drain_stops_at_the_deadline_even_with_data_waiting() {
         let (mut ours, mut theirs) = UnixStream::pair().unwrap();
@@ -737,6 +809,7 @@ mod tests {
 
     // ----- the socket ----------------------------------------------------------
 
+    #[cfg(unix)]
     #[test]
     fn a_dead_descriptor_fails_instead_of_spinning() {
         assert_eq!(
@@ -760,6 +833,7 @@ mod tests {
         assert!(classify(revents).is_err(), "revents {revents:#x}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_socket_is_close_on_exec() {
         let s = stub("cloexec", Mode::Hold);
@@ -769,6 +843,7 @@ mod tests {
         assert!(flags >= 0 && flags & unix_sys::FD_CLOEXEC != 0, "flags {flags}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn errno_names_are_libuv_names() {
         let name = |n| errno_name(&Error::from_raw_os_error(n));
@@ -833,11 +908,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    /// On Windows errors carry Win32 codes, named as libuv names them.
+    #[cfg(windows)]
+    #[test]
+    fn win32_errors_are_libuv_names() {
+        let name = |n| errno_name(&Error::from_raw_os_error(n));
+        for (n, expected) in [
+            (2, "ENOENT"),
+            (5, "EPERM"),
+            (231, "EBUSY"),
+            (232, "EPIPE"),
+            (64, "ECONNRESET"),
+            (1225, "ECONNREFUSED"),
+        ] {
+            assert_eq!(name(n), expected);
+        }
+        assert_eq!(name(9999), "Unknown system error -9999");
+        // The EPIPE that a partial request's EOF settles on.
+        assert_eq!(name(EPIPE), "EPIPE");
+    }
+
+    /// A deadline that has passed once connected: the request counts as
+    /// written, so the answer is a timeout that is not retried.
+    #[cfg(windows)]
+    #[test]
+    fn a_deadline_spent_after_the_connect_is_a_timeout() {
+        let s = stub("spent-after", Mode::Reply(vec![format!("{}\n", ok_reply())]));
+        let pipe = crate::claude_pipe::open(&s.path, Instant::now() + Duration::from_secs(2)).unwrap();
+        let result = crate::claude_pipe::exchange(pipe, request(10).as_bytes(), &js::js(ID), Instant::now());
+        assert_eq!(text(&result), r#"{"ok":false,"error":"timeout","retryable":false}"#);
+    }
+
+    /// A name that is a plain file, not a pipe, is refused before anything
+    /// is written to it.
+    #[cfg(windows)]
+    #[test]
+    fn a_plain_file_is_never_written_as_a_pipe() {
+        let path = std::env::temp_dir().join(format!("wcr-file-{}", std::process::id()));
+        std::fs::write(&path, b"").unwrap();
+        let result = send(path.to_str().unwrap(), &request(10), 2000);
+        assert_eq!(
+            text(&result),
+            r#"{"ok":false,"error":"connect-error","detail":"EISDIR","retryable":true}"#
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn an_error_after_connect_is_not_retryable() {
         for (errno, name) in [
-            (32, "EPIPE"),
-            (if cfg!(target_os = "macos") { 54 } else { 104 }, "ECONNRESET"),
+            (EPIPE, "EPIPE"),
+            (
+                if cfg!(windows) {
+                    64
+                } else if cfg!(target_os = "macos") {
+                    54
+                } else {
+                    104
+                },
+                "ECONNRESET",
+            ),
         ] {
             assert_eq!(
                 text(&lost(&std::io::Error::from_raw_os_error(errno))),
@@ -874,18 +1005,25 @@ mod tests {
     #[test]
     fn a_missing_pipe_fails_at_once_and_is_not_retried() {
         // walk-daemon-absent-advances, gate-no-main, perm-unreachable-is-silent
+        #[cfg(unix)]
         let d = dir("absent");
-        let (result, took, attempts) = with_retry(&format!("{d}/none.sock"), &request(10), 2000);
+        #[cfg(unix)]
+        let missing = format!("{d}/none.sock");
+        #[cfg(windows)]
+        let missing = format!(r"\\.\pipe\wcr-absent-{}", std::process::id());
+        let (result, took, attempts) = with_retry(&missing, &request(10), 2000);
         assert_eq!(
             text(&result),
             r#"{"ok":false,"error":"connect-error","detail":"ENOENT","retryable":true}"#
         );
         assert_eq!(attempts, 1);
         assert!(took < Duration::from_millis(1500), "{took:?}");
+        #[cfg(unix)]
         let _ = std::fs::remove_dir_all(d);
     }
 
     /// A socket file nobody listens on: bound, then the listener dropped.
+    #[cfg(unix)]
     fn refused(tag: &str) -> (String, String) {
         let d = dir(tag);
         let path = format!("{d}/r.sock");
@@ -897,6 +1035,7 @@ mod tests {
     /// connect is a retryable connect-error. The retry schedule itself (100
     /// then 250 ms, never past the deadline) is held in rpc.rs's tests on an
     /// injected clock, so no wall-clock budget decides it here.
+    #[cfg(unix)]
     #[test]
     fn a_refused_connect_is_a_retryable_connect_error() {
         let (d, path) = refused("refused");

@@ -27,7 +27,7 @@ required-features = ["bench"]
 
 [dependencies]
 # 파서 — vte 0.15, default-features off(ansi 피처 금지, raw Perform 8콜백만). 결정 문서 D1.
-vte = { version = "0.15.0", default-features = false }
+vte = { version = "0.15.0", path = "vendor/vte", default-features = false }
 
 # 네이티브(.node) 타깃 전용 — napi-rs 메이저 3 핀(결정 문서 D5). optional: bindings 피처 게이트.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -54,3 +54,14 @@ napi-build = "2"
 # 벤치·산출물 릴리스 프로파일 — lto로 vte 인라이닝 최대화(V4 처리량 게이트).
 lto = true
 codegen-units = 1
+
+[profile.dev-fast]
+# `npm start` (scripts/dev-build.mjs): release optimisations, but thin-local
+# codegen and incremental compilation, so an edit to the crate relinks in
+# seconds instead of re-running fat LTO over everything. Still optimised, so the
+# terminal stays usable (a plain debug build parses far too slowly). Never
+# shipped: `npm run package` / `make` build the `release` profile above.
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

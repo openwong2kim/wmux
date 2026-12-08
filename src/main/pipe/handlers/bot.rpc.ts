@@ -106,10 +106,16 @@ export function statusFor(caller: Caller, status: BotStatus | null): BotStatus |
   return out;
 }
 
-/** A profile as the pipe answers it: without the picture. */
-export function pipeProfile(bot: BotProfile): BotProfile {
+/** A profile as the pipe answers it: without the picture, and for a bot
+ *  caller without the Google rules (an account address and what it watches)
+ *  or who can ask it. */
+export function pipeProfile(bot: BotProfile, opts: { forBot?: boolean } = {}): BotProfile {
   const out = { ...bot };
   delete out.avatar;
+  if (opts.forBot) {
+    delete out.googleRules;
+    delete out.askers;
+  }
   return out;
 }
 
@@ -199,11 +205,13 @@ export interface RemovePorts {
 }
 
 /** What else a removed bot leaves behind: its approval requests still
- *  waiting expire (their cards close), and its skills are dropped. */
+ *  waiting expire (their cards close), and its skills and work items are
+ *  dropped. */
 export async function forgetRemovedBot(botId: string): Promise<void> {
-  const [{ getApprovalService }, { getBotSkillStore }] = await Promise.all([
+  const [{ getApprovalService }, { getBotSkillStore }, { getBotWorkItemStore }] = await Promise.all([
     import('../../factory/approvals'),
     import('../../factory/botSkills'),
+    import('../../factory/botWorkItems'),
   ]);
   try {
     getApprovalService()?.botRemoved(botId);
@@ -214,6 +222,11 @@ export async function forgetRemovedBot(botId: string): Promise<void> {
     getBotSkillStore()?.removeBot(botId);
   } catch (err) {
     console.warn(`[factory] bot.remove: ${botId}'s skills not removed: ${String(err)}`);
+  }
+  try {
+    await getBotWorkItemStore()?.remove(botId);
+  } catch (err) {
+    console.warn(`[factory] bot.remove: ${botId}'s work items not removed: ${String(err)}`);
   }
 }
 
@@ -250,7 +263,7 @@ export function registerBotRpcHandlers(
       && (caller.kind !== 'bot' || (ownWs !== null && !crossesGuestBoundary(ownWs, b.workspaceId))));
     return {
       ok: true,
-      bots: bots.map((bot) => ({ bot: pipeProfile(bot), status: statusFor(caller, l.runtime.status(bot.id)) })),
+      bots: bots.map((bot) => ({ bot: pipeProfile(bot, { forBot: caller.kind === 'bot' }), status: statusFor(caller, l.runtime.status(bot.id)) })),
     };
   });
 
@@ -322,7 +335,7 @@ export function registerBotRpcHandlers(
         ...(ownerCardId ? { replyTo: ownerCardId } : {}),
       });
     }
-    return { ok: true, bot: pipeProfile(r.bot), previous: r.previous, ...(next === r.previous ? { unchanged: true } : {}) };
+    return { ok: true, bot: pipeProfile(r.bot, { forBot: caller.kind === 'bot' }), previous: r.previous, ...(next === r.previous ? { unchanged: true } : {}) };
   });
 
   // A bot's ACP engine (Hermes, or any ACP command) is picked by the owner in

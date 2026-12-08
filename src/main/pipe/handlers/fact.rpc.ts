@@ -15,6 +15,7 @@
 //     addressed to another bot (shared/facts.ts factAddressee).
 //   fact.emit — the operator only. Bots never write facts directly.
 
+import { isGoogleFactKind } from '../../../shared/googleTriggers';
 import path from 'node:path';
 import type { RpcContext } from '../../../shared/rpc';
 import type { FactoryRefusal } from '../../../shared/botSurface';
@@ -159,6 +160,8 @@ const DRAFT_KEYS = new Set(['kind', 'at', 'workspaceId', 'repoKey', 'ref', 'acto
 export function parseFactDraft(raw: Record<string, unknown>, now: number): { ok: true; draft: FactDraft } | { ok: false; message: string } {
   for (const k of Object.keys(raw)) if (!DRAFT_KEYS.has(k)) return { ok: false, message: `unknown field ${k}` };
   if (!isFactKind(raw.kind)) return { ok: false, message: 'kind must be a fact kind' };
+  // Mail and calendar facts are written by wmux's own reader only (googleTriggers.ts).
+  if (isGoogleFactKind(raw.kind)) return { ok: false, message: `${raw.kind} is written by wmux only` };
   if (raw.at !== undefined && !(typeof raw.at === 'number' && Number.isFinite(raw.at))) return { ok: false, message: 'at must be a number' };
   if (raw.workspaceId !== undefined && !isId(raw.workspaceId)) return { ok: false, message: 'workspaceId must be an id' };
   if (raw.repoKey !== undefined && !isId(raw.repoKey)) return { ok: false, message: 'repoKey must be an id' };
@@ -175,6 +178,9 @@ export function parseFactDraft(raw: Record<string, unknown>, now: number): { ok:
   let actor: FactActor = { kind: 'human' };
   if (raw.actor !== undefined) {
     const a = raw.actor;
+    // Only the repo watch writes as a forge author (accessRequests.ts counts
+    // its facts alone).
+    if (isRecord(a) && a.kind === 'github') return { ok: false, message: 'a github actor is written by wmux only' };
     if (!isRecord(a) || !ACTOR_KINDS.has(a.kind as FactActor['kind']) || (a.id !== undefined && !isId(a.id))
       || Object.keys(a).some((k) => k !== 'kind' && k !== 'id')) {
       return { ok: false, message: 'actor is not valid' };

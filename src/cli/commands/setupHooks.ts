@@ -18,10 +18,14 @@ import {
   packagedClaudeNativeSource,
   prepareClaudeNative,
   readClaudeRuntime,
+  readExecRefusal,
+  recordExecRefusal,
   writeClaudeRuntime,
   type ClaudeHookRuntime,
   type ClaudeNativePlan,
 } from '../../shared/hooks/claudeNativeHook';
+import { claudeInstalls } from '../../main/claude/resolveClaudeExecutable';
+import { probeClaudeExecutable } from '../../main/factory/claudeProbe';
 
 /**
  * `wmux setup-hooks` — install the wmux ↔ Claude Code hook bridge directly into
@@ -74,9 +78,11 @@ CLAUDE CODE FOLDERS
   has wmux hooks; --remove and --status cover it whenever it exists.
 
 HOOK COMMAND (install only)
-  Where wmux ships its native hook binary (macOS, Linux), the Claude hooks run
-  a copy of it, ~/.wmux/hooks/wmux-claude-hook, once its self-test passes;
-  otherwise they run \`node\` on the bridge.
+  Where wmux ships its native hook binary, the Claude hooks run a copy of it,
+  ~/.wmux/hooks/wmux-claude-hook (.exe on Windows), once its self-test passes;
+  otherwise they run \`node\` on the bridge. On Windows the entries start the
+  copy without a shell, which needs Claude Code 2.1.139 or later; with an
+  older one installed they stay on node.
   --runtime node|native
                Keep the hooks on node (or go back to the copy) from now on.
                Recorded in ~/.wmux/hooks/claude-runtime; only an installed
@@ -175,7 +181,8 @@ type HookEvent =
   | (typeof ASK_QUESTION_HOOKS)[number]['event']
   | 'PreToolUse' // #783 — permission gate adds a wide PreToolUse
   | 'PermissionRequest'
-  | 'Notification';
+  | 'Notification'
+  | 'Interrupt';
 
 /**
  * #783 — the permission-gate hook. A WIDE PreToolUse matcher (every tool) that
@@ -222,6 +229,55 @@ const PERMISSION_NOTIFICATION_SPEC = {
   event: 'Notification' as const,
   matcher: 'permission_prompt',
 };
+
+/**
+ * Claude Code's `Interrupt` (2.1.335+): a turn ended by an interrupt (Esc,
+ * Ctrl+C, a client's stop, a denied permission, a rewind), which fires no
+ * Stop. The bridge sends it as an interrupted Stop, so the pane settles at
+ * once with no "work finished" alarm, and its `source` says who stopped it.
+ *
+ * Written only when the Claude Code on PATH knows the event: an older one
+ * skips an unknown hook event but warns about it at every start (measured on
+ * 2.1.334). Below that version the claude-mod and the keystroke edge cover an
+ * interrupt as before. Outside SIGNAL_SPECS for the PERMISSION_REQUEST_SPEC
+ * reason: `detectProfile` and the status rows read an install the same with
+ * or without it.
+ */
+const INTERRUPT_SPEC: HookSpec = { event: 'Interrupt', matcher: '' };
+
+/** The first Claude Code version with the `Interrupt` hook event. */
+export const INTERRUPT_HOOK_SINCE = '2.1.335';
+
+/** The first Claude Code version that runs an exec-form hook (`command` +
+ *  `args`, spawned without a shell). */
+export const EXEC_FORM_HOOK_SINCE = '2.1.139';
+
+/** Whether a `claude --version` answer is `since` or later; null when the
+ *  answer holds no version. */
+function claudeVersionAtLeast(versionLine: string | null | undefined, since: string): boolean | null {
+  const parse = (v: string): number[] | undefined => /(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1, 4).map(Number);
+  const got = versionLine ? parse(versionLine) : undefined;
+  const min = parse(since);
+  if (!got || !min) return null;
+  for (let i = 0; i < 3; i++) if (got[i] !== min[i]) return got[i] > min[i];
+  return true;
+}
+
+/** Whether a `claude --version` answer is a Claude Code with the Interrupt
+ *  hook event; null when the answer holds no version. */
+export function claudeHasInterruptHook(versionLine: string | null | undefined): boolean | null {
+  return claudeVersionAtLeast(versionLine, INTERRUPT_HOOK_SINCE);
+}
+
+/** `claude --version` of every Claude Code a shell could launch (null where
+ *  one does not answer): the entry must suit whichever one runs. */
+async function installedClaudeVersions(): Promise<Array<string | null>> {
+  const exes = await claudeInstalls();
+  return Promise.all(exes.map(async (exe) => {
+    const probe = await probeClaudeExecutable(exe);
+    return probe.ok ? probe.version : null;
+  }));
+}
 
 /** One wmux-owned hook entry in settings.json. */
 export interface HookSpec {
@@ -443,9 +499,37 @@ function bridgeCommand(bridgeDest: string, event: HookEvent, extraArgs?: string,
   return `${runner} "${bridgeDest}" ${event}${extraArgs ? ` ${extraArgs}` : ''}`;
 }
 
+/**
+ * The leaf for a hook event. On Windows a native leaf is exec form: the copy
+ * as `command` and the rest as `args`, the argv the shell form gives it, so
+ * no shell (PowerShell, where Git Bash is missing) parses it (#1882).
+ */
+function bridgeLeaf(bridgeDest: string, spec: { event: HookEvent; extraArgs?: string }, native: ClaudeNativePlan | null): HookLeaf {
+  const binary = native?.binary ?? null;
+  if (binary && native?.exec) {
+    return { type: 'command', command: binary, args: [bridgeDest, spec.event, ...(spec.extraArgs ? spec.extraArgs.split(' ') : [])] };
+  }
+  return { type: 'command', command: bridgeCommand(bridgeDest, spec.event, spec.extraArgs, binary) };
+}
+
+/**
+ * A leaf's command line as text, which every reader here judges: `command`,
+ * or for an exec-form leaf the shell form it stands for, `"<command>"
+ * "<args[0]>" <args[1..]>`. Null when the leaf is not a command of either
+ * shape.
+ */
+function leafText(leaf: unknown): string | null {
+  if (!leaf || typeof leaf !== 'object') return null;
+  const { command, args } = leaf as HookLeaf;
+  if (typeof command !== 'string') return null;
+  if (args === undefined) return command;
+  if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) return null;
+  return [`"${command}"`, ...args.map((a, i) => (i === 0 ? `"${a}"` : a))].join(' ');
+}
+
 /** Which command a wmux leaf runs: the wmux-claude-hook copy, or node. */
 type HookCommandForm = 'node' | 'native';
-const NATIVE_LEAF = /^"[^"]*[\\/]wmux-claude-hook" /;
+const NATIVE_LEAF = /^"[^"]*[\\/]wmux-claude-hook(?:\.exe)?" /;
 
 function leafForm(leaf: unknown): HookCommandForm {
   return nativeLeafCopy(leaf) ? 'native' : 'node';
@@ -454,15 +538,47 @@ function leafForm(leaf: unknown): HookCommandForm {
 /** The wmux-claude-hook copy a native leaf runs (its quoted first token), or
  *  null for a node leaf. */
 function nativeLeafCopy(leaf: unknown): string | null {
-  const command = (leaf as HookLeaf | null)?.command;
-  if (typeof command !== 'string' || !NATIVE_LEAF.test(command.trim())) return null;
+  const command = leafText(leaf);
+  if (command === null || !NATIVE_LEAF.test(command.trim())) return null;
   return /^"([^"]*)"/.exec(command.trim())?.[1] ?? null;
 }
 
-/** A single hook command leaf, e.g. { type: 'command', command: '…' }. */
+/** What an install does with the Interrupt entry: true writes it, false
+ *  removes ours, undefined (the Claude Code version is unknown) keeps what
+ *  settings.json has. */
+export interface InterruptOption {
+  interrupt?: boolean;
+}
+
+/** A wmux leaf under the `Interrupt` event. */
+function hasWmuxInterrupt(settings: Record<string, unknown>): boolean {
+  const hooks = settings.hooks;
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
+  const groups = (hooks as Record<string, unknown>)[INTERRUPT_SPEC.event];
+  return Array.isArray(groups) && groups.some(isWmuxGroup);
+}
+
+/** Remove wmux's leaves under one event; a hand-mixed group keeps the rest. */
+function dropWmuxLeaves(hooks: Record<string, unknown>, event: string): void {
+  const groups = hooks[event];
+  if (!Array.isArray(groups)) return;
+  const kept = groups.flatMap((group) => {
+    if (!isWmuxGroup(group)) return [group];
+    const rest = ((group as HookGroup).hooks as unknown[]).filter((leaf) => !isWmuxLeaf(leaf));
+    if (rest.length === 0) return [];
+    (group as HookGroup).hooks = rest as HookLeaf[];
+    return [group];
+  });
+  if (kept.length > 0) hooks[event] = kept;
+  else delete hooks[event];
+}
+
+/** A single hook command leaf, e.g. { type: 'command', command: '…' }, or
+ *  exec form, with `args` (Claude Code 2.1.139+). */
 interface HookLeaf {
   type: string;
   command: string;
+  args?: string[];
 }
 /** A matcher group, e.g. { matcher: '', hooks: [HookLeaf, …] }. */
 interface HookGroup {
@@ -473,12 +589,7 @@ interface HookGroup {
 
 /** True when a single hook leaf is a wmux-owned command. */
 function isWmuxLeaf(leaf: unknown): boolean {
-  return (
-    !!leaf &&
-    typeof leaf === 'object' &&
-    typeof (leaf as HookLeaf).command === 'string' &&
-    (leaf as HookLeaf).command.includes(WMUX_BRIDGE_MARKER)
-  );
+  return leafText(leaf)?.includes(WMUX_BRIDGE_MARKER) ?? false;
 }
 
 /**
@@ -536,9 +647,8 @@ function hasArgvTail(
 
 /** True when a single leaf is a wmux command ending in this spec's argv tail. */
 function isWmuxLeafWithTail(leaf: unknown, spec: { event: HookEvent; extraArgs?: string }): boolean {
-  if (!leaf || typeof leaf !== 'object') return false;
-  const command = (leaf as HookLeaf).command;
-  if (typeof command !== 'string' || !command.includes(WMUX_BRIDGE_MARKER)) return false;
+  const command = leafText(leaf);
+  if (command === null || !command.includes(WMUX_BRIDGE_MARKER)) return false;
   return command.trim().endsWith(`${spec.event}${spec.extraArgs ? ` ${spec.extraArgs}` : ''}`);
 }
 
@@ -857,6 +967,30 @@ export interface ClaudeNativeOptions {
   reprobe?: boolean;
   suffixed?: boolean;
   platform?: NodeJS.Platform;
+  /** `claude --version` of each Claude Code the entries are for (tests inject
+   *  them); null where unknown. Default: every install a shell could run. */
+  claudeVersions?: () => Promise<Array<string | null>>;
+}
+
+/** `claude --version` of each Claude Code the entries are for; null when
+ *  they could not be listed. Asked once per install or update. */
+async function claudeVersionsFor(opts: ClaudeNativeOptions): Promise<Array<string | null> | null> {
+  try {
+    return await (opts.claudeVersions ?? installedClaudeVersions)();
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the entries get Claude Code's `Interrupt` hook (see INTERRUPT_SPEC). */
+function interruptOption(versions: Array<string | null> | null): InterruptOption {
+  if (versions === null) return {};
+  const has = versions.map(claudeHasInterruptHook);
+  // One install without the event would warn at every start: no entry. Any
+  // version unknown (or no install found): leave the entry as it is.
+  if (has.includes(false)) return { interrupt: false };
+  if (has.length === 0 || has.includes(null)) return {};
+  return { interrupt: true };
 }
 
 /** Install or refresh the copy, then say which form the entries take. */
@@ -902,8 +1036,10 @@ export async function installHooksWithNative(
   requestedProfile?: HookProfile,
   opts: ClaudeNativeOptions = {},
 ): Promise<InstallOutcome> {
-  const plan = writesEntries(paths) ? await preparedNativePlan(paths, opts) : null;
-  return installHooks(paths, requestedProfile, plan);
+  const writes = writesEntries(paths);
+  const versions = writes ? await claudeVersionsFor(opts) : null;
+  const plan = writes ? await preparedNativePlan(paths, opts, versions) : null;
+  return installHooks(paths, requestedProfile, plan, interruptOption(versions));
 }
 
 /** willWriteEntries, where a settings file that cannot be read counts as one that will not. */
@@ -912,12 +1048,30 @@ function writesEntries(paths: SetupHooksPaths): boolean {
 }
 
 /**
+ * Why the Windows entries stay on node for these Claude Codes, or null. They
+ * are exec form there, which a Claude Code before EXEC_FORM_HOOK_SINCE runs
+ * as a shell line without its args, so every hook would fail: one such
+ * install keeps them on node. A version that could not be read does not:
+ * wmux starts only a claude it finds, and Claude Code updates itself.
+ */
+function execFormRefusal(versions: Array<string | null> | null): string | null {
+  const old = (versions ?? []).find((v) => claudeVersionAtLeast(v, EXEC_FORM_HOOK_SINCE) === false);
+  return old ? `Claude Code ${old.trim()} cannot start the native entries without a shell (needs ${EXEC_FORM_HOOK_SINCE} or later)` : null;
+}
+
+/**
  * planClaudeNative for an install or update about to write entries. A
  * preparation that throws (an unwritable ~/.wmux/hooks) is a plan with no
  * copy and that reason: the entries are written on node, as when the copy
  * does not pass, and the reason is reported.
  */
-async function preparedNativePlan(paths: SetupHooksPaths, opts: ClaudeNativeOptions): Promise<ClaudeNativePlan> {
+async function preparedNativePlan(paths: SetupHooksPaths, opts: ClaudeNativeOptions, versions: Array<string | null> | null): Promise<ClaudeNativePlan> {
+  const windows = (opts.platform ?? process.platform) === 'win32';
+  const refusal = windows ? execFormRefusal(versions) : null;
+  // Kept for status (statusHooks), which expects node while it stands. Not
+  // from an isolated instance: ~/.wmux/hooks is the installed wmux's.
+  if (windows && !(opts.suffixed ?? dataSuffix() !== '')) recordExecRefusal(path.dirname(paths.bridgeDest), refusal);
+  if (refusal) return { binary: null, reason: refusal };
   try {
     return await planClaudeNative(paths, opts);
   } catch (err) {
@@ -938,15 +1092,19 @@ export async function installHookTargetsWithNative(
   opts: ClaudeNativeOptions = {},
 ): Promise<Array<{ target: HookTarget; outcome: InstallOutcome }>> {
   const writing = targets.map((t) => writesEntries(t.paths));
-  const plan = writing.some(Boolean) ? await preparedNativePlan(targets[0].paths, opts) : null;
+  const versions = writing.some(Boolean) ? await claudeVersionsFor(opts) : null;
+  const plan = writing.some(Boolean) ? await preparedNativePlan(targets[0].paths, opts, versions) : null;
+  const interrupt = interruptOption(versions);
   // A folder that writes no entries (plugin-owned, corrupt) reports no copy.
-  return targets.map((t, i) => contained(t, (p) => installHooks(p, requestedProfile, writing[i] ? plan : null), (error) => failedInstall(t.paths, error, requestedProfile)));
+  return targets.map((t, i) => contained(t, (p) => installHooks(p, requestedProfile, writing[i] ? plan : null, interrupt), (error) => failedInstall(t.paths, error, requestedProfile)));
 }
 
 /** `updateHooks` with the native form decided first, as installHooksWithNative. */
 export async function updateHooksWithNative(paths: SetupHooksPaths, opts: ClaudeNativeOptions = {}): Promise<UpdateOutcome> {
-  const plan = writesEntries(paths) ? await preparedNativePlan(paths, opts) : null;
-  return updateHooks(paths, plan);
+  const writes = writesEntries(paths);
+  const versions = writes ? await claudeVersionsFor(opts) : null;
+  const plan = writes ? await preparedNativePlan(paths, opts, versions) : null;
+  return updateHooks(paths, plan, interruptOption(versions));
 }
 
 /** True when the marketplace plugin is installed and not disabled: it
@@ -974,6 +1132,7 @@ export function installHooks(
   paths: SetupHooksPaths,
   requestedProfile?: HookProfile,
   native: ClaudeNativePlan | null = null,
+  opts: InterruptOption = {},
 ): InstallOutcome {
   const binary = native?.binary ?? null;
   const base: InstallOutcome = {
@@ -1008,7 +1167,8 @@ export function installHooks(
   // Resolved BEFORE any mutation — `stripWmuxHooks` below erases the very
   // entries the derivation reads.
   const profile: HookProfile = requestedProfile ?? detectProfile(settings);
-  const specs = specsFor(profile);
+  const withInterrupt = opts.interrupt ?? hasWmuxInterrupt(settings);
+  const specs = withInterrupt ? [...specsFor(profile), INTERRUPT_SPEC] : specsFor(profile);
 
   // 2. Plugin-aware short-circuit: when the wmux-claude-integration marketplace
   //    plugin is installed AND enabled it already registers these hooks.
@@ -1061,7 +1221,7 @@ export function installHooks(
   for (const spec of specs) {
     const group: HookGroup = {
       matcher: spec.matcher,
-      hooks: [{ type: 'command', command: bridgeCommand(paths.bridgeDest, spec.event, spec.extraArgs, binary) }],
+      hooks: [bridgeLeaf(paths.bridgeDest, spec, native)],
     };
     const existing = hooks[spec.event];
     hooks[spec.event] = Array.isArray(existing) ? [...existing, group] : [group];
@@ -1103,7 +1263,7 @@ export interface UpdateOutcome {
  * a signals-only install stays signals-only. Run only from an explicit click
  * (owner decision 2026-07-17): nothing calls this on its own.
  */
-export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | null = null): UpdateOutcome {
+export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | null = null, opts: InterruptOption = {}): UpdateOutcome {
   const binary = native?.binary ?? null;
   const form: HookCommandForm = binary ? 'native' : 'node';
   const base: UpdateOutcome = {
@@ -1126,7 +1286,17 @@ export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | n
   }
   const { profile, hooks: rows } = hookSetStatus(settings, form);
   const stale = rows.filter((r) => r.state !== 'ok');
-  if (stale.length === 0) return { ...base, ok: true, profile };
+  // Written for a Claude Code with the event, or already there while the
+  // version is unknown: either way kept in the entries' current form.
+  if (opts.interrupt === true || (opts.interrupt === undefined && hasWmuxInterrupt(settings))) {
+    const current = settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks)
+      ? (settings.hooks as Record<string, unknown>)[INTERRUPT_SPEC.event]
+      : undefined;
+    const state = specState(current, INTERRUPT_SPEC, form);
+    if (state !== 'ok') stale.push({ ...INTERRUPT_SPEC, label: specLabel(INTERRUPT_SPEC), state });
+  }
+  const dropInterrupt = opts.interrupt === false && hasWmuxInterrupt(settings);
+  if (stale.length === 0 && !dropInterrupt) return { ...base, ok: true, profile };
 
   const copy = copyBridge(paths);
   if (!copy.copied) return { ...base, profile, error: copy.warning };
@@ -1153,13 +1323,14 @@ export function updateHooks(paths: SetupHooksPaths, native: ClaudeNativePlan | n
     }
     kept.push({
       matcher: spec.matcher,
-      hooks: [{ type: 'command', command: bridgeCommand(paths.bridgeDest, spec.event, spec.extraArgs, binary) }],
+      hooks: [bridgeLeaf(paths.bridgeDest, spec, native)],
     });
     hooks[spec.event] = kept;
   }
+  if (dropInterrupt) dropWmuxLeaves(hooks, INTERRUPT_SPEC.event);
   settings.hooks = hooks;
   writeJsonAtomic(paths.settingsPath, settings, { keepBom: true });
-  return { ...base, ok: true, profile, updated: stale.map((r) => r.label) };
+  return { ...base, ok: true, profile, updated: [...stale.map((r) => r.label), ...(dropInterrupt ? [specLabel(INTERRUPT_SPEC)] : [])] };
 }
 
 // ----- Fan-out worker allow-list (Settings button) ------------------------
@@ -1617,7 +1788,8 @@ function versionAtLeast(version: string, minimum: string): boolean {
   return true;
 }
 
-export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
+export function statusHooks(paths: SetupHooksPaths, opts: { platform?: NodeJS.Platform } = {}): StatusOutcome {
+  const platform = opts.platform ?? process.platform;
   const load = loadSettings(paths.settingsPath);
   const pluginActive =
     !load.corrupted &&
@@ -1767,11 +1939,13 @@ export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
   };
 
   // The form an install would write now: the copy where it passed and the
-  // runtime is native, else node; an isolated instance writes node only. A
-  // hook in the other form is outdated.
-  const nativeAvailable = claudeNativeAvailable(paths.bridgeDest, paths.bridgeSource);
+  // runtime is native, else node; an isolated instance writes node only, and
+  // on Windows so does one that found a Claude Code too old for exec form
+  // (recorded by that install). A hook in the other form is outdated.
+  const nativeAvailable = claudeNativeAvailable(paths.bridgeDest, paths.bridgeSource, platform);
   const runtime = readClaudeRuntime(path.dirname(paths.bridgeDest));
-  const form: HookCommandForm = nativeAvailable && runtime === 'native' && dataSuffix() === '' ? 'native' : 'node';
+  const execRefused = platform === 'win32' && readExecRefusal(path.dirname(paths.bridgeDest)) !== null;
+  const form: HookCommandForm = nativeAvailable && runtime === 'native' && dataSuffix() === '' && !execRefused ? 'native' : 'node';
   const hookRows = load.corrupted || pluginActive ? [] : hookSetStatus(load.settings, form).hooks;
 
   return {
@@ -1790,7 +1964,7 @@ export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
     features,
     nativeAvailable,
     runtime,
-    hookRuntime: claudeHookRuntimeReport(paths, { settings: load.corrupted ? {} : load.settings, nativeAvailable, runtime }),
+    hookRuntime: claudeHookRuntimeReport(paths, { settings: load.corrupted ? {} : load.settings, nativeAvailable, runtime, platform }),
   };
 }
 
@@ -1800,7 +1974,6 @@ export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
  *                 (warn: no bridge beside it, or no self-test recorded)
  *   node          `node <bridge>` (the copy, when it passes, is an Update away)
  *   runtime-node  node, as ~/.wmux/hooks/claude-runtime says
- *   windows       node: Windows has no native Claude hook
  *   mixed         some entries one form, some the other
  *   copy-missing  native entries name a copy that is gone: every hook fails
  *   copy-failed   native entries name a copy recorded as failing its self-test
@@ -1813,7 +1986,7 @@ export function statusHooks(paths: SetupHooksPaths): StatusOutcome {
  * Runs nothing.
  */
 export type ClaudeHookRuntimeState =
-  | 'native' | 'node' | 'runtime-node' | 'windows' | 'mixed' | 'copy-missing'
+  | 'native' | 'node' | 'runtime-node' | 'mixed' | 'copy-missing'
   | 'copy-failed' | 'pin-mismatch' | 'kill-switch' | 'node-missing' | 'none';
 
 export interface ClaudeHookRuntimeReport {
@@ -1870,10 +2043,11 @@ export function claudeHookRuntimeReport(
     return report('mixed', 'warn', `${native.length} of ${leaves.length} entries run the native copy, the rest node; \`wmux setup-hooks\` writes one form`);
   }
   if (native.length === 0) {
-    if (platform === 'win32') return report('windows', 'ok', 'node: Windows runs the Claude hooks on node');
     if ((opts.runtime ?? readClaudeRuntime(path.dirname(paths.bridgeDest))) === 'node') {
       return report('runtime-node', 'ok', 'node, as ~/.wmux/hooks/claude-runtime says (`wmux setup-hooks --runtime native` turns it back)');
     }
+    const refused = platform === 'win32' ? readExecRefusal(path.dirname(paths.bridgeDest)) : null;
+    if (refused) return report('node', 'ok', `node: ${refused}; \`wmux setup-hooks\` checks again once it is updated`);
     return (opts.nativeAvailable ?? claudeNativeAvailable(paths.bridgeDest, paths.bridgeSource, platform))
       ? report('node', 'ok', 'node; the native copy passed its self-test, so Update or `wmux setup-hooks` moves them to it')
       : report('node', 'ok', 'node');

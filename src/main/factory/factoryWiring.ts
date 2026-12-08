@@ -283,6 +283,9 @@ export function factoryTrust(settings: () => FactorySettings, ownerLogin: () => 
     trustedAuthors: () => settings().trustedAuthors,
     ownerLogin: () => (settings().verifierOnOwnerPrs === false ? null : ownerLogin()),
     ownerLoginOn: (host) => (settings().verifierOnOwnerPrs === false ? null : ownerLoginOn(host)),
+    // Who can ask a bot always counts the owner, whatever the Verifier setting.
+    ownLogin: () => ownerLogin(),
+    ownLoginOn: (host) => ownerLoginOn(host),
   };
 }
 

@@ -17,6 +17,7 @@ import { generateId } from '../../../shared/types';
 import { FANOUT_PROMPT_MAX_BYTES } from '../../../shared/workTask';
 import { DEFAULT_FANOUT_TASKS_PER_CALL } from '../../../shared/fanoutTaskCaps';
 import { ORCH_ROLES, promptFlagForLauncher } from '../../../shared/orchestratorRole';
+import { promptArgumentPreview } from '../../../shared/promptFileArgument';
 import { useT } from '../../hooks/useT';
 import { t } from '../../i18n';
 import Button from '../ui/Button';
@@ -108,6 +109,9 @@ export default function FanOutDialog({ onClose, workspaceId, align = 'left' }: F
   // Per-task role, index-aligned with titles. '' = launch on agentCmd as typed.
   const [roles, setRoles] = useState<string[]>([]);
   const roleBindings = useStore((s) => s.orchestratorRoleBindings);
+  // The task pane runs the default shell, which shapes the prompt argument.
+  const defaultShell = useStore((s) => s.defaultShell);
+  const platform = window.electronAPI?.platform ?? 'linux';
   const [submitting, setSubmitting] = useState(false);
   // Two-step launch for the all-empty case (see handleSubmit). Not a modal: the
   // dialog is already a popover, and a second popover over it would be a worse
@@ -477,7 +481,10 @@ export default function FanOutDialog({ onClose, workspaceId, align = 'left' }: F
         {/* agy takes its prompt only from -i: main puts it there, so does the preview. */}
         {!promptAllEmpty && promptFlagForLauncher(effectiveAgentCmd) && ` ${promptFlagForLauncher(effectiveAgentCmd)}`}
         {!promptAllEmpty && (
-          <span className="text-[var(--text-sub)]"> {t('fanout.commandPreviewPromptArg')}</span>
+          <span className="text-[var(--text-sub)]" data-testid="fanout-command-preview-prompt">
+            {' '}
+            {promptArgumentPreview(effectiveAgentCmd, t('fanout.commandPreviewPromptFile'), platform, defaultShell)}
+          </span>
         )}
       </code>
 

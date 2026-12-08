@@ -211,6 +211,15 @@ describe('derived lists match the literals they replaced', () => {
     expect(resolveAgentSlug('node /u/tools/amp-something.js')).toBeUndefined();
   });
 
+  it('Mistral Vibe: its session picker only, no MCP target, no screen profile', () => {
+    // `vibe --resume` opens the picker; a stored id is never written into its line.
+    expect(resumeGrammarFor('vibe')?.picker).toBe('--resume');
+    expect(resumeGrammarFor('vibe')?.withId(UUID)).toBe('--resume');
+    expect(agentRow('vibe')).toMatchObject({ display: 'Vibe', roleBinding: false });
+    expect(agentRow('vibe')?.mcp).toBeUndefined();
+    expect(agentRow('vibe')?.detect).toBeUndefined();
+  });
+
   it('account kinds behind the closed Vendor union', () => {
     const kind = (k: string) => PROBES.filter((s) => agentRow(s)?.accounts === k);
     expect(kind('account-store')).toEqual(['claude', 'codex']);

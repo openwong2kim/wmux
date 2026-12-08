@@ -760,6 +760,79 @@ describe('HookIngest', () => {
       expect(fixture.emitted.at(-1)?.data).toMatchObject({ decision: 'emit', status: 'complete' });
     });
 
+    describe('Claude Code\'s Interrupt hook (2.1.335+), as the bridge sends it', () => {
+      // The bridge's envelope for an Interrupt: an interrupted Stop carrying
+      // the hook's own fields. Its `ts` is the interrupt's time.
+      const interrupt = (source: string, ts: number, extra: Record<string, unknown> = {}) => makeSignal({
+        ptyId: 'pty-a',
+        ts,
+        payload: { hook_event_name: 'Interrupt', source, reason: 'stop', ...extra, wmux_turn_reason: 'aborted' },
+      });
+      const startTurn = () => {
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.user_prompt_submit' }));
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.activity', payload: { tool_name: 'Bash' } }));
+        fixture.advance(1_000);
+      };
+
+      it.each([
+        ['user', { via: 'terminal' }],
+        ['user', { via: 'client' }],
+        ['session', {}],
+        ['system', { reason: 'permission_denied' }],
+      ] as const)('settles the pane at once, with no completion alarm: source %s', (source, extra) => {
+        startTurn();
+        expect(ingest.handle(interrupt(source, 11_000, extra))).toEqual({ ok: true });
+        // At once: no window is held for it.
+        expect(fixture.emitted.at(-1)?.data).toMatchObject({ hookKind: 'agent.stop', decision: 'internal', status: 'complete' });
+        expect(fixture.emitted.at(-1)?.data.signal.payload).toMatchObject({ hook_event_name: 'Interrupt', source });
+        vi.advanceTimersByTime(DEFAULT_ALARM_WINDOW_MS * 2);
+        expect(fixture.emitted.some((e) => e.data.decision === 'emit')).toBe(false);
+      });
+
+      it('a prompt queued right behind the interrupt shows running, and its own Stop still announces', () => {
+        startTurn();
+        ingest.handle(interrupt('user', 11_000, { via: 'terminal' }));
+        fixture.advance(20);
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.user_prompt_submit' }));
+        expect(fixture.emitted.at(-1)?.data).toMatchObject({ hookKind: 'agent.user_prompt_submit', status: 'running' });
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.activity', payload: { tool_name: 'Edit' } }));
+        fixture.advance(500);
+        ingest.handle(makeSignal({ ptyId: 'pty-a' }));
+        vi.advanceTimersByTime(DEFAULT_ALARM_WINDOW_MS);
+        expect(fixture.emitted.at(-1)?.data).toMatchObject({ hookKind: 'agent.stop', decision: 'emit', status: 'complete' });
+      });
+
+      it('an Interrupt delivered after the queued prompt landed has no effect', () => {
+        // Two hook processes: the interrupt's started first (its ts), the
+        // queued prompt's reached the daemon first.
+        startTurn();
+        fixture.advance(30);
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.user_prompt_submit' }));
+        const before = fixture.emitted.length;
+        expect(ingest.handle(interrupt('user', 11_000))).toEqual({ ok: true });
+        expect(fixture.emitted).toHaveLength(before);
+      });
+
+      it('a prompt that landed while the Interrupt\'s hook was still starting owns the pane', () => {
+        // The bridge run started 200 ms after the prompt reached the daemon:
+        // within the hook's spawn time, so the prompt came after the interrupt.
+        startTurn();
+        ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.user_prompt_submit' }));
+        const before = fixture.emitted.length;
+        ingest.handle(interrupt('user', 11_200));
+        expect(fixture.emitted).toHaveLength(before);
+      });
+
+      it('the claude-mod\'s replay a second later changes nothing', () => {
+        startTurn();
+        ingest.handle(interrupt('session', 11_000));
+        fixture.advance(1_000);
+        ingest.handle(makeSignal({ ptyId: 'pty-a', payload: { wmux_turn_reason: 'aborted', wmux_turn_ended_at: 11_000, wmux_source: 'mod' } }));
+        vi.advanceTimersByTime(DEFAULT_ALARM_WINDOW_MS * 2);
+        expect(fixture.emitted.some((e) => e.data.decision === 'emit')).toBe(false);
+      });
+    });
+
     it('an answered cue cancels a pending attention window before its broadcast', () => {
       ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.activity', payload: { tool_name: 'Bash' } }));
       ingest.handle(makeSignal({ ptyId: 'pty-a', kind: 'agent.awaiting_input' }));

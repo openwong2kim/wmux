@@ -102,6 +102,19 @@ pub struct ProcessRow {
     pub cmdline: Option<String>,
     /// Linux table rows (not PortWatcher's walk); None elsewhere.
     pub linux: Option<LinuxDetails>,
+    /// macOS rows, from the same kinfo record; None elsewhere.
+    pub darwin: Option<DarwinDetails>,
+}
+
+/// What a macOS row adds from its `kinfo_proc`, at no extra read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DarwinDetails {
+    /// The effective uid (`e_ucred.cr_uid`).
+    pub uid: u32,
+    /// The controlling terminal's device (`e_tdev`), None without one.
+    pub tty: Option<u32>,
+    /// Stopped by a signal (`p_stat` SSTOP), as `ps -o stat` prints `T`.
+    pub stopped: bool,
 }
 
 /// The stat fields a Linux table row adds, as `ps -o stat,pgid,tpgid`
@@ -114,4 +127,8 @@ pub struct LinuxDetails {
     pub pgid: i32,
     /// The foreground process group of its terminal, -1 without one (field 8).
     pub tpgid: i32,
+    /// The controlling terminal's device, 0 without one (field 7).
+    pub tty_nr: i32,
+    /// Resident set size in pages (field 24); None on a line cut before it.
+    pub rss_pages: Option<u64>,
 }

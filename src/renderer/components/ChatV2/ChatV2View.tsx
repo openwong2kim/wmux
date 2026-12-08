@@ -11,7 +11,7 @@ import { S } from './strings';
 import { OpenScope, TranscriptRowView, type TranscriptActions } from './Transcript';
 import { useChatV2 } from './useChatV2';
 import { getChatV2Bridge } from './bridge';
-import { ContinueInChat, usePaneMove } from './ContinueInChat';
+import { ContinueInChat, MoveError, usePaneMove } from './ContinueInChat';
 import { useStore } from '../../stores';
 import { focusPaneByPtyId } from '../../hooks/useNotificationListener';
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
@@ -349,7 +349,7 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
   // A failed move into chat matters until the pane has a chat again.
   const showMoveError = !!moveError && (!view || view.binding.status === 'handed-off');
   const error = state.error || showMoveError
-    ? <div className="wmux-chatv2-notice" data-tone="error" role="alert">{state.error?.message ?? moveError}</div>
+    ? <div className="wmux-chatv2-notice" data-tone="error" role="alert">{state.error?.message ?? <MoveError paneId={paneId} linkClassName="wmux-chatv2-link" />}</div>
     : null;
 
   if (state.phase === 'empty' || !view) {

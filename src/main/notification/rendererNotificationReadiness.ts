@@ -12,8 +12,23 @@
 // the instant React re-subscribes.
 let ready = false;
 
+const readyListeners = new Set<() => void>();
+
 export function markRendererNotificationListenerReady(): void {
   ready = true;
+  for (const listener of readyListeners) {
+    try {
+      listener();
+    } catch (err) {
+      console.warn('[rendererNotificationReadiness] ready listener failed:', err);
+    }
+  }
+}
+
+/** Run `listener` each time the renderer's listener (METADATA_UPDATE included) is live: every mount and reload. */
+export function onRendererNotificationListenerReady(listener: () => void): () => void {
+  readyListeners.add(listener);
+  return () => { readyListeners.delete(listener); };
 }
 
 export function markRendererNotificationListenerNotReady(): void {

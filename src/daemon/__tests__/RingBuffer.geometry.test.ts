@@ -12,11 +12,27 @@ describe('RingBuffer geometry log', () => {
     // A repeat records nothing but still counts: a reader only rebuilds.
     ring.noteGeometry(80, 24);
     expect(ring.geometryGeneration).toBe(at + 2);
-    ring.settleGeometry();
-    expect(ring.geometryGeneration).toBe(at + 3);
     ring.write(Buffer.from('b'));
     ring.clear();
-    expect(ring.geometryGeneration).toBe(at + 3);
+    expect(ring.geometryGeneration).toBe(at + 2);
+  });
+
+  it('settling a provisional mark leaves geometryGeneration and the marks read as they were', () => {
+    for (const backend of ['node', 'rust'] as const) {
+      const ring = new RingBuffer(64, backend);
+      ring.noteGeometry(80, 24);
+      ring.write(Buffer.from('a'));
+      ring.noteGeometry(60, 20, false);
+      ring.write(Buffer.from('b'));
+      const at = ring.geometryGeneration;
+      const before = ring.readAllWithGeometry();
+      ring.settleGeometry();
+      expect(ring.geometryGeneration, backend).toBe(at);
+      expect(ring.readAllWithGeometry(), backend).toEqual(before);
+      // Settled, the mark stays when the next size comes; that size call counts.
+      ring.noteGeometry(70, 22);
+      expect(ring.geometryGeneration, backend).toBe(at + 1);
+    }
   });
 
   it('has no geometry until a size is recorded', () => {

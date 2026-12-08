@@ -57,6 +57,20 @@ function newStore(): BotStore {
 }
 
 describe('BotStore', () => {
+  it('a bot added from a file is created off and turned on only with the confirm, which clears the mark', async () => {
+    const s = newStore();
+    const r = s.create({ workspaceId: 'ws-1', name: 'From a file', enabled: false, fromFile: true });
+    if (!r.ok) throw new Error('create');
+    expect(r.bot).toMatchObject({ enabled: false, fromFile: true });
+    expect(s.update(r.bot.id, { enabled: true })).toMatchObject({ ok: false });
+    expect(s.get(r.bot.id)?.enabled).toBe(false);
+    expect(s.update(r.bot.id, { enabled: true, fromFileConfirmed: true })).toMatchObject({ ok: true });
+    expect(s.get(r.bot.id)?.fromFile).toBeUndefined();
+    // An enabled create never carries the mark.
+    const on = s.create({ workspaceId: 'ws-1', name: 'On', fromFile: true });
+    expect(on.ok && on.bot.fromFile).toBeUndefined();
+  });
+
   it('a Hermes bot round-trips through bots.json with its preset, and an unknown mode reads as managed', async () => {
     const s = newStore();
     const r = s.create({ workspaceId: 'ws-1', name: 'Herm' });

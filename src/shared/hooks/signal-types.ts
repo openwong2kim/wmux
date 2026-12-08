@@ -238,6 +238,23 @@ export function isFreshSessionSource(source: unknown): boolean {
   return source === 'startup' || source === 'resume' || source === 'clear';
 }
 
+/**
+ * Who stopped an interrupted turn: the `source` of Claude Code's `Interrupt`
+ * hook (2.1.335+), which the bridge sends as an interrupted `agent.stop`.
+ * `user` is a person, and also any client request that does not say who sent
+ * it; `session` is another session's Claude, which the payload does not name;
+ * `system` is a hook, a plugin, a permission check or a service.
+ */
+export type TurnStopper = 'user' | 'session' | 'system';
+
+/** The stopper an `Interrupt` hook signal names, or undefined for any other
+ *  signal (a classic Stop, the claude-mod's replayed one, an unknown source). */
+export function interruptStopper(signal: { kind?: string; payload?: Record<string, unknown> } | null | undefined): TurnStopper | undefined {
+  if (signal?.kind !== 'agent.stop' || signal.payload?.['hook_event_name'] !== 'Interrupt') return undefined;
+  const source = signal.payload['source'];
+  return source === 'user' || source === 'session' || source === 'system' ? source : undefined;
+}
+
 /** Closed set of allowed agent slugs. Used by isAgentSignal to reject
  *  unknown agent values rather than accepting any string (codex round-2
  *  review P2 #9). Derived from the identity table, so it cannot drift from

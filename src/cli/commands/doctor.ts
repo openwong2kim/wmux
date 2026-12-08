@@ -25,7 +25,7 @@
 import { readFileSync, readdirSync, openSync, fstatSync, readSync, closeSync } from 'fs';
 import { join, dirname } from 'path';
 import * as os from 'os';
-import { sendRequest, sendDaemonRequest } from '../client';
+import { sendRequest, sendDaemonRequest, sendDaemonStringRequest } from '../client';
 import {
   getPipeName,
   getAuthTokenPath,
@@ -59,6 +59,10 @@ import { homeRelative } from '../../shared/homeRelative';
 import { EDGE_SIGNED_IN_HINT, edgeAccountSignedIn, edgeProfileDirs } from './edgeProfileSignin';
 import { claudeHookRuntimeReport, defaultPaths as defaultHooksPaths, type ClaudeHookRuntimeReport } from './setupHooks';
 import { claudeSelfTestLine, selfTestClaudeCopy, type ClaudeSelfTestResult } from '../../shared/hooks/claudeNativeHook';
+import { SYSTEM_DAEMON_HOG_BYTES, formatMemoryBytes, machineHealthProcessText, type MachineHealthSnapshot, type MachineHealthSpawnPolicy } from '../../shared/machineHealth';
+import { sampleMachineHealth } from '../../main/health/machineHealth';
+import type { PaneTreeMetric, PaneTreeUsage, PaneTreeUsageSnapshot } from '../../shared/paneTreeUsage';
+import { loadMachineHealthSpawnPolicy } from '../../main/health/spawnGate';
 
 // --- public report model -----------------------------------------------------
 
@@ -111,6 +115,8 @@ export interface DoctorReport {
   identity?: { verdict: Verdict; lines: CheckLine[] };
   /** How the Claude hook entries run; present when the run was given it. */
   hooks?: { verdict: Verdict; lines: CheckLine[] };
+  /** Memory pressure, swap and the biggest holders, read here; present when given. */
+  machineHealth?: { verdict: Verdict; lines: CheckLine[] };
 }
 
 // --- injected dependencies (the seam unit tests substitute) ------------------
@@ -126,6 +132,8 @@ export interface DaemonPingResult {
 }
 
 export interface DoctorDeps {
+  /** This computer's memory pressure and fan-out spawn policy (read locally, sent nowhere). */
+  machineHealth?: () => Promise<{ snapshot: MachineHealthSnapshot; policy: MachineHealthSpawnPolicy; paneTrees?: PaneTreeUsageSnapshot | null }>;
   /**
    * Resolves to the `daemon.ping` result, or rejects if the daemon is down.
    *
@@ -255,6 +263,9 @@ export async function buildDoctorReport(deps: DoctorDeps): Promise<DoctorReport>
   const mcp = built && { verdict: built.verdict, lines: built.lines };
   const identity = built?.identity;
   const hooks = deps.hooks ? await buildHooksSection(deps.hooks(), deps.hookSelfTest) : undefined;
+  const machineHealth = deps.machineHealth
+    ? await deps.machineHealth().then(buildMachineHealthSection, () => undefined)
+    : undefined;
 
   const overall = worst([
     environment.verdict,
@@ -265,12 +276,67 @@ export async function buildDoctorReport(deps: DoctorDeps): Promise<DoctorReport>
     ...(mcp ? [mcp.verdict] : []),
     ...(identity ? [identity.verdict] : []),
     ...(hooks ? [hooks.verdict] : []),
+    ...(machineHealth ? [machineHealth.verdict] : []),
   ]);
 
   return {
     overall, environment, daemon, bootPhases, avHint, logs,
     ...(mcp ? { mcp } : {}), ...(identity ? { identity } : {}), ...(hooks ? { hooks } : {}),
+    ...(machineHealth ? { machineHealth } : {}),
   };
+}
+
+/** WARN while pressure is warning or worse (informational: the exit code stays 0). */
+export function buildMachineHealthSection(
+  { snapshot, policy, paneTrees }: { snapshot: MachineHealthSnapshot; policy: MachineHealthSpawnPolicy; paneTrees?: PaneTreeUsageSnapshot | null },
+): { verdict: Verdict; lines: CheckLine[] } {
+  const raised = snapshot.state === 'warning' || snapshot.state === 'critical';
+  const verdict: Verdict = raised ? 'WARN' : 'OK';
+  const lines: CheckLine[] = [{
+    label: 'memory pressure',
+    value: snapshot.state === 'unknown' ? 'unknown (the OS did not say)' : snapshot.state,
+    verdict,
+    ...(snapshot.state === 'critical'
+      ? { hint: policy === 'hold' ? 'New fan-out workers are held until it eases (machineHealth.spawnPolicy: hold).' : 'New fan-out workers start with a warning (machineHealth.spawnPolicy: warn).' }
+      : {}),
+  }];
+  if (snapshot.swapUsedBytes !== null) {
+    const total = snapshot.swapTotalBytes ? ` of ${formatMemoryBytes(snapshot.swapTotalBytes)}` : '';
+    lines.push({ label: 'swap used', value: `${formatMemoryBytes(snapshot.swapUsedBytes)}${total}`, verdict: 'OK' });
+  }
+  snapshot.top.forEach((p, i) => {
+    lines.push({
+      label: `memory #${i + 1}`,
+      value: machineHealthProcessText(p),
+      verdict: p.systemDaemonHog ? 'WARN' : 'OK',
+      ...(p.systemDaemonHog ? { hint: `A system daemon over ${formatMemoryBytes(SYSTEM_DAEMON_HOG_BYTES)}; restarting the computer usually clears it.` } : {}),
+    });
+  });
+  // The daemon's pane trees (health.paneTrees), largest first: informational.
+  paneTrees?.panes.slice(0, 3).forEach((p, i) => {
+    lines.push({ label: `pane tree #${i + 1}`, value: paneTreeText(p, paneTrees.metric), verdict: 'OK' });
+  });
+  return { verdict, lines };
+}
+
+/** "pane-3 1.4 GB footprint · 14 processes (2 detached)". */
+export function paneTreeText(p: PaneTreeUsage, metric: PaneTreeMetric): string {
+  const detached = p.detached > 0 ? ` (${p.detached} detached)` : '';
+  const unread = p.unread > 0 ? ` · memory of ${p.unread} unread` : '';
+  const unverified = p.unverifiedRoot === 'unstamped' ? ' · shell identity not stamped'
+    : p.unverifiedRoot === 'unreadable' ? ' · shell identity unreadable' : '';
+  return `${p.sessionId} ${formatMemoryBytes(p.bytes)} ${metric} · ${p.count} process${p.count === 1 ? '' : 'es'}${detached}${unread}${unverified}`;
+}
+
+/** The daemon's pane tree sample, or null when it is down, older or not on this OS. */
+async function readPaneTrees(): Promise<PaneTreeUsageSnapshot | null> {
+  try {
+    const res = await sendDaemonStringRequest('health.paneTrees', {});
+    const result = res.ok ? res.result as { ok?: unknown; snapshot?: PaneTreeUsageSnapshot } : null;
+    return result?.ok === true && result.snapshot ? result.snapshot : null;
+  } catch {
+    return null;
+  }
 }
 
 const HOOK_RUNTIME_VERDICT: Record<ClaudeHookRuntimeReport['severity'], Verdict> = { ok: 'OK', warn: 'WARN', fail: 'FAIL' };
@@ -1178,6 +1244,7 @@ export function renderReport(report: DoctorReport): string {
   if (report.mcp) section('mcp', report.mcp.verdict, report.mcp.lines);
   if (report.identity) section('identity', report.identity.verdict, report.identity.lines);
   if (report.hooks) section('hooks', report.hooks.verdict, report.hooks.lines);
+  if (report.machineHealth) section('machine health', report.machineHealth.verdict, report.machineHealth.lines);
   section('antivirus tax hint', report.avHint.verdict, report.avHint.lines);
   section('logs', report.logs.verdict, report.logs.lines);
 
@@ -1225,6 +1292,10 @@ export async function handleDoctor(args: string[], jsonMode: boolean): Promise<v
       sessions: () => sendRequest('mcp.sessions.summary', {}),
     },
     hooks: () => claudeHookRuntimeReport(defaultHooksPaths()),
+    machineHealth: async () => {
+      const [snapshot, paneTrees] = await Promise.all([sampleMachineHealth(), readPaneTrees()]);
+      return { snapshot, policy: loadMachineHealthSpawnPolicy(), paneTrees };
+    },
     // Held to the bridge beside the copy, the one its runs hand over to;
     // this build's when none is there.
     hookSelfTest: async (copy) => {
