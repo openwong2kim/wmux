@@ -284,8 +284,8 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
                       <span className="block truncate text-[13px] text-[var(--text-main)]">{item.title}</span>
                       <span className="wmux-bots-items-meta">
                         <StatusWord status={item.status} t={t} />
-                        {item.status === 'waiting' && item.waitingOn && <span className="truncate">{` · ${item.waitingOn}`}</span>}
-                        {item.stale && <span data-bots-work-stale className="shrink-0">{` · ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
+                        {item.status === 'waiting' && item.waitingOn && <span className="truncate">{`· ${item.waitingOn}`}</span>}
+                        {item.stale && <span data-bots-work-stale className="shrink-0">{`· ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
                       </span>
                     </button>
                   </li>
@@ -384,9 +384,9 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
       <h3 className="text-[14px] font-[var(--title-weight,500)] text-[var(--text-main)]">{item.title}</h3>
       <p className="wmux-bots-items-meta">
         <StatusWord status={item.status} t={t} />
-        {item.status === 'waiting' && item.waitingOn && <span>{` · ${item.waitingOn}`}</span>}
-        {snoozed && <span>{` · ${t('botsPage.items.group.snoozed')}`}</span>}
-        {item.stale && <span>{` · ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
+        {item.status === 'waiting' && item.waitingOn && <span>{`· ${item.waitingOn}`}</span>}
+        {snoozed && <span>{`· ${t('botsPage.items.group.snoozed')}`}</span>}
+        {item.stale && <span>{`· ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
       </p>
       {item.links.length > 0 && (
         <p className="wmux-bots-work-links" data-bots-work-links>
