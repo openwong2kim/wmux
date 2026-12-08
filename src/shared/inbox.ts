@@ -70,6 +70,9 @@ export interface InboxItem {
   cardKind?: CardKind;
   /** Written in a guest-sourced turn: outside text, shown as such. */
   outside?: true;
+  /** A question card's row: the bot's open work item that waits on this
+   *  answer (`needs_you`, linked by its `ask`), shown as a label. */
+  workItem?: { n: number; title: string };
   target: InboxTarget;
 }
 

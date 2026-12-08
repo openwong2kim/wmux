@@ -93,6 +93,7 @@ import type { BotTaskView, FactoryTaskApplyResult } from '../../../shared/botTas
 import { stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import BotsWorkerPanel from './BotsWorkerPanel';
+import BotsWorkPanel from './BotsWorkPanel';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
@@ -2222,6 +2223,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const [openThread, setOpenThread] = useState<{ workspaceId: string; threadId: ThreadId } | null>(null);
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
+  // A bot's work items in the side panel (a 1:1 only).
+  const [workOpen, setWorkOpen] = useState(false);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
   // The draft's bot, while paused too: its draft is still cleared.
   const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
@@ -2379,10 +2382,11 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, []);
   const presence = conversation.kind === 'bot' && !removedBot ? botPresence(conversation.row) : null;
   const group = conversation.kind === 'room';
-  // One side panel at a time: a worker's terminal, a thread or a file a bot
-  // attached. The worker panel belongs to the conversation it was opened
-  // from: another conversation closes it (the thread and the file are this
-  // chat's own state: BotsChat is keyed by its conversation).
+  // One side panel at a time: a worker's terminal, a thread, a file a bot
+  // attached or the bot's work items. The worker panel belongs to the
+  // conversation it was opened from: another conversation closes it (the
+  // thread, the file and the work items are this chat's own state: BotsChat
+  // is keyed by its conversation).
   const panel = useStore((s) => s.botsWorkerPanel);
   const shownId = panel && panel.conversationId === conversationId ? panel.workspaceId : null;
   const hostedId = useStore(selectWorkerPanelHost);
@@ -2393,18 +2397,27 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const openWorker = useCallback((workspaceId: string) => {
     setOpenThread(null);
     setOpenFile(null);
+    setWorkOpen(false);
     useStore.getState().setBotsWorkerPanel({ workspaceId, conversationId });
   }, [conversationId]);
   const onThread = useCallback((workspaceId: string, threadId: ThreadId) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenFile(null);
+    setWorkOpen(false);
     setOpenThread({ workspaceId, threadId });
   }, []);
   // Another file replaces the one shown.
   const onOpenFile = useCallback((open: OpenRoomFile) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
+    setWorkOpen(false);
     setOpenFile(open);
+  }, []);
+  const toggleWork = useCallback(() => {
+    useStore.getState().setBotsWorkerPanel(null);
+    setOpenThread(null);
+    setOpenFile(null);
+    setWorkOpen((v) => !v);
   }, []);
   // The chat and its side panel share the width by the splitter.
   const areaRef = useRef<HTMLDivElement>(null);
@@ -2442,14 +2455,16 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (threadAsk) onThread(threadAsk.workspaceId, threadAsk.threadId);
     // Only a new ask opens it: closing the panel is not undone on re-render.
   }, [askedNonce]);
-  // A worker picked in the list while a thread or a file is open takes the side.
+  // A worker picked in the list while a thread, a file or the work items are
+  // open takes the side.
   useEffect(() => {
     if (!shownId) return;
     setOpenThread(null);
     setOpenFile(null);
+    setWorkOpen(false);
   }, [shownId]);
   const tree = conversation.kind === 'bot' ? conversation.tree : EMPTY_TREE;
-  const shown = shownId && !openThread && !openFile ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  const shown = shownId && !openThread && !openFile && !workOpen ? workerPanelView(shownId, workers, tree, tasks, t) : null;
   // A Stop worker under way, or one main answered partial, keeps the item
   // offered once its task is cancelled, so the owner can stop again.
   const stopUnfinished = useWorkerStopUnfinished(shown?.taskId);
@@ -2527,10 +2542,35 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (openThread) void loadWholeThread(openThread.workspaceId, openThread.threadId);
   }, [openThread]);
   const threadShown = openThread ? threadCards(roomCards, openThread.workspaceId, openThread.threadId) : null;
+  const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
+  // An item's question: its thread opens in the side panel; a question asked
+  // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
+  // One older than the mounted rows is revealed first, then scrolled to
+  // once it mounts.
+  const pendingAsk = useRef<string | null>(null);
+  const scrollToCard = (cardId: string): boolean => {
+    const el = [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])].find((n) => n.dataset.roomCardId === cardId);
+    el?.scrollIntoView?.({ block: 'center' });
+    return !!el;
+  };
+  const { reveal: revealRow, visible: visibleRows } = timelineWindow;
+  const openAsk = useCallback((cardId: string) => {
+    const card = roomCards.find((c) => c.id === cardId);
+    if (card && !isConversationThread(card.threadId)) { onThread(card.workspaceId, card.threadId); return; }
+    if (scrollToCard(cardId)) return;
+    const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)));
+    if (at < 0) return;
+    pendingAsk.current = cardId;
+    revealRow(at);
+  }, [roomCards, onThread, shownItems, revealRow]);
+  useEffect(() => {
+    const id = pendingAsk.current;
+    if (id && scrollToCard(id)) pendingAsk.current = null;
+  }, [visibleRows]);
   const empty = shownItems.length === 0;
 
   return (
-    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile ? 'true' : undefined}>
+    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-chat-head">
         <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
@@ -2552,6 +2592,18 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         </button>
         <span className="wmux-bots-head-end">
           {tree.length > 0 && <HeadWorkers rows={tree} name={title} shownId={shownId} t={t} onOpen={openWorker} />}
+          {conversation.kind === 'bot' && !removedBot && (
+            <button
+              type="button"
+              data-bots-work-open
+              aria-pressed={workOpen}
+              onClick={toggleWork}
+              title={t('botsPage.items.openDesc', { name: title })}
+              className={`wmux-bots-icon-button wmux-bots-head-text ${workOpen ? 'is-open' : ''} ${FOCUS_RING}`}
+            >
+              {t('botsPage.items.open')}
+            </button>
+          )}
           {conversation.kind === 'bot' && !removedBot && onOpenSettings && (
             <button type="button" data-bots-settings onClick={onOpenSettings} aria-label={settingsLabel} title={settingsLabel} className={`wmux-bots-icon-button ${FOCUS_RING}`}>
               <IconGear size={15} />
@@ -2629,7 +2681,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         )}
       </div>
     </section>
-    {((openThread && threadShown) || (shownId && shown) || openFile) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
+    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread && threadShown && (
       <BotsThreadPanel
         key={`${openThread.workspaceId}:${openThread.threadId}`}
@@ -2654,6 +2706,19 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         api={api}
         t={t}
         onClose={() => setOpenFile(null)}
+        style={sideStyle}
+      />
+    )}
+    {workPanel && conversation.kind === 'bot' && (
+      <BotsWorkPanel
+        key={conversation.row.bot.id}
+        botId={conversation.row.bot.id}
+        workspaceId={conversation.row.bot.workspaceId}
+        name={title}
+        t={t}
+        readOnly={readOnly}
+        onClose={() => setWorkOpen(false)}
+        onOpenAsk={openAsk}
         style={sideStyle}
       />
     )}

@@ -14,10 +14,11 @@
 //   queued says nothing of whether that run started.
 // - News: a bot's open work items that wait on something else or have gone
 //   stale (shared/botWorkItem.ts), keyed `item:<botId>:<n>`. One that waits
-//   on the owner (`needs_you`) is not listed here. Its row ages out once its
-//   time is older than INBOX_LIMITS.MARK_TTL_MS, as long as an owner's mark
-//   on it lasts, so an archived or snoozed item never comes back unchanged;
-//   a change gives it a new time and it comes back as new.
+//   on the owner (`needs_you`) is not listed here: it labels the to-do row
+//   of the question card its `ask` link raised. A listed item's row ages
+//   out once its time is older than INBOX_LIMITS.MARK_TTL_MS, as long as an
+//   owner's mark on it lasts, so an archived or snoozed item never comes
+//   back unchanged; a change gives it a new time and it comes back as new.
 //
 // While Bots is off nothing is listed: nothing on the Bots page can be
 // answered then, and its badge counts nothing either.
@@ -68,6 +69,16 @@ export function workItemNews(item: WorkItem, now: number): { at: number } | null
   return item.status === 'waiting' ? { at: item.updatedAt } : null;
 }
 
+/** A question card's label: the first of its bot's items that waits on
+ *  the owner (`needs_you`) through this question's `ask` link. The row's
+ *  sig does not carry it: a label is not a change the owner answers. Pure. */
+export function workItemLabel(c: RoomCard, items: readonly WorkItem[] | null): { workItem?: { n: number; title: string } } {
+  const handoffId = c.kind === 'question' ? c.refs?.handoffId : undefined;
+  if (typeof handoffId !== 'string' || !items) return {};
+  const item = items.find((i) => i.status === 'needs_you' && i.links.some((l) => l.kind === 'ask' && l.id === handoffId));
+  return item ? { workItem: { n: item.n, title: clip(item.title) } } : {};
+}
+
 export interface InboxGathered {
   items: InboxItem[];
   /** The kinds read in full: a key of such a kind not listed is gone. */
@@ -82,6 +93,7 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
   const now = p.now();
   const botIds = new Set(bots.map((b) => b.id));
   const out: InboxItem[] = [];
+  const workItemsOf = new Map(bots.map((b) => [b.id, p.workItems(b.id)] as const));
   const workspaces = [...new Set(bots.map((b) => b.workspaceId))];
   for (const ws of workspaces) {
     // Every plan card too: a bot's live plan is its newest one.
@@ -108,6 +120,7 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
           workspaceId: c.workspaceId,
           cardKind: c.kind,
           ...(isGuestSourcedCard(c) ? { outside: true as const } : {}),
+          ...workItemLabel(c, workItemsOf.get(c.actor.botId) ?? null),
           target: { kind: 'card', workspaceId: c.workspaceId, threadId: c.threadId, cardId: c.id },
         });
         continue;
@@ -154,7 +167,7 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
     }
   }
   for (const bot of bots) {
-    const workItems = p.workItems(bot.id);
+    const workItems = workItemsOf.get(bot.id) ?? null;
     if (!workItems) {
       complete.delete('item');
       continue;
