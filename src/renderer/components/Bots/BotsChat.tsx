@@ -2170,7 +2170,7 @@ function HeadWorkers({ rows, name, shownId, t, onOpen }: {
   );
 }
 
-export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onClearArchived }: {
+export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onWorkAskTaken, onClearArchived }: {
   conversation: Conversation;
   roomCards: readonly RoomCardData[];
   /** Every bot (names for senders and the addressee check). */
@@ -2204,6 +2204,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** A work item to open in the Work panel (the Inbox's Enter); a new
    *  nonce asks again. */
   workAsk?: { n: number; nonce: number };
+  /** The chat took `workAsk`: a later mount must not take it again. */
+  onWorkAskTaken?: () => void;
   /** A deleted bot's 1:1: takes it out of the Archive; a failure's reason,
    *  or null (absent: no Remove from Archive). */
   onClearArchived?: () => Promise<string | null>;
@@ -2465,6 +2467,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   useEffect(() => {
     if (!workAsk) return;
     setItemAsk(workAsk);
+    onWorkAskTaken?.();
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);

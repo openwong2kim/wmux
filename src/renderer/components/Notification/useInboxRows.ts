@@ -44,6 +44,9 @@ export function useInboxRows(open: boolean): {
   const live = useRef(false);
   const running = useRef(false);
   const again = useRef(false);
+  // Bumped by every mark: a list read that started before it is stale (it
+  // would put back what the mark just took away) and is read again.
+  const markGen = useRef(0);
 
   const read = useCallback(async () => {
     if (running.current) { again.current = true; return; }
@@ -51,9 +54,14 @@ export function useInboxRows(open: boolean): {
     try {
       do {
         again.current = false;
+        const gen = markGen.current;
         const list = bridges().factory?.inboxList;
         const r = list ? await list().catch(() => null) : null;
         if (!live.current) return;
+        if (gen !== markGen.current) {
+          again.current = true;
+          continue;
+        }
         if (r?.ok) {
           setRows(r.items);
           setMarks(r.marks);
@@ -86,6 +94,7 @@ export function useInboxRows(open: boolean): {
 
   const mark = useCallback((patches: InboxMarkPatch[]) => {
     if (patches.length === 0) return;
+    markGen.current += 1;
     setRows((prev) => applyPatchesLocally(prev, patches));
     const send = bridges().factory?.inboxMark;
     if (!send) return;

@@ -149,9 +149,6 @@ export function KeyboardCheatSheetView({
       </kbd>
     </li>
   );
-  // Inside the last section, so that section stays the popover's last child
-  // and its bottom inset collapses; absolute, so it still spans the card's
-  // bottom edge.
   const progressBar = (
     <div
       aria-hidden="true"
@@ -170,13 +167,16 @@ export function KeyboardCheatSheetView({
       padded
       aria-label={title}
       data-testid="keyboard-cheat-sheet"
-      className="fixed bottom-4 right-4 z-[var(--z-cheatsheet)] w-[280px] max-w-[calc(100vw-2rem)] overflow-hidden"
+      // Never taller than the window: the heading and its close stay, and
+      // the shortcuts scroll inside (a dialog's body scrolls the same way).
+      className="fixed bottom-4 right-4 z-[var(--z-cheatsheet)] flex max-h-[calc(100vh-2rem)] w-[280px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onFocus={onFocus}
       onBlur={onBlur}
     >
       <PopoverSection
+        className="shrink-0"
         title={title}
         action={
           <Button
@@ -189,20 +189,23 @@ export function KeyboardCheatSheetView({
             <IconX size={12} />
           </Button>
         }
-      >
-        <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="keyboard-cheat-sheet-list">
-          {shortcuts.map(renderEntry)}
-        </ul>
-        {!hasInbox && progressBar}
-      </PopoverSection>
-      {hasInbox && (
-        <PopoverSection title={inboxTitle} data-testid="keyboard-cheat-sheet-inbox">
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="keyboard-cheat-sheet-inbox-list">
-            {inboxKeys.map(renderEntry)}
+      />
+      <div className="min-h-0 overflow-y-auto" data-testid="keyboard-cheat-sheet-body">
+        <PopoverSection>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="keyboard-cheat-sheet-list">
+            {shortcuts.map(renderEntry)}
           </ul>
-          {progressBar}
         </PopoverSection>
-      )}
+        {hasInbox && (
+          <PopoverSection title={inboxTitle} data-testid="keyboard-cheat-sheet-inbox">
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="keyboard-cheat-sheet-inbox-list">
+              {inboxKeys.map(renderEntry)}
+            </ul>
+          </PopoverSection>
+        )}
+      </div>
+      {/* Absolute, so it spans the card's bottom edge outside the scroll. */}
+      {progressBar}
     </Popover>
   );
 }

@@ -612,7 +612,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // The factory may have been switched on since the status was read (in
   // Settings): opening the page asks again.
   useEffect(() => { void refreshRoomStatus(); }, []);
-  const { model, status, bots, on, listed, folders, reloadFolders } = botsState;
+  const { model, status, bots, on, listed, groupsListed, folders, reloadFolders } = botsState;
   // The page is there only while the bots are on: turned off (here or in
   // Settings), it leaves for Workspaces, as its rail item goes.
   const known = !!status;
@@ -716,14 +716,15 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     if (settingsDirty.current) setLeaveAsk({ go });
     else go();
   };
-  const select = (id: string) => guard(() => {
+  const selectNow = (id: string) => {
     setSettingsBotId(null);
     setSelectedId(id);
     setView('chat');
     // A thread a bot row asked to open is opened once, never on a later visit.
     setThreadAsk(null);
     setWorkAsk(null);
-  });
+  };
+  const select = (id: string) => guard(() => selectNow(id));
   const openSettingsOf = (botId: string) => () => openSettings(botId);
   const openSettings = (botId: string) => guard(() => {
     setSelectedId(botConversationId(botId));
@@ -747,21 +748,27 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   useEffect(() => {
     if (!openAsk) return;
     const conversationId = botConversationId(openAsk.botId);
-    // Held until the bots are read (the page may have just mounted).
+    // Held until the bots are read (the page may have just mounted), and a
+    // group chat's card until the groups are.
     if (!model.conversations.some((c) => c.id === conversationId)) return;
-    useStore.setState({ botsOpenAsk: null });
     const thread = openAsk.thread;
     const groupId = thread ? groupThreadGroup(thread.threadId) : null;
-    if (groupId && model.conversations.some((c) => c.id === groupConversationId(groupId))) {
-      select(groupConversationId(groupId));
-      return;
-    }
-    select(conversationId);
-    if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
-    if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
-    // `select` is a fresh closure each render; only a new ask, or the bots
-    // it waits for, matters.
-  }, [openAsk, model.conversations]);
+    if (groupId && !groupsListed) return;
+    useStore.setState({ botsOpenAsk: null });
+    // Where it opens is set in the same step as the chat, so a leave held
+    // for unsaved settings opens both once the owner discards them.
+    guard(() => {
+      if (groupId && model.conversations.some((c) => c.id === groupConversationId(groupId))) {
+        selectNow(groupConversationId(groupId));
+        return;
+      }
+      selectNow(conversationId);
+      if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
+      if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
+    });
+    // `guard` is a fresh closure each render; only a new ask, or the bots
+    // and groups it waits for, matters.
+  }, [openAsk, model.conversations, groupsListed]);
   // A bot row whose waiting cards are all in a group chat leads there, with
   // the newest one's thread beside the group's chat (its own thread is the
   // chat itself): the needs-you count on the row is answered where it is.
@@ -1281,7 +1288,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             {...(selected.c.kind === 'bot' && !selected.c.removed ? { onOpenSettings: openSettingsOf(selected.c.row.bot.id) } : {})}
             {...(botPort.clearRemoved && selected.c.kind === 'bot' && selected.c.removed ? { onClearArchived: clearArchived(selected.c.row.bot.id) } : {})}
             {...(threadAsk && threadAsk.conversationId === selected.c.id ? { threadAsk } : {})}
-            {...(workAsk && workAsk.conversationId === selected.c.id ? { workAsk } : {})}
+            {...(workAsk && workAsk.conversationId === selected.c.id ? { workAsk, onWorkAskTaken: () => setWorkAsk(null) } : {})}
             {...(shownGroup && groupsPort.available ? { onEditGroup: () => setGroupDialog({ kind: 'edit', group: shownGroup }) } : {})}
           />
         ) : (

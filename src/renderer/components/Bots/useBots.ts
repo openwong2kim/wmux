@@ -53,6 +53,8 @@ export interface BotsState {
   listed: boolean;
   /** The owner's group chats. */
   groups: readonly BotGroup[];
+  /** The group list has been read at least once. */
+  groupsListed: boolean;
   /** The owner's bot folders, and a re-read of them. */
   folders: readonly BotFolder[];
   reloadFolders: () => void;
@@ -73,7 +75,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
   const workerClass = useStore(useShallow(selectBotWorkerClasses));
   const names = useStore(useShallow(selectWorkspaceIdName));
   const on = !!status?.enabled;
-  const { groups } = useBotGroups(groupPort);
+  const { groups, listed: groupsListed } = useBotGroups(groupPort);
   const { folders, reload: reloadFolders } = useBotFolders(folderPort);
   const actors = useStore((s) => s.roomActors);
   const removed = useMemo(() => removedBotRefs(actors), [actors]);
@@ -93,7 +95,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
       removed,
     });
   }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, workerClass, names, removed]);
-  return { status, bots, model, on, listed, groups, folders, reloadFolders };
+  return { status, bots, model, on, listed, groups, groupsListed, folders, reloadFolders };
 }
 
 /** Read one thread from its first card, page by page (CATCH_UP_MAX_PAGES

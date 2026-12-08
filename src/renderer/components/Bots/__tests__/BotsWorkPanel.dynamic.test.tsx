@@ -69,14 +69,14 @@ const click = async (sel: string) => {
   await flush();
 };
 
-async function openChat(): Promise<void> {
+async function openChat(opts: { groups?: () => Promise<unknown>; open?: boolean } = {}): Promise<void> {
   const bot: BotProfile = {
     version: 1, id: LEAD, workspaceId: 'w1', role: 'lead', name: 'Lead', engine: { kind: 'claude-sdk' }, triggers: [],
     budget: DEFAULT_BOT_BUDGETS.lead, enabled: true, createdAt: 2, updatedAt: 2,
   };
   const bots: FactoryBotRow[] = [{ bot, status: { botId: LEAD, presence: 'idle', queueDepth: 0, budgetLeft: { turnsHour: 5, turnsDay: 30, workerHoursDay: 4 } } }];
   setFactoryBotPort({ available: true, list: async () => bots, subscribe: () => () => undefined, act: async () => ({ ok: true }) } as FactoryBotPort);
-  setBotGroupPort({ available: true, list: async () => ({ ok: true, groups: [] }) } as unknown as BotGroupPort);
+  setBotGroupPort({ available: true, list: opts.groups ?? (async () => ({ ok: true, groups: [] })) } as unknown as BotGroupPort);
   setRoomsApiForTests({
     status: vi.fn(async () => ({ running: true, enabled: true, hqWorkspaceId: 'hq' })),
     read: vi.fn(async (p: { workspaceId: string }) => ({ ok: true as const, workspaceId: p.workspaceId, threadId: null, cards: [], nextSinceSeq: 0, hasMore: false })),
@@ -107,7 +107,7 @@ async function openChat(): Promise<void> {
   root = createRoot(container);
   await act(async () => { root!.render(<BotsPage />); });
   await flush();
-  await click(`[data-bots-row="bot:${LEAD}"]`);
+  if (opts.open !== false) await click(`[data-bots-row="bot:${LEAD}"]`);
 }
 
 it('opens from the chat head with the groups, five rows and Show N more; Closed stays folded', async () => {
@@ -324,6 +324,8 @@ it("the Inbox's Enter on a work item opens the bot's Work panel on that item, on
   expect(useStore.getState().botsOpenAsk).toBeNull();
   expect(q('[data-bots-work-panel]')).not.toBeNull();
   expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
+  // The detail came after the list loaded: its Back still takes focus.
+  expect(document.activeElement).toBe(q('[data-bots-work-back]'));
   // Closing Work forgets the ask: opened again, it shows the list.
   await click('[data-bots-work-open]');
   await click('[data-bots-work-open]');
@@ -337,4 +339,56 @@ it('an Inbox ask made before the Bots page has its bots waits for them', async (
   await openChat();
   expect(useStore.getState().botsOpenAsk).toBeNull();
   expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
+});
+
+it('an Inbox ask for an item the shown list predates reads the list again and opens it', async () => {
+  items = [item(3, 'working')];
+  await openChat();
+  await click('[data-bots-work-open]');
+  items = [item(3, 'working'), item(4, 'waiting', { waitingOn: 'review' })];
+  await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
+  await flush();
+  expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
+});
+
+it('an Inbox ask is not taken again when the chat comes back from settings', async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' })];
+  await openChat();
+  await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
+  await flush();
+  await click('[data-bots-work-open]');
+  expect(q('[data-bots-work-panel]')).toBeNull();
+  await click('[data-bots-settings]');
+  await click('[data-bot-settings-back]');
+  expect(q(`[data-bots-chat="bot:${LEAD}"]`)).not.toBeNull();
+  expect(q('[data-bots-work-panel]')).toBeNull();
+});
+
+it('an Inbox ask held by unsaved settings opens its item once the owner discards them', async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' })];
+  await openChat();
+  await click('[data-bots-settings]');
+  const name = q<HTMLInputElement>('[data-testid="bot-settings-name"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Leader');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
+  await flush();
+  expect(q(`[data-bot-settings="${LEAD}"]`)).not.toBeNull();
+  await click('[data-testid="bot-settings-leave-confirm"]');
+  expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
+});
+
+it("an Inbox ask for a group chat's card waits for the groups before choosing the chat", async () => {
+  const group = { id: 'grp-000000a1', workspaceId: 'w1', name: 'Crew', memberIds: [LEAD], threadId: 'group:grp-000000a1', createdAt: 1, updatedAt: 1 };
+  let answer: (v: unknown) => void = () => undefined;
+  const groups = new Promise((r) => { answer = r; });
+  act(() => { useStore.setState({ botsOpenAsk: { botId: LEAD, thread: { workspaceId: 'w1', threadId: 'group:grp-000000a1' }, nonce: 1 } } as never); });
+  await openChat({ groups: () => groups, open: false });
+  expect(useStore.getState().botsOpenAsk).not.toBeNull();
+  await act(async () => { answer({ ok: true, groups: [group] }); });
+  await flush();
+  expect(useStore.getState().botsOpenAsk).toBeNull();
+  expect(q('[data-bots-chat="group:grp-000000a1"]')).not.toBeNull();
 });

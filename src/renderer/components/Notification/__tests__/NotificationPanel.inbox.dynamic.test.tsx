@@ -90,6 +90,7 @@ beforeEach(async () => {
   marks = { 'a2a:t2': { at: 1, snoozeSig: `input-required:${new Date(500).toISOString()}` } };
   botEvent = null;
   for (const f of Object.values(factory)) f.mockClear();
+  factory.inboxList.mockImplementation(async () => ({ ok: true as const, items: rows, marks }));
   vi.stubGlobal('electronAPI', { factory, rooms: { onEvent: () => () => undefined } });
   useStore.setState((s) => {
     s.notifications = [notif('n1', 250, false), notif('n2', 50, true)];
@@ -265,21 +266,99 @@ describe('the Inbox', () => {
     expect(item(CARD)?.textContent).toContain('No longer needs you.');
   });
 
-  it('Enter on bot news reads it and opens the work item in its Work panel', () => {
+  it('Enter on bot news reads it and opens the work item in its Work panel', async () => {
     rows = rows.map((r) => (r.key === ITEM ? { ...r, read: false } : r));
     act(() => { botEvent?.(); });
+    // Unread once the coalesced read lands (its dot is drawn).
+    await vi.waitFor(() => expect(rowEl(ITEM).getAttribute('aria-label')).toContain('unread'), { timeout: 5_000 });
     rowEl(ITEM).focus();
     press(rowEl(ITEM), { key: 'Enter', code: 'Enter' });
+    expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: ITEM, op: 'read' }]);
     expect(useStore.getState().botsOpenAsk).toMatchObject({ botId: LEAD, workItem: 4 });
   });
 
-  it('Enter on an A2A task jumps to the pane that asks', () => {
-    const ws = (id: string): Workspace => ({
-      id, name: id, rootPane: { id: `${id}-pane`, type: 'leaf', surfaces: [], activeSurfaceId: '' }, activePaneId: `${id}-pane`,
+  it('opening bot news keeps the answered to-do lingering', async () => {
+    useStore.setState((s) => { s.appRoute = 'bots'; s.roomStatus = { enabled: true } as typeof s.roomStatus; });
+    rowEl(CARD).focus();
+    press(rowEl(CARD), { key: 'Enter', code: 'Enter' });
+    rows = rows.filter((r) => r.key !== CARD);
+    act(() => { botEvent?.(); });
+    await vi.waitFor(() => expect(item(CARD)?.querySelector('[data-inbox-gone]')).toBeTruthy(), { timeout: 5_000 });
+    rowEl(LOOK).focus();
+    press(rowEl(LOOK), { key: 'Enter', code: 'Enter' });
+    expect(item(CARD)?.querySelector('[data-inbox-gone]')).toBeTruthy();
+  });
+
+  it('Enter that confirms an IME candidate does not open a row', () => {
+    rowEl(CARD).focus();
+    press(rowEl(CARD), { key: 'Enter', code: 'Enter', isComposing: true });
+    press(rowEl('notif:n1'), { key: 'Enter', code: 'Enter', isComposing: true });
+    expect(useStore.getState().botsOpenAsk).toBeNull();
+    expect(useStore.getState().notifications.find((n) => n.id === 'n1')?.read).toBe(false);
+  });
+
+  it('Space on a focused pick box picks its row', () => {
+    const box = item(LOOK)?.querySelector<HTMLButtonElement>('[data-inbox-pick]') as HTMLButtonElement;
+    box.focus();
+    press(box, { key: ' ', code: 'Space' });
+    expect(box.getAttribute('aria-checked')).toBe('true');
+    expect(host.querySelector('[data-inbox-bulk]')?.textContent).toContain('1 picked');
+    // Shift+click picks a range from it.
+    const last = item('notif:n2')?.querySelector<HTMLButtonElement>('[data-inbox-pick]') as HTMLButtonElement;
+    act(() => { last.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })); });
+    expect(host.querySelector('[data-inbox-bulk]')?.textContent).toContain('3 picked');
+  });
+
+  it('row words follow a locale change', async () => {
+    expect(item(CARD)?.textContent).toContain('Lead · Question');
+    await act(async () => { useStore.getState().setLocale('ko'); });
+    await vi.waitFor(() => expect(useStore.getState().locale).toBe('ko'), { timeout: 5_000 });
+    expect(item(CARD)?.textContent).toContain('Lead · 질문');
+    await act(async () => { useStore.getState().setLocale('en'); });
+    await vi.waitFor(() => expect(useStore.getState().locale).toBe('en'), { timeout: 5_000 });
+  });
+
+  it('a list read that started before a mark does not bring the row back', async () => {
+    const held: Array<(v: unknown) => void> = [];
+    factory.inboxList.mockImplementation(() => new Promise((resolve) => { held.push(resolve as (v: unknown) => void); }) as never);
+    const before = rows;
+    act(() => { botEvent?.(); });
+    await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 5_000 });
+    rows = rows.filter((r) => r.key !== LOOK);
+    rowEl(LOOK).focus();
+    press(rowEl(LOOK), { key: 'e', code: 'KeyE' });
+    expect(item(LOOK)).toBeNull();
+    await act(async () => { held[0]({ ok: true, items: before, marks }); await new Promise((r) => setTimeout(r, 0)); });
+    expect(item(LOOK)).toBeNull();
+    factory.inboxList.mockImplementation(async () => ({ ok: true as const, items: rows, marks }));
+  });
+
+  it('Enter on an A2A task jumps to the pane that asks, on its surface', () => {
+    const surface = (id: string) => ({ id, ptyId: `pty-${id}`, title: id, shell: '', cwd: '' });
+    const ws = (id: string, surfaces: ReturnType<typeof surface>[]): Workspace => ({
+      id, name: id,
+      rootPane: { id: `${id}-pane`, type: 'leaf', surfaces, activeSurfaceId: surfaces[0]?.id ?? '' },
+      activePaneId: `${id}-pane`,
     }) as Workspace;
-    useStore.setState((s) => { s.workspaces = [ws('ws-b'), ws('ws-a')]; s.activeWorkspaceId = 'ws-b'; });
+    useStore.setState((s) => {
+      s.workspaces = [ws('ws-b', []), ws('ws-a', [surface('surf-other'), surface('surf-a')])];
+      s.activeWorkspaceId = 'ws-b';
+    });
     rowEl('a2a:t1').focus();
     press(rowEl('a2a:t1'), { key: 'Enter', code: 'Enter' });
     expect(useStore.getState().activeWorkspaceId).toBe('ws-a');
+    const pane = useStore.getState().workspaces.find((w) => w.id === 'ws-a')?.rootPane as { activeSurfaceId: string };
+    expect(pane.activeSurfaceId).toBe('surf-a');
+  });
+
+  it('with nothing to focus yet (bot rows still loading), focus goes to Close', async () => {
+    act(() => root.unmount());
+    factory.inboxList.mockImplementation(() => new Promise(() => undefined) as never);
+    useStore.setState((s) => { s.notifications = []; s.a2aTasks = {}; s.notificationPanelVisible = true; });
+    root = createRoot(host);
+    await act(async () => root.render(createElement(NotificationPanel)));
+    await act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())); });
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close inbox');
+    factory.inboxList.mockImplementation(async () => ({ ok: true as const, items: rows, marks }));
   });
 });

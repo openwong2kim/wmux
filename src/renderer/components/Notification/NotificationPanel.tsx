@@ -445,6 +445,8 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           style={HAIRLINE}
           onClick={() => onEntryOpen?.(entry)}
           onKeyDown={(e) => {
+            // Enter that confirms an IME candidate is not an open.
+            if (e.nativeEvent.isComposing || e.key === 'Process') return;
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               onEntryOpen?.(entry);
@@ -491,11 +493,13 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
               aria-label={`${inboxLabels.pick}: ${name}`}
               data-inbox-pick
               className="wmux-inbox-pick"
-              onCheckedChange={() => undefined}
+              // Space (and a plain click) picks this row; Shift+click a range.
+              onCheckedChange={() => onPick(entry.key, false)}
               onClick={(e) => {
-                e.preventDefault();
                 e.stopPropagation();
-                onPick(entry.key, e.shiftKey);
+                if (!e.shiftKey) return;
+                e.preventDefault();
+                onPick(entry.key, true);
               }}
             />
           </span>
@@ -659,6 +663,9 @@ export default function NotificationPanel() {
   const surfacePendingQuestion = useStore((s) => (s.notificationPanelVisible ? s.surfacePendingQuestion : EMPTY));
   const a2aTasks = useStore((s) => (s.notificationPanelVisible ? s.a2aTasks : EMPTY));
   const actors = useStore((s) => (s.notificationPanelVisible ? s.roomActors : EMPTY));
+  // `t` stays the same function across a locale change: the rows' words
+  // are read again when it changes.
+  const locale = useStore((s) => s.locale);
   const displayById = useMemo(() => {
     const out: Record<string, NotifDisplay> = {};
     if (!notificationPanelVisible) return out;
@@ -743,7 +750,7 @@ export default function NotificationPanel() {
       }
     }
     return out;
-  }, [listed, actors, t]);
+  }, [listed, actors, t, locale]);
 
   const entryOf = useCallback((key: string) => listed.find((e) => e.key === key), [listed]);
   const toggleRead = useCallback((key: string) => {
@@ -868,8 +875,9 @@ export default function NotificationPanel() {
       } else if (markAllReadBtnRef.current) {
         markAllReadBtnRef.current.focus();
       } else {
-        // No ordinary rows: the first pinned security notice.
-        firstPinnedButton(panelRef.current, null)?.focus();
+        // No ordinary rows: the first pinned security notice, else Close
+        // (bot rows may still be on their way).
+        (firstPinnedButton(panelRef.current, null) ?? closeBtnRef.current)?.focus();
       }
     });
     return () => cancelAnimationFrame(raf);
@@ -955,6 +963,7 @@ export default function NotificationPanel() {
   };
 
   const handleNotifKey = (e: React.KeyboardEvent, notif: Notification) => {
+    if (e.nativeEvent.isComposing || e.key === 'Process') return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       handleNotifClick(notif);
@@ -966,7 +975,8 @@ export default function NotificationPanel() {
   // Opening news reads it; an opened to-do lingers once it leaves.
   const handleEntryOpen = (entry: InboxEntry) => {
     if (entry.source === 'notification') { handleNotifClick(entry.notif); return; }
-    setOpened(entry);
+    // Only a to-do lingers once it leaves: opening news keeps it.
+    if (entry.todo) setOpened(entry);
     if (entry.source === 'a2a') {
       const to = entry.task.metadata.to;
       focusNotificationTarget(() => useStore.getState(), { workspaceId: to.workspaceId, surfaceId: to.surfaceId ?? null });

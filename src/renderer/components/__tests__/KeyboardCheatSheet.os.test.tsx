@@ -25,6 +25,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   buildShortcuts,
+  buildInboxKeys,
   KeyboardCheatSheetView,
   CHEAT_SHEET_DURATION_MS,
 } from '../KeyboardCheatSheet';
@@ -214,6 +215,17 @@ describe('KeyboardCheatSheetView (renderToStaticMarkup)', () => {
     const liMatches = html.match(/<li[\s>]/g) ?? [];
     expect(liMatches.length).toBe(12);
   });
+
+  it('never grows past the window: both groups scroll under a fixed heading', () => {
+    const html = renderView({ inboxKeys: buildInboxKeys('win32'), inboxTitle: 'Inbox' });
+    expect(html).toMatch(/class="[^"]*max-h-\[calc\(100vh-2rem\)\][^"]*"[^>]*data-testid="keyboard-cheat-sheet"/);
+    expect(html).toMatch(/class="[^"]*overflow-y-auto[^"]*" data-testid="keyboard-cheat-sheet-body"/);
+    const body = html.indexOf('data-testid="keyboard-cheat-sheet-body"');
+    expect(html.indexOf('data-testid="keyboard-cheat-sheet-close"')).toBeLessThan(body);
+    expect(html.indexOf('data-testid="keyboard-cheat-sheet-list"')).toBeGreaterThan(body);
+    expect(html.indexOf('data-testid="keyboard-cheat-sheet-inbox-list"')).toBeGreaterThan(body);
+  });
+
 });
 
 // ─── Countdown logic (timer math) ────────────────────────────────────────────

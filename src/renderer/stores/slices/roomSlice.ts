@@ -112,6 +112,8 @@ export interface RoomSlice {
  *  position is not kept across restarts. */
 export const BOTS_SESSION_START = Date.now();
 
+let openAskSeq = 0;
+
 export interface BotsOpenAsk {
   botId: string;
   /** A card's place: its group chat, or a thread beside the bot's chat. */
@@ -247,7 +249,8 @@ export const createRoomSlice: StateCreator<StoreState, [['zustand/immer', never]
     get().openBotsPage();
   },
   openBotFromInbox: (ask) => {
-    set((s) => { s.botsOpenAsk = { ...ask, nonce: Date.now() }; });
+    // A counter, not the clock: two asks in one millisecond are two asks.
+    set((s) => { s.botsOpenAsk = { ...ask, nonce: ++openAskSeq }; });
     get().openBotsPage();
   },
   markBotsSeen: (conversationId, at) => {
