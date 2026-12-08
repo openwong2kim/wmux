@@ -9919,6 +9919,9 @@ function wirePaneTreePauses(sessionManager: DaemonSessionManager, pipeServer: Da
   pipeServer.onRpc(PANE_TREE_RPC.pause, action((id) => pauses.pause(id)));
   pipeServer.onRpc(PANE_TREE_RPC.resume, action((id) => pauses.resume(id)));
   pipeServer.onRpc(PANE_TREE_RPC.stop, action((id) => pauses.stop(id)));
+  pipeServer.onRpc(PANE_TREE_RPC.list, async (_params, ctx) => (
+    pipeServer.isFirstParty(ctx.clientId) ? { ok: true, paused: pauses.list() } : { ok: false, code: 'not_authorized' }
+  ));
   return pauses;
 }
 

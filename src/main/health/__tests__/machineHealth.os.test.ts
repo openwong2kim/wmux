@@ -23,7 +23,7 @@ import {
   sampleMachineHealth,
   SYSTEM_DAEMON_HOG_BYTES,
 } from '../machineHealth';
-import { loadMachineHealthAutoPause, loadMachineHealthSpawnPolicy, setMachineHealthSpawnPolicy, spawnGateVerdict } from '../spawnGate';
+import { loadMachineHealthAutoPause, loadMachineHealthSpawnPolicy, setMachineHealthAutoPause, setMachineHealthSpawnPolicy, spawnGateVerdict } from '../spawnGate';
 
 const GB = 1024 ** 3;
 const meminfo = (totalKb: number, availableKb: number, swapTotalKb = 0, swapFreeKb = 0) =>
@@ -240,5 +240,23 @@ describe('spawn gate', () => {
     fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ autoPause: 'everything' }));
     fs.rmSync(path.join(dir, 'machine-health.json.bak'), { force: true });
     expect(loadMachineHealthAutoPause(dir)).toBe('off');
+  });
+
+  it('saves auto-pause from Settings, keeping the spawn policy; an unknown value writes nothing', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-autoset-'));
+    await setMachineHealthSpawnPolicy('hold', dir);
+    expect(await setMachineHealthAutoPause('pause-top', dir)).toBe('pause-top');
+    expect(loadMachineHealthAutoPause(dir)).toBe('pause-top');
+    expect(loadMachineHealthSpawnPolicy(dir)).toBe('hold');
+    expect(await setMachineHealthAutoPause('everything', dir)).toBe('pause-top');
+    expect(await setMachineHealthAutoPause('off', dir)).toBe('off');
+    expect(loadMachineHealthSpawnPolicy(dir)).toBe('hold');
+  });
+
+  it('keeps both fields when the two settings are saved at once', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-both-'));
+    fs.writeFileSync(path.join(dir, 'machine-health.json'), JSON.stringify({ spawnPolicy: 'warn', autoPause: 'off' }));
+    await Promise.all([setMachineHealthSpawnPolicy('hold', dir), setMachineHealthAutoPause('pause-top', dir)]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'machine-health.json'), 'utf8'))).toEqual({ spawnPolicy: 'hold', autoPause: 'pause-top' });
   });
 });

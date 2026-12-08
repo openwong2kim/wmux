@@ -223,7 +223,7 @@ export function registerAllHandlers(
   const cleanupDictation = registerDictationHandlers(getWindow);
   const cleanupContinueOnAccount = registerContinueOnAccountHandler(daemonClient);
   const cleanupIdleRise = registerIdleRiseHandlers(getWindow);
-  const cleanupMachineHealth = registerMachineHealthHandlers(getWindow);
+  const cleanupMachineHealth = registerMachineHealthHandlers(getWindow, daemonClient);
   const cleanupWorkspaceSettle = registerWorkspaceSettle(getWindow, { daemonClient, ptyManager });
   // session/scrollback handlers: installed elsewhere (module-load in
   // main/index.ts) and intentionally NOT in this swap cycle. See the

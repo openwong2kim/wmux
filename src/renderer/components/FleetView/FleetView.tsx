@@ -1299,6 +1299,10 @@ export default function FleetView() {
   // Summary strip: account usage, the next scheduled run, phones watching.
   // Under the strip: memory pressure, only while it is warning or worse.
   const machineHealth = useMachineHealth();
+  // A pane tree's Go to pane: its session is the pane's ptyId.
+  const goToTreePane = useCallback((ptyId: string) => {
+    if (focusPaneByPtyId(() => useStore.getState(), ptyId)) finishJump();
+  }, [finishJump]);
   const usage = useStore((s) => (s.anthropicUsageEnabled ? s.anthropicUsage.snapshot : null));
   const scheduleNav = useStore(useShallow(selectScheduleNavSummary));
   const [phones, setPhones] = useState(0);
@@ -1878,7 +1882,7 @@ export default function FleetView() {
           </button>
         )}
       </div>
-      <MachineHealthLine snapshot={machineHealth} />
+      <MachineHealthLine snapshot={machineHealth} onGoToPane={goToTreePane} />
 
       <div ref={bodyRef} className="wmux-board-body">
         {tab === 'approvals' || tab === 'remote' ? (

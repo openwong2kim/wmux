@@ -51,8 +51,18 @@ export function loadMachineHealthSpawnPolicy(dir?: string): MachineHealthSpawnPo
  *  The auto-pause setting in the same file is kept. */
 export async function setMachineHealthSpawnPolicy(value: unknown, dir?: string): Promise<MachineHealthSpawnPolicy> {
   if (!isMachineHealthSpawnPolicy(value)) return loadMachineHealthSpawnPolicy(dir);
-  await atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: value, autoPause: loadMachineHealthAutoPause(dir) });
+  await saveSerially(() => atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: value, autoPause: loadMachineHealthAutoPause(dir) }));
   return value;
+}
+
+// Both setters read the other field and write the whole file: one queue, so
+// two saves at once cannot drop each other's field. A failed save does not
+// hold up the next one.
+let saving: Promise<void> = Promise.resolve();
+function saveSerially(write: () => Promise<void>): Promise<void> {
+  const run = saving.then(write);
+  saving = run.catch(() => undefined);
+  return run;
 }
 
 /** The file's value; 'off' for a readable file without one; null only when unreadable. */
@@ -73,6 +83,14 @@ function readAutoPause(file: string): MachineHealthAutoPause | null {
 export function loadMachineHealthAutoPause(dir?: string): MachineHealthAutoPause {
   const file = getMachineHealthPolicyPath(dir);
   return readAutoPause(file) ?? readAutoPause(`${file}.bak`) ?? DEFAULT_MACHINE_HEALTH_AUTO_PAUSE;
+}
+
+/** Persist the auto-pause setting (Settings only); an unknown value writes
+ *  nothing. Returns what is in force. The spawn policy in the same file is kept. */
+export async function setMachineHealthAutoPause(value: unknown, dir?: string): Promise<MachineHealthAutoPause> {
+  if (!isMachineHealthAutoPause(value)) return loadMachineHealthAutoPause(dir);
+  await saveSerially(() => atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: loadMachineHealthSpawnPolicy(dir), autoPause: value }));
+  return value;
 }
 
 export type SpawnGateVerdict =

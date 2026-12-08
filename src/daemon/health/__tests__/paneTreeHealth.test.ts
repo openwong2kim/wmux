@@ -48,11 +48,17 @@ describe('PaneTreeHealth', () => {
   });
 
   it('keeps the last panes when the table cannot be read', async () => {
-    const { health, readTable } = harness(['critical']);
+    const { health, readTable, advance } = harness(['critical']);
     await health.tick();
+    const readAt = health.latest().panesReadAt;
+    expect(readAt).toBe(health.latest().sampledAt);
+    advance(5_000);
     readTable.mockResolvedValueOnce(null as never);
     await health.tick();
     expect(health.latest().panes).toHaveLength(1);
+    // Kept panes say when they were read, not when the failed sample ran.
+    expect(health.latest().panesReadAt).toBe(readAt);
+    expect(health.latest().sampledAt).toBeGreaterThan(readAt ?? Infinity);
   });
 
   it('answers an on-demand read whatever the pressure, reusing a fresh sample', async () => {

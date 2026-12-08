@@ -10,7 +10,7 @@ import type { ProcessRunState } from '../processState';
 
 interface Proc { ppid: number; tty: string | null; start: number; state: ProcessRunState }
 
-function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | null; stored?: PausedRecord[] } = {}) {
+function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | null; stored?: PausedRecord[]; save?: (records: PausedRecord[]) => Promise<void> } = {}) {
   const procs: Record<number, Proc> = {
     1000: { ppid: 1, tty: null, start: 1, state: 'running' },
     10: { ppid: 1000, tty: 't', start: 5, state: 'running' },
@@ -39,7 +39,7 @@ function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | 
   const saved: PausedRecord[][] = [];
   const store: PausedTreeStore = {
     load: () => opts.stored ?? [],
-    save: async (records) => { saved.push(records); },
+    save: async (records) => { saved.push(records); await opts.save?.(records); },
     saveSync: (records) => { saved.push(records); },
   };
   const changes: Array<[string, unknown, unknown]> = [];
@@ -81,6 +81,26 @@ describe('PaneTreePauses', () => {
     expect(await pauses.resume('s')).toEqual({ ok: false, code: 'not_paused' });
     expect(saved.at(-1)).toEqual([]);
     expect(changes.map(([, p, r]) => (p ? 'paused' : r))).toEqual(['paused', 'resumed']);
+  });
+
+  it('lists a paused pane with who paused it, and nothing once resumed', async () => {
+    const { pauses } = setup();
+    expect(pauses.list()).toEqual([]);
+    expect(await pauses.pause('s', 'auto')).toEqual({ ok: true });
+    expect(pauses.list()).toEqual([{ sessionId: 's', at: expect.any(Number), by: 'auto' }]);
+    await pauses.resume('s');
+    expect(pauses.list()).toEqual([]);
+  });
+
+  it('never lists a pause still writing its record, nor one whose write failed', async () => {
+    const seen: unknown[] = [];
+    const box: { pauses?: PaneTreePauses } = {};
+    const { pauses, changes } = setup({ save: async () => { seen.push(box.pauses?.list()); throw new Error('disk full'); } });
+    box.pauses = pauses;
+    expect((await pauses.pause('s')).ok).toBe(false);
+    expect(seen[0]).toEqual([]);
+    expect(pauses.list()).toEqual([]);
+    expect(changes).toEqual([]);
   });
 
   it('answers busy to a second act while one runs', async () => {
