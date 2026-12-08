@@ -147,6 +147,8 @@ export interface WakePromptInput {
   connectors?: readonly WakeConnectorSummary[];
   /** The bot's approved skills (wakeContext.ts); proposals never. */
   skills?: readonly SkillIndexEntry[];
+  /** How many open work items the bot has (wakeContext.ts): a count only. */
+  openWorkItems?: number;
   /** Skills the owner archived after approving them (wakeContext.ts). */
   archivedSkills?: readonly string[];
   /** Keys the owner deleted that the bot asked for or last used
@@ -377,6 +379,8 @@ export function buildWakePrompt(input: WakePromptInput): string {
       fenceData(skillIndexText(skills), 'skills'),
     );
   }
+  const openItems = input.openWorkItems ?? 0;
+  if (openItems > 0) lines.push(`You have ${openItems} open work item${openItems === 1 ? '' : 's'}; list them with work_item.`);
   const archived = input.archivedSkills ?? [];
   if (archived.length > 0) {
     lines.push(

@@ -205,11 +205,13 @@ export interface RemovePorts {
 }
 
 /** What else a removed bot leaves behind: its approval requests still
- *  waiting expire (their cards close), and its skills are dropped. */
+ *  waiting expire (their cards close), and its skills and work items are
+ *  dropped. */
 export async function forgetRemovedBot(botId: string): Promise<void> {
-  const [{ getApprovalService }, { getBotSkillStore }] = await Promise.all([
+  const [{ getApprovalService }, { getBotSkillStore }, { getBotWorkItemStore }] = await Promise.all([
     import('../../factory/approvals'),
     import('../../factory/botSkills'),
+    import('../../factory/botWorkItems'),
   ]);
   try {
     getApprovalService()?.botRemoved(botId);
@@ -220,6 +222,11 @@ export async function forgetRemovedBot(botId: string): Promise<void> {
     getBotSkillStore()?.removeBot(botId);
   } catch (err) {
     console.warn(`[factory] bot.remove: ${botId}'s skills not removed: ${String(err)}`);
+  }
+  try {
+    await getBotWorkItemStore()?.remove(botId);
+  } catch (err) {
+    console.warn(`[factory] bot.remove: ${botId}'s work items not removed: ${String(err)}`);
   }
 }
 

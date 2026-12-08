@@ -873,6 +873,7 @@ export type RpcMethod =
   | 'workflow.create'
   | 'workflow.read'
   | 'workflow.advance'
+  | 'workItem.call'
   | 'botApproval.request'
   | 'botApproval.list'
   | 'botSecret.request'
@@ -1236,6 +1237,7 @@ export const ALL_RPC_METHODS = [
   'workflow.create',
   'workflow.read',
   'workflow.advance',
+  'workItem.call',
   'botApproval.request',
   'botApproval.list',
   'botSecret.request',

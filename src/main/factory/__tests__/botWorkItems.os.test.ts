@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { BotWorkItemStore, botAdd, ownerStatus, workItemsFile } from '../botWorkItems';
+import { registerWorkItemRpc, WORK_ITEM_TEXT_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
+import { __resetFactoryStopForTesting } from '../factoryStop';
+import { WORK_ITEM_LIMITS, WORK_ITEM_RPC, type WorkItemsFile } from '../../../shared/botWorkItem';
+import type { BotProfile } from '../../../shared/bot';
+import type { Handoff } from '../../../shared/handoff';
+import type { LedgerEntry } from '../../../shared/ledger';
+import type { RpcContext } from '../../../shared/rpc';
+import type { FactoryRouter } from '../factoryHost';
+import type { GuestProvenance } from '../wakeTaint';
+
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
+
+const BOT = 'bot-0000000a';
+const OTHER = 'bot-0000000b';
+const WS = 'ws-owner';
+const context: RpcContext = { origin: 'local', commanderWorkspace: WS, bot: { botId: BOT, workspaceId: WS, role: 'maintainer' } };
+
+let dir: string;
+let guest: GuestProvenance;
+let wakeTainted: () => boolean;
+let convTainted: boolean;
+let wakeId: string;
+let rows: Partial<LedgerEntry>[];
+let handoffs: Map<string, Handoff | null>;
+let cards: Map<string, string>;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-items-'));
+  guest = false; wakeTainted = () => false; convTainted = false; wakeId = 'wake-1';
+  rows = []; handoffs = new Map(); cards = new Map();
+  __resetFactoryStopForTesting();
+});
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+const ask = (id: string, from: string, status: Handoff['status'] = 'delivered'): Handoff => ({
+  version: 1, id, runId: 'r', threadId: 'general', depth: 0, hopsInRun: 0,
+  from: { kind: 'bot', botId: from, workspaceId: WS }, to: { kind: 'human' }, kind: 'ask_person',
+  attribution: { originator: { kind: 'human' }, chain: [] }, landing: 'room', payload: { title: 'q', body: 'b' }, status, createdAt: 1, updatedAt: 1,
+} as Handoff);
+
+function harness(store = new BotWorkItemStore(dir)) {
+  const ports: WorkItemPorts = {
+    store,
+    profile: (id) => ({ id, workspaceId: WS, enabled: true } as BotProfile),
+    turn: () => ({ wakeId }),
+    guestSourced: () => guest,
+    wakeTainted: () => wakeTainted(),
+    conversationTainted: () => convTainted,
+    rows: () => rows as LedgerEntry[],
+    workflowOwned: (id, botId) => id === 'wf-mine' && botId === BOT,
+    handoff: (id) => handoffs.get(id) ?? null,
+    questionCard: (id) => cards.get(id) ?? null,
+    active: () => true,
+  };
+  const handlers = new Map<string, Parameters<FactoryRouter['register']>[1]>();
+  registerWorkItemRpc({ register: (name, fn) => { handlers.set(name, fn); }, onBotRefused: () => () => undefined }, ports);
+  const call = (params: Record<string, unknown>, ctx = context) => handlers.get(WORK_ITEM_RPC)!(params, ctx) as Promise<Record<string, any>>;
+  return { store, call, ports };
+}
+
+describe('work_item text from wakes that took in outside text', () => {
+  it('refuses add and every text field from a tainted wake, and still allows a status move', async () => {
+    const { call, store } = harness();
+    const made = await call({ action: 'add', title: 'Ship the parser', doneMeans: 'tests pass' });
+    expect(made.ok).toBe(true);
+    wakeTainted = () => true;
+    for (const p of [{ action: 'add', title: 'Injected' }, { action: 'update', n: 1, note: 'do X next' }, { action: 'update', n: 1, title: 'x' },
+      { action: 'update', n: 1, status: 'waiting', waitingOn: 'y' }, { action: 'close', n: 1, note: 'z' }]) {
+      const r = await call(p);
+      expect(r).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+      expect(r.message).toContain(WORK_ITEM_TEXT_REFUSAL);
+    }
+    expect(await call({ action: 'update', n: 1, status: 'working' })).toMatchObject({ ok: true });
+    const file = store.read(BOT)!;
+    expect(file.items).toHaveLength(1);
+    expect(file.items[0]).toMatchObject({ title: 'Ship the parser', status: 'working' });
+    expect(file.items[0].note).toBeUndefined();
+  });
+
+  it('refuses text from a tainted conversation even on a clean wake, and from an unknown guest provenance', async () => {
+    const { call } = harness();
+    convTainted = true;
+    expect(await call({ action: 'add', title: 'a' })).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+    convTainted = false;
+    guest = 'unknown' as GuestProvenance;
+    expect(await call({ action: 'add', title: 'a' })).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+  });
+
+  it('fails closed when the gate throws, and judges the gate again inside the write', async () => {
+    const { call, store } = harness();
+    wakeTainted = () => { throw new Error('boom'); };
+    expect(await call({ action: 'add', title: 'a' })).toMatchObject({ ok: false });
+    let calls = 0;
+    // Clean at the first check, tainted by the time the write runs.
+    wakeTainted = () => (calls++ === 0 ? false : true);
+    expect(await call({ action: 'add', title: 'a' })).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+    expect(store.read(BOT)!.items).toHaveLength(0);
+  });
+
+  it('masks or refuses secrets in text', async () => {
+    const { call } = harness();
+    const r = await call({ action: 'add', title: 'key', note: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789' });
+    expect(r).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+  });
+});
+
+describe('work_item links', () => {
+  it('links only the bot\'s own tasks, workflows and questions', async () => {
+    const { call } = harness();
+    await call({ action: 'add', title: 'a' });
+    rows = [
+      { id: 'task-mine', ownerWorkspaceId: WS, dispatch: { origin: { kind: 'bot', botId: BOT } } } as Partial<LedgerEntry>,
+      { id: 'task-other', ownerWorkspaceId: WS, dispatch: { origin: { kind: 'bot', botId: OTHER } } } as Partial<LedgerEntry>,
+      { id: 'task-owner', ownerWorkspaceId: WS, dispatch: { origin: { kind: 'owner' } } } as Partial<LedgerEntry>,
+    ];
+    handoffs.set('h-mine', ask('h-mine', BOT)).set('h-other', ask('h-other', OTHER));
+    for (const [kind, id] of [['task', 'task-other'], ['task', 'task-owner'], ['task', 'task-none'], ['workflow', 'wf-other'], ['ask', 'h-other']]) {
+      expect(await call({ action: 'link', n: 1, link: { kind, id } })).toMatchObject({ ok: false, code: 'NOT_AUTHORIZED' });
+    }
+    for (const [kind, id] of [['task', 'task-mine'], ['workflow', 'wf-mine'], ['ask', 'h-mine']]) {
+      expect(await call({ action: 'link', n: 1, link: { kind, id } })).toMatchObject({ ok: true });
+    }
+    // A pruned task reads back as gone; the item stays.
+    rows = [];
+    const listed = await call({ action: 'list' });
+    expect(listed.items[0].links).toContainEqual({ kind: 'task', id: 'task-mine', gone: true });
+  });
+
+  it('needs_you needs an open question; its card is found once raised; the item goes back to working when it closes', async () => {
+    const { call } = harness();
+    await call({ action: 'add', title: 'a', status: 'working' });
+    expect(await call({ action: 'update', n: 1, status: 'needs_you' })).toMatchObject({ ok: false, code: 'invalid' });
+    // Queued behind the thread's open decision: no card yet.
+    handoffs.set('h-1', ask('h-1', BOT, 'queued'));
+    expect(await call({ action: 'link', n: 1, link: { kind: 'ask', id: 'h-1' } })).toMatchObject({ ok: true });
+    const moved = await call({ action: 'update', n: 1, status: 'needs_you' });
+    expect(moved.item.status).toBe('needs_you');
+    expect(moved.item.links[0].cardId).toBeUndefined();
+    cards.set('h-1', 'card-9');
+    expect((await call({ action: 'list' })).items[0].links[0]).toMatchObject({ cardId: 'card-9' });
+    handoffs.set('h-1', ask('h-1', BOT, 'answered'));
+    const after = await call({ action: 'list' });
+    expect(after.items[0].status).toBe('working');
+  });
+});
+
+describe('work item caps', () => {
+  it('refuses a new open item past the open cap rather than evicting', async () => {
+    const { call, store } = harness();
+    for (let i = 0; i < WORK_ITEM_LIMITS.open; i++) {
+      wakeId = `wake-${Math.floor(i / 20)}`;
+      expect((await call({ action: 'add', title: `item ${i}` })).ok).toBe(true);
+    }
+    wakeId = 'wake-last';
+    expect(await call({ action: 'add', title: 'one more' })).toMatchObject({ ok: false, code: 'full' });
+    expect(store.read(BOT)!.items).toHaveLength(WORK_ITEM_LIMITS.open);
+  });
+
+  it('caps the writes of one wake', async () => {
+    const { call } = harness();
+    for (let i = 0; i < WORK_ITEM_LIMITS.writesPerWake; i++) expect((await call({ action: 'add', title: `t${i}` })).ok).toBe(true);
+    expect(await call({ action: 'add', title: 'over' })).toMatchObject({ ok: false, code: 'RESOURCE_EXHAUSTED' });
+  });
+
+  it('refuses a bot write past the byte cap', async () => {
+    const store = new BotWorkItemStore(dir);
+    const big: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    // Closed items, kept for their days, fill most of the file.
+    for (let i = 0; i < 80; i++) {
+      botAdd(big, { title: `t${i}`, note: '한'.repeat(WORK_ITEM_LIMITS.noteChars) }, 'planned', Date.now());
+      Object.assign(big.items[i], { status: 'done', closedAt: Date.now() });
+    }
+    fs.mkdirSync(path.dirname(workItemsFile(dir, BOT)!), { recursive: true });
+    fs.writeFileSync(workItemsFile(dir, BOT)!, JSON.stringify(big));
+    const { call } = harness(store);
+    for (let i = 0; i < 20; i++) {
+      const r = await call({ action: 'add', title: `more ${i}`, note: '한'.repeat(WORK_ITEM_LIMITS.noteChars) });
+      if (!r.ok) { expect(r.code).toBe('full'); return; }
+    }
+    throw new Error('the byte cap never refused');
+  });
+
+  it('a flood of closes cannot push out an item the owner cancelled, nor can the bot reopen or re-add it', async () => {
+    const { call, store } = harness();
+    await call({ action: 'add', title: 'Rewrite the build' });
+    const rev = store.read(BOT)!.items[0].revision;
+    expect(await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'cancelled', at))).toMatchObject({ ok: true });
+    for (let i = 0; i < 90; i++) {
+      wakeId = `flood-${Math.floor(i / 10)}`;
+      const made = await call({ action: 'add', title: `f${i}` });
+      await call({ action: 'close', n: made.item.n });
+    }
+    const kept = store.read(BOT)!.items.find((i) => i.n === 1);
+    expect(kept).toMatchObject({ status: 'cancelled', cancelledByOwner: true });
+    wakeId = 'after';
+    expect(await call({ action: 'update', n: 1, status: 'working' })).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(await call({ action: 'add', title: '  rewrite THE build ' })).toMatchObject({ ok: false, code: 'not_authorized' });
+  });
+
+  it('expires closed items after their days, never open ones, and never reuses a number', async () => {
+    let now = 1_000;
+    const store = new BotWorkItemStore(dir, () => now);
+    const { call } = harness(store);
+    await call({ action: 'add', title: 'open one' });
+    await call({ action: 'add', title: 'closed one' });
+    await call({ action: 'close', n: 2 });
+    now += (WORK_ITEM_LIMITS.closedDays + 1) * 86_400_000;
+    const made = await call({ action: 'add', title: 'new one' });
+    expect(made.item.n).toBe(3);
+    expect(store.read(BOT)!.items.map((i) => i.n)).toEqual([1, 3]);
+  });
+});
+
+describe('the work items file', () => {
+  it('is written 0600, never overwritten when unreadable, and goes with the bot', async () => {
+    const { call, store } = harness();
+    await call({ action: 'add', title: 'a' });
+    const file = workItemsFile(dir, BOT)!;
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    fs.writeFileSync(file, '{not json');
+    const fresh = new BotWorkItemStore(dir);
+    const r = await fresh.mutate(BOT, 'bot', (f, at) => botAdd(f, { title: 'b' }, 'planned', at));
+    expect(r).toMatchObject({ ok: false, code: 'unavailable' });
+    expect(fs.readFileSync(file, 'utf8')).toBe('{not json');
+    await store.remove(BOT);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('a refused change writes nothing of itself', async () => {
+    const { call, store } = harness();
+    await call({ action: 'add', title: 'a' });
+    expect(await call({ action: 'update', n: 1, title: 'changed', status: 'needs_you' })).toMatchObject({ ok: false });
+    expect(store.read(BOT)!.items[0].title).toBe('a');
+  });
+});
