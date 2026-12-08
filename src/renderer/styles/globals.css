@@ -813,6 +813,17 @@ select option {
  * browser's own ring, which takes the OS accent colour (gold on some Macs). */
 .wmux-notification-row:focus { outline: none; background: var(--selection); }
 .wmux-notification-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Inbox pick mode: a news row's checkbox takes its icon's place on hover,
+ * on focus, once picked, and on every row while anything is picked. */
+.wmux-inbox-pick { visibility: hidden; }
+.wmux-inbox-item:hover .wmux-inbox-pick,
+.wmux-inbox-item:focus-within .wmux-inbox-pick,
+.wmux-inbox-item.is-picked .wmux-inbox-pick,
+.wmux-inbox-picking .wmux-inbox-pick { visibility: visible; }
+.wmux-inbox-item:hover:has(.wmux-inbox-pick) .wmux-inbox-icon,
+.wmux-inbox-item:focus-within:has(.wmux-inbox-pick) .wmux-inbox-icon,
+.wmux-inbox-item.is-picked .wmux-inbox-icon,
+.wmux-inbox-picking .wmux-inbox-item:has(.wmux-inbox-pick) .wmux-inbox-icon { visibility: hidden; }
 
 /* Pane flash highlight — Ctrl+Shift+H */
 @keyframes pane-flash {

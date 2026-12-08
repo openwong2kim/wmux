@@ -314,3 +314,14 @@ it('a draft typed while a comment sends is kept; only the sent words are cleared
   await flush();
   expect(box.value).toBe('Second thought');
 });
+
+it("the Inbox's Enter on a work item opens the bot's Work panel on that item, once", async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' })];
+  await openChat();
+  expect(q('[data-bots-work-panel]')).toBeNull();
+  await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
+  await flush();
+  expect(useStore.getState().botsOpenAsk).toBeNull();
+  expect(q('[data-bots-work-panel]')).not.toBeNull();
+  expect(q('[data-bots-work-detail="4"]')).not.toBeNull();
+});

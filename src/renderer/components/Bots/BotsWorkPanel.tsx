@@ -108,7 +108,7 @@ function failureText(code: OwnerWorkItemFailure['code'], t: T): string {
   return t('botsPage.items.failed');
 }
 
-export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, style }: {
+export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, itemAsk, style }: {
   botId: string;
   workspaceId: string;
   /** The bot's name. */
@@ -119,11 +119,17 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
   onClose: () => void;
   /** A raised question's card, from an item's link. */
   onOpenAsk: (cardId: string) => void;
+  /** An item to open (the Inbox's Enter); a new nonce asks again. */
+  itemAsk?: { n: number; nonce: number };
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }): React.ReactElement {
   const work = useWorkItems(botId, workspaceId);
-  const [openN, setOpenN] = useState<number | null>(null);
+  const [openN, setOpenN] = useState<number | null>(itemAsk?.n ?? null);
+  const itemNonce = itemAsk?.nonce;
+  useEffect(() => {
+    if (itemAsk) setOpenN(itemAsk.n);
+  }, [itemNonce]);
   const [note, setNote] = useState<string | null>(null);
   // The folded groups opened and the groups showing every row: kept while
   // an item's detail is shown.

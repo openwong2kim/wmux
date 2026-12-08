@@ -33,7 +33,7 @@ import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { selectWorkspaceIdName } from '../../stores/selectors/workspaceProjections';
 import { isTimelineLoaded, loadRoomActors, refreshRoomStatus, type RoomsApi } from '../../hooks/useRoomSync';
-import { dmThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
+import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId } from '../../../shared/room';
 import { timelineKey } from '../../stores/slices/roomSlice';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
@@ -691,6 +691,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
 
 
   const [threadAsk, setThreadAsk] = useState<{ conversationId: string; workspaceId: string; threadId: ThreadId; nonce: number } | null>(null);
+  // A work item the Inbox asked to open in its bot's Work panel, once.
+  const [workAsk, setWorkAsk] = useState<{ conversationId: string; n: number; nonce: number } | null>(null);
   // A bot's settings page, shown in place of its chat (BotSettingsPage).
   // Leaving it with unsaved changes asks first: the leave waits in `leaveAsk`
   // until the owner discards or keeps editing.
@@ -737,6 +739,25 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     openSettings(settingsAsk.botId);
     // `openSettings` is a fresh closure each render; only a new ask matters.
   }, [settingsAsk]);
+  // The Inbox asks through the store too: a card opens where it was asked
+  // (its group chat, or its thread beside the bot's chat), a work item in
+  // the bot's Work panel; the ask is taken once.
+  const openAsk = useStore((s) => s.botsOpenAsk);
+  useEffect(() => {
+    if (!openAsk) return;
+    useStore.setState({ botsOpenAsk: null });
+    const conversationId = botConversationId(openAsk.botId);
+    const thread = openAsk.thread;
+    const groupId = thread ? groupThreadGroup(thread.threadId) : null;
+    if (groupId && model.conversations.some((c) => c.id === groupConversationId(groupId))) {
+      select(groupConversationId(groupId));
+      return;
+    }
+    select(conversationId);
+    if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
+    if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
+    // `select` is a fresh closure each render; only a new ask matters.
+  }, [openAsk]);
   // A bot row whose waiting cards are all in a group chat leads there, with
   // the newest one's thread beside the group's chat (its own thread is the
   // chat itself): the needs-you count on the row is answered where it is.
@@ -1256,6 +1277,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             {...(selected.c.kind === 'bot' && !selected.c.removed ? { onOpenSettings: openSettingsOf(selected.c.row.bot.id) } : {})}
             {...(botPort.clearRemoved && selected.c.kind === 'bot' && selected.c.removed ? { onClearArchived: clearArchived(selected.c.row.bot.id) } : {})}
             {...(threadAsk && threadAsk.conversationId === selected.c.id ? { threadAsk } : {})}
+            {...(workAsk && workAsk.conversationId === selected.c.id ? { workAsk } : {})}
             {...(shownGroup && groupsPort.available ? { onEditGroup: () => setGroupDialog({ kind: 'edit', group: shownGroup }) } : {})}
           />
         ) : (

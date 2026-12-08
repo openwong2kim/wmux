@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+//
+// The notification panel as the Inbox: Needs you (bot to-dos and A2A tasks
+// waiting on input) above everything else (notifications and bot news);
+// the row keys on `e.code` with IME composition ignored; archive moves focus
+// on; a to-do is never read, archived or picked; picks act in bulk through
+// inboxMark; Enter jumps to the source; an opened to-do lingers once it left.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createElement, act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import NotificationPanel from '../NotificationPanel';
+import { useStore } from '../../../stores';
+import type { InboxMark, InboxRow } from '../../../../shared/inbox';
+import type { Notification, Task, Workspace } from '../../../../shared/types';
+import type { RoomActorEntry } from '../../../stores/slices/roomSlice';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const LEAD = 'bot-0000000a';
+const CARD = 'card:w1:c1';
+const LOOK = `look:${LEAD}:s1`;
+const ITEM = `item:${LEAD}:4`;
+
+const row = (over: Partial<InboxRow> & Pick<InboxRow, 'key' | 'kind'>): InboxRow => ({
+  todo: false, at: 1, sig: 's', title: 't', botId: LEAD, workspaceId: 'w1', read: false, snoozed: false,
+  target: { kind: 'look', botId: LEAD, suggestionId: 's1' },
+  ...over,
+});
+
+const baseRows = (): InboxRow[] => [
+  row({
+    key: CARD, kind: 'card', todo: true, at: 300, title: 'Ship it?', cardKind: 'question',
+    workItem: { n: 3, title: 'Ship the release' },
+    target: { kind: 'card', workspaceId: 'w1', threadId: 'issue:o/r#7', cardId: 'c1' },
+  }),
+  row({ key: LOOK, kind: 'look', at: 200, title: 'Flaky test in CI', outside: true }),
+  row({ key: ITEM, kind: 'item', at: 100, title: 'Tidy the docs', read: true, target: { kind: 'item', botId: LEAD, n: 4 } }),
+  row({ key: 'routine:w1:c9', kind: 'routine', at: 150, title: 'Snoozed one', snoozed: true }),
+];
+
+const task = (id: string, state: Task['status']['state'], at: number, text = ''): Task => ({
+  kind: 'task',
+  id,
+  status: {
+    state,
+    timestamp: new Date(at).toISOString(),
+    ...(text ? { message: { kind: 'message', messageId: `m-${id}`, role: 'agent', parts: [{ kind: 'text', text }] } } : {}),
+  },
+  history: [],
+  artifacts: [],
+  metadata: {
+    title: `Task ${id}`,
+    from: { workspaceId: 'ws-b', name: 'ws-b' },
+    to: { workspaceId: 'ws-a', name: 'ws-a', displayName: 'ws-a.claude', surfaceId: 'surf-a' },
+    createdAt: new Date(at).toISOString(),
+    updatedAt: new Date(at).toISOString(),
+  },
+});
+
+const notif = (id: string, timestamp: number, read: boolean): Notification => ({
+  id, workspaceId: 'ws-a', type: 'info', title: `Notif ${id}`, body: `body ${id}`, timestamp, read,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let rows: InboxRow[];
+let marks: Record<string, InboxMark>;
+let botEvent: (() => void) | null;
+const factory = {
+  inboxList: vi.fn(async () => ({ ok: true as const, items: rows, marks })),
+  inboxMark: vi.fn(async (patches: Array<{ key: string }>) => ({ ok: true as const, results: patches.map((p) => ({ key: p.key, ok: true as const })) })),
+  onBotEvent: vi.fn((cb: () => void) => { botEvent = cb; return () => { botEvent = null; }; }),
+};
+
+const keysIn = (group: 'todo' | 'news'): string[] =>
+  [...host.querySelectorAll(`[data-inbox-group="${group}"] [data-inbox-key]`)].map((el) => el.getAttribute('data-inbox-key') ?? '');
+const item = (key: string): HTMLElement | null => host.querySelector(`[data-inbox-key="${key}"]`);
+const rowEl = (key: string): HTMLElement => item(key)?.querySelector<HTMLElement>('[data-inbox-row]') as HTMLElement;
+const press = (target: Element, init: KeyboardEventInit): void => {
+  act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); });
+};
+const button = (text: string): HTMLButtonElement | undefined =>
+  [...host.querySelectorAll('button')].find((b) => b.textContent === text);
+const settle = async (): Promise<void> => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+
+beforeEach(async () => {
+  rows = baseRows();
+  // t2 is snoozed until it changes: its mark holds its current signature.
+  marks = { 'a2a:t2': { at: 1, snoozeSig: `input-required:${new Date(500).toISOString()}` } };
+  botEvent = null;
+  for (const f of Object.values(factory)) f.mockClear();
+  vi.stubGlobal('electronAPI', { factory, rooms: { onEvent: () => () => undefined } });
+  useStore.setState((s) => {
+    s.notifications = [notif('n1', 250, false), notif('n2', 50, true)];
+    s.unreadBySurfaceId = {};
+    s.securityNotices = [];
+    s.a2aTasks = {
+      t1: task('t1', 'input-required', 400, 'Which branch?'),
+      t2: task('t2', 'input-required', 500),
+      t3: task('t3', 'working', 600),
+    };
+    s.roomActors = { [LEAD]: { role: 'lead', name: 'Lead' } as unknown as RoomActorEntry };
+    s.botsOpenAsk = null;
+    s.notificationPanelVisible = true;
+  });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root.render(createElement(NotificationPanel)));
+  await settle();
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  useStore.setState((s) => {
+    s.notifications = [];
+    s.a2aTasks = {};
+    s.roomActors = {};
+    s.botsOpenAsk = null;
+    s.appRoute = 'workspaces';
+    s.roomStatus = null;
+    s.notificationPanelVisible = false;
+  });
+});
+
+describe('the Inbox', () => {
+  it('lists to-dos under Needs you above everything else, newest first, unread news above read', () => {
+    expect(keysIn('todo')).toEqual(['a2a:t1', CARD]);
+    expect(keysIn('news')).toEqual(['notif:n1', LOOK, ITEM, 'notif:n2']);
+    expect(host.textContent).toContain('Needs you');
+    expect(host.textContent).toContain('Everything else');
+    // Snoozed rows and tasks that do not wait on input are not listed.
+    expect(item('routine:w1:c9')).toBeNull();
+    expect(item('a2a:t2')).toBeNull();
+    expect(item('a2a:t3')).toBeNull();
+  });
+
+  it('labels a question with the work item that waits on its answer, and marks outside text', () => {
+    expect(item(CARD)?.querySelector('[data-inbox-work-item]')?.textContent).toBe('#3 Ship the release');
+    expect(item(CARD)?.textContent).toContain('Lead · Question');
+    expect(item(LOOK)?.querySelector('[data-inbox-outside]')?.textContent).toBe('outside');
+    expect(item(CARD)?.querySelector('[data-inbox-outside]')).toBeNull();
+  });
+
+  it('draws an A2A task waiting on input as a to-do, with what it asks', () => {
+    expect(item('a2a:t1')?.textContent).toContain('ws-a.claude · Task');
+    expect(item('a2a:t1')?.textContent).toContain('Which branch?');
+    expect(item('a2a:t1')?.querySelector('[data-inbox-pick]')).toBeNull();
+  });
+
+  it('j and k move by e.code, whatever letter the layout types; composition is ignored', () => {
+    rowEl('notif:n1').focus();
+    press(rowEl('notif:n1'), { key: 'ㅓ', code: 'KeyJ' });
+    expect(document.activeElement).toBe(rowEl(LOOK));
+    press(rowEl(LOOK), { key: 'k', code: 'KeyK', isComposing: true });
+    expect(document.activeElement).toBe(rowEl(LOOK));
+    press(rowEl(LOOK), { key: 'Process', code: 'KeyK' });
+    expect(document.activeElement).toBe(rowEl(LOOK));
+    press(rowEl(LOOK), { key: 'k', code: 'KeyK' });
+    expect(document.activeElement).toBe(rowEl('notif:n1'));
+    press(rowEl('notif:n1'), { key: 'End', code: 'End' });
+    expect(document.activeElement).toBe(rowEl('notif:n2'));
+    // A modifier leaves the key to the app's own shortcuts.
+    press(rowEl('notif:n2'), { key: 'k', code: 'KeyK', ctrlKey: true });
+    expect(document.activeElement).toBe(rowEl('notif:n2'));
+  });
+
+  it('e and x do nothing on a to-do, and say so', () => {
+    rowEl(CARD).focus();
+    press(rowEl(CARD), { key: 'e', code: 'KeyE' });
+    press(rowEl(CARD), { key: 'x', code: 'KeyX' });
+    press(rowEl(CARD), { key: 'u', code: 'KeyU' });
+    expect(factory.inboxMark).not.toHaveBeenCalled();
+    expect(item(CARD)).not.toBeNull();
+    expect(host.querySelector('[data-inbox-bulk]')).toBeNull();
+    expect(host.querySelector('[data-inbox-note]')?.textContent).toContain('Answer it where it waits');
+  });
+
+  it('e archives bot news through inboxMark and moves focus to the next row', async () => {
+    rowEl(LOOK).focus();
+    press(rowEl(LOOK), { key: 'e', code: 'KeyE' });
+    expect(factory.inboxMark).toHaveBeenCalledWith([{ key: LOOK, op: 'archive' }]);
+    expect(item(LOOK)).toBeNull();
+    expect(document.activeElement).toBe(rowEl(ITEM));
+    await settle();
+  });
+
+  it('e archives a notification from the store, focus moving on', () => {
+    rowEl('notif:n1').focus();
+    press(rowEl('notif:n1'), { key: 'e', code: 'KeyE' });
+    expect(useStore.getState().notifications.map((n) => n.id)).toEqual(['n2']);
+    expect(document.activeElement).toBe(rowEl(LOOK));
+  });
+
+  it('u toggles read on a notification and on bot news', () => {
+    rowEl('notif:n2').focus();
+    press(rowEl('notif:n2'), { key: 'u', code: 'KeyU' });
+    expect(useStore.getState().notifications.find((n) => n.id === 'n2')?.read).toBe(false);
+    press(rowEl(ITEM), { key: 'u', code: 'KeyU' });
+    expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: ITEM, op: 'unread' }]);
+  });
+
+  it('x picks, Shift+x a range; the header acts on the picks and skips to-dos', () => {
+    rowEl('notif:n1').focus();
+    press(rowEl('notif:n1'), { key: 'x', code: 'KeyX' });
+    press(rowEl(ITEM), { key: 'X', code: 'KeyX', shiftKey: true });
+    expect(host.querySelector('[data-inbox-bulk]')?.textContent).toContain('3 picked');
+    act(() => { button('Mark read')?.click(); });
+    expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: LOOK, op: 'read' }]);
+    expect(useStore.getState().notifications.find((n) => n.id === 'n1')?.read).toBe(true);
+    act(() => { button('Archive')?.click(); });
+    expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: LOOK, op: 'archive' }, { key: ITEM, op: 'archive' }]);
+    expect(useStore.getState().notifications.map((n) => n.id)).toEqual(['n2']);
+    expect(item(CARD)).not.toBeNull();
+    // The picks left with their rows.
+    expect(host.querySelector('[data-inbox-bulk]')).toBeNull();
+  });
+
+  it('Esc drops the picks first and keeps the panel; the next Esc closes it', () => {
+    rowEl(LOOK).focus();
+    press(rowEl(LOOK), { key: 'x', code: 'KeyX' });
+    expect(host.querySelector('[data-inbox-bulk]')).not.toBeNull();
+    press(rowEl(LOOK), { key: 'Escape', code: 'Escape' });
+    expect(host.querySelector('[data-inbox-bulk]')).toBeNull();
+    expect(useStore.getState().notificationPanelVisible).toBe(true);
+    press(rowEl(LOOK), { key: 'Escape', code: 'Escape' });
+    expect(useStore.getState().notificationPanelVisible).toBe(false);
+  });
+
+  it('Shift+Esc marks every notification and unread bot news read, and keeps the panel', () => {
+    rowEl(CARD).focus();
+    press(rowEl(CARD), { key: 'Escape', code: 'Escape', shiftKey: true });
+    expect(useStore.getState().notifications.every((n) => n.read)).toBe(true);
+    expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: LOOK, op: 'read' }]);
+    expect(useStore.getState().notificationPanelVisible).toBe(true);
+  });
+
+  it('Enter on a bot to-do asks the Bots page for its thread; once answered it lingers as no longer needing you', async () => {
+    // Already on Bots: the jump changes no page, so the panel stays open.
+    useStore.setState((s) => { s.appRoute = 'bots'; s.roomStatus = { enabled: true } as typeof s.roomStatus; });
+    rowEl(CARD).focus();
+    press(rowEl(CARD), { key: 'Enter', code: 'Enter' });
+    expect(useStore.getState().botsOpenAsk).toMatchObject({ botId: LEAD, thread: { workspaceId: 'w1', threadId: 'issue:o/r#7' } });
+    rows = rows.filter((r) => r.key !== CARD);
+    act(() => { botEvent?.(); });
+    // A bot event reads the list again a moment later (coalesced).
+    await vi.waitFor(() => expect(item(CARD)?.querySelector('[data-inbox-gone]')).toBeTruthy(), { timeout: 5_000 });
+    expect(useStore.getState().notificationPanelVisible).toBe(true);
+    expect(item(CARD)?.textContent).toContain('No longer needs you.');
+  });
+
+  it('Enter on bot news reads it and opens the work item in its Work panel', () => {
+    rows = rows.map((r) => (r.key === ITEM ? { ...r, read: false } : r));
+    act(() => { botEvent?.(); });
+    rowEl(ITEM).focus();
+    press(rowEl(ITEM), { key: 'Enter', code: 'Enter' });
+    expect(useStore.getState().botsOpenAsk).toMatchObject({ botId: LEAD, workItem: 4 });
+  });
+
+  it('Enter on an A2A task jumps to the pane that asks', () => {
+    const ws = (id: string): Workspace => ({
+      id, name: id, rootPane: { id: `${id}-pane`, type: 'leaf', surfaces: [], activeSurfaceId: '' }, activePaneId: `${id}-pane`,
+    }) as Workspace;
+    useStore.setState((s) => { s.workspaces = [ws('ws-b'), ws('ws-a')]; s.activeWorkspaceId = 'ws-b'; });
+    rowEl('a2a:t1').focus();
+    press(rowEl('a2a:t1'), { key: 'Enter', code: 'Enter' });
+    expect(useStore.getState().activeWorkspaceId).toBe('ws-a');
+  });
+});

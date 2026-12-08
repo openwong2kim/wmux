@@ -610,7 +610,7 @@ export const zh = {
 
   // Notification panel
   'notification.markWorkspaceRead': '标为已读',
-  'notification.close': '关闭通知',
+  'notification.close': "关闭收件箱",
 
   // Onboarding overlay
   'onboarding.step': '第 {n} 步',
@@ -626,7 +626,7 @@ export const zh = {
   'timeAgo.days': '{n} 天前',
   'statusbar.notifSingular': '通知',
   'statusbar.notifPlural': '通知',
-  'statusbar.unreadAria': '{count} 条未读{noun}，点击打开面板',
+  'statusbar.unreadAria': "{count} 条未读{noun}，点击打开收件箱",
   'statusbar.securityAria': '{count} 条安全通知待确认',
 
   // Usage meter (Anthropic 5h/7d widget)
@@ -738,10 +738,10 @@ export const zh = {
   'search.unlabeled': '(未命名)',
 
   // Notification
-  'notification.title': '通知',
+  'notification.title': "收件箱",
   'notification.markAllRead': '全部已读',
   'notification.clear': '清除',
-  'notification.empty': '暂无通知',
+  'notification.empty': "收件箱为空",
   'notification.toggle': '{key} 切换',
   'notification.needsYou.question': "等你回应：“{question}”",
   'notification.needsYou.noQuestion': "等你回应。没有问题内容，请看它的终端。",
@@ -749,6 +749,30 @@ export const zh = {
   'notification.security.heading': '安全 · 确认前会一直保留',
   'notification.security.goToPane': '前往窗格',
   'notification.security.ack': '知道了',
+  'inbox.group.needsYou': "需要你",
+  'inbox.group.everythingElse': "其他",
+  'inbox.picked': "已选 {count} 项",
+  'inbox.markRead': "标为已读",
+  'inbox.markUnread': "标为未读",
+  'inbox.archive': "归档",
+  'inbox.pick': "选择",
+  'inbox.outside': "外部",
+  'inbox.gone': "已不再需要你。",
+  'inbox.note.todo': "在它等待的地方回答后，它会自动离开收件箱。",
+  'inbox.bot': "机器人",
+  'inbox.kind.routine': "未能启动",
+  'inbox.kind.look': "建议",
+  'inbox.kind.item': "工作项",
+  'inbox.kind.task': "任务",
+  'inbox.keys.title': "收件箱",
+  'inbox.keys.move': "下一行或上一行",
+  'inbox.keys.ends': "第一行或最后一行",
+  'inbox.keys.open': "打开回答它的地方",
+  'inbox.keys.read': "已读或未读",
+  'inbox.keys.archive': "归档",
+  'inbox.keys.pick': "选择（Shift 选择范围）",
+  'inbox.keys.dropPicks': "取消选择，或关闭",
+  'inbox.keys.markAllRead': "全部标为已读",
 
   // Command palette
   'palette.placeholder': '输入命令...',
@@ -768,7 +792,7 @@ export const zh = {
   'palette.cmd.splitDown': '向下分割',
   'palette.cmd.stashPane': '收起面板（会话继续运行）',
   'palette.cmd.balanceLayout': '均分布局（等宽列与等高行）',
-  'palette.cmd.showNotifications': '显示通知',
+  'palette.cmd.showNotifications': "显示收件箱",
   'palette.cmd.openSettings': '打开设置',
   'palette.cmd.openBrowser': '打开浏览器',
   'palette.cmd.saveLayout': '将当前布局保存为模板',
@@ -1377,7 +1401,7 @@ export const zh = {
   'settings.sc.closePane': '关闭分割面板',
   'settings.sc.searchTerminal': '在终端中搜索',
   'settings.sc.commandPalette': '命令面板',
-  'settings.sc.toggleNotifications': '切换通知面板',
+  'settings.sc.toggleNotifications': "切换收件箱",
   'settings.sc.richInput': '切换富文本输入',
   'settings.sc.viCopyMode': 'Vi 复制模式',
   'settings.sc.renameWorkspace': '重命名工作区',

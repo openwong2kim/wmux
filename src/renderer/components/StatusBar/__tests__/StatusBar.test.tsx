@@ -96,20 +96,20 @@ describe('formatBellContent (DESIGN D8 — 999+ clipping)', () => {
 
 describe('formatBellAriaLabel (singular/plural)', () => {
   it('uses singular "notification" when N=1', () => {
-    expect(formatBellAriaLabel(1)).toBe('1 unread notification, click to open panel');
+    expect(formatBellAriaLabel(1)).toBe('1 unread notification, click to open the inbox');
   });
 
   it('uses plural "notifications" when N=0', () => {
     // Defensive: even though the bell hides at 0, the label is still well-formed.
-    expect(formatBellAriaLabel(0)).toBe('0 unread notifications, click to open panel');
+    expect(formatBellAriaLabel(0)).toBe('0 unread notifications, click to open the inbox');
   });
 
   it('uses plural "notifications" when N=2', () => {
-    expect(formatBellAriaLabel(2)).toBe('2 unread notifications, click to open panel');
+    expect(formatBellAriaLabel(2)).toBe('2 unread notifications, click to open the inbox');
   });
 
   it('uses plural "notifications" when N=999', () => {
-    expect(formatBellAriaLabel(999)).toBe('999 unread notifications, click to open panel');
+    expect(formatBellAriaLabel(999)).toBe('999 unread notifications, click to open the inbox');
   });
 });
 
@@ -229,19 +229,19 @@ describe('NotificationBellBadgeView', () => {
 
   it('T4a: aria-label uses singular "notification" when N=1', () => {
     const html = renderBell({ unreadCount: 1 });
-    expect(html).toContain('aria-label="1 unread notification, click to open panel"');
+    expect(html).toContain('aria-label="1 unread notification, click to open the inbox"');
   });
 
   it('T4b: aria-label uses plural "notifications" when N=2', () => {
     const html = renderBell({ unreadCount: 2 });
-    expect(html).toContain('aria-label="2 unread notifications, click to open panel"');
+    expect(html).toContain('aria-label="2 unread notifications, click to open the inbox"');
   });
 
   it('T4c: aria-label reflects the clipped count source (still uses raw N, not 999)', () => {
     const html = renderBell({ unreadCount: 5000 });
     // Visible text is clipped to 999+, but the accessible label conveys the
     // truthful count to screen readers (DESIGN D8 — a11y > visual clip).
-    expect(html).toContain('aria-label="5000 unread notifications, click to open panel"');
+    expect(html).toContain('aria-label="5000 unread notifications, click to open the inbox"');
   });
 
   it('renders as a native <button> element (delivers keyboard activation for T6/T7)', () => {
@@ -284,7 +284,7 @@ describe('NotificationBellBadgeView', () => {
 
   it('includes a title attribute mirroring the aria-label (mouse-hover tooltip)', () => {
     const html = renderBell({ unreadCount: 3 });
-    expect(html).toContain('title="3 unread notifications, click to open panel"');
+    expect(html).toContain('title="3 unread notifications, click to open the inbox"');
   });
 });
 

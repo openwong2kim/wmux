@@ -165,11 +165,11 @@ describe('NotificationPanel pinned security notices: focus, empty state, names',
     expect(document.activeElement).toBe(button(pinned('s2'), 'Got it'));
   });
 
-  it('does not say "No notifications" while a notice is pinned', () => {
+  it('does not say the inbox is empty while a notice is pinned', () => {
     act(() => useStore.setState({ notifications: [] }));
-    expect(host.textContent).not.toContain('No notifications');
+    expect(host.textContent).not.toContain('Nothing in your inbox');
     act(() => useStore.setState({ securityNotices: [] }));
-    expect(host.textContent).toContain('No notifications');
+    expect(host.textContent).toContain('Nothing in your inbox');
   });
 
   it('each notice\'s buttons are described by that notice\'s title', () => {

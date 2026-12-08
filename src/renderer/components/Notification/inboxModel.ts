@@ -1,0 +1,125 @@
+// Adapted from stablyai/orca@f44bf463 (src/renderer/src/components/activity/inbox/activity-inbox-opened.ts), MIT
+// Changed: only the opened row that lingers (groupInbox); it lingers for the
+// panel's visit, and only a to-do that left.
+//
+// ─── The Inbox's rows: notifications, bot items and A2A tasks, one list ────
+//
+// Three sources meet here, all pure:
+// - notifications (notificationSlice): news, with their own `read`;
+// - what main gathers for the owner (shared/inbox.ts, INBOX_LIST): bot
+//   to-dos and bot news, with the owner's marks applied;
+// - A2A tasks waiting on input (a2aSlice): to-dos, the renderer's own
+//   source; main keeps only their marks (`a2a:` keys).
+// A to-do is answered where it lives: it is never read, unread, archived
+// or picked here, and it leaves once its source closes it.
+import type { Notification, Task } from '../../../shared/types';
+import {
+  INBOX_LIMITS, inboxKey, inboxMarkState,
+  type InboxMark, type InboxMarkPatch, type InboxRow,
+} from '../../../shared/inbox';
+
+interface EntryBase {
+  key: string;
+  todo: boolean;
+  read: boolean;
+  at: number;
+  /** An opened to-do that has since left: it lingers, muted, for the visit. */
+  gone?: true;
+}
+
+export type InboxEntry =
+  | (EntryBase & { source: 'notification'; notif: Notification })
+  | (EntryBase & { source: 'bot'; row: InboxRow })
+  | (EntryBase & { source: 'a2a'; task: Task; sig: string });
+
+export const notifKey = (id: string): string => `notif:${id}`;
+
+export function notificationEntry(notif: Notification): InboxEntry {
+  return { source: 'notification', key: notifKey(notif.id), todo: false, read: notif.read, at: notif.timestamp, notif };
+}
+
+/** A row from main; a snoozed one is not listed (the Snoozed fold is not
+ *  drawn yet). */
+export function botEntries(rows: readonly InboxRow[]): InboxEntry[] {
+  return rows.filter((r) => !r.snoozed).map((row) => ({ source: 'bot', key: row.key, todo: row.todo, read: row.read, at: row.at, row }));
+}
+
+/** An A2A task's state signature, for "until it changes". */
+export function a2aSig(task: Task): string {
+  return `${task.status.state}:${task.status.timestamp}`.slice(0, INBOX_LIMITS.SIG_MAX);
+}
+
+/**
+ * The A2A tasks that wait on this desktop's owner: in `input-required`,
+ * neither a task another host sent here (`metadata.remote`: that host
+ * answers) nor a channel mention (agents answer those). A task the owner
+ * snoozed (a mark main keeps) is not listed. Pure.
+ */
+export function a2aEntries(
+  tasks: Readonly<Record<string, Task>>,
+  marks: Readonly<Record<string, InboxMark>>,
+  now: number,
+  isChannelMention: (taskId: string) => boolean,
+): InboxEntry[] {
+  const out: InboxEntry[] = [];
+  for (const task of Object.values(tasks)) {
+    if (task.status.state !== 'input-required' || task.metadata.remote || isChannelMention(task.id)) continue;
+    const key = inboxKey.a2a(task.id);
+    const sig = a2aSig(task);
+    const at = Date.parse(task.status.timestamp) || Date.parse(task.metadata.updatedAt) || 0;
+    if (inboxMarkState({ todo: true, at, sig }, marks[key], now).snoozed) continue;
+    out.push({ source: 'a2a', key, todo: true, read: false, at, task, sig });
+  }
+  return out;
+}
+
+/** The text of a task's status message (what it asks), or ''. Pure. */
+export function a2aQuestion(task: Task): string {
+  const parts = task.status.message?.parts ?? [];
+  return parts.map((p) => (p.kind === 'text' ? p.text : '')).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The visit's rows in two groups, in the order given: Needs you (to-dos),
+ * then everything else. The last opened to-do, once it has left the list,
+ * stays at the end of Needs you, marked gone, until the panel closes or
+ * another row opens. Pure.
+ */
+export function groupInbox(ordered: readonly InboxEntry[], opened: InboxEntry | null): { todos: InboxEntry[]; news: InboxEntry[] } {
+  const todos = ordered.filter((e) => e.todo);
+  const news = ordered.filter((e) => !e.todo);
+  if (opened && opened.todo && !ordered.some((e) => e.key === opened.key)) todos.push({ ...opened, gone: true });
+  return { todos, news };
+}
+
+export type InboxBulkOp = 'read' | 'unread' | 'archive';
+
+/**
+ * What a bulk action does to the picked rows: the notifications it touches
+ * (by id) and the mark patches for main, in calls of at most PATCH_MAX.
+ * To-dos, and rows that have gone, are skipped. Pure.
+ */
+export function inboxBulkPlan(entries: readonly InboxEntry[], picked: ReadonlySet<string>, op: InboxBulkOp): { notifIds: string[]; patches: InboxMarkPatch[][] } {
+  const notifIds: string[] = [];
+  const flat: InboxMarkPatch[] = [];
+  for (const e of entries) {
+    if (!picked.has(e.key) || e.todo || e.gone) continue;
+    if (op === 'read' && e.read) continue;
+    if (op === 'unread' && !e.read) continue;
+    if (e.source === 'notification') notifIds.push(e.notif.id);
+    else if (e.source === 'bot') flat.push({ key: e.key, op });
+  }
+  const patches: InboxMarkPatch[][] = [];
+  for (let i = 0; i < flat.length; i += INBOX_LIMITS.PATCH_MAX) patches.push(flat.slice(i, i + INBOX_LIMITS.PATCH_MAX));
+  return { notifIds, patches };
+}
+
+/** The i18n key of a bot row's kind word: a card says its kind as the
+ *  chat does (room.kind.*). */
+export function botKindKey(row: Pick<InboxRow, 'kind' | 'cardKind'>): string {
+  if (row.kind === 'routine') return 'inbox.kind.routine';
+  if (row.kind === 'look') return 'inbox.kind.look';
+  if (row.kind === 'item') return 'inbox.kind.item';
+  if (row.kind === 'a2a') return 'inbox.kind.task';
+  return row.cardKind ? `room.kind.${row.cardKind}` : 'room.kind.question';
+}

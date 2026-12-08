@@ -83,10 +83,33 @@ export function buildShortcuts(platform: string | undefined): CheatSheetEntry[] 
   ];
 }
 
+/**
+ * The Inbox's row keys (useInboxKeyboard): bare letters that act only while
+ * a row of the open Inbox has focus, so they are not rebindable globals and
+ * not in the keymap. Pure.
+ */
+export function buildInboxKeys(platform: string | undefined): CheatSheetEntry[] {
+  const shift = platform === 'darwin' ? '⇧' : 'Shift+';
+  return [
+    { label: 'inbox.keys.move', combo: 'J / K' },
+    { label: 'inbox.keys.ends', combo: 'Home / End' },
+    { label: 'inbox.keys.open', combo: 'Enter' },
+    { label: 'inbox.keys.read', combo: 'U' },
+    { label: 'inbox.keys.archive', combo: 'E' },
+    { label: 'inbox.keys.pick', combo: 'X' },
+    { label: 'inbox.keys.dropPicks', combo: 'Esc' },
+    { label: 'inbox.keys.markAllRead', combo: `${shift}Esc` },
+  ];
+}
+
 // ─── Presentational view ────────────────────────────────────────────────────
 
 export interface KeyboardCheatSheetViewProps {
   shortcuts: CheatSheetEntry[];
+  /** The Inbox's row keys, a group of their own under the shortcuts. */
+  inboxKeys?: CheatSheetEntry[];
+  /** That group's title (already translated). */
+  inboxTitle?: string;
   /** Title text (already translated). */
   title: string;
   /** Close button aria-label (already translated). */
@@ -104,6 +127,8 @@ export interface KeyboardCheatSheetViewProps {
 
 export function KeyboardCheatSheetView({
   shortcuts,
+  inboxKeys,
+  inboxTitle,
   title,
   dismissLabel,
   progress,
@@ -115,6 +140,30 @@ export function KeyboardCheatSheetView({
   translateLabel,
 }: KeyboardCheatSheetViewProps) {
   const clamped = Math.max(0, Math.min(1, progress));
+  const hasInbox = !!inboxKeys && inboxKeys.length > 0;
+  const renderEntry = (entry: CheatSheetEntry) => (
+    <li key={`${entry.label}-${entry.combo}`} className="flex items-center justify-between gap-3">
+      <span className="truncate text-[13px] leading-5">{entry.literal ? entry.label : translateLabel(entry.label)}</span>
+      <kbd className="ui-kbd" data-testid={`combo-${entry.label}`}>
+        {entry.combo}
+      </kbd>
+    </li>
+  );
+  // Inside the last section, so that section stays the popover's last child
+  // and its bottom inset collapses; absolute, so it still spans the card's
+  // bottom edge.
+  const progressBar = (
+    <div
+      aria-hidden="true"
+      className="absolute bottom-0 left-0 h-[2px]"
+      style={{
+        width: `${clamped * 100}%`,
+        backgroundColor: 'color-mix(in srgb, var(--text-main) 22%, transparent)',
+        transition: 'width 100ms linear',
+      }}
+      data-testid="keyboard-cheat-sheet-progress"
+    />
+  );
   return (
     <Popover
       role="region"
@@ -142,29 +191,18 @@ export function KeyboardCheatSheetView({
         }
       >
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="keyboard-cheat-sheet-list">
-          {shortcuts.map((entry) => (
-            <li key={`${entry.label}-${entry.combo}`} className="flex items-center justify-between gap-3">
-              <span className="truncate text-[13px] leading-5">{entry.literal ? entry.label : translateLabel(entry.label)}</span>
-              <kbd className="ui-kbd" data-testid={`combo-${entry.label}`}>
-                {entry.combo}
-              </kbd>
-            </li>
-          ))}
+          {shortcuts.map(renderEntry)}
         </ul>
-        {/* Inside the last section, so that section stays the popover's last
-            child and its bottom inset collapses; absolute, so it still spans
-            the card's bottom edge. */}
-        <div
-          aria-hidden="true"
-          className="absolute bottom-0 left-0 h-[2px]"
-          style={{
-            width: `${clamped * 100}%`,
-            backgroundColor: 'color-mix(in srgb, var(--text-main) 22%, transparent)',
-            transition: 'width 100ms linear',
-          }}
-          data-testid="keyboard-cheat-sheet-progress"
-        />
+        {!hasInbox && progressBar}
       </PopoverSection>
+      {hasInbox && (
+        <PopoverSection title={inboxTitle} data-testid="keyboard-cheat-sheet-inbox">
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="keyboard-cheat-sheet-inbox-list">
+            {inboxKeys.map(renderEntry)}
+          </ul>
+          {progressBar}
+        </PopoverSection>
+      )}
     </Popover>
   );
 }
@@ -198,6 +236,7 @@ export default function KeyboardCheatSheet() {
   }, []);
 
   const shortcuts = useMemo(() => buildShortcuts(platform), [platform]);
+  const inboxKeys = useMemo(() => buildInboxKeys(platform), [platform]);
 
   // When the prefix `?` action fires, reset local state so a previously
   // expired/hidden overlay re-renders with a fresh 30s countdown.
@@ -293,6 +332,8 @@ export default function KeyboardCheatSheet() {
   return (
     <KeyboardCheatSheetView
       shortcuts={shortcuts}
+      inboxKeys={inboxKeys}
+      inboxTitle={t('inbox.keys.title')}
       title={t('cheatSheet.title')}
       dismissLabel={t('cheatSheet.dismiss')}
       progress={progress}
