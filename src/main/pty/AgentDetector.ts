@@ -1312,6 +1312,65 @@ export function drawsCodexBanner(chunk: string): boolean {
   });
 }
 
+/**
+ * Whether some candidate line of `text` may hold "grok" once stripped, which
+ * every isGrokChrome match needs. visibleChrome only turns characters into
+ * spaces and collapses them, so the four letters (ASCII, any case, as the
+ * gate's /i regexes read them) are adjacent once a line is stripped. The
+ * line is stripped twice (isGrokChrome, then visibleChrome), so a gap
+ * between two letters may be several escapes, nested. Each pass removes
+ * matches that start with ESC, so a gap starts with ESC, and a candidate
+ * line holds no CR or LF. This walk accepts any gap of that shape: a
+ * superset, so it never says no to text the gate would match. It reads each
+ * character once, with the few states the four letters need, so an
+ * unterminated escape cannot make it rescan the text. It lets checkGates
+ * skip splitting and normalizing every line of every read that cannot be
+ * Grok's.
+ */
+const GROK_LETTERS = [0x67, 0x72, 0x6f, 0x6b]; // g r o k
+const GROK_START_G = /g/gi;
+export function mayDrawGrokChrome(text: string): boolean {
+  if (!text.includes('\x1b')) return /grok/i.test(text);
+  // Bit s: s letters matched, right after the last one. Bit 4 + s: s
+  // letters matched, inside a gap after them.
+  let states = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (states === 0) {
+      // Nothing matched yet: only the next g can start a match.
+      GROK_START_G.lastIndex = i;
+      if (!GROK_START_G.test(text)) return false;
+      i = GROK_START_G.lastIndex - 1;
+    }
+    const c = text.charCodeAt(i);
+    const lower = c >= 0x41 && c <= 0x5a ? c + 0x20 : c;
+    let next = 0;
+    if (lower === GROK_LETTERS[0]) next |= 1 << 1;
+    if (states !== 0) {
+      if (c === 0x0d || c === 0x0a) {
+        // A row break ends every gap; a candidate line holds none.
+      } else {
+        for (let s = 1; s <= 3; s++) {
+          const after = (states >> s) & 1;
+          const inGap = (states >> (4 + s)) & 1;
+          if (!after && !inGap) continue;
+          if (lower === GROK_LETTERS[s]) {
+            if (s === 3) return true;
+            next |= 1 << (s + 1);
+          }
+          if (inGap || c === 0x1b) next |= 1 << (4 + s);
+        }
+      }
+    }
+    states = next;
+  }
+  return false;
+}
+
+/** Whether a candidate line of `text` is Grok's chrome (checkGates' Grok gate). */
+export function drawsGrokChrome(text: string): boolean {
+  return candidateLines(text).some(isGrokChrome);
+}
+
 function isGrokChrome(line: string): boolean {
   const stripped = stripAnsi(line);
   const v = visibleChrome(stripped);
@@ -2311,7 +2370,7 @@ export class AgentDetector {
         : ap.slug === 'claude'
           ? this.claudeBannerSeen && this.claudePromptSeen
           : ap.slug === 'grok'
-            ? candidateLines(clean).some(isGrokChrome)
+            ? mayDrawGrokChrome(clean) && drawsGrokChrome(clean)
             : ap.slug === 'codex'
               ? !blockedTakeover && ap.gate.test(clean) && candidateLines(clean).some(isCodexChrome)
               : !blockedTakeover && ap.gate.test(clean)
