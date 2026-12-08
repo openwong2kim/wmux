@@ -978,13 +978,15 @@ export class RoomWriter {
     return true;
   }
 
-  /** Change an open card's state (same id and seq). Null when there is no
-   *  such card or it already has that state. */
-  setState(workspaceId: string, id: string, next: 'open' | 'resolved'): RoomCard | null {
+  /** Change an open card's state (same id and seq); `undefined` takes the
+   *  state off again (a card written with none). Null when there is no such
+   *  card, it already has that state, or the write failed. */
+  setState(workspaceId: string, id: string, next: 'open' | 'resolved' | undefined): RoomCard | null {
     const state = this.room(workspaceId);
     const cur = state?.byId.get(id);
     if (!state || !cur || cur.state === next) return null;
-    const card: RoomCard = { ...cur, state: next };
+    const { state: _was, ...rest } = cur;
+    const card: RoomCard = next ? { ...rest, state: next } : rest;
     if (!this.writeLine(workspaceId, state, card)) return null;
     state.byId.set(id, card);
     const idx = state.cards.findIndex((c) => c.id === id);

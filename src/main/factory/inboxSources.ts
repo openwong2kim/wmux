@@ -30,7 +30,7 @@
 
 import type { BotProfile } from '../../shared/bot';
 import type { LookSuggestion } from '../../shared/botLookAround';
-import { ROUTINE_NOT_STARTED_TITLE } from '../../shared/botRoutine';
+import { isNotStartedCard } from '../../shared/botRoutine';
 import { WORK_ITEM_STALE_DAYS, workItemStale, type WorkItem } from '../../shared/botWorkItem';
 import { livePlanIds, waitsOnOwner } from '../../shared/botsWork';
 import { INBOX_LIMITS, inboxKey, type InboxItem, type InboxItemKind } from '../../shared/inbox';
@@ -52,13 +52,7 @@ export interface InboxSourcePorts {
   now(): number;
 }
 
-/** A routine's "Couldn't start" card (RoutineStore.couldNotStart). Pure. */
-export function isNotStartedCard(c: RoomCard): boolean {
-  return c.kind === 'routine'
-    && c.actor.kind === 'system'
-    && typeof c.refs?.routineId === 'string'
-    && (c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.first) || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.again));
-}
+export { isNotStartedCard };
 
 const clip = (s: string): string => (s.length > INBOX_LIMITS.TITLE_MAX ? `${s.slice(0, INBOX_LIMITS.TITLE_MAX - 1)}…` : s);
 
@@ -118,7 +112,8 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
         });
         continue;
       }
-      if (!isNotStartedCard(c) || now - c.at > INBOX_LIMITS.NEWS_MAX_AGE_MS) continue;
+      // Run again on the card resolves it: the owner has answered it.
+      if (!isNotStartedCard(c) || c.state === 'resolved' || now - c.at > INBOX_LIMITS.NEWS_MAX_AGE_MS) continue;
       const botId = c.refs?.botId;
       if (typeof botId !== 'string' || !botIds.has(botId)) continue;
       out.push({

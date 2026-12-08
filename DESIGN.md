@@ -930,6 +930,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   itself); a refusal shows its plain sentences (never the reason codes); a
   line main wrote names a bot without a role tag ("Wmux Dev", not "Wmux Dev
   (lead)").
+- **A routine that couldn't start:** its "Couldn't start" card takes one
+  secondary **Run again** under the text, the owner's Run now for that
+  routine. Once the run is queued the button gives way to a muted "Ran
+  again" line, so the card reads as done and takes no second use; a refusal
+  shows main's reason in red under the button. A Bots conversation shown
+  read-only (the bots are off) does not draw the button.
 - **Working rail (owner decision 2026-10-14):** what is happening now sits
   in one rail right above the composer, never at the end of the history.
   Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>
@@ -2877,6 +2883,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-04 | Owner direction: the chat view's reading type is set once as `--cv2-*` tokens (Typography › Chat view reading type): a 22px prose line, 12px between paragraphs, 4px between list items, headings 18 / 16 / 15px, 32px above each prompt, a roomier prompt bubble (8px 14px, at most 80%), code blocks at 12.5px with 14px / 12px padding and a 10px radius, inline code 12.5px, tables 13px. Supersedes the 2026-11-25 row's "headings 16 and 14, code 13" | The transcript ran list items together, set a level-two heading at the body size, packed code tightly and left little room between turns. Tokens keep the sizes in one place, so a later tune changes one line |
 | 2026-12-07 | Look around: a row group in a bot's settings › Work and a Suggestions strip above its chat's working rail, with a muted line under the composer while a started suggestion's words are in it (Components › Bots) | New surfaces in the existing grammar (the 140px-label rows, the rail's padding, `--line` bordered rows); text only, colour still carries state only |
 | 2026-12-08 | Owner decision (option A): a bot routine in Schedules selects into a detail pane with Run now, Pause or Resume and Delete (with the schedule's delete confirm); the profile's routine lines open it. Amends "nothing here edits them" (Schedules › Bot routines) | The owner needs to stop, run or remove a bot's routine without asking the bot in chat. The detail pane is the existing schedule grammar, so there is no new surface and no actions crammed into the 300px list |
+| 2026-12-08 | A routine's "Couldn't start" card gains one secondary Run again; once used the card reads "Ran again" and takes no second use (Components › Bots) | The owner sees why a routine did not run on the card itself, and the card is where they act on it. One use per card, recorded by main on the card, keeps a stale view from starting the routine twice |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 
 ### Desktop conversation view

@@ -2650,6 +2650,8 @@ export const pl = {
   'room.approval.always': "Zawsze zezwalaj",
   'room.approval.alwaysTitle': 'Zatwierdź i pozwól, by kolejne prośby tego bota o scalenie w tym repozytorium przechodziły bez ponownego pytania (niezależnie od tego, czyj worker napisał PR) — tylko to, co scaliłoby automatyczne scalanie (zaliczenie weryfikatora na głowie, zielone CI, zaufany autor), do dziennego limitu',
   'room.approval.undo': "Cofnij",
+  'room.routine.runAgain': "Uruchom ponownie",
+  'room.routine.ranAgain': "Uruchomiono ponownie",
   'room.approval.mergingIn': "Scalanie za {seconds} s",
   'room.approval.merging': "Scalanie…",
   'room.approval.actIn': "Wykonanie za {seconds} s",

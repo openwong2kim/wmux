@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import { WAKE_LIMITS } from '../../../shared/wake';
+import type { RoomCard } from '../../../shared/room';
 import type { RoomCardInput } from '../roomWriter';
 import { ONCE_GRACE_MS, RoutineStore, routinesPath } from '../routines';
 import { WakeQueue, onWakeDropped, wakeQueuePath } from '../wakeQueue';
@@ -185,5 +186,130 @@ describe("a routine wake that couldn't start", () => {
     const cards = r.cards.filter((c) => c.refs?.routineId === id && /^Couldn't/.test(c.title));
     expect(cards).toEqual([expect.objectContaining({ title: "Couldn't run again: Check PRs" })]);
     expect(cards[0].body).toMatch(/earlier try failed/);
+  });
+});
+
+describe('Run again on a "Couldn\'t start" card', () => {
+  /** The rig, with a room that keeps the cards it is given (id = c-<n>). */
+  function cardRig() {
+    const cards: RoomCard[] = [];
+    const io = { failWrite: false };
+    const queue = new WakeQueue(wakeQueuePath(dir), { now: () => clock });
+    const store = new RoutineStore({
+      file: routinesPath(dir),
+      now: () => clock,
+      bots: () => ({ get: (id: string) => (id === A ? profile() : null) }),
+      wakes: () => queue,
+      factLog: () => null,
+      rooms: () => ({
+        append: (c) => {
+          const card = { ...c, version: 1, id: `c-${cards.length + 1}`, seq: cards.length + 1, at: clock, threadId: c.threadId ?? 'general' } as RoomCard;
+          cards.push(card);
+          return card;
+        },
+        get: (ws, id) => cards.find((c) => c.workspaceId === ws && c.id === id) ?? null,
+        setState: (ws, id, next) => {
+          const i = cards.findIndex((c) => c.workspaceId === ws && c.id === id);
+          if (io.failWrite || i < 0 || cards[i].state === next) return null;
+          cards[i] = { ...cards[i], state: next };
+          return cards[i];
+        },
+      }),
+      factoryEnabled: () => true,
+      setTimer: () => 0,
+      clearTimer: () => undefined,
+      log: () => undefined,
+    });
+    store.load();
+    const off = onWakeDropped((item) => store.couldNotStart(item));
+    cleanups.push(off, () => store.flush().catch(() => undefined), () => queue.flush().catch(() => undefined));
+    const make = (title = 'Check PRs') => {
+      const r = store.set({ botId: A, workspaceId: 'ws-1' }, { title, prompt: 'Read the open PRs.', schedule: { kind: 'interval', everyMs: HOUR } });
+      if (!r.ok) throw new Error(r.message);
+      return r.routine.id;
+    };
+    /** One routine whose run the queue dropped for waiting too long: its card. */
+    const dropped = (id: string) => {
+      expect(store.runNow(A, id)).toMatchObject({ ok: true });
+      clock += WAKE_LIMITS.FACT_TTL_MS + 1;
+      expect(queue.next(A)).toBeNull();
+      const card = cards.find((c) => c.title.startsWith("Couldn't start") && c.refs?.routineId === id);
+      if (!card) throw new Error('no card');
+      return card;
+    };
+    const live = (id: string) => queue.list({ botId: A, states: ['queued', 'parked', 'running'] }).filter((w) => w.reason.kind === 'routine' && w.reason.routineId === id);
+    return { store, cards, make, dropped, live, queue, io };
+  }
+
+  it('runs the routine once and resolves the card; a second Run again on it is refused', () => {
+    const r = cardRig();
+    const id = r.make();
+    const card = r.dropped(id);
+    expect(card.state).toBeUndefined();
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id })).toMatchObject({ ok: true });
+    expect(r.live(id)).toHaveLength(1);
+    expect(r.cards.find((c) => c.id === card.id)?.state).toBe('resolved');
+    // That run finished: the card is still used up.
+    clock += 1;
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id })).toMatchObject({ ok: false, code: 'already_done' });
+  });
+
+  it('is refused for a card that is not that routine\'s "Couldn\'t start" card, and queues nothing', () => {
+    const r = cardRig();
+    const id = r.make();
+    const other = r.make('Other');
+    const card = r.dropped(id);
+    for (const [routineId, botId, ref] of [
+      [other, A, { workspaceId: 'ws-1', cardId: card.id }],
+      [id, 'bot-0000000b', { workspaceId: 'ws-1', cardId: card.id }],
+      [id, A, { workspaceId: 'ws-2', cardId: card.id }],
+      [id, A, { workspaceId: 'ws-1', cardId: 'c-missing' }],
+    ] as const) {
+      expect(r.store.runAgainFromCard(botId, routineId, ref)).toMatchObject({ ok: false, code: 'invalid_argument' });
+    }
+    // A routine's other cards (Set, Paused, …) are not this card.
+    r.cards.push({ ...card, id: 'c-set', title: 'Set: Check PRs' });
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: 'c-set' })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(r.live(id)).toHaveLength(0);
+    expect(r.live(other)).toHaveLength(0);
+    expect(r.cards.find((c) => c.id === card.id)?.state).toBeUndefined();
+  });
+
+  it('a refused run leaves the card usable', () => {
+    const r = cardRig();
+    const id = r.make();
+    const card = r.dropped(id);
+    expect(r.store.pause({ kind: 'owner' }, id, true)).toMatchObject({ ok: true });
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(r.cards.find((c) => c.id === card.id)?.state).toBeUndefined();
+    expect(r.store.pause({ kind: 'owner' }, id, false)).toMatchObject({ ok: true });
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id })).toMatchObject({ ok: true });
+  });
+
+  it('a Run again refused by a full queue says so, leaves the card unused and posts no second card', () => {
+    const r = cardRig();
+    const id = r.make();
+    const card = r.dropped(id);
+    for (let n = 0; n < WAKE_LIMITS.PER_BOT_QUEUE_CAP; n++) {
+      r.queue.enqueue({ botId: A, workspaceId: 'ws-1', reason: { kind: 'human', text: `m${n}`, source: 'desktop', clientMessageId: `m-${n}` }, priority: 0 });
+    }
+    const before = r.cards.length;
+    const res = r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id });
+    expect(res).toMatchObject({ ok: false, message: expect.stringMatching(/queue may be full/) });
+    expect(r.cards.length).toBe(before);
+    expect(r.cards.find((c) => c.id === card.id)?.state).toBeUndefined();
+    expect(r.live(id)).toHaveLength(0);
+  });
+
+  it('a card whose used mark cannot be written starts no run', () => {
+    const r = cardRig();
+    const id = r.make();
+    const card = r.dropped(id);
+    r.io.failWrite = true;
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id })).toMatchObject({ ok: false, code: 'not_started' });
+    expect(r.live(id)).toHaveLength(0);
+    r.io.failWrite = false;
+    expect(r.store.runAgainFromCard(A, id, { workspaceId: 'ws-1', cardId: card.id })).toMatchObject({ ok: true });
+    expect(r.live(id)).toHaveLength(1);
   });
 });

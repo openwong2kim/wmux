@@ -134,6 +134,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/factory/morningReport.ts#buildMorningData': { kind: 'guest-skip', why: 'skips guest workspaces\' rooms' },
   'src/main/factory/ownerAsked.ts#ownerCardProof': { kind: 'one-workspace', why: 'the owner card the wake names, in the wake\'s own room and thread' },
   'src/main/factory/roomWriter.ts#wakeReplyTo': { kind: 'one-workspace', why: 'a card of the poster\'s own room' },
+  'src/main/factory/routines.ts#RoutineStore.runAgainFromCard': { kind: 'owner', why: 'the owner\'s Run again names one card, which must be that routine\'s own "Couldn\'t start" card' },
   'src/main/ipc/handlers/guestBots.handler.ts#registerGuestBotHandlers': { kind: 'owner', why: 'the owner adding a guest reads the conversation\'s last seq' },
   'src/main/ipc/handlers/room.handler.ts#cardFile': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/ipc/handlers/room.handler.ts#registerRoomIpcHandlers': { kind: 'owner', why: 'the owner\'s room view' },
