@@ -13,6 +13,7 @@
 // them the bot's workers still waiting for an agent slot, and on an ended
 // task whether its stopped worker can be resumed.
 
+import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
 import { BOT_TASK_SUMMARY_MAX, botTaskStage, type BotTaskPr, type BotTaskView } from '../../shared/botTask';
@@ -250,4 +251,24 @@ export function setBotTaskSources(next: BotTaskSources | null): void {
 
 export function getBotTaskSources(): BotTaskSources | null {
   return sources;
+}
+
+/** Each named task's pull request, from the repository facts main holds
+ *  (no GitHub call). A task with none known is left out. */
+export async function liveTaskPrs(bot: BotProfile, taskIds: readonly string[]): Promise<Map<string, BotTaskPr>> {
+  const out = new Map<string, BotTaskPr>();
+  const sources = getBotTaskSources();
+  if (!sources || taskIds.length === 0) return out;
+  try {
+    const want = new Set(taskIds);
+    const rows = sources.rows().filter((r) => want.has(r.id));
+    const branches = await sources.branches(rows);
+    const index = indexPrFacts(sources.prFacts());
+    for (const r of rows) {
+      // The repository the task started in, whatever the bot's is now.
+      const pr = prOfBranch(index, r.dispatch?.repoKey ?? bot.repo?.repoKey, branches.get(r.id));
+      if (pr) out.set(r.id, pr);
+    }
+  } catch { /* no pull requests shown */ }
+  return out;
 }

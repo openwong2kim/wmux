@@ -16,7 +16,9 @@ registerToolModule({
         waiting_on: z.string().max(WORK_ITEM_LIMITS.waitingOnChars).optional(),
         status: z.enum(WORK_ITEM_STATUSES).optional(),
         link: z.object({ kind: z.enum(['task', 'workflow', 'ask']), id: z.string().max(WORK_ITEM_LIMITS.linkIdChars) }).optional(),
-      }, async ({ action, n, title, done_means, note, waiting_on, status, link }) => ({
+        force: z.boolean().optional().describe('Close as done while a linked worker runs or its PR is open; needs reason.'),
+        reason: z.string().max(WORK_ITEM_LIMITS.reasonChars).optional(),
+      }, async ({ action, n, title, done_means, note, waiting_on, status, link, force, reason }) => ({
         ...(await deps.callRpc(WORK_ITEM_RPC, {
           action,
           ...(n !== undefined ? { n } : {}),
@@ -26,6 +28,8 @@ registerToolModule({
           ...(waiting_on !== undefined ? { waitingOn: waiting_on } : {}),
           ...(status !== undefined ? { status } : {}),
           ...(link !== undefined ? { link } : {}),
+          ...(force !== undefined ? { force } : {}),
+          ...(reason !== undefined ? { reason } : {}),
         })),
       }));
   },

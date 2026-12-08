@@ -10,15 +10,17 @@ import type { RpcContext } from '../../shared/rpc';
 import type { BotProfile } from '../../shared/bot';
 import type { LedgerEntry } from '../../shared/ledger';
 import type { Handoff } from '../../shared/handoff';
+import type { BotTaskPr } from '../../shared/botTask';
 import {
   WORK_ITEM_LIMITS, WORK_ITEM_LINK_KINDS, WORK_ITEM_RPC, WORK_ITEM_STATUSES, isOpenWorkItemStatus, workItemStale,
   type WorkItem, type WorkItemLink, type WorkItemLinkView, type WorkItemStatus, type WorkItemView,
 } from '../../shared/botWorkItem';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import {
-  BotWorkItemStore, botAdd, botLink, botUpdate, prepareFields, reconcileAsks, refuse, setBotWorkItemStore,
-  type AskOpen, type Refusal,
+  BotWorkItemStore, botAdd, botLink, botUpdate, prepareFields, prepareText, reconcileAsks, refuse, setBotWorkItemStore,
+  type AskOpen, type DoneGuard, type OpenWork, type Refusal,
 } from './botWorkItems';
+import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
@@ -43,7 +45,27 @@ export interface WorkItemPorts {
   handoff(id: string): Handoff | null | undefined;
   /** The question card of an ask, once raised. */
   questionCard(handoffId: string): string | null;
+  /** Each linked task's pull request, from the repository facts main holds. */
+  taskPrs?(bot: BotProfile, taskIds: readonly string[]): Promise<Map<string, BotTaskPr>>;
   active(): boolean;
+}
+
+/** The open work of an item's own task links: workers still running (or
+ *  waiting for input) per the ledger, and open pull requests. A link main
+ *  cannot judge (gone, no row, no PR known, a lookup that throws) is left
+ *  out: unknown never blocks. */
+export function openWorkOf(item: WorkItem, bot: Pick<BotProfile, 'id' | 'workspaceId'>, p: Pick<WorkItemPorts, 'rows' | 'workflowOwned' | 'handoff'>, prs: ReadonlyMap<string, BotTaskPr>): OpenWork {
+  const work: OpenWork = { workers: [], prs: [] };
+  let rows: LedgerEntry[] = [];
+  try { rows = p.rows(); } catch { rows = []; }
+  for (const l of item.links) {
+    if (l.kind !== 'task' || !linkOwned(l, bot, p)) continue;
+    const status = rows.find((r) => r.id === l.id)?.status;
+    if (status === 'working' || status === 'input_required') work.workers.push(l.id);
+    const pr = prs.get(l.id);
+    if (pr?.state === 'open' && !work.prs.includes(pr.number)) work.prs.push(pr.number);
+  }
+  return work;
 }
 
 /** Read/write ownership is the token-bound bot of its own workspace. */
@@ -156,7 +178,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     const used = writes.get(turn.wakeId) ?? 0;
     if (used >= WORK_ITEM_LIMITS.writesPerWake) return refuse('RESOURCE_EXHAUSTED', `at most ${WORK_ITEM_LIMITS.writesPerWake} work item writes in one wake`);
 
-    const writesText = action === 'add' || TEXT_KEYS.some((k) => params[k] !== undefined);
+    const writesText = action === 'add' || TEXT_KEYS.some((k) => params[k] !== undefined) || params.reason !== undefined;
     if (writesText) {
       const why = workItemTextRefusal(bot.id, p);
       if (why) return refuse('FAILED_PRECONDITION', `work_item: ${why}`);
@@ -170,6 +192,19 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     const n = params.n;
     if (action !== 'add' && (!Number.isSafeInteger(n) || Number(n) < 1)) return refuse('INVALID_ARGUMENT', 'n names the item');
 
+    const closesDone = action === 'close' ? (status ?? 'done') === 'done' : action === 'update' && status === 'done';
+    // force + reason: close as done over open work, the reason kept in the item's history.
+    if (params.force !== undefined && params.force !== true) return refuse('INVALID_ARGUMENT', 'force is true or left out');
+    if (params.reason !== undefined && params.force !== true) return refuse('INVALID_ARGUMENT', 'reason goes with force');
+    let forceReason: string | undefined;
+    if (params.force === true) {
+      if (!closesDone) return refuse('INVALID_ARGUMENT', 'force is only for closing an item as done');
+      if (params.reason === undefined || (typeof params.reason === 'string' && !params.reason.trim())) return refuse('INVALID_ARGUMENT', 'force needs a reason: one line on why the item is done while its work is still open');
+      const r = prepareText(params.reason, WORK_ITEM_LIMITS.reasonChars, 'reason', true);
+      if (!r.ok) return refuse(r.code === 'unsafe' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENT', r.message);
+      forceReason = r.text;
+    }
+
     let link: WorkItemLink | null = null;
     if (action === 'link') {
       link = parseLink(params.link);
@@ -177,6 +212,16 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       if (!linkOwned(link, bot, p)) return refuse('NOT_AUTHORIZED', `no ${link.kind} ${link.id} of yours to link`);
     }
     if (action === 'close' && status !== undefined && status !== 'done' && status !== 'cancelled') return refuse('INVALID_ARGUMENT', 'close with status done or cancelled');
+
+    // A close as done is judged against the item's open work. PR state is
+    // looked up first (it reads the branch cache); ledger state in the write.
+    let guard: DoneGuard | undefined;
+    if (closesDone) {
+      const taskIds = p.store.read(bot.id)?.items.find((i) => i.n === Number(n))?.links.filter((l) => l.kind === 'task').map((l) => l.id) ?? [];
+      let prs = new Map<string, BotTaskPr>();
+      try { prs = await (p.taskPrs ?? (async () => new Map<string, BotTaskPr>()))(bot, taskIds); } catch { prs = new Map(); }
+      guard = { openWork: (item) => openWorkOf(item, bot, p, prs), ...(forceReason ? { forceReason } : {}) };
+    }
 
     writes.set(turn.wakeId, used + 1);
     const result = await p.store.mutate(bot.id, 'bot', (file, at): { ok: true; item: WorkItem } | Refusal => {
@@ -188,8 +233,8 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       }
       if (action === 'add') return botAdd(file, fields.fields, status, at);
       if (action === 'link') return botLink(file, Number(n), link as WorkItemLink, at);
-      if (action === 'close') return botUpdate(file, Number(n), fields.fields, status ?? 'done', askOpen, at);
-      return botUpdate(file, Number(n), fields.fields, status, askOpen, at);
+      if (action === 'close') return botUpdate(file, Number(n), fields.fields, status ?? 'done', askOpen, at, guard);
+      return botUpdate(file, Number(n), fields.fields, status, askOpen, at, guard);
     }, { grows: action === 'add' || action === 'link' || writesText });
     if (!result.ok) return result;
     return { ok: true, item: botItem(itemView((result as { item: WorkItem }).item, bot, p, now())) };
@@ -218,6 +263,7 @@ registerFactoryRpcModule('work-items', (router, deps) => {
     wakeTainted: runningWakeTainted,
     conversationTainted,
     ...liveLinkPorts(),
+    taskPrs: liveTaskPrs,
     active: () => active,
   };
   registerWorkItemRpc(router, ports);

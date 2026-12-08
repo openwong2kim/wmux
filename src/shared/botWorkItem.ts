@@ -23,6 +23,8 @@ export const WORK_ITEM_LIMITS = {
   doneMeansChars: 300,
   noteChars: 1_000,
   waitingOnChars: 120,
+  /** Why the bot closed an item as done over its open work. */
+  reasonChars: 300,
   links: 8,
   linkIdChars: 128,
   /** Bot events kept per item; owner events are kept apart, as many again. */
@@ -57,6 +59,9 @@ export interface WorkItemEvent {
   kind: WorkItemEventKind;
   /** `status`: the new status. */
   status?: WorkItemStatus;
+  /** Set when the bot closed it as done over open work, with its reason. */
+  forced?: true;
+  reason?: string;
 }
 
 export interface WorkItem {

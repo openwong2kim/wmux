@@ -127,10 +127,31 @@ export function prepareFields(p: Record<string, unknown>): { ok: true; fields: B
   return { ok: true, fields };
 }
 
+/** Open work linked to an item, from what main holds: running workers by
+ *  task id, open pull requests by number. Unknown state is left out. */
+export interface OpenWork { workers: string[]; prs: number[] }
+/** How a bot's close as done is judged: its item's open work, and the
+ *  bot's prepared reason when it passed force. */
+export interface DoneGuard { openWork: (item: WorkItem) => OpenWork; forceReason?: string }
+
+/** The refusal for closing as done over open work, naming each link. */
+export function openWorkRefusal(n: number, work: OpenWork): Refusal | null {
+  const parts = [
+    ...work.workers.map((id) => `worker ${id} is running`),
+    ...work.prs.map((pr) => `PR #${pr} is open`),
+  ];
+  if (parts.length === 0) return null;
+  return refuse('open_work', `#${n} still has open work: ${parts.join('; ')}. Finish it, or pass force with a reason.`);
+}
+
 /** Whether moving to `status` is allowed for the bot, given the item's state
  *  after the write. */
-function botStatusRefusal(item: WorkItem, status: WorkItemStatus, askOpen: AskOpen): Refusal | null {
+function botStatusRefusal(item: WorkItem, status: WorkItemStatus, askOpen: AskOpen, guard?: DoneGuard): Refusal | null {
   if (item.cancelledByOwner && isOpenWorkItemStatus(status)) return refuse('not_authorized', 'the owner cancelled this item; you may not reopen it');
+  if (status === 'done' && guard && !guard.forceReason) {
+    const why = openWorkRefusal(item.n, guard.openWork(item));
+    if (why) return why;
+  }
   if (status === 'waiting' && !item.waitingOn) return refuse('invalid', 'waiting needs waitingOn: one line on what it waits for');
   if (status === 'needs_you' && !item.links.some((l) => l.kind === 'ask' && askOpen(l.id) === true)) {
     return refuse('invalid', 'needs_you needs a link to an open question of yours: ask the owner with ask_person, then link it (kind ask, its handoff id)');
@@ -157,7 +178,7 @@ export function botAdd(file: WorkItemsFile, fields: BotTextFields, status: WorkI
   return { ok: true, item };
 }
 
-export function botUpdate(file: WorkItemsFile, n: number, fields: BotTextFields, status: WorkItemStatus | undefined, askOpen: AskOpen, now: number): Done<{ item: WorkItem }> | Refusal {
+export function botUpdate(file: WorkItemsFile, n: number, fields: BotTextFields, status: WorkItemStatus | undefined, askOpen: AskOpen, now: number, guard?: DoneGuard): Done<{ item: WorkItem }> | Refusal {
   const item = file.items.find((i) => i.n === n);
   if (!item) return refuse('not_found', `no work item #${n}`);
   if (!status && Object.keys(fields).length === 0) return refuse('invalid', 'nothing to change');
@@ -176,10 +197,12 @@ export function botUpdate(file: WorkItemsFile, n: number, fields: BotTextFields,
   Object.assign(item, fields);
   if (status) {
     if (!wasOpen && isOpenWorkItemStatus(status) && openCount(file) >= WORK_ITEM_LIMITS.open) return refuse('full', FULL);
-    const why = botStatusRefusal(item, status, askOpen);
+    const why = botStatusRefusal(item, status, askOpen, guard);
     if (why) return why;
+    // A forced close is recorded with its reason only when work was open.
+    const forced = status === 'done' && guard?.forceReason && openWorkRefusal(item.n, guard.openWork(item)) ? guard.forceReason : undefined;
     setStatus(item, status, now);
-    pushEvent(item, { at: now, by: 'bot', kind: 'status', status });
+    pushEvent(item, { at: now, by: 'bot', kind: 'status', status, ...(forced ? { forced: true as const, reason: forced } : {}) });
   } else if (item.status === 'waiting' && !item.waitingOn) {
     return refuse('invalid', 'waiting needs waitingOn');
   }
