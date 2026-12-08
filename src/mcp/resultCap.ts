@@ -230,9 +230,11 @@ function capJsonObject(
  * Cap a result that is a single JSON OBJECT labeled `untrusted: true` (pane
  * text and other data a caller must not take as instructions): the label
  * fields are kept whole, and only the longest other string field is cut,
- * head+tail. When not even an empty field fits, the result is the label alone
- * with a `_truncated` note, with no data at all: the label is never the part
- * a cut drops. Returns null when the text is not such a document.
+ * head+tail. When the bulk is not in that field (arrays of events or rows),
+ * the arrays lose trailing items as capJsonObject cuts them, every other
+ * field kept. Only when neither fits is the result the label alone, with a
+ * `_truncated` note and no data: the label is never the part a cut drops.
+ * Returns null when the text is not such a document.
  */
 function capLabeledObject(
   text: string,
@@ -264,7 +266,10 @@ function capLabeledObject(
     ...(declaresMaxBytes && { raise: `pass maxBytes up to ${MAX_RESULT_CAP_BYTES}` }),
   };
   const labelOnly = JSON.stringify({ ...label, _truncated: { ...note, dropped: 'all data' } }, null, 2);
-  if (field === undefined) return labelOnly;
+  // Bulk held in arrays (events, rows) is trimmed by item, which keeps every
+  // other field, the label included; the label alone is the last resort.
+  const byItems = (): string => capJsonObject(text, capBytes, totalBytes, declaresMaxBytes) ?? labelOnly;
+  if (field === undefined) return byItems();
   const value = record[field] as string;
   const render = (budget: number): string =>
     JSON.stringify({
@@ -276,7 +281,7 @@ function capLabeledObject(
   // The largest budget for the field that keeps the whole document in the cap.
   let low = 0;
   let high = Buffer.byteLength(value, 'utf8');
-  if (Buffer.byteLength(render(0), 'utf8') > capBytes) return labelOnly;
+  if (Buffer.byteLength(render(0), 'utf8') > capBytes) return byItems();
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     if (Buffer.byteLength(render(mid), 'utf8') <= capBytes) low = mid;

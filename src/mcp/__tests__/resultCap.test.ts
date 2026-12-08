@@ -356,6 +356,16 @@ describe('capText — a result labeled untrusted', () => {
     expect(capText(out, 160)).toBe(out);
   });
 
+  it('trims an array-heavy labeled result by item, keeping the label and some items', () => {
+    const events = Array.from({ length: 400 }, (_, i) => ({ seq: i, kind: 'command', text: `command ${i} output line` }));
+    const out = capText(JSON.stringify({ ptyId: 'pty-1', events, untrusted: true, untrustedNote: NOTE }, null, 2), 4000);
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThanOrEqual(4000);
+    const parsed = JSON.parse(out);
+    expect(parsed).toMatchObject({ ptyId: 'pty-1', untrusted: true, untrustedNote: NOTE });
+    expect(parsed.events.length).toBeGreaterThan(0);
+    expect(parsed.events.length).toBeLessThan(400);
+  });
+
   it('leaves an unlabeled object to the usual cut', () => {
     const out = capText(JSON.stringify({ text: 'y'.repeat(5000) }), 600);
     expect(out).toContain('[truncated:');
