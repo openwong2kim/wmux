@@ -10,7 +10,7 @@ import type { ThreadId } from '../../../shared/room';
 import { findWorkspaceSurfaceByPtyId } from '../../utils/paneTraversal';
 import { describeNotificationSource, focusNotificationTarget, osToastBody } from '../../hooks/useNotificationListener';
 import { AGENT_IDENTITIES } from '../../../shared/agentIdentity';
-import { NO_INBOX_RANKS, orderInboxRows, type InboxRanks } from '../../../shared/inbox';
+import { NO_INBOX_RANKS, orderInboxRows, type InboxRanks, type InboxRow } from '../../../shared/inbox';
 import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
@@ -25,6 +25,13 @@ import { useInboxKeyboard } from './useInboxKeyboard';
 import { useInboxRows } from './useInboxRows';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
+
+/** Why a work item is news: how long it has sat, or what it waits on. */
+function itemStateLabel(state: NonNullable<InboxRow['itemState']>, t: ReturnType<typeof useT>): string {
+  if (state.staleDays !== undefined) return t('botsPage.items.staleFor', { count: state.staleDays });
+  const waiting = t('botsPage.items.status.waiting');
+  return state.waitingOn ? `${waiting} · ${state.waitingOn}` : waiting;
+}
 
 // ─── Pure helpers (exported for tests) ────────────────────────────────────────
 
@@ -474,20 +481,24 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
     return (
       <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`}>
         {pickable && (
-          // Out of the tab order: the row is the stop, and X picks it.
-          <Checkbox
-            tabIndex={-1}
-            checked={picked}
-            aria-label={`${inboxLabels.pick}: ${name}`}
-            data-inbox-pick
-            className="wmux-inbox-pick absolute left-[14px] top-[13px] z-[1]"
-            onCheckedChange={() => undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onPick(entry.key, e.shiftKey);
-            }}
-          />
+          // Out of the tab order: the row is the stop, and X picks it. The
+          // wrapper places it over the row's icon (the box itself is
+          // position: relative).
+          <span className="absolute left-[14px] top-[13px] z-[1] flex">
+            <Checkbox
+              tabIndex={-1}
+              checked={picked}
+              aria-label={`${inboxLabels.pick}: ${name}`}
+              data-inbox-pick
+              className="wmux-inbox-pick"
+              onCheckedChange={() => undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onPick(entry.key, e.shiftKey);
+              }}
+            />
+          </span>
         )}
         {row}
       </div>
@@ -527,7 +538,8 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         {picking ? (
           // While anything is picked the header acts on the picks.
           <div className="-ml-2.5 flex flex-wrap items-center gap-1" data-inbox-bulk>
-            <span className="ui-note px-2.5" aria-live="polite">{inboxLabels.picked}</span>
+            {/* The count on its own line: the actions stay together on the next. */}
+            <span className="ui-note w-full px-2.5" aria-live="polite">{inboxLabels.picked}</span>
             <Button variant="ghost" size="sm" onClick={() => onBulk?.('read')}>{inboxLabels.markRead}</Button>
             <Button variant="ghost" size="sm" onClick={() => onBulk?.('unread')}>{inboxLabels.markUnread}</Button>
             <Button variant="ghost" size="sm" onClick={() => onBulk?.('archive')}>{inboxLabels.archive}</Button>
@@ -719,6 +731,7 @@ export default function NotificationPanel() {
           title: `${bot} · ${t(botKindKey(row))}`,
           body: e.gone ? t('inbox.gone') : row.title,
           ...(row.workItem ? { label: `#${row.workItem.n} ${row.workItem.title}` } : {}),
+          ...(row.itemState ? { label: itemStateLabel(row.itemState, t) } : {}),
           ...(row.outside ? { outside: true } : {}),
         };
       } else if (e.source === 'a2a') {

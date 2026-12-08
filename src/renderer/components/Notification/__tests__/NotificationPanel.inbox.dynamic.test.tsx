@@ -35,7 +35,7 @@ const baseRows = (): InboxRow[] => [
     target: { kind: 'card', workspaceId: 'w1', threadId: 'issue:o/r#7', cardId: 'c1' },
   }),
   row({ key: LOOK, kind: 'look', at: 200, title: 'Flaky test in CI', outside: true }),
-  row({ key: ITEM, kind: 'item', at: 100, title: 'Tidy the docs', read: true, target: { kind: 'item', botId: LEAD, n: 4 } }),
+  row({ key: ITEM, kind: 'item', at: 100, title: 'Tidy the docs', read: true, itemState: { waitingOn: 'CI on PR #412' }, target: { kind: 'item', botId: LEAD, n: 4 } }),
   row({ key: 'routine:w1:c9', kind: 'routine', at: 150, title: 'Snoozed one', snoozed: true }),
 ];
 
@@ -143,6 +143,8 @@ describe('the Inbox', () => {
     expect(item(CARD)?.textContent).toContain('Lead · Question');
     expect(item(LOOK)?.querySelector('[data-inbox-outside]')?.textContent).toBe('outside');
     expect(item(CARD)?.querySelector('[data-inbox-outside]')).toBeNull();
+    // A work item's row says why it is news.
+    expect(item(ITEM)?.querySelector('[data-inbox-work-item]')?.textContent).toBe('Waiting · CI on PR #412');
   });
 
   it('draws an A2A task waiting on input as a to-do, with what it asks', () => {

@@ -357,7 +357,9 @@ navigates through it.
     for the visit.
   - Each group has a `ui-note` heading; Everything else is named only
     under Needs you. A bot row reads `<bot> · <kind>` over its words; a
-    question a work item waits on adds one 11px muted line `#n <title>`.
+    question a work item waits on adds one 11px muted line `#n <title>`;
+    a work item's row adds why it is news ("Waiting · <what it waits on>"
+    or "No change in N days").
     Outside text (a guest-started card, a look's suggestion) is plain
     text, never a link, with a muted `outside` after the headline. No
     colour beyond the unread dot.

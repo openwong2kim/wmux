@@ -73,6 +73,9 @@ export interface InboxItem {
   /** A question card's row: the bot's open work item that waits on this
    *  answer (`needs_you`, linked by its `ask`), shown as a label. */
   workItem?: { n: number; title: string };
+  /** A work item's row: why it is news. `staleDays` while it has gone
+   *  without a change too long; else what it waits on. */
+  itemState?: { staleDays?: number; waitingOn?: string };
   target: InboxTarget;
 }
 
