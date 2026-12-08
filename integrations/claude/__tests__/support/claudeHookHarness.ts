@@ -62,8 +62,11 @@ export type HomeChoice = 'data' | 'alt';
 export interface Step {
   argv: string[];
   env?: Record<string, string>;
-  /** Text, parts joined as bytes, or `hold` (stdin left open: proves it is never read). */
-  stdin?: string | { parts: StdinPart[] } | { hold: true };
+  /**
+   * Text, parts joined as bytes, or `hold`: stdin left open (proves it is never
+   * read, or, with `parts` written first, that a read gives up at its deadline).
+   */
+  stdin?: string | { parts: StdinPart[] } | { hold: true; parts?: StdinPart[] };
   /** Activity stamp name → its age in ms, set on the file just before the step. */
   stampAges?: Record<string, number>;
   /** Streams whose reader is gone before the implementation writes: closed right after spawn. */
@@ -170,11 +173,15 @@ function leaveRefusedSocket(at: string): Promise<void> {
   });
 }
 
-function stdinBytes(stdin: Step['stdin'], box: Sandbox): Buffer | 'hold' {
-  if (stdin === undefined) return Buffer.alloc(0);
-  if (typeof stdin === 'string') return Buffer.from(fill(stdin, box), 'utf8');
-  if ('hold' in stdin) return 'hold';
-  return Buffer.concat(stdin.parts.map((part) => {
+function stdinBytes(stdin: Step['stdin'], box: Sandbox): { bytes: Buffer; hold: boolean } {
+  if (stdin === undefined) return { bytes: Buffer.alloc(0), hold: false };
+  if (typeof stdin === 'string') return { bytes: Buffer.from(fill(stdin, box), 'utf8'), hold: false };
+  const hold = 'hold' in stdin;
+  return { bytes: joinParts(stdin.parts ?? [], box), hold };
+}
+
+function joinParts(parts: StdinPart[], box: Sandbox): Buffer {
+  return Buffer.concat(parts.map((part) => {
     if (typeof part === 'string') return Buffer.from(fill(part, box), 'utf8');
     if ('base64' in part) return Buffer.from(part.base64, 'base64');
     return Buffer.from(part.repeat.repeat(part.count), 'utf8');
@@ -208,7 +215,8 @@ function runImpl(step: Step, env: NodeJS.ProcessEnv, box: Sandbox): Promise<RawR
   // write then fails here, which is expected.
   child.stdin.on('error', () => { /* expected after the cap */ });
   const input = stdinBytes(step.stdin, box);
-  if (input !== 'hold') child.stdin.end(input);
+  if (!input.hold) child.stdin.end(input.bytes);
+  else if (input.bytes.length > 0) child.stdin.write(input.bytes);
   const safety = setTimeout(() => child.kill(), SAFETY_KILL_MS);
   return new Promise((resolve, reject) => {
     child.once('error', reject);

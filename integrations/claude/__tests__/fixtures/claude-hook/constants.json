@@ -25,6 +25,7 @@
     "Notification": "agent.awaiting_input"
   },
   "MAX_STDIN_BYTES": 1048576,
+  "STDIN_TIMEOUT_MS": 3000,
   "TASK_STOP_LINE_RE": {
     "regex": "/\"name\"\\s*:\\s*\"(?:TaskStop|KillShell|KillBash)\"/"
   },

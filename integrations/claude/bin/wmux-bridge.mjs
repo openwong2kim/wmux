@@ -71,6 +71,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // over the RPC channel. Truncation note is logged so the user sees the
 // elision in bridge.log. (codex review round 2, P2 #10.)
 const MAX_STDIN_BYTES = 1 * 1024 * 1024;
+// Stdin must reach EOF within this many ms of the read starting. Claude Code
+// writes the payload and closes the pipe at once, but a stdin that is never
+// closed held the hook open with no bound (a 25-minute Stop hook was observed
+// in a fork). On the deadline the bytes read so far are parsed as if stdin had
+// ended (none: an empty stdin) and `stdin-timeout` is logged.
+const STDIN_TIMEOUT_MS = 3000;
 
 // Source-side throttle for PostToolUse (agent.activity) signals. The server
 // already keeps a per-pane leading-edge throttle at 3s (hooks.rpc.ts
@@ -879,6 +885,22 @@ async function readStdin() {
   let total = 0;
   let truncated = false;
   return new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      process.stdin.removeAllListeners('data');
+      process.stdin.removeAllListeners('end');
+      process.stdin.destroy();
+      logEvent('stdin-timeout', { totalBytes: total });
+      const buf = Buffer.concat(chunks).toString('utf8').trim();
+      if (!buf) {
+        resolve(null);
+        return;
+      }
+      try {
+        resolve(JSON.parse(buf));
+      } catch (err) {
+        reject(err);
+      }
+    }, STDIN_TIMEOUT_MS);
     process.stdin.on('data', (c) => {
       // Codex review round 2, P2 #10 — cap input size so a runaway
       // tool response cannot OOM the bridge. Stop accumulating after
@@ -889,6 +911,7 @@ async function readStdin() {
         const remaining = MAX_STDIN_BYTES - total;
         if (remaining > 0) chunks.push(c.subarray(0, remaining));
         total = MAX_STDIN_BYTES;
+        clearTimeout(deadline);
         process.stdin.removeAllListeners('data');
         process.stdin.destroy();
         // Allow the 'end' handler below to wrap up; if it doesn't fire
@@ -908,6 +931,7 @@ async function readStdin() {
       total += c.length;
     });
     process.stdin.on('end', () => {
+      clearTimeout(deadline);
       const buf = Buffer.concat(chunks).toString('utf8').trim();
       if (!buf) {
         resolve(null);
@@ -919,7 +943,10 @@ async function readStdin() {
         reject(err);
       }
     });
-    process.stdin.on('error', reject);
+    process.stdin.on('error', (err) => {
+      clearTimeout(deadline);
+      reject(err);
+    });
   });
 }
 
