@@ -125,6 +125,10 @@ describe('inboxItems: work items', () => {
     expect(items.map((i) => i.key)).toEqual([`item:bot-a:${waiting.n}`, `item:bot-a:${staleWorking.n}`, `item:bot-a:${stalePlanned.n}`]);
     expect(items[0]).toMatchObject({ kind: 'item', todo: false, at: waiting.updatedAt, sig: 'waiting:3', botId: 'bot-a', workspaceId: 'ws-1', target: { kind: 'item', botId: 'bot-a', n: waiting.n } });
     expect(items[0].outside).toBeUndefined();
+    // Why each is news: what it waits on, or the days it has sat.
+    expect(items[0].itemState).toEqual({ waitingOn: 'CI' });
+    expect(items[1].itemState).toEqual({ staleDays: 6 });
+    expect(items[2].itemState).toEqual({ staleDays: 16 });
     // Going stale reads as new: its time is when it went stale.
     expect(items[1].at).toBe(staleWorking.updatedAt + 5 * DAY);
     expect(items[2].at).toBe(stalePlanned.updatedAt + 15 * DAY);

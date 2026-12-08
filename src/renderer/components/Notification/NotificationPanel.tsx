@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { useShortcutLabel } from '../../utils/shortcutLabel';
@@ -6,14 +6,32 @@ import { timeAgo } from '../../utils/timeAgo';
 import { tokenAttrs } from '../../themes';
 import type { AgentStatus, Notification, NotificationType, Workspace } from '../../../shared/types';
 import type { SecurityNotice } from '../../../shared/securityNotice';
+import type { ThreadId } from '../../../shared/room';
 import { findWorkspaceSurfaceByPtyId } from '../../utils/paneTraversal';
 import { describeNotificationSource, focusNotificationTarget, osToastBody } from '../../hooks/useNotificationListener';
 import { AGENT_IDENTITIES } from '../../../shared/agentIdentity';
+import { NO_INBOX_RANKS, orderInboxRows, type InboxRanks, type InboxRow } from '../../../shared/inbox';
+import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import { IconBell, IconRobot, IconWarning, IconX } from '../icons';
+import Checkbox from '../ui/Checkbox';
+import { IconBell, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
+import {
+  a2aEntries, a2aQuestion, botEntries, botKindKey, groupInbox, inboxBulkPlan, notificationEntry,
+  type InboxBulkOp, type InboxEntry,
+} from './inboxModel';
+import { createInboxSelection, useInboxPicks } from './inboxSelection';
+import { useInboxKeyboard } from './useInboxKeyboard';
+import { useInboxRows } from './useInboxRows';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
+
+/** Why a work item is news: how long it has sat, or what it waits on. */
+function itemStateLabel(state: NonNullable<InboxRow['itemState']>, t: ReturnType<typeof useT>): string {
+  if (state.staleDays !== undefined) return t('botsPage.items.staleFor', { count: state.staleDays });
+  const waiting = t('botsPage.items.status.waiting');
+  return state.waitingOn ? `${waiting} · ${state.waitingOn}` : waiting;
+}
 
 // ─── Pure helpers (exported for tests) ────────────────────────────────────────
 
@@ -261,6 +279,31 @@ function firstPinnedButton(panel: HTMLElement | null, id: string | null): HTMLBu
 
 // ─── Pure view (exported for tests) ───────────────────────────────────────────
 
+/** How a bot or A2A row reads: a headline, one line under it, and the work
+ *  item a question waits for. */
+export interface InboxRowDisplay {
+  title: string;
+  body: string;
+  /** "#3 Ship the release": the bot's work item that waits on this answer. */
+  label?: string;
+  /** Outside text (an issue, a PR, a guest's words): plain text, marked. */
+  outside?: boolean;
+}
+
+/** The Inbox's own words, translated by the caller. */
+export interface InboxLabels {
+  needsYou: string;
+  everythingElse: string;
+  /** "{count} picked", already filled in. */
+  picked: string;
+  markRead: string;
+  markUnread: string;
+  archive: string;
+  /** The pick checkbox's name (the row's title follows it). */
+  pick: string;
+  outside: string;
+}
+
 export interface NotificationPanelViewProps {
   notifications: Notification[];     // pre-sorted (DESC) by caller
   /** How each row reads (describeNotification), by id; a row without an
@@ -287,12 +330,33 @@ export interface NotificationPanelViewProps {
   securityAckLabel?: string;         // t('notification.security.ack')
   onSecurityGoToPane?: (notice: SecurityNotice) => void;
   onSecurityAcknowledge?: (notice: SecurityNotice) => void;
+  /** The Inbox's two groups, in order. Absent: every notification is news. */
+  todos?: readonly InboxEntry[];
+  news?: readonly InboxEntry[];
+  /** How each bot or A2A row reads, by key. */
+  inboxDisplay?: Readonly<Record<string, InboxRowDisplay>>;
+  inboxLabels?: InboxLabels;
+  /** The picked rows (news only). */
+  picks?: ReadonlySet<string>;
+  /** One polite line under the header (a key that did nothing says why). */
+  note?: string | null;
+  /** The row that takes focus on open (firstUnreadRef); absent: the first
+   *  unread notification. */
+  firstRowKey?: string | null;
+  onEntryOpen?: (entry: InboxEntry) => void;
+  onPick?: (key: string, range: boolean) => void;
+  onBulk?: (op: InboxBulkOp) => void;
+  onListKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   firstUnreadRef?: React.Ref<HTMLDivElement>;
   markAllReadBtnRef?: React.Ref<HTMLButtonElement>;
+  closeBtnRef?: React.Ref<HTMLButtonElement>;
   listRef?: React.Ref<HTMLDivElement>;
   onListScroll?: React.UIEventHandler<HTMLDivElement>;
   panelRef?: React.Ref<HTMLDivElement>;
 }
+
+const ROW_CLASS = 'wmux-notification-row px-4 py-3 cursor-pointer hover:bg-[var(--surface-fill)] transition-colors';
+const HAIRLINE = { borderBottom: '1px solid var(--surface-hairline)' };
 
 /**
  * Stateless presentation. Receives all data + handlers via props.
@@ -306,10 +370,144 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
     onMarkAllRead, onMarkWorkspaceRead, onClear,
     securityNotices, securityHeadingLabel = '', securityGoToPaneLabel = '', securityAckLabel = '',
     onSecurityGoToPane, onSecurityAcknowledge,
-    firstUnreadRef, markAllReadBtnRef, listRef, onListScroll, panelRef,
+    inboxDisplay, inboxLabels, picks, note, onEntryOpen, onPick, onBulk, onListKeyDown,
+    firstUnreadRef, markAllReadBtnRef, closeBtnRef, listRef, onListScroll, panelRef,
   } = props;
 
-  const firstUnreadIdx = notifications.findIndex((n) => !n.read);
+  const todos = props.todos ?? [];
+  const news = props.news ?? notifications.map(notificationEntry);
+  const firstRowKey = props.firstRowKey !== undefined
+    ? props.firstRowKey
+    : news.find((e) => !e.read)?.key ?? null;
+  const hasRows = todos.length + news.length > 0;
+  const picking = !!picks && picks.size > 0 && !!inboxLabels;
+
+  const renderEntry = (entry: InboxEntry): ReactElement => {
+    const pickable = !entry.todo && !entry.gone && !!onPick && !!inboxLabels;
+    const picked = !!picks?.has(entry.key);
+    const focusRef = entry.key === firstRowKey ? firstUnreadRef : undefined;
+    let row: ReactElement;
+    let name: string;
+    if (entry.source === 'notification') {
+      const notif = entry.notif;
+      const display = displayById?.[notif.id];
+      name = display?.title ?? notif.title;
+      row = (
+        <div
+          ref={focusRef}
+          role="button"
+          tabIndex={0}
+          aria-label={buildNotifAriaLabel(notif, Date.now(), display)}
+          data-notification-row
+          data-inbox-row
+          data-category={notif.category}
+          // The focused row (the panel focuses the first unread one) wears
+          // the neutral selection, never the OS focus colour (ui.css).
+          className={`${ROW_CLASS} ${notif.read ? 'opacity-60' : ''}`}
+          style={HAIRLINE}
+          onClick={() => onNotifClick(notif)}
+          onKeyDown={(e) => onNotifKeyDown(e, notif)}
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="wmux-inbox-icon mt-[3px] shrink-0" aria-hidden="true"><TypeIcon type={notif.type} /></span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between">
+                <span className={`text-[13px] leading-5 font-medium truncate ${notif.read ? 'text-[var(--text-sub)]' : 'text-[var(--text-main)]'}`}>
+                  {name}
+                </span>
+                <span className="text-[11px] text-[var(--text-sub)] flex-shrink-0 ml-2">
+                  {timeAgo(notif.timestamp)}
+                </span>
+              </div>
+              <p className="m-0 mt-0.5 text-[11px] leading-4 text-[var(--text-sub2)] truncate" {...tokenAttrs('textMain', 'text')} data-derived="textSub2" title={display?.body}>{display?.body ?? notif.body}</p>
+            </div>
+            {!notif.read && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-2 flex-shrink-0" {...tokenAttrs('accent', 'accent')} />
+            )}
+          </div>
+        </div>
+      );
+    } else {
+      const display = inboxDisplay?.[entry.key] ?? { title: entry.key, body: '' };
+      name = display.title;
+      const dim = entry.gone || (!entry.todo && entry.read);
+      const state = entry.gone ? 'gone' : entry.todo ? 'needs you' : entry.read ? 'read' : 'unread';
+      row = (
+        <div
+          ref={focusRef}
+          role="button"
+          tabIndex={0}
+          aria-label={`${[display.title, display.body, display.label].filter(Boolean).join(', ')}, ${timeAgo(entry.at)}, ${state}`}
+          data-inbox-row
+          data-inbox-source={entry.source}
+          {...(entry.gone ? { 'data-inbox-gone': '' } : {})}
+          className={`${ROW_CLASS} ${dim ? 'opacity-60' : ''}`}
+          style={HAIRLINE}
+          onClick={() => onEntryOpen?.(entry)}
+          onKeyDown={(e) => {
+            // Enter that confirms an IME candidate is not an open.
+            if (e.nativeEvent.isComposing || e.key === 'Process') return;
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onEntryOpen?.(entry);
+            }
+          }}
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="wmux-inbox-icon mt-[3px] shrink-0 text-[var(--text-sub)]" aria-hidden="true">
+              {entry.source === 'a2a' ? <IconUsers size={13} /> : <IconRobot size={13} />}
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between">
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  <span className={`text-[13px] leading-5 font-medium truncate ${dim ? 'text-[var(--text-sub)]' : 'text-[var(--text-main)]'}`}>{display.title}</span>
+                  {display.outside && inboxLabels && (
+                    <span data-inbox-outside className="shrink-0 text-[11px] leading-4 text-[var(--text-muted)]">{inboxLabels.outside}</span>
+                  )}
+                </span>
+                <span className="text-[11px] text-[var(--text-sub)] flex-shrink-0 ml-2">{timeAgo(entry.at)}</span>
+              </div>
+              {/* Plain text: outside words are never links or markup here. */}
+              <p className="m-0 mt-0.5 text-[11px] leading-4 text-[var(--text-sub2)] truncate" data-derived="textSub2" title={display.body}>{display.body}</p>
+              {display.label && (
+                <p data-inbox-work-item className="m-0 mt-0.5 truncate text-[11px] leading-4 text-[var(--text-muted)]" title={display.label}>{display.label}</p>
+              )}
+            </div>
+            {!entry.todo && !entry.read && !entry.gone && (
+              <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-2 flex-shrink-0" {...tokenAttrs('accent', 'accent')} />
+            )}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`}>
+        {pickable && (
+          // Out of the tab order: the row is the stop, and X picks it. The
+          // wrapper places it over the row's icon (the box itself is
+          // position: relative).
+          <span className="absolute left-[14px] top-[13px] z-[1] flex">
+            <Checkbox
+              tabIndex={-1}
+              checked={picked}
+              aria-label={`${inboxLabels.pick}: ${name}`}
+              data-inbox-pick
+              className="wmux-inbox-pick"
+              // Space (and a plain click) picks this row; Shift+click a range.
+              onCheckedChange={() => onPick(entry.key, false)}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!e.shiftKey) return;
+                e.preventDefault();
+                onPick(entry.key, true);
+              }}
+            />
+          </span>
+        )}
+        {row}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -318,7 +516,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       aria-label={dialogLabel}
       // A drawer, not a floating card: the quiet surface rules (hairline, one
       // soft shadow, Inter, flat controls) without the 14px card radius.
-      className="ui-surface fixed right-0 bottom-0 w-80 bg-[var(--bg-mantle)] z-50 flex flex-col font-sans notification-panel-enter"
+      className={`ui-surface fixed right-0 bottom-0 w-80 bg-[var(--bg-mantle)] z-50 flex flex-col font-sans notification-panel-enter${picking ? ' wmux-inbox-picking' : ''}`}
       style={{
         // Hang under the titlebar (#1747). On Windows the top-right
         // TITLEBAR_HEIGHT strip belongs to the native caption buttons
@@ -331,17 +529,26 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       {...tokenAttrs('bgMantle', 'bg')}
     >
       {/* Header */}
-      <div className="flex flex-col gap-2 px-4 pb-2.5 pt-3" style={{ borderBottom: '1px solid var(--surface-hairline)' }}>
+      <div className="flex flex-col gap-2 px-4 pb-2.5 pt-3" style={HAIRLINE}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-[13px] font-semibold leading-5 text-[var(--text-main)]" {...tokenAttrs('textMain', 'text')}>{dialogLabel}</span>
             {unreadCount > 0 && <Badge>{unreadCount}</Badge>}
           </div>
-          <Button variant="icon" className="h-7 w-7 shrink-0" onClick={onClose} aria-label={closeLabel}>
+          <Button ref={closeBtnRef} variant="icon" className="h-7 w-7 shrink-0" onClick={onClose} aria-label={closeLabel}>
             <IconX size={12} />
           </Button>
         </div>
-        {notifications.length > 0 && (
+        {picking ? (
+          // While anything is picked the header acts on the picks.
+          <div className="-ml-2.5 flex flex-wrap items-center gap-1" data-inbox-bulk>
+            {/* The count on its own line: the actions stay together on the next. */}
+            <span className="ui-note w-full px-2.5" aria-live="polite">{inboxLabels.picked}</span>
+            <Button variant="ghost" size="sm" onClick={() => onBulk?.('read')}>{inboxLabels.markRead}</Button>
+            <Button variant="ghost" size="sm" onClick={() => onBulk?.('unread')}>{inboxLabels.markUnread}</Button>
+            <Button variant="ghost" size="sm" onClick={() => onBulk?.('archive')}>{inboxLabels.archive}</Button>
+          </div>
+        ) : hasRows && (
           <div className="-ml-2.5 flex flex-wrap items-center gap-1">
             {/* Global mark-all-read (T2). Placed FIRST per plan. */}
             <Button
@@ -374,6 +581,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           </div>
         )}
       </div>
+      <div role="status" aria-live="polite" data-inbox-note className={note ? 'ui-note px-4 py-2' : 'sr-only'} style={note ? HAIRLINE : undefined}>{note ?? ''}</div>
 
       {securityNotices && securityNotices.length > 0 && (
         <SecurityNoticesSection
@@ -387,53 +595,28 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       )}
 
       {/* List */}
-      <div ref={listRef} onScroll={onListScroll} data-notification-list className="flex-1 overflow-y-auto">
-        {notifications.length === 0 ? (
+      <div ref={listRef} onScroll={onListScroll} onKeyDown={onListKeyDown} data-notification-list className="flex-1 overflow-y-auto">
+        {!hasRows ? (
           // A pinned notice above is not "no notifications".
           securityNotices && securityNotices.length > 0 ? null : <div className="flex items-center justify-center h-full text-[13px] text-[var(--text-sub)]" {...tokenAttrs('textSub', 'text')}>
             {emptyLabel}
           </div>
         ) : (
-          notifications.map((notif, idx) => {
-            const display = displayById?.[notif.id];
-            return (
-            <div
-              key={notif.id}
-              ref={idx === firstUnreadIdx ? firstUnreadRef : undefined}
-              role="button"
-              tabIndex={0}
-              aria-label={buildNotifAriaLabel(notif, Date.now(), display)}
-              data-notification-row
-              data-category={notif.category}
-              // The focused row (the panel focuses the first unread one) wears
-              // the neutral selection, never the OS focus colour (ui.css).
-              className={`wmux-notification-row px-4 py-3 cursor-pointer hover:bg-[var(--surface-fill)] transition-colors ${
-                notif.read ? 'opacity-60' : ''
-              }`}
-              style={{ borderBottom: '1px solid var(--surface-hairline)' }}
-              onClick={() => onNotifClick(notif)}
-              onKeyDown={(e) => onNotifKeyDown(e, notif)}
-            >
-              <div className="flex items-start gap-2.5">
-                <span className="mt-[3px] shrink-0" aria-hidden="true"><TypeIcon type={notif.type} /></span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className={`text-[13px] leading-5 font-medium truncate ${notif.read ? 'text-[var(--text-sub)]' : 'text-[var(--text-main)]'}`}>
-                      {display?.title ?? notif.title}
-                    </span>
-                    <span className="text-[11px] text-[var(--text-sub)] flex-shrink-0 ml-2">
-                      {timeAgo(notif.timestamp)}
-                    </span>
-                  </div>
-                  <p className="m-0 mt-0.5 text-[11px] leading-4 text-[var(--text-sub2)] truncate" {...tokenAttrs('textMain', 'text')} data-derived="textSub2" title={display?.body}>{display?.body ?? notif.body}</p>
-                </div>
-                {!notif.read && (
-                  <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-2 flex-shrink-0" {...tokenAttrs('accent', 'accent')} />
-                )}
+          <>
+            {todos.length > 0 && (
+              <div role="group" aria-label={inboxLabels?.needsYou} data-inbox-group="todo">
+                <div className="ui-note px-4 pb-1 pt-2.5" aria-hidden="true">{inboxLabels?.needsYou}</div>
+                {todos.map(renderEntry)}
               </div>
-            </div>
-            );
-          })
+            )}
+            {news.length > 0 && (
+              <div role="group" aria-label={todos.length > 0 ? inboxLabels?.everythingElse : undefined} data-inbox-group="news">
+                {/* Named only below Needs you: alone it is just the list. */}
+                {todos.length > 0 && <div className="ui-note px-4 pb-1 pt-2.5" aria-hidden="true">{inboxLabels?.everythingElse}</div>}
+                {news.map(renderEntry)}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -451,6 +634,8 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
 
 const NONE: Workspace[] = [];
 const EMPTY: Record<string, never> = {};
+/** A to-do's polite line stays this long. */
+const NOTE_MS = 4000;
 
 export default function NotificationPanel() {
   const t = useT();
@@ -460,19 +645,14 @@ export default function NotificationPanel() {
   const toggleNotificationPanel = useStore((s) => s.toggleNotificationPanel);
   const markRead = useStore((s) => s.markRead);
   const markAllReadForWorkspace = useStore((s) => s.markAllReadForWorkspace);
-  const clearNotifications = useStore((s) => s.clearNotifications);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const securityNotices = useStore((s) => s.securityNotices);
 
   const firstUnreadRef = useRef<HTMLDivElement>(null);
   const markAllReadBtnRef = useRef<HTMLButtonElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  // Track the notification id the firstUnreadRef captured at render time so
-  // the rAF focus pass can detect a race (new notification arrived between
-  // render and rAF firing) and degrade to the mark-all button instead of
-  // focusing the now-stale row. See useEffect below.
-  const firstUnreadIdAtRenderRef = useRef<string | null>(null);
 
   const sorted = useMemo(() => sortNotificationsDesc(notifications), [notifications]);
   // Read only while the panel is open: a closed panel must not re-render on
@@ -481,6 +661,11 @@ export default function NotificationPanel() {
   const surfaceAgent = useStore((s) => (s.notificationPanelVisible ? s.surfaceAgent : EMPTY));
   const surfaceAgentStatus = useStore((s) => (s.notificationPanelVisible ? s.surfaceAgentStatus : EMPTY));
   const surfacePendingQuestion = useStore((s) => (s.notificationPanelVisible ? s.surfacePendingQuestion : EMPTY));
+  const a2aTasks = useStore((s) => (s.notificationPanelVisible ? s.a2aTasks : EMPTY));
+  const actors = useStore((s) => (s.notificationPanelVisible ? s.roomActors : EMPTY));
+  // `t` stays the same function across a locale change: the rows' words
+  // are read again when it changes.
+  const locale = useStore((s) => s.locale);
   const displayById = useMemo(() => {
     const out: Record<string, NotifDisplay> = {};
     if (!notificationPanelVisible) return out;
@@ -499,26 +684,147 @@ export default function NotificationPanel() {
     () => pinSecurityNotices(securityNotices, workspaces),
     [securityNotices, workspaces],
   );
-  // Capture at render time which notification the firstUnreadRef will point
-  // at; consumed by the focus rAF below to detect the race window.
-  firstUnreadIdAtRenderRef.current = sorted.find((n) => !n.read)?.id ?? null;
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
-    [notifications],
-  );
+
+  // ─── The Inbox's rows ──────────────────────────────────────────────────────
+  const inbox = useInboxRows(notificationPanelVisible);
+  const entries = useMemo<InboxEntry[]>(() => [
+    ...sorted.map(notificationEntry),
+    ...botEntries(inbox.rows),
+    ...a2aEntries(a2aTasks, inbox.marks, Date.now(), isChannelMentionTask),
+  ], [sorted, inbox.rows, inbox.marks, a2aTasks]);
+  // Each row keeps the group it had when the visit saw it (orderInboxRows),
+  // so reading one never moves it out from under the keyboard.
+  const ranksRef = useRef<InboxRanks>(NO_INBOX_RANKS);
+  const order = useMemo(() => orderInboxRows(ranksRef.current, entries), [entries]);
+  useEffect(() => {
+    ranksRef.current = notificationPanelVisible ? order.ranks : NO_INBOX_RANKS;
+  }, [order, notificationPanelVisible]);
+  const [opened, setOpened] = useState<InboxEntry | null>(null);
+  const groups = useMemo(() => groupInbox(order.ordered, opened), [order, opened]);
+  const listed = useMemo(() => [...groups.todos, ...groups.news], [groups]);
+  const orderedKeys = useMemo(() => listed.map((e) => e.key), [listed]);
+  const firstRowKey = listed.find((e) => (e.todo && !e.gone) || (!e.todo && !e.read))?.key ?? null;
+  const count = listed.filter((e) => !e.gone && (e.todo || !e.read)).length;
+
+  const [selection] = useState(createInboxSelection);
+  const picks = useInboxPicks(selection);
+  useEffect(() => {
+    selection.setPickable(groups.news.filter((e) => !e.gone).map((e) => e.key));
+  }, [groups, selection]);
+
+  const [note, setNote] = useState<string | null>(null);
+  const noteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const say = useCallback((text: string) => {
+    setNote(text);
+    clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => setNote(null), NOTE_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(noteTimer.current), []);
+  // A visit ends on close: the opened row, the picks and the line go with it.
+  useEffect(() => {
+    if (notificationPanelVisible) return;
+    setOpened(null);
+    setNote(null);
+    selection.clear();
+  }, [notificationPanelVisible, selection]);
+
+  const inboxDisplay = useMemo(() => {
+    const out: Record<string, InboxRowDisplay> = {};
+    for (const e of listed) {
+      if (e.source === 'bot') {
+        const row = e.row;
+        const bot = (row.botId && actors[row.botId]?.name) || t('inbox.bot');
+        out[e.key] = {
+          title: `${bot} · ${t(botKindKey(row))}`,
+          body: e.gone ? t('inbox.gone') : row.title,
+          ...(row.workItem ? { label: `#${row.workItem.n} ${row.workItem.title}` } : {}),
+          ...(row.itemState ? { label: itemStateLabel(row.itemState, t) } : {}),
+          ...(row.outside ? { outside: true } : {}),
+        };
+      } else if (e.source === 'a2a') {
+        const to = e.task.metadata.to;
+        out[e.key] = {
+          title: `${to.displayName || to.name} · ${t('inbox.kind.task')}`,
+          body: e.gone ? t('inbox.gone') : a2aQuestion(e.task) || e.task.metadata.title,
+        };
+      }
+    }
+    return out;
+  }, [listed, actors, t, locale]);
+
+  const entryOf = useCallback((key: string) => listed.find((e) => e.key === key), [listed]);
+  const toggleRead = useCallback((key: string) => {
+    const e = entryOf(key);
+    if (!e || e.gone) return;
+    if (e.todo) { say(t('inbox.note.todo')); return; }
+    if (e.source === 'notification') {
+      if (e.read) useStore.getState().markUnread(e.notif.id);
+      else useStore.getState().markRead(e.notif.id);
+    } else if (e.source === 'bot') {
+      inbox.mark([{ key, op: e.read ? 'unread' : 'read' }]);
+    }
+  }, [entryOf, inbox, say, t]);
+  const archive = useCallback((key: string): boolean => {
+    const e = entryOf(key);
+    if (!e || e.gone) return false;
+    if (e.todo) { say(t('inbox.note.todo')); return false; }
+    if (e.source === 'notification') useStore.getState().removeNotification(e.notif.id);
+    else if (e.source === 'bot') inbox.mark([{ key, op: 'archive' }]);
+    return true;
+  }, [entryOf, inbox, say, t]);
+  const pick = useCallback((key: string, range: boolean) => {
+    const e = entryOf(key);
+    if (e?.todo) { say(t('inbox.note.todo')); return; }
+    if (e && !e.gone) selection.toggle(key, range);
+  }, [entryOf, selection, say, t]);
+  const dropPicks = useCallback((): boolean => {
+    if (selection.keys().size === 0) return false;
+    selection.clear();
+    return true;
+  }, [selection]);
+  // Every notification and every unread piece of bot news.
+  const markAllRead = useCallback(() => {
+    // The action also clears paneNotificationRing as part of the global
+    // "seen everything" semantics (see notificationSlice.markAllRead).
+    useStore.getState().markAllRead();
+    inbox.mark(listed.filter((e) => e.source === 'bot' && !e.todo && !e.read && !e.gone).map((e) => ({ key: e.key, op: 'read' as const })));
+  }, [inbox, listed]);
+  const bulk = useCallback((op: InboxBulkOp) => {
+    const plan = inboxBulkPlan(listed, selection.keys(), op);
+    const st = useStore.getState();
+    for (const id of plan.notifIds) {
+      if (op === 'read') st.markRead(id);
+      else if (op === 'unread') st.markUnread(id);
+      else st.removeNotification(id);
+    }
+    for (const patches of plan.patches) inbox.mark(patches);
+  }, [inbox, listed, selection]);
+
+  const onListKeyDown = useInboxKeyboard({
+    listRef,
+    // Mounted while the list is empty, unlike Mark all read.
+    fallbackFocusRef: closeBtnRef,
+    orderedKeys,
+    onToggleRead: toggleRead,
+    onArchive: archive,
+    onPick: pick,
+    onDropPicks: dropPicks,
+    onMarkAllRead: markAllRead,
+  });
 
   // ─── Esc to close ──────────────────────────────────────────────────────────
+  // Picks are dropped first; Shift+Esc is the list's (mark all read).
   useEffect(() => {
     if (!notificationPanelVisible) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        toggleNotificationPanel();
-      }
+      if (e.key !== 'Escape' || e.shiftKey) return;
+      e.preventDefault();
+      if (selection.keys().size > 0) selection.clear();
+      else toggleNotificationPanel();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [notificationPanelVisible, toggleNotificationPanel]);
+  }, [notificationPanelVisible, toggleNotificationPanel, selection]);
 
   // ─── Outside click to close ────────────────────────────────────────────────
   // Deferred one tick (the PresetPicker / create-channel pattern) so the
@@ -556,31 +862,22 @@ export default function NotificationPanel() {
     };
   }, [notificationPanelVisible]);
 
-  // ─── Initial focus: first unread, else markAllRead button (D5) ─────────────
-  // Defer with requestAnimationFrame so the enter animation has flipped the
-  // panel into the visible DOM tree before we move focus.
-  //
-  // Race fix (FIX #4): a new notification arriving between render and rAF
-  // firing would shift `firstUnreadRef` to a no-longer-newest row. We
-  // re-derive first unread from live store state at rAF time and only
-  // accept the cached ref if its captured id still matches. Otherwise we
-  // fall back to the mark-all button so the user lands somewhere stable
-  // instead of on a row that quietly got demoted to second-newest.
+  // ─── Initial focus: the first to-do or unread row, else markAllRead (D5) ───
+  // Deferred with requestAnimationFrame so the enter animation has flipped
+  // the panel into the visible DOM tree before focus moves. The ref follows
+  // the newest render, so a row that arrived in between is the one focused,
+  // never a row it demoted.
   useEffect(() => {
     if (!notificationPanelVisible) return;
     const raf = requestAnimationFrame(() => {
-      const liveFirstUnreadId =
-        useStore.getState().notifications
-          .filter((n) => !n.read)
-          .sort((a, b) => b.timestamp - a.timestamp)[0]?.id ?? null;
-      const capturedId = firstUnreadIdAtRenderRef.current;
-      if (firstUnreadRef.current && capturedId !== null && capturedId === liveFirstUnreadId) {
+      if (firstUnreadRef.current?.isConnected) {
         firstUnreadRef.current.focus();
       } else if (markAllReadBtnRef.current) {
         markAllReadBtnRef.current.focus();
       } else {
-        // No ordinary notifications: the first pinned security notice.
-        firstPinnedButton(panelRef.current, null)?.focus();
+        // No ordinary rows: the first pinned security notice, else Close
+        // (bot rows may still be on their way).
+        (firstPinnedButton(panelRef.current, null) ?? closeBtnRef.current)?.focus();
       }
     });
     return () => cancelAnimationFrame(raf);
@@ -666,10 +963,43 @@ export default function NotificationPanel() {
   };
 
   const handleNotifKey = (e: React.KeyboardEvent, notif: Notification) => {
+    if (e.nativeEvent.isComposing || e.key === 'Process') return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       handleNotifClick(notif);
     }
+  };
+
+  // Enter on a bot or A2A row jumps to where it is answered: the bot's chat
+  // (a card's thread, a work item in its Work panel) or the asking pane.
+  // Opening news reads it; an opened to-do lingers once it leaves.
+  const handleEntryOpen = (entry: InboxEntry) => {
+    if (entry.source === 'notification') { handleNotifClick(entry.notif); return; }
+    // Only a to-do lingers once it leaves: opening news keeps it.
+    if (entry.todo) setOpened(entry);
+    if (entry.source === 'a2a') {
+      const to = entry.task.metadata.to;
+      focusNotificationTarget(() => useStore.getState(), { workspaceId: to.workspaceId, surfaceId: to.surfaceId ?? null });
+      return;
+    }
+    const row = entry.row;
+    if (!row.todo && !row.read && !entry.gone) inbox.mark([{ key: row.key, op: 'read' }]);
+    const target = row.target;
+    const st = useStore.getState();
+    if (target.kind === 'card') {
+      if (row.botId) st.openBotFromInbox({ botId: row.botId, thread: { workspaceId: target.workspaceId, threadId: target.threadId as ThreadId } });
+    } else if (target.kind === 'look') {
+      st.openBotFromInbox({ botId: target.botId });
+    } else if (target.kind === 'item') {
+      st.openBotFromInbox({ botId: target.botId, workItem: target.n });
+    }
+  };
+
+  // Clear empties the news: every notification and every piece of bot news
+  // (archived). To-dos stay; they leave once answered.
+  const handleClear = () => {
+    useStore.getState().clearNotifications();
+    inbox.mark(listed.filter((e) => e.source === 'bot' && !e.todo && !e.gone).map((e) => ({ key: e.key, op: 'archive' as const })));
   };
 
   // Acknowledging is the store (unpin; a read row joins the list) and main
@@ -687,18 +1017,11 @@ export default function NotificationPanel() {
     handleSecurityAcknowledge(notice);
   };
 
-  const handleGlobalMarkAllRead = () => {
-    // T2 is merged — call the slice action directly. The action also clears
-    // paneNotificationRing as part of the global "seen everything" semantics
-    // (see notificationSlice.markAllRead).
-    useStore.getState().markAllRead();
-  };
-
   return (
     <NotificationPanelView
       notifications={sorted}
       displayById={displayById}
-      unreadCount={unreadCount}
+      unreadCount={count}
       dialogLabel={t('notification.title')}
       emptyLabel={t('notification.empty')}
       toggleHintLabel={toggleKey ? t('notification.toggle', { key: toggleKey }) : ''}
@@ -709,17 +1032,38 @@ export default function NotificationPanel() {
       onNotifClick={handleNotifClick}
       onNotifKeyDown={handleNotifKey}
       onClose={toggleNotificationPanel}
-      onMarkAllRead={handleGlobalMarkAllRead}
+      onMarkAllRead={markAllRead}
       onMarkWorkspaceRead={() => markAllReadForWorkspace(activeWorkspaceId)}
-      onClear={clearNotifications}
+      onClear={handleClear}
       securityNotices={pinnedSecurityNotices}
       securityHeadingLabel={t('notification.security.heading')}
       securityGoToPaneLabel={t('notification.security.goToPane')}
       securityAckLabel={t('notification.security.ack')}
       onSecurityGoToPane={handleSecurityGoToPane}
       onSecurityAcknowledge={handleSecurityAcknowledge}
+      todos={groups.todos}
+      news={groups.news}
+      inboxDisplay={inboxDisplay}
+      inboxLabels={{
+        needsYou: t('inbox.group.needsYou'),
+        everythingElse: t('inbox.group.everythingElse'),
+        picked: t('inbox.picked', { count: picks.size }),
+        markRead: t('inbox.markRead'),
+        markUnread: t('inbox.markUnread'),
+        archive: t('inbox.archive'),
+        pick: t('inbox.pick'),
+        outside: t('inbox.outside'),
+      }}
+      picks={picks}
+      note={note}
+      firstRowKey={firstRowKey}
+      onEntryOpen={handleEntryOpen}
+      onPick={pick}
+      onBulk={bulk}
+      onListKeyDown={onListKeyDown}
       firstUnreadRef={firstUnreadRef}
       markAllReadBtnRef={markAllReadBtnRef}
+      closeBtnRef={closeBtnRef}
       listRef={listRef}
       onListScroll={handleListScroll}
       panelRef={panelRef}

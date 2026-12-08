@@ -840,7 +840,7 @@ export const pl = {
 
   // Notification panel
   'notification.markWorkspaceRead': 'Oznacz obszar roboczy jako przeczytany',
-  'notification.close': 'Zamknij powiadomienia',
+  'notification.close': "Zamknij skrzynkę",
 
   // Onboarding overlay
   'onboarding.step': 'Krok {n}',
@@ -856,7 +856,7 @@ export const pl = {
   'timeAgo.days': '{n} dni temu',
   'statusbar.notifSingular': 'powiadomienie',
   'statusbar.notifPlural': 'powiadomień',
-  'statusbar.unreadAria': '{count} nieprzeczytanych ({noun}), kliknij, aby otworzyć panel',
+  'statusbar.unreadAria': "{count} nieprzeczytanych ({noun}), kliknij, aby otworzyć skrzynkę",
   'statusbar.securityAria': 'Powiadomienia o bezpieczeństwie do potwierdzenia: {count}',
 
   // Usage meter (Anthropic 5h/7d widget)
@@ -1132,10 +1132,10 @@ export const pl = {
   'search.unlabeled': '(bez etykiety)',
 
   // Notification
-  'notification.title': 'Powiadomienia',
+  'notification.title': "Skrzynka",
   'notification.markAllRead': 'Oznacz wszystkie jako przeczytane',
   'notification.clear': 'Wyczyść',
-  'notification.empty': 'Brak powiadomień',
+  'notification.empty': "Skrzynka jest pusta",
   'notification.toggle': '{key} aby przełączyć',
   'notification.needsYou.question': "Czeka na Ciebie: „{question}”",
   'notification.needsYou.noQuestion': "Czeka na Ciebie. Brak treści pytania; zajrzyj do terminala.",
@@ -1143,6 +1143,30 @@ export const pl = {
   'notification.security.heading': 'Bezpieczeństwo · zostaje, dopóki go nie potwierdzisz',
   'notification.security.goToPane': 'Przejdź do panelu',
   'notification.security.ack': 'Rozumiem',
+  'inbox.group.needsYou': "Wymaga ciebie",
+  'inbox.group.everythingElse': "Wszystko inne",
+  'inbox.picked': "Wybrane: {count}",
+  'inbox.markRead': "Oznacz jako przeczytane",
+  'inbox.markUnread': "Oznacz jako nieprzeczytane",
+  'inbox.archive': "Archiwizuj",
+  'inbox.pick': "Wybierz",
+  'inbox.outside': "z zewnątrz",
+  'inbox.gone': "Już nie wymaga ciebie.",
+  'inbox.note.todo': "Odpowiedz tam, gdzie czeka; samo zniknie ze skrzynki.",
+  'inbox.bot': "Bot",
+  'inbox.kind.routine': "Nie wystartowała",
+  'inbox.kind.look': "Sugestia",
+  'inbox.kind.item': "Zadanie bota",
+  'inbox.kind.task': "Zadanie",
+  'inbox.keys.title': "Skrzynka",
+  'inbox.keys.move': "Następny lub poprzedni wiersz",
+  'inbox.keys.ends': "Pierwszy lub ostatni wiersz",
+  'inbox.keys.open': "Otwórz tam, gdzie się odpowiada",
+  'inbox.keys.read': "Przeczytane lub nieprzeczytane",
+  'inbox.keys.archive': "Archiwizuj",
+  'inbox.keys.pick': "Wybierz (Shift: zakres)",
+  'inbox.keys.dropPicks': "Odznacz wybrane lub zamknij",
+  'inbox.keys.markAllRead': "Oznacz wszystkie jako przeczytane",
 
   // Command palette
   'palette.placeholder': 'Wpisz polecenie...',
@@ -1168,7 +1192,7 @@ export const pl = {
   'palette.cmd.movePane.down': 'Przenieś panel w dół',
   'palette.cmd.moveTab.right': "Przenieś kartę do nowego panelu po prawej",
   'palette.cmd.moveTab.down': "Przenieś kartę do nowego panelu poniżej",
-  'palette.cmd.showNotifications': 'Pokaż powiadomienia',
+  'palette.cmd.showNotifications': "Pokaż skrzynkę",
   'palette.cmd.openSettings': 'Otwórz ustawienia',
   'palette.cmd.openBrowser': 'Otwórz przeglądarkę',
   'palette.cmd.openFleetView': 'Otwórz widok floty',
@@ -4371,7 +4395,7 @@ export const pl = {
   'settings.sc.closePane': 'Zamknij podzielony panel',
   'settings.sc.searchTerminal': 'Szukaj w terminalu',
   'settings.sc.commandPalette': 'Paleta poleceń',
-  'settings.sc.toggleNotifications': 'Przełącz panel powiadomień',
+  'settings.sc.toggleNotifications': "Przełącz skrzynkę",
   'settings.sc.richInput': 'Przełącz rozbudowane wejście',
   'settings.sc.viCopyMode': 'Tryb kopiowania Vi',
   'settings.sc.renameWorkspace': 'Zmień nazwę obszaru roboczego',

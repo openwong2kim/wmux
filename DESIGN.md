@@ -343,6 +343,42 @@ navigates through it.
   animates.
 - The command palette and the notification panel float over any page
   without navigating. The web mirror keeps its own sidebar.
+- **Inbox (the notification panel, 2026-12-09).** Ctrl+I, its tooltip and
+  its palette command call it Inbox. It lists live to-dos beside
+  notifications: a bot's open questions, plans, proposals, approvals and
+  requests, and A2A tasks waiting on input (not one another host sent, not
+  a channel mention). Pending security notices stay pinned on top, then:
+  - **Needs you:** the to-dos. They are answered where they wait, never
+    read, archived or picked here. One opened and since answered stays,
+    muted, as "No longer needs you." until the panel closes.
+  - **Everything else:** notifications and bot news (a routine that could
+    not start, a look around suggestion, a work item that waits or went
+    stale). Unread first, then read, newest first; a row keeps its group
+    for the visit.
+  - Each group has a `ui-note` heading; Everything else is named only
+    under Needs you. A bot row reads `<bot> · <kind>` over its words; a
+    question a work item waits on adds one 11px muted line `#n <title>`;
+    a work item's row adds why it is news ("Waiting · <what it waits on>"
+    or "No change in N days").
+    Outside text (a guest-started card, a look's suggestion) is plain
+    text, never a link, with a muted `outside` after the headline. No
+    colour beyond the unread dot.
+  - **Counts:** the header count (to-dos plus unread news) shows only while
+    open; the bell keeps counting notifications. No rail item or badge: a
+    bot to-do is a third place its question is written, opened on demand.
+  - **Row keys** act only on a focused row: no Ctrl, ⌘ or Alt, matched on
+    the physical key, ignored while an IME composes. J/↓ and K/↑ move,
+    Home/End jump, Enter opens where it is answered (the bot's chat, a
+    card's thread, a work item in the Work panel, the asking pane), U
+    toggles read, E archives and focuses the next row, X picks (Shift+X a
+    range), Esc drops the picks or else closes, Shift+Esc marks all read.
+    E, U or X on a to-do does nothing and says so in one polite line.
+    Backspace is not bound. The shortcut sheet lists them as an Inbox
+    group.
+  - **Pick mode:** a news row's checkbox takes its icon's place on hover or
+    focus, and on every news row while anything is picked. The header then
+    reads `N picked` with Mark read, Mark unread and Archive (ghost). Clear
+    archives all news; to-dos stay. Snooze is not drawn yet.
 
 ### PC switcher
 
@@ -2919,6 +2955,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-08 | Owner decision (option A): a bot routine in Schedules selects into a detail pane with Run now, Pause or Resume and Delete (with the schedule's delete confirm); the profile's routine lines open it. Amends "nothing here edits them" (Schedules › Bot routines) | The owner needs to stop, run or remove a bot's routine without asking the bot in chat. The detail pane is the existing schedule grammar, so there is no new surface and no actions crammed into the 300px list |
 | 2026-12-08 | A routine's "Couldn't start" card gains one secondary Run again; once used the card reads "Ran again" and takes no second use (Components › Bots) | The owner sees why a routine did not run on the card itself, and the card is where they act on it. One use per card, recorded by main on the card, keeps a stale view from starting the routine twice |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
+| 2026-12-09 | Owner-approved (inbox plan D1–D3, D5, D6): the notification panel becomes the Inbox. Needs you (bot to-dos, A2A tasks waiting on input) sits above Everything else (notifications, bot news), under the pinned security notices; bare-letter row keys inside the list (J K U E X, Shift+Esc; E archives); a bot to-do is opened on demand and adds no count, rail item or badge; pick mode shows a news row's checkbox on hover or focus, with Mark read, Mark unread and Archive in the header while anything is picked. Enter jumps to the source; nothing is answered in place | What waits on the owner was spread across the Bots badge, chat cards and an A2A ticket dot with no list. The panel already floats over every page, keeps the record and says Needs you, so growing it adds no rendition. Letter keys stay inside the focused list, so no terminal sees them, and they are matched on the physical key so a Korean IME does not swallow them |
 
 ### Desktop conversation view
 

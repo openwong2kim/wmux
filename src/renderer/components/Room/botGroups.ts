@@ -58,8 +58,11 @@ const NO_GROUPS: readonly BotGroup[] = [];
 
 /** The live group chats, re-read on every bot event (main pushes
  *  `groups-changed` there, and a bot removed changes a group's members). */
-export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: readonly BotGroup[]; reload: () => void } {
+export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: readonly BotGroup[]; reload: () => void; listed: boolean } {
   const [groups, setGroups] = useState<readonly BotGroup[]>(NO_GROUPS);
+  // The first read has answered (or there is none to wait for): before it,
+  // no group does not mean there is none.
+  const [listed, setListed] = useState(!p.available);
   const asked = useRef(0);
   const reload = useCallback(() => {
     if (!p.available) return;
@@ -67,11 +70,12 @@ export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: rea
     p.list().then((r) => {
       // Only the newest answer counts.
       if (r?.ok && n === asked.current) setGroups(r.groups);
-    }, () => undefined);
+      setListed(true);
+    }, () => setListed(true));
   }, [p]);
   useEffect(() => {
     reload();
     return getFactoryBotPort().subscribe(reload);
   }, [reload]);
-  return { groups, reload };
+  return { groups, reload, listed };
 }

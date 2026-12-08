@@ -184,6 +184,9 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
         title: clip(item.title),
         botId: bot.id,
         workspaceId: bot.workspaceId,
+        itemState: workItemStale(item, now)
+          ? { staleDays: Math.floor((now - item.updatedAt) / 86_400_000) }
+          : { ...(item.waitingOn ? { waitingOn: clip(item.waitingOn) } : {}) },
         target: { kind: 'item', botId: bot.id, n: item.n },
       });
     }

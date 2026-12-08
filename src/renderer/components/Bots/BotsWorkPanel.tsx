@@ -108,7 +108,7 @@ function failureText(code: OwnerWorkItemFailure['code'], t: T): string {
   return t('botsPage.items.failed');
 }
 
-export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, style }: {
+export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, itemAsk, style }: {
   botId: string;
   workspaceId: string;
   /** The bot's name. */
@@ -119,11 +119,25 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
   onClose: () => void;
   /** A raised question's card, from an item's link. */
   onOpenAsk: (cardId: string) => void;
+  /** An item to open (the Inbox's Enter); a new nonce asks again. */
+  itemAsk?: { n: number; nonce: number };
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }): React.ReactElement {
   const work = useWorkItems(botId, workspaceId);
-  const [openN, setOpenN] = useState<number | null>(null);
+  const [openN, setOpenN] = useState<number | null>(itemAsk?.n ?? null);
+  // An asked item is held until a list read after the ask answers: the
+  // list shown may predate it.
+  const asked = useRef<{ n: number; items: WorkItemView[] | null } | null>(itemAsk ? { n: itemAsk.n, items: null } : null);
+  const itemNonce = itemAsk?.nonce;
+  useEffect(() => {
+    if (!itemAsk || itemNonce === undefined) return;
+    setOpenN(itemAsk.n);
+    if (work.items) {
+      asked.current = { n: itemAsk.n, items: work.items };
+      void work.read();
+    }
+  }, [itemNonce]);
   const [note, setNote] = useState<string | null>(null);
   // The folded groups opened and the groups showing every row: kept while
   // an item's detail is shown.
@@ -132,16 +146,21 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
   const open = openN !== null ? work.items?.find((i) => i.n === openN) ?? null : null;
   // An item that left (expired) returns to the list.
   useEffect(() => {
+    const ask = asked.current;
+    if (ask && ask.n === openN && work.items === ask.items) return;
+    if (ask && work.items !== ask.items) asked.current = null;
     if (openN !== null && work.items && !open) setOpenN(null);
   }, [openN, work.items, open]);
   const backRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastOpened = useRef<number | null>(null);
+  // Its detail may show only once the list has loaded.
+  const shown = open !== null;
   useEffect(() => {
     if (openN !== null) { backRef.current?.focus(); return; }
     const n = lastOpened.current;
     if (n !== null) listRef.current?.querySelector<HTMLElement>(`[data-bots-work-item="${n}"]`)?.focus();
-  }, [openN]);
+  }, [openN, shown]);
   const show = (n: number | null) => {
     if (n !== null) lastOpened.current = n;
     setNote(null);

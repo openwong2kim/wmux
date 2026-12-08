@@ -2170,7 +2170,7 @@ function HeadWorkers({ rows, name, shownId, t, onOpen }: {
   );
 }
 
-export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, onClearArchived }: {
+export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onWorkAskTaken, onClearArchived }: {
   conversation: Conversation;
   roomCards: readonly RoomCardData[];
   /** Every bot (names for senders and the addressee check). */
@@ -2201,6 +2201,11 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** A thread to open beside the chat (a bot row led here to what it asks);
    *  a new nonce opens it again. */
   threadAsk?: { workspaceId: string; threadId: ThreadId; nonce: number };
+  /** A work item to open in the Work panel (the Inbox's Enter); a new
+   *  nonce asks again. */
+  workAsk?: { n: number; nonce: number };
+  /** The chat took `workAsk`: a later mount must not take it again. */
+  onWorkAskTaken?: () => void;
   /** A deleted bot's 1:1: takes it out of the Archive; a failure's reason,
    *  or null (absent: no Remove from Archive). */
   onClearArchived?: () => Promise<string | null>;
@@ -2414,6 +2419,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setOpenFile(open);
   }, []);
   const toggleWork = useCallback(() => {
+    setItemAsk(null);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
@@ -2455,6 +2461,18 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (threadAsk) onThread(threadAsk.workspaceId, threadAsk.threadId);
     // Only a new ask opens it: closing the panel is not undone on re-render.
   }, [askedNonce]);
+  // The asked item opens once: closing or toggling Work forgets it.
+  const [itemAsk, setItemAsk] = useState<{ n: number; nonce: number } | null>(null);
+  const workNonce = workAsk?.nonce;
+  useEffect(() => {
+    if (!workAsk) return;
+    setItemAsk(workAsk);
+    onWorkAskTaken?.();
+    useStore.getState().setBotsWorkerPanel(null);
+    setOpenThread(null);
+    setOpenFile(null);
+    setWorkOpen(true);
+  }, [workNonce]);
   // A worker picked in the list while a thread, a file or the work items are
   // open takes the side.
   useEffect(() => {
@@ -2717,8 +2735,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={title}
         t={t}
         readOnly={readOnly}
-        onClose={() => setWorkOpen(false)}
+        onClose={() => { setItemAsk(null); setWorkOpen(false); }}
         onOpenAsk={openAsk}
+        {...(itemAsk ? { itemAsk } : {})}
         style={sideStyle}
       />
     )}

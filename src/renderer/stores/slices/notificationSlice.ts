@@ -14,6 +14,10 @@ export interface NotificationSlice {
   unreadBySurfaceId: Record<string, number>;
   addNotification: (notification: Omit<Notification, 'id' | 'timestamp' | 'read'>) => void;
   markRead: (id: string) => void;
+  /** The Inbox's `u` on a read row: unread again. */
+  markUnread: (id: string) => void;
+  /** The Inbox's archive: one notification leaves the list. */
+  removeNotification: (id: string) => void;
   markAllRead: () => void;
   markAllReadForWorkspace: (workspaceId: string) => void;
   jumpToUnread: () => string | null;
@@ -115,6 +119,23 @@ export const createNotificationSlice: StateCreator<StoreState, [['zustand/immer'
       notif.read = true;
       if (notif.surfaceId) decUnread(state.unreadBySurfaceId, notif.surfaceId);
     }
+    assertUnreadInvariant(state);
+  }),
+
+  markUnread: (id) => set((state: StoreState) => {
+    const notif = state.notifications.find((n) => n.id === id);
+    if (notif && notif.read) {
+      notif.read = false;
+      if (notif.surfaceId) state.unreadBySurfaceId[notif.surfaceId] = (state.unreadBySurfaceId[notif.surfaceId] ?? 0) + 1;
+    }
+    assertUnreadInvariant(state);
+  }),
+
+  removeNotification: (id) => set((state: StoreState) => {
+    const notif = state.notifications.find((n) => n.id === id);
+    if (!notif) return;
+    if (!notif.read && notif.surfaceId) decUnread(state.unreadBySurfaceId, notif.surfaceId);
+    state.notifications = state.notifications.filter((n) => n.id !== id);
     assertUnreadInvariant(state);
   }),
 

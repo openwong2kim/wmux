@@ -896,6 +896,18 @@ const BORROWED_SOURCES = [
       '  never read or cleared. Retargeted onto marks main keeps per item key,\n' +
       '  with archive and snooze. wmux file: src/shared/inbox.ts (it carries a\n' +
       '  header naming its source).\n' +
+      '- At the same commit, from use-activity-inbox-keyboard.ts,\n' +
+      '  activity-inbox-selection.ts and activity-inbox-opened.ts in the same\n' +
+      '  folder: the inbox\'s row keys on a list-scoped handler (move, toggle\n' +
+      '  read, clear and move focus to the next row, pick and pick a range,\n' +
+      '  drop the picks, mark all read), the pick store outside React that\n' +
+      '  drops picks whose row left, and the opened row that stays once it\n' +
+      '  stops being listed. Retargeted onto the wmux notification panel as\n' +
+      '  its Inbox: letters matched by physical key and ignored while an IME\n' +
+      '  composes, E archives, and the opened to-do stays for the visit. wmux\n' +
+      '  files: src/renderer/components/Notification/useInboxKeyboard.ts,\n' +
+      '  inboxSelection.ts and inboxModel.ts (each carries a header naming its\n' +
+      '  source).\n' +
       '- At commit 99b48372 (a later one than above), from\n' +
       '  src/shared/bot-tool-paste.ts, src/shared/mcp/mcp-add-command-paste.ts,\n' +
       '  src/shared/mcp/agent-mcp-config-entry.ts, src/shared/bot-tools.ts,\n' +

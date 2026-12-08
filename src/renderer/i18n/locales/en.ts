@@ -872,7 +872,7 @@ export const en = {
 
   // Notification panel
   'notification.markWorkspaceRead': 'Mark workspace read',
-  'notification.close': 'Close notifications',
+  'notification.close': "Close inbox",
 
   // Onboarding overlay
   'onboarding.step': 'Step {n}',
@@ -888,7 +888,7 @@ export const en = {
   'timeAgo.days': '{n}d ago',
   'statusbar.notifSingular': 'notification',
   'statusbar.notifPlural': 'notifications',
-  'statusbar.unreadAria': '{count} unread {noun}, click to open panel',
+  'statusbar.unreadAria': "{count} unread {noun}, click to open the inbox",
   'statusbar.securityAria': 'Security notices waiting: {count}',
 
   // Usage meter (Anthropic 5h/7d widget)
@@ -1172,10 +1172,10 @@ export const en = {
   'search.unlabeled': '(unlabeled)',
 
   // Notification
-  'notification.title': 'Notifications',
+  'notification.title': "Inbox",
   'notification.markAllRead': 'Mark all read',
   'notification.clear': 'Clear',
-  'notification.empty': 'No notifications',
+  'notification.empty': "Nothing in your inbox",
   'notification.toggle': '{key} to toggle',
   'notification.needsYou.question': "Needs you: “{question}”",
   'notification.needsYou.noQuestion': "Needs you. No question text; see its terminal.",
@@ -1183,6 +1183,30 @@ export const en = {
   'notification.security.heading': 'Security · stays until you acknowledge it',
   'notification.security.goToPane': 'Go to pane',
   'notification.security.ack': 'Got it',
+  'inbox.group.needsYou': "Needs you",
+  'inbox.group.everythingElse': "Everything else",
+  'inbox.picked': "{count} picked",
+  'inbox.markRead': "Mark read",
+  'inbox.markUnread': "Mark unread",
+  'inbox.archive': "Archive",
+  'inbox.pick': "Pick",
+  'inbox.outside': "outside",
+  'inbox.gone': "No longer needs you.",
+  'inbox.note.todo': "Answer it where it waits; it leaves the inbox on its own.",
+  'inbox.bot': "Bot",
+  'inbox.kind.routine': "Couldn't start",
+  'inbox.kind.look': "Suggestion",
+  'inbox.kind.item': "Work item",
+  'inbox.kind.task': "Task",
+  'inbox.keys.title': "Inbox",
+  'inbox.keys.move': "Next or previous row",
+  'inbox.keys.ends': "First or last row",
+  'inbox.keys.open': "Open where it is answered",
+  'inbox.keys.read': "Read or unread",
+  'inbox.keys.archive': "Archive",
+  'inbox.keys.pick': "Pick (Shift for a range)",
+  'inbox.keys.dropPicks': "Drop picks, or close",
+  'inbox.keys.markAllRead': "Mark all read",
 
   // Command palette
   'palette.placeholder': 'Type a command...',
@@ -1208,7 +1232,7 @@ export const en = {
   'palette.cmd.movePane.down': 'Move pane down',
   'palette.cmd.moveTab.right': "Move tab to new pane right",
   'palette.cmd.moveTab.down': "Move tab to new pane down",
-  'palette.cmd.showNotifications': 'Show notifications',
+  'palette.cmd.showNotifications': "Show inbox",
   'palette.cmd.openSettings': 'Open settings',
   'palette.cmd.openBrowser': 'Open browser',
   'palette.cmd.openFleetView': 'Open Fleet',
@@ -4430,7 +4454,7 @@ export const en = {
   'settings.sc.closePane': 'Close split pane',
   'settings.sc.searchTerminal': 'Search in terminal',
   'settings.sc.commandPalette': 'Command palette',
-  'settings.sc.toggleNotifications': 'Toggle notification panel',
+  'settings.sc.toggleNotifications': "Toggle inbox",
   'settings.sc.richInput': 'Toggle Rich Input',
   'settings.sc.viCopyMode': 'Vi copy mode',
   'settings.sc.renameWorkspace': 'Rename workspace',

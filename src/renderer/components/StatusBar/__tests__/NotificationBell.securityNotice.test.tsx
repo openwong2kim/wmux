@@ -15,7 +15,7 @@ describe('NotificationBellBadgeView with pending security notices', () => {
     expect(html).toContain('data-testid="statusbar-notification-bell"');
     expect(html).toMatch(/<span class="text-\[var\(--accent-yellow\)\]"[^>]*>●<\/span> 1</);
     expect(html).not.toContain('--attention');
-    expect(html).toContain('aria-label="Security notices waiting: 1, 0 unread notifications, click to open panel"');
+    expect(html).toContain('aria-label="Security notices waiting: 1, 0 unread notifications, click to open the inbox"');
   });
 
   it('counts unread and pending notices together', () => {

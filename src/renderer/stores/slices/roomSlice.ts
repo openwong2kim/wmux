@@ -88,6 +88,12 @@ export interface RoomSlice {
   botsSettingsAsk: { botId: string; nonce: number } | null;
   /** Open the Bots page on a bot's settings page. */
   openBotSettings: (botId: string) => void;
+  /** Where the Bots page should open from the Inbox (a new nonce asks
+   *  again), or null. Every entry goes through openBotFromInbox. */
+  botsOpenAsk: BotsOpenAsk | null;
+  /** Open the Bots page on a bot's chat: a card's thread, or its Work panel
+   *  on one work item. */
+  openBotFromInbox: (ask: Omit<BotsOpenAsk, 'nonce'>) => void;
   /** Set by the Bots page while it is up: asked before the route leaves
    *  it; true when it holds the leave (unsaved settings) and will call `go`
    *  once the owner discards them. */
@@ -105,6 +111,17 @@ export interface RoomSlice {
 /** Before this session nothing counts as unread on the Bots page: the read
  *  position is not kept across restarts. */
 export const BOTS_SESSION_START = Date.now();
+
+let openAskSeq = 0;
+
+export interface BotsOpenAsk {
+  botId: string;
+  /** A card's place: its group chat, or a thread beside the bot's chat. */
+  thread?: { workspaceId: string; threadId: ThreadId };
+  /** A work item to open in the bot's Work panel. */
+  workItem?: number;
+  nonce: number;
+}
 
 export interface BotsWorkerPanel {
   /** The worker's (task) workspace. */
@@ -171,6 +188,7 @@ export const createRoomSlice: StateCreator<StoreState, [['zustand/immer', never]
   roomPreviewCards: {},
   botsWorkerPanel: null,
   botsSettingsAsk: null,
+  botsOpenAsk: null,
   botsLeaveGuard: null,
   botsSeenAt: {},
   setRoomActors: (actors) => set((s) => { s.roomActors = actors; }),
@@ -228,6 +246,11 @@ export const createRoomSlice: StateCreator<StoreState, [['zustand/immer', never]
   setBotsLeaveGuard: (guard) => set((s) => { s.botsLeaveGuard = guard; }),
   openBotSettings: (botId) => {
     set((s) => { s.botsSettingsAsk = { botId, nonce: Date.now() }; });
+    get().openBotsPage();
+  },
+  openBotFromInbox: (ask) => {
+    // A counter, not the clock: two asks in one millisecond are two asks.
+    set((s) => { s.botsOpenAsk = { ...ask, nonce: ++openAskSeq }; });
     get().openBotsPage();
   },
   markBotsSeen: (conversationId, at) => {
