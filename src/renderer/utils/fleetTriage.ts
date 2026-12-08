@@ -14,6 +14,7 @@ import {
   type FleetDetailKey,
 } from '../stores/selectors/fleet';
 import type { AgentStatus } from '../../shared/types';
+import { paneLeasesOf, type PaneLeases } from '../stores/slices/leasesSlice';
 import { en } from '../i18n/locales/en';
 
 /** Why a row sits where it does, for callers that should not parse `detail`. */
@@ -65,6 +66,10 @@ export interface FleetTriageRow {
   idleMs?: number;
   stashed?: boolean;
   remote?: { hostLabel: string };
+  /** Named resource leases this pane holds (shared/leases). */
+  holds?: string[];
+  /** Leases it waits for in a queue, or that are reserved for it. */
+  waitingFor?: string[];
 }
 
 export interface FleetTriageResult {
@@ -106,6 +111,13 @@ export function fleetTriageScopeError(
   return null;
 }
 
+function leaseFields(l: PaneLeases): Pick<FleetTriageRow, 'holds' | 'waitingFor'> {
+  return {
+    ...(l.holds.length > 0 ? { holds: l.holds } : {}),
+    ...(l.waitingFor.length > 0 ? { waitingFor: l.waitingFor } : {}),
+  };
+}
+
 export function buildFleetTriage(
   state: StoreState,
   params: FleetTriageParams,
@@ -126,6 +138,7 @@ export function buildFleetTriage(
     ...(idleForMs !== undefined ? { idleMs: idleForMs } : {}),
     ...(pane.stashed ? { stashed: true } : {}),
     ...(pane.remote ? { remote: { hostLabel: pane.remote.hostLabel } } : {}),
+    ...leaseFields(paneLeasesOf(state.leasesByPty, [pane.ptyId, pane.attentionPtyId])),
   });
   const idle = groups.idle.filter(inScope);
   const oldestIdleMs = idle.reduce<number | undefined>(

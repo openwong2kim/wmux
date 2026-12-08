@@ -741,6 +741,9 @@ export const IPC = {
   // renderer → main list on boot, and renderer → main edits (auto-resume,
   // dismiss, resume now) relayed to the daemon, which owns the state.
   USAGE_LIMIT_CHANGED: 'usageLimit:changed',
+  // Named resource leases (shared/leases): the daemon's table, mirrored for display.
+  LEASE_CHANGED: 'lease:changed',
+  LEASE_LIST: 'lease:list',
   USAGE_LIMIT_LIST: 'usageLimit:list',
   // Each pane's 5-hour window from its statusline (Record<ptyId, PaneUsageWindow>):
   // main → renderer push of the whole map, and the renderer's boot read.

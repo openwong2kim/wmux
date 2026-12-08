@@ -237,3 +237,19 @@ describe('buildFleetTriage', () => {
     expect(buildFleetTriage(state, { workspaceId: state.workspaces[0].id }, NOW).scope).toBe(state.workspaces[0].id);
   });
 });
+
+describe('fleet.triage lease fields', () => {
+  it('lists what a row holds and waits for, and omits both when it has none', () => {
+    useStore.getState().hydrateLeases([
+      { name: 'sim:ios', holder: { ptyId: 'pty-3', workspaceId: 'ws-3' }, grantedAt: 1, ttlSec: 600, rev: 'b:1',
+        waiters: [{ ptyId: 'pty-1', workspaceId: 'ws-1', since: 1, expiresAt: 2 }] },
+    ]);
+    const r = buildFleetTriage(useStore.getState(), { includeIdle: true }, NOW);
+    const all = [...r.needsYou, ...r.finished, ...r.running, ...(r.idle.rows ?? [])];
+    expect(all.find((x) => x.ptyId === 'pty-3')).toMatchObject({ holds: ['sim:ios'] });
+    expect(all.find((x) => x.ptyId === 'pty-1')).toMatchObject({ waitingFor: ['sim:ios'] });
+    const other = all.find((x) => x.workspaceId === 'ws-6');
+    expect(other).not.toHaveProperty('holds');
+    expect(other).not.toHaveProperty('waitingFor');
+  });
+});

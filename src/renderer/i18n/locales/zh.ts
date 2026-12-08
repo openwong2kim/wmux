@@ -1790,6 +1790,11 @@ export const zh = {
   'roster.recoverAction': '取回并恢复',
   'roster.subagentsOne': '1 个子代理',
   'roster.subagents': '{count} 个子代理',
+  'lease.holds': '占用 {name}',
+  'lease.holdsMore': '占用 {name} +{count}',
+  'lease.waits': '等待 {name}',
+  'lease.holdsAll': '占用：{names}',
+  'lease.waitsAll': '等待：{names}',
   // The stash undo toast's button — the safety net the whole gesture leans on.
   'common.undo': '撤销',
 

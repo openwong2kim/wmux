@@ -81,6 +81,7 @@ import { useBrowserHelpBridge } from '../../hooks/useBrowserHelpBridge';
 import { useUsageLimitBridge } from '../../hooks/useUsageLimitBridge';
 import { useProviderWaitBridge } from '../../hooks/useProviderWaitBridge';
 import { usePaneTreePauseBridge } from '../../hooks/usePaneTreePauseBridge';
+import { useLeaseBridge } from '../../hooks/useLeaseBridge';
 import { useAgentMarkersBridge } from '../../hooks/useAgentMarkersBridge';
 import { useAgentAuthBridge } from '../../hooks/useAgentAuthBridge';
 import { useWorkspaceSettleBridge } from '../../hooks/useWorkspaceSettleBridge';
@@ -972,6 +973,7 @@ export default function AppLayout() {
   useUsageLimitBridge();
   useProviderWaitBridge();
   usePaneTreePauseBridge();
+  useLeaseBridge();
   // Each pane's computer-use marker colour, for its sidebar row and tab dot.
   useAgentMarkersBridge();
   // N4 — agents whose sign-in was lost: the toast with [Sign in again].

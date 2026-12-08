@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
+import { LEASE_RPC, type LeaseRow } from '../shared/leases';
 import { parseShellPromptChange, parseShellPromptList, type ShellPromptList } from '../shared/shellPrompt';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
@@ -1403,6 +1404,24 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
+  /** The daemon's lease table (shared/leases). Empty from a daemon that
+   *  predates leases; null when it could not be read (not connected, or three
+   *  failed tries), so the caller keeps what it has. A successful empty list
+   *  is authoritative: a restarted daemon has no leases. */
+  async listLeases(): Promise<LeaseRow[] | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.isConnected) return null;
+      try {
+        const response = await this.rpc(LEASE_RPC.list, {}) as { ok?: unknown; rows?: unknown };
+        if (response.ok === true && Array.isArray(response.rows)) return response.rows as LeaseRow[];
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Unknown method')) return [];
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, 250 * (attempt + 1)).unref?.(); });
+    }
+    return null;
+  }
+
   /** Paused pane trees (shared/paneTreeUsage). Empty from a daemon that
    *  predates the list; null when it could not be read (not connected, or
    *  three failed tries), so the caller keeps what it has. */
@@ -1807,6 +1826,11 @@ export class DaemonClient extends EventEmitter {
         case 'session.treePaused': {
           // A pane's tree was paused, or no longer is (shared/paneTreeUsage).
           this.emit('treePaused:changed', { sessionId: event.sessionId, data: event.data as PaneTreePausedEvent });
+          break;
+        }
+        case 'lease.changed': {
+          // A named resource lease changed (shared/leases); row null = the name is free.
+          this.emit('lease:changed', event.data);
           break;
         }
         case 'agent.auth_lost': {
