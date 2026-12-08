@@ -210,13 +210,14 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
   // so no red needs-you dot appears inside the Idle section.
   const quietWaiting = card.agentStatus === 'waiting' && row.section === 'idle';
   // Waiting out a usage limit: a clock, muted — not an error, not a request.
-  const usageWaiting = !!card.usageLimitWaiting && !card.unverifiable
+  // A Codex pane waiting on its provider reads the same way, with its own word.
+  const usageWaiting = (!!card.usageLimitWaiting || !!card.providerWaiting) && !card.unverifiable
     && card.agentStatus !== 'running' && card.agentStatus !== 'awaiting_input';
   // An interrupted turn reads Stopped, on the idle colour; its line says who
   // stopped it (the status column is one short word wide).
   const stopped = isAwaitingInput ? undefined : stoppedByLabel(stoppedBy, card.agentStatus, t);
   const statusLabel = card.unverifiable ? t('fleet.status.unconfirmed')
-    : usageWaiting ? t('usageLimit.waiting')
+    : usageWaiting ? t(card.usageLimitWaiting ? 'usageLimit.waiting' : 'providerWait.waiting')
     : card.agentStatus === 'complete' ? t('fleet.status.turnComplete')
     : stopped ? t('fleet.status.stopped')
     : quietWaiting ? t('workspace.agentIdle') : t(icon.labelKey);

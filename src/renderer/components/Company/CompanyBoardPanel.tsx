@@ -92,6 +92,7 @@ function useFleetRows(enabled: boolean, now: number): readonly FleetRow[] {
     outdatedRemoteKeys: selectOutdatedRemoteKeys(s),
     surfaceLastMessage: s.surfaceLastMessage,
     usageLimitWaiting: s.usageLimitWaiting,
+    providerWaiting: s.providerWaiting,
   } : null)));
   const hookRunningByPtyId = useStore(useShallow((s) => (enabled ? selectHookRunningByPtyId(s) : NO_FLAGS)));
   const unverifiablePaneMinutes = useStore(useShallow((s) => (enabled ? selectUnverifiablePaneMinutes(s) : NO_MINUTES)));
@@ -475,7 +476,7 @@ export default function CompanyBoardPanel({ workspaceId, isActive, visible = tru
         data-board-seat={seat.paneId}
       >
         <span className="flex min-w-0 items-center gap-1.5">
-          <StatusMarkView status={status} quiet usageWaiting={row?.usageLimitWaiting} />
+          <StatusMarkView status={status} quiet usageWaiting={row?.usageLimitWaiting || row?.providerWaiting} />
           {seat.coordinator && <span className="flex-none text-[11px] text-[var(--text-muted)]" data-board-ceo>{t('company.ceo')}</span>}
           <span className={`min-w-0 truncate font-semibold ${row ? 'text-[var(--text-main)]' : 'text-[var(--text-sub)]'}`}>{title}</span>
           {/* The coordinate gives way before the title does. */}

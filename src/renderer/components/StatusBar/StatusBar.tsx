@@ -178,6 +178,7 @@ export default function StatusBar() {
         downHostIds: selectDownHostIds(s),
         outdatedRemoteKeys: selectOutdatedRemoteKeys(s),
         usageLimitWaiting: s.usageLimitWaiting,
+        providerWaiting: s.providerWaiting,
       }).filter((p) => isFleetAgentRow(p));
       return {
         running: panes.filter((p) => p.agentStatus === 'running').length,

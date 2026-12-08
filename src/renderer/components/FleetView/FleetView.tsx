@@ -144,6 +144,7 @@ export default function FleetView() {
   const commandRunningByPtyId = useStore((s) => s.commandRunningByPtyId);
   const agentAliveByPtyId = useStore((s) => s.agentAliveByPtyId);
   const usageLimitWaiting = useStore((s) => s.usageLimitWaiting);
+  const providerWaiting = useStore((s) => s.providerWaiting);
   const hookRunningByPtyId = useStore(useShallow(selectHookRunningByPtyId));
   const unverifiableMinutes = useStore(useShallow(selectUnverifiablePaneMinutes));
   const missions = useStore((s) => s.missionByPaneGroup);
@@ -262,8 +263,8 @@ export default function FleetView() {
       surfaceAgent, surfacePendingQuestion, surfaceShellPrompt, surfaceActivityAt, surfaceTurnOpenAt,
       commandRunningByPtyId, agentAliveByPtyId, hookRunningByPtyId, remoteWorkspaces, downHostIds, outdatedRemoteKeys,
       surfaceLastMessage, surfaceOutputAt: useStore.getState().surfaceOutputAt,
-      unverifiablePaneMinutes: unverifiableMinutes, usageLimitWaiting,
-    }, { now, sortMode: fleetSortMode }), [usageLimitWaiting, workspaces, surfaceAgentStatus, surfaceActivity, paneLabel, supervisionByPtyId,
+      unverifiablePaneMinutes: unverifiableMinutes, usageLimitWaiting, providerWaiting,
+    }, { now, sortMode: fleetSortMode }), [usageLimitWaiting, providerWaiting, workspaces, surfaceAgentStatus, surfaceActivity, paneLabel, supervisionByPtyId,
     surfaceAgent, surfacePendingQuestion, surfaceShellPrompt, surfaceActivityAt, surfaceTurnOpenAt,
     commandRunningByPtyId, agentAliveByPtyId, hookRunningByPtyId, remoteWorkspaces, downHostIds, outdatedRemoteKeys, unverifiableMinutes,
     surfaceLastMessage, now, fleetSortMode]);

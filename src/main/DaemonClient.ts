@@ -1,6 +1,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
+import type { PaneProviderWait } from '../shared/providerWait';
 import { parseShellPromptChange, parseShellPromptList, type ShellPromptList } from '../shared/shellPrompt';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
@@ -1387,6 +1388,17 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
+  /** Codex panes waiting on their provider, by session; empty when the daemon is unreachable or predates them. */
+  async listProviderWaits(): Promise<Array<PaneProviderWait & { sessionId: string }>> {
+    if (!this.isConnected) return [];
+    try {
+      const response = await this.rpc('daemon.providerWait.list', {}) as { waits?: unknown };
+      return Array.isArray(response.waits) ? response.waits as Array<PaneProviderWait & { sessionId: string }> : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** The pane's last refused tool call, or null. */
   toolRefusalOf(sessionId: string): ToolRefusal | null {
     return this.toolRefusals.get(sessionId) ?? null;
@@ -1747,6 +1759,12 @@ export class DaemonClient extends EventEmitter {
           // A pane's usage-limit hold changed (shared/usageLimit); null = cleared.
           const data = event.data as { limit?: PaneUsageLimit | null } | null;
           this.emit('usageLimit:changed', { sessionId: event.sessionId, limit: data?.limit ?? null });
+          break;
+        }
+        case 'session.providerWait': {
+          // A Codex pane waiting on its provider (shared/providerWait); null = cleared.
+          const data = event.data as { wait?: PaneProviderWait | null } | null;
+          this.emit('providerWait:changed', { sessionId: event.sessionId, wait: data?.wait ?? null });
           break;
         }
         case 'agent.auth_lost': {

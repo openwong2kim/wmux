@@ -8,6 +8,7 @@ import type { StoreState } from '../index';
 import { computePaneAutoName, paneDisplayName } from '../../utils/paneNaming';
 import { HOOK_RUNNING_TTL_MS, isHookRunning, isQuietUsageLimitError, isTeammateRunning, pickStashedRepresentativeSurface, resolveRemoteAgent, fleetDownHostIds, fleetOutdatedRemoteKeys } from './fleet';
 import { SUBAGENT_COUNT_STALE_MS } from '../../../shared/subagentCount';
+import { quietProviderWaitStatus } from '../slices/providerWaitSlice';
 
 /** The pane's subagent count while the daemon keeps refreshing it; undefined for none. */
 function liveSubagents(state: StoreState, ptyId: string): number | undefined {
@@ -76,6 +77,9 @@ export interface WorkspaceAgentRosterRow {
    * waiting mark instead. See fleet.ts isQuietUsageLimitError.
    */
   usageLimitWaiting?: true;
+  /** The agent's Codex is waiting on its provider: a running claim reads idle
+   *  and the row draws the waiting clock. See providerWaitSlice. */
+  providerWaiting?: true;
   /** When it was stashed, for the "2h ago" trailer. Stashed rows only. */
   stashedAt?: number;
   /** On a company workspace, the pane's label: the seat's title, which leads
@@ -276,6 +280,8 @@ export function selectWorkspaceAgentRoster(
       ) {
         status = 'running';
       }
+      status = quietProviderWaitStatus(state.providerWaiting, ptyId, status);
+      const providerWaiting = state.providerWaiting?.[ptyId] === true;
 
       const activity = status === 'running' && activityIsFresh
         ? nonEmpty(state.surfaceActivity[ptyId])
@@ -307,6 +313,7 @@ export function selectWorkspaceAgentRoster(
           workspace.activePaneId === leaf.id &&
           leaf.activeSurfaceId === surface.id,
         ...(limitWaiting ? { usageLimitWaiting: true as const } : {}),
+        ...(providerWaiting ? { providerWaiting: true as const } : {}),
       });
     });
   }
@@ -377,7 +384,9 @@ export function selectWorkspaceAgentRoster(
         lifecycle: agent?.status,
       });
       if (!attentionStatus && ((lifecycle === 'idle' && hookRunning) || teammate)) status = 'running';
+      status = quietProviderWaitStatus(state.providerWaiting, ptyId, status);
     }
+    const providerWaiting = !!ptyId && state.providerWaiting?.[ptyId] === true;
 
     rows.push({
       workspaceId,
@@ -402,6 +411,7 @@ export function selectWorkspaceAgentRoster(
       isFocused: false,
       stashed: true,
       ...(limitWaiting && liveness !== 'exited' ? { usageLimitWaiting: true as const } : {}),
+      ...(providerWaiting && liveness !== 'exited' ? { providerWaiting: true as const } : {}),
       stashedLiveness: liveness,
       stashedAt: entry.stashedAt,
     });
@@ -449,6 +459,7 @@ function rowsEqual(
       a.stashed !== b.stashed ||
       a.stashedLiveness !== b.stashedLiveness ||
       a.usageLimitWaiting !== b.usageLimitWaiting ||
+      a.providerWaiting !== b.providerWaiting ||
       a.stashedAt !== b.stashedAt ||
       a.seatTitle !== b.seatTitle ||
       a.coordinator !== b.coordinator ||
