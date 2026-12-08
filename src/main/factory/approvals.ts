@@ -69,6 +69,7 @@
 // and a thread with an open question, or a message replying to a card that
 // is not an approval, approves nothing.
 
+import { messageFromSuggestion } from './lookPending';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -118,6 +119,9 @@ import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
+import { skillFilesDiff, skillHash } from './botSkills';
+import { parseSkillFrontmatter } from './skillFrontmatter';
+import { BOT_TEMPLATE_SKILLS, type BotTemplateSkillName } from '../../shared/botTemplateSkills';
 import type { BotNoticeInput } from './botNotices';
 import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
@@ -784,9 +788,18 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
   return lines;
 }
 
+/** The first line of a template skill's card (proposeTemplateSkill): the
+ *  owner's own Add bot asked, not the bot. */
+const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Nothing loads until you approve it.';
+
 /** The first line of an approval card's body. */
 function askLine(profile: BotProfile, reason: string): string {
   return `${profile.name || 'A bot'} asks: ${reason}`;
+}
+
+/** A card's first line: a template skill's says what offered it. */
+function firstLine(r: Pick<StoredApproval, 'skill' | 'reason'>, profile: BotProfile): string {
+  return r.skill?.template || r.skill?.imported ? r.reason : askLine(profile, r.reason);
 }
 
 export class ApprovalService {
@@ -1254,6 +1267,120 @@ export class ApprovalService {
     return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
   }
 
+  /** A template skill offered when the owner adds a bot from a recipe
+   *  (skill.rpc.ts offerTemplateSkills, from the main window's Add bot
+   *  only): one `skill` request in the bot's 1:1, like proposeSkill's, with
+   *  no wake behind it. The text is wmux's own (shared/botTemplateSkills.ts),
+   *  so the request is never tainted or guest; the same per-bot cap and card
+   *  size apply, and no rule ever approves it. */
+  proposeTemplateSkill(bot: Pick<BotBinding, 'botId' | 'workspaceId'>, input: Pick<SkillApprovalInput, 'name' | 'hash'>): { ok: true; request: ApprovalView } | Refusal {
+    let profile: BotProfile | null = null;
+    try {
+      profile = this.ports.bots()?.get(bot.botId) ?? null;
+    } catch {
+      profile = null;
+    }
+    if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
+    // Only a bundled template skill, exactly as bundled: no caller passes
+    // other text through this untainted, wake-free path.
+    // The card's diff and version come from that text too, never a caller.
+    const bundled = Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, input.name) ? BOT_TEMPLATE_SKILLS[input.name as BotTemplateSkillName] : null;
+    const files = bundled === null ? null : { content: bundled, references: [] };
+    const fm = bundled === null ? null : parseSkillFrontmatter(bundled);
+    if (!files || !fm?.ok || skillHash(files) !== input.hash) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
+    const version = fm.frontmatter.version;
+    const clientRequestId = `skill:${input.name}:${input.hash}`;
+    const waiting = [...this.requests.values()].find((r) => r.botId === bot.botId && r.state === 'pending' && r.clientRequestId === clientRequestId);
+    if (waiting) return { ok: true, request: approvalView(waiting) };
+    const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
+    if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
+    const reason = TEMPLATE_SKILL_REASON;
+    const skillLines = skillCardLines(false, skillFilesDiff(null, files), ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
+    const posted = skillLines ? redactStoredSecrets([reason, ...skillLines].join('\n')) : '';
+    if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
+    const at = this.now();
+    const record: StoredApproval = {
+      requestId: newRequestId(),
+      action: 'skill',
+      repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
+      repoPath: '',
+      skill: { name: input.name, hash: input.hash, version, update: false, template: true },
+      botId: bot.botId,
+      workspaceId: bot.workspaceId,
+      threadId: dmThreadId(bot.botId),
+      reason,
+      tainted: false,
+      guest: false,
+      state: 'pending',
+      clientRequestId,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const card = this.postCard(record, profile, null, skillLines);
+    if (!card) return refuse('write_failed', 'the approval card could not be posted');
+    if (!this.put({ ...record, cardId: card.id })) {
+      this.closeCard({ ...record, cardId: card.id });
+      return refuse('write_failed', 'the request could not be stored');
+    }
+    this.changed(record.workspaceId);
+    return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
+  }
+
+  /** A skill that came with a bot file the owner added (botPackage.ts):
+   *  one card per skill in the new bot's 1:1, which may still be off. The
+   *  text is from outside: the request is tainted (no rule approves it) and
+   *  its first line names the file. `files` is the proposal as checked
+   *  (BotSkillStore.prepareProposal); its hash must be `hash`. */
+  proposeImportedSkill(
+    bot: Pick<BotBinding, 'botId' | 'workspaceId'>,
+    input: { name: string; hash: string; version: string; files: { content: string; references: Array<{ name: string; content: string }> }; fileName: string },
+  ): { ok: true; request: ApprovalView } | Refusal {
+    let profile: BotProfile | null = null;
+    try {
+      profile = this.ports.bots()?.get(bot.botId) ?? null;
+    } catch {
+      profile = null;
+    }
+    if (!profile || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not in the factory');
+    if (skillHash(input.files) !== input.hash) return refuse('invalid', `${input.name} does not match its proposal`);
+    const clientRequestId = `skill:${input.name}:${input.hash}`;
+    const waiting = [...this.requests.values()].find((r) => r.botId === bot.botId && r.state === 'pending' && r.clientRequestId === clientRequestId);
+    if (waiting) return { ok: true, request: approvalView(waiting) };
+    const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
+    if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
+    const file = [...input.fileName].filter((c) => c >= ' ' && c !== '"').join('').slice(0, 80);
+    const reason = `This skill came with the file "${file}" you added. Nothing loads until you approve it.`;
+    const skillLines = skillCardLines(false, skillFilesDiff(null, input.files), ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
+    const posted = skillLines ? redactStoredSecrets([reason, ...skillLines].join('\n')) : '';
+    if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
+    const at = this.now();
+    const record: StoredApproval = {
+      requestId: newRequestId(),
+      action: 'skill',
+      repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
+      repoPath: '',
+      skill: { name: input.name, hash: input.hash, version: input.version, update: false, imported: true },
+      botId: bot.botId,
+      workspaceId: bot.workspaceId,
+      threadId: dmThreadId(bot.botId),
+      reason,
+      tainted: true,
+      guest: false,
+      state: 'pending',
+      clientRequestId,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const card = this.postCard(record, profile, null, skillLines);
+    if (!card) return refuse('write_failed', 'the approval card could not be posted');
+    if (!this.put({ ...record, cardId: card.id })) {
+      this.closeCard({ ...record, cardId: card.id });
+      return refuse('write_failed', 'the request could not be stored');
+    }
+    this.changed(record.workspaceId);
+    return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
+  }
+
   /** A Hermes bot's own tool asks for permission mid-turn (its ACP
    *  permission request, main/deck/AcpBrainAdapter.ts): one `native_tool`
    *  request whose desktop card shows the command. Resolves the owner's
@@ -1707,6 +1834,8 @@ export class ApprovalService {
         this.changed(next.workspaceId);
         // A native tool hears the answer in its own turn.
         if (next.action === 'native_tool') this.answerNativeTool(next, false);
+        else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with your recipe.`, 'Do not propose it yourself unless the owner asks for it.');
+        else if (next.skill?.imported) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with the file you were added from.`, 'Do not propose it yourself unless the owner asks for it.');
         else this.tellDecided(next, `The owner denied: ${ACTION_TITLE[next.action]} ${subject(next)}.`, 'Do not ask for it again unless the owner says so.');
         return { ok: true, request: approvalView(next) };
       }
@@ -1816,7 +1945,7 @@ export class ApprovalService {
     this.changed(next.workspaceId);
     // A merge is told once it ran (merged, or refused); any other act now.
     if (next.action === 'skill') {
-      this.tellDecided(next, `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
+      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} that came with your recipe.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with the file you were added from.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
     } else if (next.action === 'owner_profile') {
       this.tellDecided(next, 'The owner approved the change to their profile.', 'Every bot\'s next session starts with it.');
     } else if (next.action === 'bot_memory') {
@@ -1847,6 +1976,11 @@ export class ApprovalService {
     const stored = writer.get(card.workspaceId, card.id);
     if (!stored || stored.kind !== 'human' || stored.actor.kind !== 'human') return [];
     if (!typedApprovalSourceAllowed(stored)) return [];
+    // Words from a started suggestion came from what a bot read: never the
+    // owner's typed approval (lookPending.ts).
+    const dmBot = dmThreadBot(stored.threadId);
+    const addressed = [...(dmBot ? [dmBot] : []), ...(stored.refs?.botId ? [stored.refs.botId] : []), ...(stored.refs?.botIds ?? [])];
+    if (messageFromSuggestion(`${stored.title}\n${stored.body ?? ''}`, addressed)) return [];
     // Each message is read once, and only while it is fresh.
     const key = `${stored.workspaceId}/${stored.id}`;
     if (this.typedSeen.has(key) || this.now() - stored.at > APPROVAL_LIMITS.TYPED_FRESH_MS) return [];
@@ -2484,7 +2618,9 @@ export class ApprovalService {
 
   // ── cards ──
 
-  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake, changeLines?: readonly string[]): RoomCard | null {
+  /** `wake` null: a request the owner's own act made, with no bot turn
+   *  behind it (proposeTemplateSkill): no reply-to, never guest. */
+  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake | null, changeLines?: readonly string[]): RoomCard | null {
     const writer = this.ports.rooms();
     if (!writer) return null;
     const replyTo = wakeReplyTo(writer, wake, r.workspaceId, r.threadId);
@@ -2498,7 +2634,7 @@ export class ApprovalService {
       : `${ACTION_TITLE[r.action]} ${subject(r)}${r.headSha ? ` at ${r.headSha.slice(0, 7)}` : ''}?`;
     const subjectThread = r.prNumber !== undefined ? prThreadId(r.repoKey, r.prNumber) : r.issueNumber !== undefined ? issueThreadId(r.repoKey, r.issueNumber) : null;
     const lines = [
-      askLine(profile, r.reason),
+      firstLine(r, profile),
       // "Started from outside text" is the card's own line, from the
       // request's `tainted` (ApprovalAnswers, the phone): not in the body.
       ...(r.action === 'merge' || r.act || CARD_ONLY_ACTIONS.has(r.action) ? [] : ['wmux records your answer; it does not carry this act out yet.']),
@@ -2521,7 +2657,7 @@ export class ApprovalService {
       state: 'open',
       ...(replyTo ? { replyTo } : {}),
       clientPostId: `approval:${r.requestId}`,
-      ...(guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
+      ...(wake && guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
     });
     return res.ok ? res.card : null;
   }

@@ -108,7 +108,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
     case 'facts': {
       if (!Array.isArray(r.factIds) || r.factIds.length === 0 || r.factIds.length > FACT_IDS_MAX) return null;
       if (!r.factIds.every(boundedId)) return null;
-      const triggers = sanitizeTriggers([r.trigger]);
+      const triggers = sanitizeTriggers([r.trigger], { wake: true });
       if (!triggers) return null;
       return { kind: 'facts', factIds: [...new Set(r.factIds as string[])], trigger: triggers[0] };
     }
@@ -123,6 +123,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.lead !== undefined && r.lead !== true) return null;
       if (r.roomWide !== undefined && r.roomWide !== true) return null;
       if (r.roomAnswerer !== undefined && !boundedId(r.roomAnswerer)) return null;
+      if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
       return {
         kind: 'human',
         text: r.text,
@@ -133,6 +134,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.lead === true ? { lead: true as const } : {}),
         ...(r.roomWide === true ? { roomWide: true as const } : {}),
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
+        ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
       };
     }
     case 'schedule':
@@ -147,6 +149,8 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         : null;
     case 'intro':
       return { kind: 'intro' };
+    case 'look':
+      return Number.isSafeInteger(r.slot) && (r.now === undefined || r.now === true) ? { kind: 'look', slot: r.slot as number, ...(r.now === true ? { now: true as const } : {}) } : null;
     case 'guest': {
       if (!isGuestId(r.guestId) || !boundedId(r.cardId)) return null;
       const guestName = sanitizeGuestName(r.guestName);
@@ -174,7 +178,28 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
 }
 
 const STATES: ReadonlySet<string> = new Set(['queued', 'running', 'done', 'dropped', 'parked', 'interrupted']);
-const DROP_CODES: ReadonlySet<string> = new Set(['budget', 'duplicate', 'bot_disabled', 'expired', 'queue_full', 'cross_workspace']);
+const DROP_CODES: ReadonlySet<string> = new Set(['budget', 'duplicate', 'bot_disabled', 'expired', 'queue_full', 'cross_workspace', 'withdrawn']);
+
+/** Who hears of a wake the queue dropped by its own rule: past its time
+ *  (`expired`, in next()) or over the cap (`queue_full`). A drop asked for by
+ *  a caller (drop(), dropAllFor()) is not reported. */
+const dropListeners = new Set<(item: WakeItem) => void>();
+
+/** Hear of the queue's own expired and queue_full drops; returns the unsubscribe. */
+export function onWakeDropped(fn: (item: WakeItem) => void): () => void {
+  dropListeners.add(fn);
+  return () => { dropListeners.delete(fn); };
+}
+
+function reportDropped(item: WakeItem): void {
+  for (const fn of [...dropListeners]) {
+    try {
+      fn(copyItem(item));
+    } catch {
+      /* a listener never breaks the queue */
+    }
+  }
+}
 
 function parseWakeItem(raw: unknown): WakeItem | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -306,7 +331,7 @@ export class WakeQueue implements WakeSinkApi {
   }
 
   private record(input: WakeEnqueueInput, code: WakeDropCode): null {
-    this.items.push({
+    const item: WakeItem = {
       id: this.newId(),
       botId: input.botId,
       workspaceId: input.workspaceId,
@@ -317,8 +342,10 @@ export class WakeQueue implements WakeSinkApi {
       attempts: 0,
       state: 'dropped',
       dropped: { code },
-    });
+    };
+    this.items.push(item);
     this.changed();
+    if (code === 'queue_full') reportDropped(item);
     return null;
   }
 
@@ -419,15 +446,18 @@ export class WakeQueue implements WakeSinkApi {
    *  or null. Does not start it. */
   next(botId: string): WakeItem | null {
     const now = this.now();
-    let dirty = false;
+    const expired: WakeItem[] = [];
     for (const i of this.items) {
       if (i.botId === botId && i.state === 'queued' && this.expired(i, now)) {
         i.state = 'dropped';
         i.dropped = { code: 'expired' };
-        dirty = true;
+        expired.push(i);
       }
     }
-    if (dirty) this.changed();
+    if (expired.length > 0) {
+      this.changed();
+      for (const i of expired) reportDropped(i);
+    }
     const ready = this.items
       .filter((i) => i.botId === botId && i.state === 'queued' && (i.notBefore === undefined || i.notBefore <= now))
       .sort((a, b) => a.priority - b.priority || a.enqueuedAt - b.enqueuedAt);

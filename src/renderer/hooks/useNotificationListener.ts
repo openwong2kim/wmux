@@ -27,6 +27,7 @@ import type { FanoutOrigin } from '../../shared/fanoutOrigin';
 import type { BotsWorkerPanel } from '../stores/slices/roomSlice';
 import { notePanePr } from './fanoutCallerNudge';
 import { t } from '../i18n';
+import { isChatV2Agent } from '../../shared/chatv2/ipc';
 
 /**
  * J3 §4 — cwd가 태스크 worktree 경계 안인지(best-effort, OSC 협조 기반). 정규화
@@ -755,7 +756,7 @@ export function useNotificationListener() {
       // workspace metadata — pull it OUT here, alongside ptyId, so it can never
       // flow into `...rest` and get written into updateWorkspaceMetadata by
       // applyToWorkspace's spread.
-      const { ptyId, workspaceId: payloadWsId, activity, teammatesWorking, subagents, shellPrompt, pendingQuestion, lastMessage, lastActivity, paneId, paneLabel, paneRole, agentSlug, hookKind, settled, stoppedBy, daemonTurnOpen, stalledSince, stallCompactions, ...rest } = payload;
+      const { ptyId, workspaceId: payloadWsId, activity, teammatesWorking, subagents, shellPrompt, pendingQuestion, lastMessage, lastActivity, paneId, paneLabel, paneRole, agentSlug, hookKind, settled, stoppedBy, daemonTurnOpen, stalledSince, stallCompactions, chatHolds, ...rest } = payload;
 
       // The orchestrator's own brain pty (the `claude-pty` vendor's embedded
       // Claude Code TUI) is not a fleet agent. The daemon has no idea it is
@@ -901,6 +902,17 @@ export function useNotificationListener() {
           if (useStore.getState().surfaceAgent[ptyId]?.name) {
             void useStore.getState().principalRegisterPane(ptyId);
           }
+        }
+        // #3275 — a chat-v2 chat holds the pane (its agent) or let go of it (''):
+        // a release ends the chat's entry, and an agent someone starts in its
+        // shell (a handoff's TUI) is named by its own detection.
+        if (chatHolds === '') {
+          if (useStore.getState().surfaceChatHolds[ptyId]) {
+            state.setSurfaceChatHolds(ptyId, null);
+            state.clearSurfaceAgent(ptyId);
+          }
+        } else if (isChatV2Agent(chatHolds)) {
+          state.setSurfaceChatHolds(ptyId, chatHolds);
         }
         // Fleet View per-pane activity line: store the (already main-side
         // sanitized + throttled) string in the transient per-ptyId map. Main

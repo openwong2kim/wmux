@@ -53,7 +53,7 @@ describe('openTerminalFileLink on Windows', () => {
     expect(state.addEditorSurface).toHaveBeenCalledWith(
       'pane1',
       '\\\\wsl$\\Ubuntu\\tmp\\notes.txt',
-      { workspaceId: 'ws1', line: 3 },
+      { workspaceId: 'ws1', line: 3, sourceSurfaceId: 's1' },
     );
     expect(d.openWithOs).not.toHaveBeenCalled();
     expect(d.onFailure).not.toHaveBeenCalled();
@@ -63,14 +63,14 @@ describe('openTerminalFileLink on Windows', () => {
     list.mockResolvedValue([{ id: 'pty1', shell: 'wsl.exe' }]);
     const d = deps();
     await openTerminalFileLink('/mnt/c/work/a.txt', undefined, 'pty1', d);
-    expect(state.addEditorSurface).toHaveBeenCalledWith('pane1', 'C:\\work\\a.txt', { workspaceId: 'ws1' });
+    expect(state.addEditorSurface).toHaveBeenCalledWith('pane1', 'C:\\work\\a.txt', { workspaceId: 'ws1', sourceSurfaceId: 's1' });
   });
 
   it('takes the distro from a `wsl.exe -d <name>` session', async () => {
     list.mockResolvedValue([{ id: 'pty1', shell: 'wsl.exe', args: ['-d', 'Debian'] }]);
     const d = deps();
     await openTerminalFileLink('/home/me/a.txt', undefined, 'pty1', d);
-    expect(state.addEditorSurface).toHaveBeenCalledWith('pane1', '\\\\wsl$\\Debian\\home\\me\\a.txt', { workspaceId: 'ws1' });
+    expect(state.addEditorSurface).toHaveBeenCalledWith('pane1', '\\\\wsl$\\Debian\\home\\me\\a.txt', { workspaceId: 'ws1', sourceSurfaceId: 's1' });
   });
 
   it("opens an `ls --hyperlink` URL that names this machine's host", async () => {
@@ -78,7 +78,7 @@ describe('openTerminalFileLink on Windows', () => {
     list.mockResolvedValue([{ id: 'pty1', shell: 'wsl.exe', args: ['-d', 'Debian'] }]);
     const d = deps();
     await openTerminalFileLink('file://desktop-ab12/home/me/a.txt', undefined, 'pty1', d);
-    expect(state.addEditorSurface).toHaveBeenCalledWith('pane1', '\\\\wsl$\\Debian\\home\\me\\a.txt', { workspaceId: 'ws1' });
+    expect(state.addEditorSurface).toHaveBeenCalledWith('pane1', '\\\\wsl$\\Debian\\home\\me\\a.txt', { workspaceId: 'ws1', sourceSurfaceId: 's1' });
     expect(d.onFailure).not.toHaveBeenCalled();
   });
 

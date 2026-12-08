@@ -21,3 +21,10 @@ Local changes:
   `input` for each character. `Performer::print_ascii_run` passes the run to
   it and keeps the run's last character for REP, as `print` does.
   Added 2026-12-05.
+- `src/lib.rs` `advance_partial_utf8`: a feed that completes a character
+  split across feeds and then ends inside another multibyte character
+  consumed every valid byte it had copied after the first character, so
+  those bytes (a BS, say) never ran. It now consumes only the first
+  character's remaining bytes, as the path for a complete buffer does, and
+  the rest is parsed again. wmux-term's `ascii_run_parity` checks that a
+  split feed leaves the same screen as the whole feed. Added 2026-12-05.

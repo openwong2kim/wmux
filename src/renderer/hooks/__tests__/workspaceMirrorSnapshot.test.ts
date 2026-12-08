@@ -388,6 +388,11 @@ describe('buildWorkspaceMirrorPayload', () => {
     ).toBe(true);
   });
 
+  it('carries sessionLoadSettled, false until the startup load finished', () => {
+    expect(buildWorkspaceMirrorPayload(state(), () => 1).sessionLoadSettled).toBe(false);
+    expect(buildWorkspaceMirrorPayload({ ...state(), sessionLoadSettled: true }, () => 1).sessionLoadSettled).toBe(true);
+  });
+
   it('carries the viewed workspace and its active pane, following a switch', () => {
     expect(buildWorkspaceMirrorPayload({ ...state(), activeWorkspaceId: 'ws-1' }, () => 1).viewed)
       .toMatchObject({ workspaceId: 'ws-1', paneId: 'p1' });

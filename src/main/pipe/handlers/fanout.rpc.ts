@@ -136,7 +136,7 @@ import { getWslAccountState, type WslAccountState, type WslPlace } from '../../a
 import { POOL_DEFAULT_ACCOUNT, poolRefusalText } from '../../../shared/fanoutAccountPool';
 import { getAccountStore } from '../../account/accountStore';
 import { botTemplate, type BotBinding, type BotProfile } from '../../../shared/bot';
-import { SHARED_SURFACE } from '../../../shared/botSurface';
+import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSurface';
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
@@ -167,7 +167,7 @@ import { originUrlRepoKey, readRawOriginUrl } from '../../worktask/workerGit';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
@@ -1713,6 +1713,9 @@ export function registerFanOutRpc(
       if (botPort.wakeGuestSourced(bot.botId, wakeId)) {
         return deny('FAILED_PRECONDITION', `task.fanout.start: ${GUEST_TURN_STARTS_NO_WORKERS}`);
       }
+      // A look around only reads (RpcRouter already refuses this method in
+      // one): it starts no workers, whatever reaches here.
+      if (lookGate(bot.botId)) return deny('FAILED_PRECONDITION', `task.fanout.start: ${LOOK_TURN_SURFACE_REFUSAL}`);
       botWakeId = wakeId;
       // Read in the same tick as the wake id, before any await: the wake can
       // end while the worktrees are being made.

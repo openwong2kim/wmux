@@ -3,6 +3,7 @@
 // or a remembered rule approves; an approved merge waits out its Undo window
 // and the executor asks again at run time.
 
+import { __resetLookPendingForTesting, clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
@@ -467,6 +468,19 @@ describe('typed approval (the owner\'s own words in the thread)', () => {
     const botCard = r.writer.post({ workspaceId: WS, kind: 'status', actor: { kind: 'bot', workspaceId: WS, botId: DEV.id }, title: '머지해' });
     if (botCard.ok) r.svc.onFact({ id: 'g', seq: 2, kind: 'human.message', at: 1, dedupeKey: 'g', workspaceId: WS, payload: { cardId: botCard.card.id } });
     expect(r.svc.get(a.requestId)?.state).toBe('pending');
+  });
+
+  it('words from a started suggestion are never typed approval ("ship" typed, then a suggestion of "it")', async () => {
+    const r = rig();
+    const a = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    setPendingSuggestion(DEV.id, 'sg-1', 'it');
+    r.ownerSays('ship it');
+    expect(r.svc.get(a.requestId)?.state).toBe('pending');
+    // Cleared: the owner's own words approve again, but not the ask's.
+    clearPendingSuggestion(DEV.id);
+    r.ownerSays('ok');
+    expect(r.svc.get(a.requestId)?.state).toBe('approved');
+    __resetLookPendingForTesting();
   });
 
   it('a message is read once, and only while fresh', async () => {

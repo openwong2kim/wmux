@@ -68,6 +68,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         // Rows carry state, pgid, tpgid and created; cmdline with command lines.
         #[cfg(target_os = "linux")]
         "process-table-linux-v1".into(),
+        // Rows carry tty and stopped (macOS and Linux), uid (macOS) and rssBytes (Linux).
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        "process-table-tree-v1".into(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "listen-sockets-v1".into(),
         // `setSocketSendBuffer(fd, bytes)`: a unix socket's SO_SNDBUF.
@@ -95,6 +98,15 @@ pub struct NativeProcessRow {
     pub state: Option<String>,
     pub pgid: Option<i32>,
     pub tpgid: Option<i32>,
+    /// macOS and Linux (`process-table-tree-v1`): the controlling terminal's
+    /// device number, absent without one.
+    pub tty: Option<u32>,
+    /// macOS and Linux: stopped by a signal (`ps -o stat` `T`).
+    pub stopped: Option<bool>,
+    /// macOS: the effective uid.
+    pub uid: Option<u32>,
+    /// Linux: resident set size in bytes.
+    pub rss_bytes: Option<f64>,
 }
 
 /// The rows JS receives, in one buffer reserved fallibly (one per process).
@@ -105,9 +117,20 @@ fn native_rows(
     rows: Vec<crate::process_table::ProcessRow>,
 ) -> std::result::Result<Vec<NativeProcessRow>, AllocFailed> {
     let mut out = fallible::try_with_capacity(rows.len(), "the process table for JS")?;
+    let page = page_size();
     out.extend(rows.into_iter().map(|r| {
+        let (mut tty, mut stopped, uid) = match &r.darwin {
+            Some(d) => (d.tty, Some(d.stopped), Some(d.uid)),
+            None => (None, None, None),
+        };
+        let mut rss_bytes = None;
         let (state, pgid, tpgid) = match r.linux {
-            Some(d) => (Some(d.state), Some(d.pgid), Some(d.tpgid)),
+            Some(d) => {
+                tty = u32::try_from(d.tty_nr).ok().filter(|&t| t != 0);
+                stopped = Some(matches!(d.state.as_str(), "T" | "t"));
+                rss_bytes = d.rss_pages.zip(page).map(|(n, p)| (n * p) as f64);
+                (Some(d.state), Some(d.pgid), Some(d.tpgid))
+            }
             None => (None, None, None),
         };
         NativeProcessRow {
@@ -119,9 +142,33 @@ fn native_rows(
             state,
             pgid,
             tpgid,
+            tty,
+            stopped,
+            uid,
+            rss_bytes,
         }
     }));
     Ok(out)
+}
+
+/// The page size, for Linux's resident pages; None elsewhere or unreadable.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[cfg_attr(test, allow(dead_code))]
+fn page_size() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        // _SC_PAGESIZE, the same value on glibc and musl.
+        const SC_PAGESIZE: std::ffi::c_int = 30;
+        extern "C" {
+            fn sysconf(name: std::ffi::c_int) -> std::ffi::c_long;
+        }
+        // SAFETY: sysconf reads a constant and touches no memory of ours.
+        return u64::try_from(unsafe { sysconf(SC_PAGESIZE) })
+            .ok()
+            .filter(|&p| p > 0);
+    }
+    #[allow(unreachable_code)]
+    None
 }
 
 /// A table read's error as a Task's. A refusal (a refused allocation, or an

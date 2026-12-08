@@ -4,6 +4,7 @@ import type { StoreState } from '../index';
 import type { Pane, PaneBranch, PaneLeaf, StashedPane, Workspace, AgentStatus } from '../../../shared/types';
 import type { AgentSlug } from '../../../shared/events';
 import type { TurnStopper } from '../../../shared/hooks/signal-types';
+import type { ChatV2Agent } from '../../../shared/chatv2/ipc';
 import {
   createLeafPane,
   generateId,
@@ -307,6 +308,13 @@ export interface PaneSlice {
   // surfaceSubagents. Transient — never persisted.
   surfaceShellPrompt: Record<string, ShellPromptSignal>;
   setSurfaceShellPrompt: (ptyId: string, prompt: ShellPromptSignal | null) => void;
+  // #3275 — the chat-v2 agent whose chat holds each pane, keyed by ptyId. From
+  // METADATA_UPDATE.chatHolds (the daemon's chat host); '' clears. While set,
+  // the anchor shell idling at its prompt is not "the agent left", and the tab
+  // is named for the agent. Cleared at the same teardown sites as
+  // surfaceShellPrompt. Transient — never persisted.
+  surfaceChatHolds: Record<string, ChatV2Agent>;
+  setSurfaceChatHolds: (ptyId: string, agent: ChatV2Agent | null) => void;
   /**
    * #1176 — the pendingQuestion text the user has already laid eyes on (they
    * focused the pane while it was blocked). The dot stays red — the agent IS
@@ -951,6 +959,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
   surfaceSubagents: {},
   surfaceSubagentsAt: {},
   surfaceShellPrompt: {},
+  surfaceChatHolds: {},
   surfaceQuestionSeen: {},
   surfaceDismissedQuestion: {},
   agentClockMs: Date.now(),
@@ -1031,6 +1040,12 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
     if (!ptyId) return;
     if (prompt) state.surfaceShellPrompt[ptyId] = prompt;
     else delete state.surfaceShellPrompt[ptyId];
+  }),
+
+  setSurfaceChatHolds: (ptyId, agent) => set((state: StoreState) => {
+    if (!ptyId) return;
+    if (agent) state.surfaceChatHolds[ptyId] = agent;
+    else delete state.surfaceChatHolds[ptyId];
   }),
 
   markSurfaceQuestionSeen: (ptyId) => set((state: StoreState) => {
@@ -1380,6 +1395,7 @@ export const createPaneSlice: StateCreator<StoreState, [['zustand/immer', never]
             delete state.surfaceSubagents[s.ptyId];
             delete state.surfaceSubagentsAt[s.ptyId];
             delete state.surfaceShellPrompt[s.ptyId];
+            delete state.surfaceChatHolds[s.ptyId];
             delete state.surfaceQuestionSeen[s.ptyId];
             delete state.surfaceDismissedQuestion[s.ptyId];
             delete state.surfaceActivityAt[s.ptyId];
