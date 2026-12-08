@@ -270,6 +270,22 @@ describe('AgentDetector', () => {
     });
   });
 
+  describe('provider-wait rows', () => {
+    it('reports Codex\'s retry row only on a Codex pane, and clears on its next status row', () => {
+      const det = new AgentDetector();
+      const cb = vi.fn();
+      det.onProviderWait(cb);
+      det.feed('• Reconnecting... 2/5 (4m 58s • esc to interrupt)\n└ Selected model is at capacity. Please try a different model.\n');
+      expect(cb).not.toHaveBeenCalled(); // no Codex gate yet
+
+      det.feed('│ >_ OpenAI Codex (v0.174.0)\n');
+      det.feed('\x1b[2m•\x1b[0m Reconnecting... 2/5 (4m 58s • esc to interrupt)\n  └ Selected model is at capacity. Please try a different model.\n');
+      expect(cb.mock.calls.at(-1)?.[0]).toMatchObject({ provider: 'codex', retry: 2, maxRetries: 5, reason: 'capacity' });
+      det.feed('• Working (5m 02s • esc to interrupt)\n');
+      expect(cb.mock.calls.at(-1)?.[0]).toBeNull();
+    });
+  });
+
   describe('shell return clears launch-owned screen evidence', () => {
     it('does not attach an old Claude question to a new launch option row', () => {
       const det = new AgentDetector();

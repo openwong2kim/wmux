@@ -10,6 +10,7 @@
 
 import { CRITICAL_PATTERNS, matchesCriticalPattern } from '../../shared/criticalPatterns';
 import { CodexUsageLimitLineScanner } from '../../shared/usageLimit';
+import { CodexProviderWaitScanner, type ProviderWait } from '../../shared/providerWait';
 import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { ApprovalScreenSnapshot } from '../../shared/approvalScreen';
@@ -109,6 +110,8 @@ export interface UsageLimitLineEvent {
   message?: string;
 }
 type UsageLimitLineCallback = (event: UsageLimitLineEvent) => void;
+/** A Codex pane waiting on its provider (shared/providerWait); null = no longer. */
+type ProviderWaitCallback = (wait: ProviderWait | null) => void;
 type InterruptedCallback = (event: { agent: string }) => void;
 
 
@@ -1361,6 +1364,8 @@ export class AgentDetector {
   private callbacks: AgentEventCallback[] = [];
   private criticalCallbacks: CriticalEventCallback[] = [];
   private usageLimitCallbacks: UsageLimitLineCallback[] = [];
+  private providerWaitCallbacks: ProviderWaitCallback[] = [];
+  private providerWaitScanner = new CodexProviderWaitScanner();
   // Reported on every sighting: the row stays in the transcript, so a redraw
   // prints it again, and consumers tell a fresh one apart by the Escape that
   // must precede it (idleSuppression.recentlyEscaped). A dedup here would let a
@@ -1480,6 +1485,21 @@ export class AgentDetector {
    * hook, so its screen is the only source; Claude Code's limit arrives as a
    * StopFailure hook instead and is never read off the screen here.
    */
+  onProviderWait(callback: ProviderWaitCallback): () => void {
+    this.providerWaitCallbacks.push(callback);
+    return () => {
+      const idx = this.providerWaitCallbacks.indexOf(callback);
+      if (idx >= 0) this.providerWaitCallbacks.splice(idx, 1);
+    };
+  }
+
+  /** A wait ends without a row saying so (the agent left, the detector reset). */
+  private endProviderWait(): void {
+    if (!this.providerWaitScanner.state) return;
+    this.providerWaitScanner.reset();
+    for (const cb of this.providerWaitCallbacks) cb(null);
+  }
+
   onUsageLimit(callback: UsageLimitLineCallback): () => void {
     this.usageLimitCallbacks.push(callback);
     return () => {
@@ -1755,6 +1775,7 @@ export class AgentDetector {
     this.advanceIdentityBoundary();
     this.trustedAgent = null;
     if (this.lastAgent !== null) this.shellPromptSinceOwner = true;
+    this.endProviderWait();
     this.resetLaunchEvidence();
   }
 
@@ -1778,6 +1799,7 @@ export class AgentDetector {
     this.approvalEmittedInFeed = false;
     this.frameTail = null;
     this.codexLimitScanner = new CodexUsageLimitLineScanner();
+    this.endProviderWait();
   }
 
   private feedOutput(data: string): void {
@@ -1998,7 +2020,9 @@ export class AgentDetector {
 
   /** Every row must be read: one the text-free checks below can act on. */
   private scanAllRows(): boolean {
-    const codexLimit = !this.shellPromptSinceOwner && this.usageLimitCallbacks.length > 0
+    // The Codex usage-limit and provider-wait rows are read off every row.
+    const codexLimit = !this.shellPromptSinceOwner
+      && (this.usageLimitCallbacks.length > 0 || this.providerWaitCallbacks.length > 0)
       && (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')));
     return codexLimit || this.gateOpensWithoutText();
   }
@@ -2376,6 +2400,12 @@ export class AgentDetector {
       (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')))) {
       const hit = this.codexLimitScanner.feed(clean);
       if (hit) for (const cb of this.usageLimitCallbacks) cb({ provider: 'codex', ...hit });
+    }
+    // Codex's own retry row ("Reconnecting... 2/5", "at capacity"): same gate.
+    if (!this.shellPromptSinceOwner && this.providerWaitCallbacks.length > 0 &&
+      (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')))) {
+      const change = this.providerWaitScanner.feed(clean);
+      if (change) for (const cb of this.providerWaitCallbacks) cb(change.wait);
     }
 
     // Check critical patterns first
