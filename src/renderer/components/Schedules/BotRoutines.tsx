@@ -90,15 +90,18 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
     if (!b?.listRoutines) return undefined;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // Reads can overlap (a bot event, then an owner action); only the newest applies.
+    let latest = 0;
     const load = async () => {
+      const mine = ++latest;
       try {
         const [routines, bots] = await Promise.all([b.listRoutines?.() ?? [], b.listBots?.({}) ?? { bots: [] }]);
-        if (!alive) return;
+        if (!alive || mine !== latest) return;
         const names: Record<string, string> = {};
         for (const row of bots.bots ?? []) names[row.bot.id] = row.bot.name;
         setState({ routines, names });
       } catch {
-        if (alive) setState((cur) => cur ?? { routines: [], names: {} });
+        if (alive && mine === latest) setState((cur) => cur ?? { routines: [], names: {} });
       }
     };
     void load();
@@ -213,7 +216,8 @@ export function RoutineDetail({ routine: r, names }: {
               onClick={() => {
                 setConfirmDelete(false);
                 void routineOwnerAct('remove', r).then((ok) => {
-                  if (ok) useStore.getState().selectRoutine(null);
+                  // Another routine picked while the delete ran stays selected.
+                  if (ok && useStore.getState().schedulesRoutineId === r.id) useStore.getState().selectRoutine(null);
                 });
               }}
               data-routine-delete-confirm

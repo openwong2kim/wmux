@@ -169,6 +169,67 @@ describe('Schedules › Bot routines', () => {
   });
 });
 
+describe('Schedules › Bot routines, out of order', () => {
+  it('applies only the newest read when reads overlap', async () => {
+    const active = routine('r-a');
+    const paused = routine('r-a', { state: 'paused', paused: { reason: 'owner', at: 1 } });
+    const pending: Array<(v: BotRoutine[]) => void> = [];
+    let onEvent: (() => void) | null = null;
+    vi.stubGlobal('electronAPI', {
+      factory: {
+        listRoutines: () => new Promise<BotRoutine[]>((resolve) => { pending.push(resolve); }),
+        listBots: async () => ({ bots: [] }),
+        onBotEvent: (cb: () => void) => { onEvent = cb; return () => undefined; },
+        routineOwner: async () => ({ ok: true }),
+      },
+    });
+    useStore.setState({ automations: [], automationRuns: [], schedulesSelectedId: null, schedulesRoutineId: 'r-a', toasts: [] });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<SchedulesView />));
+    await act(async () => { pending[0]([active]); });
+    vi.useFakeTimers();
+    act(() => (onEvent as unknown as () => void)());
+    await act(async () => { vi.advanceTimersByTime(300); });
+    vi.useRealTimers();
+    expect(pending).toHaveLength(2);
+    // The owner pauses; its read starts after the bot event's read.
+    await act(async () => { (container.querySelector('[data-routine-pause]') as HTMLElement).click(); });
+    expect(pending).toHaveLength(3);
+    await act(async () => { pending[2]([paused]); });
+    await act(async () => { pending[1]([active]); });
+    expect(container.querySelector('[data-routine-resume]')).not.toBeNull();
+    expect(container.querySelector('[data-routine-pause]')).toBeNull();
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('a delete that finishes after another routine was picked leaves that one selected', async () => {
+    let finish: ((v: { ok: true }) => void) | null = null;
+    vi.stubGlobal('electronAPI', {
+      factory: {
+        listRoutines: async () => [routine('r-a'), routine('r-b')],
+        listBots: async () => ({ bots: [] }),
+        routineOwner: () => new Promise((resolve) => { finish = resolve; }),
+      },
+    });
+    useStore.setState({ automations: [], automationRuns: [], schedulesSelectedId: null, schedulesRoutineId: 'r-a', toasts: [] });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<SchedulesView />));
+    await act(async () => { (container.querySelector('[data-routine-delete]') as HTMLElement).click(); });
+    await act(async () => { (document.querySelector('[data-routine-delete-confirm]') as HTMLElement).click(); });
+    await act(async () => { (container.querySelector('[data-bot-routine="r-b"] button') as HTMLElement).click(); });
+    await act(async () => { (finish as unknown as (v: { ok: true }) => void)({ ok: true }); });
+    expect(useStore.getState().schedulesRoutineId).toBe('r-b');
+    expect(container.querySelector('[data-routine-detail]')?.getAttribute('data-routine-detail')).toBe('r-b');
+    act(() => root.unmount());
+    container.remove();
+  });
+});
+
 describe('opening a routine from a bot profile', () => {
   it('goes to Schedules with the routine selected, after the Bots page lets it leave', () => {
     let pending: (() => void) | null = null;

@@ -4867,6 +4867,8 @@ export const zh = {
   'schedules.routines.once': "{when} 一次",
   'schedules.routines.done.fired': "已完成",
   'schedules.routines.done.missed': "已错过（未运行）",
+  'schedules.cancel': "取消",
+  'schedules.delete': "删除",
   'schedules.routines.pause': "暂停",
   'schedules.routines.resume': "恢复",
   'schedules.routines.prompt': "发给机器人的内容",
