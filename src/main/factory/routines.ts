@@ -49,6 +49,7 @@ import { GENERAL_THREAD, dmThreadId, parseThreadId, type ThreadId } from '../../
 import {
   ROUTINE_ID_RE,
   ROUTINE_LIMITS,
+  ROUTINE_NOT_STARTED_TITLE,
   type BotRoutine,
   type RoutineDoneReason,
   type RoutineOwnerSetParams,
@@ -854,7 +855,7 @@ export class RoutineStore {
         threadId: (r?.threadId ?? item.threadId ?? GENERAL_THREAD) as ThreadId,
         kind: 'routine',
         actor: { kind: 'system' },
-        title: retried ? `Couldn't run again: ${title}` : `Couldn't start: ${title}`,
+        title: `${retried ? ROUTINE_NOT_STARTED_TITLE.again : ROUTINE_NOT_STARTED_TITLE.first}${title}`,
         body: why,
         refs: { routineId, botId: item.botId },
       });

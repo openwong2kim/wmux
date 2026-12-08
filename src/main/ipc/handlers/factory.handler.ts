@@ -37,6 +37,7 @@ import { BOT_AVATAR_EXTENSIONS, pickBotAvatar, type BotAvatarPickerDeps } from '
 import { isMainWindowSender } from '../mainWindowSender';
 import { createBotPackageHandlers } from './botPackage.handler';
 import { createLookAroundHandlers } from './lookAround.handler';
+import { createInboxHandlers } from './inbox.handler';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import { applyTaskToCheckout, getTaskApplyPorts, type TaskApplyPorts } from '../../factory/taskApply';
 import { cleanTaskFolders, getTaskFolderPorts, taskFolderUsage } from '../../factory/taskFolderCleanup';
@@ -697,6 +698,8 @@ export function registerFactoryHandlers(
     IPC.FACTORY_LOOK_DISMISS,
     IPC.FACTORY_LOOK_START,
     IPC.FACTORY_LOOK_CLEAR_DRAFT,
+    IPC.INBOX_LIST,
+    IPC.INBOX_MARK,
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
@@ -762,6 +765,10 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_LOOK_DISMISS, wrapHandler(IPC.FACTORY_LOOK_DISMISS, look.dismiss));
   ipcMain.handle(IPC.FACTORY_LOOK_START, wrapHandler(IPC.FACTORY_LOOK_START, look.start));
   ipcMain.handle(IPC.FACTORY_LOOK_CLEAR_DRAFT, wrapHandler(IPC.FACTORY_LOOK_CLEAR_DRAFT, look.clearDraft));
+
+  const inbox = createInboxHandlers(getWindow);
+  ipcMain.handle(IPC.INBOX_LIST, wrapHandler(IPC.INBOX_LIST, inbox.list));
+  ipcMain.handle(IPC.INBOX_MARK, wrapHandler(IPC.INBOX_MARK, inbox.mark));
 
   ipcMain.handle(IPC.FACTORY_BOT_PICK_AVATAR, wrapHandler(IPC.FACTORY_BOT_PICK_AVATAR, factoryBotPickAvatarHandler(getWindow)));
 

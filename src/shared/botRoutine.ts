@@ -48,6 +48,11 @@ export const ROUTINE_LIMITS = {
   ONCE_MAX_AHEAD_MS: 365 * 24 * 3_600_000,
 } as const;
 
+/** The title prefixes of main's "Couldn't start" card (RoutineStore
+ *  couldNotStart): a routine's wake the queue dropped by its own rule. The
+ *  inbox tells these cards by them (main/factory/inboxSources.ts). */
+export const ROUTINE_NOT_STARTED_TITLE = { first: "Couldn't start: ", again: "Couldn't run again: " } as const;
+
 /** `r-` + 8..32 url-safe characters, minted by main. */
 export const ROUTINE_ID_RE = /^r-[A-Za-z0-9_-]{8,32}$/;
 

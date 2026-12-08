@@ -1032,6 +1032,16 @@ export class RoomWriter {
     return (this.room(workspaceId)?.cards ?? []).filter((c) => c.state === 'open' && kinds.has(c.kind) && !isGuestSourcedCard(c));
   }
 
+  /** The owner's view of the room's cards that match, in arrival order:
+   *  guest-sourced ones included, stored bot secrets redacted (the owner's
+   *  inbox, main/factory/inboxSources.ts). Never handed to a bot. `whole`
+   *  is false when the room's file could not be read: the cards written
+   *  since are listed, the older ones are unknown, not none. */
+  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean } {
+    const state = this.room(workspaceId);
+    return { cards: redactStoredSecretsDeep((state?.cards ?? []).filter(match)), whole: state?.unreadable !== true };
+  }
+
   /** The first card of the room that matches, newest first. An external
    *  guest's card is skipped unless `guests` is set (see `read`). */
   find(workspaceId: string, match: (c: RoomCard) => boolean, opts: { guests?: boolean } = {}): RoomCard | null {

@@ -31,10 +31,18 @@ import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/fact
 const TICK_MS = 60_000;
 
 let store: LookAroundStore | null = null;
+/** The store started empty because its file could not be read. */
+let unreadable = false;
 
 /** The store, once the module started. */
 export function getLookAround(): LookAroundStore | null {
   return store;
+}
+
+/** Whether the running store read its file (false while it is not running
+ *  or started empty after a failed read): what it lists is all there is. */
+export function lookAroundLoaded(): boolean {
+  return store !== null && !unreadable;
 }
 
 /** Why `bot` cannot look around, or null. Pure. */
@@ -149,9 +157,11 @@ registerFactoryRpcModule('look', (router, deps) => {
     start() {
       const dir = deps.wmuxDir();
       const s = new LookAroundStore({ file: path.join(dir, 'factory', 'look-around.json') });
+      unreadable = false;
       try {
         s.load();
       } catch (err) {
+        unreadable = true;
         console.warn(`[factory] look around: the file could not be read; starting empty: ${String(err)}`);
       }
       store = s;

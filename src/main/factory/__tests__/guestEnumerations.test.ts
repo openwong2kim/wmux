@@ -77,6 +77,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/workerLifecycleHost.ts#runningBotNames': { kind: 'owner', why: 'names in the owner\'s quit dialog' },
   'src/main/factory/workerLifecycleHost.ts#startWorkerLifecycle': { kind: 'not-bots', why: 'bot ids for each bot\'s own worker-time runs, no profile read' },
   'src/main/ipc/handlers/factory.handler.ts#factoryBotRows': { kind: 'owner', why: 'the owner\'s Bots page' },
+  'src/main/ipc/handlers/inbox.handler.ts#defaultInboxSources': { kind: 'owner', why: 'the owner\'s inbox, main window only' },
   'src/main/ipc/handlers/guestBots.handler.ts#defaultGuestWorkspacePorts': { kind: 'owner', why: 'the owner flagging one workspace checks its bots' },
   'src/main/ipc/handlers/room.handler.ts#registerRoomIpcHandlers': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/phone/PhoneFactory.ts#defaultPhoneFactoryPorts': { kind: 'owner', why: 'the owner\'s phone' },
