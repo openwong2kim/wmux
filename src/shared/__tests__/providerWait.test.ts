@@ -55,6 +55,24 @@ describe('CodexProviderWaitScanner', () => {
     expect(other.state?.reason).toBe('other');
   });
 
+  it('reads the HTTP 429 "Server is busy" header as capacity, and clears on Working', () => {
+    const s = new CodexProviderWaitScanner();
+    feedAll(s, ['• Server is busy, reconnecting 2/5 (31s • esc to interrupt)', '└ stream disconnected before completion: 429']);
+    expect(s.state).toMatchObject({ retry: 2, maxRetries: 5, reason: 'capacity' });
+    expect(feedAll(s, ['• Server is busy, reconnecting 2/5 (32s • esc to interrupt)', '└ stream disconnected before completion: 429'])).toEqual([]);
+    expect(feedAll(s, ['• Working (40s • esc to interrupt)'])).toEqual([null]);
+  });
+
+  it('keeps a network wait\'s details through timer repaints, and does not carry a retry\'s into it', () => {
+    const s = new CodexProviderWaitScanner();
+    const net = '• Reconnecting... waiting for network (12s • esc to interrupt)';
+    feedAll(s, [net, '└ error sending request']);
+    expect(feedAll(s, [net.replace('12s', '13s'), '└ error sending request'])).toEqual([]);
+    const fresh = new CodexProviderWaitScanner();
+    feedAll(fresh, [reconnect(2), `└ ${CAPACITY}`, net]);
+    expect(fresh.state).toEqual({ provider: 'codex', reason: 'network' });
+  });
+
   it('ignores the capacity sentence and transcript rows outside the retry row', () => {
     const s = new CodexProviderWaitScanner();
     expect(feedAll(s, [

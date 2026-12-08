@@ -512,6 +512,9 @@ let detectionAgreementLog: DetectionAgreementLog | null = null;
 let usageLimits: UsageLimitRegistry | null = null;
 /** Codex panes waiting on their provider, by session (shared/providerWait). */
 const providerWaits = new Map<string, ProviderWait & { since: number; updatedAt: number }>();
+/** Waits seen before the pane's Codex process was verified, checked again until it is. */
+const pendingProviderWaits = new Map<string, ProviderWait>();
+let pendingProviderWaitTimer: ReturnType<typeof setInterval> | null = null;
 /** Named resource leases held by panes (shared/leases). Built in registerRpcHandlers; main() feeds it the agent edges. */
 let leaseService: LeaseService | null = null;
 /** Set in main(): the paused pane trees (health/paneTreePauses.ts). */
@@ -7202,15 +7205,34 @@ function registerRpcHandlers(
   sessionManager.on('session:inputSubmitted', (payload: { sessionId: string }) => usageLimits?.noteSubmitted(payload.sessionId));
   // A Codex pane waiting on its provider (shared/providerWait): Codex retries
   // by itself, so this is shown, never acted on. Same verified-agent gate.
+  // A wait seen before the Codex process is verified is held, not dropped:
+  // the scanner reports an unchanged row once, so it is checked again until
+  // the process is verified or the row clears.
   sessionManager.on('session:providerWait', (payload: { sessionId: string; wait: ProviderWait | null }) => {
-    if (payload.wait && !isVerifiedCodex(payload.sessionId)) return;
+    if (payload.wait && !isVerifiedCodex(payload.sessionId)) {
+      pendingProviderWaits.set(payload.sessionId, payload.wait);
+      setProviderWait(payload.sessionId, null);
+      pendingProviderWaitTimer ??= setInterval(() => {
+        for (const [id, wait] of pendingProviderWaits) {
+          if (!sessionManager.getSession(id)) pendingProviderWaits.delete(id);
+          else if (isVerifiedCodex(id)) { pendingProviderWaits.delete(id); setProviderWait(id, wait); }
+        }
+        if (pendingProviderWaits.size === 0 && pendingProviderWaitTimer) {
+          clearInterval(pendingProviderWaitTimer);
+          pendingProviderWaitTimer = null;
+        }
+      }, 5_000);
+      pendingProviderWaitTimer.unref();
+      return;
+    }
+    pendingProviderWaits.delete(payload.sessionId);
     setProviderWait(payload.sessionId, payload.wait);
   });
-  sessionManager.on('session:interrupted', (payload: { id: string }) => { usageLimits?.drop(payload.id); setProviderWait(payload.id, null); });
+  sessionManager.on('session:interrupted', (payload: { id: string }) => { usageLimits?.drop(payload.id); pendingProviderWaits.delete(payload.id); setProviderWait(payload.id, null); });
   trackCodexPaneOwnerCleanup(sessionManager,path.join(os.homedir(),'.codex'),
     (error)=>log('warn','[codex] pane ownership cleanup failed:',error));
-  sessionManager.on('session:died', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); });
-  sessionManager.on('session:destroyed', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); });
+  sessionManager.on('session:died', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); pendingProviderWaits.delete(payload.id); });
+  sessionManager.on('session:destroyed', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); pendingProviderWaits.delete(payload.id); });
   sessionManager.on('session:died', (payload: { id: string }) => trustRefusalLogged.delete(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => trustRefusalLogged.delete(payload.id));
 

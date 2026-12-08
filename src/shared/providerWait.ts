@@ -30,7 +30,9 @@ export interface ProviderWait {
 
 const MESSAGE_MAX = 160;
 // The header, after an optional activity glyph, and the timer that follows it.
-const RECONNECT_ROW = /^(?:\S\s+)?Reconnecting\.\.\.\s+(?:(\d+)\/(\d+)|waiting for network)\s+\(\d/;
+// After an HTTP 429 the TUI shows "Server is busy, reconnecting {n}/{max}"
+// instead (codex-rs/tui/src/chatwidget/protocol.rs).
+const RECONNECT_ROW = /^(?:\S\s+)?(?:Reconnecting\.\.\.|(Server is busy), reconnecting)\s+(?:(\d+)\/(\d+)|waiting for network)\s+\(\d/;
 // Any other live status row (a header, its timer and the interrupt hint):
 // Codex is working again. The hint keeps transcript rows out.
 const STATUS_ROW = /^(?:\S\s+)?[^()]{1,80}\s\((?:\d+h\s+)?(?:\d+m\s+)?\d+s\s+•[^)]*\bto interrupt\)/;
@@ -61,6 +63,8 @@ export class CodexProviderWaitScanner {
   private current: ProviderWait | null = null;
   /** A reconnect row was just seen: the next row may be its details. */
   private awaitingDetails = false;
+  /** The last reconnect header was the HTTP 429 "Server is busy" form. */
+  private busyHeader = false;
 
   get state(): ProviderWait | null { return this.current; }
 
@@ -68,10 +72,13 @@ export class CodexProviderWaitScanner {
     const row = RECONNECT_ROW.exec(line);
     if (row) {
       this.awaitingDetails = true;
-      const next: ProviderWait = row[1]
-        ? { provider: 'codex', retry: Number(row[1]), maxRetries: Number(row[2]), reason: this.current?.reason ?? 'other',
-          ...(this.current?.message ? { message: this.current.message } : {}) }
-        : { provider: 'codex', reason: 'network' };
+      this.busyHeader = !!row[1];
+      const keep = this.current?.message ? { message: this.current.message } : {};
+      const next: ProviderWait = row[2]
+        ? { provider: 'codex', retry: Number(row[2]), maxRetries: Number(row[3]),
+          reason: row[1] ? 'capacity' : this.current?.reason ?? 'other', ...keep }
+        // A repaint of the same network wait keeps its details; a numbered retry's do not carry over.
+        : { provider: 'codex', reason: 'network', ...(this.current && this.current.retry === undefined ? keep : {}) };
       return this.set(next);
     }
     if (this.awaitingDetails) {
@@ -79,7 +86,9 @@ export class CodexProviderWaitScanner {
       const details = DETAILS_ROW.exec(line);
       if (details && this.current) {
         const message = details[1].slice(0, MESSAGE_MAX);
-        return this.set({ ...this.current, message, reason: this.current.retry === undefined ? 'network' : reasonOf(message) });
+        // A "Server is busy" header already says capacity, whatever the details add.
+        const reason = this.current.retry === undefined ? 'network' : this.busyHeader ? 'capacity' : reasonOf(message);
+        return this.set({ ...this.current, message, reason });
       }
     }
     if (this.current && (ERROR_CELL.test(line) || STATUS_ROW.test(line))) return this.set(null);
@@ -90,6 +99,7 @@ export class CodexProviderWaitScanner {
   reset(): void {
     this.current = null;
     this.awaitingDetails = false;
+    this.busyHeader = false;
   }
 
   private set(next: ProviderWait | null): { wait: ProviderWait | null } | null {
