@@ -1,0 +1,79 @@
+name: Rerun abandoned macOS core
+
+# When the hosted runner abandons or cancels "native core (macos-15)" before
+# it runs a step, "first-run e2e (macos-15)" fails within seconds for want of
+# the core, and the run had to be rerun by hand. This reruns the failed jobs of
+# such a CI run once, on its first attempt only, and only when nothing else in
+# the run failed.
+#
+# It reads job metadata through the API and calls one rerun endpoint. It does
+# not check out or run any code from the run it looks at, so it is the same for
+# a fork's pull request: the rerun repeats jobs that already exist, with the
+# permissions they had.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    name: Rerun abandoned macOS core
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Rerun the failed jobs once when the macOS core was abandoned
+        run: |
+          node --input-type=module - <<'JS'
+          // decide:start
+          const CORE = 'native core (macos-15)';
+          const DEPENDENT = 'first-run e2e (macos-15)';
+          const OK = new Set(['success', 'skipped', 'neutral']);
+          const ABANDONED = new Set(['cancelled', 'startup_failure', 'abandoned']);
+          /** Whether a CI run's failed jobs get one automatic rerun. */
+          function decide(attempt, jobs) {
+            if (attempt !== 1) return { rerun: false, why: 'not the first attempt' };
+            const core = jobs.find((j) => j.name === CORE);
+            if (!core) return { rerun: false, why: 'no macOS core job' };
+            if (!ABANDONED.has(core.conclusion)) return { rerun: false, why: `macOS core concluded ${core.conclusion}` };
+            if ((core.steps ?? []).some((s) => s.status === 'completed')) return { rerun: false, why: 'macOS core ran steps' };
+            const other = jobs.find((j) => j.name !== CORE && j.name !== DEPENDENT && j.status === 'completed' && !OK.has(j.conclusion));
+            if (other) return { rerun: false, why: `${other.name} concluded ${other.conclusion}` };
+            return { rerun: true, why: 'macOS core abandoned before any step' };
+          }
+          // decide:end
+          const api = async (path, init = {}) => {
+            const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
+              ...init,
+              headers: {
+                accept: 'application/vnd.github+json',
+                authorization: `Bearer ${process.env.GH_TOKEN}`,
+                'x-github-api-version': '2022-11-28',
+              },
+            });
+            if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${path}: ${res.status}`);
+            return res.status === 204 || res.status === 201 ? null : res.json();
+          };
+          const runId = process.env.RUN_ID;
+          const attempt = Number(process.env.RUN_ATTEMPT);
+          const jobs = [];
+          for (let page = 1; page <= 10; page += 1) {
+            const body = await api(`/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`);
+            jobs.push(...body.jobs);
+            if (jobs.length >= body.total_count || body.jobs.length === 0) break;
+          }
+          const verdict = decide(attempt, jobs);
+          console.log(`run ${runId} attempt ${attempt}: ${verdict.rerun ? 'rerun' : 'no rerun'} (${verdict.why})`);
+          if (verdict.rerun) await api(`/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' });
+          JS
