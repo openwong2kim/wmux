@@ -1736,9 +1736,11 @@ const electronAPI = {
       action: 'pause' | 'resume' | 'run' | 'remove',
       botId: string,
       routineId: string,
+      /** Run only: the "Couldn't start" card it was asked from (resolved once it runs). */
+      card?: { workspaceId: string; cardId: string },
     ): Promise<{ ok: true } | { ok: false; code: string; message: string }> => {
       const resp = (await (action === 'run'
-        ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId })
+        ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId, ...(card ? { workspaceId: card.workspaceId, cardId: card.cardId } : {}) })
         : action === 'remove'
           ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRemove', { botId, routineId })
           : ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerPause', { botId, routineId, paused: action === 'pause' }))) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown } } | null;

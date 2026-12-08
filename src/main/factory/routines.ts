@@ -50,6 +50,7 @@ import {
   ROUTINE_ID_RE,
   ROUTINE_LIMITS,
   ROUTINE_NOT_STARTED_TITLE,
+  isNotStartedCard,
   type BotRoutine,
   type RoutineDoneReason,
   type RoutineOwnerSetParams,
@@ -284,7 +285,8 @@ export interface RoutineStoreDeps {
    *  back a wake that is still waiting. */
   wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list' | 'drop'>>) | null;
   factLog: () => Pick<FactLogApi, 'append'> | null;
-  rooms: () => Pick<RoomWriter, 'append'> | null;
+  /** get and setState: Run again from a "Couldn't start" card (runAgainFromCard). */
+  rooms: () => (Pick<RoomWriter, 'append'> & Partial<Pick<RoomWriter, 'get' | 'setState'>>) | null;
   /** The card a bot's routine card answers now: the owner message its
    *  running wake is about, when in that room and thread (wakeReplyTo).
    *  Missing: none. */
@@ -298,6 +300,8 @@ export interface RoutineStoreDeps {
   clearTimer?: (handle: unknown) => void;
   log?: (msg: string) => void;
 }
+
+const RUN_NOT_QUEUED = 'the run was not queued';
 
 export class RoutineStore {
   private routines: StoredRoutine[] = [];
@@ -314,6 +318,9 @@ export class RoutineStore {
   /** The one-time routine whose slot tick() is firing now, if any. */
   private firing: string | null = null;
   private running = false;
+  /** The routine a "Couldn't start" card is running again right now: its
+   *  refusal is answered to the click, not with another card. */
+  private cardRetry: string | null = null;
 
   constructor(private readonly deps: RoutineStoreDeps) {
     this.now = deps.now ?? Date.now;
@@ -554,6 +561,39 @@ export class RoutineStore {
    *  they wrote): its wake is queued like a slot's (and checked like one
    *  when it runs). Refused while a wake of that routine is still queued,
    *  parked or running, so a repeated call starts one run. */
+  /** The owner's Run again on a "Couldn't start" card: runNow for the
+   *  routine the card names, then the card is resolved so it reads as done.
+   *  Refused for any other card, or one already used. */
+  runAgainFromCard(botId: string, routineId: unknown, card: { workspaceId: unknown; cardId: unknown }, opts: { ownerOnly?: boolean } = {}): RoutineResult {
+    const rooms = this.deps.rooms();
+    const ws = card.workspaceId;
+    const id = card.cardId;
+    const c = rooms?.get && typeof ws === 'string' && typeof id === 'string' ? rooms.get(ws, id) : null;
+    if (!c || !isNotStartedCard(c) || c.refs?.routineId !== routineId || c.refs?.botId !== botId) {
+      return bad('that card is not this routine\'s "Couldn\'t start" card');
+    }
+    if (c.state === 'resolved') return { ok: false, code: 'already_done', message: 'this card already ran the routine again' };
+    // The card is marked used before anything is queued, so a card whose
+    // mark could not be written never starts a run.
+    if (!rooms?.setState?.(ws as string, id as string, 'resolved')) {
+      return { ok: false, code: 'not_started', message: 'the card could not be marked as used, so the routine was not run; try again' };
+    }
+    // A refused run is this click's answer: no second "Couldn't start" card.
+    this.cardRetry = routineId as string;
+    let res: RoutineResult;
+    try {
+      res = this.runNow(botId, routineId, opts);
+    } finally {
+      this.cardRetry = null;
+    }
+    if (!res.ok) {
+      // Not run: the card stays unused (written again with no state).
+      if (!rooms.setState?.(ws as string, id as string, c.state)) this.log(`card ${String(id)} left marked used after a refused run`);
+      if (res.message === RUN_NOT_QUEUED) return { ...res, message: 'the run was not queued (the bot\'s queue may be full); the card stays, so try again later' };
+    }
+    return res;
+  }
+
   runNow(botId: string, routineId: unknown, opts: { ownerOnly?: boolean } = {}): RoutineResult {
     if (typeof routineId !== 'string' || !ROUTINE_ID_RE.test(routineId)) return bad('routineId is not a routine id');
     const r = this.routines.find((x) => x.id === routineId);
@@ -565,7 +605,7 @@ export class RoutineStore {
     const bot = this.botOf(r.botId);
     if (!bot || !this.canRun(bot)) return { ok: false, code: 'not_authorized', message: 'the bot cannot run now (it is off or parked, or bots are off)' };
     const now = this.now();
-    if (!this.fire(r, bot, now)) return { ok: false, code: 'not_authorized', message: 'the run was not queued' };
+    if (!this.fire(r, bot, now)) return { ok: false, code: 'not_authorized', message: RUN_NOT_QUEUED };
     r.lastFiredAt = now;
     // A one-time routine run now has used its one run: its slot must not fire it again later.
     if (r.schedule.kind === 'once') {
@@ -854,6 +894,7 @@ export class RoutineStore {
     const code = item.dropped?.code;
     if (code !== 'expired' && code !== 'queue_full') return;
     const routineId = item.reason.routineId;
+    if (this.cardRetry === routineId) return;
     const r = this.routines.find((x) => x.id === routineId && x.botId === item.botId);
     // Only the scheduled slot this tick is firing stands in for its "Routine missed".
     if (code === 'queue_full' && r && this.firing === r.id) this.notStarted.add(r.id);
@@ -875,6 +916,8 @@ export class RoutineStore {
         title: `${retried ? ROUTINE_NOT_STARTED_TITLE.again : ROUTINE_NOT_STARTED_TITLE.first}${title}`,
         body: why,
         refs: { routineId, botId: item.botId },
+        // No state: written open, it would be kept past the room's retention
+        // and hold its thread open. Run again sets it to resolved (runAgainFromCard).
       });
     } catch (err) {
       this.log(`routine card not written: ${String(err)}`);

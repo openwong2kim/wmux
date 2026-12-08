@@ -2099,6 +2099,8 @@ export const ko = {
   'room.approval.always': "항상 허용",
   'room.approval.alwaysTitle': '승인하고, 이 봇이 이 저장소에서 앞으로 요청하는 머지를 다시 묻지 않고 진행해요 (PR을 어느 워커가 만들었든) — 자동 머지가 머지할 것만 (헤드 검증 통과, CI 통과, 신뢰하는 작성자), 하루 한도까지',
   'room.approval.undo': "되돌리기",
+  'room.routine.runAgain': "다시 실행",
+  'room.routine.ranAgain': "다시 실행함",
   'room.approval.mergingIn': "{seconds}초 후 머지",
   'room.approval.merging': "머지하는 중…",
   'room.approval.actIn': "{seconds}초 뒤 실행",

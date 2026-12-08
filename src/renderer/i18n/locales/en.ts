@@ -2705,6 +2705,8 @@ export const en = {
   'room.approval.always': "Always allow",
   'room.approval.alwaysTitle': "Approve, and let this bot's later merge requests on this repository go through without asking again (whoever's worker wrote the PR) — only what auto-merge would merge (a Verifier's pass at the head, CI green, a trusted author), up to the daily cap",
   'room.approval.undo': "Undo",
+  'room.routine.runAgain': "Run again",
+  'room.routine.ranAgain': "Ran again",
   'room.approval.mergingIn': "Merging in {seconds}s",
   'room.approval.merging': "Merging…",
   'room.approval.actIn': "Doing it in {seconds}s",

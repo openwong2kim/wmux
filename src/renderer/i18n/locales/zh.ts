@@ -2841,6 +2841,8 @@ export const zh = {
   'room.approval.always': "始终允许",
   'room.approval.alwaysTitle': '批准，并让此机器人以后在该仓库发起的合并请求不再询问即可通过（无论拉取请求由哪个工作者编写）——仅限自动合并会合并的内容（当前头部已通过验证、CI 通过、受信任的作者），不超过每日上限',
   'room.approval.undo': "撤销",
+  'room.routine.runAgain': "再次运行",
+  'room.routine.ranAgain': "已再次运行",
   'room.approval.mergingIn': "{seconds} 秒后合并",
   'room.approval.merging': "正在合并…",
   'room.approval.actIn': "{seconds} 秒后执行",
