@@ -7,13 +7,15 @@ import ConnectorAccess from '../Connectors/ConnectorAccess';
 // verified preset (or Custom) fills it; main checks everything again on
 // save (shared/botConnector.ts). A key's value is typed here, sent once with
 // the save and cleared; a stored key shows "Stored" and Replace, never its
-// value.
+// value. Pasting a server config fills the form for review
+// (shared/connectorPaste.ts); the pasted text is cleared once it is read.
 import { useMemo, useRef, useState } from 'react';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import Field, { FieldOwnIds } from '../ui/Field';
 import Input from '../ui/Input';
 import Checkbox from '../ui/Checkbox';
+import Select from '../ui/Select';
 import SegmentedControl from '../ui/SegmentedControl';
 import { FOCUS_RING } from '../focusRing';
 import BotAvatar from '../Room/BotAvatar';
@@ -22,6 +24,7 @@ import { getBotConnectorPort, type BotConnectorPort } from '../Room/botConnector
 import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
 import { CONNECTOR_LIMITS, type ConnectorDraft, type ConnectorSecret, type ConnectorView } from '../../../shared/botConnector';
 import { CONNECTOR_PRESETS, customConnectorDraft } from '../../../shared/botConnectorPresets';
+import { parseConnectorPaste, type ConnectorPasteRefusal, type PastedConnector } from '../../../shared/connectorPaste';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -136,6 +139,8 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
   const usedBy = editing ? (editing.scope.kind === 'all' ? bots.filter((b) => !editing.offFor.includes(b.bot.id)).length : editing.scope.botIds.length) : 0;
 
   const pickPreset = (id: string) => {
+    // A preset replaces a pasted form, and its notes with it.
+    setFilled(false);
     if (id === 'custom') {
       const f = formOf(customConnectorDraft(), 'custom');
       setForm({ ...f, scope: form.scope, botIds: form.botIds, terminalAccess: form.terminalAccess });
@@ -145,8 +150,50 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
     if (p) setForm({ ...formOf(p.draft, id), scope: form.scope, botIds: form.botIds, terminalAccess: form.terminalAccess });
   };
 
+  // Paste a config: the text is cleared as soon as it is read, and the
+  // servers not picked (with their key values) are dropped on pick and close.
+  const [pasteText, setPasteText] = useState('');
+  const [found, setFound] = useState<PastedConnector[] | null>(null);
+  const [pasteRefusal, setPasteRefusal] = useState<ConnectorPasteRefusal | null>(null);
+  const [skipped, setSkipped] = useState<Array<{ name: string; refusal: ConnectorPasteRefusal }>>([]);
+  const [filled, setFilled] = useState(false);
+  const refusalWords = (r: ConnectorPasteRefusal): string => (r.code === 'badEntry' && !r.subject
+    ? t('connectors.paste.refusal.badEntryUnnamed')
+    : t(`connectors.paste.refusal.${r.code}`, { subject: r.subject ?? '' }));
+  const applyPasted = (p: PastedConnector) => {
+    const f = formOf(p.draft, 'custom');
+    setForm((cur) => ({
+      ...f,
+      keys: f.keys.map((k) => ({ ...k, value: p.keyValues[k.secret] ?? '', replacing: true })),
+      ...(presetBotId ? { scope: 'bots' as const, botIds: [presetBotId] } : {}),
+      terminalAccess: cur.terminalAccess,
+    }));
+    setFound(null);
+    setFilled(true);
+  };
+  const fill = async () => {
+    const text = pasteText;
+    setPasteText('');
+    setPasteRefusal(null);
+    setSkipped([]);
+    setFound(null);
+    let taken = new Set<string>();
+    try {
+      const listed = await port.list();
+      if (listed.ok) taken = new Set(listed.connectors.map((c) => c.name));
+    } catch { /* main refuses a taken name on save */ }
+    const r = parseConnectorPaste(text, window.electronAPI?.platform ?? 'darwin', taken);
+    if (!r.ok) {
+      setPasteRefusal(r.refusal);
+      return;
+    }
+    setSkipped(r.skipped);
+    if (r.servers.length === 1) applyPasted(r.servers[0]);
+    else setFound(r.servers);
+  };
+
   const clearValues = () => setForm((cur) => ({ ...cur, keys: cur.keys.map((k) => ({ ...k, value: '' })) }));
-  const close = () => { clearValues(); onClose(); };
+  const close = () => { clearValues(); setPasteText(''); setFound(null); onClose(); };
 
   const save = async () => {
     if (busy) return;
@@ -200,6 +247,30 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
             </div>
           )}
           {preset && <p className="text-[11px] text-[var(--text-sub)]">{t(preset.hintKey)}</p>}
+          {!editing && (
+            <>
+              <Field label={t('connectors.paste.label')} description={t('connectors.paste.hint')} layout="stacked">
+                <textarea data-testid="connection-paste" aria-label={t('connectors.paste.label')} rows={3} value={pasteText} spellCheck={false} autoComplete="off" onChange={(e) => setPasteText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} className={area} />
+              </Field>
+              <div>
+                <Button size="sm" variant="secondary" data-testid="connection-paste-fill" disabled={!pasteText.trim()} onClick={() => void fill()}>{t('connectors.paste.fill')}</Button>
+              </div>
+            </>
+          )}
+          {pasteRefusal && <p role="alert" data-testid="connection-paste-error" className="text-[12px] text-[var(--accent-red)]">{refusalWords(pasteRefusal)}</p>}
+          {found && (
+            <Field label={t('connectors.paste.found', { count: found.length })} description={t('connectors.paste.foundHint')} layout="stacked">
+              <Select data-testid="connection-paste-pick" value="" onChange={(e) => { const s = found[Number(e.target.value)]; if (s) applyPasted(s); }}>
+                <option value="" disabled>{t('connectors.paste.pick')}</option>
+                {found.map((s, i) => <option key={s.draft.name} value={i}>{s.draft.name}</option>)}
+              </Select>
+            </Field>
+          )}
+          {skipped.length > 0 && (
+            <ul data-testid="connection-paste-skipped" className="text-[11px] text-[var(--text-sub)]">
+              {skipped.map((s) => <li key={s.name}>{t('connectors.paste.skipped', { name: s.name, why: refusalWords(s.refusal) })}</li>)}
+            </ul>
+          )}
           <Field label={t('settings.factory.connections.name')} description={t('settings.factory.connections.nameHint')} layout="stacked">
             <Input ref={nameRef} data-testid="connection-name" value={form.name} maxLength={32} spellCheck={false} onChange={(e) => set('name', e.target.value.toLowerCase())} className="w-full text-[13px]" />
           </Field>
@@ -339,6 +410,8 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
             </div>
           </Field>
           <p className="text-[11px] text-[var(--text-sub)]">{t('settings.factory.connections.actsWithKey')}</p>
+          {filled && <p data-testid="connection-paste-off" className="text-[11px] text-[var(--text-sub)]">{t('connectors.paste.savedOff')}</p>}
+          {filled && form.kind === 'stdio' && <p data-testid="connection-paste-runs" className="text-[11px] text-[var(--text-sub)]">{t('connectors.paste.runsHere')}</p>}
           {error && <p role="alert" data-testid="connection-error" className="text-[12px] text-[var(--accent-red)]">{error}</p>}
         </div>
       </DialogBody>
