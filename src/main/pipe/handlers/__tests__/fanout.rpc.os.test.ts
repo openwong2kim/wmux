@@ -19,6 +19,7 @@
 // long before the run finishes, the same key must progress rather than restart,
 // and a denial must be reported instead of going quiet.
 
+import type { SpawnGateVerdict } from '../../../health/spawnGate';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, pickPoolAccount, type FanoutAccountPoolSettings } from '../../../../shared/fanoutAccountPool';
 import { poolCreateReserveRefusal, type PreparedPool } from '../../../worktask/fanoutAccountPool';
 import * as crypto from 'node:crypto';
@@ -132,6 +133,8 @@ interface Harness {
 }
 
 function setup(opts?: {
+  /** Machine health's verdict on starting workers. Omitted = the real gate (a normal machine). */
+  machineHealth?: (what: string) => SpawnGateVerdict;
   /** The usage reserve's hold for a workspace. Omitted = no reserve. */
   reserve?: (workspaceId: string) => { account: string; untilMs: number } | null;
   /** The fan-out account pool and the reserve's hold per account. Omitted = no pool. */
@@ -325,6 +328,7 @@ function setup(opts?: {
     ...(opts?.bundleGit ? { bundleGit: opts.bundleGit } : {}),
     ...(opts?.wmuxDir ? { wmuxDir: () => opts.wmuxDir as string } : {}),
     ...(opts?.reserve ? { usageReserveHold: opts.reserve, noteUsageReserveHeld: () => undefined } : {}),
+    ...(opts?.machineHealth ? { machineHealthGate: opts.machineHealth } : {}),
     ...(opts?.pool ? {
       preparePool: async () => (await opts.pool!.read?.(), { settings: { ...DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, enabled: true, ...opts.pool!.settings }, group: '', members: opts.pool!.members.map((id) => ({ id, configDir: null })) }),
       callerAccountKey: () => 'default',
@@ -1601,6 +1605,35 @@ describe('task.fanout.start — depth-1', () => {
     expect(err.code).toBe('FAILED_PRECONDITION');
     expect(err.message).toMatch(/lineage store/);
     expect(h.start).not.toHaveBeenCalled();
+  });
+});
+
+describe('task.fanout.start — machine health', () => {
+  it('warn: starts the workers and carries the pressure and the top hog as a warning', async () => {
+    const warning = 'Fan-out workers started while memory pressure is critical (swap 9.2 GB · fseventsd 24 GB) on this machine; more load may stall it.';
+    const h = setup({ requireApproval: false, machineHealth: () => ({ kind: 'warn', warning }) });
+    const res = await h.call(goodParams());
+    expect(res).toMatchObject({ ok: true, status: 'accepted' });
+    expect(res.warnings).toEqual([warning]);
+    await h.flush();
+    expect(h.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('hold: refuses with a retryable reason before any prompt or worker', async () => {
+    const reason = 'Not started: memory pressure is critical on this machine, and machineHealth.spawnPolicy is hold. Retry once memory frees up.';
+    const h = setup({ machineHealth: () => ({ kind: 'hold', reason }) });
+    const err = errorOf(await h.call(goodParams()));
+    expect(err).toEqual({ code: 'RESOURCE_EXHAUSTED', message: reason });
+    await h.flush();
+    expect(h.approvalCount()).toBe(0);
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it('clear: no warning and no change', async () => {
+    const h = setup({ requireApproval: false, machineHealth: () => ({ kind: 'clear' }) });
+    const res = await h.call(goodParams());
+    expect(res).toMatchObject({ ok: true, status: 'accepted' });
+    expect(res).not.toHaveProperty('warnings');
   });
 });
 

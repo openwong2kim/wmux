@@ -21,7 +21,7 @@ import {
   FANOUT_WORKER_PERMISSION_MODES,
 } from '../workerLaunch';
 import { FANOUT_AGENTS } from '../fanoutPreset';
-import { promptFileArgument } from '../promptFileArgument';
+import { promptFileArgument, promptFileArgumentForShell } from '../promptFileArgument';
 import { AGENT_ROWS, agentRow } from '../agentIdentity';
 
 const CODEX_MANUAL_FLAGS = '-a on-request -s read-only -c approvals_reviewer=user';
@@ -245,6 +245,15 @@ describe('applyWorkerPermissionFlags', () => {
       ['darwin', '/Users/u/outputs/batch/.meta/t1/prompt.md'],
     ] as const) {
       expect(workerModeRefusal(`claude --disallowedTools Bash ${promptFileArgument(file, platform)}`, 'auto')).toBeNull();
+    }
+    // And as a cmd pane, or a batch launcher in a PowerShell pane (#3574), takes it: the file's path.
+    const winArg = promptFileArgument('C:\\w\\.wmux\\worktrees\\6a3b\\.meta\\task one-ta7w\\prompt.md', 'win32');
+    for (const line of [
+      promptFileArgumentForShell(`claude --disallowedTools Bash ${winArg}`, { wsl: false, cmd: true }),
+      promptFileArgumentForShell(`claude.cmd --disallowedTools Bash ${winArg}`, { wsl: false }),
+    ]) {
+      expect(line).toContain('"Read your task from this file and follow it: C:/w/');
+      expect(workerModeRefusal(line, 'auto'), line).toBeNull();
     }
     // A task with no prompt gets no prompt argument: a launcher's own word of that shape is then not taken for one.
     expect(workerModeRefusal(`claude --disallowedTools Read "$(cat '/tmp/denies')"`, 'auto')).toContain('was not started');

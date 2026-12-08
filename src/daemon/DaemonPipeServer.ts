@@ -8,6 +8,7 @@ import { NOT_FIRST_PARTY, PANE_DELIVERY_LOCK_METHODS, isAppOnlyDaemonMethod } fr
 import { A2A_SPAWN_RPC } from '../shared/a2aSpawn';
 import { A2A_ANSWER_RPC, A2A_APPROVALS_RPC, A2A_STATUS_LABELS_RPC } from '../shared/a2aRemote';
 import { isTerminalCoreMissing, TERMINAL_CORE_MISSING } from '../shared/terminalPty';
+import { raiseSendBuffer } from './socketSendBuffer';
 
 const MAX_LINE_BUFFER = 1024 * 1024; // 1 MB — prevent OOM from malicious clients
 
@@ -99,6 +100,9 @@ export class DaemonPipeServer {
   private authToken = '';
   private readonly handlers = new Map<string, RpcHandler>();
   private readonly connectedSockets = new Set<net.Socket>();
+  // Sockets whose send buffer was raised (raiseSendBuffer), on their first
+  // authenticated request.
+  private readonly sendBufferRaised = new WeakSet<net.Socket>();
   // Clients that asked for pushed events via `daemon.events.subscribe`. Empty
   // by default — see `broadcast`. Dies with the socket, so a reconnecting
   // client must re-subscribe.
@@ -758,6 +762,14 @@ export class DaemonPipeServer {
       // for every new token attempt instead of spamming a single long-lived socket.
       socket.destroy();
       return;
+    }
+
+    // The token check above passed. Raise the kernel send buffer once per
+    // socket, here rather than at accept, so an unauthenticated socket keeps
+    // the system's buffer.
+    if (!this.sendBufferRaised.has(socket)) {
+      this.sendBufferRaised.add(socket);
+      raiseSendBuffer(socket, 'control');
     }
 
     // The backlog exists only to close the app's subscribe/identify handshake.

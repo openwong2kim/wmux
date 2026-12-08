@@ -30,7 +30,7 @@ export const RENDERER_RPC_METHODS: readonly string[] = Object.freeze([
   // Agent tasks (AgentMentionPicker, FleetView TicketList).
   'a2a.task.send',
   'a2a.task.query',
-  // Bots (preload factoryBotCall, routine list).
+  // Bots (preload factoryBotCall, routine list, the owner's routine controls).
   'bot.wake',
   'bot.park',
   'bot.resume',
@@ -38,6 +38,9 @@ export const RENDERER_RPC_METHODS: readonly string[] = Object.freeze([
   'bot.update',
   'bot.remove',
   'routine.list',
+  'routine.ownerPause',
+  'routine.ownerRemove',
+  'routine.ownerRun',
 ]);
 
 const allowed: ReadonlySet<string> = new Set(RENDERER_RPC_METHODS);

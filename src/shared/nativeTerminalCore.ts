@@ -25,6 +25,12 @@ export interface NativeRingStorage {
   freeze(): NativeFrozenRing;
   /** readAll() as of the call, put together off the JS thread (`ring-read-async-v1`). Absent on an older core. */
   readAllAsync?(): Promise<Buffer>;
+  /**
+   * The bytes from lifetime offset `from` to the newest and the offset after
+   * them, or null when some are no longer held (`ring-read-tail-v1`). Absent
+   * on an older core.
+   */
+  readTail?(from: number): { data: Buffer; end: number } | null;
 }
 /** Synchronous delivery only; the owner disposes the chunk after listeners return. */
 export interface NativeOutputChunk {
@@ -54,6 +60,8 @@ export interface NativeTerminalCore {
   processTable?(withCommandLines: boolean): Promise<Array<{
     pid: number; ppid: number; name: string; created?: number | null; cmdline?: string | null;
     state?: string | null; pgid?: number | null; tpgid?: number | null;
+    /** `process-table-tree-v1`: tty and stopped (macOS, Linux), uid (macOS), rssBytes (Linux). */
+    tty?: number | null; stopped?: boolean | null; uid?: number | null; rssBytes?: number | null;
   }>>;
   /** macOS and Linux (`listen-sockets-v1`): the process walk and every listening TCP socket this user can read
    *  (one row per socket), from one walk. */
@@ -61,6 +69,9 @@ export interface NativeTerminalCore {
     processes: Array<{ pid: number; ppid: number; name: string }>;
     sockets: Array<{ pid: number; port: number; address: string; family: number }>;
   }>;
+  /** Unix (`socket-send-buffer-v1`): raises the socket `fd`'s SO_SNDBUF to at least `bytes`, never lowering it,
+   *  and returns the size the kernel then reports. Throws when `fd` is not a socket. */
+  setSocketSendBuffer?(fd: number, bytes: number): number;
 }
 export interface NativeOscBatch { codes: Float64Array; data: string[] }
 export interface NativeOutputInterpreter {
@@ -88,6 +99,13 @@ export interface NativeTransport {
   clear(): void;
   /** Absent on a module built before it (see shared/conptyParentWindow.ts). */
   setParentWindow?(handle: Uint8Array): boolean;
+  /** `transport-holds-v1`, absent on a module built before it: output holds by reason (reads take
+   *  nothing while any holds; false when it can no longer be held), a release that reports whether it
+   *  was the last, and the reader's wait on output nobody took. */
+  hold?(reason: string): boolean;
+  release?(reason: string): boolean;
+  readonly held?: boolean;
+  readonly readerBlockedMs?: number;
   resize(cols: number, rows: number): void;
   kill(signal?: number): void;
   close(): void;

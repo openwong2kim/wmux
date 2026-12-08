@@ -6,6 +6,7 @@ import { createSurfaceSlice, type SurfaceSlice } from '../../stores/slices/surfa
 import { createWorkspace, createLeafPane, type Workspace } from '../../../shared/types';
 import { getLeafPanes, findLeaf } from '../../../shared/paneUtils';
 import { PRIVATE_BROWSER_PARTITION } from '../../../shared/privateBrowser';
+import { splitShownTerminal } from '../../components/Pane/surfaceKinds';
 import {
   isSafeBrowserUrl,
   isLocalhostUrl,
@@ -363,6 +364,69 @@ describe('openUrlInBrowserPaneImpl', () => {
       expect(surface.browserPartition).toBe('persist:wmux-special');
       expect(leaf.activeSurfaceId).toBe(surfaceId);
       expect(dispatched).toEqual([{ surfaceId, url: 'http://localhost:3000' }]);
+    });
+
+    it('reusing a browser tab in a terminal pane keeps the asking agent\'s tab in the terminal column (#3123)', () => {
+      const { deps } = makeDeps(store);
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addSurface(rootId, 'pty-user', 'zsh', '/w');
+      store.getState().addSurface(rootId, 'pty-agent', 'zsh', '/w');
+      store.getState().addBrowserSurface(rootId, 'https://old.example');
+      const terminals = () => getLeafPanes(activeWs(store).rootPane)[0].surfaces.filter((s) => s.surfaceType !== 'browser');
+      const [user, agent] = terminals();
+      // The person works in the first tab; the agent runs in the second, in the background.
+      store.getState().setActiveSurface(rootId, user.id);
+
+      const result = openUrlInBrowserPaneImpl('http://localhost:3000', { focusPane: false, sourcePtyId: 'pty-agent' }, deps);
+      expect(result.ok).toBe(true);
+      const leaf = getLeafPanes(activeWs(store).rootPane)[0];
+      expect(leaf.activeSurfaceId).toBe(firstBrowser(activeWs(store)).surface.id);
+      expect(splitShownTerminal(leaf)?.id).toBe(agent.id);
+
+      // No attested source (a person's own open, an unbound caller): the tab that had the focus, as before.
+      store.getState().setActiveSurface(rootId, user.id);
+      openUrlInBrowserPaneImpl('http://localhost:3001', { focusPane: false }, deps);
+      expect(splitShownTerminal(getLeafPanes(activeWs(store).rootPane)[0])?.id).toBe(user.id);
+      // A source that is not a tab of that leaf is ignored too.
+      store.getState().setActiveSurface(rootId, user.id);
+      openUrlInBrowserPaneImpl('http://localhost:3002', { focusPane: false, sourcePtyId: 'pty-elsewhere' }, deps);
+      expect(splitShownTerminal(getLeafPanes(activeWs(store).rootPane)[0])?.id).toBe(user.id);
+    });
+
+    it('never moves the column away from a terminal the person is typing in (#3123)', () => {
+      const { deps } = makeDeps(store);
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addSurface(rootId, 'pty-user', 'zsh', '/w');
+      store.getState().addSurface(rootId, 'pty-agent', 'zsh', '/w');
+      store.getState().addBrowserSurface(rootId, 'https://old.example');
+      const leafNow = () => getLeafPanes(activeWs(store).rootPane)[0];
+      const [user, agent] = leafNow().surfaces.filter((s) => s.surfaceType !== 'browser');
+      store.getState().setActiveSurface(rootId, user.id);
+      // The person typed into their shown terminal just now.
+      const typing = { ...deps, typedIntoRecently: (ptyId: string) => ptyId === 'pty-user' };
+      openUrlInBrowserPaneImpl('http://localhost:3000', { focusPane: false, sourcePtyId: 'pty-agent' }, typing);
+      expect(splitShownTerminal(leafNow())?.id).toBe(user.id);
+      // Not typing (the window passed): the agent's tab, as approved.
+      store.getState().setActiveSurface(rootId, user.id);
+      openUrlInBrowserPaneImpl('http://localhost:3001', { focusPane: false, sourcePtyId: 'pty-agent' }, { ...deps, typedIntoRecently: () => false });
+      expect(splitShownTerminal(leafNow())?.id).toBe(agent.id);
+    });
+
+    it('a background new tab from an agent leaves the terminal column as the person had it (#3123)', () => {
+      const { deps } = makeDeps(store);
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addSurface(rootId, 'pty-user', 'zsh', '/w');
+      store.getState().addSurface(rootId, 'pty-agent', 'zsh', '/w');
+      store.getState().addBrowserSurface(rootId, 'https://old.example');
+      const leafNow = () => getLeafPanes(activeWs(store).rootPane)[0];
+      const [user] = leafNow().surfaces.filter((s) => s.surfaceType !== 'browser');
+      const browserId = firstBrowser(activeWs(store)).surface.id;
+      // The person looks at the browser with their own terminal beside it.
+      store.getState().setActiveSurface(rootId, user.id);
+      store.getState().setActiveSurface(rootId, browserId);
+      openUrlInBrowserPaneImpl('http://localhost:3000', { newTab: true, focusPane: false, sourcePtyId: 'pty-agent' }, deps);
+      expect(leafNow().activeSurfaceId).toBe(browserId);
+      expect(splitShownTerminal(leafNow())?.id).toBe(user.id);
     });
 
     it('newTab adds a tab to the existing browser pane and leaves its tab alone (#2140)', () => {

@@ -56,6 +56,9 @@ const DECSET_PRIVATE = new RegExp('\\x1b\\[\\?([\\d;]+)([hl])', 'g');
  * 15 s process-liveness poll the renderer used to be the only reset (#1363).
  */
 const PROMPT_START = new RegExp('\\x1b\\]133;A', 'g');
+/** How each sequence above starts (a mode list counts only with 9001 in it),
+ *  in one pass: a chunk with none changes nothing, and is not searched. */
+const KEYBOARD_START = new RegExp('\\x1b(?:\\[(?:[>=<]|\\?[\\d;]*9001)|\\]133;A)');
 /* eslint-enable no-control-regex */
 
 export interface RemoteKeyboardState {
@@ -111,7 +114,7 @@ export function foldRemoteKeyboardState(
   const chunk = typeof bytes === 'string'
     ? bytes
     : Array.from(bytes, (b) => String.fromCharCode(b)).join('');
-  if (!chunk.includes('\x1b')) return prev;
+  if (!chunk.includes('\x1b') || !KEYBOARD_START.test(chunk)) return prev;
   const trustWin32Input = opts?.trustWin32Input ?? true;
 
   let kitty = prev.kitty;

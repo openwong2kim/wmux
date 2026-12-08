@@ -9,6 +9,7 @@ import { accountGroupOf, groupAccountsBoundFirst } from '../../../shared/account
 import { agentRow } from '../../../shared/agentIdentity';
 import { useStore } from '../../stores';
 import { useDaemonModeActive } from '../../hooks/useDaemonMode';
+import { readWorkspaceShellCatalog } from '../../utils/paneShell';
 import { collectWorkspaceTerminalSurfaces } from '../../utils/paneTraversal';
 import { continueOutcomeToast, continuePaneOnAccount } from '../Pane/usePaneContinueOnAccount';
 import {
@@ -74,9 +75,15 @@ export default function WorkspaceAccountMenu({
       setBindings(res.bindings[workspaceId] ?? {});
       setLoaded(true);
     }).catch(() => setLoaded(true));
-    void readWslPanes(workspaceId).then((wsl) => {
+    const profile = useStore.getState().workspaces.find((w) => w.id === workspaceId)?.profile;
+    // The workspace shell is checked as a create would (a removed one falls back).
+    void Promise.all([readWslPanes(workspaceId), readWorkspaceShellCatalog(profile)]).then(([wsl, catalog]) => {
       setWslPanes(wsl);
-      setInWsl(workspaceRunsInWsl(wsl, useStore.getState().defaultShell));
+      // A shell that could not be checked is not what a create starts (withPaneShellFrom).
+      // (Its starting folder still counts.)
+      const st = useStore.getState();
+      const checked = catalog === null && profile?.shell ? { ...profile, shell: undefined, wslDistro: undefined } : profile;
+      setInWsl(workspaceRunsInWsl(wsl, st.defaultShell, checked, catalog, st.startupDirectory));
     }).catch(() => { setWslPanes({}); setInWsl(false); });
   }, [workspaceId]);
 

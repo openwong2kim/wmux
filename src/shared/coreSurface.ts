@@ -81,6 +81,8 @@ export const CORE_TOOL_SURFACE: readonly string[] = [
   'ledger_update',
   'task_push',
   'task_fetch',
+  'lease',
+  'wmux_search_history',
   // Scheduled runs: draft-only propose + redacted reads.
   'automation_propose',
   'automation_list',
@@ -92,6 +94,7 @@ export const CORE_TOOL_SURFACE: readonly string[] = [
   'surface_close',
   'pane_stash',
   'pane_unstash',
+  'surface_move',
   'repl_run',
   'repl_reset',
   'repl_sessions',

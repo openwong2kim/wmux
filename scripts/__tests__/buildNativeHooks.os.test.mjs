@@ -141,6 +141,7 @@ describe('native hooks stage freshness', () => {
     fs.writeFileSync(crate('src', 'nested', 'mod.rs'), '');
     fs.writeFileSync(crate('flavours.json'), '{}');
     fs.writeFileSync(crate('claude-hook.ported-from.sha256'), 'pin');
+    fs.writeFileSync(crate('statusline.ported-from.sha256'), 'pin');
     fs.writeFileSync(crate('Cargo.lock'), 'lock');
     fs.writeFileSync(crate('Cargo.toml'), '[package]');
     fs.mkdirSync(crate('.cargo'), { recursive: true });
@@ -154,8 +155,8 @@ describe('native hooks stage freshness', () => {
     // Build output is not a source.
     fs.writeFileSync(crate('target', 'release', 'wmux-native'), 'binary');
     expect(nativeHooksSourceHash(root)).toBe(before);
-    // flavours.json and the Claude hook's pinned bridge hash are compiled in.
-    for (const file of [['src', 'nested', 'mod.rs'], ['flavours.json'], ['claude-hook.ported-from.sha256'], ['Cargo.lock'], ['Cargo.toml'], ['.cargo', 'config.toml']]) {
+    // flavours.json and the pinned script hashes are compiled in.
+    for (const file of [['src', 'nested', 'mod.rs'], ['flavours.json'], ['claude-hook.ported-from.sha256'], ['statusline.ported-from.sha256'], ['Cargo.lock'], ['Cargo.toml'], ['.cargo', 'config.toml']]) {
       const original = fs.readFileSync(crate(...file));
       fs.writeFileSync(crate(...file), 'changed');
       expect(nativeHooksSourceHash(root), file.join('/')).not.toBe(before);

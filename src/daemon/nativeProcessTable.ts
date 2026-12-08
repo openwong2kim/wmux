@@ -30,6 +30,14 @@ export interface NativeProcessRow {
   state?: string | null;
   pgid?: number | null;
   tpgid?: number | null;
+  /** macOS and Linux (`process-table-tree-v1`): the controlling terminal's
+   *  device number (absent without one), and whether a signal stopped it. */
+  tty?: number | null;
+  stopped?: boolean | null;
+  /** macOS (`process-table-tree-v1`): the effective uid. */
+  uid?: number | null;
+  /** Linux (`process-table-tree-v1`): resident set size in bytes. */
+  rssBytes?: number | null;
 }
 
 type ProcessTable = (withCommandLines: boolean) => Promise<NativeProcessRow[]>;
@@ -204,6 +212,31 @@ export async function readLinuxProcessTable(withArgs: boolean): Promise<LinuxPro
     async (read) => linuxRows(await read(withArgs), withArgs),
     withArgs ? LINUX_ARGS_TIMEOUT_MS : LINUX_TABLE_TIMEOUT_MS,
   );
+}
+
+// macOS's own latch: the win32 `table` serves the daemon's liveness sweep,
+// and this read must neither turn it on there nor be latched off by it.
+const darwinTable = nativeRead<ProcessTable>({ platforms: ['darwin'], capability: 'process-table-v1', component: 'process-table-darwin', pick: pickTable });
+
+/**
+ * The macOS process names (the kernel's `p_comm`, as `ps -o ucomm` prints it)
+ * from one native walk, or undefined when the native path is unavailable or
+ * this read failed (the caller then spawns `ps`). `p_comm` is the executable's
+ * name cut at 16 bytes; `ps -c -o comm` prints argv[0]'s base name instead, so
+ * the two differ for a longer name or a process that rewrote argv[0].
+ */
+export async function readDarwinProcessNames(): Promise<string[] | undefined> {
+  return darwinTable.call(async (read) => (await read(false)).map((r) => r.name), LINUX_TABLE_TIMEOUT_MS);
+}
+
+// Pane tree usage (health/paneTreeHealth.ts): rows with terminal, uid and
+// stopped state, and Linux resident bytes. Its own latch, so an older core
+// without the fields keeps the `ps` path for this read only.
+const treeTable = nativeRead<ProcessTable>({ platforms: ['darwin', 'linux'], capability: 'process-table-tree-v1', component: 'process-table-tree', pick: pickTable });
+
+/** One table with the tree fields, or undefined when the native path is unavailable or this read failed. */
+export async function readTreeProcessTable(): Promise<NativeProcessRow[] | undefined> {
+  return treeTable.call((read) => read(false), LINUX_TABLE_TIMEOUT_MS);
 }
 
 /** Whether the native read with args is usable here (not off, missing or latched off). */

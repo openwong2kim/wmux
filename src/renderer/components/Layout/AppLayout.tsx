@@ -128,7 +128,6 @@ import { noteDaemonConnected, noteDaemonDisconnected, noteDaemonGaveUp, noteDaem
 import { planAgentCandidateSeed, planLiveAgentSeed, asAgentSlug, markSeedAttempted } from '../../channels/agentCandidateSeed';
 import { agentSlugToDisplay } from '../../../shared/agentIdentity';
 import { applyProcessExits, clearSurfaceAgentOnProcessExit, clearSurfaceAgentsKnownGone, livenessSnapshotRequested, livenessSnapshotSettled } from '../../utils/agentRowLiveness';
-import { startChatStatusMirror } from '../ChatV2/status';
 import { startSiblingCollisionWatch } from '../../utils/siblingCollisionWatch';
 import { RECONCILE_TIMEOUT_MS } from '../../../shared/timeouts';
 import ComposeHost from '../AgentToolbar/ComposeHost';
@@ -517,6 +516,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     claudeResumeOnStart: state.claudeResumeOnStart,
     fleetLayout: state.fleetLayout,
     fleetGroupBy: state.fleetGroupBy,
+    promptCacheTtlMinutes: state.promptCacheTtlMinutes,
     mutedNotificationCategories: state.mutedNotificationCategories,
     customKeybindings: state.customKeybindings,
     shortcutOverrides: state.shortcutOverrides,
@@ -936,8 +936,6 @@ export default function AppLayout() {
   // while yielding to composer copy / SIGINT (see useTerminalCopyShortcut).
   useTerminalCopyShortcut();
   useNotificationListener();
-  // A chat-v2 chat's run state in the same per-pane maps, for the sidebar and Fleet.
-  useEffect(() => startChatStatusMirror(), []);
   useEffect(() => startSiblingCollisionWatch(), []);
   useRpcBridge();
   useCustomAgentsHydration();

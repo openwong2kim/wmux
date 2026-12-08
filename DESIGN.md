@@ -159,7 +159,7 @@ reads as a second, differently tinted panel.
 - **Terminal geometry is untouched** by the frame: margin changes, a sidebar
   collapse, maximize and fullscreen each refit the terminals once, never per
   frame.
-- **Window glass (macOS on every theme, Windows 11 on every theme that stays legible, `--theme-glass: 1`):**
+- **Window glass (macOS and Windows 11, on every theme that stays legible, `--theme-glass: 1`):**
   on macOS the window gets the `sidebar` vibrancy material behind a
   transparent background; on Windows 11 22H2 and later (build 22621+) it gets
   the acrylic backdrop the same way. The
@@ -175,30 +175,43 @@ reads as a second, differently tinted panel.
   than the frame on a dark or tinted backdrop and vanishes on a light one,
   while the ink keeps the same step over any backdrop. The
   user picks Off, Soft (default) or Clear in Settings › Appearance ›
-  Interface. Coverage of the sidebar, frame and sheet stacked: dark themes
-  about 29% Soft / 14% Clear; strongly hued themes (Stars & Stripes, Red
-  Dynasty, Catppuccin) about 64% / 43% so their colour survives the grey
-  material; light themes, whose material is milkier, about 14% / 3%.
-  Windows derives its numbers at runtime from each theme's tokens
-  (`utils/glassCoverage.ts`), because there the text must stay legible over
-  whatever is behind the window. The frame and the sidebar are composited
+  Interface. Both platforms derive the numbers at runtime from each theme's
+  tokens (`utils/glassCoverage.ts`), because the text must stay legible over
+  whatever is behind the window; `globals.css` holds no fixed coverage. The
+  frame and the sidebar are composited
   over the worst backdrop (pure white behind a dark theme, pure black behind
-  a light one), modelling the acrylic as fully see-through: real acrylic
-  blurs and tints, so this is a conservative bound, not a measurement. The
-  frame coverage rises in 1% steps from the level's floor (dark 30% Soft /
-  12% Clear, light 55% / 35%; the sheet stays at 6% / 5% dark, 10% / 8%
-  light) to the smallest value where `--text-main`, `--text-sub2` and
+  a light one), modelling the material as fully see-through: real acrylic
+  and vibrancy blur and tint, so this is a conservative bound, not a
+  measurement. macOS is the exception: both `sidebar` materials were
+  measured (#3283, macOS 26.4, built-in display, Reduce Transparency off)
+  with a solid window right behind them. The dark one shows #525657 over
+  white and #26292A over black (about 17.5% of the backdrop through), the
+  light one #E2E4E5 and #C9CBCD (about 10%), and over any colour the dark
+  material stays at or under #59575A in every channel and the light one at
+  or over #C2CACB. A theme on macOS is judged over mid-grey #808080 instead,
+  well past both, a margin for other displays and versions rather than a
+  guarantee. Glass only shows once the app's appearance matches the theme,
+  so a theme never sits on the other material. The
+  frame coverage rises in 1% steps from the level's floor, the fixed
+  numbers each platform shipped with before (Windows: dark 30% Soft / 12%
+  Clear, light 55% / 35%, the sheet 6% / 5% dark, 10% / 8% light; macOS:
+  dark 25% / 10%, light 10% / 0%, the sheet 6% / 5% dark, 4% / 3% light,
+  and Stars & Stripes, Red Dynasty and Catppuccin 55% / 35% with a 20% /
+  12% sheet so their colour survives the grey material) to the smallest
+  value where `--text-main`, `--text-sub2` and
   `--text-sub` keep 4.5:1 and `--text-subtle` and `--text-muted` 3:1 against
   both the frame and the sidebar. The
   range stops at 90% (`GLASS_MAX_COVERAGE`), above which the glass no longer
   reads as glass: a theme where any of the five tiers still misses its floor
-  at 90% is opaque on Windows as if glass were Off (material none, a
-  solid caption strip), while the setting keeps the user's level, stays
+  at 90% is opaque as if glass were Off (on Windows also material none and a
+  solid caption strip; macOS keeps its vibrancy under the opaque page, and
+  the app's appearance goes back to the system's), while the setting keeps
+  the user's level, stays
   changeable and says in its description why the theme is opaque. Glass
   draws a theme's own text tiers and row fills on both platforms, exactly as
   macOS does: no platform rule restates a text colour, and Windows has no
-  glass-only lift. Nothing is pinned per theme, so a token change moves a
-  theme in or out of glass on its own. Where the legibility minimum sits above both floors, Soft and Clear
+  glass-only lift. Nothing is pinned per theme beyond the macOS hued floor,
+  so a token change moves a theme in or out of glass on its own. Where the legibility minimum sits above both floors, Soft and Clear
   get the same frame coverage. The level the window last showed is saved
   (`windowGlassEffective`, beside the user's level), so main starts a theme
   that blocks glass opaque instead of showing acrylic until the renderer
@@ -611,14 +624,19 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, and Wakes up on: its
+  the commands switch with its log and rules, Look around (below), and Wakes up on: its
   messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
   an engine error keeping its Fix), **Connections** (every enabled library
-  connection with a checkbox, ticked where its workers get it; a tick acts
-  at once; Add connection opens the dialog scoped to this bot; the recipe's
+  connection with a checkbox, ticked where its workers get it; a tick that
+  gives the bot a connection which reaches anything first asks in a quiet
+  alert dialog: one grouped row per thing it reaches, and where it reaches
+  far, a muted "This connection reaches far." and what to narrow, with Edit
+  connection… (words only, no tone colour); an untick, or a connection with
+  no tool picked, acts at once; Add connection opens the dialog scoped to
+  this bot; the recipe's
   checklist), **Memory & skills** (Skills and Memory, below), **What it can
   do** (by engine, below) and **Stop or remove** (New conversation, Stop,
   Delete bot, below). A My Hermes bot shows no Work or
@@ -716,6 +734,45 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   profile?", "Change this in your profile?" or "Remove this from your
   profile?", the exact entry fenced, replace showing Now and Becomes),
   approved on the card only, as a skill is.
+- **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
+  Switch "Tidy its notes at night" (on by default for the subscription,
+  off for a Claude API key), a muted hint (the 3–6 AM window, one short
+  call, rules and approved notes never touched, the latest tidy-up undoable;
+  after auto-off, a muted line saying so instead), then a muted "Last
+  tidied {time} · N changes" with a muted Review text button, and a
+  secondary "Tidy now" ("Tidying…" while it runs). An applied tidy-up is
+  one centred system line in the bot's 1:1, "Tidied its notes · N
+  changes", with the same muted Review. Review opens a Dialog "Last
+  tidy-up": each change whole and left-aligned, its muted kind (merged,
+  removed a duplicate), muted Before / After (or Already in) labels over
+  main-text notes, a muted note on what Undo keeps, then the secondary
+  "Undo tidy-up" and the primary Done, with focus on Done. No colour: the
+  change is words.
+- **Notes history (2026-12-08):** the bot's notes list carries a muted
+  History text button beside Clear (About you has none). It opens a Dialog
+  "Notes history" built as the tidy-up review: the last 30 days of changes,
+  newest first, under muted day labels (Today, Yesterday, a date), each day
+  one grouped list. A row is the 13px change ("Added a note", "Replaced a
+  note", "Tidied · N changes", "Removed N notes") over a muted "who · time"
+  line, then muted Added / Removed labels over the notes as words; notes no
+  longer kept are one muted count. A row is selected on click (the
+  `--selection` fill, `aria-pressed`); a selected row that cannot be undone
+  shows its reason as one muted line. The footer holds the secondary "Undo
+  this change", enabled only for a selected row that can be undone, and the
+  primary Done, with focus on Done. Empty: one muted line. No colour.
+- **A bot as a file (2026-12-07):** Stop or remove has a secondary
+  "Export to a file…" with one muted hint (what goes, never notes,
+  repository or keys); it opens a Dialog listing, under muted labels, what
+  goes (main-text lines) and what stays here (muted lines), then main's
+  save dialog. A key in the bot refuses the export in one red line and
+  disables Export. Add bot's footer has the muted text button "Add from a
+  file…", which opens main's open dialog and then a Dialog: muted group
+  labels (Comes, Asks you first, Off until you turn it on, Set up yourself,
+  Not included, Warnings) over plain-text lines, the job in full, a muted
+  note that each skill is its own approval card, then Cancel (focus) and
+  the primary Add. The first turn-on of a bot added from a file is a Dialog
+  listing what wakes it, Cancel (focus) and the primary Turn on. No colour:
+  provenance and warnings are words.
 - **Recipes (2026-10-21):** Add bot has a Recipe row above "Start from": a
   native Select (None, then the recipes in three groups — sign in with one
   click, an access token, your own OAuth client). A recipe sets the Custom
@@ -723,7 +780,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   own prefill); a chip pressed after it clears it. Under it one muted line:
   what it does, which services it reads, "needs your own OAuth client"
   where it does, "macOS and Linux only" on Windows, and that nothing is
-  connected by it. It grants nothing. A bot made from one has a Recipe row
+  connected by it. A recipe that comes with template skills ends that line
+  by naming them: each is offered after Add as a skill proposal in the
+  bot's 1:1, approved on its own card like one the bot wrote. It grants nothing. A bot made from one has a Recipe row
   on its settings page, in Connections: the recipe's name in the main
   text, then one line per service it needs — the name (main text once
   ready, muted otherwise) and its state as a muted text button (Checking…
@@ -874,6 +933,25 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
+- **Look around (2026-12-07):** a bot that looks around on a schedule
+  (shared/botLookAround.ts) shows it in two places, both in the existing
+  grammar. On its settings page, in Work, a row group in the 140px-label
+  rows: the switch "Look around on a schedule" with its read-only hint (a
+  bot that cannot look shows why in the hint, and its switch is disabled
+  while off — one that is on can still be turned off); when
+  on, How often (a native Select) with "Weekdays only", Look for (a 2-row
+  TextArea, saved on blur), and Last looked (one 12px sub-text line: time,
+  how long, how many, "· next <time>" muted) with a secondary Look now,
+  which reads "Looking…" and is disabled while a look runs. In the bot's
+  chat, a Suggestions strip right above the working rail, with the rail's
+  padding: a collapsible 12px head ("Suggestions" and "Looked <time>" or
+  "Looking around…" muted), then one row per suggestion bordered in
+  `--line` (8px radius): title 13px, why 12px sub-text (two lines), the
+  link in 11px muted mono, a scan warning as an 11px sub-text line, and
+  Start (secondary) and Dismiss (ghost). Text only, no colour. Start puts
+  the ask in the message box unsent, and while its words are there one
+  11px muted line under the composer says it came from a suggestion. With
+  no suggestions and no look running the strip is not drawn.
 - **Worker panel:** a worker row in the list (and a Resume that started,
   or a notification about a bot's worker opened while the page is up)
   shows the worker's terminal in a panel beside the chat, on the Bots page,
@@ -1647,6 +1725,12 @@ a rebindable shortcut with no default key) or the `connectors` route.
   the actions, one muted note for the state ("Installing grants nothing. It
   stays closed until you review its permissions." and so on). A bundle that
   failed to load is listed as a muted line under the list.
+- **Files (commander) layout buttons** (owner-approved 2026-11-30). The
+  one, two and three panel buttons at the foot of its toolbar each draw one
+  small window frame in the text colour (20 × 14px, 1.5px stroke, 3px
+  radius) split by vertical lines into that many panels. Never separate
+  boxes: a lone tall box reads as a missing-glyph box (▯). The pressed
+  layout is the `--selection` fill, never colour.
 - **Settings has no Plugins tab** (2026-10-28): the rail item is the way in.
 - **Narrow sheet** (under 640px): the list stacks over the detail.
 
@@ -1970,6 +2054,13 @@ A pane is a terminal column plus, when it needs one, a work area.
 - **One accent per pane.** The accent bar marks the active tab on whichever
   strip holds the pane's focus; the other strip's active tab keeps the quiet
   bar.
+- **Terminal scrollbar** (owner-approved 2026-11-30). A terminal shows the
+  thin 6px scrollbar the rest of the UI uses, in `--bg-surface`
+  (`--bg-overlay` on hover). While the pane has scrollback it does not
+  auto-hide. It is not drawn when there is nothing to scroll: an empty or
+  cleared shell, or a full-screen program (vim, less, htop, Claude Code
+  fullscreen) on the alternate screen, which has no scrollback. It comes
+  back when the program exits.
 - **Preview tab.** An image or PDF opened from the file tree is a read-only
   preview tab, not an editor tab. Its header is the file name, its path and
   three actions (open in the default app, open the folder, copy the path); its
@@ -2206,6 +2297,18 @@ always neutral (the fill ladder).
   composer input · 16px page and dialog titles (`--text-display-size`);
   Settings has its own calmer scale (see Settings under Component rules).
   Tabular figures for counts, durations and diff stats.
+- **Chat view reading type** (owner decision 2026-12-04; tokens `--cv2-*` on
+  `.wmux-chatv2` in `ui.css`, the one place these are set): prose 14px on a
+  whole-pixel 22px line, paragraphs 12px apart, list items 4px apart;
+  headings 18 / 16 / 15px on a 1.35 line with 8px above; a 46rem measure
+  shared by the transcript and the composer dock; 8px between the rows of a
+  turn, 32px above each new prompt, 16px above the composer. The prompt
+  bubble is the prose line on `--bg-surface`, 8px 14px padding, 12px
+  radius, at most 80% wide, no border. Code blocks are 12.5px mono on a 20px
+  line, 14px side and 12px bottom padding, a 30px header row, 10px radius,
+  4px more than the blank line around it, no border; inline code 12.5px with 1px 5px
+  padding and a 6px radius; tables 13px on a 1.5 line with 6px 10px cells. Work lines (13px)
+  and the turn line keep their sizes. The composer's own type is unchanged.
 - **Icons** cap at 16px in chrome (19px on the rail); wmux's own icon set
   (`icons.tsx`), never emoji.
 - **Density:** the chrome module is **40px** (titlebar, pane header, file
@@ -2468,6 +2571,16 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   Overflowing copy clamps to one line with a 14px info (ⓘ) button after it
   that shows the full text on hover, keyboard focus or click; Escape closes
   it. Status words are Badges. At most one primary per tab.
+- **Accounts: idle rise** (2026-12-04). When a Claude account's 5h or 7d
+  usage rose while no wmux Claude agent was working on that account, one
+  short 11px `--text-sub` line on its own full-width second line of the
+  row (from the name column to the end) says so in plain facts: "5h +12 pts
+  02:10–04:40 with no wmux agent working"; its tooltip says exactly what was
+  checked and that usage from outside wmux is possible. Then an underlined
+  "Copy details" in `--text-main` copies a plain-text report (caveat
+  included) for a bug report. The default login, which has no
+  row, gets the same line as a section note. No colour: it is a record,
+  not a warning, and it never names a cause. Shown for 7 days.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select
   at least 140px wide with a 6px radius; buttons keep their shared sizes
   (26px `sm`, 32px `md`). These sizes apply only to the page's own rows,
@@ -2495,6 +2608,11 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   state, never a per-row timer. A row whose workspace is active or on screen
   never pulses, the row's own status mark does not breathe while the row can
   pulse (Off means still), and `prefers-reduced-motion` forces Off.
+- **Status marks** (the running and waiting sidebar dots, the unread ring,
+  the done-pane blink, a background tab's done dot) step between bright and
+  dim on one shared clock (a flip every 600ms; the slow pulses take 2.4s),
+  never an infinite CSS animation, which redraws every frame. They hold steady
+  and bright while the window is hidden or unfocused and under reduced motion.
 - Tokens: feedback 120ms (`--motion-feedback`), ease-out
   `cubic-bezier(0.22, 1, 0.36, 1)`; transitions only for state changes
   (hover, expand, open). Theme swaps are not animated. Reduced motion
@@ -2660,12 +2778,16 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-03 | Owner-approved (agent marker mockup): agent identity colours, the second exception to "colour carries state only". While agents drive other apps, each one's halo, name pill and pointer on screen wear its own colour from a ten-fill palette (slot 0 the attention orange, red left out, dark ink ≥ 4.5:1 on every fill), and that pane carries the same colour as an 8px filled dot before its tab title and before its workspace's name on the sidebar row (at most three, then "+N"), once it has used computer use. The palette is used for nothing else | With several agents on one desktop, a marker on screen has to say which pane it belongs to at a glance; a name pill alone needs reading. One colour per agent, kept until wmux quits, makes the marker and the pane one thing. Red stays the error colour, and confining the palette to markers and their dots keeps every other colour a state |
 | 2026-11-04 | Owner-approved: Hangul renders in a bundled Pretendard subset after each look's Latin face | Windows' Malgun Gothic fallback was taller and had no 500 weight |
 | 2026-11-07 | Owner decision: the Fleet list can be grouped by device (Group by Status \| Device, list only, saved with the session; Status stays the default). Needs you stays one section on top with each row naming its device; the rest sits under a sentence-case device head (this computer first, then the PC rail's order) with its running rows and its own Finished and Idle folds; a disconnected PC keeps a row-less head with how long ago it answered. No map, lines, per-device colours or boxes | With agents on several PCs, the status list mixed them, so "what is running on the office PC" meant scanning every row's host glyph. The one Needs you section keeps decisions in one place and its count single |
+| 2026-11-12 | Owner decision (#3283): macOS glass keeps text legible over any backdrop, as Windows has since 2026-10-21. The coverage is derived from each theme's tokens on both platforms with the same contrast floors and 90% cap, and the same backdrop model except on macOS, where a theme is judged over #808080 from the measured materials (so every dark theme keeps glass on macOS, and only Paper and Mono Light are opaque there); macOS's old fixed numbers become its floors, the hued themes' included. A theme that cannot is opaque on macOS too (the setting says why), and with it the app's appearance goes back to the system's. Amends Window glass and supersedes "macOS keeps its fixed numbers" in the 2026-10-21 row | The dark Tint sidebar over a white window on macOS composited to a light grey at the fixed 25% / 6%, with the secondary text near 1:1: the same failure the 2026-10-21 decision fixed on Windows. With the white backdrop seen fully through, five dark themes would have gone opaque on macOS although the measured materials let only about 17.5% (dark) and 10% (light) through |
 | 2026-11-18 | Owner-approved (phone-only pairing mockup, a–c): pairing a phone is one modal, the Pair a phone dialog — readiness, name, View only / Can type with its shared-access notice in place, then the QR, then connected — mounted once and opened from the Remote page header, the Phones heading, the empty state and the sidebar's Remote menu. The Remote popover becomes Other computers plus two buttons, Pair a phone… and ⚙ Phone access settings… (settings only, no pairing; the Remote page's line button is the same settings view). The four-step wizard, the popover's phone card and its Connect another computer card are retired; a computer is connected from Connect a PC… | Pairing lived in three places (the popover's phone card, its computer card and a four-step wizard inside a 288px popover), and the popover mixed one-time pairing with standing settings. One focused dialog per pairing and one settings surface make each question one place |
 | 2026-11-25 | Owner-approved chat view revamp (compared with Orca's native chat): (1) a settled turn folds its work into one line under the prompt and only the answer stays open, the running turn stays open; (2) a run of tool calls is one sans sentence, a single call shows its own command, paths are relative to the chat's directory, mono only for commands, paths and patterns (supersedes "flat mono log lines" for the chat view); (3) no green check per finished call, at most one muted check per run, red for failures; (4) the "Chat only" badge moves into the pane header | Owner: the view was "a mess, unusable". Every row of every turn stayed open, so the answer was buried under its own work, read as a block of terminal text, and spent colour on a column of green ticks. The badge's row pushed content under a hard edge. Folding the work behind the receipt makes a settled turn read as prompt, one line, answer; the work is one click away |
 | 2026-11-25 | Follows from the row above (not a separate owner decision): a failed call rides inside its run and is counted in red on the run's line (amends the 2026-10-05 "failures never fold"); approvals that wait, questions, notices and replies still never fold. The waiting approval is pinned over the composer with its command shown verbatim (a destructive command reads red and defaults to Deny). From the card, the composer or the transcript (not the find box), Esc denies and Cmd/Ctrl+Enter allows, neither while the composer holds a draft, typed text or a staged file (both keys stay the composer's there); a destructive call has no allow key, only a click or Enter on its Allow button, and its hint names Esc alone. The default answer takes focus only in the active pane, and only when focus is already in the chat and not in a text field; an answer hands focus to the composer, so the next card is answered from the keyboard too. It leaves a muted receipt on its row | One run is one line, so a failure inside it has to be visible on that line, not by breaking the run apart. An approval scrolled out of view held the turn with nothing on screen to answer it |
 | 2026-11-25 | Owner-approved after the #3507 review: (1) while an approval or question holds the turn, the live footer's dot takes the attention colour (orange), as the sidebar's needs-you mark; (2) Find floats over the transcript's top right instead of taking a row; (3) a new chat's empty state sits right above the composer; (4) a call that a stop or the turn's early end cut short (or whose approval a stop cancelled) reads "Stopped" with a muted step mark, never the done check, and a denied call is left out of its run's sentence and counted apart ("1 denied"); a denied call on its own reads "Denied". Recorded with them: a decided approval's receipt (Allowed, Denied) is muted text with no green or red; chat prose is 14px (headings 16 and 14, code 13); http(s) links in chat answers are clickable and open in the browser | A waiting turn read like a working one; the find row pushed the transcript down; the empty state left the eye at the top while the cursor sat at the bottom; an interrupted or denied call read as done. The receipt colours, prose size and links were visible changes of the same PR not yet written down |
 | 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
 | 2026-11-30 | Owner-approved: theme mode Light \| Dark \| System with one light and one dark theme; System follows the OS appearance live (terminals included) and leaves the app appearance unforced so it can read it; saved sessions migrate to the fixed mode of their theme's polarity | A hand-picked theme ignored the OS's light and dark schedule; nobody's look may change on upgrade |
+| 2026-12-04 | Owner direction: the chat view's reading type is set once as `--cv2-*` tokens (Typography › Chat view reading type): a 22px prose line, 12px between paragraphs, 4px between list items, headings 18 / 16 / 15px, 32px above each prompt, a roomier prompt bubble (8px 14px, at most 80%), code blocks at 12.5px with 14px / 12px padding and a 10px radius, inline code 12.5px, tables 13px. Supersedes the 2026-11-25 row's "headings 16 and 14, code 13" | The transcript ran list items together, set a level-two heading at the body size, packed code tightly and left little room between turns. Tokens keep the sizes in one place, so a later tune changes one line |
+| 2026-12-07 | Look around: a row group in a bot's settings › Work and a Suggestions strip above its chat's working rail, with a muted line under the composer while a started suggestion's words are in it (Components › Bots) | New surfaces in the existing grammar (the 140px-label rows, the rail's padding, `--line` bordered rows); text only, colour still carries state only |
+| 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 
 ### Desktop conversation view
 
@@ -2862,7 +2984,14 @@ Fleet is a rail page, not an overlay: it fills the sheet while the Workspaces
 page stays mounted, full size and inert underneath. It is an attention list
 (andon), not a map: one row per agent, in sections read from the sidebar's
 own classification (`fleetAttentionClass`), so a pane cannot read
-differently in the two places, and in the order `fleet_triage` returns.
+differently in the two places, and in the order `fleet_triage` returns,
+with one exception in the attention sort. In Needs you, rows waiting on a
+person (a question or a permission prompt) whose prompt cache is still
+estimated warm come first, the one that goes cold soonest on top; the row
+tooltip gives that estimated time. Cold rows, rows with no known cache
+lifetime, error, stopped and unconfirmed rows, and every other section keep
+the `fleet_triage` order. The workspace sort keeps sidebar order in every
+section, with no warm-first step.
 
 - **Sections:** Needs you (decisions only: input requests first, then
   errors, stopped supervision and unconfirmed panes, plus tickets waiting on
@@ -2897,6 +3026,14 @@ differently in the two places, and in the order `fleet_triage` returns.
   accessible name is its title, status, workspace and (for a question or an
   error) that text clipped. Rows never show terminal text, except an error
   row's last error line.
+- **Stopped:** a row whose turn an interrupt ended (Claude Code's
+  `Interrupt` hook, 2.1.335+) reads Stopped in place of Idle, and its
+  now-doing line says who stopped it — "Stopped by you", "Stopped by
+  another session" or "Stopped by system" — while the pane stays at rest
+  (the status column is one short word wide). The dot keeps idle's
+  `--text-sub`: who stopped a turn is a fact, not a state, and an interrupt
+  is never a finished turn. Another session is not named, because the hook
+  does not say which one.
 - **Now doing:** the agent's tool, as a sentence in the activity mono. A
   running agent says what it is doing in the present tense (`Editing
   foo.ts`, `Running npm test`); a finished or idle one says `Last: …` in the
@@ -2923,6 +3060,16 @@ differently in the two places, and in the order `fleet_triage` returns.
   approvals, LAN messages, account usage, the next schedule and phones
   watching, each only when it is not zero, and Settled. While Fleet is the
   page, the titlebar drops its own running count and usage.
+- **Machine health:** under the summary strip, one quiet 12px line while
+  this computer's memory pressure is warning or worse — `Memory pressure
+  high · swap 9.2 GB · fseventsd 24 GB` (the state, swap in use, and the
+  flagged system daemon, else the biggest holder). Only its 7px dot carries
+  colour: `--accent-yellow` for warning, `--accent-red` for critical; the
+  text stays `--text-sub`, no fill. An underlined **Details** opens the top
+  three process names in place (mono, `×N` for several of one name,
+  "system daemon over 8 GB" after a flagged daemon); the line's tooltip lists
+  them too. Nothing is drawn when the machine is fine. Read locally, sent
+  nowhere.
 - **Detail area:** under the list — right after its last row, not pinned to
   the page's foot (the list scrolls once the two fill the page) — opened by a
   deliberate selection (an

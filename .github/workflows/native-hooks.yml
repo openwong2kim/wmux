@@ -2,8 +2,11 @@ name: Native hooks
 # wmux-native (core/wmux-native): build it on every platform wmux ships, run
 # its unit tests, and hold `wmux-native hook` to the shared Node bridge with
 # the parity suite (envelope byte-for-byte, logs equivalent), which must run
-# here (not skip). On macOS and Linux it also runs every Claude hook
-# characterisation case against `wmux-native claude-hook`. `wmux-native
+# here (not skip). The Codex hooks and notify bridges are held to their Node
+# bridges the same way, the Windows node.cmd hand-over included. It also runs
+# every Claude hook characterisation case against `wmux-native claude-hook`,
+# Windows included. The Claude statusline is held to
+# wmux-statusline.mjs the same way (POSIX; Windows stays on node). `wmux-native
 # mcp-shim` is held to src/mcp/shim.ts the same way, and its end-to-end test
 # runs against the built broker bundle.
 #
@@ -37,7 +40,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          RELEVANT: '^(core/wmux-native/|integrations/shared/|integrations/claude/(bin/wmux-bridge\.mjs$|__tests__/)|src/shared/hooks/|src/main/pipe/|src/shared/lifecycleIntegrations\.ts$|src/shared/rpc\.ts$|src/cli/commands/(setupHooks|doctor)\.ts$|src/shared/probedNative\.ts$|src/main/ipc/handlers/hooksBridge\.handler\.ts$|src/cli/commands/__tests__/setupHooks\.(native|downgrade)\.os\.test\.ts$|scripts/fetch-last-release-cli\.mjs$|scripts/__tests__/fetchLastReleaseCli\.test\.mjs$|scripts/lib/last-release\.mjs$|src/daemon/DaemonPipeServer\.ts$|src/main/mcp/hookBridge\.ts$|src/main/mcp/__tests__/hookBridge\.lockstep\.test\.ts$|src/mcp/(shim|broker|brokerPeer|nativePipe)\.ts$|core/wmux-term/src/native_pipe_listener|src/shared/peerPid\.ts$|src/mcp/__tests__/identityMatrix\.os\.test\.ts$|src/main/mcp/(nativeLauncher\.ts|__tests__/nativeLauncher\.os\.test\.ts)$|src/shared/(mcpLauncher\.ts|__tests__/mcpLauncher\.os\.test\.ts)$|src/mcp/__tests__/nativeShim\.parity\.os\.test\.ts$|src/shared/(constants|roleSurfaces|commanderSurface|coreSurface)\.ts$|scripts/build-mcp\.js$|scripts/build-native-hooks\.mjs$|scripts/__tests__/(buildNativeHooks\.os\.test|nativeHooksRelease\.test)\.mjs$|forge\.config\.ts$|package(-lock)?\.json$|\.github/workflows/(native-hooks|release)\.yml$)'
+          RELEVANT: '^(core/wmux-native/|integrations/shared/|integrations/codex/(bin/|__tests__/)|src/shared/(configIO|mcpRegistration)\.ts$|integrations/claude/(bin/wmux-(bridge|statusline)\.mjs$|__tests__/)|src/shared/hooks/|src/main/pipe/|src/shared/lifecycleIntegrations\.ts$|src/shared/rpc\.ts$|src/cli/commands/(setupHooks|setupStatusline|doctor)\.ts$|src/shared/probedNative\.ts$|src/main/ipc/handlers/hooksBridge\.handler\.ts$|src/cli/commands/__tests__/setupHooks\.(native|downgrade)\.os\.test\.ts$|scripts/fetch-last-release-cli\.mjs$|scripts/__tests__/fetchLastReleaseCli\.test\.mjs$|scripts/lib/last-release\.mjs$|src/daemon/DaemonPipeServer\.ts$|src/main/mcp/hookBridge\.ts$|src/main/mcp/__tests__/hookBridge\.lockstep\.test\.ts$|src/mcp/(shim|broker|brokerPeer|nativePipe)\.ts$|core/wmux-term/src/native_pipe_listener|src/shared/peerPid\.ts$|src/mcp/__tests__/identityMatrix\.os\.test\.ts$|src/main/mcp/(nativeLauncher\.ts|__tests__/nativeLauncher\.os\.test\.ts)$|src/shared/(mcpLauncher\.ts|__tests__/mcpLauncher\.os\.test\.ts)$|src/mcp/__tests__/nativeShim\.parity\.os\.test\.ts$|src/shared/(constants|roleSurfaces|commanderSurface|coreSurface)\.ts$|scripts/build-mcp\.js$|scripts/build-native-hooks\.mjs$|scripts/__tests__/(buildNativeHooks\.os\.test|nativeHooksRelease\.test)\.mjs$|forge\.config\.ts$|package(-lock)?\.json$|\.github/workflows/(native-hooks|release)\.yml$)'
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
@@ -101,7 +104,7 @@ jobs:
         run: node scripts/build-native-hooks.mjs
       - name: Parity with the Node bridge and the Node MCP shim, lockstep, installer
         if: needs.changes.outputs.relevant != 'false'
-        run: npx vitest run integrations/shared/__tests__/hooksBridgeNative.parity.os.test.ts src/mcp/__tests__/nativeShim.parity.os.test.ts integrations/shared/__tests__/hookFlavours.lockstep.test.ts integrations/shared/__tests__/hooksBridgeShells.os.test.ts src/shared/hooks/__tests__/compatHookInstall.os.test.ts src/main/mcp/__tests__/hookBridge.lockstep.test.ts scripts/__tests__/buildNativeHooks.os.test.mjs scripts/__tests__/nativeHooksRelease.test.mjs src/shared/__tests__/mcpLauncher.os.test.ts src/main/mcp/__tests__/nativeLauncher.os.test.ts src/shared/hooks/__tests__/claudeNativeHook.os.test.ts src/cli/commands/__tests__/setupHooks.native.os.test.ts src/mcp/__tests__/identityMatrix.os.test.ts
+        run: npx vitest run integrations/shared/__tests__/hooksBridgeNative.parity.os.test.ts integrations/codex/__tests__/codexBridgesNative.parity.os.test.ts integrations/claude/__tests__/statuslineNative.parity.os.test.ts src/mcp/__tests__/nativeShim.parity.os.test.ts integrations/shared/__tests__/hookFlavours.lockstep.test.ts integrations/shared/__tests__/hooksBridgeShells.os.test.ts src/shared/hooks/__tests__/compatHookInstall.os.test.ts src/main/mcp/__tests__/hookBridge.lockstep.test.ts scripts/__tests__/buildNativeHooks.os.test.mjs scripts/__tests__/nativeHooksRelease.test.mjs src/shared/__tests__/mcpLauncher.os.test.ts src/main/mcp/__tests__/nativeLauncher.os.test.ts src/shared/hooks/__tests__/claudeNativeHook.os.test.ts src/cli/commands/__tests__/setupHooks.native.os.test.ts src/mcp/__tests__/identityMatrix.os.test.ts
         env:
           WMUX_REQUIRE_NATIVE_HOOKS: '1'
           # The Windows stub brokers listen through the core built above (an
@@ -113,16 +116,17 @@ jobs:
         if: needs.changes.outputs.relevant != 'false'
         shell: bash
         run: |
-          # The Claude hook is unix only: Windows keeps the Node bridge.
-          if [ "$RUNNER_OS" = "Windows" ]; then echo "No native Claude hook on Windows."; exit 0; fi
-          # Beside the binary, the Node bridge it hands decision modes to.
+          # Beside the binary, the Node bridge it hands decision modes to. On
+          # Windows the stage is a forward-slash path, which bash and node both take.
+          exe=wmux-native
           stage="$RUNNER_TEMP/claude-hook"
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=wmux-native.exe; stage="$(cygpath -m "$RUNNER_TEMP")/claude-hook"; fi
           mkdir -p "$stage"
-          cp dist/native-hooks/wmux-native integrations/claude/bin/wmux-bridge.mjs "$stage/"
-          WMUX_CLAUDE_HOOK_IMPL="$stage/wmux-native claude-hook" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts integrations/claude/__tests__/claudeHookContract.test.ts
+          cp "dist/native-hooks/$exe" integrations/claude/bin/wmux-bridge.mjs "$stage/"
+          WMUX_CLAUDE_HOOK_IMPL="$stage/$exe claude-hook" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts integrations/claude/__tests__/claudeHookContract.test.ts
           # The argv a Claude settings entry carries: the bridge path in argv[1].
           # claudeHookContract.test.ts does not read WMUX_CLAUDE_HOOK_IMPL: once is enough.
-          WMUX_CLAUDE_HOOK_IMPL="$stage/wmux-native $stage/wmux-bridge.mjs" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts
+          WMUX_CLAUDE_HOOK_IMPL="$stage/$exe $stage/wmux-bridge.mjs" npx vitest run integrations/claude/__tests__/claudeHookCharacterisation.os.test.ts
       - name: The last release's CLI against this build's native Claude entries
         # One platform is enough: the CLI bundle is plain JavaScript. The test
         # skips without WMUX_LAST_RELEASE_CLI, so here it must be set.

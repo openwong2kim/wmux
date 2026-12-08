@@ -394,7 +394,7 @@ export function registerPaneRpc(
    * confined than a bound plugin.
    */
   const paneConfinement = (
-    method: 'pane.focus' | 'pane.close' | 'pane.stash' | 'pane.unstash',
+    method: 'pane.focus' | 'pane.close' | 'pane.stash' | 'pane.unstash' | 'surface.move',
     ctx: RpcContext | undefined,
   ): { reject: Error } | { confine: string | undefined } => {
     if (ctx?.commanderWorkspace) return { confine: ctx.commanderWorkspace };
@@ -549,6 +549,83 @@ export function registerPaneRpc(
     if ('reject' in confinement) return Promise.reject(confinement.reject);
     return sendToRenderer(getWindow, 'pane.unstash', {
       id: params['id'],
+      ...(confinement.confine ? { confineWorkspaceId: confinement.confine } : {}),
+    });
+  });
+
+  /**
+   * surface.move — move a tab to another pane, or split it off into a new one
+   * (#3547).
+   * params: { workspaceId?, surfaceId, toPaneId?, strip?, index?,
+   *           split?: { paneId, edge } }  — exactly one of toPaneId / split.
+   *
+   * Main checks the shape and maps it to the store's MoveTarget; the renderer
+   * runs the move rules (paneSlice.moveSurface) and answers a refusal with
+   * `{ error: "surface.move: <reason>: <message>" }`; main's own refusals use
+   * the same form (`invalid`, `cross-workspace`, `HOSTED_SCOPE_REFUSED`,
+   * `BROWSER_USER_IN_CONTROL`). Omitting `strip` lets the
+   * renderer use the tab's own strip. A commander never gets here (the method
+   * is in COMMANDER_TEARDOWN_DENY); a hosted plugin is confined to its
+   * workspace like the stash verbs.
+   */
+  router.register('surface.move', (params, ctx) => {
+    const fail = (msg: string) => Promise.reject(new Error(`surface.move: invalid: ${msg}`));
+    const surfaceId = params['surfaceId'];
+    if (typeof surfaceId !== 'string' || surfaceId.length === 0) {
+      return fail('missing required param "surfaceId"');
+    }
+    const workspaceId = params['workspaceId'];
+    if (workspaceId !== undefined && typeof workspaceId !== 'string') {
+      return fail('"workspaceId" must be a string if provided');
+    }
+    const toPaneId = params['toPaneId'];
+    const split = params['split'];
+    if ((toPaneId === undefined) === (split === undefined)) {
+      return fail('pass exactly one of "toPaneId" or "split"');
+    }
+    let target: Record<string, unknown>;
+    if (toPaneId !== undefined) {
+      if (typeof toPaneId !== 'string' || toPaneId.length === 0) return fail('"toPaneId" must be a pane id');
+      const strip = params['strip'];
+      if (strip !== undefined && strip !== 'terminal' && strip !== 'work') {
+        return fail('"strip" must be "terminal" or "work"');
+      }
+      const index = params['index'];
+      if (index !== undefined && !(typeof index === 'number' && Number.isInteger(index) && index >= 0)) {
+        return fail('"index" must be a non-negative integer');
+      }
+      target = {
+        kind: 'pane',
+        paneId: toPaneId,
+        ...(strip !== undefined && { strip }),
+        ...(index !== undefined && { index }),
+      };
+    } else {
+      if (params['strip'] !== undefined || params['index'] !== undefined) {
+        return fail('"strip" and "index" apply to "toPaneId" only');
+      }
+      const s = split as { paneId?: unknown; edge?: unknown } | null;
+      if (typeof s !== 'object' || s === null || typeof s.paneId !== 'string' || s.paneId.length === 0) {
+        return fail('"split.paneId" must be a pane id');
+      }
+      if (s.edge !== 'left' && s.edge !== 'right' && s.edge !== 'top' && s.edge !== 'bottom') {
+        return fail('"split.edge" must be "left", "right", "top" or "bottom"');
+      }
+      target = { kind: 'split', paneId: s.paneId, edge: s.edge };
+    }
+    const confinement = paneConfinement('surface.move', ctx);
+    if ('reject' in confinement) return Promise.reject(confinement.reject);
+    if (confinement.confine && workspaceId !== undefined && workspaceId !== confinement.confine) {
+      return Promise.reject(new Error('surface.move: cross-workspace: workspace is outside the calling workspace'));
+    }
+    // A browser tab the user paused or took over stays where it is: that state
+    // lives in main only, so the renderer's rules cannot see it.
+    const userHold = opts.agentControl?.refusal(surfaceId, 'surface.move');
+    if (userHold) return Promise.reject(userHold);
+    return sendToRenderer(getWindow, 'surface.move', {
+      ...(workspaceId !== undefined && { workspaceId }),
+      surfaceId,
+      target,
       ...(confinement.confine ? { confineWorkspaceId: confinement.confine } : {}),
     });
   });

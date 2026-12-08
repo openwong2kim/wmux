@@ -188,6 +188,17 @@ describe('parseWorkspaceMirrorPayload — sessionRestored (startup Deck reconcil
   });
 });
 
+describe('parseWorkspaceMirrorPayload — sessionLoadSettled (history search gate)', () => {
+  const base = { ts: 1, entries: [], fleets: [] };
+
+  it('forwards a literal true and drops anything else', () => {
+    expect(parseWorkspaceMirrorPayload({ ...base, sessionLoadSettled: true })?.sessionLoadSettled).toBe(true);
+    for (const value of [false, 'true', 1, null, undefined]) {
+      expect(parseWorkspaceMirrorPayload({ ...base, sessionLoadSettled: value })?.sessionLoadSettled).toBeUndefined();
+    }
+  });
+});
+
 describe('parseWorkspaceMirrorPayload — viewed (HQ brain context line)', () => {
   const base = { ts: 1, entries: [], fleets: [] };
 

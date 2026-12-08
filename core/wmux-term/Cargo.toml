@@ -18,7 +18,7 @@ default = ["bindings"]
 bindings = ["dep:napi", "dep:napi-derive", "dep:wasm-bindgen"]
 bench = []
 # Native-only C experiment. Keep the original S-A1 and WASM builds unchanged.
-native-core = ["dep:alacritty_terminal", "dep:portable-pty", "dep:libc", "dep:zstd-safe"]
+native-core = ["dep:alacritty_terminal", "dep:portable-pty", "dep:libc", "dep:zstd-safe", "dep:aho-corasick", "dep:memchr", "dep:regex"]
 
 # 마이크로벤치 — bench 피처에서만 빌드(napi CLI의 전 타깃 빌드에서 격리).
 [[bin]]
@@ -27,7 +27,7 @@ required-features = ["bench"]
 
 [dependencies]
 # 파서 — vte 0.15, default-features off(ansi 피처 금지, raw Perform 8콜백만). 결정 문서 D1.
-vte = { version = "0.15.0", default-features = false }
+vte = { version = "0.15.0", path = "vendor/vte", default-features = false }
 
 # 네이티브(.node) 타깃 전용 — napi-rs 메이저 3 핀(결정 문서 D5). optional: bindings 피처 게이트.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -38,6 +38,10 @@ portable-pty = { version = "=0.9.0", path = "vendor/portable-pty", optional = tr
 libc = { version = "0.2", optional = true }
 # The output ring's closed chunks (ring_pack.rs): zstd level 1, no legacy formats.
 zstd-safe = { version = "7", default-features = false, optional = true }
+# The AgentDetector's row scan (line_scan.rs): its hint and critical-pattern checks.
+aho-corasick = { version = "1", optional = true }
+memchr = { version = "2", optional = true }
+regex = { version = "1", optional = true }
 
 # wasm32 타깃 전용 — wasm-bindgen. optional: bindings 피처 게이트.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

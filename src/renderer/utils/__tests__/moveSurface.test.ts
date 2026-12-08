@@ -13,7 +13,7 @@ vi.mock('../../stores', () => ({
   useStore: { getState: () => store.state },
 }));
 
-import { moveActiveSurfaceToNewPane, moveRefusalMessage, requestMoveSurface } from '../moveSurface';
+import { moveActiveSurfaceToNewPane, moveRefusalMessage, moveRefusalText, requestMoveSurface, resolveMoveContext } from '../moveSurface';
 import { getMoveRefusal, type MoveContext, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
 import { t } from '../../i18n';
 
@@ -189,5 +189,34 @@ describe('moveActiveSurfaceToNewPane', () => {
     await vi.waitFor(() => expect(pushToast).toHaveBeenCalled(), { timeout: 5_000 });
     expect(pushToast).toHaveBeenCalledWith({ level: 'info', message: t('pane.moveTabOnlyTab') });
     expect(pushToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('resolveMoveContext (the toast-free policy read the RPC path uses)', () => {
+  it('reads the source and target policies without moving or toasting', async () => {
+    policyGet.mockImplementation(async (_ws: string, paneId: string) => ({ ok: true, policy: paneId === 'A' ? policy('A') : null }));
+    const ctx = await resolveMoveContext('ws1', 't1', { kind: 'pane', paneId: 'B', strip: 'terminal' });
+    expect(ctx).toEqual({ policies: { A: policy('A'), B: null } });
+    expect(moveSurface).not.toHaveBeenCalled();
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it('stays fail-safe: a failed read locks the pane', async () => {
+    policyGet.mockRejectedValue(new Error('ipc down'));
+    const ctx = await resolveMoveContext('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' });
+    expect(ctx.policies?.A?.protected).toBe(true);
+    expect(refusalFor(['ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' }, ctx])).toBe('policy-locked');
+  });
+});
+
+describe('moveRefusalText', () => {
+  it('says protection could not be checked when the lock rests on a failed read', async () => {
+    policyGet.mockRejectedValue(new Error('ipc down'));
+    const ctx = await resolveMoveContext('ws1', 't1', { kind: 'split', paneId: 'A', edge: 'right' });
+    expect(moveRefusalText('policy-locked', ctx)).toBe(t('pane.moveRefused.policyUnknown'));
+  });
+
+  it('uses the plain reason otherwise, in the translator it is given', () => {
+    expect(moveRefusalText('pane-cap', { policies: {} }, (k) => `[${k}]`)).toBe('[pane.moveRefused.paneCap]');
   });
 });

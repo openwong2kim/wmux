@@ -2060,3 +2060,136 @@ describe('pane.rpc — pane.resolveName', () => {
     expect(sendToRendererMock).not.toHaveBeenCalled();
   });
 });
+
+// ─── surface.move (#3547) ────────────────────────────────────────────────────
+//
+// Main validates the shape and maps it to the store's MoveTarget; the renderer
+// owns the move rules. A confined caller is pinned to its workspace, and a
+// browser tab the user paused or took over is refused before the renderer is
+// asked (that state lives in main only).
+
+describe('pane.rpc — surface.move', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sendToRendererMock.mockResolvedValue({ ok: true });
+  });
+
+  const move = (params: Record<string, unknown>, router = register()) =>
+    router.dispatch({ id: 'm', method: 'surface.move', params });
+
+  it('maps toPaneId (+ strip, index) to a pane target', async () => {
+    const res = await move({ workspaceId: 'ws-1', surfaceId: 's1', toPaneId: 'p2', strip: 'work', index: 2 });
+    expect(res.ok).toBe(true);
+    expect(sendToRendererMock).toHaveBeenCalledWith(expect.anything(), 'surface.move', {
+      workspaceId: 'ws-1',
+      surfaceId: 's1',
+      target: { kind: 'pane', paneId: 'p2', strip: 'work', index: 2 },
+    });
+  });
+
+  it('leaves strip out when omitted (the renderer uses the tab\'s own strip)', async () => {
+    await move({ surfaceId: 's1', toPaneId: 'p2' });
+    expect(sendToRendererMock).toHaveBeenCalledWith(expect.anything(), 'surface.move', {
+      surfaceId: 's1',
+      target: { kind: 'pane', paneId: 'p2' },
+    });
+  });
+
+  it('maps split to a split target', async () => {
+    await move({ surfaceId: 's1', split: { paneId: 'p2', edge: 'left' } });
+    expect(sendToRendererMock).toHaveBeenCalledWith(expect.anything(), 'surface.move', {
+      surfaceId: 's1',
+      target: { kind: 'split', paneId: 'p2', edge: 'left' },
+    });
+  });
+
+  it.each([
+    ['no surfaceId', { toPaneId: 'p2' }],
+    ['an empty surfaceId', { surfaceId: '', toPaneId: 'p2' }],
+    ['neither target', { surfaceId: 's1' }],
+    ['both targets', { surfaceId: 's1', toPaneId: 'p2', split: { paneId: 'p2', edge: 'left' } }],
+    ['a non-string toPaneId', { surfaceId: 's1', toPaneId: 7 }],
+    ['an unknown strip', { surfaceId: 's1', toPaneId: 'p2', strip: 'side' }],
+    ['a negative index', { surfaceId: 's1', toPaneId: 'p2', index: -1 }],
+    ['a fractional index', { surfaceId: 's1', toPaneId: 'p2', index: 1.5 }],
+    ['an unknown edge', { surfaceId: 's1', split: { paneId: 'p2', edge: 'middle' } }],
+    ['a split without paneId', { surfaceId: 's1', split: { edge: 'left' } }],
+    ['strip with split', { surfaceId: 's1', strip: 'work', split: { paneId: 'p2', edge: 'left' } }],
+    ['a non-string workspaceId', { workspaceId: 1, surfaceId: 's1', toPaneId: 'p2' }],
+    ['split: null', { surfaceId: 's1', split: null }],
+    ['index with split', { surfaceId: 's1', index: 0, split: { paneId: 'p2', edge: 'left' } }],
+    ['a float index', { surfaceId: 's1', toPaneId: 'p2', index: 0.25 }],
+    ['a string index', { surfaceId: 's1', toPaneId: 'p2', index: '1' }],
+    ['a split edge of the wrong type', { surfaceId: 's1', split: { paneId: 'p2', edge: 3 } }],
+  ])('rejects %s before any renderer call', async (_label, params) => {
+    const res = await move(params as Record<string, unknown>);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/^surface\.move: invalid: /);
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+  });
+
+  it('stamps the hosted plugin\'s workspace and ignores a forged confineWorkspaceId', async () => {
+    await register().dispatch(
+      { id: 'h', method: 'surface.move', params: { surfaceId: 's1', toPaneId: 'p2', confineWorkspaceId: 'ws-victim' }, clientName: 'hello-panel' },
+      { firstParty: true, hostedWorkspace: 'ws-plugin' },
+    );
+    expect(sendToRendererMock).toHaveBeenCalledWith(expect.anything(), 'surface.move', {
+      surfaceId: 's1',
+      target: { kind: 'pane', paneId: 'p2' },
+      confineWorkspaceId: 'ws-plugin',
+    });
+  });
+
+  it('refuses a hosted plugin naming another workspace', async () => {
+    const res = await register().dispatch(
+      { id: 'h', method: 'surface.move', params: { workspaceId: 'ws-victim', surfaceId: 's1', toPaneId: 'p2' }, clientName: 'hello-panel' },
+      { firstParty: true, hostedWorkspace: 'ws-plugin' },
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/^surface\.move: cross-workspace: /);
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unbound hosted plugin outright', async () => {
+    const res = await register().dispatch(
+      { id: 'h', method: 'surface.move', params: { surfaceId: 's1', toPaneId: 'p2' }, clientName: 'hello-panel' },
+      { firstParty: true, hostedWorkspace: null },
+    );
+    expect(res.ok).toBe(false);
+    expect(String((res as { error?: string }).error)).toContain('HOSTED_SCOPE_REFUSED');
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a commander even with a valid token (teardown gate)', async () => {
+    const token = mintCommanderToken('ws-brain');
+    try {
+      const res = await register().dispatch({
+        id: 'c', method: 'surface.move', params: { surfaceId: 's1', toPaneId: 'p2' }, commanderToken: token,
+      });
+      expect(res.ok).toBe(false);
+      expect(sendToRendererMock).not.toHaveBeenCalled();
+    } finally {
+      revokeCommanderToken(token);
+    }
+  });
+
+  it('refuses a browser tab the user holds, before asking the renderer', async () => {
+    const router = new RpcRouter();
+    const refusal = vi.fn((id: string, method: string) =>
+      (id === 'tab-held' ? new Error(`${method}: BROWSER_USER_IN_CONTROL: the user has this tab`) : null));
+    registerPaneRpc(router, (() => null) as () => BrowserWindow | null, {
+      agentControl: { list: () => [], refusal } as never,
+    });
+    const res = await move({ surfaceId: 'tab-held', toPaneId: 'p2' }, router);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('surface.move: BROWSER_USER_IN_CONTROL');
+    expect(refusal).toHaveBeenCalledWith('tab-held', 'surface.move');
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+  });
+
+  it('passes the renderer\'s answer through', async () => {
+    sendToRendererMock.mockResolvedValue({ error: 'surface.move: pane-cap: too many panes' });
+    const res = await move({ surfaceId: 's1', split: { paneId: 'p2', edge: 'right' } });
+    expect(res).toMatchObject({ ok: true, result: { error: 'surface.move: pane-cap: too many panes' } });
+  });
+});

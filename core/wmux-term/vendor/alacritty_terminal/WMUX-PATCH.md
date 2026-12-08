@@ -250,6 +250,14 @@ core/wmux-term/vendor/alacritty_terminal/Cargo.toml --locked`.
   `Cell::push_zerowidth` keeps at most `MAX_ZEROWIDTH` (32) zero-width
   characters per cell and drops the rest; upstream had no limit. Added
   2026-11-19.
+- `src/term/mod.rs` `input_ascii_run` (the vendored vte's
+  `Handler::input_ascii_run`): a run of printable ASCII is written as `input`
+  writes it one character at a time, without repeating `input`'s width,
+  charset and mode checks for each. Outside insert mode and under the ASCII
+  charset, the cells up to the row's edge are stored in one loop; a pending
+  wrap, and a cell that holds part of a wide glyph, go through `input`.
+  wmux-term's `src/ascii_run_parity.rs` checks it against `input`.
+  Added 2026-12-05.
 
 These changes are experimental compatibility policy, not upstream behavior.
 Revalidate width, resize, ANSI restoration and live continuation when upgrading.

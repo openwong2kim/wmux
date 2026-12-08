@@ -31,7 +31,10 @@ const entry = (name) => (FROM_SOURCE ? `src/mcp/${name}.ts` : `dist/mcp/mcp/${na
 const sourceOptions = FROM_SOURCE ? { target: 'es2020', tsconfig: 'tsconfig.mcp.json' } : {};
 
 const outdir = 'dist/mcp-bundle';
+// index.js is the compile-cache entry agent configs name; server.js is the
+// server it loads once the cache is on (src/mcp/compileCacheEntry.ts).
 const outfile = path.join(outdir, 'index.js');
+const serverFile = path.join(outdir, 'server.js');
 const brokerFile = path.join(outdir, 'broker.js');
 const shimFile = path.join(outdir, 'shim.js');
 const chunkFile = path.join(outdir, 'playwright-chunk.js');
@@ -43,18 +46,30 @@ const serverDefines = {
 async function main() {
   // 1. Main bundle — playwright-core external (lives in the chunk).
   //    Entry is entry.ts (stdio single-child main); index.ts is the
-  //    createWmuxServer factory with no import-time side effects. Output
-  //    stays index.js so existing agent-config registrations keep working.
+  //    createWmuxServer factory with no import-time side effects. Output is
+  //    server.js; index.js (1a) loads it, so agent-config registrations that
+  //    name index.js keep working.
   await esbuild.build({
     entryPoints: [entry('entry')],
     ...sourceOptions,
     bundle: true,
     platform: 'node',
-    outfile,
+    outfile: serverFile,
     // koffi: browser_repl's Windows job (src/daemon/paneJob.ts) loads it at
     // run time, from mcp-bundle/node_modules where packaging copies it.
     external: ['electron', 'chromium-bidi', 'playwright-core', 'koffi'],
     define: serverDefines,
+    logLevel: 'error',
+  });
+
+  // 1a. The entry agents run: turns on the compile cache, then requires
+  //     server.js, kept external so it compiles (and caches) after that.
+  await esbuild.build({
+    entryPoints: ['dist/mcp/mcp/compileCacheEntry.js'],
+    bundle: true,
+    platform: 'node',
+    outfile,
+    external: ['./server.js'],
     logLevel: 'error',
   });
 
@@ -102,7 +117,7 @@ async function main() {
   // 4. ASCII-only output: one character above U+00FF makes V8 keep a whole
   //    script source as UTF-16 (scripts/lib/ascii-only-files.mjs).
   const { asciiOnlyFiles } = await import('./lib/ascii-only-files.mjs');
-  asciiOnlyFiles([outfile, brokerFile, shimFile, chunkFile]);
+  asciiOnlyFiles([outfile, serverFile, brokerFile, shimFile, chunkFile]);
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });

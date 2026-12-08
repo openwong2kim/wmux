@@ -20,6 +20,7 @@
     "SessionEnd": "agent.session_end",
     "UserPromptSubmit": "agent.user_prompt_submit",
     "StopFailure": "agent.stop_failure",
+    "Interrupt": "agent.stop",
     "PermissionRequest": "agent.awaiting_input",
     "Notification": "agent.awaiting_input"
   },

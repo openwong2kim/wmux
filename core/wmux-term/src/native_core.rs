@@ -53,8 +53,13 @@ pub fn native_core_capabilities() -> Vec<String> {
         "ring-compress-v1".into(),
         // `ring.readAllAsync()`: readAll() decompressed off the JS thread.
         "ring-read-async-v1".into(),
+        // `ring.readTail(from)`: only the bytes written since a lifetime offset.
+        "ring-read-tail-v1".into(),
         "output-chunk-v1".into(),
         "output-interpreter-v1".into(),
+        // `NativeLineScanner`: the AgentDetector's row split, strip and
+        // prefilter, and its approval hint tail (`push` modes, `hintProbe`).
+        "line-scan-v2".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
         "console-owner-v1".into(),
@@ -63,8 +68,16 @@ pub fn native_core_capabilities() -> Vec<String> {
         // Rows carry state, pgid, tpgid and created; cmdline with command lines.
         #[cfg(target_os = "linux")]
         "process-table-linux-v1".into(),
+        // Rows carry tty and stopped (macOS and Linux), uid (macOS) and rssBytes (Linux).
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        "process-table-tree-v1".into(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "listen-sockets-v1".into(),
+        // `setSocketSendBuffer(fd, bytes)`: a unix socket's SO_SNDBUF.
+        #[cfg(unix)]
+        "socket-send-buffer-v1".into(),
+        // NativeTransport `hold`/`release`/`held` by reason, and `readerBlockedMs`.
+        "transport-holds-v1".into(),
         #[cfg(windows)]
         "pipe-listener-v1".into(),
         // v1 plus the client token read and the pipe owner check.
@@ -85,6 +98,15 @@ pub struct NativeProcessRow {
     pub state: Option<String>,
     pub pgid: Option<i32>,
     pub tpgid: Option<i32>,
+    /// macOS and Linux (`process-table-tree-v1`): the controlling terminal's
+    /// device number, absent without one.
+    pub tty: Option<u32>,
+    /// macOS and Linux: stopped by a signal (`ps -o stat` `T`).
+    pub stopped: Option<bool>,
+    /// macOS: the effective uid.
+    pub uid: Option<u32>,
+    /// Linux: resident set size in bytes.
+    pub rss_bytes: Option<f64>,
 }
 
 /// The rows JS receives, in one buffer reserved fallibly (one per process).
@@ -95,9 +117,20 @@ fn native_rows(
     rows: Vec<crate::process_table::ProcessRow>,
 ) -> std::result::Result<Vec<NativeProcessRow>, AllocFailed> {
     let mut out = fallible::try_with_capacity(rows.len(), "the process table for JS")?;
+    let page = page_size();
     out.extend(rows.into_iter().map(|r| {
+        let (mut tty, mut stopped, uid) = match &r.darwin {
+            Some(d) => (d.tty, Some(d.stopped), Some(d.uid)),
+            None => (None, None, None),
+        };
+        let mut rss_bytes = None;
         let (state, pgid, tpgid) = match r.linux {
-            Some(d) => (Some(d.state), Some(d.pgid), Some(d.tpgid)),
+            Some(d) => {
+                tty = u32::try_from(d.tty_nr).ok().filter(|&t| t != 0);
+                stopped = Some(matches!(d.state.as_str(), "T" | "t"));
+                rss_bytes = d.rss_pages.zip(page).map(|(n, p)| (n * p) as f64);
+                (Some(d.state), Some(d.pgid), Some(d.tpgid))
+            }
             None => (None, None, None),
         };
         NativeProcessRow {
@@ -109,9 +142,33 @@ fn native_rows(
             state,
             pgid,
             tpgid,
+            tty,
+            stopped,
+            uid,
+            rss_bytes,
         }
     }));
     Ok(out)
+}
+
+/// The page size, for Linux's resident pages; None elsewhere or unreadable.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[cfg_attr(test, allow(dead_code))]
+fn page_size() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        // _SC_PAGESIZE, the same value on glibc and musl.
+        const SC_PAGESIZE: std::ffi::c_int = 30;
+        extern "C" {
+            fn sysconf(name: std::ffi::c_int) -> std::ffi::c_long;
+        }
+        // SAFETY: sysconf reads a constant and touches no memory of ours.
+        return u64::try_from(unsafe { sysconf(SC_PAGESIZE) })
+            .ok()
+            .filter(|&p| p > 0);
+    }
+    #[allow(unreachable_code)]
+    None
 }
 
 /// A table read's error as a Task's. A refusal (a refused allocation, or an
@@ -258,6 +315,18 @@ pub fn port_snapshot(env: Env) -> AsyncTask<PortSnapshotTask> {
     })
 }
 
+/// Raises the kernel send buffer of the unix socket `fd` to at least `bytes`
+/// and returns the size the kernel then reports
+/// (`socket_buffer::raise_send_buffer`). The daemon calls it on the sockets
+/// it accepts.
+#[cfg(unix)]
+#[napi(catch_unwind)]
+pub fn set_socket_send_buffer(fd: i32, bytes: u32) -> Result<u32> {
+    crate::socket_buffer::raise_send_buffer(fd, bytes as usize)
+        .map(|size| u32::try_from(size).unwrap_or(u32::MAX))
+        .map_err(|error| Error::from_reason(format!("SO_SNDBUF: {error}")))
+}
+
 struct Size {
     cols: usize,
     rows: usize,
@@ -383,6 +452,7 @@ enum ContextRule {
 /// The rule a control falls under, by its shape alone: one private mode,
 /// digits only (leading zeros as xterm reads them), no C0 inside.
 fn context_rule(sequence: &[u8]) -> Option<ContextRule> {
+    crate::native_serialize::count_read();
     let (&last, params) = sequence.strip_prefix(b"\x1b[?")?.split_last()?;
     if params.is_empty() || !params.iter().all(u8::is_ascii_digit) {
         return None;
@@ -1049,6 +1119,7 @@ fn printable(byte: u8) -> bool {
 
 /// ICH, DCH or ECH: `CSI Ps @`, `CSI Ps P`, `CSI Ps X`.
 fn is_restricting(sequence: &[u8]) -> bool {
+    crate::native_serialize::count_read();
     sequence
         .strip_prefix(b"\x1b[")
         .and_then(<[u8]>::split_last)
@@ -1064,6 +1135,105 @@ fn is_rep(sequence: &[u8]) -> bool {
         .strip_prefix(b"\x1b[")
         .and_then(|s| s.strip_suffix(b"b"))
         .is_some_and(|params| params.iter().all(|&b| b.is_ascii_digit() || b == b';'))
+}
+
+/// A CSI the ANSI feed neither runs nor tracks itself: `ESC [`, digits and
+/// `;` only, then SGR, EL, CUP or a cursor move (CUU to CHA, VPA, HVP).
+/// One pass gives its length and, for SGR, whether Alacritty reads it
+/// differently from xterm (native_serialize's `sgr_divergent` on these
+/// parameters). Any other sequence, or one the data cuts off, is None.
+fn plain_csi(data: &[u8]) -> Option<(usize, bool)> {
+    crate::native_serialize::count_read();
+    if data.get(1) != Some(&b'[') {
+        return None;
+    }
+    let mut sgr = SgrRead::default();
+    for (i, &b) in data.iter().enumerate().skip(2) {
+        match b {
+            b'0'..=b'9' => sgr.digit(b),
+            b';' => sgr.end_param(),
+            b'm' => {
+                sgr.end_param();
+                return Some((i + 1, sgr.divergent()));
+            }
+            b'A'..=b'H' | b'K' | b'd' | b'f' => return Some((i + 1, false)),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// What an SGR parameter list in digits and `;` asks for next.
+#[derive(Default)]
+enum SgrExpect {
+    #[default]
+    Attribute,
+    /// After 38, 48 or 58: 5 (indexed) or 2 (RGB).
+    ColorMode,
+    /// The color's operands still to come, each a non-empty number.
+    Operands(u8),
+}
+
+/// `sgr_divergent` read a byte at a time, for parameters in digits and `;`.
+#[derive(Default)]
+struct SgrRead {
+    value: u32,
+    digits: usize,
+    /// Past u32, which xterm reads as no number.
+    overflow: bool,
+    expect: SgrExpect,
+    divergent: bool,
+}
+
+impl SgrRead {
+    fn digit(&mut self, b: u8) {
+        match self
+            .value
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u32::from(b - b'0')))
+        {
+            Some(value) => self.value = value,
+            None => self.overflow = true,
+        }
+        self.digits += 1;
+    }
+
+    fn end_param(&mut self) {
+        // Empty is 0.
+        let number = (!self.overflow).then_some(self.value);
+        self.expect = match self.expect {
+            SgrExpect::Attribute => match number {
+                Some(21 | 53) => {
+                    self.divergent = true;
+                    SgrExpect::Attribute
+                }
+                Some(38 | 48 | 58) => SgrExpect::ColorMode,
+                _ => SgrExpect::Attribute,
+            },
+            SgrExpect::ColorMode => match number {
+                Some(5) => SgrExpect::Operands(1),
+                Some(2) => SgrExpect::Operands(3),
+                _ => {
+                    self.divergent = true;
+                    SgrExpect::Attribute
+                }
+            },
+            SgrExpect::Operands(left) => {
+                self.divergent |= self.digits == 0;
+                if left > 1 {
+                    SgrExpect::Operands(left - 1)
+                } else {
+                    SgrExpect::Attribute
+                }
+            }
+        };
+        (self.value, self.digits, self.overflow) = (0, 0, false);
+    }
+
+    /// A color cut short by the list's end diverges too.
+    fn divergent(&self) -> bool {
+        self.divergent || !matches!(self.expect, SgrExpect::Attribute)
+    }
 }
 
 /// String terminators as PartialSequenceTracker reads them: BEL, CAN, SUB,
@@ -1424,6 +1594,7 @@ impl XtermFeed {
         rows: usize,
         history: &mut dyn FnMut() -> usize,
     ) -> Option<usize> {
+        crate::native_serialize::count_read();
         // C0 controls inside a sequence execute and are not part of it.
         let mut filtered: Vec<u8>;
         let sequence = if sequence[1..].iter().any(|&b| b < 0x20) {
@@ -1569,6 +1740,17 @@ impl XtermFeed {
                 self.refuse(self.round_trip, ROUND_TRIP);
             }
             self.refuse(c1.is_some_and(|c1| c1 < at), C1);
+            if let Some((len, divergent_sgr)) = plain_csi(&data[at..]) {
+                // Nothing to run or track: only the round trip, or an SGR
+                // Alacritty reads differently, refuses it.
+                self.refuse(self.round_trip, ROUND_TRIP);
+                if divergent_sgr {
+                    self.refuse(true, crate::native_serialize::refusal(&data[at..at + len]));
+                }
+                printed = false;
+                next = Some(at + len);
+                continue;
+            }
             let Some(len) = crate::native_serialize::sequence_len(&data[at..]) else {
                 if data.len() - at <= MAX_HELD {
                     // Both parsers execute a C0 control inside a sequence
@@ -2051,6 +2233,7 @@ fn history_at_native_cap(term: &Term<VoidListener>, requested: u32, cap: u32) ->
 /// or a list past 32 parameters before this runs). The C0 bytes are
 /// skipped in place: the read allocates nothing.
 fn resets_1049(sequence: &[u8]) -> Option<bool> {
+    crate::native_serialize::count_read();
     let (&first, rest) = sequence.split_first()?;
     let mut body = rest.iter().copied().filter(|&b| b >= 0x20);
     if first != 0x1b || body.next() != Some(b'[') || body.next() != Some(b'?') {
@@ -3122,6 +3305,14 @@ pub struct NativeReplayGeometry {
     pub start: NativeGeometrySize,
     pub changes: Vec<NativeGeometryChange>,
 }
+/// `NativeRing.readTail`: the bytes from the asked offset to the newest, and
+/// the lifetime offset after the last of them (`totalBytesWritten`).
+#[napi(object)]
+pub struct NativeRingTail {
+    pub data: Buffer,
+    pub end: f64,
+}
+
 #[napi(object)]
 pub struct NativeRingSnapshot {
     pub data: Buffer,
@@ -3304,6 +3495,23 @@ impl NativeRing {
             ready: fallible::ready_rejection(env),
         }))
     }
+    /// The retained bytes from lifetime offset `from` (as totalBytesWritten
+    /// counts) to the newest, and that newest offset, read at one instant: a
+    /// dump takes only what was written since its last one instead of a copy
+    /// of the whole ring. Null when some of those bytes are no longer held
+    /// (evicted, or before a clear()). `from` past the newest byte throws.
+    #[napi(catch_unwind)]
+    pub fn read_tail(&self, from: f64) -> Result<Option<NativeRingTail>, ErrorCode> {
+        let end = self.total_written;
+        let Some(keep) = self.tail_len(from)? else {
+            return Ok(None);
+        };
+        Ok(Some(NativeRingTail {
+            data: self.copy_tail(keep)?.into(),
+            end: end as f64,
+        }))
+    }
+
     #[napi(getter, catch_unwind)]
     pub fn size(&self) -> u32 {
         self.length as u32
@@ -3543,6 +3751,44 @@ impl NativeRing {
         self.length = needed;
         self.total_written = next_total;
         Ok(())
+    }
+
+    /// How many of the newest bytes start at lifetime offset `from`; None
+    /// when the oldest of them is no longer held.
+    fn tail_len(&self, from: f64) -> CallResult<Option<usize>> {
+        let end = self.total_written;
+        if !from.is_finite() || from.fract() != 0.0 || from > end as f64 {
+            return Err(CallError::reason(
+                "Ring offset is not a byte the ring has written",
+            ));
+        }
+        let start = end - self.length as u64;
+        if from < start as f64 {
+            return Ok(None);
+        }
+        Ok(Some((end - from as u64) as usize))
+    }
+
+    /// The newest `keep` retained bytes (at most `length`), oldest first.
+    fn copy_tail(&self, keep: usize) -> std::result::Result<Vec<u8>, AllocFailed> {
+        debug_assert!(keep <= self.length);
+        if keep == 0 {
+            return Ok(Vec::new());
+        }
+        if let Some(packed) = &self.packed {
+            return packed.copy_from(self.length - keep, RING_COPY);
+        }
+        let oldest = if self.length < self.bytes.len() {
+            0
+        } else {
+            self.write_pos
+        };
+        let start = (oldest + self.length - keep) % self.bytes.len();
+        let first = keep.min(self.bytes.len() - start);
+        let mut result = fallible::try_with_capacity(keep, RING_COPY)?;
+        result.extend_from_slice(&self.bytes[start..start + first]);
+        result.extend_from_slice(&self.bytes[..keep - first]);
+        Ok(result)
     }
 
     /// The retained bytes, oldest first: at most the capacity (256 MiB).
@@ -6275,6 +6521,69 @@ mod ring_compression_tests {
     }
 
     #[test]
+    fn a_tail_read_equals_the_end_of_the_whole_copy() {
+        // Not a whole number of chunks, so the window starts inside one.
+        let capacity = 3 * CHUNK + 12_345;
+        let (mut plain, mut packed) = rings(capacity as u32);
+        let check = |ring: &NativeRing| {
+            let all = ring.copy_bytes().unwrap();
+            let end = ring.total_written;
+            let start = end - all.len() as u64;
+            // Inside the tail, on a chunk edge, inside a chunk, the whole window, none.
+            for back in [
+                0usize,
+                1,
+                4096,
+                30_000,
+                CHUNK,
+                CHUNK + 1,
+                2 * CHUNK + 7,
+                all.len(),
+            ] {
+                let back = back.min(all.len());
+                let from = end - back as u64;
+                let keep = ring.tail_len(from as f64).ok().unwrap().unwrap();
+                assert!(
+                    ring.copy_tail(keep).unwrap() == all[all.len() - back..],
+                    "{back} back of {} (compressed {})",
+                    all.len(),
+                    ring.compressed()
+                );
+            }
+            if start > 0 {
+                assert!(
+                    ring.tail_len((start - 1) as f64).ok().unwrap().is_none(),
+                    "an evicted byte"
+                );
+            }
+            assert!(
+                ring.tail_len((end + 1) as f64).is_err(),
+                "past the newest byte"
+            );
+            assert!(ring.tail_len(0.5).is_err());
+        };
+        for (i, &n) in [
+            1usize,
+            CHUNK - 2,
+            70_000,
+            CHUNK + 1,
+            3 * CHUNK + 7,
+            capacity + 5_000,
+            5,
+            2 * CHUNK,
+        ]
+        .iter()
+        .enumerate()
+        {
+            let data = output(n, i as u32);
+            plain.write_bytes(&data).unwrap();
+            packed.write_bytes(&data).unwrap();
+            check(&plain);
+            check(&packed);
+        }
+    }
+
+    #[test]
     fn evicts_the_oldest_bytes_first() {
         // A ring smaller than one chunk closes chunks of its own size.
         for capacity in [1000usize, 2 * CHUNK + 100] {
@@ -6514,5 +6823,96 @@ mod ring_compression_tests {
         ring.dispose();
         assert!(!ring.compressed());
         assert!(ring.write_bytes(b"x").is_err());
+    }
+}
+
+#[cfg(test)]
+mod plain_csi_tests {
+    use super::{context_rule, is_restricting, plain_csi, resets_1049};
+    use crate::native_serialize::{divergent, sequence_len, xterm_control};
+
+    /// Every list of up to four parameters from these, as SGR: the one-pass
+    /// read refuses exactly what `divergent` refuses.
+    #[test]
+    fn sgr_divergence_matches_the_full_read() {
+        const PARAMS: [&str; 14] = [
+            "",
+            "0",
+            "1",
+            "2",
+            "5",
+            "21",
+            "053",
+            "38",
+            "48",
+            "58",
+            "255",
+            "4294967295",
+            "4294967296",
+            "00000000000000000038",
+        ];
+        let mut level: Vec<String> = PARAMS.iter().map(|&p| p.to_owned()).collect();
+        let mut lists = level.clone();
+        for _ in 1..4 {
+            level = level
+                .iter()
+                .flat_map(|list| PARAMS.iter().map(move |p| format!("{list};{p}")))
+                .collect();
+            lists.extend(level.iter().cloned());
+        }
+        for list in lists {
+            let sequence = format!("\x1b[{list}m");
+            let read = plain_csi(sequence.as_bytes());
+            assert_eq!(
+                read,
+                Some((sequence.len(), divergent(sequence.as_bytes()))),
+                "{sequence:?}"
+            );
+        }
+    }
+
+    /// The finals it takes run nothing the feed runs or tracks itself.
+    #[test]
+    fn plain_finals_need_no_other_classification() {
+        for final_byte in "ABCDEFGHKdfm".bytes() {
+            for params in ["", "1", "12;40", ";", "0;0;0"] {
+                let sequence = format!("\x1b[{params}{}", final_byte as char);
+                let bytes = sequence.as_bytes();
+                let (len, sgr) = plain_csi(bytes).expect("plain");
+                assert_eq!(Some(len), sequence_len(bytes), "{sequence:?}");
+                assert!(!sgr && !divergent(bytes), "{sequence:?}");
+                assert!(context_rule(bytes).is_none(), "{sequence:?}");
+                assert!(xterm_control(bytes).is_none(), "{sequence:?}");
+                assert!(!is_restricting(bytes), "{sequence:?}");
+                assert!(resets_1049(bytes).is_none(), "{sequence:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn anything_else_takes_the_full_classification() {
+        for sequence in [
+            "\x1b[?25l",
+            "\x1b[2J",
+            "\x1b[1;24r",
+            "\x1b[s",
+            "\x1b[u",
+            "\x1b[3P",
+            "\x1b[2@",
+            "\x1b[4X",
+            "\x1b[3b",
+            "\x1b[4h",
+            "\x1b[!p",
+            "\x1b[38:5:1m",
+            "\x1b[ A",
+            "\x1b[3\x08m",
+            "\x1b[3",
+            "\x1b[",
+            "\x1b7",
+            "\x1b]0;t\x07",
+            "\x1bD",
+        ] {
+            assert_eq!(plain_csi(sequence.as_bytes()), None, "{sequence:?}");
+        }
     }
 }

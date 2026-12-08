@@ -6,12 +6,15 @@
 // every entry has Remove, which acts at once, and a store with entries has
 // Clear, which asks in place (the owner's profile is every bot's, and the
 // confirm says so). The bot writes them with memory_update; the profile
-// only reads, removes and clears.
+// only reads, removes and clears. The notes list has History, which opens
+// the notes history and its Undo (BotMemoryHistory.tsx).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FOCUS_RING } from '../focusRing';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { InlineConfirm } from './InlineConfirm';
+import { MemoryUpkeep } from './BotMemoryTidy';
+import { BotMemoryHistory, getBotMemoryHistoryPort, type BotMemoryHistoryPort } from './BotMemoryHistory';
 import type { MemoryClearRequest, MemoryReadResult, MemoryRemoveRequest, MemorySimpleResult, MemoryTarget, MemoryView } from '../../../shared/botMemory';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -65,7 +68,7 @@ export function useBotMemory(botId: string, p: BotMemoryPort = getBotMemoryPort(
   return state;
 }
 
-function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear }: {
+function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear, onHistory }: {
   store: MemoryView;
   title: string;
   clearText: string;
@@ -73,6 +76,8 @@ function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear }: {
   busy: boolean;
   onRemove: (index: number, text: string) => void;
   onClear: () => Promise<boolean>;
+  /** The notes list only: opens the notes history. */
+  onHistory?: () => void;
 }): React.ReactElement {
   const [confirming, setConfirming] = useState(false);
   return (
@@ -81,6 +86,11 @@ function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear }: {
         <span className="min-w-0 flex-1 truncate text-[var(--text-muted)]">
           {`${title} · ${t('bots.memory.usage', { used: store.used, limit: store.limit })}`}
         </span>
+        {onHistory && !confirming && (
+          <button type="button" data-testid={`bot-memory-history-${store.target}`} onClick={onHistory} className={`text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+            {t('bots.memoryHistory.open')}
+          </button>
+        )}
         {store.entries.length > 0 && !confirming && (
           <button type="button" data-testid={`bot-memory-clear-${store.target}`} disabled={busy} onClick={() => setConfirming(true)} className={`text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}>
             {t('bots.memory.clear')}
@@ -113,10 +123,11 @@ function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear }: {
   );
 }
 
-export function BotMemory({ row, t, port: p = getBotMemoryPort() }: { row: FactoryBotRow; t: T; port?: BotMemoryPort }): React.ReactElement | null {
+export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = getBotMemoryHistoryPort() }: { row: FactoryBotRow; t: T; port?: BotMemoryPort; historyPort?: BotMemoryHistoryPort }): React.ReactElement | null {
   const botId = row.bot.id;
   const stores = useBotMemory(botId, p);
   const [error, setError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // One request at a time (the ref holds it between a click and the next render).
   const inFlight = useRef(false);
@@ -142,14 +153,18 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort() }: { row: Facto
   };
   const clear = (target: MemoryTarget) => () => act(() => p.clear({ botId, target }), t('bots.memory.clearFailed'));
   return (
+    <>
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-memory>
       <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.memory.label')}</span>
       <div className="min-w-0 flex-1 space-y-1.5">
-        <MemoryStore store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} onRemove={remove('memory')} onClear={clear('memory')} />
+        <MemoryStore store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} onRemove={remove('memory')} onClear={clear('memory')} onHistory={historyPort.available ? () => setHistoryOpen(true) : undefined} />
         <MemoryStore store={stores.user} title={t('bots.memory.user')} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onRemove={remove('user')} onClear={clear('user')} />
         <p className="text-[11px] text-[var(--text-muted)]">{t('bots.memory.hint')}</p>
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>
     </div>
+    <MemoryUpkeep botId={botId} t={t} />
+    {historyOpen && <BotMemoryHistory botId={botId} t={t} port={historyPort} onClose={() => setHistoryOpen(false)} />}
+    </>
   );
 }

@@ -31,6 +31,9 @@ const DISMISSED = screen('claude-ask-dismissed-01-esc-80x24-2.1.296.json');
  * rows with `●` there and `⏺` only on macOS (#3001).
  */
 const DISMISSED_NON_MAC = DISMISSED.map((r) => r.replace(/^⏺/, '●'));
+/** Claude Code 2.1.332 reworded the declined report (#3564). */
+const DISMISSED_2_1_332 = DISMISSED_NON_MAC.map((r) => r
+  .replace('User declined to answer questions', "Declined to answer Claude's questions:"));
 /** A session named with `/rename`: its name rides a rule under the picker's hint. */
 const NAMED = screen('claude-ask-named-01-session-label-80x24-2.1.296.json');
 const LABEL_ROW = '───────────────────────────────────────────────── workspace-identity-card-plan ─';
@@ -254,6 +257,7 @@ describe('a question dismissed at the desk', () => {
   it.each([
     ['macOS', DISMISSED],
     ['Windows and Linux', DISMISSED_NON_MAC],
+    ['Claude Code 2.1.332', DISMISSED_2_1_332],
   ])('is retired once the screen shows it gone (Esc sends no hook), as %s draws it', async (_platform, dismissed) => {
     expect(askDeclinedOnScreen(dismissed)).toBe(true);
     const h = makeRegistry(FULL);

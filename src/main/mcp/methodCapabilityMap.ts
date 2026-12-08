@@ -227,6 +227,9 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // stronger grant than the split that created the pane.
   'pane.stash':   { capability: 'pane.create', riskClass: 'pane-lifecycle' },
   'pane.unstash': { capability: 'pane.create', riskClass: 'pane-lifecycle' },
+  // #3547 — moving a tab rearranges the layout like stash does, and a split
+  // target creates a pane like pane.split does: same grant as both.
+  'surface.move': { capability: 'pane.create', riskClass: 'pane-lifecycle' },
   'pane.search': { capability: 'pane.search', riskClass: 'terminal-content' },
 
   // --- Metadata (spec §3.4) ---
@@ -677,6 +680,16 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'ledger.list':   { capability: 'ledger.read',  riskClass: 'a2a' },
   'ledger.update': { capability: 'ledger.write', riskClass: 'a2a' },
 
+  // --- Named resource leases (pipe/handlers/lease.rpc.ts) --- the holder is
+  // the calling pane (server-resolved); the list names panes fleet-wide.
+  'lease.claim':   { capability: 'lease.write', riskClass: 'a2a' },
+  'lease.release': { capability: 'lease.write', riskClass: 'a2a' },
+  'lease.list':    { capability: 'lease.read',  riskClass: 'a2a' },
+
+  // --- wmux_search_history (pipe/handlers/history.rpc.ts) --- turns and run
+  // history of the calling pane's own workspace, live and closed panes.
+  'history.search': { capability: 'history.read', riskClass: 'agent-state' },
+
   // pr_verdict (pipe/handlers/verify.rpc.ts). Only the bundled server calls
   // it (first-party lane); no plugin may declare it. The principal is stamped
   // from senderPtyId or the bot token.
@@ -689,6 +702,8 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // renderer through the operator lane. Handlers scope on ctx.bot.
   'fact.poll':         { capability: 'wmux.internal' },
   'fact.emit':         { capability: 'wmux.internal' },
+  'access.list':       { capability: 'wmux.internal' },
+  'access.decide':     { capability: 'wmux.internal' },
   'bot.list':          { capability: 'wmux.internal' },
   'bot.create':        { capability: 'wmux.internal' },
   'bot.update':        { capability: 'wmux.internal' },
@@ -736,6 +751,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'skill.propose':       { capability: 'wmux.internal' },
   'skill.read':          { capability: 'wmux.internal' },
   'memory.update':       { capability: 'wmux.internal' },
+  'look.suggest':        { capability: 'wmux.internal' },
 
   // --- Task lifecycle (pipe/handlers/worktask.rpc.ts) ---
   // The reads answer "what did this task produce"; the writes run the task's
@@ -855,6 +871,9 @@ export const CAPABILITY_RISK_CLASS: Record<string, RiskClass> = {
   // dialog wording is the a2a one; the capability ids stay distinct.
   'ledger.read':  'a2a',
   'ledger.write': 'a2a',
+  // Named resource leases — coordination between agents, so the a2a wording.
+  'lease.read':  'a2a',
+  'lease.write': 'a2a',
   // Task lifecycle — orchestration state again, so the dialog wording is the
   // a2a one; the capability ids stay distinct from ledger.*.
   'task.read':  'a2a',
@@ -867,6 +886,8 @@ export const CAPABILITY_RISK_CLASS: Record<string, RiskClass> = {
   // renders real copy instead of fallback text.
   'ui.rail-page':       'ui',
   'agent.state.read':   'agent-state',
+  // What agents said in the caller's workspace, closed panes included.
+  'history.read':       'agent-state',
   'agent.state.read.all': 'agent-state-all',
   'ui.sidebar':         'ui',
   'ui.statusbar':       'ui',
@@ -951,6 +972,9 @@ export const CAPABILITY_EFFECT: Record<string, 'read' | 'write'> = {
   // Task ledger: list observes, update changes task status.
   'ledger.read':  'read',
   'ledger.write': 'write',
+  // Leases: list observes, claim / release change who holds a lock.
+  'lease.read':  'read',
+  'lease.write': 'write',
   // Task lifecycle: the git/gh views observe, everything else runs a gate,
   // patches a repository, pushes a branch or removes a worktree.
   'task.read':  'read',
@@ -963,6 +987,7 @@ export const CAPABILITY_EFFECT: Record<string, 'read' | 'write'> = {
   // completeness test covers the whole vocabulary.
   'ui.rail-page':       'read',
   'agent.state.read':   'read',
+  'history.read':       'read',
   'agent.state.read.all': 'read',
   'ui.sidebar':         'read',
   'ui.statusbar':       'read',

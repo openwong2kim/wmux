@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
+import { Utf8ChunkDecoder } from '../../../pty/utf8ChunkDecoder';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createReplayResetGate, LEAVE_ALT_SCREEN, REPLAY_CLEAR, screenAfter,
@@ -166,15 +166,15 @@ describe("a replaced pipe's half code point", () => {
   // pty.handler decodes per session (decodeSessionData) and drops the decoder
   // once a reconnect replaced the pipe (replacingPipe, after the old socket's
   // last chunk and before the new one's first).
-  const decode = (decoders: Map<string, StringDecoder>, id: string, bytes: Buffer) => {
+  const decode = (decoders: Map<string, Utf8ChunkDecoder>, id: string, bytes: Buffer) => {
     let d = decoders.get(id);
-    if (!d) { d = new StringDecoder('utf8'); decoders.set(id, d); }
+    if (!d) { d = new Utf8ChunkDecoder(); decoders.set(id, d); }
     return d.write(bytes);
   };
   const han = Buffer.from('한');
 
   it('does not reach the repainted screen once the decoder is dropped', () => {
-    const decoders = new Map<string, StringDecoder>();
+    const decoders = new Map<string, Utf8ChunkDecoder>();
     const gate = createReplayResetGate(() => undefined);
     gate.flushed('s');
     // The old pipe's last live chunk ends inside a 3-byte code point; the rest
@@ -185,7 +185,7 @@ describe("a replaced pipe's half code point", () => {
   });
 
   it('would, with the decoder kept', () => {
-    const decoders = new Map<string, StringDecoder>();
+    const decoders = new Map<string, Utf8ChunkDecoder>();
     decode(decoders, 's', han.subarray(0, 2));
     expect(decode(decoders, 's', Buffer.from('hello')).startsWith('�')).toBe(true);
   });

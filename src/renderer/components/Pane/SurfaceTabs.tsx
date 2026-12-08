@@ -7,10 +7,6 @@ import { useDaemonModeActive } from '../../hooks/useDaemonMode';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
 import { surfaceAttentionStatus } from '../../stores/selectors/fleet';
-import {
-  buildExportPayload,
-  buildPaneMarkdown,
-} from '../../utils/sessionInfoMarkdown';
 import { tokenAttrs } from '../../themes';
 import UsageLimitChip from './UsageLimitChip';
 import AgentStallChip from './AgentStallChip';
@@ -18,7 +14,8 @@ import SiblingCollisionChip from './SiblingCollisionChip';
 import PaneFenceChip from './PaneFenceChip';
 import { setTabWorkerFence } from '../../utils/paneFence';
 import { computePaneAutoName, paneDisplayName, paneLabelRejectionKey, paneTag } from '../../utils/paneNaming';
-import { beginPaneTagDrag, endPaneTagDrag } from '../../utils/paneTagDrag';
+import { startTabDrag, endTabDrag } from './tabDragSource';
+import { useTabStripDrop } from './tabStripDrop';
 import { findPane, getLeafPanes } from '../../../shared/paneUtils';
 import { getMoveRefusal, getSurfaceOwnRefusal, surfaceStrip, type MoveRefusal, type MoveTarget } from '../../stores/slices/moveSurfaceRefusal';
 import { moveRefusalMessage, requestMoveSurface } from '../../utils/moveSurface';
@@ -381,6 +378,10 @@ interface SurfaceTabsProps {
   /** False when the strip ends at the work strip's seam rather than the pane
    *  corner, so it reserves no room for the corner zoom control. */
   atPaneCorner?: boolean;
+  /** The one kind of tab this strip draws, when the pane is split into a
+   *  terminal strip and a work strip ('terminal'); undefined when it draws
+   *  every tab of the pane. Decides where a tab dropped here lands (#3547). */
+  ownStrip?: 'terminal';
   // Owning workspace and pane id, used to build the drag-export payload.
   // These are now always provided by the PaneContainer prop chain so the
   // payload always names the correct workspace, even in multiview where
@@ -433,6 +434,7 @@ export default function SurfaceTabs({
   tabAccent = true,
   paneSurfaceCount,
   atPaneCorner = true,
+  ownStrip,
   onSelect,
   onClose,
   onSplitHorizontal,
@@ -471,7 +473,6 @@ export default function SurfaceTabs({
   // B8 per-surface status dots live in SurfaceTabStatusDot (per-tab
   // subscription) — subscribing to the whole map here re-rendered every tab
   // strip on any pane's status change.
-  const setTerminalTextDropDragActive = useStore((s) => s.setTerminalTextDropDragActive);
   // Opt-in `+` for a second terminal in THIS pane. Off unless the user turned
   // it on — see the note at its render site and the experimental label in
   // Settings.
@@ -682,13 +683,18 @@ export default function SurfaceTabs({
     }
   }, [editingId]);
 
+  /** The chat's agent name a rename started from, when it did: committed unchanged, it is no name of the person's. */
+  const chatPrefillRef = useRef<string | null>(null);
   const startRename = useCallback((s: Surface) => {
     // Suppress the rename that a double-click would trigger right after a drag.
     if (Date.now() - dragStartTimeRef.current < 300) return;
     tabRenameCancelRef.current = false;
-    setEditName(s.title || '');
+    // What the tab shows: a chat's agent name while it holds the tab, not its anchor shell's title (#3275).
+    const chatLabel = chatTabLabel(s, chatViewEnabled);
+    chatPrefillRef.current = chatLabel ?? null;
+    setEditName(chatLabel ?? (s.title || ''));
     setEditingId(s.id);
-  }, []);
+  }, [chatViewEnabled]);
 
   const commitRename = (surfaceId: string) => {
     if (tabRenameCancelRef.current) {
@@ -697,6 +703,11 @@ export default function SurfaceTabs({
       return;
     }
     const trimmed = editName.trim();
+    // The chat's own label left as it was: the tab keeps following the chat, not frozen on that agent.
+    if (chatPrefillRef.current !== null && trimmed === chatPrefillRef.current) {
+      setEditingId(null);
+      return;
+    }
     if (trimmed) renameSurface(surfaceId, trimmed);
     else resetSurfaceTitle(surfaceId);
     setEditingId(null);
@@ -1103,31 +1114,21 @@ export default function SurfaceTabs({
   // a split. Hiding it left users unable to close split panes (the keyboard
   // shortcut Ctrl+W now mirrors the same cascade, but the X must exist too).
 
-  const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
-    // Abort early if this pane cannot produce a useful payload (codex P1 #2).
-    const payload = buildExportPayload(workspace, paneId);
-    if (payload.surfaceIds.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    dragStartTimeRef.current = Date.now();
-    // Keep the dataTransfer surface minimal — text/plain only. Adding
-    // non-standard MIMEs (application/x-wmux-export+json) or File items
-    // pushed Claude Desktop's drop handler into "attachment" mode, where
-    // an in-memory File cannot cross the process boundary, so the drop
-    // silently failed. text/plain alone behaves like a paste and is
-    // accepted by every chat client we have tested.
-    const state = useStore.getState();
-    const md = buildPaneMarkdown(workspace, paneId, state.surfaceAgent, state, state.paneLabel);
-    e.dataTransfer.setData('text/plain', md);
-    e.dataTransfer.effectAllowed = 'copy';
-    // Dropped on a wmux terminal, the drag types just `#w1-2 ` (paneTagDrag.ts);
-    // text/plain above stays the full markdown for every other drop target.
-    if (leaf && leaf.type === 'leaf' && typeof workspace.wsOrdinal === 'number' && typeof leaf.ordinal === 'number') {
-      beginPaneTagDrag(md, paneTag(workspace, leaf));
-    }
-    setTerminalTextDropDragActive(true);
+  const handleDragStart = (e: React.DragEvent<HTMLDivElement>, surfaceId: string) => {
+    // Shared with WorkTabs (tabDragSource.ts): exports the pane as text/plain
+    // and records this tab as the one an in-app drop would move.
+    if (startTabDrag(e, { workspace, paneId, surfaceId })) dragStartTimeRef.current = Date.now();
   };
+
+  // #3547 — the strip is a drop zone for a tab dragged from any pane of this
+  // workspace (tabStripDrop.tsx).
+  const stripDrop = useTabStripDrop({
+    workspaceId: workspace.id,
+    paneId,
+    surfaces,
+    ownStrip,
+    tabIdAttr: 'data-surface-tab-id',
+  });
 
   const handleTabClick = (surfaceId: string) => {
     // Suppress click-after-dragend so a drop on an external surface does not
@@ -1208,7 +1209,14 @@ export default function SurfaceTabs({
 
       {/* Scroll region: pane label + tabs share the horizontal overflow so the
           action cluster below stays pinned to the right on narrow panes. */}
-      <div className="wmux-surface-tablist flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full">
+      <div
+        ref={stripDrop.listRef}
+        className="wmux-surface-tablist relative flex items-center gap-1 px-1 flex-1 min-w-0 overflow-x-auto h-full"
+        onDragOver={stripDrop.onDragOver}
+        onDragLeave={stripDrop.onDragLeave}
+        onDrop={stripDrop.onDrop}
+      >
+      {stripDrop.caret}
       {/* P2 — pane identity + double-click rename. A distinct element/handler
           from the surface tabs (different store: pane label via MetadataStore vs
           surface.title), so the two renames never collide. */}
@@ -1249,21 +1257,6 @@ export default function SurfaceTabs({
           {...(paneRenameError ? tokenAttrs('danger', 'border') : tokenAttrs('accent', 'border'))}
           style={paneRenameError ? { borderColor: 'var(--accent-red)' } : undefined}
         />
-        {/* Absolute, so it escapes the tab strip's horizontal scroll: inline,
-            a narrow pane clipped the reason down to its first letter. The
-            containing block is the pane root, just under the 40px header. */}
-        {paneRenameError && (
-          <span
-            id={`pane-rename-error-${paneId}`}
-            role="alert"
-            data-pane-rename-error
-            className="absolute left-2 top-11 z-20 max-w-[calc(100%-16px)] rounded border border-[var(--accent-red)] bg-[var(--bg-overlay)] px-2 py-1 text-[11px] leading-snug text-[var(--accent-red)]"
-            title={paneRenameError}
-            {...tokenAttrs('danger', 'text')}
-          >
-            {paneRenameError}
-          </span>
-        )}
         </>
       ) : (
         <span
@@ -1280,11 +1273,8 @@ export default function SurfaceTabs({
         <div
           key={s.id}
           draggable={!readOnly && editingId !== s.id}
-          onDragStart={handleDragStart}
-          onDragEnd={() => {
-            endPaneTagDrag();
-            setTerminalTextDropDragActive(false);
-          }}
+          onDragStart={(e) => handleDragStart(e, s.id)}
+          onDragEnd={endTabDrag}
           // Tab pill: 30px, 6px radius, centered in the 40px strip. Active =
           // --selection fill + full text; inactive = 50% text, hover fill.
           // pr-3 keeps the 12px right padding the close button's refund uses.
@@ -1404,6 +1394,23 @@ export default function SurfaceTabs({
         </button>
       )}
       </div>
+      {/* Absolute, so it escapes the tab strip's horizontal scroll: inline,
+          a narrow pane clipped the reason down to its first letter. It sits
+          outside the strip, which is `relative` for the tab drop caret and
+          would otherwise clip it; the containing block is the pane root, just
+          under the 40px header. */}
+      {paneEditing && paneRenameError && (
+        <span
+          id={`pane-rename-error-${paneId}`}
+          role="alert"
+          data-pane-rename-error
+          className="absolute left-2 top-11 z-20 max-w-[calc(100%-16px)] rounded border border-[var(--accent-red)] bg-[var(--bg-overlay)] px-2 py-1 text-[11px] leading-snug text-[var(--accent-red)]"
+          title={paneRenameError}
+          {...tokenAttrs('danger', 'text')}
+        >
+          {paneRenameError}
+        </span>
+      )}
 
       {(() => {
         const surface = surfaces.find((s) => s.id === activeSurfaceId);

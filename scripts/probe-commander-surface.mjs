@@ -64,12 +64,26 @@ const packageJson = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8'));
 //   kinds of question its worker shows there. Full stays at 82000: it
 //   measures about 81,572 with it, 428 bytes of headroom, so the next full
 //   tool needs a raise.
+//   core: 51000 -> 52000 (surface_move, #3547, 2026-11-29). Core measured
+//   50,998 bytes before it, 2 bytes of headroom, and 51,587 with it: +589
+//   bytes, some 150 tokens per full or core client, with the schema already
+//   flat and the description one line. surface_move is how an agent moves a
+//   tab to another pane or splits it off, next to the other layout tools.
+//   Full stays at 83000: 82,155 before, 82,744 with it, 256 bytes of
+//   headroom, so the next full tool needs a raise.
 //   full: 82000 -> 83000 (a2a_task_cancel bulk fields, #3068). The full
 //   profile measured 82,139 bytes with them, 139 over, with the field
 //   descriptions already cut to a few words. task_ids, state,
 //   older_than_days and dry_run are how an agent clears its own stale tasks
 //   in one call instead of one call per task. Core and commander stay as
 //   they are.
+//   full: 83000 -> 84000 and core: 52000 -> 53000 (lease, named resource
+//   leases, 2026-12-05). Full measured 82,741 bytes before it (259 of
+//   headroom) and 83,314 with it; core 51,584 (416 of headroom) and 52,157:
+//   +573 bytes, some 145 tokens per full or core client. One tool with an
+//   action enum instead of claim / release / list tools, which would have
+//   cost about twice that. lease is how parallel agents hold a simulator,
+//   a port or a test DB without hand-rolled flock files. Commander stays.
 //   core: 49000 -> 50000 (fanout_bring_back, #3368). Core measured about
 //   48,790 bytes before it and 49,311 with it (the shortened tool, ~520
 //   bytes). fanout_start's remote shape and remote_spawn are already in core,
@@ -479,8 +493,10 @@ async function main() {
   );
   const stableProbeDir = mkdtempSync(path.join(os.tmpdir(), 'wmux-mcp-stable-probe-'));
   try {
+    // index.js is the compile-cache entry; it loads server.js beside it.
     const relocatedBundle = path.join(stableProbeDir, 'index.js');
     copyFileSync(BUNDLE_PATH, relocatedBundle);
+    copyFileSync(path.join(path.dirname(BUNDLE_PATH), 'server.js'), path.join(stableProbeDir, 'server.js'));
     await readHandshake(
       relocatedBundle,
       'relocated stable bundle',

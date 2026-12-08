@@ -98,6 +98,22 @@ export function ptyLocationName(
   return null;
 }
 
+/**
+ * The tag and workspace name of the open pane that holds `ptyId` (e.g.
+ * `#w1-2` in "Backend"), or null when no open pane holds it.
+ */
+export function ptyPaneTag(
+  workspaces: ReadonlyArray<WorkspacePaneOwner & { name: string; wsOrdinal?: number }>,
+  ptyId: string,
+): { tag: string; workspace: string } | null {
+  if (!ptyId) return null;
+  for (const ws of workspaces) {
+    const leaf = getWorkspaceLeafPanes(ws).find((l) => l.surfaces.some((s) => s.ptyId === ptyId));
+    if (leaf) return { tag: paneTag(ws, leaf), workspace: ws.name };
+  }
+  return null;
+}
+
 /** The always-unique tag of a pane: its auto coordinate without the agent
  *  suffix, e.g. `#w1-2`. */
 export function paneTag(ws: { wsOrdinal?: number }, leaf: { ordinal?: number }): string {

@@ -502,6 +502,8 @@ export type RpcMethod =
   // shipping pane.unstash is a contract that contradicts itself.
   | 'pane.stash'
   | 'pane.unstash'
+  // #3547 — move a tab (surface) to another pane, or split it off into a new one.
+  | 'surface.move'
   | 'pane.setMetadata'
   | 'pane.getMetadata'
   | 'pane.clearMetadata'
@@ -809,6 +811,14 @@ export type RpcMethod =
   // task workspace); updates are authorized by the ledger's canActorSet.
   | 'ledger.list'
   | 'ledger.update'
+  // Named resource leases (pipe/handlers/lease.rpc.ts, shared/leases.ts): an
+  // advisory lock held by the calling pane, resolved server-side.
+  | 'lease.claim'
+  | 'lease.release'
+  | 'lease.list'
+  // wmux_search_history (pipe/handlers/history.rpc.ts, shared/historySearch.ts):
+  // the host search over the calling pane's own workspace, claim-resolved.
+  | 'history.search'
   // A verifier's PASS/FAIL on one PR head (pipe/handlers/verify.rpc.ts,
   // shared/prVerdict.ts); the principal is stamped from senderPtyId.
   | 'verify.recordVerdict'
@@ -818,6 +828,8 @@ export type RpcMethod =
   // A bot token reaches only the methods on its role surface.
   | 'fact.poll'
   | 'fact.emit'
+  | 'access.list'
+  | 'access.decide'
   | 'bot.list'
   | 'bot.create'
   | 'bot.update'
@@ -872,6 +884,8 @@ export type RpcMethod =
   | 'skill.read'
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
   | 'memory.update'
+  // A look around's suggestion (shared/botLookAround.ts): a look turn only.
+  | 'look.suggest'
   // Task lifecycle on the pipe (pipe/handlers/worktask.rpc.ts) — the half of
   // fan-out that finishes a task. Local-origin only, owner-scoped against
   // `task.mission.list`, and `task.close` / `task.pr` additionally raise a
@@ -921,6 +935,7 @@ export const ALL_RPC_METHODS = [
   'pane.close',
   'pane.stash',
   'pane.unstash',
+  'surface.move',
   'pane.setMetadata',
   'pane.getMetadata',
   'pane.clearMetadata',
@@ -1173,9 +1188,15 @@ export const ALL_RPC_METHODS = [
   'task.fanout.bringBack',
   'ledger.list',
   'ledger.update',
+  'lease.claim',
+  'lease.release',
+  'lease.list',
+  'history.search',
   'verify.recordVerdict',
   'fact.poll',
   'fact.emit',
+  'access.list',
+  'access.decide',
   'bot.list',
   'bot.create',
   'bot.update',
@@ -1223,6 +1244,7 @@ export const ALL_RPC_METHODS = [
   'skill.propose',
   'skill.read',
   'memory.update',
+  'look.suggest',
   'task.gate.run',
   'task.gate.cancel',
   'task.adopt',
@@ -1285,6 +1307,11 @@ export interface DaemonEvent {
     // predates it ignores the type.
     //   agent.auth_lost → { lost: AgentAuthLost } | { works: AuthAccount }
     | 'agent.auth_lost'
+    // A named resource lease changed (shared/leases). sessionId is the pane
+    // that held or now holds it ('' when none). Additive: a main that
+    // predates it ignores the type.
+    //   lease.changed → LeaseChangedData
+    | 'lease.changed'
     // An approval record was created, resolved or expired. A RE-LIST NUDGE
     // only — nothing from the record rides along (main reads
     // daemon.approvals.list). Drives the HQ approval lane.
@@ -1361,6 +1388,14 @@ export interface DaemonEvent {
     //   context.ports → { ports: Array<{ port: number, pid: number }> }
     | 'context.git'
     | 'context.ports'
+    // Pane tree usage (shared/paneTreeUsage.ts), `sessionId` ''. Sent on each
+    // sample while memory pressure is warning or worse, and once when it eases.
+    //   health.paneTrees → PaneTreeUsageSnapshot
+    | 'health.paneTrees'
+    // A pane's process tree was paused or no longer is (shared/paneTreeUsage
+    // PaneTreePausedEvent). While paused, every write to the pane is held.
+    //   session.treePaused → PaneTreePausedEvent
+    | 'session.treePaused'
     // LanLink PR-2 inbound durable inbox. FIRE-AND-FORGET NUDGE ONLY — the
     // broadcast says "a remote message landed, re-pull"; it is NOT a delivery
     // guarantee. Durability + exactly-once come from the disk inbox +

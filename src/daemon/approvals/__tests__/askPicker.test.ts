@@ -20,6 +20,7 @@ import {
   lastAnsweredBlock,
   parseAskPicker,
   askConfirmBaseline,
+  askDeclinedOnScreen,
   readsAsCheckbox,
   type AskAnswer,
   type AskFormQuestion,
@@ -250,6 +251,15 @@ describe('the answered transcript block', () => {
     expect(countAnsweredBlocks(MULTI.reviewOther)).toBe(0);
     // An older block for the same question can still be on screen.
     expect(countAnsweredBlocks(SINGLE.otherField)).toBe(1);
+  });
+
+  it("reads the header both as 2.1.296 and 2.1.333 draw it (#3564)", () => {
+    const block = (header: string): string[] => [header, '  ⎿  · Which fruit? → Apple', ''];
+    for (const header of ["⏺ User answered Claude's questions:", "● Answered Claude's questions:"]) {
+      expect(countAnsweredBlocks(block(header))).toBe(1);
+      expect(lastAnsweredBlock(block(header))).toEqual(['Which fruit? → Apple']);
+    }
+    expect(countAnsweredBlocks(block("⏺ Asked Claude for more questions (so far):"))).toBe(0);
   });
 
   it('confirms an answer only from a NEW block that lists exactly it', () => {
@@ -784,5 +794,25 @@ describe('claudeQuestionsForm', () => {
     // Two questions with the same text cannot be told apart on screen.
     expect(claudeQuestionsForm({ tool_input: { questions: [one, { ...one, header: 'Other' }] } })).toBeNull();
     expect(claudeQuestionsForm({ tool_input: { questions: [one, one, one, one, one].map((q, i) => ({ ...q, question: `Q${i}?` })) } })).toBeNull();
+  });
+});
+
+describe("Claude's declined report", () => {
+  it('matches the 2.1.296 and 2.1.332 headers and close rewordings (#3564)', () => {
+    for (const row of [
+      '⏺ User declined to answer questions',
+      "● Declined to answer Claude's questions:",
+      "⏺ Declined to answer Claude's questions",
+      '● declined to answer your questions:',
+    ]) expect(askDeclinedOnScreen(['', row, "  ⎿  · Which fruit? (Apple / Banana)"])).toBe(true);
+  });
+
+  it('ignores ordinary text that only mentions declining', () => {
+    for (const row of [
+      '⏺ The user declined to answer questions about the build.',
+      'I declined to answer questions:',
+      '· Which fruit? (Apple / Banana)',
+      "❯ Declined to answer Claude's questions:",
+    ]) expect(askDeclinedOnScreen([row])).toBe(false);
   });
 });

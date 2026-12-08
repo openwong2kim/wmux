@@ -91,3 +91,35 @@ describe('ApprovalRegistry restart — kind survives invalidation', () => {
     ]);
   });
 });
+
+describe('coerceApprovalState — which option a dialog answer picked', () => {
+  it('keeps settledBy, the choice label and scope, and the saved rule, cleaned and bounded', () => {
+    const { requests } = coerceApprovalState({
+      version: 1,
+      requests: [{
+        ...base, id: 'a', kind: 'terminal_prompt',
+        settledBy: 'desk', selectedChoiceKey: '2', choiceLabel: 'Yes, and don’t ask again for: node *\u0007',
+        choiceScope: 'rule', savedRule: `Bash(${'x'.repeat(400)})`,
+      }],
+    });
+    expect(requests[0]).toMatchObject({ settledBy: 'desk', selectedChoiceKey: '2', choiceLabel: 'Yes, and don’t ask again for: node *', choiceScope: 'rule' });
+    expect(requests[0]!.savedRule!.length).toBeLessThanOrEqual(201);
+  });
+
+  it('drops values outside the closed sets', () => {
+    const { requests } = coerceApprovalState({
+      version: 1,
+      requests: [{ ...base, id: 'a', kind: 'terminal_prompt', settledBy: 'phone', choiceScope: 'forever', choiceLabel: 7, savedRule: '' }],
+    });
+    for (const field of ['settledBy', 'choiceScope', 'choiceLabel', 'savedRule']) expect(requests[0]).not.toHaveProperty(field);
+  });
+
+  it('a record written by a newer build loses only the fields this build does not know', () => {
+    const { requests } = coerceApprovalState({
+      version: 1,
+      requests: [{ ...base, id: 'a', kind: 'terminal_prompt', settledBy: 'desk', choiceScope: 'once', futureField: { any: 'thing' } }],
+    });
+    expect(requests[0]).toMatchObject({ id: 'a', settledBy: 'desk', choiceScope: 'once' });
+    expect(requests[0]).not.toHaveProperty('futureField');
+  });
+});

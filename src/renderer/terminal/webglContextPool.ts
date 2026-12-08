@@ -46,6 +46,9 @@ interface PoolEntry {
   budgeted: boolean;
   /** Monotonic last-touch counter for LRU ordering. Higher = more recent. */
   seq: number;
+  /** Whether the terminal is on screen (setShown; acquire sets it too). A
+   *  hidden terminal's context can go to a shown one. */
+  shown: boolean;
 }
 
 /**
@@ -84,7 +87,7 @@ export class WebglContextPool {
   acquire(token: string, acquire: () => void, dispose: () => void): void {
     let entry = this.entries.get(token);
     if (!entry) {
-      entry = { acquire, dispose, granted: false, budgeted: true, seq: 0 };
+      entry = { acquire, dispose, granted: false, budgeted: true, seq: 0, shown: true };
       this.entries.set(token, entry);
     } else {
       // Refresh callbacks — a remount reuses the token with new closures.
@@ -92,6 +95,7 @@ export class WebglContextPool {
       entry.dispose = dispose;
     }
     entry.seq = ++this.seqCounter;
+    entry.shown = true;
     if (entry.granted) return;
 
     entry.budgeted = !this.isUnbudgeted();
@@ -100,6 +104,20 @@ export class WebglContextPool {
     }
     entry.granted = true;
     entry.acquire();
+  }
+
+  /**
+   * The terminal came on screen or left it. A hidden terminal keeps its
+   * context, but a shown terminal that needs one takes a hidden terminal's
+   * first (see pickVictim). Hiding counts as a use for LRU order, so the
+   * terminal hidden the longest goes first, not the one revealed the longest
+   * ago. Safe to call for an unknown token.
+   */
+  setShown(token: string, shown: boolean): void {
+    const entry = this.entries.get(token);
+    if (!entry || entry.shown === shown) return;
+    entry.shown = shown;
+    if (!shown) entry.seq = ++this.seqCounter;
   }
 
   /**
@@ -146,6 +164,16 @@ export class WebglContextPool {
     return this.grantedCount() >= this.max;
   }
 
+  /**
+   * Whether granting `token` now would take a SHOWN terminal's context: the
+   * budget is full and no hidden terminal holds one to give up. A grant that
+   * only takes a hidden terminal's context leaves every pane on screen as it
+   * is, so the caller can run it after the paint (webglUpgradeQueue).
+   */
+  acquireWouldEvictShown(token: string): boolean {
+    return this.acquireWouldEvict(token) && !this.pickVictim(token)?.hidden;
+  }
+
   /** Number of terminals currently holding a live context of their own
    *  (unbudgeted grants hold none). */
   grantedCount(): number {
@@ -161,17 +189,23 @@ export class WebglContextPool {
     return out;
   }
 
-  private evictLruExcept(exceptToken: string): void {
-    let victim: string | null = null;
-    let victimSeq = Infinity;
+  /** The terminal an eviction for `exceptToken` takes: the least-recently-
+   *  used hidden one, or the least-recently-used one when none is hidden. */
+  private pickVictim(exceptToken: string): { token: string; hidden: boolean } | null {
+    let victim: { token: string; hidden: boolean; seq: number } | null = null;
     for (const [token, e] of this.entries) {
       if (!e.granted || !e.budgeted || token === exceptToken) continue;
-      if (e.seq < victimSeq) {
-        victimSeq = e.seq;
-        victim = token;
+      const hidden = !e.shown;
+      if (!victim || (hidden !== victim.hidden ? hidden : e.seq < victim.seq)) {
+        victim = { token, hidden, seq: e.seq };
       }
     }
-    if (victim === null) return; // nothing evictable (e.g. budget is 1)
+    return victim;
+  }
+
+  private evictLruExcept(exceptToken: string): void {
+    const victim = this.pickVictim(exceptToken)?.token;
+    if (victim === undefined) return; // nothing evictable (e.g. budget is 1)
     const entry = this.entries.get(victim)!;
     entry.granted = false;
     try {

@@ -113,7 +113,7 @@ jobs:
       # staging would fail computer use closed for every user. The pin detects
       # corruption, partial updates and antivirus tampering; it is not a
       # security boundary (docs/computer-use-windows.md).
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           # global.json pins the SDK (rollForward: disable), so a newer SDK on
           # the runner is never used: THIRD_PARTY_NOTICES reproduces exactly this
@@ -492,7 +492,7 @@ jobs:
 
       - name: Create GitHub Release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             out/make/squirrel.windows/x64/*.exe

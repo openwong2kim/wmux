@@ -107,6 +107,17 @@ describe('HookIngest — terminal_prompt records', () => {
       expect(f.terminalPrompts[0]).not.toHaveProperty('toolUseId');
     });
 
+    it('carries the one rule permission_suggestions offers, read-only; nothing for another shape', () => {
+      const f = makeIngest();
+      const suggestion = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm -rf build/*' }], behavior: 'allow', destination: 'localSettings' };
+      f.ingest.handle(makeSignal({ payload: { ...PERMISSION_REQUEST, permission_suggestions: [suggestion] } }));
+      f.ingest.handle(makeSignal({ payload: { ...PERMISSION_REQUEST, permission_suggestions: [suggestion, suggestion] } }));
+      f.ingest.handle(makeSignal({ payload: { ...PERMISSION_REQUEST, permission_suggestions: 'Bash(*)' } }));
+      expect(f.terminalPrompts[0]).toMatchObject({ ruleSuggestion: { rule: 'Bash(rm -rf build/*)', sessionOnly: false } });
+      expect(f.terminalPrompts[1]).not.toHaveProperty('ruleSuggestion');
+      expect(f.terminalPrompts[2]).not.toHaveProperty('ruleSuggestion');
+    });
+
     it('covers the whole Claude family', () => {
       const f = makeIngest();
       f.ingest.handle(makeSignal({ agent: 'openclaude', payload: PERMISSION_REQUEST }));

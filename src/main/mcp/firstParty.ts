@@ -192,6 +192,8 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   // the caller is not allowed to invoke is not a remedy.
   'pane.stash',
   'pane.unstash',
+  // #3547 — move a tab to another pane, or split it off (surface_move).
+  'surface.move',
   // terminal IO
   'input.send',
   'input.sendKey',
@@ -355,6 +357,12 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   // authz) and ledger_list (commander-only tool, also in the commander lane).
   'ledger.list',
   'ledger.update',
+  // lease (full + core): the holder pane is server-resolved in the handler.
+  'lease.claim',
+  'lease.release',
+  'lease.list',
+  // wmux_search_history (full + core): the workspace comes from the pane claim.
+  'history.search',
   // task_push (every profile): a worker publishes its own task branch; the
   // handler resolves task, branch and remote from the caller's pane.
   'task.push',
@@ -402,6 +410,7 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'skill.propose',
   'skill.read',
   'memory.update',
+  'look.suggest',
   // Task lifecycle — the eight commander-only tools (task_gate_run,
   // task_gate_cancel, task_adopt, task_close, task_pr, git_status, git_log,
   // gh_pr_view).

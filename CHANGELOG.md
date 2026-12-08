@@ -1,5 +1,392 @@
 ## [Unreleased]
 
+## [4.18.0] — 2026-11-30
+
+### Added
+
+- **`wmux browser cdp --json` gives a script in a wmux pane a connection to
+  that pane's Chrome.** Pipe it into the script, for example
+  `wmux browser cdp --json | node drive.mjs`. The script connects with
+  Playwright or any other CDP client and sees only the tabs it opens.
+  - The token is for one connection, within 30 seconds, and for that pane's
+    Chrome. The command prints it only into a pipe, never to a terminal.
+  - The Chrome is the pane's own profile, else the workspace's.
+  - wmux ends the connection when the browser policy changes, when the pane
+    or workspace closes, when the user pauses or takes over a tab in the
+    workspace, or when the pane's claim is issued anew.
+  - For now it needs macOS or Linux, the Chrome backend on the debugging
+    pipe, and target grants, which are opt-in: start wmux with
+    `WMUX_CDP_TARGET_GRANT=1`.
+  - See [Drive a wmux Chrome profile from your own script](docs/how-to/drive-chrome-from-a-script.md). (#3480)
+
+- **Contain the agents in your own panes with the worker fence.** The worker fence used to protect only a bot's unattended workers. Now any terminal tab can opt into it, from the pane menu (**Contain agents**) or, for new terminals, from the workspace profile. It is off by default. Agents wmux starts in a fenced tab run inside the same fence: Bash runs in the OS sandbox (macOS sandbox-exec, Linux bubblewrap), claude's write tools are kept inside the tab's folder, and credential files can't be read. This covers launches, resumes and the F7/F8 keybindings. A claude you type into the shell yourself is not fenced. It works with Claude Code only for now, and a Codex launch in a fenced tab is refused. As with fenced bot workers, your user settings' hooks, enabledPlugins and statusLine are not loaded; env, model and apiKeyHelper are carried. Only wmux's own MCP server loads (or the servers the launch line names itself), not a project's `.mcp.json` or your user servers. A resume from the phone or web client in a fenced tab is refused; resume it from the desktop app. A launch is refused with the reason instead of starting unfenced when:
+  - only a weaker fence could run (no OS sandbox, a WSL pane, Windows);
+  - the fence's self-test failed;
+  - the folder is your home folder, holds a credential path, or is inside one;
+  - on Linux, the folder is not a git repository with a hooks folder;
+  - the folder's own `.claude` settings set hooks, helpers or env, which would run outside the fence.
+
+  A muted **Fenced** chip in the tab strip shows the state. **Fence: next launch** means a running agent keeps the state it started with, and **Fence refused** names the reason. (#3482)
+
+- **Panes warn when sibling worktrees touch the same file.** While two or more
+  panes work in separate worktrees of one repository (fan-out tasks or your own
+  worktree panes), wmux dry-runs a merge of each pair every 2 minutes and when
+  an agent finishes a turn, and both panes show a quiet "Same file as #w1-2"
+  in their tab strip — in the caution colour when the merge would conflict.
+  Hover or click it for the files; Start merge opens the Git page's merge
+  session for that worktree. Before, the clash showed up only once a merge
+  started. The check is read-only (`git merge-tree` with a throwaway object
+  directory; no checkout, index or branch is touched), runs one git process at
+  a time per repository, and can be turned off or slowed in Settings › General
+  (#3485).
+
+- **Continue on another account works in WSL panes.** Choosing **Continue on <account>** in a WSL pane used to fail with "This pane cannot relaunch Claude on another account". Now it stops Claude and copies the conversation into that account's folder in the same distro, creating the folder if needed. Then the conversation resumes in the same pane. If that account has no sign-in in this distro yet, Claude asks you to sign in. (#3489)
+
+- **Install approvals say which packages the project doesn't have yet.** When an agent asks to run `npm`/`pnpm`/`yarn`/`bun` add or install, `npx`/`bunx`/`pnpm dlx`, `pip install`, `uv add` or `cargo add`, the approval record now lists the packages that are not in the project's `package.json`, Python or Cargo manifests or their lockfiles, and the wmux phone app's approval card can show that in one line. Agents sometimes invent package names, and attackers register them. The check reads only local files up to the repo root, sends nothing anywhere, and says nothing when there is no manifest to compare with. It never changes the risk verdict, the buttons or the lock-screen push. Turn it off in Settings → Claude Code → "Note new packages on install approvals"; it is on by default. (#3490)
+
+- **The Windows taskbar button shows the unread count and when agents are
+  running.** The same number as the macOS Dock badge now appears as an overlay
+  icon on the wmux taskbar button (1–9, then "9+"; gone at 0). The button also
+  shows a progress state while any agent is running. Before, Windows showed the
+  count only in the tray tooltip. Settings › Notifications › "Show unread count
+  on the taskbar button" turns both off (#3493).
+
+- **Continue on a token account from a WSL pane.** When the account you choose, or your WSL pane, signs in with a stored token, **Continue on <account>** now copies the conversation into that account's folder in the same distro. It then resumes the conversation in a new WSL pane beside the current one, running in the same distro as the same Linux user. The current pane is left as it was. Before this, the move was refused in WSL panes. (#3494)
+
+- **Stored Claude tokens sign in WSL panes without a first-run prompt.** A WSL pane on an account with a stored Claude OAuth token now marks Claude's first-run setup as done in that account's WSL folder, as wmux already does for the Windows folder. Claude then uses the token instead of asking you to sign in. If that folder already has a `.claude.json`, wmux leaves it alone. (#3494)
+
+- **The wmux usage line in WSL panes.** Claude in a WSL pane now shows the same line under the input box as in a Windows pane: the model, the account, context use, and the 5-hour and weekly usage. It also reports that usage to wmux. If your own Claude settings or the project's settings already set a status line, yours is kept. (#3495)
+
+- **Fan-out workers can spread over your Claude accounts.** A new switch in
+  Settings › Roles & fan-out, off by default, starts each Claude fan-out
+  worker on the account of its group with the most quota left and the
+  fewest workers. Before, every worker ran on the default login. Only
+  accounts signed in within their own folder take part, so an account that
+  signs in only with a saved token, or only inside WSL, is left out. The
+  usage reserve holds a fan-out only when it holds every account in the
+  pool, and a resumed worker returns to the account it ran on. Needs the
+  wmux daemon.
+
+- **`wmux daemon headless prune [--dry-run]`.** On a headless box, removes the worktrees ended agents left whose work is safe elsewhere: clean, with HEAD and the branch tip pushed or brought back by the asking PC. It uses `git worktree remove`, never forced, and lists every worktree it keeps with the reason. Before, each one had to be removed by hand. (#3497)
+
+- **Headless starts get `WMUX_TASK_PORT`.** An agent another PC starts on a headless box gets a free port from its worktree's `fanout.portRange`, as a desktop fan-out task does. No two agents on the box get the same port. (#3497)
+
+- **Switch accounts by quota now works for WSL panes.** When the account a WSL launch is bound to is out of quota, wmux moves the launch to another account in the same group. It judges each account only by the usage its WSL panes in that distro reported for the same Linux user, so a Windows sign-in never counts for a WSL launch, and the reverse. An account whose last WSL turn failed on its sign-in is not picked. wmux never reads files inside the distro and never starts a stopped distro to decide. (#3498)
+
+- **WSL sign-in and status in Settings › Accounts.** On Windows, each Claude account now shows one line for each WSL distribution where its panes have reported. The line says whether the account is signed in there and shows its 5-hour and weekly usage. A signed-out line has its own **Sign in**. The account menu gains **Sign in for WSL** for each of those distributions and for the default one. These open a WSL tab that signs the account in inside that distribution. Each asks first, because opening the tab starts a distribution that is not running. (#3499)
+
+- **How-to: cap fan-out tasks that run on another PC.** The Live fan-out task limit counts only tasks that run on this PC. The new page lists the limits the other PC sets for itself. (#3500)
+
+- **See what a headless worker has done between its replies.** For a fan-out task on a headless box, the box now reports at each of its agent's turn ends: the worktree's HEAD, when it was committed, and how many tracked files differ from where the task started. The fan-out poll returns these as `progress`, and `channel_mission_list` shows them, with the PC and branch, under the task's `remote`. A box on an older wmux sends none. (#3501)
+
+- With "Spread fan-out workers over accounts" on, a fan-out task whose folder is in WSL now runs on a pool account's own home in that distro, picked by that home's sign-in, usage and usage-reserve hold. Before, it ran on the caller's account.
+
+- With "Spread fan-out workers over accounts" on and WSL as the default shell, fan-out workers now spread over the pool accounts' own homes in that distro. The pool picks by each home's remaining usage, then by how few workers already run on it. This works even when those accounts are signed in only inside WSL. A home that is out of usage, held by the usage reserve, or not signed in there is skipped. With none left, workers run on the calling pane's account as before.
+
+- Fan-outs started from the fan-out dialog, the Git page's hand-off and hand out now pick their workers' accounts from the pool too, as fan-outs started by an agent already did. When a worker falls back to the calling pane's account because no pool account can run it there, wmux says so once.
+
+- After wmux restarts with its panes kept, a WSL pane where Claude is still running on a pool account's home counts as that home being signed in, so the next fan-out can use it without waiting for a new turn there.
+
+- **Switch all open Claude panes to another account.** The workspace right-click menu › **Claude account** now has **Switch open panes to <account>…** for the bound account. After you confirm, each open Claude pane in the workspace continues its conversation on that account, the same way **Continue on <account>** moves one pane, in native and WSL panes alike. Shell panes are left alone; new panes use the new account. A pane in the middle of a turn is skipped, and you get a summary of which panes switched, which were skipped and which failed. (#3506)
+
+- **Chat: change the model and effort mid-chat.** Between turns, the model and effort chips change a running chat. Claude Code switches in place, or restarts on the same conversation when it has to; Codex changes them on its thread, and goes back to its default level only before the first message (a Codex conversation keeps its last level). Before, both were fixed once the chat started. (#3508)
+
+- **Chat: a `/` menu.** Typing `/` lists the chat's commands (model, effort, continue in Terminal) and the agent's own skills, with arrow keys and Enter. (#3508)
+
+- **Chat: attach any file, also to the first message.** A `+` button, a drop or a pasted image adds it. Images show a thumbnail; any other file goes to the agent as its own path, so it edits the real file. Before, only images could be attached, and only once the chat had started. (#3508)
+
+- **A headless box prunes merged worktrees by itself.** Every hour, and two
+  minutes after a headless start ends, the box daemon removes the kept
+  worktree of an ended start when the worktree is clean and its commits are
+  in origin's default branch (fetched first) or are the head of a merged pull
+  request (checked with `gh`). Unpushed work, work that is pushed but not
+  merged, and uncommitted changes stay. One log line gives how many worktrees
+  stay and how large they are. `wmux daemon headless prune` and its
+  `--dry-run` work as before. (#3523)
+
+- **Ask another PC to start an agent from a branch you name.** `remote_spawn` takes an optional `base`: a branch of that PC's origin. The agent's worktree is fetched from it instead of from the default branch. This needs wmux on that PC to be this version or later. An older one is not sent the field: the request is refused at once with a message saying to update it there, or to leave `base` out. (#3525)
+
+- **When another PC starts your agent from its own HEAD, you are told why.** If that PC could not fetch the branch (offline, no origin, or a repository config it does not fetch with), its reason now comes back with the start. It shows as `baseNote` in `remote_spawn`, on the `fanout_start` task row and in the log. (#3525)
+
+- Oh My Pi (`omp`) panes report their status (idle, working, waiting on an approval, done) to Fleet. Run `wmux setup-hooks --agent omp` to install a wmux extension into `~/.omp/agent/extensions/`. Use `--status` to check it and `--remove` to take it out (#3276).
+
+- **Clear out your workspace's A2A tasks in one call.** `a2a_task_cancel` also takes a list of task ids, or a state with a minimum age in days (`state` + `older_than_days`), and `dry_run` lists what would be canceled without changing anything. The same works from a shell with `wmux task cancel <id…>` or `wmux task cancel --state submitted --older-than-days 7 --dry-run`. Only tasks your workspace sent or received are touched; another workspace's task is refused as before, and each cancel is recorded in the task log as your workspace. (#3532)
+
+- **Optional retention for tasks that never started.** Settings → Roles & fan-out → "Close tasks that never started" takes a number of days (off by default). Once a day count is set, tasks a workspace sent that are still waiting to start after that long are closed as canceled, checked every hour, with one line per sweep in the daemon log. A company task that only the pane that created it may cancel stays open, and so does a task another PC sent. (#3532)
+
+- jcode panes report their status to wmux: its observer hooks (`session_start`, `turn_start`, `turn_end`, `session_end`) reach Fleet and the phone through the shared hook bridge, and Resume opens jcode's own session picker. Hook it up by hand for now (see `integrations/jcode/README.md`); `wmux setup-hooks --agent jcode` follows.
+
+- `wmux setup-hooks --agent jcode` adds wmux's command to jcode's `[hooks]` in `~/.jcode/config.toml` (or `$JCODE_HOME/config.toml`), next to your own hooks and keeping your comments. `--status` checks it and `--remove` takes only wmux's commands out. When the file can't be edited safely, wmux changes nothing and prints the lines to add (#3067).
+
+- **Move a tab to another pane without restarting it.** Right-click a tab and choose "Move tab to new pane right", "Move tab to new pane down", or "Move tab to pane ▸" to move it into another pane of the same workspace. The command palette has "Move tab to new pane right/down", and there are two unbound shortcuts for them. The tab keeps its shell, scrollback and running process; before, the only way to get a tab into another pane was to close it and open a new one. Terminal, browser and board tabs can move. A tab hosting a running agent moves only by moving its whole pane, for now. A new `surface.moved` event reports each tab that lands in a different pane. Moving a pane's only tab to an edge moves the pane itself, which keeps its id, so that move emits no `surface.moved`. (#3553)
+
+- **The theme can follow your OS light and dark setting.** Settings ›
+  Appearance › Theme has a Mode row with three choices: Light, Dark and
+  System. You pick one light theme and one dark theme, and System switches
+  between them when the OS appearance changes, including the colours of open
+  terminals. Before, a theme stayed fixed until you changed it by hand. After
+  an upgrade your theme stays as it was.
+
+- **Drag a tab to another pane, or to a pane's edge.** Drop a tab on another pane's tab strip to move it there; a caret shows where it will land. Drop it near a pane's left, right, top or bottom edge to split that pane with the tab in the new half. The tab keeps its shell, scrollback and running process. Dragging a tab out of wmux still exports the pane's text as before. Browser and board tabs in a split pane can now be dragged too. (#3557)
+
+- Agents and scripts can move a tab to another pane, or split it off into a new pane, with the new `surface.move` RPC and `surface_move` MCP tool. The tab keeps its running process and scrollback, and it always stays in its own workspace. Commanders and bots are refused, a bound hosted plugin can move only tabs in its own workspace, and a browser tab the user has paused or taken over is refused. (#3547)
+
+- **Each workspace can pick its own shell.** The workspace profile (right-click
+  a workspace › Configure profile…) now has a Shell field: the global default,
+  any shell wmux detects, or WSL in a chosen distribution. New terminals in that
+  workspace start in it. Before, every workspace used the one default shell from
+  Settings. A shell that is later uninstalled shows as "(not found)" in the
+  profile, and new terminals open in the default shell with a notice instead of
+  failing to start. (#3560)
+
+### Changed
+
+- **Protected browser profiles now run on Chrome's debugging pipe.** Before,
+  a protected profile ran on the DevTools port like every other profile.
+  Unprotected profiles stay on the port.
+  - Outside tools connect through wmux's relay grant, and see and drive only
+    web pages (`http`, `https`, `data:` and blank pages), and only the frames
+    and workers in them on those URLs. A `chrome://` tab the user opens is
+    hidden from them.
+  - No debugging port opens. If one does, wmux closes that Chrome and says why.
+  - On the debugging pipe a protected profile writes no `DevToolsActivePort`
+    file; scripts that read it to attach need wmux's relay instead (see
+    [Drive a wmux Chrome profile from your own script](docs/how-to/drive-chrome-from-a-script.md)).
+  - A protected start that fails says why and never falls back to the port.
+  - `browser.cdp.info` no longer gives a protected pane a CDP port or
+    WebSocket endpoint.
+  - The operator setting `protectedPortTransport: true` in
+    `browser-backend.json` puts a protected profile on the port, with a
+    warning.
+  - `wmux browser session status` shows the transport. (#3456)
+
+- **Outside tools connected through the browser relay are disconnected when
+  what they were allowed to connect on goes away.** Before, a connected tool
+  stayed connected until it or its Chrome went away. Now wmux disconnects it,
+  and drops its unused relay tokens, when the protected-browser policy changes
+  or when its workspace closes. A relay token being handed out while one of
+  these happens is withdrawn, and the caller asks again. (#3477)
+
+- **The terminal service keeps each session's older output compressed, on the Rust engine too.** Every session's output ring used to hold its full 8 MB raw on the Rust terminal engine, and `session.ringCompression` did nothing there. Now each finished 256 KB chunk is compressed with zstd, and the output a pane is still drawing stays as it was. On a benchmark of six 8 MB sessions, ring memory fell from 48 MB to 5 MB for agent-style output and to 13 MB for diff-heavy output. The amount of history kept and replayed is unchanged, and every read, snapshot and saved `.buf` file holds the same bytes as before. Compression is on by default. Turn it off in Settings → Labs, which no longer says it applies only to the Node engine, or with `session.ringCompression: false` in `config.json`, which the Labs switch then shows as off. The `false` that older versions wrote into `config.json` by default is removed once, on first start. (#3487)
+
+- **The chat view folds a finished turn under its prompt.** A settled turn
+  reads as the prompt, one quiet line ("Worked for 2m 14s"), then the answer.
+  The tool calls and the notes written along the way open from that line. The
+  turn that is running stays open. (#3507)
+
+- **Each run of tool calls in the chat view is one line.** It reads as a
+  sentence, such as "Read 3 files, edited 2, ran 1 command".
+  - A single call shows its own command.
+  - Paths are shown relative to the chat's folder.
+  - Failures are counted in red, and a finished run gets one muted check
+    instead of a green tick per call. (#3507)
+
+- **The "Chat only" badge sits in the pane header** instead of a row of its
+  own above the conversation. (#3507)
+
+- **An approval in the chat view sits above the composer,** with the command
+  inside it. A command that can delete files reads red and defaults to Deny.
+  Esc denies and Cmd/Ctrl+Enter allows, from an empty composer too; a draft
+  in the composer keeps both keys, and a command that can delete files is allowed only
+  by its button. (#3507)
+
+- **Links in chat answers open in the browser** when clicked. (#3507)
+
+- **A chat error is written in words,** with the raw text under Details and
+  Retry on the newest failed turn. (#3507)
+
+- **A sent chat message shows what it carried** above the bubble: an image as
+  its picture, any other file as a chip with its name. (#3507)
+
+- **Chat: one Send/Stop button, and queued messages wait above the composer.** While a reply runs, the send button is a neutral Stop until something is typed; with a draft, Stop is in the ⋯ menu and `/stop`. Messages sent mid-reply wait as rows above the composer instead of looking like sent messages in the conversation. In a narrow pane the model, effort and mode chips fold into the ⋯ menu and come back when there's room; Send/Stop stays in place. Continue in Terminal moved to the ⋯ menu. (#3508)
+
+- **Messages wait while Claude's session survey is open.** While Claude Code
+  shows its "How is Claude doing this session?" survey, wmux holds A2A and
+  `send_message` deliveries to that pane until the survey is answered or
+  dismissed, as it does for other dialogs.
+
+- A restored terminal on a very wide pane keeps fewer history rows. Every snapshot of a pane's history (a reattach, a reload, a screen read) now holds at most what the native terminal core fits in four million cells: about 20,000 rows at 200 columns and 4,000 at 1,000 columns, even when the scrollback setting is higher. In return, such a pane is restored by the native core instead of a second, slower parse. A pane under 40 columns keeps the full 100,000 rows.
+
+- A pane narrowed while text below the cursor rewrapped (an agent's input box with wrapped status rows under it, for example) is now restored by the native terminal core instead of a second, slower parse. A pane with no scrollback whose bottom rows rewrap still takes the slower path.
+
+- **Linux reads the process table natively instead of starting `ps`.** Stopping a pane's process tree, stopping an agent, the agent tracker, the paste check for a remote shell and the screen-reader check used to start a `ps` process for each read. They now read the process table through wmux's native core: one table read takes about half a millisecond instead of several, and stopping a tree no longer starts a `ps` for each read. If the native read is unavailable, wmux falls back to `ps` as before. `WMUX_NATIVE_PROCESS_TABLE=off` keeps the old path.
+
+- **Idle workspaces with a browser or editor tab now free their terminals too.** "Unload idle hidden workspaces" used to skip any workspace that also held a browser, editor or diff tab, so its terminals stayed loaded for as long as the app ran. Such a workspace is now unloaded after the same few minutes, but only its terminals: the browser page, editor and diff tabs stay exactly as they were, and the terminals replay their screen when you switch back. (#3520)
+
+- **Terminal output reaches panes sooner while agents are busy.** The
+  background service now sends each piece of output on to the window first and
+  reads it for agent status, prompts and titles right after, instead of before.
+  With 20 busy panes, output arrives about three times sooner in the typical
+  case and about twice as soon at the slow end. Agent status reports are
+  unchanged.
+
+- A pane whose full-screen app (an agent, an editor or a pager) was resized with a wrapped line on screen is now restored by the native terminal core instead of a second, slower parse.
+
+- **A workspace group's rows sit one step in.** In the sidebar, a named group's rows are indented on the same guide as nested tasks, so the group's last row no longer looks like the ungrouped row below it. The app-started task group now reads "From the app", which fits inside a group. (#3273)
+
+- **Two fewer packages in the build tree.** `electron-squirrel-startup` and its
+  type package are gone; wmux has handled the Windows installer events in its
+  own code for a while, so the package was installed but never loaded. The
+  Forge config's type package is now declared instead of borrowed from another
+  package's dependencies.
+
+- **A tab dragged from the same workspace types its pane tag only in the center of a terminal.** For such a tab, the band along each edge of a pane is now a split target, so dropping it there splits the pane instead of typing `#wN-M`. A tab dragged from another workspace still types its tag anywhere on the terminal. (#3557)
+
+### Fixed
+
+- **A download in another browser context is cancelled on a protected
+  profile.** Before, a download in a context other than the default one, such
+  as an off-the-record window, could stay in progress after it was cancelled.
+  (#3456)
+
+- **A protected Chrome profile still starts when an optional discovery call
+  fails while the relay's own discovery is running.** Before, a failed or slow
+  target-discovery call during setup stopped the start. The failure is now
+  logged, and the start goes on. (#3476)
+
+- Remote page: the connections list and Recent activity no longer cut off their last rows on a short window; the page scrolls to show every PC and phone.
+
+- **The MCP process no longer keeps a copy of every browser response it sees.** Network capture used to read each textual response body as it arrived, and Playwright held on to that copy for as long as the page stayed open. A session that used browser tools heavily could push the MCP process past 700MB over a couple of days, and with the shared MCP broker one process carries every session's browsing. Now only small XHR and fetch bodies (up to 256KB each, 4MB in total) are kept, as plain text, so they can still be read after the page navigates away. Other bodies stay in Chrome, which keeps only a bounded amount, and `browser_response_body` fetches one only when you ask for it. If Chrome has already let it go, the tool says the body is no longer available. Requests made inside cross-site iframes are still captured, though a request an iframe makes in its first moments can be missed. Requests from a page's dedicated workers are captured when wmux reaches Chrome over its debugging port, but not through the pipe relay, which refuses the kind of attach this needs; shared and service workers are not captured. Every 5 minutes the MCP process also logs its memory use to stderr, and it warns when external memory passes 300MB. (#3484)
+
+- **Korean and other multi-byte text no longer turns into `�` in MCP tool
+  results.** When a reply from wmux arrived in more than one piece and a
+  character was split between two pieces, both halves came out as the
+  replacement character. Large replies are also read in linear time now.
+  (#3486)
+
+- **`browser_console` no longer makes the MCP process grow while a page logs
+  objects.** Before, every argument of every console message stayed in memory
+  until the page closed: a page logging an object 3000 times grew the process
+  by about 30 MB. Console messages read the same as before, with these
+  differences:
+  - A BigInt argument prints as `12n` instead of `undefined`.
+  - A line a cross-site iframe logged before wmux reached it shows objects by
+    name (`Object`) instead of their contents.
+  - Over wmux's pipe relay, a dedicated worker's console messages are not
+    captured, the same as its network requests. Its uncaught exceptions still
+    are.
+  - Console capture shares network capture's reach: the first 16 cross-site
+    iframes on a page, and no workers started inside a cross-site iframe.
+  (#3486)
+
+- **WSL panes no longer count their usage toward the wrong Claude login.** A WSL pane's Claude usage used to be read as the Windows default profile's when the pane named no account folder. That could make unattended work wait for the wrong 5-hour window. WSL usage now stays with the pane that reported it, kept apart per distro and Linux user. The Windows account readings that quota switching and the usage reserve use come only from Windows panes. (#3495)
+
+- **agy launches in WSL panes are no longer held by the agy account gate.** wmux switches agy accounts through the Windows sign-in, which agy in WSL does not use, so wmux no longer switches accounts for an agy launch in WSL or holds it. (#3495)
+
+- **A headless agent that finished and was then ended no longer shows as failed.** The box's link end could beat its cancel to the asking PC, which then failed the task and alerted. The fan-out row now ends cancelled, and the agent's reply stays on the task. (#3497)
+
+- **Replies from a task on another PC reach the pane that fanned it out.** Before, every reply from a `fanout_start` task on a paired PC or headless box was held as "another program holds the pane" until someone clicked Retry, and its done notice was dropped. wmux now records the calling terminal when the fan-out starts. For a task started before this change, wmux uses the pane's only terminal when an agent runs in it, and never guesses between several. (#3500)
+
+- **The fan-out nudge comes only when someone has to act.** A task on another PC no longer sends "needs input" at each of its agent's turn ends, since that turn's reply already reached your pane. It still does for a question on that PC's screen, and for an agent there that stopped with no reply. The 15-minute idle flag no longer repeats the "updated" you already got. A nudge about a task whose mission was closed since then is dropped. (#3500)
+
+- With "Spread fan-out workers over accounts" on, a fan-out no longer refuses every Claude worker when no pool account can run one, for example a group of accounts signed in only inside WSL. The workers run on the calling pane's account, as with the pool off, and wmux says so once. Every pool account out of quota, the usage reserve and the per-account worker limit still stop workers as before.
+
+- A message sent to a pane whose agent has exited, and which now runs another program, is refused at once as "no agent in this pane" instead of being held for a retry that could not succeed. A pane whose agent was restarted takes deliveries again as soon as the agent reports its new session, without waiting for the next process scan.
+
+- **The workspace account menu no longer shows WSL accounts as "logged out".** In a workspace whose panes run in WSL, an account signed in only inside the distro was marked red "logged out", because the menu read the Windows sign-in. It now shows a neutral "sign-in in WSL" there. (#3506)
+
+- **A failed chat turn no longer shows the done check** in the sidebar and
+  Fleet. (#3507)
+
+- **A chat call that a stop or an error cut short reads "Stopped"** instead
+  of looking finished. (#3507)
+
+- **Chat code blocks keep their file name and always show Copy,** and Korean
+  text in them stays in the monospace column. (#3507)
+
+- **The chat column lines up with the composer** whether or not it scrolls.
+  (#3507)
+
+- **"Jump to latest" shows whenever you have scrolled up in a chat,** not
+  only when something new arrives. (#3507)
+
+- **Deliveries reach long-running Claude Code panes again.** wmux checks a
+  pane's screen before it types an A2A task or a `send_message` into it, and
+  rebuilds that screen from the pane's recent output. In a pane that had been
+  running for hours, rows Claude Code drew once and never redrew could no
+  longer be rebuilt, and wmux held deliveries to an idle pane as unconfirmed.
+  wmux now keeps one compact snapshot of each full-screen pane's grid and
+  rebuilds the screen from it. A pane whose screen still can't be confirmed is
+  redrawn once, the next time it is idle. Until then, chat send and Rewind say
+  that wmux can't confirm the input is empty yet, rather than reporting a
+  draft.
+
+- **Terminal panes no longer grow the window's memory while output streams.**
+  The scroll-to-bottom button left one pending update behind for every write
+  and every scrolled line, and they stayed in memory for as long as the pane
+  was open: about 6 MB a minute with 20 busy panes. It now reacts only when
+  you scroll away from the bottom or back.
+
+- **Workers wmux starts no longer update Claude Code under your other panes.** Fan-out task panes, and agents started for another PC (headless or in a window), used to run with Claude Code's auto-updater on. An update in any of them rewrote `~/.local/bin/claude`, the launcher every pane runs and per-account launchers wrap. They now start with `DISABLE_AUTOUPDATER=1`, unless your own environment sets that variable, in which case your value is kept. Panes you open yourself are unchanged. (#3522)
+
+- **An agent another PC starts here branches from the repository's default branch, freshly fetched.** Its worktree used to branch from whatever this PC's checkout happened to be on, which could be an old feature branch. It now fetches origin's default branch, with a short timeout, and branches from that. When it cannot fetch (offline, no origin, or a repository config that names how git connects), it branches from HEAD as before and the log says why. (#3522)
+
+- **A task sent to another PC that never arrives now tells you.** A remote send used to answer "queued" and then say nothing if the other PC never got the task, or never handed it to its agent. After 90 seconds with no delivery receipt, the sending pane now gets one notification. It says whether that PC received the task, the link's state, and whether that PC is connected. It is shown once per task, also across restarts. (#3522)
+
+- **A busy Claude pane no longer has its whole output ring re-parsed every
+  10 seconds.** StallWatch's screen read and a headless box's question check
+  parsed a Claude pane's whole ring (up to 8 MiB) on every cycle, because the
+  fast tail read always misses on Claude's cell-diff screen. On a box this kept
+  the daemon over its 500 MB warning. Both now read the ring's screen
+  checkpoint and the bytes after it, and keep that checkpoint close to the
+  output. Measured on one pane with a full 8 MiB ring: about 17 MB parsed per
+  cycle before, about 0.3 MB after. They also read cells the ring had lost,
+  so the question check says "clear" where it said "unknown" before. (#3523)
+
+- **Quick launch, company seats and WSL task panes now also start Claude Code with its updater off.** They join fan-out and remote starts in setting `DISABLE_AUTOUPDATER=1`, so an update in one of them no longer rewrites the launcher every other pane uses. A value you set yourself is kept. In WSL, the setting crosses into Linux only for task panes, never for an ordinary WSL pane. (#3525)
+
+- **A state file the daemon can't read at boot is no longer treated as empty.**
+  When `sessions.json` or `channels.json` and all their backups were on disk
+  but unreadable, the daemon deleted every saved scrollback buffer and could
+  replace the channel snapshot with an empty one. It now keeps the files and
+  the buffers, skips those steps, and logs one line. A first boot with no
+  files still starts empty.
+
+- **The daemon no longer saves over a state file it could not read.** The
+  periodic session snapshot skips its save, a pane's retention restamp is not
+  written, and channel changes are refused for that run instead of replacing
+  the unreadable file with what the daemon happened to hold.
+
+- **The editor tab keeps what you type in Edit mode.** Switching Edit -> View -> Edit used to reset the text, and closing the tab from View dropped it without asking. Edit mode is now a scratch copy kept in the tab, shown in View too. A header chip says it is not saved to disk, Reload asks before discarding it, and closing the tab asks from either mode. Closing its pane (the close-pane shortcut, Fleet's close) or its workspace asks too. Nothing is written to disk.
+
+- After "Continue on <account>" or "Switch open panes", a bash or zsh pane (WSL included) stays on the new account. A `claude` typed there later no longer starts on the old one.
+
+- "Switch open panes" counts a pane whose conversation is not known yet as skipped, with its reason, instead of failed.
+
+- A pane resized right after its program wrote a control in the middle of an escape sequence (a line feed before a title change, for example) is no longer restored with that line feed applied after the resize instead of before it.
+
+- **Moving a workspace into a folded group keeps the group folded.** "Move to
+  group" used to unfold the target group; now the group keeps the open or
+  folded state you gave it, and its header count shows the row arrived (#3273).
+
+- After a pane narrowed with text above the cursor, a restored session no longer moves the cursor to the top-left corner when a program restores a cursor position it never saved.
+
+- **Chat sends and queued messages wait while Claude's session survey is up.**
+  Before, a message sent from the chat view, or a queued or scheduled one, was
+  typed under Claude Code's "How is Claude doing this session?" survey, and a
+  message starting with a digit answered it. (#3541)
+
+- **Reading a pane's text no longer waits behind other panes while many of them write at full speed.** Each read used to parse the pane's whole buffer in a queue shared by every pane, so with 20 busy panes a 100-row read took about 4 s (12 s at p95). A read now parses only the newest output when that gives the same rows, falling back to the whole buffer otherwise, and a long parse gives way to other work more often. The same read now takes about 50 ms. A 5000-row read under that load is still slow, about 9 s, because of the size of its reply. Reads that gate an action still read the whole buffer. (#3542)
+
+- **A pane whose folder is gone says so.** A terminal whose folder no longer
+  exists still opens in your home folder, but now shows a toast once, naming
+  the missing folder. This covers new panes and splits, restored panes, and
+  panes the daemon brings back after a restart. Before, nothing on screen said
+  why the pane was in home. (#3544)
+
+- **Multi Task takes a `/mnt/<drive>/…` repository on Windows.** A WSL-form
+  path such as `/mnt/d/src/project` now runs on `D:\src\project` when that
+  folder exists. When it does not, the dialog gives the reason. Either way,
+  main logs the outcome. (#3544)
+
+- **Closing a pane group no longer leaves per-pane state behind.** Closing a branch of several panes now clears each pane's notification ring, split-cwd seed and zoom, not only the top pane's. (#3553)
+
+- **The Files plugin's layout buttons show what they do.** The one, two and
+  three panel buttons drew separate tall boxes that looked like broken
+  characters. Each now draws a small window split into that many panels.
+
+- The terminal scrollbar is the thin themed bar again: xterm 6.1 renamed its scrollbar classes, so the styling had stopped applying and terminals showed a wide auto-hiding bar. It now stays visible while a pane has scrollback, and is not drawn over an empty shell or a full-screen program such as vim.
+
 ## [4.17.0] — 2026-11-20
 
 ### Added

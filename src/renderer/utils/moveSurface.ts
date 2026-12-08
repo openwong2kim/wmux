@@ -89,14 +89,16 @@ function sourcePaneId(workspaceId: string, surfaceId: string): string | null {
 }
 
 /**
- * Move a tab, with the browser policies of the panes involved, and toast the
- * reason when the store refuses (a no-op is silent: nothing to explain).
+ * Read the browser policies a move needs (the source pane's and, for a pane
+ * target, the destination's), with no side effects. Fail-safe: a policy that
+ * cannot be read counts as locked (see unknownPolicy). The tab menu and the
+ * surface.move RPC both go through this.
  */
-export async function requestMoveSurface(
+export async function resolveMoveContext(
   workspaceId: string,
   surfaceId: string,
   target: MoveTarget,
-): Promise<MoveResult> {
+): Promise<MoveContext> {
   const paneIds = new Set<string>();
   const src = sourcePaneId(workspaceId, surfaceId);
   if (src) paneIds.add(src);
@@ -107,17 +109,38 @@ export async function requestMoveSurface(
   await Promise.all([...paneIds].map(async (id) => {
     policies[id] = await readPolicy(workspaceId, id);
   }));
+  return { policies };
+}
 
+/**
+ * Explain a refusal. A policy-locked refusal that rests on a policy that could
+ * not be read must not claim protection is on: it says it could not be checked.
+ */
+export function moveRefusalText(
+  reason: MoveRefusal,
+  ctx: MoveContext,
+  t: (key: TranslationKey) => string = translate,
+): string {
+  const unknown = reason === 'policy-locked'
+    && Object.values(ctx.policies ?? {}).some((p) => p?.profileId.startsWith(UNKNOWN_POLICY_PREFIX));
+  return unknown ? t('pane.moveRefused.policyUnknown') : moveRefusalMessage(reason, t);
+}
+
+/**
+ * Move a tab, with the browser policies of the panes involved, and toast the
+ * reason when the store refuses (a no-op is silent: nothing to explain).
+ */
+export async function requestMoveSurface(
+  workspaceId: string,
+  surfaceId: string,
+  target: MoveTarget,
+): Promise<MoveResult> {
+  const ctx = await resolveMoveContext(workspaceId, surfaceId, target);
   // The store re-checks everything against the state as it is NOW, so a
   // layout that changed while the policies were read is handled there.
-  const result = useStore.getState().moveSurface(workspaceId, surfaceId, target, { policies });
+  const result = useStore.getState().moveSurface(workspaceId, surfaceId, target, ctx);
   if (!result.ok && result.reason !== 'no-op') {
-    // A policy-locked refusal that rests on a policy we could not read must
-    // not claim protection is on: say it could not be checked.
-    const unknown = result.reason === 'policy-locked'
-      && Object.values(policies).some((p) => p?.profileId.startsWith(UNKNOWN_POLICY_PREFIX));
-    const message = unknown ? translate('pane.moveRefused.policyUnknown') : moveRefusalMessage(result.reason);
-    useStore.getState().pushToast({ level: 'warn', message });
+    useStore.getState().pushToast({ level: 'warn', message: moveRefusalText(result.reason, ctx) });
   }
   return result;
 }

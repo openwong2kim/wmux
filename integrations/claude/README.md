@@ -65,15 +65,14 @@ of your own beside wmux's, `--remove` — and every re-install, including the
 bridge refresh above — takes out only the wmux command and leaves your group,
 its matcher, and your commands exactly where they are (#1008).
 
-### The native hook runner (macOS, Linux)
+### The native hook runner
 
 Where the app ships `wmux-native`, `setup-hooks` (and the Settings Install and
 Update buttons) copy it to `~/.wmux/hooks/wmux-claude-hook`, run its
 `--self-test`, and only once that prints this build's protocol and the pin of
 this build's bridge write the entries as `"<copy>" "<bridge>" <Event>`.
 Otherwise the entries stay `node "<bridge>" <Event>`. The copy is the bridge
-ported to Rust, so a hook no longer pays node's startup. Windows keeps the node
-form. At boot the app refreshes the copy (never settings.json), right after the
+ported to Rust, so a hook no longer pays node's startup. At boot the app refreshes the copy (never settings.json), right after the
 bridge. `wmux setup-hooks --status` and `wmux doctor` say which form runs, and
 why.
 
@@ -87,6 +86,17 @@ To go back to node:
   wmux's CLI changes this.
 - A wmux from before the native runner reads the native entries as its own:
   its `setup-hooks` writes them back as node, and its `--remove` removes them.
+
+On Windows the copy is `~/.wmux/hooks/wmux-claude-hook.exe`, and the entries
+are exec form, `{"command": "<copy>", "args": ["<bridge>", "<Event>"]}`, which
+Claude Code starts without a shell. A shell line cannot begin with the quoted
+copy there: without Git Bash, Claude Code runs hooks through PowerShell, which
+reads a leading quoted token as a string (#1882). Exec form needs Claude Code
+2.1.139 or later, so while an older one is installed the entries stay on node.
+A wmux from before this form does not read exec-form entries as its own, so
+before going back to one on Windows, run `wmux setup-hooks --runtime node`:
+otherwise the older build's `setup-hooks` adds node entries beside them and
+each hook runs twice.
 
 `--reprobe` runs the self-test again for a build already judged, and
 `--native-from <path>` copies another build (a checkout's

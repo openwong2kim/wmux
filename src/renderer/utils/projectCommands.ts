@@ -7,7 +7,8 @@
 // palette/sidebar item rendered before a trust revocation can't still execute.
 
 import { useStore } from '../stores';
-import { withDefaultShell, withWorkspaceProfile, withRoleBinding } from './ptyCreateOptions';
+import { withWorkspaceProfile, withRoleBinding } from './ptyCreateOptions';
+import { readWorkspaceShellCatalog, withPaneShellFrom } from './paneShell';
 import { probeProjectConfig } from './projectConfigProbe';
 import type { WmuxProjectCommand } from '../../shared/wmuxProjectConfig';
 import { isShadowWorkspaceId } from '../../shared/pcRail';
@@ -25,7 +26,15 @@ export async function runProjectCommand(
   // cached store entry only ever holds approved bytes, but if the file was
   // edited since approval the probe demotes to 'stale' and we refuse here —
   // matching the dialog/badge the user will see.
-  const probed = await probeProjectConfig(workspaceId);
+  // The workspace shell's catalog is read alongside, so nothing awaits
+  // between the trust checks below and the spawn. It was read for the shell
+  // the profile named then; a profile whose shell changed during the probe
+  // gets no catalog, so the run takes the default shell (withPaneShellFrom).
+  const profileAtRead = useStore.getState().workspaces.find((w) => w.id === workspaceId)?.profile;
+  const [catalogAtRead, probed] = await Promise.all([
+    readWorkspaceShellCatalog(profileAtRead),
+    probeProjectConfig(workspaceId),
+  ]);
   if (probed && probed.trust !== 'trusted') {
     useStore.getState().pushToast({
       level: 'warn',
@@ -55,7 +64,7 @@ export async function runProjectCommand(
     const created = await window.electronAPI.pty.create(
       withRoleBinding(
         withWorkspaceProfile(
-          withDefaultShell(
+          withPaneShellFrom(
             {
               workspaceId,
               cwd: project.root,
@@ -64,7 +73,9 @@ export async function runProjectCommand(
               // from agent panes" off (#3050).
               spawnKind: 'exec',
             },
+            ws.profile,
             state.defaultShell,
+            ws.profile?.shell === profileAtRead?.shell && ws.profile?.wslDistro === profileAtRead?.wslDistro ? catalogAtRead : null,
           ),
           ws.profile,
         ),

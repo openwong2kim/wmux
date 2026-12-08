@@ -26,10 +26,10 @@ describe('scrollback restore — chain instrumentation', () => {
   const sessionPipeSrc = readSourceText(sessionPipePath);
 
   it('logs recovery .buf bytes adjacent to the read so the size matches what becomes scrollbackData', () => {
-    // The log must come AFTER the readFileSync that produced scrollbackData
+    // The log must come AFTER the read that produced scrollbackData
     // and BEFORE the createSession call that consumes it — otherwise the
     // bytes we print are not the bytes we hand off.
-    const readMatch = daemonIndexSrc.indexOf("fs.readFileSync(session.bufferDumpPath)");
+    const readMatch = daemonIndexSrc.indexOf("readBufferDump(session.bufferDumpPath)");
     expect(readMatch).toBeGreaterThan(0);
 
     const recoveryLogMatch = daemonIndexSrc.indexOf("[recovery] session");

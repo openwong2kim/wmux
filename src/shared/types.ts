@@ -11,9 +11,10 @@ import type { OrchestratorRoleBindings } from './orchestratorRole';
 import type { PcRailPersisted } from './pcRail';
 import type { SleepPreventionMode } from './sleepPrevention';
 import type { StarPromptState } from './starPrompt';
-import type { AgentSignalKind } from './hooks/signal-types';
+import type { AgentSignalKind, TurnStopper } from './hooks/signal-types';
 import type { DeadPaneRecovery } from './ptyRecovery';
 import type { ShellPromptSignal } from './shellPrompt';
+import type { ChatV2Agent } from './chatv2/ipc';
 import type { WorkspaceCompany } from './company';
 
 /** BYOB M0 — which runtime serves as a workspace's orchestrator brain.
@@ -276,6 +277,18 @@ export interface WorkspaceProfile {
   /** New terminals in this workspace start opted into the worker fence
    *  (Surface.workerFence). Off when absent. */
   fenceAgents?: boolean;
+  /**
+   * Shell for new terminals in this workspace: a path the app's shell
+   * detection reports (shell:list). Absent = the global default shell. A
+   * value no longer detected falls back to the global default with a notice
+   * (renderer utils/paneShell.ts); main still applies its shell allowlist.
+   */
+  shell?: string;
+  /**
+   * With a WSL `shell`: the distribution new terminals boot (a name from
+   * shell:wsl-distros). Absent = the Terminal › WSL distribution setting.
+   */
+  wslDistro?: string;
 }
 
 // Validation caps — enforced by shared/workspaceProfile.ts.
@@ -284,6 +297,7 @@ export const WORKSPACE_PROFILE_ENV_KEY_MAX = 128;
 export const WORKSPACE_PROFILE_ENV_VALUE_MAX = 8192;
 export const WORKSPACE_PROFILE_COMMAND_MAX = 4096;
 export const WORKSPACE_PROFILE_STARTUP_CWD_MAX = 1024;
+export const WORKSPACE_PROFILE_SHELL_MAX = 1024;
 
 // === Workspace: a named collection of panes ===
 export interface Workspace {
@@ -584,6 +598,13 @@ export interface MetadataUpdatePayload {
    */
   subagents?: number;
   /**
+   * #3275 — the chat-v2 agent whose chat holds this pane, or '' once none does
+   * (closed, handed off). Published by the daemon's chat host (chatv2/paneState):
+   * while set, the pane's anchor shell idling at its prompt is not "the agent
+   * left", and its tab is named for the agent. Per-ptyId only, like `subagents`.
+   */
+  chatHolds?: ChatV2Agent | '';
+  /**
    * A pane with no agent whose command waits on stdin (daemon/shellPrompt):
    * the prompt, or null to clear. Per-ptyId only, like `subagents`. A `secret`
    * carries no question.
@@ -628,6 +649,12 @@ export interface MetadataUpdatePayload {
    * both; a plain idle still only ends the latch.
    */
   settled?: boolean;
+  /**
+   * With a settle that ended an interrupted turn: who stopped it, from Claude
+   * Code's `Interrupt` hook (2.1.335+). The Fleet row says it instead of a
+   * finished turn; any later status other than idle clears it.
+   */
+  stoppedBy?: TurnStopper;
   /** Daemon-owned agent turn; excludes boot paints and bare shell submissions. */
   daemonTurnOpen?: boolean;
   /** The daemon reads the pane's Claude turn as stuck: no progress since this time. Null clears it. */
@@ -887,6 +914,13 @@ export type FleetLayout = 'list' | 'board';
 
 /** How the Fleet list groups the rows below Needs you: by status (default) or by device. */
 export type FleetGroupBy = 'status' | 'device';
+
+/** Per-agent prompt-cache lifetime overrides in minutes (0 = unknown). An
+ *  agent missing here uses Fleet's documented default, if it has one. */
+export type PromptCacheTtlMinutes = Partial<Record<AgentSlug, number>>;
+
+/** Upper bound of a prompt-cache lifetime setting, in minutes (a day). */
+export const PROMPT_CACHE_TTL_MAX_MINUTES = 1440;
 
 /** One app window's slice of the session. A workspace belongs to exactly one
  *  window. Bounds live in window-state.json, not here. */
@@ -1161,6 +1195,8 @@ export interface SessionData {
   fleetLayout?: FleetLayout;
   /** How the Fleet list groups its rows: by status (default) or by device. */
   fleetGroupBy?: FleetGroupBy;
+  /** Prompt-cache lifetime overrides that order Fleet's Needs you rows. */
+  promptCacheTtlMinutes?: PromptCacheTtlMinutes;
   /** Categories whose surface actions are suppressed (#516). */
   mutedNotificationCategories?: NotificationCategory[];
   customKeybindings?: CustomKeybinding[];

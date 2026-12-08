@@ -13,7 +13,7 @@ export const PLUGIN_MANAGEMENT_IPC = {
  * over it, notifications carrying it, or screenshots. A plugin declaring none
  * of them cannot read terminal content.
  */
-export const TERMINAL_CONTENT_CAPABILITIES: readonly string[] = ['terminal.read', 'pane.search', 'notifications.read', 'computer.observe'];
+export const TERMINAL_CONTENT_CAPABILITIES: readonly string[] = ['terminal.read', 'pane.search', 'notifications.read', 'computer.observe', 'history.read'];
 
 /** Glyphs a catalog entry may name for its rail item and Plugins page tile. */
 export type UiPluginGlyph = 'office' | 'pulse' | 'files';
@@ -67,7 +67,7 @@ export const UI_PLUGIN_CATALOG = [{
   readme: 'https://github.com/openwong2kim/wmux/blob/main/examples/plugins/commander/README.md',
   publisher: 'wmux',
   license: 'MIT',
-  version: '1.0.1',
+  version: '1.0.2',
   files: ['manifest.json', 'index.html', 'commander.js', 'README.md', 'LICENSE'],
 }] as const;
 

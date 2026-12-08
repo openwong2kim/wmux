@@ -75,4 +75,26 @@ describe('openGithubLoginTab', () => {
     expect(await openGithubLoginTab('t')).toBe(false);
     expect(create).not.toHaveBeenCalled();
   });
+
+  it('on Windows the workspace shell decides: a WSL one shows the command, a native one opens the tab', async () => {
+    const api = (window as unknown as { electronAPI: { platform: string; shell?: unknown } }).electronAPI;
+    api.platform = 'win32';
+    const PWSH = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+    const WSL = 'C:\\Windows\\System32\\wsl.exe';
+    api.shell = { list: vi.fn(async () => [{ name: 'PowerShell 7', path: PWSH }, { name: 'WSL', path: WSL }]), wslDistros: vi.fn(async () => ['Test']) };
+    const withProfile = (profile: Workspace['profile']) => act(() => useStore.setState({ workspaces: [{ ...ws(), profile }] } as never));
+
+    withProfile({ shell: WSL, wslDistro: 'Test' });
+    expect(await openGithubLoginTab('t')).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+
+    // A WSL global default no longer stops a workspace that runs PowerShell.
+    act(() => useStore.setState({ defaultShell: WSL } as never));
+    withProfile({ shell: PWSH });
+    const opened = openGithubLoginTab('t');
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+    expect(create.mock.calls[0][0]).toMatchObject({ shell: PWSH, initialCommand: 'gh auth login --web' });
+    release?.();
+    await opened;
+  });
 });

@@ -240,6 +240,11 @@ export const CHATV2_BLOCK_ID = /^[0-9]{1,15}\.[0-9]{1,6}$/;
 export type ChatV2Agent = Extract<HarnessId, 'claude' | 'codex'>;
 export const CHATV2_AGENTS: readonly ChatV2Agent[] = ['claude', 'codex'];
 
+/** An agent chat v2 drives (CHATV2_AGENTS), for values from the wire. */
+export function isChatV2Agent(value: unknown): value is ChatV2Agent {
+  return (CHATV2_AGENTS as readonly unknown[]).includes(value);
+}
+
 /**
  * What each chat-v2 agent can do, read by the host and the composer: a
  * capability on the agent's row, not a branch on its slug (#1904).
@@ -414,6 +419,8 @@ export type ChatV2ErrorCode =
 export interface ChatV2Error {
   code: ChatV2ErrorCode;
   message: string;
+  /** `fromTerminal`: the pane that holds the conversation, so the view can name it and focus it. */
+  holderPaneId?: string;
 }
 
 /** Success carries `ok: true` plus the method's fields; failure carries one error. */

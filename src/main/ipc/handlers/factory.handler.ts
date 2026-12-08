@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import { dialog, ipcMain, nativeImage, type BrowserWindow, type OpenDialogOptions } from 'electron';
 import { IPC } from '../../../shared/constants';
-import { BOT_ID_RE, HERMES_BOT_ENGINE, MY_HERMES_DEFAULT_PROFILE, isCoordinatorBot, myHermesEngine, ownHermesProfile, type BotProfile, type BotStatus } from '../../../shared/bot';
+import { BOT_EVENT, BOT_ID_RE, HERMES_BOT_ENGINE, MY_HERMES_DEFAULT_PROFILE, isCoordinatorBot, myHermesEngine, ownHermesProfile, type BotProfile, type BotStatus } from '../../../shared/bot';
 import { wrapHandler } from '../wrapHandler';
 import { getBotStore } from '../../factory/botStore';
 import { getBotRuntime, type BotRuntime } from '../../factory/BotRuntime';
@@ -35,6 +35,9 @@ import type {
 import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
 import { BOT_AVATAR_EXTENSIONS, pickBotAvatar, type BotAvatarPickerDeps } from '../../factory/botAvatar';
 import { isMainWindowSender } from '../mainWindowSender';
+import { createBotPackageHandlers } from './botPackage.handler';
+import { createLookAroundHandlers } from './lookAround.handler';
+import { createInboxHandlers } from './inbox.handler';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import { applyTaskToCheckout, getTaskApplyPorts, type TaskApplyPorts } from '../../factory/taskApply';
 import { cleanTaskFolders, getTaskFolderPorts, taskFolderUsage } from '../../factory/taskFolderCleanup';
@@ -422,11 +425,29 @@ function greetAddedBot(bot: BotProfile): void {
   if (greetNewBot(bot, queue ? (input) => queue.enqueue(input) : null)) getBotRuntime()?.kick();
 }
 
-/** FACTORY_BOT_CREATE's body: the sender check, the store's create, then the
- *  new bot's greeting wake. */
+/** A bot just added from a recipe: its template skills offered as proposals
+ *  (skill.rpc.ts offerTemplateSkills). Best effort: the bot exists either
+ *  way. Only this handler offers them, so only the owner's Add bot does. */
+async function offerAddedBotSkills(bot: BotProfile, getWindow: () => BrowserWindow | null): Promise<void> {
+  try {
+    const [{ offerTemplateSkills }, { getBotSkillStore }, { getApprovalService }] = await Promise.all([
+      import('../../pipe/handlers/skill.rpc'), import('../../factory/botSkills'), import('../../factory/approvals'),
+    ]);
+    const emit = (payload: Parameters<Parameters<typeof offerTemplateSkills>[0]['emit']>[0]): void => {
+      const win = getWindow();
+      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
+    };
+    offerTemplateSkills({ store: getBotSkillStore, approvals: getApprovalService, emit }, { botId: bot.id, workspaceId: bot.workspaceId }, bot.recipe);
+  } catch (err) {
+    console.warn(`[factory] template skills not offered to ${bot.id}: ${String(err)}`);
+  }
+}
+
+/** FACTORY_BOT_CREATE's body: the sender check, the store's create, the
+ *  recipe's template skills offered, then the new bot's greeting wake. */
 export function factoryBotCreateHandler(
   getWindow: () => BrowserWindow | null,
-  deps: BotRepoDeps & MyHermesHandlerDeps & { store?: typeof getBotStore; greet?: (bot: BotProfile) => void } = {},
+  deps: BotRepoDeps & MyHermesHandlerDeps & { store?: typeof getBotStore; greet?: (bot: BotProfile) => void; offerSkills?: (bot: BotProfile) => Promise<void> } = {},
 ): (e: { sender?: unknown; senderFrame?: unknown }, req: unknown) => Promise<FactoryBotCreateResult> {
   return async (e, req) => {
     if (!isMainWindowSender(e, getWindow())) return NOT_OPERATOR;
@@ -444,7 +465,16 @@ export function factoryBotCreateHandler(
       }
     }
     const r = await createBotFromFolder(store, req, deps);
-    if (r.ok) (deps.greet ?? greetAddedBot)(r.bot);
+    if (r.ok) {
+      if (r.bot.recipe) {
+        try {
+          await (deps.offerSkills ?? ((bot: BotProfile) => offerAddedBotSkills(bot, getWindow)))(r.bot);
+        } catch (err) {
+          console.warn(`[factory] template skills not offered to ${r.bot.id}: ${String(err)}`);
+        }
+      }
+      (deps.greet ?? greetAddedBot)(r.bot);
+    }
     return r;
   };
 }
@@ -658,6 +688,18 @@ export function registerFactoryHandlers(
     IPC.FACTORY_SETTINGS_SET,
     IPC.FACTORY_BOT_CREATE,
     IPC.FACTORY_BOT_CREATE_TEAM,
+    IPC.FACTORY_BOT_EXPORT_PREVIEW,
+    IPC.FACTORY_BOT_EXPORT,
+    IPC.FACTORY_BOT_IMPORT_PICK,
+    IPC.FACTORY_BOT_IMPORT,
+    IPC.FACTORY_LOOK_VIEW,
+    IPC.FACTORY_LOOK_SET,
+    IPC.FACTORY_LOOK_NOW,
+    IPC.FACTORY_LOOK_DISMISS,
+    IPC.FACTORY_LOOK_START,
+    IPC.FACTORY_LOOK_CLEAR_DRAFT,
+    IPC.INBOX_LIST,
+    IPC.INBOX_MARK,
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
@@ -709,6 +751,24 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_CREATE, wrapHandler(IPC.FACTORY_BOT_CREATE, factoryBotCreateHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_CREATE_TEAM, wrapHandler(IPC.FACTORY_BOT_CREATE_TEAM, factoryBotCreateTeamHandler(getWindow)));
+
+  const pkg = createBotPackageHandlers(getWindow);
+  ipcMain.handle(IPC.FACTORY_BOT_EXPORT_PREVIEW, wrapHandler(IPC.FACTORY_BOT_EXPORT_PREVIEW, pkg.exportPreview));
+  ipcMain.handle(IPC.FACTORY_BOT_EXPORT, wrapHandler(IPC.FACTORY_BOT_EXPORT, pkg.exportBot));
+  ipcMain.handle(IPC.FACTORY_BOT_IMPORT_PICK, wrapHandler(IPC.FACTORY_BOT_IMPORT_PICK, pkg.importPick));
+  ipcMain.handle(IPC.FACTORY_BOT_IMPORT, wrapHandler(IPC.FACTORY_BOT_IMPORT, pkg.importBot));
+
+  const look = createLookAroundHandlers(getWindow);
+  ipcMain.handle(IPC.FACTORY_LOOK_VIEW, wrapHandler(IPC.FACTORY_LOOK_VIEW, look.view));
+  ipcMain.handle(IPC.FACTORY_LOOK_SET, wrapHandler(IPC.FACTORY_LOOK_SET, look.set));
+  ipcMain.handle(IPC.FACTORY_LOOK_NOW, wrapHandler(IPC.FACTORY_LOOK_NOW, look.lookNow));
+  ipcMain.handle(IPC.FACTORY_LOOK_DISMISS, wrapHandler(IPC.FACTORY_LOOK_DISMISS, look.dismiss));
+  ipcMain.handle(IPC.FACTORY_LOOK_START, wrapHandler(IPC.FACTORY_LOOK_START, look.start));
+  ipcMain.handle(IPC.FACTORY_LOOK_CLEAR_DRAFT, wrapHandler(IPC.FACTORY_LOOK_CLEAR_DRAFT, look.clearDraft));
+
+  const inbox = createInboxHandlers(getWindow);
+  ipcMain.handle(IPC.INBOX_LIST, wrapHandler(IPC.INBOX_LIST, inbox.list));
+  ipcMain.handle(IPC.INBOX_MARK, wrapHandler(IPC.INBOX_MARK, inbox.mark));
 
   ipcMain.handle(IPC.FACTORY_BOT_PICK_AVATAR, wrapHandler(IPC.FACTORY_BOT_PICK_AVATAR, factoryBotPickAvatarHandler(getWindow)));
 

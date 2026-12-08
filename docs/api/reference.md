@@ -7,7 +7,7 @@
 
 # wmux API Reference (generated)
 
-> **Generated from wmux v4.17.0 sources.** This file is produced by
+> **Generated from wmux v4.18.0 sources.** This file is produced by
 > `scripts/gen-api-reference.mjs` directly from the code — it lists every
 > RPC method, event type, required capability, and the key event-bus
 > constants exactly as the running daemon sees them. For the hand-curated
@@ -26,7 +26,7 @@ returns `EPERM`. Wire framing: newline-delimited JSON, one object per line.
 
 ## RPC methods
 
-Total: **335** methods (`ALL_RPC_METHODS` in
+Total: **343** methods (`ALL_RPC_METHODS` in
 `src/shared/rpc.ts`). Capability and risk class are read from
 `src/main/mcp/methodCapabilityMap.ts`:
 
@@ -56,6 +56,7 @@ Total: **335** methods (`ALL_RPC_METHODS` in
 | `surface.new` | `wmux.internal` |  |
 | `surface.focus` | `wmux.internal` |  |
 | `surface.close` | `wmux.internal` |  |
+| `surface.move` | `pane.create` | `pane-lifecycle` |
 
 ### `pane`
 
@@ -393,9 +394,15 @@ Total: **335** methods (`ALL_RPC_METHODS` in
 | `task.fanout.bringBack` | `a2a.execute` | `a2a` |
 | `ledger.list` | `ledger.read` | `a2a` |
 | `ledger.update` | `ledger.write` | `a2a` |
+| `lease.claim` | `lease.write` | `a2a` |
+| `lease.release` | `lease.write` | `a2a` |
+| `lease.list` | `lease.read` | `a2a` |
+| `history.search` | `history.read` | `agent-state` |
 | `verify.recordVerdict` | `wmux.internal` |  |
 | `fact.poll` | `wmux.internal` |  |
 | `fact.emit` | `wmux.internal` |  |
+| `access.list` | `wmux.internal` |  |
+| `access.decide` | `wmux.internal` |  |
 | `bot.list` | `wmux.internal` |  |
 | `bot.create` | `wmux.internal` |  |
 | `bot.update` | `wmux.internal` |  |
@@ -443,6 +450,7 @@ Total: **335** methods (`ALL_RPC_METHODS` in
 | `skill.propose` | `wmux.internal` |  |
 | `skill.read` | `wmux.internal` |  |
 | `memory.update` | `wmux.internal` |  |
+| `look.suggest` | `wmux.internal` |  |
 | `task.gate.run` | `task.write` | `a2a` |
 | `task.gate.cancel` | `task.write` | `a2a` |
 | `task.adopt` | `task.write` | `a2a` |

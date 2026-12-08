@@ -756,6 +756,119 @@ const BORROWED_SOURCES = [
       'wmux file: src/shared/claudeConfigLock.ts (it carries a header naming its\n' +
       'source).',
   },
+  {
+    name: 'Orca',
+    license: 'MIT License',
+    repo: 'https://github.com/stablyai/orca',
+    copyright: 'Copyright (c) 2026 Lovecast Inc.',
+    what:
+      'Ideas reimplemented in wmux: rebuilding the terminal glyph atlas at wake\n' +
+      'and visibility boundaries, a 30-minute staleness window for hook-reported\n' +
+      'agent status, a larger write budget for a visible pane\'s queued output,\n' +
+      'settings search that matches words typed in another language, icon tabs\n' +
+      'in the deck header, and quiet navigation for task records.\n' +
+      '\n' +
+      'Adapted from its source at commit 0d01757c8:\n' +
+      '- From src/shared/bots/bot-access-reach.ts and\n' +
+      '  src/shared/bots/bot-access-copy.ts: what a bot reaches as ordered,\n' +
+      '  typed lines, a confirm with a tone, advice as a list of fixes, a copy\n' +
+      '  id per line, and counting what cannot be read as reaching far.\n' +
+      '  Retargeted onto connections ticked for a bot. wmux file:\n' +
+      '  src/shared/botReach.ts (it carries a header naming its source).\n' +
+      '- From src/shared/bots/bot-templates.ts and\n' +
+      '  src/shared/bots/bot-template-catalog/*.ts: thirteen of its bot\n' +
+      '  templates, retargeted as read-and-report recipes with the template\n' +
+      '  skills that suit each. wmux files: src/shared/botRecipes.ts, and the\n' +
+      '  recipe text in src/renderer/i18n/locales/en.ts, ko.ts, pl.ts and\n' +
+      '  zh.ts (the Korean, Polish and Chinese written for wmux).\n' +
+      '- From src/main/bots/bot-template-skills/*.ts: nine of its template\n' +
+      '  skills, reworded so that anything written or sent is drafted in the\n' +
+      '  chat. wmux file: src/shared/botTemplateSkills.ts.\n' +
+      '- From src/shared/bots/bot-access-reach.ts and\n' +
+      '  src/shared/bots/bot-access-copy.ts: the access confirm\'s layout (what\n' +
+      '  is reached as short rows under one warning line), its advice block\n' +
+      '  and the style of its words, retargeted onto the confirm a connection\n' +
+      '  tick shows; the colour tones were not taken. wmux file:\n' +
+      '  src/renderer/components/Bots/BotReachConfirm.tsx.\n' +
+      '- From src/shared/automation-google-triggers.ts: the Gmail and Calendar\n' +
+      '  rule shape and its filter limits, held as a bot\'s own rules. wmux\n' +
+      '  file: src/shared/googleTriggers.ts (it carries a header naming its\n' +
+      '  source).\n' +
+      '- From src/shared/bots/bot-tidy-up.ts, src/main/bots/bot-memory-tidy-up.ts,\n' +
+      '  src/main/bots/bot-memory-ops.ts and src/main/bots/bot-memory-record.ts:\n' +
+      '  the nightly memory tidy-up: a night window with a per-bot offset from\n' +
+      '  a hash of its id and one catch-up, an idle gate, merge and remove ops\n' +
+      '  with no add, a cap on what leaves, a newer edit winning over the run,\n' +
+      '  one undo row per run reverting only what nothing later changed, and\n' +
+      '  auto-off after repeated failures. Retargeted onto a bot\'s single notes\n' +
+      '  file, read alone. wmux files: src/shared/botMemoryTidy.ts and\n' +
+      '  src/main/factory/botMemoryTidyRun.ts.\n' +
+      '- From src/main/bots/bot-memory-salvage.ts and\n' +
+      '  src/main/bots/bot-memory-salvage-store.ts: the patterns that tell a\n' +
+      '  note of the owner deciding, so the tidy-up leaves it, and a record of\n' +
+      '  the notes taken out, kept by main beside the notes and never written\n' +
+      '  over when it cannot be read. Retargeted onto the notes a tidy-up or\n' +
+      '  the bot itself removes, which the bot can read back and the owner\'s\n' +
+      '  removals purge. wmux files: src/shared/botMemoryOwnerDecision.ts and\n' +
+      '  src/main/factory/botMemoryRemoved.ts.\n' +
+      '- From src/main/bots/bot-memory-history.ts,\n' +
+      '  src/main/bots/bot-memory-record.ts and\n' +
+      '  src/shared/bots/bot-memory-history.ts: a history of every change to a\n' +
+      '  bot\'s notes, one row per change with who made it, kept by main\n' +
+      '  beside the notes for a limited time and deleted with the bot, and the\n' +
+      '  owner\'s Undo of one row, which leaves alone what a later change\n' +
+      '  touched. Retargeted onto rows that name notes by hash only, with the\n' +
+      '  text read back from the notes and the removed notes. wmux file:\n' +
+      '  src/main/factory/botMemoryHistory.ts.\n' +
+      '- From src/renderer/src/components/settings/bots/BotMemoryHistory.tsx\n' +
+      '  and src/shared/bots/bot-memory-history-copy.ts: the history list of a\n' +
+      '  bot\'s notes, grouped by day, each change worded by what it did and\n' +
+      '  who made it. Retargeted onto a dialog where the owner selects one\n' +
+      '  change and undoes it from the footer. wmux file:\n' +
+      '  src/renderer/components/Bots/BotMemoryHistory.tsx.\n' +
+      '- From src/renderer/src/components/bots/use-bot-tidy-up.ts and\n' +
+      '  src/shared/bots/bot-memory-history-copy.ts: the review of a tidy-up\n' +
+      '  (its changes, Undo, focus on Done) and the style of its words. wmux\n' +
+      '  file: src/renderer/components/Bots/BotMemoryTidy.tsx.\n' +
+      '- From src/shared/bots/bot-access-request.ts: how granting a request\n' +
+      '  changes who can ask a bot, with its outcomes (added, already listed,\n' +
+      '  full), retargeted onto forge identities per repository. wmux file:\n' +
+      '  src/shared/botAskers.ts (it carries a header naming its source).\n' +
+      '- From src/shared/bots/bot-text-scan.ts: the scan of bot text for keys,\n' +
+      '  a download piped into a shell, sudo, curl sending a local file and\n' +
+      '  hidden characters, with only a key refusing. wmux file:\n' +
+      '  src/shared/botTextScan.ts.\n' +
+      '- From src/shared/bots/bot-package.ts,\n' +
+      '  src/main/bots/sharing/bot-package-export.ts and\n' +
+      '  src/main/bots/bot-package-apply.ts: a bot as one versioned package with\n' +
+      '  every part declared, unknown root and bot keys dropped and listed,\n' +
+      '  unknown engine keys dropped, a key refusing\n' +
+      '  the export, the file read back before it is kept, and a bot added from\n' +
+      '  one arriving with nothing attached and its automations off.\n' +
+      '  Retargeted onto one JSON file. wmux files: src/shared/botPackage.ts and\n' +
+      '  src/main/factory/botPackage.ts.\n' +
+      '- From src/shared/bots/bot-look-around.ts,\n' +
+      '  src/main/bots/bot-look-around-schedule.ts,\n' +
+      '  src/main/bots/bot-look-around-state.ts and\n' +
+      '  src/main/bots/bot-look-around-policy.ts: a bot that looks around on a\n' +
+      '  schedule of local times, read-only, and leaves at most five suggestions\n' +
+      '  (title, why, ask, link), with dismissals and expiry; what a look may\n' +
+      '  call. Retargeted onto wmux wakes, RpcRouter and the bot tool gate. wmux\n' +
+      '  files: src/shared/botLookAround.ts and src/main/factory/lookAround.ts.\n' +
+      '- From src/renderer/src/components/settings/bots/BotLookAroundSection.tsx\n' +
+      '  and src/renderer/src/components/bots/BotUpNextSection.tsx: the look\n' +
+      '  around settings rows and the suggestion list with Start and Dismiss,\n' +
+      '  redrawn in the wmux bot settings rows and chat foot. wmux file:\n' +
+      '  src/renderer/components/Bots/BotLookAround.tsx.\n' +
+      '- At commit f44bf463 (a later one than above), from\n' +
+      '  src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
+      '  and activity-inbox-entry-state.ts: the activity inbox\'s order (to-dos\n' +
+      '  and unread above read, newest first, each row keeping its group for\n' +
+      '  the visit until its time moves) and its rule that a to-do is answered,\n' +
+      '  never read or cleared. Retargeted onto marks main keeps per item key,\n' +
+      '  with archive and snooze. wmux file: src/shared/inbox.ts (it carries a\n' +
+      '  header naming its source).',
+  },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');
 lines.push('');
@@ -846,16 +959,6 @@ const INSPIRED_BY = [
     repo: 'https://github.com/mosonlab/anneal',
     what: 'A mechanical, model-free merge step and a review that does not see the\n' +
       'earlier review.',
-  },
-  {
-    name: 'Orca',
-    license: 'MIT License',
-    repo: 'https://github.com/stablyai/orca',
-    what: 'Rebuilding the terminal glyph atlas at wake and visibility boundaries, a\n' +
-      '30-minute staleness window for hook-reported agent status, a larger write\n' +
-      'budget for a visible pane\'s queued output, settings search that matches\n' +
-      'words typed in another language, icon tabs in the deck header, and quiet\n' +
-      'navigation for task records.',
   },
   {
     name: 'cmux',

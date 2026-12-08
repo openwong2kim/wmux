@@ -31,11 +31,12 @@ function makeRoot(parent: string, installExe: (app: string) => void, koffi = tru
   nodeFs.mkdirSync(nodePath.join(root, 'bin'));
   nodeFs.writeFileSync(nodePath.join(root, 'bin', 'wmux.cmd'), buildShimCmd());
   installExe(app);
-  // As package.json's build:cli and forge.config.ts ship it.
-  for (const [entry, out] of [['index.ts', 'index.js'], ['consoleStdio.ts', 'consoleStdio.cjs']]) {
+  // As package.json's build:cli and forge.config.ts ship it: index.js is the
+  // compile-cache entry, which loads the CLI bundle wmux-cli.js.
+  for (const [entry, out] of [['compileCacheEntry.ts', 'index.js'], ['index.ts', 'wmux-cli.js'], ['consoleStdio.ts', 'consoleStdio.cjs']]) {
     buildSync({
       entryPoints: [nodePath.join(repo, 'src', 'cli', entry)], bundle: true, platform: 'node', format: 'cjs',
-      outfile: nodePath.join(bundle, out), external: ['koffi'], logLevel: 'silent',
+      outfile: nodePath.join(bundle, out), external: ['koffi', './wmux-cli.js'], logLevel: 'silent',
     });
   }
   if (koffi) {

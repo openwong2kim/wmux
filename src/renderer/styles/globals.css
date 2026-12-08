@@ -727,35 +727,32 @@ select option {
   background: transparent;
 }
 
-/* xterm 6 moved the terminal to a Monaco/VS Code scrollbar that AUTO-HIDES when
-   idle via an INLINE `visibility: hidden` on `.scrollbar` (NOT opacity — that was
-   a red herring), and xterm no longer paints the old `.xterm-viewport` native bar
-   that the `::-webkit-scrollbar` rules above target. Net effect: the terminal had
-   NO visible scrollbar while every other panel showed a persistent one (scrollback
-   itself worked fine). Force the scrollbar always-visible and paint the slider to
-   match the theme so it's consistent with the rest of the UI. */
-.xterm .xterm-scrollable-element > .scrollbar {
-  /* Monaco sets an INLINE `visibility: hidden` on the scrollbar when idle (the
-     real auto-hide mechanism — opacity alone was a red herring). Force it. */
-  visibility: visible !important;
-}
-/* Thin the Monaco bar (default 14px) down to the 6px the rest of the UI uses. */
-.xterm .xterm-scrollable-element > .scrollbar.vertical,
-.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
-  width: 6px !important;
-}
-.xterm .xterm-scrollable-element > .scrollbar.invisible {
+/* xterm 6.1 draws the terminal's scrollbar itself (a Monaco/VS Code bar, 14px
+   wide) instead of the old `.xterm-viewport` native bar that the
+   `::-webkit-scrollbar` rules above target, and it auto-hides that bar when
+   idle by swapping `.xterm-visible` for `.xterm-invisible` (opacity 0). Thin it
+   to the 6px the rest of the UI uses and paint the slider in the same theme
+   colours. xterm also uses `.xterm-invisible` for a bar it does not need, so
+   the bar is kept from auto-hiding only while the pane has scrollback:
+   useTerminal mirrors that as .wmux-has-scrollback on the pane (an empty
+   shell and the alternate buffer of vim, less, htop or Claude Code fullscreen
+   have none). The class names are the ones xterm 6.1 emits
+   (`.xterm-scrollbar`, `.xterm-vertical`, `.xterm-slider`, `.xterm-invisible`);
+   terminalScrollbarCss.test.ts pins them to the installed xterm so a rename
+   cannot silently turn these rules into dead code again. */
+.wmux-has-scrollback .xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-invisible {
   opacity: 1 !important;
   pointer-events: auto !important;
 }
-.xterm .xterm-scrollable-element > .scrollbar > .slider {
-  /* Same colour as the rest of the UI's scrollbar (the ::-webkit-scrollbar above).
-     The real bug was the inline visibility:hidden, NOT the colour. */
-  visibility: visible !important;
+.xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-vertical,
+.xterm .xterm-scrollable-element > .xterm-scrollbar.xterm-vertical > .xterm-slider {
+  width: 6px !important;
+}
+.xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider {
   background: var(--bg-surface) !important;
   border-radius: 3px;
 }
-.xterm .xterm-scrollable-element > .scrollbar > .slider:hover {
+.xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider:hover {
   background: var(--bg-overlay) !important;
 }
 
@@ -777,16 +774,10 @@ select option {
 }
 
 /* Notification ring pulse on inactive panes with unread notifications.
- * 성능: box-shadow 자체를 애니메이션하면 매 프레임 스타일 재계산+리페인트가
- * 발생해 유휴 상태에서도 CPU/GPU를 상시 소모한다(macOS 실측: 렌더러+GPU
- * ~30%). 그림자는 ::before에 정적으로 그리고 opacity만 애니메이션 —
- * 컴포지터 전용이라 메인 스레드 비용이 0이다. ::after는 pane-flash가
- * 선점하고 있어 ::before를 쓴다(두 채널 동시 활성 가능). */
-@keyframes notification-ring-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
+ * The shadow is drawn once on ::before and only its opacity changes, stepped
+ * by the shared status clock (utils/statusBlink.ts) rather than an infinite
+ * animation, which kept the compositor drawing every frame. ::after belongs to
+ * pane-flash, hence ::before (both channels can be on at once). */
 .notification-ring::before {
   content: '';
   position: absolute;
@@ -802,7 +793,9 @@ select option {
   z-index: 40;
   /* Attention ring = warm accent (2-accent grammar: alive/attention is warm). */
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.3);
-  animation: notification-ring-pulse 2s ease-in-out infinite;
+}
+:root[data-status-dim~='slow'] .notification-ring::before {
+  opacity: 0.35;
 }
 
 /* Notification panel slide-in */
@@ -900,16 +893,11 @@ select option {
  * awaiting_input blinks its border (green) while the pane is NOT focused,
  * until the user visits it (paneSlice.surfaceAgentStatus drives the class via
  * Pane.composePaneClassName). */
-/* 성능(2026-07-17): border-color/box-shadow 키프레임은 매 프레임 스타일
- * 재계산+리페인트를 유발한다. 녹색 링을 ::after에 정적으로 그리고 opacity만
- * 깜빡인다(컴포지터 전용, 메인 스레드 비용 0). ::after는 pane-flash와
- * 공유되지만 flash는 500ms 일회성 — 겹치는 순간만 flash가 이기고(뒤 규칙
- * 우선) 끝나면 블링크가 복귀한다. 링이 꺼진 상태에서는 Pane.tsx의 인라인
- * 보더가 그대로 보인다(기존 50% border-color:var(--bg-surface) 상태와 동등). */
-@keyframes pane-complete-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
+/* The green ring is drawn once on ::after and blinks by opacity alone,
+ * stepped by the shared status clock (utils/statusBlink.ts) rather than an
+ * infinite animation. ::after is shared with pane-flash, a 500ms one-shot whose
+ * animation wins while it runs. With the ring off, Pane.tsx's inline border
+ * shows through. */
 .pane-complete-blink::after {
   content: '';
   position: absolute;
@@ -920,7 +908,9 @@ select option {
    * .notification-ring::before for the full stacking rationale. */
   z-index: 40;
   box-shadow: 0 0 0 2px var(--accent-green) inset;
-  animation: pane-complete-blink 1.2s ease-in-out infinite;
+}
+:root[data-status-dim~='fast'] .pane-complete-blink::after {
+  opacity: 0;
 }
 /* pane-flash와 동시 활성 시(공존 지원 — Pane.notificationRing.test) 단일-클래스
  * 규칙끼리는 속성이 병합돼 flash의 background만 남고 blink의 무한 애니메이션이
@@ -940,44 +930,12 @@ select option {
 
 /* Small blinking status dot on a background surface tab whose terminal
  * completed (SurfaceTabs). Opacity-only so it works regardless of dot color. */
-@keyframes tab-status-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.2; }
-}
-.tab-status-blink {
-  animation: tab-status-blink 1.2s ease-in-out infinite;
+:root[data-status-dim~='fast'] .tab-status-blink {
+  opacity: 0.2;
 }
 
-/* Reduced motion: no flashing. Convey completion with a steady green ring /
- * full-opacity dot instead of animation (링은 이제 ::after에 있으므로 거기서
- * 애니메이션만 끄면 정적 링이 남는다). */
-@media (prefers-reduced-motion: reduce) {
-  .pane-complete-blink::after {
-    animation: none;
-    opacity: 1;
-  }
-  .notification-ring::before {
-    animation: none;
-    opacity: 1;
-  }
-  .tab-status-blink {
-    animation: none;
-    opacity: 1;
-  }
-}
-/* Windows: the system animation setting, which the media query misses there (utils/reducedMotion.ts). */
-:root[data-reduced-motion] .pane-complete-blink::after {
-  animation: none;
-  opacity: 1;
-}
-:root[data-reduced-motion] .notification-ring::before {
-  animation: none;
-  opacity: 1;
-}
-:root[data-reduced-motion] .tab-status-blink {
-  animation: none;
-  opacity: 1;
-}
+/* Reduced motion: the status clock never dims (utils/statusBlink.ts), so the
+ * ring, the green ring and the tab dot stay steady and bright. */
 
 /* Forced-colors (Windows high-contrast): the green ring's box-shadow is
  * system-overridden, so fall back to a thicker border to stay visible. */
@@ -985,14 +943,13 @@ select option {
   .pane-complete-blink {
     border-width: 2px !important;
   }
-  .pane-complete-blink::after {
-    animation: none;
-  }
   /* box-shadow는 forced-colors에서 제거되므로 미읽음 링은 outline으로 대체. */
   .notification-ring::before {
-    animation: none;
     outline: 2px solid Highlight;
     outline-offset: 1px;
+  }
+  :root[data-status-dim] .notification-ring::before {
+    opacity: 1;
   }
 }
 
@@ -1101,10 +1058,9 @@ select option {
 
 /* Status dots. Color comes from the inline background (set per status in
  * the component); these classes add the glow channel. */
-/* 성능(2026-07-17): box-shadow 반경을 애니메이션하면 매 프레임 스타일
- * 재계산+리페인트가 발생한다(점 3개만 살아 있어도 유휴 CPU 상시 소모).
- * 글로우는 ::after에 정적 그림자로 그리고 opacity만 숨쉬게 한다(컴포지터
- * 전용). 반경 4→7px 펄스 대신 고정 6px 글로우의 밝기 펄스 — 같은 인상. */
+/* The glow is a fixed shadow on ::after; running and waiting step its opacity
+ * between bright and 0.4 on the shared status clock (utils/statusBlink.ts),
+ * not an infinite animation, which kept the compositor drawing every frame. */
 .sidebar-dot {
   position: relative;
   transition: background-color 150ms ease;
@@ -1118,21 +1074,20 @@ select option {
   opacity: 0;
   transition: opacity 150ms ease;
 }
-@keyframes sidebar-dot-breathe {
-  0%, 100% { opacity: 0.4; }
-  50%      { opacity: 1; }
-}
 .sidebar-dot-running {
   --sidebar-dot-glow: color-mix(in srgb, var(--accent-cursor) 70%, transparent);
-}
-.sidebar-dot-running::after {
-  animation: sidebar-dot-breathe 2s ease-in-out infinite;
 }
 .sidebar-dot-waiting {
   --sidebar-dot-glow: color-mix(in srgb, var(--attention) 70%, transparent);
 }
+.sidebar-dot-running::after,
 .sidebar-dot-waiting::after {
-  animation: sidebar-dot-breathe 1.2s ease-in-out infinite;
+  opacity: 1;
+  transition: none;
+}
+:root[data-status-dim~='slow'] .sidebar-dot-running::after,
+:root[data-status-dim~='fast'] .sidebar-dot-waiting::after {
+  opacity: 0.4;
 }
 .sidebar-dot-error {
   --sidebar-dot-glow: color-mix(in srgb, var(--accent-red) 70%, transparent);
@@ -1151,30 +1106,12 @@ select option {
   background-color: transparent;
   border: 1.5px solid var(--accent-cursor);
 }
-/* Reduced motion: 숨쉬기 대신 정적 글로우로 상태만 전달. */
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-dot-running::after,
-  .sidebar-dot-waiting::after {
-    animation: none;
-    opacity: 1;
-  }
-}
-/* Windows: the system animation setting, which the media query misses there (utils/reducedMotion.ts). */
-:root[data-reduced-motion] .sidebar-dot-running::after,
-:root[data-reduced-motion] .sidebar-dot-waiting::after {
-  animation: none;
-  opacity: 1;
-}
+/* Reduced motion: the status clock never dims, so the glow stays steady. */
 /* Forced-colors: 상태 색(running=amber, needs-you=red 등)이 시스템 색으로
- * 덮이면 상태 구분이 사라지므로 점의 배경색을 보존한다. 글로우(box-shadow)는
- * 어차피 제거되니 애니메이션만 끈다. */
+ * 덮이면 상태 구분이 사라지므로 점의 배경색을 보존한다. */
 @media (forced-colors: active) {
   .sidebar-dot {
     forced-color-adjust: none;
-  }
-  .sidebar-dot-running::after,
-  .sidebar-dot-waiting::after {
-    animation: none;
   }
 }
 
@@ -1230,41 +1167,12 @@ select option {
  * through `color-mix(… 0%, transparent)` rather than the `transparent`
  * keyword, which interpolates through black. */
 /* The sheet's tint stacks on the frame's, so the sidebar's coverage is
- * 1 - (1 - frame)(1 - sheet): on macOS about 29% on Soft and 14% on Clear. Keep the
- * sheet step small, or the sidebar turns opaque long before the frame does. */
-html[data-glass] {
-  --glass-frame: 25%;
-  --glass-sheet: 6%;
-}
-html[data-glass][data-glass-level="clear"] {
-  --glass-frame: 10%;
-  --glass-sheet: 5%;
-}
-/* A strongly hued look (navy, red, violet) keeps more of its own colour over
- * the grey material, or its frame turns a neutral grey beside a hued sheet. */
-html[data-glass]:is([data-theme="stars-and-stripes"], [data-theme="red-dynasty"], [data-theme="catppuccin-mocha"]) {
-  --glass-frame: 55%;
-  --glass-sheet: 20%;
-}
-html[data-glass]:is([data-theme="stars-and-stripes"], [data-theme="red-dynasty"], [data-theme="catppuccin-mocha"])[data-glass-level="clear"] {
-  --glass-frame: 35%;
-  --glass-sheet: 12%;
-}
-/* The light material is milkier than the dark one, so a light look paints
- * less over it to read as see-through as a dark look does. */
-html[data-glass="light"] {
-  --glass-frame: 10%;
-  --glass-sheet: 4%;
-}
-html[data-glass="light"][data-glass-level="clear"] {
-  --glass-frame: 0%;
-  --glass-sheet: 3%;
-}
-/* Windows 11 acrylic has no fixed numbers here: the renderer derives the
- * coverage from the look's tokens so its text stays legible over any
- * backdrop, and sets `--glass-frame` and `--glass-sheet` inline on <html> in
- * the same pass that sets `data-glass` (utils/windowGlass.ts and
- * glassCoverage.ts). Inline, they outrank the macOS rules above. */
+ * 1 - (1 - frame)(1 - sheet). Neither platform has fixed numbers here: the
+ * renderer derives the coverage from the look's tokens so its text stays
+ * legible over any backdrop, and sets `--glass-frame` and `--glass-sheet`
+ * inline on <html> in the same pass that sets `data-glass`
+ * (utils/windowGlass.ts and glassCoverage.ts, which keeps each platform's
+ * old numbers as the floor). */
 /* Glass draws the look's own text tiers and row fills on both platforms
  * (owner decision 2026-10-22): no rule here restates a text colour, so a
  * look that Windows cannot keep legible at the cap is opaque there instead. */

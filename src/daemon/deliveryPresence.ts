@@ -76,6 +76,8 @@ export interface DeliveryPresenceDeps {
   platform: NodeJS.Platform;
   /** A debug line (the re-probe of a tracked agent that is not running). */
   log?: (line: string) => void;
+  /** The pane's process tree is paused (health/paneTreePauses.ts): nothing is delivered. */
+  treePaused?: (id: string) => boolean;
 }
 
 /** Agents a screen alone may verify (no attributed process): their prompt and
@@ -97,6 +99,8 @@ export async function deliveryPresence(
   // delivery's paste: only then may main take it back.
   const session = id ? deps.session(id) : undefined;
   if (!session) return none('no-session');
+  // Before any liveness read: a paused agent reads as stopped, not as gone.
+  if (deps.treePaused?.(id)) return none('tree-paused');
 
   const shown = async (): Promise<boolean | undefined> =>
     check.phase === 'enter' && check.shownProbe

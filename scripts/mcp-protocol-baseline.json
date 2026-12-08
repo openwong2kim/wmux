@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "profiles": {
     "full": {
-      "maxListBytes": 83000,
-      "wireResultSha256": "455c855133feefa696ac7d4d0467b1ab70e850b9c9af200b2a92616c4bed881d",
+      "maxListBytes": 84000,
+      "wireResultSha256": "a0ff364d6577039a67f80a56b37f2ac9c32ae4c9c8e611fbfbc768ea9dd05394",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -79,6 +79,8 @@
         "ledger_update",
         "task_push",
         "task_fetch",
+        "lease",
+        "wmux_search_history",
         "automation_propose",
         "automation_list",
         "automation_runs",
@@ -88,14 +90,15 @@
         "surface_new",
         "surface_close",
         "pane_stash",
+        "surface_move",
         "repl_run",
         "repl_reset",
         "repl_sessions"
       ]
     },
     "core": {
-      "maxListBytes": 51000,
-      "wireResultSha256": "627d56ed7c94a89de6ce1dda2f7da942b5c1e9e5e88a1f9f8d70379f3b2fa2b7",
+      "maxListBytes": 53000,
+      "wireResultSha256": "148e541892a03b7a8e3ff92ad91a58a4405f289b265cf4906ca5dd935ebf20c4",
       "instructionSha256": "4a87aa8208502b84c23fd41c6c2594b91c7e368ad187f14d4905164448548f4a",
       "toolNames": [
         "terminal_read",
@@ -139,6 +142,8 @@
         "ledger_update",
         "task_push",
         "task_fetch",
+        "lease",
+        "wmux_search_history",
         "automation_propose",
         "automation_list",
         "automation_runs",
@@ -148,6 +153,7 @@
         "surface_new",
         "surface_close",
         "pane_stash",
+        "surface_move",
         "repl_run",
         "repl_reset",
         "repl_sessions"
@@ -210,8 +216,8 @@
   },
   "botProfiles": {
     "lead": {
-      "maxListBytes": 40000,
-      "wireResultSha256": "f132770b1a3664262e85de283260b7c5754fa1cf85ea320530c8181f51cbbfdc",
+      "maxListBytes": 41500,
+      "wireResultSha256": "2b2450ea237616cbea00c1530a181ba9c3f695fe0298259a9dce8e19c48b41aa",
       "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
       "toolNames": [
         "terminal_read",
@@ -243,6 +249,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "look_suggest",
         "worker_resume",
         "worker_message",
         "secret_request",
@@ -254,8 +261,8 @@
       ]
     },
     "triage": {
-      "maxListBytes": 40000,
-      "wireResultSha256": "f132770b1a3664262e85de283260b7c5754fa1cf85ea320530c8181f51cbbfdc",
+      "maxListBytes": 41500,
+      "wireResultSha256": "2b2450ea237616cbea00c1530a181ba9c3f695fe0298259a9dce8e19c48b41aa",
       "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
       "toolNames": [
         "terminal_read",
@@ -287,6 +294,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "look_suggest",
         "worker_resume",
         "worker_message",
         "secret_request",
@@ -298,8 +306,8 @@
       ]
     },
     "verifier": {
-      "maxListBytes": 40000,
-      "wireResultSha256": "f132770b1a3664262e85de283260b7c5754fa1cf85ea320530c8181f51cbbfdc",
+      "maxListBytes": 41500,
+      "wireResultSha256": "2b2450ea237616cbea00c1530a181ba9c3f695fe0298259a9dce8e19c48b41aa",
       "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
       "toolNames": [
         "terminal_read",
@@ -331,6 +339,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "look_suggest",
         "worker_resume",
         "worker_message",
         "secret_request",
@@ -342,8 +351,8 @@
       ]
     },
     "maintainer": {
-      "maxListBytes": 40000,
-      "wireResultSha256": "f132770b1a3664262e85de283260b7c5754fa1cf85ea320530c8181f51cbbfdc",
+      "maxListBytes": 41500,
+      "wireResultSha256": "2b2450ea237616cbea00c1530a181ba9c3f695fe0298259a9dce8e19c48b41aa",
       "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
       "toolNames": [
         "terminal_read",
@@ -375,6 +384,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "look_suggest",
         "worker_resume",
         "worker_message",
         "secret_request",
@@ -386,8 +396,8 @@
       ]
     },
     "moa": {
-      "maxListBytes": 40000,
-      "wireResultSha256": "f132770b1a3664262e85de283260b7c5754fa1cf85ea320530c8181f51cbbfdc",
+      "maxListBytes": 41500,
+      "wireResultSha256": "2b2450ea237616cbea00c1530a181ba9c3f695fe0298259a9dce8e19c48b41aa",
       "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
       "toolNames": [
         "terminal_read",
@@ -419,6 +429,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "look_suggest",
         "worker_resume",
         "worker_message",
         "secret_request",

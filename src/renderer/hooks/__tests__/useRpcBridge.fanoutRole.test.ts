@@ -78,15 +78,16 @@ describe('useRpcBridge — fan-out task roles', () => {
 
   it('applies the binding to the launch command via withRoleBinding', () => {
     const block = fanoutSpawnBlock();
-    // Order matters: withDefaultShell must run FIRST so there is a command to
-    // rewrite, and withWorkspaceProfile stays outermost so the profile's env
-    // overlay is applied to whatever command survives the rewrite.
+    // Order matters: the shell (resolvePaneShell) must be decided FIRST so
+    // there is a command to rewrite, and withWorkspaceProfile stays outermost
+    // so the profile's env overlay is applied to whatever command survives the
+    // rewrite.
     const at = (re: RegExp): number => {
       const i = block.search(re);
       expect(i).toBeGreaterThan(-1);
       return i;
     };
-    expect(at(/withDefaultShell\(/)).toBeLessThan(at(/withRoleBinding\(seeded/));
+    expect(at(/resolvePaneShell\(/)).toBeLessThan(at(/withRoleBinding\(seeded/));
     expect(at(/withRoleBinding\(seeded/)).toBeLessThan(at(/withWorkspaceProfile\(/));
     expect(src).toMatch(/import \{[^}]*withRoleBinding[^}]*\} from '\.\.\/utils\/ptyCreateOptions'/);
   });

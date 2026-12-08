@@ -51,6 +51,12 @@ describe('deliveryPresence: the process tier', () => {
     expect(d.probes).toBe(0);
   });
 
+  it('a pane whose tree is paused is none, before any liveness read', async () => {
+    const d = deps({ treePaused: (id) => id === 'p' });
+    expect(await deliveryPresence(d, 'p', 'claude')).toEqual({ tier: 'none', reason: 'tree-paused' });
+    expect(d.probes).toBe(0);
+  });
+
   it('an ended tracked agent is none, whatever the screen still shows', async () => {
     // With no shell report the re-probe looks once: nothing under the shell.
     expect(await deliveryPresence(deps({ tracked: () => ({ alive: false, slug: 'claude' }), noAgentUnderShell: () => true }), 'p', 'claude')).toEqual({ tier: 'none', reason: 'agent-ended' });

@@ -168,8 +168,10 @@ describe.skipIf(!posix).each(ENGINES)('a pane\'s processes on the %s engine', (e
       '',
     ].join('\n'));
     mgr.destroySession(id);
-    await waitFor(() => fs.existsSync(marker), HANGUP_GRACE_MS - 1_000, 'the SIGHUP handler to finish its work');
-    expect(fs.readFileSync(marker, 'utf8').trim()).toBe('saved');
+    // The shell creates the marker before `echo` writes to it, so wait for its text, not the file.
+    const markerText = (): string => { try { return fs.readFileSync(marker, 'utf8').trim(); } catch { return ''; } };
+    await waitFor(() => markerText() !== '', HANGUP_GRACE_MS - 1_000, 'the SIGHUP handler to finish its work');
+    expect(markerText()).toBe('saved');
     await waitFor(() => !alive(program), WAIT_MS, 'the program to exit after its work');
   }, TEST_MS);
 

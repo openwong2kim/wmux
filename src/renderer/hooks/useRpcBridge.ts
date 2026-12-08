@@ -4,7 +4,8 @@ import { activatePaneTarget } from './useNotificationListener';
 import { isPhoneWorkspaceId, PHONE_WORKSPACE_REQUEST_LIMIT } from '../../shared/phoneWorkspaceRequests';
 import { useEffect } from 'react';
 import { useStore } from '../stores';
-import { resolveStartupCwd, shellDisplayName, withDefaultShell, withRoleBinding, withWorkspaceProfile } from '../utils/ptyCreateOptions';
+import { resolvePaneShell, resolveStartupCwd, shellDisplayName, withDefaultShell, withRoleBinding, withWorkspaceProfile } from '../utils/ptyCreateOptions';
+import { withPaneShell, withPaneShellThen } from '../utils/paneShell';
 import type { Pane, PaneLeaf, Surface, Workspace } from '../../shared/types';
 import { computePaneAutoName, paneDisplayName, paneNameFields } from '../utils/paneNaming';
 import { a2aPartyName } from '../utils/a2aPartyName';
@@ -52,6 +53,10 @@ import { formatA2aMessage, formatA2aBroadcast, type A2aFormatOptions } from '../
 import type { A2aPriority } from '../utils/a2aFormat';
 import { findPendingExecuteRequest, requestExecuteApproval, requestFanOutApproval, requestTaskApproval } from '../utils/executeApprovalGate';
 import { openUrlInBrowserPane } from '../utils/browserPaneActions';
+import { moveRefusalText, resolveMoveContext } from '../utils/moveSurface';
+import { surfaceStrip, type MoveTarget, type SurfaceStrip } from '../stores/slices/moveSurfaceRefusal';
+import type { DropEdge } from '../components/Pane/paneDrag';
+import { en } from '../i18n/locales/en';
 import {
   closeBrowserTabInWorkspace,
   decideBrowserClose,
@@ -2015,19 +2020,24 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     // #1481 — lets the sidebar nest this workspace under its owner right away.
     if (fanoutTaskOf || nestUnder) useStore.getState().noteFanoutSpawn?.(newWsId, fanoutTaskOf || nestUnder, fanoutOrigin);
 
-    // Unnested so the FINAL command is readable: withDefaultShell first (there
+    // Unnested so the FINAL command is readable: the shell first (there
     // has to be a command to rewrite), then the role binding, then the marker
     // goes back on, and withWorkspaceProfile stays outermost so the profile's
     // env overlay lands on whatever command survived.
-    const seeded = withDefaultShell(
+    // Resolved without a catalog: no await may sit between addWorkspace and
+    // pty.create (above), and a task workspace made here has no shell of its
+    // own, so this is the global default as before.
+    const seeded = resolvePaneShell(
       {
         workspaceId: newWsId,
         cwd: cwd || undefined,
         ...(swap.command ? { initialCommand: swap.command } : {}),
         ...(Object.keys(taskEnv).length > 0 ? { env: taskEnv } : {}),
       },
+      newWs.profile,
       useStore.getState().defaultShell,
-    );
+      null,
+    ).options;
     const roleBoundRaw = withRoleBinding(seeded, roleBinding, role, extraAgents, customAgents);
     // Per-CLI flags the role rewrite has no notion of: codex's one-session trust
     // of the task folder, and a preset row's unattended flags (non-claude).
@@ -2244,9 +2254,10 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     const created = await window.electronAPI.pty.create(
       withWorkspaceProfile(
         {
-          // The cwd goes through withDefaultShell so a WSL share folder picks
-          // the WSL shell, as Ctrl+T, splits and pane.split do.
-          ...withDefaultShell({ shell: shell || undefined, cwd: cwd || undefined }, store.defaultShell),
+          // The cwd goes through the shell resolver so a WSL share folder picks
+          // the WSL shell, as Ctrl+T, splits and pane.split do. Main's sign-in
+          // tab keeps the default shell, as accountLogin's tabs do.
+          ...await withPaneShell({ shell: shell || undefined, cwd: cwd || undefined, workspaceId: ws.id }, signIn ? undefined : ws.profile, store.defaultShell),
           workspaceId: ws.id,
           ...(initialCommand ? { initialCommand, spawnKind: 'user-shell' as const } : {}),
           // Main's sign-in tab (factory.handler, `signIn`) stays out of the
@@ -2679,18 +2690,20 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     });
     if (afterSplit.splitCwdSeed[newPaneId]) afterSplit.clearSplitCwdSeed(newPaneId);
 
+    // A workspace shell is checked against the detected shells first; the
+    // funnel must not fill this leaf during that read if the workspace is
+    // activated meanwhile (reservedLeaves.ts), as for a fan-out spawn.
+    const releaseLeaf = splitWs.profile?.shell ? reserveLeaf(newPaneId) : () => undefined;
     let created: { id: string; shell?: string; cwd?: string };
     try {
-      created = await window.electronAPI.pty.create(
-        withWorkspaceProfile(
-          withDefaultShell(
-            { workspaceId: splitWs.id, cwd: startupCwd || undefined },
-            useStore.getState().defaultShell,
-          ),
-          splitWs.profile,
-        ),
+      created = await withPaneShellThen(
+        { workspaceId: splitWs.id, cwd: startupCwd || undefined },
+        splitWs.profile,
+        useStore.getState().defaultShell,
+        (shellOptions) => window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, splitWs.profile)),
       );
     } catch (err) {
+      releaseLeaf();
       // The tree split already succeeded and is valid — surface the PTY failure
       // but do NOT roll back (the agent asked for the pane; the funnel will
       // backfill it if the ws is later activated).
@@ -2709,11 +2722,57 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     const livePane = freshWs ? findPaneById(freshWs.rootPane, newPaneId) : null;
     if (!livePane || livePane.type !== 'leaf' || livePane.surfaces.length > 0) {
       try { await window.electronAPI.pty.dispose(created.id); } catch { /* best-effort */ }
+      releaseLeaf();
       return { ok: true, paneId: newPaneId };
     }
     const shellName = created.shell ? shellDisplayName(created.shell) : 'Terminal';
     afterPty.addSurface(newPaneId, created.id, shellName, created.cwd || '', splitWs.id);
+    releaseLeaf();
     return { ok: true, paneId: newPaneId, ptyId: created.id };
+  }
+
+  if (method === 'surface.move') {
+    // #3547 — move a tab to another pane, or split it off. Main validated the
+    // shape and mapped it to a MoveTarget (pane.rpc.ts); the store runs the
+    // move rules. Refusals are answered in English (agents read them), as
+    // "surface.move: <reason>: <message>".
+    const surfaceId = typeof params.surfaceId === 'string' ? params.surfaceId : '';
+    const raw = params.target as
+      | { kind?: MoveTarget['kind']; paneId?: unknown; strip?: SurfaceStrip; index?: number; edge?: DropEdge }
+      | undefined;
+    if (!surfaceId || !raw || typeof raw.paneId !== 'string') {
+      return { error: 'surface.move: invalid: missing required params "surfaceId" and "target"' };
+    }
+    const owned = findOwnedSurface(store.workspaces, surfaceId);
+    if (!owned) return { error: `surface.move: not-found: surface ${surfaceId} not found` };
+    const moveConfine = readConfineWorkspaceId(params);
+    if (moveConfine && owned.ws.id !== moveConfine) {
+      return { error: `surface.move: cross-workspace: surface ${surfaceId} is outside the calling workspace` };
+    }
+    if (typeof params.workspaceId === 'string' && params.workspaceId !== owned.ws.id) {
+      return { error: `surface.move: cross-workspace: surface ${surfaceId} is not in workspace ${params.workspaceId}` };
+    }
+    let target: MoveTarget;
+    if (raw.kind === 'split' && raw.edge) {
+      target = { kind: 'split', paneId: raw.paneId, edge: raw.edge };
+    } else {
+      // No strip given: the tab goes to the strip it already draws in.
+      const surface = owned.leaf.surfaces.find((s) => s.id === surfaceId);
+      const strip = raw.strip ?? surfaceStrip(surface?.surfaceType);
+      target = { kind: 'pane', paneId: raw.paneId, strip, ...(typeof raw.index === 'number' && { index: raw.index }) };
+    }
+    // Quiet policy read (no toast: the caller is an agent, not the user).
+    // Fail-safe like the menu path: an unreadable policy refuses the move.
+    const ctx = await resolveMoveContext(owned.ws.id, surfaceId, target);
+    const result = useStore.getState().moveSurface(owned.ws.id, surfaceId, target, ctx);
+    if (!result.ok) {
+      return { error: `surface.move: ${result.reason}: ${moveRefusalText(result.reason, ctx, (k) => en[k])}` };
+    }
+    // The pane now holding the tab (a split's new pane included), so the agent
+    // can address it, as pane.split returns its new paneId.
+    const movedWs = useStore.getState().workspaces.find((w) => w.id === owned.ws.id);
+    const holder = movedWs ? findLeafBySurfaceId(movedWs.rootPane, surfaceId) : null;
+    return { ok: true, ...(holder && { paneId: holder.id }) };
   }
 
   if (method === 'pane.resolveActiveLeaf') {
@@ -3337,11 +3396,14 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     // Reuse now actually navigates the webview (store write + navigate
     // event) — the old in-place setState only changed browserUrl, which the
     // mounted webview never reads.
+    // #3123 — main's attested caller terminal (callerPaneOf), never the caller's own words.
+    const sourcePtyId = typeof params.sourcePtyId === 'string' && params.sourcePtyId ? params.sourcePtyId : undefined;
     const result = openUrlInBrowserPane(url, {
       workspaceId: targetWsId,
       partition,
       focusPane: false,
       ...(params.newTab === true && { newTab: true }),
+      ...(sourcePtyId && { sourcePtyId }),
     });
 
     if (!result.ok) {

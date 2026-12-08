@@ -28,6 +28,7 @@ import {
   workerModeRefusal,
 } from '../../../shared/workerLaunch';
 import { commandChoosesModel } from '../../../shared/orchestratorRole';
+import { launchLineForShell, promptFileArgument } from '../../../shared/promptFileArgument';
 import { FIRST_RUN_CLEAN_READS } from '../agentFirstRun';
 import type { FanOutDaemonPort, FanOutRendererPort } from '../FanOutService';
 import { TaskWorktreeManager, type TaskWorktreePlan } from '../TaskWorktreeManager';
@@ -241,6 +242,14 @@ describe('buildInitialCommand (§4 D4)', { timeout: SHELL_SPAWN_TIMEOUT_MS }, ()
     expect(cmd.slice('claude "'.length, -1)).not.toContain('"');
     expect(applyWorkerPermissionFlags(cmd, 'auto')).toBe(`${cmd} ${workerLaunchFlags('auto')}`);
     expect(commandChoosesModel(cmd)).toBe(false);
+  });
+
+  it('win32 (#3574): a .cmd launcher is built like any other; its PowerShell pane gets the prompt file\'s path', () => {
+    const cmd = buildInitialCommand('codex.cmd', 'C:\\w\\.meta\\t-1\\prompt.md', 'win32');
+    expect(cmd).toBe(`codex.cmd ${promptFileArgument('C:\\w\\.meta\\t-1\\prompt.md', 'win32')}`);
+    const line = `${launchLineForShell(cmd, 'powershell.exe', 'win32')} ${workerLaunchFlags('auto')}`;
+    expect(line).toBe(`codex.cmd "Read your task from this file and follow it: C:/w/.meta/t-1/prompt.md" ${workerLaunchFlags('auto')}`);
+    expect(launchLineForShell(buildInitialCommand('codex', 'C:\\w\\.meta\\t-1\\prompt.md', 'win32'), 'powershell.exe', 'win32')).toContain('Get-Content');
   });
 
   it('POSIX: 실제 sh -c 왕복에서 파일 내용이 argv로 실린다(재해석 없음)', () => {

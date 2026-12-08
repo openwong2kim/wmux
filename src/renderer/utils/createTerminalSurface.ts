@@ -22,10 +22,10 @@
  */
 import {
   resolveStartupCwd,
-  withDefaultShell,
   withWorkspaceProfile,
   type PtyCreateOptions,
 } from './ptyCreateOptions';
+import { withPaneShellThen } from './paneShell';
 import { type IpcResult } from '../hooks/useIpc';
 import { type WorkspaceProfile } from '../../shared/types';
 import { isShadowWorkspaceId } from '../../shared/pcRail';
@@ -70,9 +70,9 @@ export async function createTerminalSurface(deps: CreateTerminalSurfaceDeps): Pr
     cwd,
     spawnKind: 'user-shell',
   };
-  const options = withWorkspaceProfile(withDefaultShell(base, deps.defaultShell), workspace.profile);
-
-  const result = await deps.ipcInvoke(() => deps.ptyCreate(options));
+  // Created in the same tick unless the workspace names a shell to check.
+  const result = await deps.ipcInvoke(() => withPaneShellThen(base, workspace.profile, deps.defaultShell,
+    (shellOptions) => deps.ptyCreate(withWorkspaceProfile(shellOptions, workspace.profile))));
 
   // 5 — on success adopt the real spawned cwd; nothing to do on failure
   // (ipcInvoke already surfaced the toast).

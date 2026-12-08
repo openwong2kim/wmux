@@ -21,6 +21,8 @@ import BookmarkIndicator from './BookmarkIndicator';
 import ContextMenu from './ContextMenu';
 import ScrollToBottomButton from './ScrollToBottomButton';
 import { paneTagDropText } from '../../utils/paneTagDrag';
+import { getTabMoveDrag } from '../../utils/tabMoveDrag';
+import { paneBodyEdgeAt } from '../Pane/paneDrag';
 import { getPaneLinkNotice, notePaneUserInput, subscribeDaemonLinkNotice } from '../../daemon/daemonLinkNotice';
 import DaemonLinkNotice from './DaemonLinkNotice';
 import { PaneDictationChip } from '../Dictation/PaneDictationChip';
@@ -401,6 +403,16 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
   // The in-memory store flag below is set during wmux dragstart and is never
   // exposed through DataTransfer, so Terminal remains an internal-only text
   // drop target while native file drags stay owned by AppLayout.onFileDrop.
+  // #3547 — a tab move from this terminal's own workspace, over the pane body's
+  // edge band: the pane's edge handler owns it, so the text drop stands down.
+  const isOwnTabMoveInEdgeBand = useCallback((e: React.DragEvent<HTMLDivElement>): boolean => {
+    const drag = getTabMoveDrag();
+    if (!drag) return false;
+    const workspaceId = ownerWorkspaceId ?? useStore.getState().activeWorkspaceId;
+    if (drag.workspaceId !== workspaceId) return false;
+    return paneBodyEdgeAt(e.currentTarget, e.clientX, e.clientY) !== null;
+  }, [ownerWorkspaceId]);
+
   const handleTerminalDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (!ptyId) return;
     if (isFileDrag(e.dataTransfer)) return;
@@ -413,9 +425,15 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     }
     if (!useStore.getState().terminalTextDropDragActive) return;
     if (!e.dataTransfer.types.includes('text/plain')) return;
+    // #3547 — a dragged tab over the pane body's edge band splits the pane
+    // (Pane's capture handler claims it first); this terminal stands down there
+    // even when the split is refused, so the tag is typed only in the center.
+    // Only for a drag from this terminal's workspace: the edge handler claims
+    // no other, so a tab from another workspace types its tag here as before.
+    if (isOwnTabMoveInEdgeBand(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-  }, [ptyId]);
+  }, [ptyId, isOwnTabMoveInEdgeBand]);
 
   const handleTerminalDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (!ptyId) return;
@@ -431,6 +449,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
       return;
     }
     if (!useStore.getState().terminalTextDropDragActive) return;
+    if (isOwnTabMoveInEdgeBand(e)) return;
     const text = e.dataTransfer.getData('text/plain');
     if (!text) return;
     e.preventDefault();
@@ -443,7 +462,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
       paneTagDropText(text) ?? text,
       modes ?? null,
     ).catch((err) => console.error('[wmux:terminal-drop] paste failed:', err));
-  }, [ptyId, terminalRef]);
+  }, [ptyId, terminalRef, isOwnTabMoveInEdgeBand]);
 
   const handleOpenLink = useCallback((url: string) => {
     // Smart routing: localhost → browser pane, external → system browser.

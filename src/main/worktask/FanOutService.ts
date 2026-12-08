@@ -98,6 +98,7 @@ import {
   type FanoutWorkerPermissionMode,
 } from '../../shared/workerLaunch';
 import { launchLineForShell, promptFileArgument } from '../../shared/promptFileArgument';
+import { resolvesToBatch } from '../pty/batchLauncher';
 import { getPtyShell } from '../pty/ptyShellRegistry';
 import type { Connector } from '../../shared/botConnector';
 import { AGENT_ROWS, AGENT_SLUG_SET, agentLauncherStem, agentSlugToDisplay, type AgentSlug } from '../../shared/agentIdentity';
@@ -2296,7 +2297,14 @@ export class FanOutService {
       // long PowerShell expression, and the warning should stay one readable line.
       // The line as that pane's shell takes it (a WSL or cmd pane gets its
       // own prompt argument, as pty:create typed it).
-      const rerun = task.initialCommand ? launchLineForShell(task.initialCommand, getPtyShell(ptyId)) : '';
+      // No re-run hint for a line its pane's shell refuses (a batch agent
+      // whose prompt path cmd cannot carry): that refusal already failed it.
+      let rerun = '';
+      try {
+        if (task.initialCommand) rerun = launchLineForShell(task.initialCommand, getPtyShell(ptyId), process.platform, resolvesToBatch);
+      } catch {
+        /* refused: no hint to give */
+      }
       task.error =
         `${launchFailedHeadline(ptyId, seconds)}` +
         (rerun ? `; re-run the launch line there: ${rerun}` : '');

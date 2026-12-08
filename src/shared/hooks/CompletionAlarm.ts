@@ -390,17 +390,29 @@ export class CompletionAlarm {
  * below for why it rides `attention` rather than `stop`.
  */
 /**
- * An interrupted-turn Stop (sent by the Claude Code mod a second or more after
- * the interrupt, stamped `wmux_turn_ended_at`) that lost the race to the next
- * prompt: `promptAt`, when the pane's latest UserPromptSubmit landed, is
- * after the interrupt, so that prompt's turn owns the pane and the Stop must
- * have no effect.
+ * An interrupted-turn Stop that lost the race to the next prompt: `promptAt`,
+ * when the pane's latest UserPromptSubmit landed, is after the interrupt, so
+ * that prompt's turn owns the pane and the Stop must have no effect. The
+ * Claude Code mod sends one a second or more after the interrupt, stamped
+ * `wmux_turn_ended_at`; Claude Code's own `Interrupt` hook (2.1.335+) fires at
+ * the interrupt, so the bridge's envelope time is the interrupt's.
  */
 export function isStaleInterruptedStop(signal: AgentSignal, promptAt: number | undefined): boolean {
   if (signal.kind !== 'agent.stop' || signal.payload?.['wmux_turn_reason'] !== 'aborted') return false;
-  const endedAt = signal.payload['wmux_turn_ended_at'];
+  const stamped = signal.payload['wmux_turn_ended_at'];
+  const endedAt = typeof stamped === 'number' ? stamped
+    : signal.payload['hook_event_name'] === 'Interrupt' ? signal.ts - INTERRUPT_HOOK_START_SLACK_MS : undefined;
   return typeof endedAt === 'number' && promptAt !== undefined && promptAt > endedAt;
 }
+
+/**
+ * How long before its bridge run started an `Interrupt` hook may have fired:
+ * the time Claude Code takes to spawn the hook and node takes to boot (a cold
+ * start on Windows is ~300 ms). A prompt landing in that span came after the
+ * interrupt. The cost: an interrupt within this span of its own prompt is
+ * dropped, and the pane is settled by the interrupt keystroke edge instead.
+ */
+export const INTERRUPT_HOOK_START_SLACK_MS = 500;
 
 export function normalizeHookCue(signal: AgentSignal): AlarmCue {
   switch (signal.kind) {

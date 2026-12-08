@@ -54,6 +54,7 @@ interface Rig {
     stop: () => Promise<AgentStopResult>;
     stops: number;
     holders: ProcessTreeEntry[];
+    owners: string[];
   };
   configDir: string;
   transcript: string;
@@ -93,6 +94,8 @@ function rig(options: RigOptions = {}): Rig {
       binding: { agent: 'claude', sessionId: SESSION, cwd: dir, transcriptPath: transcript, permissionMode: 'default', ts: 1 } as ResumeBinding | undefined,
       stops: 0,
       holders: [] as ProcessTreeEntry[],
+      /** Other panes whose live TUI is bound to the same conversation. */
+      owners: [] as string[],
       stop: async (): Promise<AgentStopResult> => ({ ok: true, stopped: true, pid: TREE.root.pid, killed: 2 }),
     },
   } as unknown as Rig;
@@ -131,7 +134,7 @@ function rig(options: RigOptions = {}): Rig {
       return result;
     },
     processesWithArg: async () => r.term.holders,
-    otherOwners: () => [],
+    otherOwners: () => r.term.owners,
   };
   const deps: ChatV2HostDeps = {
     // Each host its own record store: a second rig in a test must not load the first one's records.
@@ -351,12 +354,22 @@ describe('terminal → chat', () => {
     await r.host.dispose();
   });
 
+  it('a conversation a TUI in another pane holds is refused naming that pane, before anything stops', async () => {
+    const r = rig();
+    r.term.owners = ['pty-holder'];
+    const refused = { ok: false, error: { code: 'handoff-refused', message: 'This conversation is open in another pane.', holderPaneId: 'pty-holder' } };
+    expect(await r.host.call('fromTerminal', { paneId: PANE, preview: true }, 'main')).toEqual(refused);
+    expect(await move(r)).toEqual(refused);
+    expect(r.term.stops).toBe(0);
+    await r.host.dispose();
+  });
+
   it('a conversation an active chat holds in another pane is not moved again', async () => {
     const r = rig();
     expect((await move(r)).ok).toBe(true);
     expect(r.host.activeSessionIds()).toEqual([SESSION]);
     r.term.live = 'claude';
-    expect(await move(r, PANE2)).toMatchObject({ ok: false, error: { message: 'This conversation is open in another pane.' } });
+    expect(await move(r, PANE2)).toMatchObject({ ok: false, error: { message: 'This conversation is open in another pane.', holderPaneId: PANE } });
     expect(r.term.stops).toBe(1);
     await r.host.dispose();
 

@@ -81,6 +81,22 @@ mod charset_parity;
 mod soft_reset_parity;
 
 #[cfg(all(
+    test,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod feed_reads;
+
+#[cfg(all(
+    test,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod ascii_run_parity;
+
+#[cfg(all(
     feature = "native-core",
     feature = "bindings",
     not(target_arch = "wasm32")
@@ -134,3 +150,11 @@ mod process_table;
 
 #[cfg(all(windows, any(test, all(feature = "native-core", feature = "bindings"))))]
 mod native_pipe_listener;
+
+#[cfg(all(unix, feature = "native-core"))]
+mod socket_buffer;
+
+// The AgentDetector's row scan and hint tail (`line-scan-v2`). Its tests run with native-core.
+#[cfg(feature = "native-core")]
+#[cfg_attr(not(feature = "bindings"), allow(dead_code))]
+mod line_scan;
