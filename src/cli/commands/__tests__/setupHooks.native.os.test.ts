@@ -543,7 +543,8 @@ describe.skipIf(process.platform === 'win32')('Windows entries: exec form', () =
     shipNative(goodLine());
     const old = await installWin(async () => ['2.1.340 (Claude Code)', '2.1.138 (Claude Code)']);
     expect(old.native).toBeNull();
-    expect(old.nativeReason).toMatch(/2\.1\.138.*2\.1\.139 or later/);
+    // The version alone, not the raw line: "(Claude Code)" once.
+    expect(old.nativeReason).toBe('Claude Code 2.1.138 cannot start the native entries without a shell (needs 2.1.139 or later)');
     expect(fs.existsSync(exe())).toBe(false);
     for (const leaf of leaves()) expect(leaf.command.startsWith('node "')).toBe(true);
     expect((await installWin(async () => [null])).native).toBe(exe());

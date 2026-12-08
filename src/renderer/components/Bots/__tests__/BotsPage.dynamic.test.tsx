@@ -1795,6 +1795,24 @@ describe('Bots page', () => {
     expect(resumeWorker).toHaveBeenCalledWith(taskId);
   });
 
+  it('a routine\'s "Couldn\'t start" line offers Run again, and asks main for that routine and card', async () => {
+    cards.push(card({
+      workspaceId: 'w1', actor: { kind: 'system' }, kind: 'routine', title: "Couldn't start: Check PRs",
+      body: 'It waited more than 24 h while the bot was busy, parked or out of turns, so it was dropped.',
+      refs: { routineId: 'r-abcdefgh01', botId: LEAD }, at: 500,
+    }));
+    seedRooms();
+    const routineOwner = vi.fn(async () => ({ ok: true as const }));
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { routineOwner } });
+    await render(<BotsPage />);
+    act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    const run = q<HTMLButtonElement>('[data-bots-bubble="system"] [data-testid="routine-run-again"]')!;
+    expect(run.closest('[data-bots-bubble="system"]')!.textContent).toContain("Couldn't start: Check PRs");
+    await act(async () => { run.click(); });
+    const id = cards[cards.length - 1].id;
+    expect(routineOwner).toHaveBeenCalledWith('run', LEAD, 'r-abcdefgh01', { workspaceId: 'w1', cardId: id });
+  });
+
   it('a task started from a 1:1 folds its worker cards into one work card that offers Apply to my checkout', async () => {
     const taskId = 'wtask-appl-00000001';
     const dm = `dm:${LEAD}` as const;

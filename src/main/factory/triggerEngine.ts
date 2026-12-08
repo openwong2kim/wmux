@@ -32,18 +32,21 @@
 // the first three missing, start does nothing.
 
 import { setBotRuntimePorts } from './BotRuntime';
-import { ACCESS_REQUESTS_FILENAME, AccessRequestStore, getAccessRequestStore, setAccessRequestStore } from './accessRequests';
+import { ACCESS_REQUESTS_FILENAME, AccessRequestStore, getAccessRequestStore, setAccessRequestStore, type AccessCardPort } from './accessRequests';
 import { askerGranted, askerIdentity, askersGateEveryAuthor, isDefaultAskers } from '../../shared/botAskers';
 import { GOOGLE_RULE_BATCH, heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
+import { MENTION_BATCH, mentionableBot } from '../../shared/githubMention';
+import type { MentionWatch } from './githubMentionWatch';
+import type { FactAppendResult } from './factLog';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile, type BotTrigger } from '../../shared/bot';
 import { factAddressee, type Fact, type FactDraft, type FactFilter, type FactKind } from '../../shared/facts';
 import type { WakeItem, WakeReason } from '../../shared/wake';
-import { GENERAL_THREAD, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, dmThreadId, type ThreadId } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps } from './factoryHost';
 import { REPO_WATCH_FILENAME, RepoWatch, normalizeRepoKey, type WatchGraphql } from './repoWatch';
 import { gitlabWatchReader, type GitlabWatchPorts } from './repoWatchGitlab';
-import { factThreadId } from './roomWriter';
+import { factThreadId, getRoomWriter } from './roomWriter';
 import { factInIsland } from './guestWorkspaces';
 import { isGitlabRepoKey, trustedAuthorsOn } from '../github/hostLane';
 
@@ -52,6 +55,8 @@ import { isGitlabRepoKey, trustedAuthorsOn } from '../github/hostLane';
 export interface FactLogApi {
   /** null = deduplicated or refused */
   append(draft: FactDraft): Fact | null;
+  /** The same, saying why nothing was written (factLog.ts). */
+  appendResult?(draft: FactDraft): FactAppendResult;
   subscribe(fn: (f: Fact) => void): () => void;
   readSince(cursor: string | null, filter?: FactFilter, limit?: number): { facts: Fact[]; cursor: string | null };
 }
@@ -269,7 +274,7 @@ export interface AskerDrop {
   identity: string;
   repoKey: string;
   kind: Fact['kind'];
-  ref: { pr?: number; issue?: number };
+  ref: { pr?: number; issue?: number; comment?: number };
 }
 
 /**
@@ -309,10 +314,15 @@ export function askerDrop(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | 
 /** Whether one fact of a queued facts wake is no longer the bot's to take:
  *  it is of the trigger's kind and now fails the asker check alone (the
  *  owner narrowed who can ask while it waited). Pure. */
-export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+export function factAuthorRefused(bot: Pick<BotProfile, 'id' | 'askers'> & Partial<Pick<BotProfile, 'engine' | 'repo'>>, trigger: BotTrigger, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+  // A comment that named the bot is checked again in every mode, the default
+  // too; with the owner's login unknown only its asker check can let it run.
+  // A bot moved to another repository (or engine) since no longer takes it.
+  if (fact.kind === 'mention.received') return trigger.kind === fact.kind && (!mentionTrigger(bot, fact) || !mentionAllowed(bot, fact, trust));
+  if (ownLoginFor(fact, trust) === null) return false;
   // A bot on the default list runs what it queued, as it always did; and no
   // fact is refused while the owner's login is not known yet.
-  if (isDefaultAskers(bot.askers) || ownLoginFor(fact, trust) === null) return false;
+  if (isDefaultAskers(bot.askers)) return false;
   return fact.kind === trigger.kind && filterVerdict(trigger.filter, fact, bot, trust) === 'asker';
 }
 
@@ -336,11 +346,59 @@ export function googleTrigger(bot: Pick<BotProfile, 'googleRules'>, fact: Fact):
   return rule.source === 'gmail' ? { kind: fact.kind, batch: { ...GOOGLE_RULE_BATCH } } : { kind: fact.kind };
 }
 
+/**
+ * Whether a comment's author may have it wake this bot (githubMention.ts):
+ * only the repo watch's mention (actor github, its id the author), and an
+ * author who may ask the bot in its mode, or the owner, whatever the
+ * Verifier setting. Used before the fact is written (repo watch), when it is
+ * routed and again before its queued wake runs. Pure.
+ */
+export function mentionAllowed(bot: Pick<BotProfile, 'askers'>, fact: Fact, trust: FactoryTrustApi | undefined): boolean {
+  const author = fact.payload?.author;
+  if (fact.kind !== 'mention.received' || fact.actor?.kind !== 'github' || typeof author !== 'string' || fact.actor.id !== author) return false;
+  return askerAllowed(bot, fact, trust) || authorIsOwner(fact, trust);
+}
+
+/** A mention's trigger: only the bot it names (a directed fact), on an
+ *  engine that holds its tools back, batched per thread; never a profile
+ *  trigger. Pure. */
+export function mentionTrigger(bot: Pick<BotProfile, 'id'> & Partial<Pick<BotProfile, 'engine' | 'repo'>>, fact: Fact): BotTrigger | null {
+  if (fact.kind !== 'mention.received' || fact.ref?.botId !== bot.id || !bot.engine || !mentionableBot({ engine: bot.engine, repo: bot.repo })) return null;
+  // Only for the repository the bot is on now.
+  if (normalizeRepoKey(fact.repoKey) !== normalizeRepoKey(bot.repo?.repoKey)) return null;
+  return { kind: fact.kind, filter: { authorTrusted: true }, batch: { ...MENTION_BATCH } };
+}
+
+/** What a comment from someone who may not ask the bot is recorded as:
+ *  never its text. Null when it is the bot's to take, the owner's, or the
+ *  owner's login is not known yet. Pure. */
+export function mentionDrop(bot: BotProfile, draft: Fact, trust: FactoryTrustApi | undefined): AskerDrop | null {
+  if (!bot.enabled || !mentionTrigger(bot, draft) || mentionAllowed(bot, draft, trust)) return null;
+  const author = draft.payload?.author;
+  if (draft.actor?.kind !== 'github' || typeof author !== 'string' || draft.actor.id !== author) return null;
+  if (ownLoginFor(draft, trust) === null || authorIsOwner(draft, trust)) return null;
+  const repoKey = normalizeRepoKey(draft.repoKey);
+  if (!repoKey || repoKey !== normalizeRepoKey(bot.repo?.repoKey)) return null;
+  const identity = askerIdentity(repoKey, author);
+  if (!identity) return null;
+  const ref: AskerDrop['ref'] = {};
+  if (Number.isSafeInteger(draft.ref?.pr)) ref.pr = draft.ref?.pr as number;
+  if (Number.isSafeInteger(draft.ref?.issue)) ref.issue = draft.ref?.issue as number;
+  const comment = Number(draft.ref?.messageId);
+  if (Number.isSafeInteger(comment) && comment > 0) ref.comment = comment;
+  return { botId: bot.id, workspaceId: bot.workspaceId, identity, repoKey, kind: draft.kind, ref };
+}
+
 /** The bot's first trigger this fact matches, or null. */
 export function matchingTrigger(bot: BotProfile, fact: Fact, trust: FactoryTrustApi | undefined): BotTrigger | null {
   if (!bot.enabled || !botSeesFact(bot, fact)) return null;
   // A Google fact wakes through the bot's rules, never a plain trigger.
   if (isGoogleFactKind(fact.kind)) return googleTrigger(bot, fact);
+  // A comment that named the bot wakes it only while its author may ask.
+  if (fact.kind === 'mention.received') {
+    const trigger = mentionTrigger(bot, fact);
+    return trigger && mentionAllowed(bot, fact, trust) ? trigger : null;
+  }
   for (const trigger of bot.triggers ?? []) {
     if (trigger.kind === fact.kind && filterMatches(trigger.filter, fact, bot, trust)) return trigger;
   }
@@ -456,9 +514,50 @@ async function defaultGitlab(): Promise<GitlabWatchPorts> {
   };
 }
 
+/** Access requests shown in the room: one `access_request` card per batch,
+ *  in the bot's 1:1 with the owner, written by main in wmux's words only
+ *  (the bot's name; never the asker's text). Its asks, their count and the
+ *  answers come from the store (access.list), not from the card. */
+export function accessCardPort(bots: Pick<BotDirectoryApi, 'get'>, rooms: () => ReturnType<typeof getRoomWriter> = getRoomWriter): AccessCardPort {
+  return {
+    post(req) {
+      const writer = rooms();
+      const bot = bots.get(req.botId);
+      if (!writer || !bot) return null;
+      const r = writer.post({
+        workspaceId: req.workspaceId,
+        threadId: dmThreadId(req.botId),
+        kind: 'access_request',
+        actor: { kind: 'system' },
+        title: `People asked ${bot.name} to work`,
+        body: 'Their issues, PRs or comments naming it did not wake it: they are not on its list of who can ask. Answer each on your computer.',
+        refs: { accessRequestId: req.id },
+        state: 'open',
+        clientPostId: `access:${req.id}:${req.lastAt}`,
+      });
+      return r.ok ? r.card.id : null;
+    },
+    close(workspaceId, cardId) {
+      const writer = rooms();
+      if (!writer) return false;
+      const card = writer.get(workspaceId, cardId);
+      if (!card || card.state !== 'open') return true;
+      // A new changedSeq, so a view polling by changes sees it close.
+      return writer.touch(workspaceId, cardId, { state: 'resolved' }) !== null;
+    },
+    refresh(workspaceId, cardId) {
+      const writer = rooms();
+      if (!writer) return false;
+      if (!writer.get(workspaceId, cardId)) return true;
+      return writer.touch(workspaceId, cardId, { state: 'open' }) !== null;
+    },
+  };
+}
+
 export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, resolve: () => FactoryTriggerPorts | null = resolvePorts) {
   let engine: TriggerEngine | null = null;
   let watch: RepoWatch | null = null;
+  let mentions: MentionWatch | null = null;
   let disposed = false;
   // A queued wake whose authors may no longer ask runs no turn. Wired when
   // the module is made, before any module starts, so no wake the runtime
@@ -475,9 +574,13 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
       const graphql = ports.graphql ?? (await defaultGraphql());
       const gitlab = ports.gitlab ?? (await defaultGitlab());
       if (disposed) return;
-      const asks = new AccessRequestStore(path.join(deps.wmuxDir(), 'factory', ACCESS_REQUESTS_FILENAME));
+      const asks = new AccessRequestStore(path.join(deps.wmuxDir(), 'factory', ACCESS_REQUESTS_FILENAME), { cards: accessCardPort(ports.bots) });
       asks.load();
       setAccessRequestStore(asks);
+      // Asks still waiting for a card from before a restart (the room may
+      // start after this module: a card that cannot be written yet waits
+      // for the store's timer).
+      asks.resume();
       engine = new TriggerEngine({ ...ports, asks });
       engine.start();
       watch = new RepoWatch({
@@ -489,14 +592,33 @@ export function createTriggerModule(deps: Pick<FactoryHostDeps, 'wmuxDir'>, reso
         ...(ports.factoryEnabled ? { enabled: ports.factoryEnabled } : {}),
       });
       await watch.start();
+      // Comments that name a bot (githubMentionWatch.ts).
+      const { ghPrReviewService } = await import('../github/GhPrReviewService');
+      const { getBotStore } = await import('./botStore');
+      // Imported here: the watch's core imports this module's gate.
+      const { MENTION_WATCH_FILENAME, MentionWatch } = await import('./githubMentionWatch');
+      if (disposed) return;
+      mentions = new MentionWatch({
+        facts: ports.factLog,
+        allBots: () => getBotStore()?.listOutsideGuest() ?? [],
+        trust: ports.trust,
+        asks,
+        read: (repoPath, key, since, perPage, page) => ghPrReviewService.watchComments(repoPath, key, since, perPage, page),
+        stateFile: path.join(deps.wmuxDir(), 'factory', MENTION_WATCH_FILENAME),
+        ...(ports.factoryEnabled ? { enabled: ports.factoryEnabled } : {}),
+      });
+      mentions.start();
     },
     async dispose(): Promise<void> {
       disposed = true;
+      mentions?.stop();
+      mentions = null;
       const stopping = watch?.dispose();
       engine?.dispose();
       watch = null;
       engine = null;
       const asks = getAccessRequestStore();
+      asks?.dispose();
       setAccessRequestStore(null);
       await asks?.flush();
       // The repo watch's last state write lands before quit goes on.

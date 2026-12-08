@@ -1,6 +1,8 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
+import type { PaneProviderWait } from '../shared/providerWait';
+import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
 import { parseShellPromptChange, parseShellPromptList, type ShellPromptList } from '../shared/shellPrompt';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
@@ -276,7 +278,10 @@ export class DaemonClient extends EventEmitter {
   async resubscribeEvents(): Promise<boolean> {
     const generation = ++this.eventHandshakeGeneration;
     try {
-      return await this.runEventHandshakeWithRetry(generation, () => undefined);
+      const subscribed = await this.runEventHandshakeWithRetry(generation, () => undefined);
+      // State pushed only as events (paused pane trees) is read again by its owner.
+      if (subscribed) this.emit('events:resubscribed');
+      return subscribed;
     } catch (err) {
       console.warn(
         `[lifecycle] DaemonClient event resubscribe threw: ${err instanceof Error ? err.message : String(err)}`,
@@ -1387,6 +1392,45 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
+  /** Codex panes waiting on their provider, by session; empty when the daemon is unreachable or predates them. */
+  async listProviderWaits(): Promise<Array<PaneProviderWait & { sessionId: string }>> {
+    if (!this.isConnected) return [];
+    try {
+      const response = await this.rpc('daemon.providerWait.list', {}) as { waits?: unknown };
+      return Array.isArray(response.waits) ? response.waits as Array<PaneProviderWait & { sessionId: string }> : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Paused pane trees (shared/paneTreeUsage). Empty from a daemon that
+   *  predates the list; null when it could not be read (not connected, or
+   *  three failed tries), so the caller keeps what it has. */
+  async listPausedTrees(): Promise<PaneTreePausedEntry[] | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.isConnected) return null;
+      try {
+        const response = await this.rpc(PANE_TREE_RPC.list, {}) as { ok?: unknown; paused?: unknown };
+        if (response.ok === true && Array.isArray(response.paused)) return response.paused as PaneTreePausedEntry[];
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Unknown method')) return [];
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, 250 * (attempt + 1)).unref?.(); });
+    }
+    return null;
+  }
+
+  /** Pause, resume or stop one pane's tree (first-party only on the daemon). */
+  async paneTreeAct(action: PaneTreeAction, sessionId: string): Promise<{ ok: true } | { ok: false; code: string }> {
+    if (!this.isConnected) return { ok: false, code: 'daemon_unavailable' };
+    try {
+      const response = await this.rpc(PANE_TREE_RPC[action], { sessionId }) as { ok?: unknown; code?: unknown };
+      return response.ok === true ? { ok: true } : { ok: false, code: typeof response.code === 'string' ? response.code : 'unknown' };
+    } catch {
+      return { ok: false, code: 'unknown' };
+    }
+  }
+
   /** The pane's last refused tool call, or null. */
   toolRefusalOf(sessionId: string): ToolRefusal | null {
     return this.toolRefusals.get(sessionId) ?? null;
@@ -1747,6 +1791,22 @@ export class DaemonClient extends EventEmitter {
           // A pane's usage-limit hold changed (shared/usageLimit); null = cleared.
           const data = event.data as { limit?: PaneUsageLimit | null } | null;
           this.emit('usageLimit:changed', { sessionId: event.sessionId, limit: data?.limit ?? null });
+          break;
+        }
+        case 'session.providerWait': {
+          // A Codex pane waiting on its provider (shared/providerWait); null = cleared.
+          const data = event.data as { wait?: PaneProviderWait | null } | null;
+          this.emit('providerWait:changed', { sessionId: event.sessionId, wait: data?.wait ?? null });
+          break;
+        }
+        case 'health.paneTrees': {
+          // The daemon's pane trees while memory pressure is warning or worse (shared/paneTreeUsage).
+          this.emit('paneTrees:changed', event.data as PaneTreeUsageSnapshot);
+          break;
+        }
+        case 'session.treePaused': {
+          // A pane's tree was paused, or no longer is (shared/paneTreeUsage).
+          this.emit('treePaused:changed', { sessionId: event.sessionId, data: event.data as PaneTreePausedEvent });
           break;
         }
         case 'agent.auth_lost': {

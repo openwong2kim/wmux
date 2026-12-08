@@ -1,6 +1,7 @@
 import { normalizeForPromptMatch, stripPasteMarkers } from '../../shared/promptMatch';
 import { paneLineAgents } from '../../shared/paneFence';
 import { LiveSettingsError, type LiveAgentSettings } from './codexLiveSettings';
+import { plaintextNetworkInputRefusal } from './webStartPolicy';
 import type { PaneSettingsChoice } from './paneCodexSettings';
 import { buildAgentLaunch, type AgentLaunchChoice, type AgentLaunchOptions } from './agentLaunch';
 import { AgentSignedOutError } from './agentSignedOut';
@@ -382,6 +383,12 @@ export interface WebTerminalStartOptions {
    * false. See phoneGitWriteRoutes.ts.
    */
   allowGitWrite?: boolean;
+  /**
+   * The operator's statement that HTTPS is terminated in front of a plain-HTTP
+   * network bind (`--allow-plaintext-input`). Without it, `start` refuses input
+   * on such a bind — see `plaintextNetworkInputRefusal`. Absent → false.
+   */
+  allowPlaintextInput?: boolean;
   /** The GitHub login every phone push and merge runs as (`--git-write-login`). Absent: none run. */
   gitWriteLogin?: string;
   /**
@@ -444,6 +451,8 @@ export interface WebTerminalInfo {
   allowDangerousLaunch?: boolean;
   /** Whether phone push / PR create / merge are armed (`--allow-git-write`). */
   allowGitWrite?: boolean;
+  /** Whether input may run over plain HTTP on a network bind. */
+  allowPlaintextInput?: boolean;
   /** The GitHub login those writes run as. */
   gitWriteLogin?: string;
   /** Whether the web client draws inline images (#1641). */
@@ -1914,6 +1923,7 @@ export class WebTerminalServer {
     allowTranscript: boolean;
     allowDangerousLaunch: boolean;
     allowGitWrite: boolean;
+    allowPlaintextInput: boolean;
     gitWriteLogin?: string;
     inlineImages: boolean;
   } | undefined {
@@ -1929,6 +1939,7 @@ export class WebTerminalServer {
       allowTranscript: this.opts.allowTranscript === true,
       allowDangerousLaunch: this.opts.allowDangerousLaunch === true,
       allowGitWrite: this.opts.allowGitWrite === true,
+      allowPlaintextInput: this.opts.allowPlaintextInput === true,
       ...(this.opts.gitWriteLogin ? { gitWriteLogin: this.opts.gitWriteLogin } : {}),
       inlineImages: this.opts.inlineImages !== false,
     };
@@ -1945,6 +1956,15 @@ export class WebTerminalServer {
    * hand the phone an already-burned code.
    */
   async start(options: WebTerminalStartOptions): Promise<WebTerminalInfo> {
+    // Before anything is built or stopped: a refused start leaves a running
+    // server exactly as it was.
+    const plaintextRefusal = plaintextNetworkInputRefusal({
+      host: options.host,
+      tls: options.tls,
+      allowInput: options.allowInput,
+      allowPlaintextInput: options.allowPlaintextInput === true,
+    });
+    if (plaintextRefusal) throw new Error(plaintextRefusal);
     // Build the transport before taking an existing listener down. Invalid,
     // unreadable or mismatched PEM files are configuration errors, not a
     // reason to interrupt a server that is already working.
@@ -2523,6 +2543,7 @@ export class WebTerminalServer {
         allowTranscript: this.opts?.allowTranscript === true,
         allowDangerousLaunch: this.opts.allowDangerousLaunch === true,
         allowGitWrite: this.opts.allowGitWrite === true,
+        ...(this.opts.allowPlaintextInput === true ? { allowPlaintextInput: true } : {}),
         ...(this.opts.gitWriteLogin ? { gitWriteLogin: this.opts.gitWriteLogin } : {}),
         inlineImages: this.opts.inlineImages !== false,
         tls: this.opts.tls !== undefined,
@@ -2547,6 +2568,7 @@ export class WebTerminalServer {
       allowTranscript: this.opts.allowTranscript === true,
       allowDangerousLaunch: this.opts.allowDangerousLaunch === true,
       allowGitWrite: this.opts.allowGitWrite === true,
+      ...(this.opts.allowPlaintextInput === true ? { allowPlaintextInput: true } : {}),
       ...(this.opts.gitWriteLogin ? { gitWriteLogin: this.opts.gitWriteLogin } : {}),
       inlineImages: this.opts.inlineImages !== false,
       tls: this.opts.tls !== undefined,

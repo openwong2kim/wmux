@@ -63,6 +63,12 @@ export interface WebPersistedState {
    * Persisted only when true; absent reads as false, like the ceiling above.
    */
   allowGitWrite?: boolean;
+  /**
+   * The operator's `--allow-plaintext-input`: HTTPS is terminated in front of
+   * a plain-HTTP network bind, so input may run on it. Persisted only when
+   * true; absent reads as false, so a restore never gains it.
+   */
+  allowPlaintextInput?: boolean;
   /** The GitHub login those writes run as. Dropped on read unless it is a valid login. */
   gitWriteLogin?: string;
   /** Native HTTPS PEM paths. Key bytes are never persisted here. */
@@ -205,6 +211,7 @@ export function coerceWebStateWithDiagnostics(parsed: unknown): WebStateLoadResu
       ...(o['allowTranscript'] === true ? { allowTranscript: true } : {}),
       ...(o['allowDangerousLaunch'] === true ? { allowDangerousLaunch: true } : {}),
       ...(o['allowGitWrite'] === true ? { allowGitWrite: true } : {}),
+      ...(o['allowPlaintextInput'] === true ? { allowPlaintextInput: true } : {}),
       ...(typeof o['gitWriteLogin'] === 'string' && GITHUB_LOGIN.test(o['gitWriteLogin'])
         ? { gitWriteLogin: o['gitWriteLogin'] }
         : {}),

@@ -73,6 +73,8 @@ import { useStore } from '../../stores';
 import { getFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../Room/factoryPorts';
 import { RoomCard, useIdLabels } from '../Room/RoomCard';
 import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
+import { RoutineRunAgain } from '../Room/RoutineRunAgain';
+import { isNotStartedCard } from '../../../shared/botRoutine';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
@@ -411,7 +413,8 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
       )}
       <div className="wmux-bots-prose break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
       {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
-      {body && !editing && (
+      {/* An access request's body is the phone's line; here its rows say it. */}
+      {body && !editing && card.kind !== 'access_request' && (
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
@@ -454,7 +457,9 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   // An outside agent the owner let in (shared/guestBots.ts): always named,
   // always marked external.
   const guest = card.kind === 'guest';
-  const showName = guest || group || (!!ctx.selfBot && !!botId && botId !== ctx.selfBot);
+  // wmux's access request names its author (wmux), as a guest's card does.
+  const access = card.kind === 'access_request';
+  const showName = guest || access || group || (!!ctx.selfBot && !!botId && botId !== ctx.selfBot);
   const name = human ? t('room.actor.you')
     : guest ? t('botsPage.guest.author', { name: card.guest?.name ?? t('botsPage.guest.unnamed') })
     : actorLabel(card.actor, t, ctx.bots, ctx.actors);
@@ -467,7 +472,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   const question = card.kind === 'question' && !ctx.readOnly;
   // An approval card always shows its request's state (answers only while
   // the bots run); a plan or proposal its answers while it waits.
-  const answers = !human && ((!ctx.readOnly && waiting) || card.kind === 'approval');
+  const answers = !human && ((!ctx.readOnly && waiting) || card.kind === 'approval' || access);
   const line = human && card.id in ctx.sent ? deliveryLine(ctx.sent[card.id], ctx.bots, t, ctx.started.has(card.id), ctx.actors) : null;
   const linked = linkedThread(card);
   const chip = (id: ThreadId) => <ThreadChip threadId={id} t={t} onPick={(th) => ctx.onThread(card.workspaceId, th)} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} />;
@@ -681,14 +686,15 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
     const id = apply ? cardApplyTaskId(c, apply.applicable) : null;
     return id && !apply?.folded?.has(id) ? id : null;
   };
-  // A run holding a card with a Resume or an Apply shows its lines, so the button shows.
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null)) {
+  // A run holding a card with a Resume, an Apply or a Run again shows its lines, so the button shows.
+  const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && isNotStartedCard(c) && c.state !== 'resolved';
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
           const taskId = resumeOf(c);
           const applyId = applyOf(c);
-          return <SystemLine key={c.id} card={c} t={t} onThread={onThread} now={ctx.now} botNames={ctx.botNames} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} hideThread={hide} onResume={taskId && resume ? () => resume.run(taskId) : undefined} onApply={applyId && apply ? () => apply.run(applyId) : undefined} />;
+          return <SystemLine key={c.id} card={c} t={t} onThread={onThread} now={ctx.now} botNames={ctx.botNames} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} hideThread={hide} onResume={taskId && resume ? () => resume.run(taskId) : undefined} onApply={applyId && apply ? () => apply.run(applyId) : undefined} readOnly={ctx.readOnly} />;
         })}
         {summary}
         {open && (
@@ -1182,7 +1188,7 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
  *  result, a task's end, an error), as a centred line with its body folded
  *  to two lines under Show more (by height: a markdown list does not
  *  line-clamp). */
-function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestTitle, hideThread, onResume, onApply }: { card: RoomCardData; t: T; onThread: (id: ThreadId) => void; now?: number; botNames?: readonly string[]; taskTitle?: TaskTitleOf; requestTitle?: RequestTitleOf; hideThread?: ThreadId; onResume?: () => Promise<void>; onApply?: () => Promise<FactoryTaskApplyResult> }) {
+function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestTitle, hideThread, onResume, onApply, readOnly }: { card: RoomCardData; t: T; onThread: (id: ThreadId) => void; now?: number; botNames?: readonly string[]; taskTitle?: TaskTitleOf; requestTitle?: RequestTitleOf; hideThread?: ThreadId; onResume?: () => Promise<void>; onApply?: () => Promise<FactoryTaskApplyResult>; readOnly?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
@@ -1240,6 +1246,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
+        <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>

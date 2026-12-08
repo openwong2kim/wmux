@@ -12,10 +12,11 @@ import type { AgentStatus } from '../../../shared/types';
 import { getWorkspacePtyIds } from '../../../shared/paneUtils';
 import { resolveTaskLink } from '../../utils/fanoutProvenance';
 import { workspaceHasUsageLimitWaiting } from '../../stores/slices/usageLimitSlice';
+import { workspaceHasProviderWaiting } from '../../stores/slices/providerWaitSlice';
 import { listedWorkspaces } from '../../../shared/pcRail';
 import { selectBotTaskOwners, withoutBotTasks } from './botTasks';
 
-export type StatusFacet = 'needsYou' | 'running' | 'usageWaiting' | 'idle';
+export type StatusFacet = 'needsYou' | 'running' | 'usageWaiting' | 'providerWaiting' | 'idle';
 export type KindFacet = 'agent' | 'terminal';
 export type AgentFacet = 'claude' | 'codex' | 'other';
 export type OtherFacet = 'pr' | 'changes' | 'tasks';
@@ -55,12 +56,13 @@ export interface WorkspaceFacts {
  * The status facet of a workspace's rolled-up agent status (the sidebar's own).
  * `usageWaiting`: a pane of the workspace is waiting out a usage limit. Like
  * the row's clock mark, it shows only where the row would otherwise be idle;
- * a louder status keeps its own facet.
+ * a louder status keeps its own facet. `providerWaiting` (a Codex pane waiting
+ * on its provider) works the same way; a usage limit wins over it.
  */
-export function statusFacet(agentStatus: AgentStatus, unverifiable: boolean, usageWaiting = false): StatusFacet {
+export function statusFacet(agentStatus: AgentStatus, unverifiable: boolean, usageWaiting = false, providerWaiting = false): StatusFacet {
   const cls = fleetAttentionClass({ agentStatus, unverifiable });
   if (cls === 'running') return 'running';
-  if (cls === 'idle') return usageWaiting ? 'usageWaiting' : 'idle';
+  if (cls === 'idle') return usageWaiting ? 'usageWaiting' : providerWaiting ? 'providerWaiting' : 'idle';
   // Needs you, finished and unconfirmed all want a look.
   return 'needsYou';
 }
@@ -134,7 +136,8 @@ export function selectWorkspaceFactKeys(state: StoreState): Record<string, strin
     const nestedOwner = link && !link.detached ? link.ownerId : undefined;
     const isBookmarked = bookmarked.has(ws.id) || (!!nestedOwner && bookmarked.has(nestedOwner));
     out[ws.id] = [
-      statusFacet(status[ws.id] ?? 'idle', (silent[ws.id] ?? 0) > 0, workspaceHasUsageLimitWaiting(state, ws.id)),
+      statusFacet(status[ws.id] ?? 'idle', (silent[ws.id] ?? 0) > 0, workspaceHasUsageLimitWaiting(state, ws.id),
+        workspaceHasProviderWaiting(state, ws.id)),
       agents.join(','),
       ws.metadata?.pr ? 1 : 0,
       sync && (sync.dirty > 0 || sync.ahead > 0) ? 1 : 0,

@@ -700,6 +700,8 @@ export function registerFactoryHandlers(
     IPC.FACTORY_LOOK_CLEAR_DRAFT,
     IPC.INBOX_LIST,
     IPC.INBOX_MARK,
+    IPC.FACTORY_BOT_IMPORT_APPS_LIST,
+    IPC.FACTORY_BOT_IMPORT_APPS_PICK,
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
@@ -757,6 +759,8 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_EXPORT, wrapHandler(IPC.FACTORY_BOT_EXPORT, pkg.exportBot));
   ipcMain.handle(IPC.FACTORY_BOT_IMPORT_PICK, wrapHandler(IPC.FACTORY_BOT_IMPORT_PICK, pkg.importPick));
   ipcMain.handle(IPC.FACTORY_BOT_IMPORT, wrapHandler(IPC.FACTORY_BOT_IMPORT, pkg.importBot));
+  ipcMain.handle(IPC.FACTORY_BOT_IMPORT_APPS_LIST, wrapHandler(IPC.FACTORY_BOT_IMPORT_APPS_LIST, pkg.importAppsList));
+  ipcMain.handle(IPC.FACTORY_BOT_IMPORT_APPS_PICK, wrapHandler(IPC.FACTORY_BOT_IMPORT_APPS_PICK, pkg.importAppsPick));
 
   const look = createLookAroundHandlers(getWindow);
   ipcMain.handle(IPC.FACTORY_LOOK_VIEW, wrapHandler(IPC.FACTORY_LOOK_VIEW, look.view));

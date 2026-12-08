@@ -17,6 +17,7 @@
 // for that one spawn, not in the environment — see
 // main/factory/botTokenHandoff.ts and src/mcp/botTokenHandoff.ts).
 
+import type { BotImportedFrom } from './botImportApps';
 import type { BotAskers } from './botAskers';
 import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
@@ -292,6 +293,10 @@ export interface BotProfile {
    *  first turn-on asks first, listing what wakes it. Set at create,
    *  dropped by the store when it is turned on. */
   fromFile?: true;
+  /** Brought over from another app's bot on this computer
+   *  (shared/botImportApps.ts): its app and a hash of its folder, never the
+   *  path. Kept when it is turned on; never exported. */
+  importedFrom?: BotImportedFrom;
   /** `until`: an error park at the provider's usage limit, lifted by
    *  itself then (an older build reads it as a plain error park). */
   parked?: { reason: 'budget' | 'error' | 'human'; at: number; until?: number };

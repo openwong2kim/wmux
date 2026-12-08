@@ -102,7 +102,8 @@ function readLicenseText(pkgDir) {
 //     in Microsoft-authored packages (e.g. playwright-core) where vendored
 //     sub-dependencies are not separate npm packages and therefore would not
 //     appear in our own lockfile walk
-// Both are returned concatenated when present; either may be null.
+//   - lib/*.LICENSE — per-bundle sidecars, for the same vendored code
+// All are returned concatenated when present; either may be null.
 function readNoticeText(pkgDir) {
   let files;
   try {
@@ -123,7 +124,19 @@ function readNoticeText(pkgDir) {
       lower === 'third_party_notices.md'
     );
   });
-  if (noticeCandidates.length === 0) return null;
+  // A package that bundles its dependencies into files under lib/ can keep
+  // their notices beside each bundle as a `<bundle>.LICENSE` sidecar
+  // (playwright-core since 1.65); those are what ship in our MCP chunk.
+  let sidecars = [];
+  try {
+    sidecars = readdirSync(join(pkgDir, 'lib'))
+      .filter((f) => f.endsWith('.LICENSE'))
+      .sort()
+      .map((f) => `lib/${f}`);
+  } catch {
+    // no lib/ folder
+  }
+  if (noticeCandidates.length === 0 && sidecars.length === 0) return null;
   // Stable ordering: NOTICE first, ThirdPartyNotices second.
   noticeCandidates.sort((a, b) => {
     const aIsNotice = a.toLowerCase().startsWith('notice');
@@ -133,7 +146,7 @@ function readNoticeText(pkgDir) {
     return a.localeCompare(b);
   });
   const parts = [];
-  for (const f of noticeCandidates) {
+  for (const f of [...noticeCandidates, ...sidecars]) {
     try {
       const body = lf(readFileSync(join(pkgDir, f), 'utf8')).trim();
       if (!body) continue;
@@ -860,6 +873,21 @@ const BORROWED_SOURCES = [
       '  around settings rows and the suggestion list with Start and Dismiss,\n' +
       '  redrawn in the wmux bot settings rows and chat foot. wmux file:\n' +
       '  src/renderer/components/Bots/BotLookAround.tsx.\n' +
+      '- From src/shared/bots/bot-access-reach.ts (botAccessGrantFacts,\n' +
+      '  botAccessConfirm, botAccessAdvice) and src/shared/bots/bot-access-copy.ts:\n' +
+      '  the confirm before someone may ask a bot, its rows, tier line and\n' +
+      '  advice, retargeted onto what a turn an issue or a PR started can do in\n' +
+      '  wmux. wmux files: the asker part of src/shared/botReach.ts and\n' +
+      '  src/renderer/components/Bots/AskerGrantConfirm.tsx (it carries a\n' +
+      '  header naming its source).\n' +
+      '- From src/main/bots/bot-import-sources.ts,\n' +
+      '  src/cli/bots/bot-import-read-refusal.ts and src/shared/bots/bot-import.ts:\n' +
+      '  where OpenClaw and Hermes keep their bots (the state folders and their\n' +
+      '  older names, agents and workspaces, profiles, the IDENTITY.md name line,\n' +
+      '  at most 24 per app), the names and folders never read, and a bot name\n' +
+      '  from a folder id. Retargeted onto main reading a fixed list of files\n' +
+      '  without following links. wmux files: src/main/factory/botImportApps.ts\n' +
+      '  and src/shared/botImportApps.ts.\n' +
       '- At commit f44bf463 (a later one than above), from\n' +
       '  src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
       '  and activity-inbox-entry-state.ts: the activity inbox\'s order (to-dos\n' +

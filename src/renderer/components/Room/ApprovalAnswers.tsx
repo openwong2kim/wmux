@@ -11,6 +11,7 @@
 // request). Approve on an act echoes the payloadHash of the card it shows. "Started from outside text" says the bot's wake
 // carried an issue's or a PR's words. Every answer goes to main
 // (BOT_APPROVAL_IPC.decide), which decides whether it counts.
+import { BOT_IMPORT_APP_NAMES } from '../../../shared/botImportApps';
 import { useEffect, useState } from 'react';
 import type { ApprovalRuleNeed } from '../../../shared/botApproval';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
@@ -70,7 +71,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   return (
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
       {req?.tainted && (
-        <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{t(req.skill?.imported ? 'room.approval.outsideFile' : 'room.approval.outside')}</p>
+        <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{req.skill?.importedApp && BOT_IMPORT_APP_NAMES[req.skill.importedApp] ? t('room.approval.outsideApp', { app: BOT_IMPORT_APP_NAMES[req.skill.importedApp] }) : t(req.skill?.imported ? 'room.approval.outsideFile' : 'room.approval.outside')}</p>
       )}
       {phase.phase === 'pending' && req?.ruleSkipped && (req.ruleSkippedCondition || req.ruleSkippedText?.trim()) && (
         <p data-approval-rule-skipped className="text-[11px] text-[var(--text-muted)]">

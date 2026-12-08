@@ -66,6 +66,8 @@ describe('inboxItems', () => {
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ kind: 'routine', todo: false, key: `routine:ws-1:${notStarted.id}` });
     expect(inboxItems(ports({ roomCards: [notStarted], now: () => notStarted.at + 31 * 24 * 3_600_000 })).items).toEqual([]);
+    // Run again on it resolves it: no longer news.
+    expect(inboxItems(ports({ roomCards: [{ ...notStarted, state: 'resolved' }] })).items).toEqual([]);
   });
 
   it('lists look around suggestions as outside news', () => {

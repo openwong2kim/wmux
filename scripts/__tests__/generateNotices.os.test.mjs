@@ -67,6 +67,13 @@ describe('THIRD_PARTY_NOTICES drift guard', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it('carries the notices playwright-core keeps beside its bundles', () => {
+    // The MCP chunk inlines playwright-core's lib/ bundles, and their vendored
+    // dependencies are attributed only in the lib/*.LICENSE sidecars.
+    const notices = readFileSync(path.join(REPO_ROOT, 'THIRD_PARTY_NOTICES'), 'utf8');
+    expect(notices).toContain('--- lib/utilsBundle.js.LICENSE ---');
+  });
+
   it('is up to date with package-lock.json (generate-notices --check)', () => {
     try {
       runGenerator(['--check']);

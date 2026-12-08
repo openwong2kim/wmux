@@ -200,10 +200,11 @@ export class PaneTreeHealth {
   }
 }
 
-/** The wire form: without the internal `treesReadAt`. */
+/** The wire form: the internal `treesReadAt` as `panesReadAt`. */
 function strip(s: Sample): PaneTreeUsageSnapshot {
   const wire: Sample = { ...s };
   delete wire.treesReadAt;
+  if (s.treesReadAt !== undefined) wire.panesReadAt = s.treesReadAt;
   return wire;
 }
 

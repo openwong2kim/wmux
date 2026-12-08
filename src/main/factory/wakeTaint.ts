@@ -79,6 +79,8 @@ export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(
   // A check's result carries the PR's title, branch and labels.
   'ci.failed', 'ci.green',
   'issue.opened', 'issue.labelled', 'issue.closed',
+  // A comment that named the bot: its author's own words.
+  'mention.received',
   // A verdict's summary is a reviewer's reading of the PR.
   'verdict.recorded',
   // Someone else's mail or meeting (googleTriggers.ts), verified sender or not.
@@ -254,6 +256,9 @@ export class WakeTaint {
     // in a conversation of its own, what it writes or starts carries that,
     // and the bot's own conversation never reads it back.
     if (isGoogleFactKind(f.kind)) return true;
+    // So is a comment that named the bot: anyone's free text, handled as mail
+    // is (a conversation of its own, never read back by the bot's own one).
+    if (f.kind === 'mention.received') return true;
     // GitHub's words and main's own facts are no guest's.
     return false;
   }
@@ -732,7 +737,7 @@ export function factVisibleToBot(botId: string): (f: Fact) => boolean {
   const c = current;
   // No tracker where one is expected (its module not started, or failed):
   // only facts that never carry a bot's or a guest's words.
-  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' && !isGoogleFactKind(f.kind) : () => true;
+  if (!c) return trackerExpected ? (f) => !TASK_FACT_KINDS.has(f.kind) && !HANDOFF_FACT_KINDS.has(f.kind) && f.kind !== 'bot.notice' && !isGoogleFactKind(f.kind) && f.kind !== 'mention.received' : () => true;
   // The island first: a bot sees no fact across a guest workspace's
   // boundary, whatever its wake (a bot that cannot be found sees none).
   const ws = c.taint.botWorkspace(botId);

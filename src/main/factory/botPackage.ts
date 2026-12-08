@@ -15,6 +15,8 @@
 // write, with its triggers and budget and no repository, then offers each
 // skill on its own tainted approval card. Nothing is ticked.
 
+import { isDefaultAskers } from '../../shared/botAskers';
+import type { BotImportedFrom } from '../../shared/botImportApps';
 import { randomUUID } from 'node:crypto';
 import { BOT_TEMPLATES, HERMES_BOT_ENGINE, isHermesEngine, normalizeBotJob, normalizeBotName, type BotEngine, type BotProfile, type BotTemplate } from '../../shared/bot';
 import { connectorsForBot, CONNECTOR_NAME_RE, type Connector } from '../../shared/botConnector';
@@ -58,7 +60,7 @@ function keyIn(text: string, where: string, storedSecret?: (text: string) => boo
 /** The document an export writes, and what its preview shows; or why it
  *  cannot be exported. Pure. */
 export function buildBotPackage(
-  bot: Pick<BotProfile, 'id' | 'name' | 'job' | 'template' | 'engine' | 'triggers' | 'budget' | 'recipe' | 'avatar' | 'workerAgent' | 'googleRules' | 'repo'>,
+  bot: Pick<BotProfile, 'id' | 'name' | 'job' | 'template' | 'engine' | 'triggers' | 'budget' | 'recipe' | 'avatar' | 'workerAgent' | 'googleRules' | 'repo' | 'askers'>,
   skills: ReadonlyArray<{ name: string; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }>,
   library: readonly Connector[],
   checks: { cardFits?: (files: { content: string; references: Array<{ name: string; content: string }> }) => boolean; storedSecret?: (text: string) => boolean } = {},
@@ -69,6 +71,8 @@ export function buildBotPackage(
   if (bot.workerAgent) notIncluded.push("Its workers' engine");
   if (bot.repo) notIncluded.push('Its repository');
   if (bot.googleRules?.length) notIncluded.push('Its Gmail and Calendar rules');
+  // A bot added from the file follows the trusted authors.
+  if (!isDefaultAskers(bot.askers)) notIncluded.push('Who can ask it (a bot added from the file follows the trusted authors)');
   notIncluded.push('Its notes and conversations');
   notIncluded.push('Its limits (a bot added from the file takes the defaults)');
   const outSkills: BotPackageSkill[] = [];
@@ -292,6 +296,8 @@ export function engineOfPackage(engine: BotPackageEngine): BotEngine {
 interface Held {
   doc: BotPackageDoc;
   fileName: string;
+  /** Brought over from another app (botImportApps.ts). */
+  importedFrom?: BotImportedFrom;
   sender: number;
   expiresAt: number;
 }
@@ -302,22 +308,22 @@ export class BotPackageTokens {
   private readonly held = new Map<string, Held>();
   constructor(private readonly now: () => number = Date.now, private readonly mint: () => string = () => `bpk-${randomUUID()}`) {}
 
-  hold(doc: BotPackageDoc, fileName: string, sender: number): string {
+  hold(doc: BotPackageDoc, fileName: string, sender: number, importedFrom?: BotImportedFrom): string {
     this.sweep();
     const token = this.mint();
-    this.held.set(token, { doc, fileName, sender, expiresAt: this.now() + BOT_PACKAGE_LIMITS.TOKEN_TTL_MS });
+    this.held.set(token, { doc, fileName, sender, ...(importedFrom ? { importedFrom } : {}), expiresAt: this.now() + BOT_PACKAGE_LIMITS.TOKEN_TTL_MS });
     return token;
   }
 
   /** The file for `token`, taken (a second take finds nothing), or null
    *  when it is unknown, expired, or asked for from another window. */
-  take(token: unknown, sender: number): { doc: BotPackageDoc; fileName: string } | null {
+  take(token: unknown, sender: number): { doc: BotPackageDoc; fileName: string; importedFrom?: BotImportedFrom } | null {
     this.sweep();
     if (typeof token !== 'string') return null;
     const h = this.held.get(token);
     if (!h || h.sender !== sender) return null;
     this.held.delete(token);
-    return { doc: h.doc, fileName: h.fileName };
+    return { doc: h.doc, fileName: h.fileName, ...(h.importedFrom ? { importedFrom: h.importedFrom } : {}) };
   }
 
   private sweep(): void {
@@ -342,6 +348,7 @@ export function addBotFromPackage(
   optOutOfShared: (botId: string) => boolean = () => true,
   /** Take back a bot whose opt-out failed. */
   remove: (botId: string) => void = () => undefined,
+  importedFrom?: BotImportedFrom,
 ): { ok: true; botId: string; skillsOffered: number; skillsTotal: number } | { ok: false; code: string; message: string } {
   if (!store) return { ok: false, code: 'not_started', message: 'The factory is not running.' };
   if (typeof workspaceId !== 'string' || !workspaceId) return { ok: false, code: 'invalid_argument', message: 'Pick a workspace to add the bot to.' };
@@ -356,6 +363,7 @@ export function addBotFromPackage(
     ...(doc.avatar ? { avatar: doc.avatar } : {}),
     enabled: false,
     fromFile: true,
+    ...(importedFrom ? { importedFrom } : {}),
   });
   if (!created.ok) return { ok: false, code: created.code, message: created.message };
   // Before anything else: a bot that could get a shared connection unasked

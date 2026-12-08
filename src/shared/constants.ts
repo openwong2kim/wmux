@@ -338,6 +338,15 @@ export const IPC = {
   MACHINE_HEALTH_UPDATE: 'machine-health:update',
   MACHINE_HEALTH_POLICY_GET: 'machine-health:policy:get',
   MACHINE_HEALTH_POLICY_SET: 'machine-health:policy:set',
+  // Auto-pause of the pane tree freezing the machine: Settings only.
+  MACHINE_HEALTH_AUTO_PAUSE_GET: 'machine-health:auto-pause:get',
+  MACHINE_HEALTH_AUTO_PAUSE_SET: 'machine-health:auto-pause:set',
+  // Paused pane trees (shared/paneTreeUsage): the renderer's boot list, main →
+  // renderer push of one pane (`{ ptyId, paused: PaneTreePausedInfo | null }`),
+  // and the owner's Pause / Resume / Stop, relayed to the daemon by main.
+  PANE_TREE_PAUSED_LIST: 'pane-tree:paused:list',
+  PANE_TREE_PAUSED_CHANGED: 'pane-tree:paused:changed',
+  PANE_TREE_ACT: 'pane-tree:act',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',
@@ -583,6 +592,10 @@ export const IPC = {
   // owner's read, archive and snooze marks; main window only.
   INBOX_LIST: 'inbox:list',
   INBOX_MARK: 'inbox:mark',
+  // Bring over from OpenClaw or Hermes (shared/botImportApps.ts): list = the
+  // bots found, pick = one read as a bot file (then FACTORY_BOT_IMPORT).
+  FACTORY_BOT_IMPORT_APPS_LIST: 'factory:bot:importAppsList',
+  FACTORY_BOT_IMPORT_APPS_PICK: 'factory:bot:importAppsPick',
   // A bot's picture (shared/botCreate.ts): pick = main's open dialog, set =
   // save or clear; main window only.
   FACTORY_BOT_PICK_AVATAR: 'factory:bot:pickAvatar',
@@ -733,6 +746,11 @@ export const IPC = {
   // main → renderer push of the whole map, and the renderer's boot read.
   USAGE_LIMIT_WINDOWS: 'usageLimit:windows',
   USAGE_LIMIT_WINDOWS_LIST: 'usageLimit:windowsList',
+  // A Codex pane waiting on its provider (shared/providerWait). Main → renderer
+  // push of one pane's wait (`{ ptyId, wait: PaneProviderWait | null }`, null =
+  // cleared) and the renderer's boot list. Shown only, never acted on.
+  PROVIDER_WAIT_CHANGED: 'providerWait:changed',
+  PROVIDER_WAIT_LIST: 'providerWait:list',
   // N4 — an agent's lost sign-in (shared/agentAuthLost): main's entries, and the status check behind [Sign in again].
   AGENT_AUTH_LOST_CHANGED: 'agentAuth:lostChanged',
   AGENT_AUTH_LOST_LIST: 'agentAuth:lostList',

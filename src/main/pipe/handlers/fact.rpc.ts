@@ -161,7 +161,7 @@ export function parseFactDraft(raw: Record<string, unknown>, now: number): { ok:
   for (const k of Object.keys(raw)) if (!DRAFT_KEYS.has(k)) return { ok: false, message: `unknown field ${k}` };
   if (!isFactKind(raw.kind)) return { ok: false, message: 'kind must be a fact kind' };
   // Mail and calendar facts are written by wmux's own reader only (googleTriggers.ts).
-  if (isGoogleFactKind(raw.kind)) return { ok: false, message: `${raw.kind} is written by wmux only` };
+  if (isGoogleFactKind(raw.kind) || raw.kind === 'mention.received') return { ok: false, message: `${raw.kind} is written by wmux only` };
   if (raw.at !== undefined && !(typeof raw.at === 'number' && Number.isFinite(raw.at))) return { ok: false, message: 'at must be a number' };
   if (raw.workspaceId !== undefined && !isId(raw.workspaceId)) return { ok: false, message: 'workspaceId must be an id' };
   if (raw.repoKey !== undefined && !isId(raw.repoKey)) return { ok: false, message: 'repoKey must be an id' };

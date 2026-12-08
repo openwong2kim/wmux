@@ -880,9 +880,11 @@ export class BotRuntime {
    */
   private googleWake(item: WakeItem): boolean {
     if (item.reason.kind !== 'facts') return false;
-    if (isGoogleFactKind(item.reason.trigger.kind)) return true;
+    // A comment that named the bot runs the same way (githubMention.ts).
+    const own = (kind: string) => isGoogleFactKind(kind) || kind === 'mention.received';
+    if (own(item.reason.trigger.kind)) return true;
     try {
-      return ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).some((f) => isGoogleFactKind(f.kind));
+      return ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).some((f) => own(f.kind));
     } catch {
       return true;
     }
@@ -1385,8 +1387,12 @@ export class BotRuntime {
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
-      if ((guestWake || ownConversation) && !botEngineGatesTools(profile.engine)) {
+      // A mention is not for the owner's own Hermes either (no handle there).
+      const mentionOnOwn = item.reason.kind === 'facts' && item.reason.trigger.kind === 'mention.received' && isOwnHermesEngine(profile.engine);
+      if ((guestWake || ownConversation) && (!botEngineGatesTools(profile.engine) || mentionOnOwn)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
+        // Nothing ran (the engine changed while it waited): its turn is given back.
+        if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
         outcome = 'done';
         return;
       }

@@ -37,6 +37,14 @@ describe('export', () => {
     expect(read(text)).toMatchObject({ ok: true });
   });
 
+  it('leaves a bot\'s own Who can ask out of the file, and says so', () => {
+    const askers = { mode: 'these' as const, people: [{ identity: 'github.com/carol', repoKey: 'github.com/acme/app', at: 1 }] };
+    const built = buildBotPackage(bot({ askers }), [], library);
+    expect(built.ok && JSON.stringify(built.doc)).not.toContain('carol');
+    expect(built.preview.notIncluded).toContain('Who can ask it (a bot added from the file follows the trusted authors)');
+    expect(buildBotPackage(bot(), [], library).preview.notIncluded.some((l) => l.startsWith('Who can ask'))).toBe(false);
+  });
+
   it('refuses a saved secret, and leaves out what an import would drop', () => {
     const secret = buildBotPackage(bot({ job: 'The deploy password is hunter2-zebra.' }), [], library, { storedSecret: (t) => t.includes('hunter2') });
     expect(secret.preview.refusal).toMatch(/Its job holds a key or a saved secret/);
@@ -60,6 +68,11 @@ describe('export', () => {
     const wide = '가'.repeat(5000);
     const skills = Array.from({ length: 20 }, (_, i) => ({ name: `s-${i}`, files: { content: SKILL.replace('triage-notes', `s-${i}`), references: [{ name: 'a.md', content: wide }, { name: 'b.md', content: wide }] } }));
     expect(buildBotPackage(bot(), skills, library).preview.refusal).toMatch(/too large/);
+  });
+
+  it('never writes where a bot was brought over from', () => {
+    const built = buildBotPackage(bot({ importedFrom: { app: 'hermes', key: 'c'.repeat(64) } }), [], library);
+    expect(JSON.stringify(built)).not.toMatch(/importedFrom|c{64}/);
   });
 
   it('exports a My Hermes bot as Claude and says so', () => {

@@ -18,7 +18,7 @@
 // room; the Schedules rail page and the bot profile show a read-only
 // projection. A bot reads and changes only its own; the operator reads any.
 
-import type { ThreadId } from './room';
+import type { RoomCard, ThreadId } from './room';
 
 export const ROUTINE_RPC = {
   /** `routine_set`: create one, or change one of the caller's (routineId). */
@@ -52,6 +52,14 @@ export const ROUTINE_LIMITS = {
  *  couldNotStart): a routine's wake the queue dropped by its own rule. The
  *  inbox tells these cards by them (main/factory/inboxSources.ts). */
 export const ROUTINE_NOT_STARTED_TITLE = { first: "Couldn't start: ", again: "Couldn't run again: " } as const;
+
+/** A routine's "Couldn't start" card (main's RoutineStore.couldNotStart). Pure. */
+export function isNotStartedCard(c: Pick<RoomCard, 'kind' | 'actor' | 'refs' | 'title'>): boolean {
+  return c.kind === 'routine'
+    && c.actor.kind === 'system'
+    && typeof c.refs?.routineId === 'string'
+    && (c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.first) || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.again));
+}
 
 /** `r-` + 8..32 url-safe characters, minted by main. */
 export const ROUTINE_ID_RE = /^r-[A-Za-z0-9_-]{8,32}$/;
@@ -145,4 +153,6 @@ export type RoutineResult =
   | { ok: true; routine: BotRoutine }
   | { ok: false; code: 'not_authorized' | 'invalid_argument' | 'not_found' | 'too_many' | 'not_started' | 'not_implemented'; message: string }
   /** Run now while a wake of that routine is still queued, parked or running. */
-  | { ok: false; code: 'already_running'; message: string };
+  | { ok: false; code: 'already_running'; message: string }
+  /** Run again on a "Couldn't start" card that already ran it. */
+  | { ok: false; code: 'already_done'; message: string };

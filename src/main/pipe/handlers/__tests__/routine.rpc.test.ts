@@ -368,6 +368,8 @@ describe('the owner\'s controls for any bot\'s routines', () => {
       for (const m of ['routine.ownerPause', 'routine.ownerRemove', 'routine.ownerRun']) {
         expect(await r.call(m, { botId: A, routineId: id, paused: true }, ctx), m).toMatchObject({ ok: false, code: 'not_authorized' });
       }
+      // Run again from a card is the same owner-only command.
+      expect(await r.call('routine.ownerRun', { botId: A, routineId: id, workspaceId: 'ws-1', cardId: 'c-1' }, ctx)).toMatchObject({ ok: false, code: 'not_authorized' });
     }
     expect(r.store.get(id)).toMatchObject({ state: 'active' });
     expect(r.queued).toHaveLength(0);

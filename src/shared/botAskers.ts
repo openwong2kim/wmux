@@ -23,6 +23,24 @@ import { normalizeRepoKey } from './repoKey';
 /** The owner's access-request methods (main/pipe/handlers/access.rpc.ts). */
 export const ACCESS_RPC = { list: 'access.list', decide: 'access.decide' } as const;
 
+/** One access request as access.list returns it to the owner
+ *  (main/factory/accessRequests.ts AccessRequest). */
+export interface AccessRequestView {
+  id: string;
+  botId: string;
+  workspaceId: string;
+  identity: string;
+  repoKey: string;
+  kind: string;
+  ref: { pr?: number; issue?: number; comment?: number };
+  firstAt: number;
+  lastAt: number;
+  count: number;
+  state: 'open' | 'allowed' | 'denied' | 'dismissed' | 'expired' | 'gone';
+  decidedAt?: number;
+  cardId?: string;
+}
+
 export const BOT_ASKER_MODES = ['everyone-trusted', 'only-me', 'these'] as const;
 export type BotAskerMode = (typeof BOT_ASKER_MODES)[number];
 

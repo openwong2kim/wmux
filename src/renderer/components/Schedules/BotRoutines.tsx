@@ -1,17 +1,24 @@
-// ─── Bot routines, read-only ───────────────────────────────────────────────
+// ─── Bot routines ──────────────────────────────────────────────────────────
 //
 // The routines bots keep for themselves (main/factory/routines.ts) are not
 // schedules the owner edits: a bot sets them in chat when the owner asks, and
 // pauses them itself or when it is stopped. The Schedules page lists them
-// under the schedules, and a bot's profile lists its own, read-only — the
-// title, the bot, when it runs and whether it is paused (and why) or, for a
-// one-time routine, done (fired or missed). Read
-// through `electronAPI.factory.listRoutines` (routine.list as the operator),
-// again on every bot event.
+// under the schedules, and a bot's profile lists its own — the title, the
+// bot, when it runs and whether it is paused (and why) or, for a one-time
+// routine, done (fired or missed). Selecting one shows it in the Schedules
+// main pane, where the owner can run it now, pause or resume it, or delete it
+// (main's owner-only routine.owner* commands). Read through
+// `electronAPI.factory.listRoutines` (routine.list as the operator), again on
+// every bot event and after each owner action.
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { BotRoutine, RoutineSchedule } from '../../../shared/botRoutine';
 import { t } from '../../i18n';
 import { useT } from '../../hooks/useT';
+import { useStore } from '../../stores';
+import Button from '../ui/Button';
+import Dialog, { DialogFooter, DialogHeader } from '../ui/Dialog';
+import { FOCUS_RING } from '../focusRing';
 import { describeDays, formatWhen } from './format';
 import { DAILY } from './scheduleModel';
 
@@ -19,6 +26,33 @@ interface RoutineBridge {
   listRoutines?: () => Promise<BotRoutine[]>;
   listBots?: (req?: { workspaceId?: string }) => Promise<{ bots: Array<{ bot: { id: string; name: string } }> }>;
   onBotEvent?: (cb: () => void) => () => void;
+  routineOwner?: (action: RoutineOwnerAction, botId: string, routineId: string) => Promise<{ ok: true } | { ok: false; code: string; message: string }>;
+}
+
+export type RoutineOwnerAction = 'pause' | 'resume' | 'run' | 'remove';
+
+/** Every mounted useBotRoutines reads again after an owner action. */
+const reloaders = new Set<() => void>();
+
+/** The owner's control on one routine. A refusal is an error toast with
+ *  main's reason; Run now that was queued says so. */
+export async function routineOwnerAct(action: RoutineOwnerAction, r: BotRoutine): Promise<boolean> {
+  const b = bridge();
+  if (!b?.routineOwner) return false;
+  try {
+    const res = await b.routineOwner(action, r.botId, r.id);
+    if (!res.ok) {
+      useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: res.message }) });
+      return false;
+    }
+    if (action === 'run') useStore.getState().pushToast({ level: 'info', message: t('schedules.routines.runStarted') });
+    return true;
+  } catch (err) {
+    useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: err instanceof Error ? err.message : String(err) }) });
+    return false;
+  } finally {
+    for (const reload of reloaders) reload();
+  }
 }
 
 function bridge(): RoutineBridge | null {
@@ -56,18 +90,22 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
     if (!b?.listRoutines) return undefined;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // Reads can overlap (a bot event, then an owner action); only the newest applies.
+    let latest = 0;
     const load = async () => {
+      const mine = ++latest;
       try {
         const [routines, bots] = await Promise.all([b.listRoutines?.() ?? [], b.listBots?.({}) ?? { bots: [] }]);
-        if (!alive) return;
+        if (!alive || mine !== latest) return;
         const names: Record<string, string> = {};
         for (const row of bots.bots ?? []) names[row.bot.id] = row.bot.name;
         setState({ routines, names });
       } catch {
-        if (alive) setState((cur) => cur ?? { routines: [], names: {} });
+        if (alive && mine === latest) setState((cur) => cur ?? { routines: [], names: {} });
       }
     };
     void load();
+    reloaders.add(load);
     const off = b.onBotEvent?.(() => {
       if (timer) return;
       timer = setTimeout(() => {
@@ -77,6 +115,7 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
     });
     return () => {
       alive = false;
+      reloaders.delete(load);
       if (timer) clearTimeout(timer);
       off?.();
     };
@@ -84,10 +123,19 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
   return state;
 }
 
-/** The Schedules list's read-only section of bot routines (none: not drawn). */
-export function BotRoutinesSection(): React.ReactElement | null {
+/** "Release helper · Every 2 h · Today 14:20". */
+export function routineMeta(r: BotRoutine, names: Record<string, string>): string {
+  return `${names[r.botId] ?? t('room.actor.bot')} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`;
+}
+
+/** The Schedules list's section of bot routines (none: not drawn). Each row
+ *  selects its routine into the main pane, as a schedule row does. */
+export function BotRoutinesSection({ data, selectedId, onSelect }: {
+  data: { routines: BotRoutine[]; names: Record<string, string> } | null;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}): React.ReactElement | null {
   const tt = useT();
-  const data = useBotRoutines();
   if (!data || data.routines.length === 0) return null;
   return (
     <section aria-label={tt('schedules.routines.title')} data-bot-routines className="mt-3 flex flex-col gap-0.5">
@@ -95,15 +143,91 @@ export function BotRoutinesSection(): React.ReactElement | null {
       <ul className="wmux-schedules-rows">
         {data.routines.map((r) => (
           <li key={r.id} data-bot-routine={r.id} data-state={r.state}>
-            <div className="wmux-schedules-row wmux-schedules-row-static" data-off={r.state !== 'active' ? 'true' : undefined}>
+            <button
+              type="button"
+              className={`wmux-schedules-row ${FOCUS_RING}`}
+              aria-current={selectedId === r.id ? 'true' : undefined}
+              data-off={r.state !== 'active' ? 'true' : undefined}
+              onClick={() => onSelect(r.id)}
+            >
               <span className="wmux-schedules-row-name"><span className="truncate">{r.title}</span></span>
-              <span className="wmux-schedules-row-meta truncate">
-                {`${data.names[r.botId] ?? tt('room.actor.bot')} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`}
-              </span>
-            </div>
+              <span className="wmux-schedules-row-meta truncate">{routineMeta(r, data.names)}</span>
+            </button>
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/** The selected routine in the schedule detail's grammar: its title, a muted
+ *  `bot · schedule · state` line, Run now (an active one), Pause or Resume
+ *  and Delete, then what the bot is told when it runs. */
+export function RoutineDetail({ routine: r, names }: {
+  routine: BotRoutine;
+  names: Record<string, string>;
+}): React.ReactElement {
+  const tt = useT();
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const act = (action: RoutineOwnerAction) => {
+    setBusy(true);
+    void routineOwnerAct(action, r).finally(() => setBusy(false));
+  };
+  return (
+    <div className="wmux-schedule-detail" data-routine-detail={r.id}>
+      <header className="wmux-schedule-detail-head">
+        <div className="min-w-0 flex-1">
+          <h2 className="wmux-schedule-pane-title truncate">{r.title}</h2>
+          <p className="wmux-schedule-detail-next" data-routine-meta>{routineMeta(r, names)}</p>
+        </div>
+        {r.state === 'active' && (
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => act('run')} data-routine-run>
+            {tt('schedules.runNow')}
+          </Button>
+        )}
+        {r.state === 'active' && (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => act('pause')} data-routine-pause>
+            {tt('schedules.routines.pause')}
+          </Button>
+        )}
+        {r.state === 'paused' && (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => act('resume')} data-routine-resume>
+            {tt('schedules.routines.resume')}
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDelete(true)} data-routine-delete>
+          {tt('schedules.delete')}
+        </Button>
+      </header>
+      <section className="wmux-schedule-history">
+        <h3 className="wmux-schedule-section-title">{tt('schedules.routines.prompt')}</h3>
+        <p className="ui-note whitespace-pre-wrap" data-routine-prompt>{r.prompt}</p>
+        <p className="ui-note">{tt('schedules.routines.ownerNote')}</p>
+      </section>
+
+      {confirmDelete && createPortal(
+        <Dialog role="alertdialog" onClose={() => setConfirmDelete(false)} width={420}>
+          <DialogHeader title={tt('schedules.routines.deleteTitle')} description={tt('schedules.routines.deleteBody', { name: r.title })} />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>{tt('schedules.cancel')}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmDelete(false);
+                void routineOwnerAct('remove', r).then((ok) => {
+                  // Another routine picked while the delete ran stays selected.
+                  if (ok && useStore.getState().schedulesRoutineId === r.id) useStore.getState().selectRoutine(null);
+                });
+              }}
+              data-routine-delete-confirm
+            >
+              {tt('schedules.delete')}
+            </Button>
+          </DialogFooter>
+        </Dialog>,
+        document.body,
+      )}
+    </div>
   );
 }

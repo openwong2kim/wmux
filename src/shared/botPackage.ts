@@ -22,6 +22,7 @@
 // each skill waits on its own approval card, and no connection is ticked.
 
 import type { BotTemplate, BotTrigger } from './bot';
+import type { BotImportApp } from './botImportApps';
 import type { BotTextFlagKind } from './botTextScan';
 
 export const BOT_PACKAGE_FORMAT = 'wmux.bot';
@@ -80,6 +81,11 @@ export interface BotPackageWarning {
 export interface BotImportPreview {
   /** The file's base name, for the cards. */
   fileName: string;
+  /** Where it came from: a file, or another app's bot on this computer
+   *  (shared/botImportApps.ts), with the folder shown (`~` for home). */
+  source?: { kind: 'file' } | { kind: 'app'; app: BotImportApp; shownPath: string };
+  /** The job was cut to fit (at a paragraph). */
+  jobShortened?: true;
   name: string;
   job?: string;
   template: BotTemplate;
@@ -99,7 +105,7 @@ export interface BotImportPreview {
 
 export type BotImportPickResult =
   | { ok: true; token: string; preview: BotImportPreview }
-  | { ok: false; code: 'cancelled' | 'invalid' | 'refused' | 'not_started'; message: string };
+  | { ok: false; code: 'cancelled' | 'invalid' | 'refused' | 'not_started' | 'expired'; message: string };
 
 export interface BotImportRequest {
   token: string;

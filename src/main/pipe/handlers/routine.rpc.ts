@@ -36,7 +36,10 @@
 //                   owner resumes it. Run now queues the same wake a slot
 //                   does, so the turn is checked like one (budget, sandbox,
 //                   outside text); on My Hermes only a routine the owner
-//                   wrote runs (My Hermes refuses the bot's own).
+//                   wrote runs (My Hermes refuses the bot's own). Run now
+//                   with a cardId is Run again on that routine's "Couldn't
+//                   start" card: refused for any other card or one already
+//                   used, and the card is resolved once the run is queued.
 //   bot.stopMyWork  a bot, for itself only: its open tasks, their gates and
 //                   workers are stopped and its routines paused, as the
 //                   owner's Stop bot does (factory/factoryStop.ts), except
@@ -222,7 +225,10 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     const store = deps.store();
     if (!store) return NOT_STARTED;
     // My Hermes runs only what the owner wrote (myHermesTurn.ts).
-    return store.runNow(who.bot.id, p.routineId, { ownerOnly: isOwnHermesEngine(who.bot.engine) });
+    const opts = { ownerOnly: isOwnHermesEngine(who.bot.engine) };
+    // Run again from a "Couldn't start" card: that card is resolved once it runs.
+    if (p.cardId !== undefined) return store.runAgainFromCard(who.bot.id, p.routineId, { workspaceId: p.workspaceId, cardId: p.cardId }, opts);
+    return store.runNow(who.bot.id, p.routineId, opts);
   });
 
   router.register(ROUTINE_RPC.pause, async (raw, ctx?: RpcContext) => {

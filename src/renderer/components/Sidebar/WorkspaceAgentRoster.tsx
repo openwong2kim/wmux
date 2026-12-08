@@ -408,6 +408,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
   const unseenByPtyId = useRowStore(useShallow(selectSidebarUnseen));
   // Panes whose Claude turn the daemon reads as stuck (StallWatch).
   const stalledAtByPtyId = useRowStore((s) => s.surfaceStalledAt);
+  const treePausedByPtyId = useRowStore((s) => s.paneTreePaused);
   // Browser mirror (wmux web /app): a stashed row cannot be brought back from here.
   const readOnly = useRowStore((s) => s.readOnly);
   // 2026-09-27 — this workspace's tasks, filed under the requesting pane.
@@ -483,6 +484,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
             // agent is blocked on a question, which keeps its own red line.
             const inlineActivity = !row.pendingQuestion ? row.activity : undefined;
             const stuck = !row.pendingQuestion && !!row.ptyId && stalledAtByPtyId?.[row.ptyId] !== undefined;
+            const treePaused = !!row.ptyId && treePausedByPtyId?.[row.ptyId] !== undefined;
             // Subagents still at work: why a pane whose main turn ended may
             // still read as running.
             const subagentLabel = row.subagents
@@ -500,7 +502,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
               ? (exited ? t('roster.recoverAction') : t('roster.unstashAction'))
               : undefined;
             const stashedAgo = row.stashedAt ? timeAgo(row.stashedAt) : undefined;
-            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, stashedAgo, detail, verb]
+            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, treePaused ? t('paneTree.label') : stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, stashedAgo, detail, verb]
               .filter(Boolean)
               .join(', ');
             const rowTaskIds = firstRowOfPane.get(row.paneId) === index ? taskSplit.byPane.get(row.paneId) : undefined;
@@ -591,8 +593,8 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
                     status={row.status === 'waiting' && !row.pendingQuestion ? 'idle' : row.status}
                     unverifiable={!!unverifiableLabel}
                     quiet={!!row.questionSeen && !row.attentionStatus}
-                    usageWaiting={!!row.usageLimitWaiting}
-                    label={row.usageLimitWaiting ? t('usageLimit.waiting') : undefined}
+                    usageWaiting={!!row.usageLimitWaiting || !!row.providerWaiting}
+                    label={row.usageLimitWaiting ? t('usageLimit.waiting') : row.providerWaiting ? t('providerWait.waiting') : undefined}
                   />
                   {/* Name and location on one line. The title truncates first;
                       the coordinate (w85-1 etc.) takes at most 40% before it
@@ -632,8 +634,16 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
                         #1481 — live activity takes the trailer's place while
                         it lasts; the coordinate stays in the tooltip. */}
                     {/* A stuck turn takes the trailer's place, in the caution
-                        colour; the running mark and status word stay. */}
-                    {stuck ? (
+                        colour; the running mark and status word stay. A
+                        paused tree takes it first, muted. */}
+                    {treePaused ? (
+                      <>
+                        <span className="flex-none text-[11px] text-[var(--text-muted)]">·</span>
+                        <span className="min-w-0 max-w-[55%] flex-none truncate text-[11px] text-[var(--text-muted)]" data-roster-tree-paused>
+                          {t('paneTree.label')}
+                        </span>
+                      </>
+                    ) : stuck ? (
                       <>
                         <span className="flex-none text-[11px] text-[var(--text-muted)]">·</span>
                         <span className="min-w-0 max-w-[55%] flex-none truncate text-[11px] text-[var(--accent-yellow)]" data-roster-stalled>

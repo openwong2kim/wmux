@@ -21,6 +21,7 @@
 // factory in this build the rows are shown switched off, and one note says
 // so. Turning the factory on or off re-reads the room dock's gate.
 import { BotImportButton } from '../Bots/BotPackageDialogs';
+import { BotImportAppsButton } from '../Bots/BotImportAppsDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
@@ -717,7 +718,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
       ) : (
         <div className="flex items-center justify-end gap-1.5">
           {blocked && <span data-testid="factory-add-bot-blocked" className="mr-auto min-w-0 truncate text-[11px] text-[var(--text-muted)]">{t(blocked, { max: BOT_NAME_MAX })}</span>}
-          <span className={blocked ? '' : 'mr-auto'}><BotImportButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /></span>
+          <span className={`flex items-center gap-3 ${blocked ? '' : 'mr-auto'}`}><BotImportButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /><BotImportAppsButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /></span>
           {canTeam && (
             <Button
               size="sm"

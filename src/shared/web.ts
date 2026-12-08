@@ -74,6 +74,8 @@ export interface WebTerminalInfo {
   allowDangerousLaunch?: boolean;
   /** Whether a paired phone may push, open PRs and merge (`--allow-git-write`). */
   allowGitWrite?: boolean;
+  /** Whether input may run over plain HTTP on a network bind (`--allow-plaintext-input`). */
+  allowPlaintextInput?: boolean;
   /** The GitHub login those writes run as. */
   gitWriteLogin?: string;
   /** Whether the web client draws inline images (`--no-inline-images` turns it off). */

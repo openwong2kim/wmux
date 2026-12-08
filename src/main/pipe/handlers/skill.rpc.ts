@@ -19,6 +19,7 @@
 // left unanswered) archives it. A worker a bot starts gets the approved
 // skills through installBotSkillsInWorktree (worktask/FanOutService).
 
+import { BOT_IMPORT_APP_NAMES } from '../../../shared/botImportApps';
 import path from 'node:path';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotEventPayload } from '../../../shared/bot';
@@ -28,7 +29,7 @@ import { BOT_SKILL_IPC, BOT_SKILL_RPC } from '../../../shared/botSkill';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
-import { getApprovalService, type ApprovalService, type ApprovalSkillHost } from '../../factory/approvals';
+import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from '../../factory/conversationMarks';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { botRecipe } from '../../../shared/botRecipes';
@@ -277,8 +278,9 @@ export function offerImportedSkills(
   deps: { store: () => BotSkillStore | null; approvals: () => Pick<ApprovalService, 'proposeImportedSkill' | 'withdraw'> | null; emit: (payload: BotEventPayload) => void },
   bot: { botId: string; workspaceId: string },
   skills: ReadonlyArray<{ name: string; content: string; references: Array<{ name: string; content: string }> }>,
-  fileName: string,
+  from: ImportOrigin,
 ): number {
+  const fileName = 'file' in from ? from.file : `the ${from.app} bot`;
   const store = deps.store();
   const approvals = deps.approvals();
   if (skills.length === 0) return 0;
@@ -288,13 +290,13 @@ export function offerImportedSkills(
   }
   let offered = 0;
   for (const s of skills) {
-    const prep = store.prepareProposal(bot.botId, { name: s.name, content: s.content, references: s.references, reason: `Came with the file ${fileName} the owner added.` });
+    const prep = store.prepareProposal(bot.botId, { name: s.name, content: s.content, references: s.references, reason: 'file' in from ? `Came with the file ${fileName} the owner added.` : `Came from the owner's ${BOT_IMPORT_APP_NAMES[from.app]} bot on this computer.` });
     if (!prep.ok) {
       console.warn(`[factory] skills: imported skill ${s.name} not offered to ${bot.botId}: ${prep.message}`);
       continue;
     }
     if (prep.duplicate) continue;
-    const req = approvals.proposeImportedSkill(bot, { name: s.name, hash: prep.hash, version: prep.version, files: prep.prepared.files, fileName });
+    const req = approvals.proposeImportedSkill(bot, { name: s.name, hash: prep.hash, version: prep.version, files: prep.prepared.files, from });
     if (!req.ok) {
       console.warn(`[factory] skills: imported skill ${s.name} not offered to ${bot.botId}: ${req.message}`);
       continue;

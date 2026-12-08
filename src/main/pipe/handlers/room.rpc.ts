@@ -671,6 +671,8 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
     ...(typeof p.sinceSeq === 'number' ? { sinceSeq: p.sinceSeq } : {}),
     ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
     guests,
+    // Owner-only cards (access requests): the owner's views only.
+    owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
   const result: RoomReadResult = { ok: true, workspaceId: ws, threadId, ...page };
@@ -703,6 +705,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
     // An external guest's cards: the owner's views only (see handleRoomRead).
     guests: caller.kind === 'operator',
+    owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
   const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };
@@ -764,6 +767,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
   const card = writer.get(p.workspaceId, p.cardId);
   if (!card) return refusal('not_found', `no card ${p.cardId}`);
   if (card.state !== 'open') return refusal('not_pending', 'the card is not open');
+  // Its answers belong to its requests (access.decide), which close it.
+  if (card.kind === 'access_request') return refusal('invalid', 'an access request is answered with access.decide');
   if (card.kind === 'question') {
     const decisionId = card.refs?.decisionId;
     if (!decisionId) return refusal('not_pending', 'the question has no decision');

@@ -43,6 +43,7 @@ import {
   parseThreadId,
   issueThreadId,
   isGuestSourcedCard,
+  isOwnerOnlyCard,
   prThreadId,
   roomCardMark,
   taskOriginThread,
@@ -84,7 +85,7 @@ const URL_MAX = 500;
 export const CARD_KINDS: readonly CardKind[] = [
   'fact', 'dispatch', 'status', 'triage', 'verdict', 'report', 'plan', 'proposal', 'opinion',
   'question', 'human', 'refusal', 'budget',
-  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest',
+  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request',
 ];
 
 // ── Ports (design §14; resolved at module start, wired by the factory host) ─
@@ -485,6 +486,7 @@ export function sanitizeRefs(value: unknown): RoomCard['refs'] | undefined {
     if (ids.length > 0) out.botIds = ids;
   }
   if (isBotSecretName(r.secretName)) out.secretName = r.secretName;
+  if (typeof r.accessRequestId === 'string' && ACCESS_REQUEST_ID_RE.test(r.accessRequestId)) out.accessRequestId = r.accessRequestId;
   if (r.pointer === 'askedIn') out.pointer = 'askedIn';
   // The subject thread a card links (an approval card's PR thread).
   const linked = parseThreadId(r.threadId);
@@ -700,6 +702,15 @@ function threadTitle(threadId: ThreadId): string {
 /** A card of another bot's 1:1 than `reader`'s (none: no reader, nothing
  *  hidden). What one bot says with the owner there is not another bot's to
  *  read. */
+const ACCESS_REQUEST_ID_RE = /^areq-[0-9a-f]{16}$/;
+
+/** A card the reader may not get: an owner-only kind for any reader that is
+ *  not the owner's view (`owner`). Fails closed: a caller that does not say
+ *  it is the owner's view never gets one. */
+function ownerOnlyHidden(card: Pick<RoomCard, 'kind'>, owner: boolean | undefined): boolean {
+  return owner !== true && isOwnerOnlyCard(card);
+}
+
 function hiddenDm(card: Pick<RoomCard, 'threadId'>, reader: string | undefined): boolean {
   if (reader === undefined) return false;
   const owner = dmThreadBot(card.threadId);
@@ -967,14 +978,36 @@ export class RoomWriter {
     return true;
   }
 
-  /** Change an open card's state (same id and seq). Null when there is no
-   *  such card or it already has that state. */
-  setState(workspaceId: string, id: string, next: 'open' | 'resolved'): RoomCard | null {
+  /** Change an open card's state (same id and seq); `undefined` takes the
+   *  state off again (a card written with none). Null when there is no such
+   *  card, it already has that state, or the write failed. */
+  setState(workspaceId: string, id: string, next: 'open' | 'resolved' | undefined): RoomCard | null {
     const state = this.room(workspaceId);
     const cur = state?.byId.get(id);
     if (!state || !cur || cur.state === next) return null;
-    const card: RoomCard = { ...cur, state: next };
+    const { state: _was, ...rest } = cur;
+    const card: RoomCard = next ? { ...rest, state: next } : rest;
     if (!this.writeLine(workspaceId, state, card)) return null;
+    state.byId.set(id, card);
+    const idx = state.cards.findIndex((c) => c.id === id);
+    if (idx >= 0) state.cards[idx] = card;
+    this.afterWrite(workspaceId, state);
+    this.push(workspaceId, card);
+    return card;
+  }
+
+  /** Mark a card changed (same id and seq; the next seq as its
+   *  changedSeq), with `state` when given: an access request card whose rows
+   *  changed, opened or closed, so every view that polls by sinceSeq with
+   *  changes (the owner's phone) reads it again. Null when there is no such
+   *  card or it was not written. */
+  touch(workspaceId: string, id: string, opts: { state?: 'open' | 'resolved' } = {}): RoomCard | null {
+    const state = this.room(workspaceId);
+    const cur = state?.byId.get(id);
+    if (!state || !cur) return null;
+    const card: RoomCard = { ...cur, ...(opts.state ? { state: opts.state } : {}), changedSeq: state.nextSeq };
+    if (!this.writeLine(workspaceId, state, card)) return null;
+    state.nextSeq += 1;
     state.byId.set(id, card);
     const idx = state.cards.findIndex((c) => c.id === id);
     if (idx >= 0) state.cards[idx] = card;
@@ -1029,7 +1062,7 @@ export class RoomWriter {
    *  push of what bots are waiting on: phone/BotPromptPushFeed.ts). An
    *  external guest's card is left out, as in `find` and `read`. */
   openCards(workspaceId: string, kinds: ReadonlySet<CardKind>): RoomCard[] {
-    return (this.room(workspaceId)?.cards ?? []).filter((c) => c.state === 'open' && kinds.has(c.kind) && !isGuestSourcedCard(c));
+    return (this.room(workspaceId)?.cards ?? []).filter((c) => c.state === 'open' && kinds.has(c.kind) && !isGuestSourcedCard(c) && !isOwnerOnlyCard(c));
   }
 
   /** The owner's view of the room's cards that match, in arrival order:
@@ -1044,10 +1077,11 @@ export class RoomWriter {
 
   /** The first card of the room that matches, newest first. An external
    *  guest's card is skipped unless `guests` is set (see `read`). */
-  find(workspaceId: string, match: (c: RoomCard) => boolean, opts: { guests?: boolean } = {}): RoomCard | null {
+  find(workspaceId: string, match: (c: RoomCard) => boolean, opts: { guests?: boolean; owner?: boolean } = {}): RoomCard | null {
     const cards = this.room(workspaceId)?.cards ?? [];
     for (let i = cards.length - 1; i >= 0; i -= 1) {
       if (isGuestSourcedCard(cards[i]) && opts.guests !== true) continue;
+      if (ownerOnlyHidden(cards[i], opts.owner)) continue;
       if (match(cards[i])) return cards[i];
     }
     return null;
@@ -1064,12 +1098,14 @@ export class RoomWriter {
    *  unless `guests` is set: only the owner's views, the guest's own read and
    *  the guest's own (tainted) wake ask for them, so a bot never reads a
    *  guest's words by accident in a turn whose work may merge. */
-  /** `dmReader`: a bot reading; another bot's 1:1 cards are left out. */
-  read(workspaceId: string, opts: { threadId?: ThreadId; sinceSeq?: number; limit?: number; guests?: boolean; dmReader?: string; changes?: boolean } = {}): { cards: RoomCard[]; nextSinceSeq: number; hasMore: boolean } {
+  /** `dmReader`: a bot reading; another bot's 1:1 cards are left out.
+   *  `owner`: the owner's view; owner-only cards (OWNER_ONLY_CARD_KINDS)
+   *  are left out of every other read. */
+  read(workspaceId: string, opts: { threadId?: ThreadId; sinceSeq?: number; limit?: number; guests?: boolean; dmReader?: string; changes?: boolean; owner?: boolean } = {}): { cards: RoomCard[]; nextSinceSeq: number; hasMore: boolean } {
     const state = this.room(workspaceId);
     if (!state) return { cards: [], nextSinceSeq: 0, hasMore: false };
     const limit = Math.max(1, Math.min(ROOM_LIMITS.PAGE, Math.floor(opts.limit ?? ROOM_LIMITS.PAGE)));
-    const visible = state.cards.filter((c) => (opts.guests === true || !isGuestSourcedCard(c)) && !hiddenDm(c, opts.dmReader));
+    const visible = state.cards.filter((c) => (opts.guests === true || !isGuestSourcedCard(c)) && !hiddenDm(c, opts.dmReader) && !ownerOnlyHidden(c, opts.owner));
     const scoped = opts.threadId === undefined ? visible : visible.filter((c) => c.threadId === opts.threadId);
     const since = typeof opts.sinceSeq === 'number' && Number.isFinite(opts.sinceSeq) ? opts.sinceSeq : null;
     // Every reader (bots, the renderer's room.read, the phone's room routes)
@@ -1095,7 +1131,7 @@ export class RoomWriter {
    *  when given. Matched on the redacted text, so a stored bot secret is
    *  never found by its value. Guest cards are left out unless `guests` is
    *  set, as in `read`, and so are another bot's 1:1 cards for `dmReader`. */
-  search(workspaceId: string, terms: readonly string[], opts: { before?: number; limit?: number; guests?: boolean; dmReader?: string } = {}): { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean } {
+  search(workspaceId: string, terms: readonly string[], opts: { before?: number; limit?: number; guests?: boolean; dmReader?: string; owner?: boolean } = {}): { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean } {
     const state = this.room(workspaceId);
     const before = typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : Infinity;
     if (!state || terms.length === 0) return { hits: [], nextBefore: 0, hasMore: false };
@@ -1107,6 +1143,7 @@ export class RoomWriter {
       if (c.seq >= before) continue;
       if (isGuestSourcedCard(c) && opts.guests !== true) continue;
       if (hiddenDm(c, opts.dmReader)) continue;
+      if (ownerOnlyHidden(c, opts.owner)) continue;
       const title = redactStoredSecrets(c.title);
       const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
       const snippet = matchSnippet(text, terms);
@@ -1269,6 +1306,8 @@ export function factThreadId(fact: Fact): ThreadId {
   const k = fact.kind;
   if (k.startsWith('pr.') || k.startsWith('ci.') || k === 'verdict.recorded' || k.startsWith('merge.')) return prThread(fact);
   if (k.startsWith('issue.')) return issueThread(fact);
+  // A comment that named a bot sits in its PR's or issue's thread.
+  if (k === 'mention.received') return fact.ref?.pr !== undefined ? prThread(fact) : fact.ref?.issue !== undefined ? issueThread(fact) : GENERAL_THREAD;
   if (k.startsWith('task.') || k.startsWith('pane.')) return taskThread(fact);
   if (k.startsWith('handoff.') || k.startsWith('human.')) return parseThreadId(fact.payload?.threadId) ?? GENERAL_THREAD;
   // A Google fact is its bot's own (directed): its 1:1, never the shared room.

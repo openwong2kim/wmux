@@ -10,6 +10,7 @@ import type { StoreState } from '../index';
 import { selectDownHostIds, selectOutdatedRemoteKeys } from './pcRail';
 import { flattenAgentText } from '../../../shared/assistantPreview';
 import type { WorkTask } from '../../../shared/workTask';
+import { quietProviderWaitStatus } from '../slices/providerWaitSlice';
 
 // ─── S-C1 Fleet View — derived "all agents, all workspaces" model ────────────
 //
@@ -62,6 +63,9 @@ export interface FleetPane {
    * once the hold ends, so a reset that passed without a release is attention again.
    */
   usageLimitWaiting?: true;
+  /** The pane's Codex is waiting on its provider (shared/providerWait): its
+   *  running claim reads idle and the row reads "Waiting (provider)". */
+  providerWaiting?: true;
   /**
    * True when this pane is stashed (#977) — owned and running, but not in the
    * layout. Fleet is deliberately layout-independent (README: "every roster in
@@ -128,6 +132,9 @@ export type FleetSelectorState = Pick<StoreState, 'workspaces' | 'surfaceAgentSt
   /** ptyIds quietly waiting out a usage limit (usageLimitSlice). Optional so
    *  existing fixtures stay terse. */
   usageLimitWaiting?: StoreState['usageLimitWaiting'];
+  /** ptyIds whose Codex waits on its provider (providerWaitSlice). Optional
+   *  so existing fixtures stay terse. */
+  providerWaiting?: StoreState['providerWaiting'];
   /** Hook-driven 'running' inputs (orca-style). Both optional so existing
    *  fixtures/tests get the pre-existing behavior (no hook-freshness); the live
    *  store always provides them. `agentClockMs` is the read-time clock so a
@@ -775,7 +782,7 @@ export function selectFleetPanes(state: FleetSelectorState): FleetPane[] {
       const stashedExited = stashed && stashedPaneLiveness(leaf) === 'exited';
       const status: AgentStatus = stashedExited
         ? 'error'
-        : (attention
+        : quietProviderWaitStatus(state.providerWaiting, ptyId, attention
           ?? (metaStatus && metaStatus !== 'idle' ? metaStatus : undefined)
           ?? (hookRunning ? 'running' : undefined)
           ?? 'idle');
@@ -834,6 +841,7 @@ export function selectFleetPanes(state: FleetSelectorState): FleetPane[] {
         // undefined. An unspawned surface (empty ptyId) never carries one.
         supervision: ptyId ? state.supervisionByPtyId?.[ptyId] : undefined,
         ...(ptyId && state.usageLimitWaiting?.[ptyId] ? { usageLimitWaiting: true as const } : {}),
+        ...(ptyId && state.providerWaiting?.[ptyId] ? { providerWaiting: true as const } : {}),
         unverifiable,
         ...(unverifiable ? { staleForMs } : {}),
         ...(stashed ? { stashed: true } : {}),
@@ -1729,6 +1737,7 @@ function fleetBoardPanes(
     paneLabel: state.paneLabel,
     supervisionByPtyId: state.supervisionByPtyId,
     usageLimitWaiting: state.usageLimitWaiting,
+    providerWaiting: state.providerWaiting,
     surfaceAgent: state.surfaceAgent,
     surfacePendingQuestion: state.surfacePendingQuestion,
     surfaceShellPrompt: state.surfaceShellPrompt,
@@ -1780,7 +1789,7 @@ export function selectFleetSectionCounts(state: FleetBoardState): FleetSectionCo
     state.workspaces, state.surfaceAgentStatus, state.surfaceActivity, state.paneLabel,
     state.supervisionByPtyId, state.surfaceAgent, state.surfacePendingQuestion, state.surfaceActivityAt,
     state.surfaceTurnOpenAt, state.commandRunningByPtyId, state.agentAliveByPtyId, state.remoteWorkspaces,
-    state.usageLimitWaiting, state.surfaceShellPrompt, fleetDownHostIds(state), fleetOutdatedRemoteKeys(state),
+    state.usageLimitWaiting, state.providerWaiting, state.surfaceShellPrompt, fleetDownHostIds(state), fleetOutdatedRemoteKeys(state),
   ];
   const memo = sectionCountsMemo;
   if (memo && inputs.every((value, i) => Object.is(value, memo.inputs[i]))
@@ -1862,6 +1871,7 @@ function localWorking(state: FleetBoardState): NonNullable<typeof localWorkingMe
     state.workspaces, state.surfaceAgentStatus, state.surfaceActivity, state.paneLabel,
     state.supervisionByPtyId, state.surfaceAgent, state.surfacePendingQuestion, state.surfaceActivityAt,
     state.surfaceTurnOpenAt, state.commandRunningByPtyId, state.agentAliveByPtyId, state.usageLimitWaiting,
+    state.providerWaiting,
   ];
   const last = localWorkingMemo;
   let memo = last && inputs.every((value, i) => Object.is(value, last.inputs[i]))

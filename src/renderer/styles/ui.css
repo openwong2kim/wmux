@@ -1152,7 +1152,6 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-schedules-row:hover { background: var(--hover-fill); }
 .wmux-schedules-row[aria-current="true"], .wmux-schedules-row[aria-pressed="true"] { background: var(--selection); }
 .wmux-schedules-row[data-off="true"] { color: var(--text-muted); }
-.wmux-schedules-row-static:hover { background: transparent; }
 .wmux-schedules-new { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text-sub); }
 /* Runs missed while asleep: one notice under the header on the subtle fill,
  * its actions on their own row (the column is too narrow for a side action). */

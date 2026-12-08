@@ -624,8 +624,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), and Wakes up on: its
-  messages and handoffs, then one phrase per kind of fact its triggers
+  the commands switch with its log and rules, Look around (below), Who can ask
+  (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
@@ -773,6 +773,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the primary Add. The first turn-on of a bot added from a file is a Dialog
   listing what wakes it, Cancel (focus) and the primary Turn on. No colour:
   provenance and warnings are words.
+- **Bring over from OpenClaw or Hermes (2026-12-07):** beside "Add from a
+  file…", a second muted text button opens a Dialog listing the bots found:
+  one bordered row per bot (name in main text, app and folder muted, a
+  muted mark line "Already added as …" or "Used by …"); a row used by a
+  bot here is disabled with its name muted. Nothing found is two lines:
+  what, then where it looked. A muted footer says what is never read;
+  Cancel (focus) is the only button. A row opens the "Add from a file…"
+  Dialog unchanged, titled "Bring over <name> from <app>" with the folder
+  as its description. No colour, as above.
 - **Recipes (2026-10-21):** Add bot has a Recipe row above "Start from": a
   native Select (None, then the recipes in three groups — sign in with one
   click, an access token, your own OAuth client). A recipe sets the Custom
@@ -921,6 +930,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   itself); a refusal shows its plain sentences (never the reason codes); a
   line main wrote names a bot without a role tag ("Wmux Dev", not "Wmux Dev
   (lead)").
+- **A routine that couldn't start:** its "Couldn't start" card takes one
+  secondary **Run again** under the text, the owner's Run now for that
+  routine. Once the run is queued the button gives way to a muted "Ran
+  again" line, so the card reads as done and takes no second use; a refusal
+  shows main's reason in red under the button. A Bots conversation shown
+  read-only (the bots are off) does not draw the button.
 - **Working rail (owner decision 2026-10-14):** what is happening now sits
   in one rail right above the composer, never at the end of the history.
   Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>
@@ -1019,6 +1034,63 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   whatever thread the card is in. The chip, like the owner's typed "ok",
   approves only a merge or a close; a comment or a new issue is approved on
   its own card.
+- **Who can ask (pending owner approval, 2026-12-07):** a row group in
+  the bot settings page's Work section, above Wakes up on, on the 140px
+  label row "Who can ask". A `SegmentedControl` (hugging its options, not
+  the row's width) picks one of three: Trusted authors (the default: the
+  owner, Settings › Factory's trusted authors and the people listed here,
+  on triggers that ask for a trusted author), Only me, and These people
+  (the owner and the people listed here, on every trigger). One 12px
+  `--text-sub` line under it says what the picked mode means. The people
+  the mode reads are one grouped list (8px radius, `--line` hairlines
+  between rows): the forge identity (12px mono) over a muted 11px line,
+  "on <repo>", or "on <repo>, which is not this bot's repository now: it
+  matches nothing" for a grant made before the bot moved, with a ghost
+  Remove. Under it, an Input ("Login on <host>") and a secondary Add, and,
+  in These people, a ghost "Copy the trusted authors". One muted 11px
+  notes line closes the group: Save asks first when it lets someone new in;
+  guests are set in their own conversations; bots it hands work to wake
+  even when set to Only me. A bot whose engine cannot hold its tools back
+  (or the owner's own Hermes) shows one muted line saying so, keeps Trusted
+  authors and Only me, and offers no add field. Part of the page's draft:
+  the footer's Save sends it. A Save that lets anyone new ask opens the
+  grant confirm (below) before anything is written: people added for the
+  bot's repository, a move to Trusted authors while that list has anyone
+  on it, or a repository change while grants for another repository are
+  listed. Allow re-checks that list and asks again if it changed.
+- **Access request card (pending owner approval, 2026-12-07):** wmux's own
+  card in a bot's 1:1, kind `access_request`, written when people whose
+  issues or PRs the bot did not take (they are not on its Who can ask)
+  asked it. Unlike wmux's other system cards it is not folded into a
+  one-line notice: it is a message bubble named "wmux", with the kind word
+  "Access request" and the title "People asked <bot> to work". Its rows
+  (hairlines between) are read from main's requests, never from the card's
+  text: the identity, "opened" and `repo#n` as an underlined link, then a
+  muted 11px "Asked N times · last <time>" (or "Asked once · <time>"),
+  then, while open, three secondary buttons — Deny, Not now, Allow… — with
+  no primary on the card; Allow… opens the grant confirm, whose Allow is
+  the one primary. A closed row replaces its buttons with one muted 12px
+  line (Allowed / Denied: their asks here stay quiet for 30 days / Not now
+  / Expired / Closed). A bot that cannot take a grant shows Deny and Not
+  now and one muted line saying why. Requests that come within the hour of
+  the bot's last card join it (opening it again if every row was answered);
+  a new card comes at most once an hour per bot, six an hour in all. The
+  card's body is the phone's read-only line and is not drawn on the
+  desktop. Bots never read these cards.
+- **Grant confirm (pending owner approval, 2026-12-07):** the connection
+  tick's quiet alert dialog shape (480px): title "Let <identity> wake
+  <bot>?", one muted tier line under it ("This reaches far: its workers
+  can be given your stored keys." or "Its workers get no stored keys
+  today."), then one grouped row per thing such a turn can do — the
+  repository it is tied to; no commands or file edits in those turns, and
+  none in the owner's own turns with that bot until a new conversation;
+  workers and stored keys and key-based connections, with counts; public
+  actions needing approval every time; handing work to the owner's other
+  bots, in any workspace; and, for a bot set to Only me, that it switches.
+  Where the tier is high, "To narrow what it reaches" and a short list,
+  with a ghost "Open bot settings". Cancel (secondary, focused) and Allow
+  (primary). Words only, no tone colour. If keys or connections changed
+  while it was open, Allow shows the new rows and asks again.
 - **A bot's acts on its approval card (2026-10-25):** besides a merge, wmux
   carries out an approved comment (on a PR or an issue), a new issue, an
   issue close, a PR close without merging (`pr_close`), and a release (its
@@ -1179,10 +1251,21 @@ as always.
   shared default Chrome profile because nothing was bound carries one
   `ui-note` line under its row: "Ran in the shared default Chrome profile".
 - **Bot routines:** under the schedules, a muted "Bot routines" heading and
-  one read-only row per routine a bot keeps for itself (its title over a
-  muted `bot · schedule · next run` line; a paused one dimmed, with why). A
-  bot sets and pauses them in chat; nothing here edits them. Not drawn when
-  there are none. A bot's profile lists its own the same way.
+  one row per routine a bot keeps for itself (its title over a muted
+  `bot · schedule · next run` line; a paused one dimmed, with why). Not drawn
+  when there are none. A row selects like a schedule row, and the main pane
+  shows the routine in the Detail grammar: its title, the muted
+  `bot · schedule · state` line, then Run now (secondary; an active routine
+  only), Pause or Resume (ghost) and Delete (ghost). Under them, "What the
+  bot is told" with its prompt, and one `ui-note` line saying the bot keeps
+  it and the owner can run, pause or delete it here. A bot still sets and
+  changes them in chat. Delete opens the same alertdialog as a schedule's:
+  "Delete this routine?", one line that only that routine is removed and
+  the bot is not changed, Cancel and Delete (danger). A refused action is an
+  error toast with the reason; Run now that was queued says "Routine
+  started". A bot's profile lists its own as muted text links that open
+  Schedules with that routine selected (an unsaved profile asks first, as
+  any leave does).
 
 ### Remote
 
@@ -1749,8 +1832,9 @@ leaves the page.
 - **Workspace filter:** the filter button (or Ctrl/Cmd+F) opens a popover —
   the text search on top, then checks for **bookmarks** (Bookmarked only),
   **status** (Needs you, Running,
-  Waiting (usage limit), Idle — the sidebar's own classification; Waiting
-  applies where the row would otherwise be idle, like its clock mark),
+  Waiting (usage limit), Waiting (provider), Idle — the sidebar's own
+  classification; Waiting applies where the row would otherwise be idle, like
+  its clock mark, and a usage limit wins over a provider wait),
   **kind** (has an agent, terminal only), **agent** (Claude Code, Codex,
   other) and **other** (has a PR, has changes, fan-out tasks only, or hide
   fan-out tasks). Checks in one group widen; groups narrow each other. While
@@ -2203,6 +2287,7 @@ always neutral (the fill ladder).
   (`AGENT_STATUS_ICON.mark`): running = filled muted dot · needs input =
   `--attention` ring · error = red ✕ (SVG) · complete = muted check ·
   unconfirmed = hollow `--accent` ring · usage-limit hold = muted clock ·
+  provider wait = the same muted clock, named "Waiting (provider)" ·
   idle = no mark. Selection is never painted as a status. The collapsed
   rail draws the same marks (`StatusMarkView`), never text glyphs, and names
   each workspace `name, status` for assistive tech.
@@ -2226,10 +2311,15 @@ always neutral (the fill ladder).
   - **A handoff waits for the reset.** A handoff from a pane at or close to its limit is recorded on the tab it left, and a held pane's Resume automatically is turned off: the work goes on in the other tab until the owner brings it back. In the usage-limit card of a held pane, one muted line under the agent buttons says so. The two tabs carry a muted mark before their titles (an out-arrow on the tab the work left, a back-arrow on the tab it went to) whose name, like the tooltip, says "Continued in …" / "Continued from …".
   - **Back after the reset.** From the reset, the chip of either tab reads a muted clock, "Limit has reset" in `--text-sub` and "Bring back" in `--text-main` at the title weight, then × (leave the work there). It opens the bring-back card, the usage-limit card's popover: "<agent> is back", one line with the reset and since when the other agent had the work, "What <other> did" with the note wmux writes from the other agent's own transcript (the latest request there, the commits it made, the files with their line counts since the handoff, the end of its last reply, its transcript) in the preview block with its length, a "Close the <other> tab after" checkbox (off), then Stay in <other> (ghost) and Bring back to <agent> (primary), and one muted line that the note is typed into that tab, which comes to the front, and nothing is sent until Enter.
   - **Colour.** The share in `--accent-yellow` (caution) while close to the limit; nothing else.
+- **Waiting (provider).** Shown while a Codex pane's own retry row says it is waiting on the provider (Reconnecting… N/M, Server is busy): the sidebar row and roster, Fleet and the pane read "Waiting (provider)" with the same muted clock and grammar as Waiting (usage limit), and the pane is neither running nor needs you. In the pane it takes the usage-limit chip's place in the tab strip: the clock and the words, nothing to click. It clears when Codex resumes. No action is attached; a usage limit on the same pane wins.
 - **Stuck-turn chip and card** (owner approval 2026-10-25).
   - **The chip.** A pane whose Claude turn the daemon reads as stuck (no transcript progress, no tool in flight, nobody asked) shows one chip in its tab strip's flow beside the usage-limit chip: the word "Seems stuck" in `--accent-yellow`, nothing else coloured. It shows only while the stall lasts. Clicking it opens the card.
   - **The card.** The usage-limit card's popover (`placePopover`; Escape, an outside click or a resize closes it): one line saying how long nothing moved and that wmux never stops a turn on its own, then Stop and prefill (secondary) and Keep waiting (ghost). Stop and prefill interrupts the turn and puts the last prompt back into an empty input, unsent. A stop that fails keeps the card open with one line.
   - **The sidebar.** The agent row's trailer reads "Seems stuck" in `--accent-yellow` in place of the live activity. The running mark and the status word stay; no new status mark, never the attention orange.
+- **Paused chip and card** (owner approval 2026-12-08, D6).
+  - **The chip.** A pane whose process tree is paused (by the owner, or by auto-pause at critical memory pressure) shows one chip in its tab strip's flow where "Seems stuck" sits: a pause glyph and `Paused · 14 GB` (the tree's size when last read; `Paused` alone without one) in `--text-sub`. No colour: a pause is a state the owner chose, not an error or a warning. Clicking it opens the card.
+  - **The card.** The usage-limit card's popover (`placePopover`): "Paused by you" or "Paused automatically at critical memory pressure", one line (how many processes are stopped and what they hold, that pausing does not free it, that typing is ignored until it resumes while messages to the pane wait), then Resume (primary), Stop the tree… (secondary) and Close (ghost). Stop the tree… asks first in the card ("Stops everything under the shell; the pane and its scrollback stay"). wmux never resumes a pane on its own.
+  - **The sidebar.** The agent row's trailer reads "Paused", muted, in place of the live activity (ahead of "Seems stuck"). No new status mark.
 - **Needs you is the attention orange everywhere** — the sidebar ring, hairline,
   labels and counts, the collapsed rail's mark, the rail badge and dot,
   and Fleet's Needs you chip, section dot and row word —
@@ -2537,6 +2627,10 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   and the search catalog (`settings/catalog.ts`) names that tab. Retired tab
   ids resolve through `resolveSettingsTab` (Orchestrator, Agents and Moa all
   open Factory, the agent factory's tab).
+  Roles & fan-out's **Under memory pressure** row (new agent spawns) is
+  followed by **The pane freezing the machine** (Warn only, the default, or
+  Pause it automatically: at most one pane per episode of critical pressure,
+  never resumed for you); not shown on Windows.
   Roles & fan-out ends with **Custom agents**: agent CLIs wmux does not
   know, defined by the user and offered to roles and fan-out rows.
 - **Theme picker:** visual cards whose thumbnails show the look's face,
@@ -2785,8 +2879,11 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-11-25 | Owner-approved after the #3507 review: (1) while an approval or question holds the turn, the live footer's dot takes the attention colour (orange), as the sidebar's needs-you mark; (2) Find floats over the transcript's top right instead of taking a row; (3) a new chat's empty state sits right above the composer; (4) a call that a stop or the turn's early end cut short (or whose approval a stop cancelled) reads "Stopped" with a muted step mark, never the done check, and a denied call is left out of its run's sentence and counted apart ("1 denied"); a denied call on its own reads "Denied". Recorded with them: a decided approval's receipt (Allowed, Denied) is muted text with no green or red; chat prose is 14px (headings 16 and 14, code 13); http(s) links in chat answers are clickable and open in the browser | A waiting turn read like a working one; the find row pushed the transcript down; the empty state left the eye at the top while the cursor sat at the bottom; an interrupted or denied call read as done. The receipt colours, prose size and links were visible changes of the same PR not yet written down |
 | 2026-11-29 | Owner-approved (#3273 item 1): the Sidebar's workspace groups indent their open rows one step on the `--border-soft` guide the nested fan-out tasks use, and the app-started task group's caption is shortened to "From the app" so `From the app · 1 task` fits inside a group at the default width. Bots-page folders stay unindented: only the Sidebar mixes grouped and ungrouped rows. Amends Bots › Folders and Sidebar › Groups | A group's last row and the ungrouped row right below it sat at the same depth, so nothing showed where the group ended |
 | 2026-11-30 | Owner-approved: theme mode Light \| Dark \| System with one light and one dark theme; System follows the OS appearance live (terminals included) and leaves the app appearance unforced so it can read it; saved sessions migrate to the fixed mode of their theme's polarity | A hand-picked theme ignored the OS's light and dark schedule; nobody's look may change on upgrade |
+| 2026-12-07 | Pending owner approval: a bot's Who can ask row group (Work section), the `access_request` card as an unfolded wmux bubble with per-row secondary Deny / Not now / Allow…, and the grant confirm in the connection confirm's dialog shape | Owners choose whose issues and PRs wake each bot and answer the people it did not take; the confirm says what such a wake can reach before anyone is let in |
 | 2026-12-04 | Owner direction: the chat view's reading type is set once as `--cv2-*` tokens (Typography › Chat view reading type): a 22px prose line, 12px between paragraphs, 4px between list items, headings 18 / 16 / 15px, 32px above each prompt, a roomier prompt bubble (8px 14px, at most 80%), code blocks at 12.5px with 14px / 12px padding and a 10px radius, inline code 12.5px, tables 13px. Supersedes the 2026-11-25 row's "headings 16 and 14, code 13" | The transcript ran list items together, set a level-two heading at the body size, packed code tightly and left little room between turns. Tokens keep the sizes in one place, so a later tune changes one line |
 | 2026-12-07 | Look around: a row group in a bot's settings › Work and a Suggestions strip above its chat's working rail, with a muted line under the composer while a started suggestion's words are in it (Components › Bots) | New surfaces in the existing grammar (the 140px-label rows, the rail's padding, `--line` bordered rows); text only, colour still carries state only |
+| 2026-12-08 | Owner decision (option A): a bot routine in Schedules selects into a detail pane with Run now, Pause or Resume and Delete (with the schedule's delete confirm); the profile's routine lines open it. Amends "nothing here edits them" (Schedules › Bot routines) | The owner needs to stop, run or remove a bot's routine without asking the bot in chat. The detail pane is the existing schedule grammar, so there is no new surface and no actions crammed into the 300px list |
+| 2026-12-08 | A routine's "Couldn't start" card gains one secondary Run again; once used the card reads "Ran again" and takes no second use (Components › Bots) | The owner sees why a routine did not run on the card itself, and the card is where they act on it. One use per card, recorded by main on the card, keeps a stale view from starting the routine twice |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 
 ### Desktop conversation view
@@ -3070,6 +3167,18 @@ section, with no warm-first step.
   "system daemon over 8 GB" after a flagged daemon); the line's tooltip lists
   them too. Nothing is drawn when the machine is fine. Read locally, sent
   nowhere.
+  When a pane's process tree is the largest holder of all, the line names it
+  in place of the process: `Memory pressure critical · swap 9.2 GB · #w243-3
+  14 GB, 212 processes`. Details then leads with **Panes holding the most**
+  (the top three trees whose pane is open here, mono `#tag · agent  14 GB ·
+  212 proc`, the pane's one-word label as its tag when it has one) with
+  underlined **Pause** (**Resume** on a paused one), **Stop…** and **Go to
+  pane** at each row's end, above the process names. Stop… confirms in the
+  row ("Stops everything under the shell; the pane and its scrollback
+  stay"); a refused act says why in one line. A tree wmux cannot prove is
+  the pane's offers Go to pane only. Sizes are footprint on macOS, RSS on
+  Linux; pane data older than two samples is dropped. The dot stays the only
+  colour.
 - **Detail area:** under the list — right after its last row, not pinned to
   the page's foot (the list scrolls once the two fill the page) — opened by a
   deliberate selection (an

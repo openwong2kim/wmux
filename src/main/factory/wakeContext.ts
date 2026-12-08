@@ -20,6 +20,7 @@
 //
 // Every read is best effort: what cannot be read is left out.
 
+import type { BotImportApp } from '../../shared/botImportApps';
 import { getConnectorStore, type ConnectorStore } from './connectorStore';
 import { getBotSkillStore, type BotSkillStore } from './botSkills';
 import { getSecretStore, type DeletedKey, type SecretStore } from './secretStore';
@@ -62,7 +63,7 @@ export interface WakeContextPorts {
   /** The workspace's approval requests, newest first. */
   approvals?: (workspaceId: string) => ReadonlyArray<{
     action: string; prNumber?: number; issueNumber?: number; repoKey: string; state: string;
-    skill?: { name: string; version: string; hash?: string; template?: true; imported?: true };
+    skill?: { name: string; version: string; hash?: string; template?: true; imported?: true; importedApp?: BotImportApp };
     botId: string; createdAt: number; updatedAt: number; refusal?: string;
     /** An act main carries out (approvals.ts `act`). */
     act?: unknown;
@@ -233,8 +234,8 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         action: r.action,
         // A template skill came with the recipe the owner picked: nobody asked.
         askedBy: r.botId === profile.id
-          ? (r.skill?.template ? 'your recipe' : r.skill?.imported ? 'the file you were added from' : 'you')
-          : `${ports.botName(r.botId) ?? r.botId}${r.skill?.template ? '\'s recipe' : r.skill?.imported ? '\'s file' : ''}`,
+          ? (r.skill?.template ? 'your recipe' : r.skill?.imported ? (r.skill.importedApp ? 'the bot you were brought over from' : 'the file you were added from') : 'you')
+          : `${ports.botName(r.botId) ?? r.botId}${r.skill?.template ? '\'s recipe' : r.skill?.imported ? (r.skill.importedApp ? '\'s old bot' : '\'s file') : ''}`,
         at: r.updatedAt,
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),

@@ -196,6 +196,7 @@ export function routedFactLog(
 ): FactLogApi {
   return {
     append: (draft) => log.append(draft),
+    ...(typeof log.appendResult === 'function' ? { appendResult: (draft: FactDraft) => log.appendResult!(draft) } : {}),
     readSince: (c, filter, limit) => log.readSince(c, filter, limit),
     subscribe(fn) {
       const newest = typeof log.latestSeq === 'function' ? log.latestSeq() : null;

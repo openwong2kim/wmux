@@ -830,7 +830,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     const dev = bot('ws1', 'lead');
     const s = setup([lead, dev]);
     const signedIn = { ...s.deps, signedIn: () => true };
-    const dm = `dm:${lead.id}`;
+    const dm = `dm:${lead.id}` as const;
     s.wake.thread = dm;
     s.wake.id = { wakeId: 'w-dm', attempt: 1 };
     expect(await handleRoomPost({ kind: 'status', title: 'Here is the page summary' }, asBot(lead), signedIn)).toMatchObject({ ok: true, card: { threadId: dm } });
@@ -1009,6 +1009,31 @@ describe('room.read / room.threads', () => {
         .toMatchObject({ ok: false, code: 'not_guest_wake' });
     }
     expect(kinds(handleRoomRead({ workspaceId: 'ws1', threadId: 'general' }, OPERATOR, s.deps))).toEqual(['human', 'guest']);
+  });
+
+  it('an access request card: the operator reads and searches it; no bot does, in its own 1:1 or with includeGuest', () => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    const dm = `dm:${lead.id}` as ThreadId;
+    s.writer.append({ workspaceId: 'ws1', threadId: dm, kind: 'human', actor: { kind: 'human' }, title: 'quarterly owner words' });
+    s.writer.append({ workspaceId: 'ws1', threadId: dm, kind: 'access_request', actor: { kind: 'system' }, title: 'People asked Lead to work quarterly', refs: { accessRequestId: 'areq-0000000000000001' }, state: 'open' });
+    const kinds = (r: unknown) => (r as { cards: Array<{ kind: string }> }).cards.map((c) => c.kind);
+    const hits = (r: unknown) => (r as { hits: Array<{ kind: string }> }).hits.map((h) => h.kind);
+    const guestWake = { ...s.deps, guestWake: () => true as const };
+    expect(kinds(handleRoomRead({ threadId: dm }, asBot(lead), s.deps))).toEqual(['human']);
+    expect(kinds(handleRoomRead({ threadId: dm, includeGuest: true }, asBot(lead), guestWake))).toEqual(['human']);
+    expect(kinds(handleRoomRead({ threadId: dm, sinceSeq: 0 }, asBot(lead), s.deps))).toEqual(['human']);
+    expect(hits(handleRoomSearch({ query: 'quarterly' }, asBot(lead), s.deps))).toEqual(['human']);
+    expect(kinds(handleRoomRead({ workspaceId: 'ws1', threadId: dm }, OPERATOR, s.deps))).toEqual(['human', 'access_request']);
+    expect(hits(handleRoomSearch({ workspaceId: 'ws1', query: 'quarterly' }, OPERATOR, s.deps)).sort()).toEqual(['access_request', 'human']);
+  });
+
+  it('room.resolve does not answer an access request: access.decide does', async () => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    const card = s.writer.append({ workspaceId: 'ws1', threadId: `dm:${lead.id}` as const, kind: 'access_request', actor: { kind: 'system' }, title: 'People asked Lead to work', refs: { accessRequestId: 'areq-0000000000000001' }, state: 'open' })!;
+    expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: card.id, resolution: 'approve' }, OPERATOR, s.deps)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(s.writer.get('ws1', card.id)?.state).toBe('open');
   });
 
   it('a bot reads its own room; only a Coordinator (Moa) reads another; the operator reads any', async () => {

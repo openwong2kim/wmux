@@ -47,6 +47,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/BotRuntime.ts#BotRuntime.prompt': { kind: 'one-workspace', why: 'the roster of the woken bot\'s own workspace' },
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepBudgetParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepLimitParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
+  'src/main/ipc/handlers/botPackage.handler.ts#createBotPackageHandlers': { kind: 'owner', why: 'main window only: marks the bots found in OpenClaw and Hermes as already brought over or used by a bot here; sends only those bots\' id and name' },
   'src/main/pipe/handlers/memory.rpc.ts#createTidyRunner': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s tidy-up reads only its own notes' },
   'src/main/factory/approvals.ts#ApprovalService.noRule': { kind: 'closed', why: 'reviewers on a repository; a guest workspace has none' },
   'src/main/factory/approvals.ts#ApprovalService.onMerged': { kind: 'guest-skip', why: 'repo-keyed watchers skip guest workspaces' },
@@ -106,6 +107,8 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/factory/approvals.ts#ApprovalService.closeCard': { kind: 'one-workspace', why: 'the request\'s own card' },
+  'src/main/factory/triggerEngine.ts#close': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
+  'src/main/factory/triggerEngine.ts#refresh': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
   'src/main/factory/approvals.ts#ApprovalService.onFact': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/approvals.ts#ApprovalService.onMerged': { kind: 'guest-skip', why: 'the request\'s card; repo watchers skip guest workspaces' },
   'src/main/factory/approvals.ts#ApprovalService.onOwnerCard': { kind: 'one-workspace', why: 'the owner card\'s own room' },
@@ -131,6 +134,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/factory/morningReport.ts#buildMorningData': { kind: 'guest-skip', why: 'skips guest workspaces\' rooms' },
   'src/main/factory/ownerAsked.ts#ownerCardProof': { kind: 'one-workspace', why: 'the owner card the wake names, in the wake\'s own room and thread' },
   'src/main/factory/roomWriter.ts#wakeReplyTo': { kind: 'one-workspace', why: 'a card of the poster\'s own room' },
+  'src/main/factory/routines.ts#RoutineStore.runAgainFromCard': { kind: 'owner', why: 'the owner\'s Run again names one card, which must be that routine\'s own "Couldn\'t start" card' },
   'src/main/ipc/handlers/guestBots.handler.ts#registerGuestBotHandlers': { kind: 'owner', why: 'the owner adding a guest reads the conversation\'s last seq' },
   'src/main/ipc/handlers/room.handler.ts#cardFile': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/ipc/handlers/room.handler.ts#registerRoomIpcHandlers': { kind: 'owner', why: 'the owner\'s room view' },

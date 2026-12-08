@@ -38,6 +38,7 @@
 // taken out of the Bots page's Archive) is dropped by an older build on its
 // next write, so after a downgrade those 1:1s show in the Archive again.
 
+import { parseImportedFrom } from '../../shared/botImportApps';
 import { ASKER_LIMITS, isDefaultAskers, sanitizeBotAskers } from '../../shared/botAskers';
 import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
@@ -223,7 +224,7 @@ export function sanitizeTriggers(raw: unknown, opts: { wake?: boolean } = {}): B
     if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const r = t as Record<string, unknown>;
     // A Google kind wakes only through the bot's own rules (googleRules).
-    if (!isFactKind(r.kind) || (!opts.wake && isGoogleFactKind(r.kind))) return null;
+    if (!isFactKind(r.kind) || (!opts.wake && (isGoogleFactKind(r.kind) || r.kind === 'mention.received'))) return null;
     const filter = sanitizeFilter(r.filter);
     if (!filter) return null;
     const trigger: BotTrigger = { kind: r.kind };
@@ -370,6 +371,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     enabled: r.enabled,
     ...(r.firstRun === true ? { firstRun: true as const } : {}),
     ...(r.fromFile === true && r.enabled === false ? { fromFile: true as const } : {}),
+    ...(parseImportedFrom(r.importedFrom) ? { importedFrom: parseImportedFrom(r.importedFrom)! } : {}),
     ...(parked ? { parked } : {}),
     ...(googleRules?.length ? { googleRules } : {}),
     ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
@@ -466,6 +468,8 @@ export interface BotCreateInput {
   /** Added from a file (BotProfile.fromFile); botPackage.ts only, with
    *  `enabled: false`. */
   fromFile?: unknown;
+  /** Brought over from another app (BotProfile.importedFrom); botImportApps.ts only. */
+  importedFrom?: unknown;
 }
 
 /** The fields `update` may change (identity — id, workspace, role — never).
@@ -672,6 +676,12 @@ export class BotStore implements BotDirectoryApi {
 
   /** The enabled bots outside guest workspaces: closed by default, so a new
    *  reader never reaches across a guest workspace's boundary by accident. */
+  /** Every bot, enabled or not, guest workspaces' left out (the mention
+   *  watch: handles resolve over all of them, githubMention.ts). */
+  listOutsideGuest(): BotProfile[] {
+    return [...this.bots.values()].filter((b) => this.isGuestWs(b.workspaceId) === false).map(copyProfile);
+  }
+
   listEnabled(): BotProfile[] {
     return [...this.bots.values()].filter((b) => b.enabled && this.isGuestWs(b.workspaceId) === false).map(copyProfile);
   }
@@ -775,6 +785,7 @@ export class BotStore implements BotDirectoryApi {
       enabled: input.enabled ?? true,
       ...(input.firstRun === true ? { firstRun: true as const } : {}),
       ...(input.fromFile === true && input.enabled === false ? { fromFile: true as const } : {}),
+      ...(parseImportedFrom(input.importedFrom) ? { importedFrom: parseImportedFrom(input.importedFrom)! } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -856,7 +867,7 @@ export class BotStore implements BotDirectoryApi {
       if (typeof patch.enabled !== 'boolean') return refuse('invalid_argument', 'enabled must be a boolean');
       // A bot added from a file is turned on only through the confirm that
       // lists what wakes it (BotFirstOnConfirm), which says so.
-      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file: turn it on from its settings, which first lists what wakes it.');
+      if (patch.enabled && cur.fromFile && patch.fromFileConfirmed !== true) return refuse('invalid_argument', 'This bot came from a file or another app: turn it on from its settings, which first lists what wakes it.');
       next.enabled = patch.enabled;
       // Turned on: no longer a bot that has never run since its file.
       if (patch.enabled) delete next.fromFile;

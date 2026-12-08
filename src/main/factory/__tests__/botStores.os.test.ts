@@ -57,6 +57,23 @@ function newStore(): BotStore {
 }
 
 describe('BotStore', () => {
+  it('a bot brought over from another app keeps where it came from through turn-on and a reload', async () => {
+    const s = newStore();
+    const key = 'b'.repeat(64);
+    const r = s.create({ workspaceId: 'ws-1', name: 'Molty', enabled: false, fromFile: true, importedFrom: { app: 'openclaw', key } });
+    if (!r.ok) throw new Error('create');
+    expect(s.update(r.bot.id, { enabled: true, fromFileConfirmed: true })).toMatchObject({ ok: true });
+    expect(s.get(r.bot.id)).toMatchObject({ enabled: true, importedFrom: { app: 'openclaw', key } });
+    expect(s.get(r.bot.id)?.fromFile).toBeUndefined();
+    await s.flush();
+    const again = new BotStore(botsFilePath(dir), { now, platform: 'darwin' });
+    again.load();
+    expect(again.get(r.bot.id)?.importedFrom).toEqual({ app: 'openclaw', key });
+    // A malformed one is dropped on create.
+    const bad = s.create({ workspaceId: 'ws-1', name: 'Bad', enabled: false, importedFrom: { app: 'other', key: '/Users/me/.openclaw' } });
+    expect(bad.ok && bad.bot.importedFrom).toBeUndefined();
+  });
+
   it('a bot added from a file is created off and turned on only with the confirm, which clears the mark', async () => {
     const s = newStore();
     const r = s.create({ workspaceId: 'ws-1', name: 'From a file', enabled: false, fromFile: true });

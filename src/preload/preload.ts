@@ -97,6 +97,7 @@ import type { AgentMarkerEntry } from '../shared/computer/agentMarker';
 import type { QuickLaunchSettingsPayload } from '../shared/quickLaunch';
 import type { ResumeBinding } from '../shared/agentResume';
 import type { PaneUsageLimit, PaneUsageLimitPatch, PaneUsageWindow } from '../shared/usageLimit';
+import type { PaneProviderWait } from '../shared/providerWait';
 import type { AuthLostEntry } from '../shared/agentAuthLost';
 import type { DictationAssetsResult, DictationMicAccess, DictationModelState } from '../shared/dictation';
 import type { PreviewChangedEvent, PreviewLinkEvent, PreviewOpenResult } from '../shared/filePreview';
@@ -880,6 +881,23 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_GET) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
     setSpawnPolicy: (value: import('../shared/machineHealth').MachineHealthSpawnPolicy) =>
       ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_SET, value) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
+    getAutoPause: () =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_AUTO_PAUSE_GET) as Promise<import('../shared/machineHealth').MachineHealthAutoPause>,
+    setAutoPause: (value: import('../shared/machineHealth').MachineHealthAutoPause) =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_AUTO_PAUSE_SET, value) as Promise<import('../shared/machineHealth').MachineHealthAutoPause>,
+  },
+  // Paused pane trees (shared/paneTreeUsage): `list` hydrates on boot and
+  // reconnect, `onChanged` streams one pane (null = no longer paused), `act`
+  // is the owner's Pause / Resume / Stop, relayed by main to the daemon.
+  paneTree: {
+    list: () => ipcRenderer.invoke(IPC.PANE_TREE_PAUSED_LIST) as Promise<Array<{ ptyId: string; paused: import('../shared/paneTreeUsage').PaneTreePausedInfo }>>,
+    onChanged: (callback: (payload: { ptyId: string; paused: import('../shared/paneTreeUsage').PaneTreePausedInfo | null }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId: string; paused: import('../shared/paneTreeUsage').PaneTreePausedInfo | null }) => callback(payload);
+      ipcRenderer.on(IPC.PANE_TREE_PAUSED_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.PANE_TREE_PAUSED_CHANGED, listener); };
+    },
+    act: (action: import('../shared/paneTreeUsage').PaneTreeAction, ptyId: string) =>
+      ipcRenderer.invoke(IPC.PANE_TREE_ACT, action, ptyId) as Promise<{ ok: true } | { ok: false; code: string }>,
   },
   fanout: {
     start: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.FANOUT_START, req),
@@ -1638,6 +1656,10 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.INBOX_LIST) as Promise<import('../shared/inbox').InboxListResult>,
     inboxMark: (patches: import('../shared/inbox').InboxMarkPatch[]) =>
       ipcRenderer.invoke(IPC.INBOX_MARK, { patches }) as Promise<import('../shared/inbox').InboxMarkResult>,
+    listImportApps: () =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_LIST) as Promise<import('../shared/botImportApps').BotImportAppsListResult>,
+    pickImportApp: (req: import('../shared/botImportApps').BotImportAppsPickRequest) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_PICK, req) as Promise<import('../shared/botPackage').BotImportPickResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>
@@ -1718,15 +1740,39 @@ const electronAPI = {
       action: 'pause' | 'resume' | 'run' | 'remove',
       botId: string,
       routineId: string,
+      /** Run only: the "Couldn't start" card it was asked from (resolved once it runs). */
+      card?: { workspaceId: string; cardId: string },
     ): Promise<{ ok: true } | { ok: false; code: string; message: string }> => {
       const resp = (await (action === 'run'
-        ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId })
+        ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId, ...(card ? { workspaceId: card.workspaceId, cardId: card.cardId } : {}) })
         : action === 'remove'
           ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRemove', { botId, routineId })
           : ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerPause', { botId, routineId, paused: action === 'pause' }))) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown } } | null;
       if (resp?.ok === true && resp.result?.ok === true) return { ok: true };
       const r = resp?.ok === true ? resp.result : undefined;
       return { ok: false, code: typeof r?.code === 'string' ? r.code : 'failed', message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
+    },
+    // Access requests (renderer/components/Room/accessRequestsStore.ts):
+    // the asks bots dropped because of who asked, and the owner's answer.
+    access: {
+      list: async (): Promise<{ ok: true; requests: import('../shared/botAskers').AccessRequestView[]; overflow: Record<string, number> } | { ok: false; message: string }> => {
+        const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'access.list', {})) as { ok?: unknown; result?: { ok?: unknown; requests?: unknown; overflow?: unknown; message?: unknown }; error?: unknown } | null;
+        if (resp?.ok !== true || resp.result?.ok !== true || !Array.isArray(resp.result.requests)) {
+          return { ok: false, message: typeof resp?.result?.message === 'string' ? resp.result.message : typeof resp?.error === 'string' ? resp.error : 'access requests are not available' };
+        }
+        const overflow = resp.result.overflow && typeof resp.result.overflow === 'object' ? resp.result.overflow as Record<string, number> : {};
+        return { ok: true, requests: resp.result.requests as import('../shared/botAskers').AccessRequestView[], overflow };
+      },
+      decide: async (id: string, decision: 'allow' | 'deny' | 'dismiss'): Promise<{ ok: boolean; code?: string; message?: string }> => {
+        const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'access.decide', { id, decision })) as { ok?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown }; error?: unknown } | null;
+        if (resp?.ok !== true) return { ok: false, message: typeof resp?.error === 'string' ? resp.error : 'the answer was not sent' };
+        if (resp.result?.ok === true) return { ok: true };
+        return {
+          ok: false,
+          ...(typeof resp.result?.code === 'string' ? { code: resp.result.code } : {}),
+          message: typeof resp.result?.message === 'string' ? resp.result.message : 'refused',
+        };
+      },
     },
     // Bot secrets and logins (renderer/components/Room/botSecrets.ts): names
     // and use come back, never a value.
@@ -2423,6 +2469,18 @@ const electronAPI = {
       const listener = (_event: Electron.IpcRendererEvent, windows: Record<string, PaneUsageWindow>) => callback(windows);
       ipcRenderer.on(IPC.USAGE_LIMIT_WINDOWS, listener);
       return () => { ipcRenderer.removeListener(IPC.USAGE_LIMIT_WINDOWS, listener); };
+    },
+  },
+  // Codex panes waiting on their provider (shared/providerWait). The daemon
+  // owns the state; `list` hydrates on boot, `onChanged` streams per-pane
+  // changes (null = cleared). Shown only, never acted on.
+  providerWait: {
+    list: () => ipcRenderer.invoke(IPC.PROVIDER_WAIT_LIST) as Promise<Array<{ ptyId: string; wait: PaneProviderWait }>>,
+    onChanged: (callback: (payload: { ptyId: string; wait: PaneProviderWait | null }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId: string; wait: PaneProviderWait | null }) =>
+        callback(payload);
+      ipcRenderer.on(IPC.PROVIDER_WAIT_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.PROVIDER_WAIT_CHANGED, listener); };
     },
   },
   // External sessions (shared/externalSessions.ts): agents running outside
