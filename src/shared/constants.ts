@@ -579,6 +579,10 @@ export const IPC = {
   FACTORY_LOOK_DISMISS: 'factory:look:dismiss',
   FACTORY_LOOK_START: 'factory:look:start',
   FACTORY_LOOK_CLEAR_DRAFT: 'factory:look:clearDraft',
+  // The owner's inbox (shared/inbox.ts): what waits on the owner, with the
+  // owner's read, archive and snooze marks; main window only.
+  INBOX_LIST: 'inbox:list',
+  INBOX_MARK: 'inbox:mark',
   // A bot's picture (shared/botCreate.ts): pick = main's open dialog, set =
   // save or clear; main window only.
   FACTORY_BOT_PICK_AVATAR: 'factory:bot:pickAvatar',

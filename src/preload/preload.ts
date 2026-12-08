@@ -1633,6 +1633,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_LOOK_START, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookStartResult>,
     lookClearDraft: (botId: string, sent: boolean) =>
       ipcRenderer.invoke(IPC.FACTORY_LOOK_CLEAR_DRAFT, { botId, sent }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    // The owner's inbox (shared/inbox.ts).
+    inboxList: () =>
+      ipcRenderer.invoke(IPC.INBOX_LIST) as Promise<import('../shared/inbox').InboxListResult>,
+    inboxMark: (patches: import('../shared/inbox').InboxMarkPatch[]) =>
+      ipcRenderer.invoke(IPC.INBOX_MARK, { patches }) as Promise<import('../shared/inbox').InboxMarkResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>

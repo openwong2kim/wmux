@@ -853,7 +853,14 @@ const BORROWED_SOURCES = [
       '  and src/renderer/src/components/bots/BotUpNextSection.tsx: the look\n' +
       '  around settings rows and the suggestion list with Start and Dismiss,\n' +
       '  redrawn in the wmux bot settings rows and chat foot. wmux file:\n' +
-      '  src/renderer/components/Bots/BotLookAround.tsx.',
+      '  src/renderer/components/Bots/BotLookAround.tsx.\n' +
+      '- From src/renderer/src/components/activity/inbox/activity-inbox-order.ts\n' +
+      '  and activity-inbox-entry-state.ts: the activity inbox\'s order (to-dos\n' +
+      '  and unread above read, newest first, each row keeping its group for\n' +
+      '  the visit until its time moves) and its rule that a to-do is answered,\n' +
+      '  never read or cleared. Retargeted onto marks main keeps per item key,\n' +
+      '  with archive and snooze. wmux file: src/shared/inbox.ts (it carries a\n' +
+      '  header naming its source).',
   },
 ];
 lines.push('ADAPTED SOURCES AND IMPLEMENTATION TECHNIQUES');
