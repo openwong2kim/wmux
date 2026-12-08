@@ -1230,6 +1230,10 @@ export class DaemonSessionManager extends EventEmitter {
       this.emit('session:usageLimit', payload);
     });
 
+    bridge.on('providerWait', (payload) => {
+      this.emit('session:providerWait', payload);
+    });
+
     bridge.on('turnInterrupted', (payload) => {
       this.emit('session:turnInterrupted', payload);
     });

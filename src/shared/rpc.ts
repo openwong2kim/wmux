@@ -1299,6 +1299,11 @@ export interface DaemonEvent {
     // and the pipe stays behind until that main's next re-flush or reattach.
     //   session.resyncNeeded → null
     | 'session.resyncNeeded'
+    // A Codex pane started or stopped waiting on its provider: Codex's own
+    // retry row (shared/providerWait). Additive: a main that predates it
+    // ignores the type.
+    //   session.providerWait → { wait: ProviderWait & { since: number; updatedAt: number } | null }
+    | 'session.providerWait'
     // A pane's usage-limit hold changed (shared/usageLimit).
     //   usage.limit.changed → { limit: PaneUsageLimit | null }  (null = cleared)
     | 'usage.limit.changed'

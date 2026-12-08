@@ -379,6 +379,7 @@ import { loadUsageReserveHolds, takeUsageReserveHolds, usageReserveHoldAt } from
 import { UsageLimitRegistry } from './usageLimit/UsageLimitRegistry';
 import type { SessionPromptScheduleResult } from '../shared/sessionPromptSchedule';
 import { claudeUsageLimitFromStopFailure, USAGE_LIMIT_CONTINUE_PROMPT, type PaneUsageLimitPatch } from '../shared/usageLimit';
+import type { ProviderWait } from '../shared/providerWait';
 import { chatAgentStatus, confirmedStopAt, transcriptTurnEnd, transcriptTurnState } from './transcript/chatAgentStatus';
 import { chatDriverAgentState } from './chat/v2/agentState';
 import { DaemonPTYBridge } from './DaemonPTYBridge';
@@ -509,6 +510,8 @@ let externalSessions: ExternalSessionRegistry | null = null;
 let detectionAgreementLog: DetectionAgreementLog | null = null;
 /** Panes held at a provider usage limit (shared/usageLimit). Built once delivery exists. */
 let usageLimits: UsageLimitRegistry | null = null;
+/** Codex panes waiting on their provider, by session (shared/providerWait). */
+const providerWaits = new Map<string, ProviderWait & { since: number; updatedAt: number }>();
 /** Named resource leases held by panes (shared/leases). Built in registerRpcHandlers; main() feeds it the agent edges. */
 let leaseService: LeaseService | null = null;
 /** Set in main(): the paused pane trees (health/paneTreePauses.ts). */
@@ -7014,6 +7017,18 @@ function registerRpcHandlers(
         && (stage === 'submit' || sessionManager.getSession(id)?.bridge.hasDraft() !== true),
     }, writer, 'wmux', trust);
   };
+  const isVerifiedCodex = (id: string): boolean => {
+    const state = readDaemonAgentState(id);
+    return state.agentName === 'Codex CLI' && state.agentVerified;
+  };
+  const setProviderWait = (sessionId: string, wait: ProviderWait | null): void => {
+    const prev = providerWaits.get(sessionId);
+    if (!wait && !prev) return;
+    const now = Date.now();
+    const next = wait ? { ...wait, since: prev?.since ?? now, updatedAt: now } : null;
+    if (next) providerWaits.set(sessionId, next); else providerWaits.delete(sessionId);
+    pipeServer.broadcast({ type: 'session.providerWait', sessionId, data: { wait: next } });
+  };
   usageLimits = new UsageLimitRegistry({
     broadcast: (event) => pipeServer.broadcast(event),
     // The agent verified on the pane when the limit was seen. The continue
@@ -7038,6 +7053,9 @@ function registerRpcHandlers(
     log: (message) => log('info', message),
   });
   pipeServer.onRpc('daemon.usageLimit.list', async () => ({ limits: usageLimits?.list() ?? [] }));
+  pipeServer.onRpc('daemon.providerWait.list', async () => ({
+    waits: [...providerWaits].map(([sessionId, wait]) => ({ sessionId, ...wait })),
+  }));
   usageReserveHolds = loadUsageReserveHolds(getWmuxDir());
   // The usage reserve's holds, from the app only (main reads the usage):
   // account key → when its 5h window resets. Replaced whole on every push.
@@ -7182,11 +7200,17 @@ function registerRpcHandlers(
     usageLimits?.noteScreenLimit(payload.sessionId, payload.event.provider, payload.event);
   });
   sessionManager.on('session:inputSubmitted', (payload: { sessionId: string }) => usageLimits?.noteSubmitted(payload.sessionId));
-  sessionManager.on('session:interrupted', (payload: { id: string }) => usageLimits?.drop(payload.id));
+  // A Codex pane waiting on its provider (shared/providerWait): Codex retries
+  // by itself, so this is shown, never acted on. Same verified-agent gate.
+  sessionManager.on('session:providerWait', (payload: { sessionId: string; wait: ProviderWait | null }) => {
+    if (payload.wait && !isVerifiedCodex(payload.sessionId)) return;
+    setProviderWait(payload.sessionId, payload.wait);
+  });
+  sessionManager.on('session:interrupted', (payload: { id: string }) => { usageLimits?.drop(payload.id); setProviderWait(payload.id, null); });
   trackCodexPaneOwnerCleanup(sessionManager,path.join(os.homedir(),'.codex'),
     (error)=>log('warn','[codex] pane ownership cleanup failed:',error));
-  sessionManager.on('session:died', (payload: { id: string }) => usageLimits?.drop(payload.id));
-  sessionManager.on('session:destroyed', (payload: { id: string }) => usageLimits?.drop(payload.id));
+  sessionManager.on('session:died', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); });
+  sessionManager.on('session:destroyed', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); });
   sessionManager.on('session:died', (payload: { id: string }) => trustRefusalLogged.delete(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => trustRefusalLogged.delete(payload.id));
 

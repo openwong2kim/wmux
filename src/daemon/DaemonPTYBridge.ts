@@ -117,6 +117,7 @@ const PROGRAM_SETTLED_MESSAGE: Record<'idle' | 'done' | 'error', string> = {
  *  - 'notification' → { sessionId, event: TerminalNotification & { ts } }
  *  - 'critical' → { sessionId: string, event: CriticalEvent }
  *  - 'usageLimit' → { sessionId: string, event: UsageLimitLineEvent }
+ *  - 'providerWait' → { sessionId: string, wait: ProviderWait | null }
  *  - 'turnInterrupted' → { sessionId: string, agent: string } — the agent
  *                 printed its own "turn interrupted" row (not inside a
  *                 resize redraw or a muted replay)
@@ -177,6 +178,7 @@ export class DaemonPTYBridge extends EventEmitter {
   private agentUnsubscribe: (() => void) | null = null;
   private criticalUnsubscribe: (() => void) | null = null;
   private usageLimitUnsubscribe: (() => void) | null = null;
+  private providerWaitUnsubscribe: (() => void) | null = null;
   private interruptedUnsubscribe: (() => void) | null = null;
   /** See noteInput: typed or pasted composer text not yet submitted. */
   private draftPending = false;
@@ -2684,6 +2686,9 @@ export class DaemonPTYBridge extends EventEmitter {
     this.usageLimitUnsubscribe = agentDetector.onUsageLimit((event) => {
       this.emit('usageLimit', { sessionId, event });
     });
+    this.providerWaitUnsubscribe = agentDetector.onProviderWait((wait) => {
+      this.emit('providerWait', { sessionId, wait });
+    });
     // The interrupt row stays in the transcript: a resize redraw or a muted
     // recovery replay prints it again for a turn that is long over.
     this.interruptedUnsubscribe = agentDetector.onInterrupted(({ agent }) => {
@@ -3259,6 +3264,8 @@ export class DaemonPTYBridge extends EventEmitter {
     this.criticalUnsubscribe = null;
     this.usageLimitUnsubscribe?.();
     this.usageLimitUnsubscribe = null;
+    this.providerWaitUnsubscribe?.();
+    this.providerWaitUnsubscribe = null;
     this.interruptedUnsubscribe?.();
     this.interruptedUnsubscribe = null;
 
