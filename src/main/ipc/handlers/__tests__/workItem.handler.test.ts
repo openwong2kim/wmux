@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { BotWorkItemStore, botAdd } from '../../../factory/botWorkItems';
-import { workItemOwnerHandlers } from '../workItem.handler';
+import { liveTaskPrs, workItemOwnerHandlers } from '../workItem.handler';
+import { setBotTaskSources } from '../../../factory/botTasks';
+import type { LedgerEntry } from '../../../../shared/ledger';
+import type { Fact } from '../../../../shared/facts';
 import { dmThreadId, ROOM_RPC } from '../../../../shared/room';
 import type { BotProfile } from '../../../../shared/bot';
 
@@ -16,7 +19,7 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-items-ipc-')); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-function setup() {
+function setup(taskPrs?: (bot: BotProfile, ids: readonly string[]) => Promise<Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>>) {
   const store = new BotWorkItemStore(dir);
   const frame = {};
   const webContents = { mainFrame: frame };
@@ -27,7 +30,7 @@ function setup() {
     profile: (id) => (id === BOT ? ({ id, workspaceId: WS } as BotProfile) : null),
     links: () => ({ rows: () => [], workflowOwned: () => false, handoff: () => null, questionCard: () => null }),
     invoke,
-    taskPrs: async () => new Map(),
+    taskPrs: taskPrs ?? (async () => new Map()),
   });
   const event = { sender: webContents, senderFrame: frame };
   return { store, handlers, invoke, event };
@@ -90,5 +93,35 @@ describe('owner work item IPC', () => {
     await seed(store);
     expect(await handlers.list(event, { botId: BOT, workspaceId: 'ws-other' })).toEqual({ ok: false, code: 'not_found' });
     expect(await handlers.status(event, { botId: BOT, workspaceId: WS, status: 'needs_you', items: [{ n: 1, expectedRevision: 1 }] })).toEqual({ ok: false, code: 'invalid_request' });
+  });
+});
+
+describe('owner work item IPC: review regressions', () => {
+  it('a retried comment with the same post id is sent again without a revision conflict', async () => {
+    const { handlers, store, invoke, event } = setup();
+    await seed(store);
+    invoke.mockResolvedValueOnce({ ok: true, result: { ok: false, code: 'queue_full' } });
+    const req = { botId: BOT, workspaceId: WS, n: 1, expectedRevision: 1, text: 'Split it.', clientPostId: 'p1' };
+    expect(await handlers.comment(event, req)).toEqual({ ok: false, code: 'post_failed' });
+    const rev = store.read(BOT)!.items[0].revision;
+    expect((await handlers.comment(event, req)).ok).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls[1][1]).toMatchObject({ clientPostId: 'p1' });
+    expect(store.read(BOT)!.items[0].revision).toBe(rev);
+    expect(store.read(BOT)!.items[0].events.filter((e) => e.kind === 'comment')).toHaveLength(1);
+  });
+});
+
+describe('a linked task\'s pull request', () => {
+  afterEach(() => setBotTaskSources(null));
+  it('is looked up in the repository the task started in, even after the bot\'s repository is cleared', async () => {
+    const repo = 'github.com/acme/repo';
+    setBotTaskSources({
+      rows: () => [{ id: 'task-1', dispatch: { origin: { kind: 'bot', botId: BOT }, repoKey: repo } } as unknown as LedgerEntry],
+      branches: async () => new Map([['task-1', 'wmux/task-1']]),
+      prFacts: () => [{ kind: 'pr.opened', repoKey: repo, ref: { pr: 42 }, payload: { headRefName: 'wmux/task-1', isCrossRepository: false } } as unknown as Fact],
+    });
+    const prs = await liveTaskPrs({ id: BOT, workspaceId: WS } as BotProfile, ['task-1']);
+    expect(prs.get('task-1')).toEqual({ number: 42, state: 'open' });
   });
 });

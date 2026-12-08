@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BotWorkItemStore, botAdd, ownerStatus, workItemsFile } from '../botWorkItems';
+import { BotWorkItemStore, botAdd, fileBytes, ownerStatus, workItemsFile } from '../botWorkItems';
 import { registerWorkItemRpc, WORK_ITEM_TEXT_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
 import { __resetFactoryStopForTesting } from '../factoryStop';
 import { WORK_ITEM_LIMITS, WORK_ITEM_RPC, type WorkItemsFile } from '../../../shared/botWorkItem';
@@ -236,5 +236,71 @@ describe('the work items file', () => {
     await call({ action: 'add', title: 'a' });
     expect(await call({ action: 'update', n: 1, title: 'changed', status: 'needs_you' })).toMatchObject({ ok: false });
     expect(store.read(BOT)!.items[0].title).toBe('a');
+  });
+});
+
+describe('review regressions', () => {
+  it('the bot may not rename an item the owner cancelled and then add its title again', async () => {
+    const { call, store } = harness();
+    await call({ action: 'add', title: 'Rewrite the build' });
+    const rev = store.read(BOT)!.items[0].revision;
+    await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'cancelled', at));
+    expect(await call({ action: 'update', n: 1, title: 'Something else' })).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(await call({ action: 'update', n: 1, note: 'x' })).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(await call({ action: 'add', title: 'Rewrite the build' })).toMatchObject({ ok: false, code: 'not_authorized' });
+  });
+
+  it('the owner may not reopen past the open cap', async () => {
+    const store = new BotWorkItemStore(dir);
+    const { call } = harness(store);
+    await call({ action: 'add', title: 'closed' });
+    await call({ action: 'close', n: 1 });
+    for (let i = 0; i < WORK_ITEM_LIMITS.open; i++) { wakeId = `w-${Math.floor(i / 20)}`; await call({ action: 'add', title: `o${i}` }); }
+    const rev = store.read(BOT)!.items.find((i) => i.n === 1)!.revision;
+    expect(await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'working', at))).toMatchObject({ ok: false, code: 'full' });
+  });
+
+  it('an item the owner cancelled outlives the closed-item days, cut down to its title', async () => {
+    let now = 1_000;
+    const store = new BotWorkItemStore(dir, () => now);
+    const { call } = harness(store);
+    await call({ action: 'add', title: 'Rewrite the build', note: 'long words' });
+    const rev = store.read(BOT)!.items[0].revision;
+    await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'cancelled', at));
+    now += (WORK_ITEM_LIMITS.closedDays + 1) * 86_400_000;
+    wakeId = 'later';
+    expect(await call({ action: 'add', title: 'rewrite the build' })).toMatchObject({ ok: false, code: 'not_authorized' });
+    const kept = store.read(BOT)!.items[0];
+    expect(kept).toMatchObject({ n: 1, title: 'Rewrite the build', cancelledByOwner: true, events: [] });
+    expect(kept.note).toBeUndefined();
+  });
+
+  it('measures the file as it is written, and lets the bot close items when the file is full', async () => {
+    const big: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    for (let i = 0; i < 2; i++) botAdd(big, { title: `t${i}` }, 'planned', 1);
+    expect(fileBytes(big)).toBe(Buffer.byteLength(JSON.stringify(big, null, 2)));
+    const store = new BotWorkItemStore(dir);
+    const filled: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    for (let i = 0; i < 90; i++) {
+      botAdd(filled, { title: `t${i}`, note: '한'.repeat(WORK_ITEM_LIMITS.noteChars) }, 'planned', Date.now());
+      if (i > 0) Object.assign(filled.items[i], { status: 'done', closedAt: Date.now() });
+    }
+    expect(fileBytes(filled)).toBeGreaterThan(WORK_ITEM_LIMITS.fileBytes);
+    fs.mkdirSync(path.dirname(workItemsFile(dir, BOT)!), { recursive: true });
+    fs.writeFileSync(workItemsFile(dir, BOT)!, JSON.stringify(filled));
+    const { call } = harness(store);
+    expect(await call({ action: 'add', title: 'more' })).toMatchObject({ ok: false, code: 'full' });
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: true });
+  });
+
+  it('removes the writer\'s backup with the bot', async () => {
+    const { call, store } = harness();
+    await call({ action: 'add', title: 'a' });
+    await call({ action: 'add', title: 'b' });
+    const file = workItemsFile(dir, BOT)!;
+    expect(fs.existsSync(`${file}.bak`)).toBe(true);
+    await store.remove(BOT);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fs.existsSync(`${file}.bak`)).toBe(false);
   });
 });

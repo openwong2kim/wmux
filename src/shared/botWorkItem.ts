@@ -74,6 +74,9 @@ export interface WorkItem {
   /** Set when the owner cancelled it: the bot may not reopen it, nor add
    *  one with the same title. Cleared when the owner reopens it. */
   cancelledByOwner?: true;
+  /** The owner's last comment's room post id: a retry of the same comment
+   *  resends it without a second revision check or event. */
+  lastCommentPostId?: string;
   createdAt: number;
   updatedAt: number;
   closedAt?: number;
@@ -120,5 +123,5 @@ export interface OwnerWorkItemCommentRequest extends OwnerWorkItemsRequest {
   text: string;
   clientPostId: string;
 }
-export type OwnerWorkItemFailure = { ok: false; code: 'operator_only' | 'invalid_request' | 'unavailable' | 'not_found' | 'revision_conflict' | 'post_failed' };
+export type OwnerWorkItemFailure = { ok: false; code: 'operator_only' | 'invalid_request' | 'unavailable' | 'not_found' | 'revision_conflict' | 'post_failed' | 'full' };
 export type OwnerWorkItemsResult = { ok: true; items: WorkItemView[] } | OwnerWorkItemFailure;

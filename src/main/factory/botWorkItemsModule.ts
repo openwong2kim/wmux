@@ -190,7 +190,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       if (action === 'link') return botLink(file, Number(n), link as WorkItemLink, at);
       if (action === 'close') return botUpdate(file, Number(n), fields.fields, status ?? 'done', askOpen, at);
       return botUpdate(file, Number(n), fields.fields, status, askOpen, at);
-    });
+    }, { grows: action === 'add' || action === 'link' || writesText });
     if (!result.ok) return result;
     return { ok: true, item: botItem(itemView((result as { item: WorkItem }).item, bot, p, now())) };
   });

@@ -38,7 +38,7 @@ export interface WorkItemOwnerPorts {
   now?: () => number;
 }
 
-async function liveTaskPrs(bot: BotProfile, taskIds: readonly string[]): Promise<Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>> {
+export async function liveTaskPrs(bot: BotProfile, taskIds: readonly string[]): Promise<Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>> {
   const out = new Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>();
   const sources = getBotTaskSources();
   if (!sources || taskIds.length === 0) return out;
@@ -48,7 +48,8 @@ async function liveTaskPrs(bot: BotProfile, taskIds: readonly string[]): Promise
     const branches = await sources.branches(rows);
     const index = indexPrFacts(sources.prFacts());
     for (const r of rows) {
-      const pr = prOfBranch(index, bot.repo?.repoKey, branches.get(r.id));
+      // The repository the task started in, whatever the bot's is now.
+      const pr = prOfBranch(index, r.dispatch?.repoKey ?? bot.repo?.repoKey, branches.get(r.id));
       if (pr) out.set(r.id, pr);
     }
   } catch { /* no pull requests shown */ }
@@ -98,7 +99,7 @@ export function workItemOwnerHandlers(getWindow: () => BrowserWindow | null, por
       const items = (r.items as Array<{ n: number; expectedRevision: number }>).map((i) => ({ n: i.n, expectedRevision: i.expectedRevision }));
       if (new Set(items.map((i) => i.n)).size !== items.length) return fail('invalid_request');
       const result = await t.store.mutate(t.bot.id, 'owner', (file, at) => ownerStatus(file, items, status as WorkItemStatus, at));
-      if (!result.ok) return fail(result.code === 'not_found' || result.code === 'revision_conflict' || result.code === 'invalid_request' ? result.code : 'unavailable');
+      if (!result.ok) return fail(result.code === 'not_found' || result.code === 'revision_conflict' || result.code === 'invalid_request' || result.code === 'full' ? result.code : 'unavailable');
       return views(t.bot, t.store);
     },
     comment: async (e: Sender, raw: unknown): Promise<OwnerWorkItemsResult> => {
@@ -111,7 +112,7 @@ export function workItemOwnerHandlers(getWindow: () => BrowserWindow | null, por
         || typeof r.clientPostId !== 'string' || !r.clientPostId || r.clientPostId.length > ROOM_LIMITS.CLIENT_ID_MAX) return fail('invalid_request');
       if (!ports.invoke) return fail('unavailable');
       const n = r.n as number;
-      const result = await t.store.mutate(t.bot.id, 'owner', (file, at) => ownerComment(file, n, r.expectedRevision as number, at));
+      const result = await t.store.mutate(t.bot.id, 'owner', (file, at) => ownerComment(file, n, r.expectedRevision as number, r.clientPostId as string, at));
       if (!result.ok) return fail(result.code === 'not_found' || result.code === 'revision_conflict' ? result.code : 'unavailable');
       // Only the number and the owner's words: never the item's own text.
       const title = `About work item #${n}`;

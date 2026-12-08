@@ -47,6 +47,7 @@ function validItem(v: unknown): v is WorkItem {
     && Array.isArray(v.links) && v.links.length <= WORK_ITEM_LIMITS.links
     && v.links.every((l) => object(l) && isLinkKind(l.kind) && typeof l.id === 'string' && l.id.length > 0 && l.id.length <= WORK_ITEM_LIMITS.linkIdChars)
     && (v.cancelledByOwner === undefined || v.cancelledByOwner === true)
+    && optText(v.lastCommentPostId, 200)
     && Number.isFinite(v.createdAt) && Number.isFinite(v.updatedAt) && (v.closedAt === undefined || Number.isFinite(v.closedAt))
     && Array.isArray(v.events) && v.events.length <= WORK_ITEM_LIMITS.events * 2
     && v.events.every((e) => object(e) && Number.isFinite(e.at) && ['bot', 'owner', 'system'].includes(String(e.by)) && typeof e.kind === 'string');
@@ -161,6 +162,11 @@ export function botUpdate(file: WorkItemsFile, n: number, fields: BotTextFields,
   if (!item) return refuse('not_found', `no work item #${n}`);
   if (!status && Object.keys(fields).length === 0) return refuse('invalid', 'nothing to change');
   const wasOpen = isOpenWorkItemStatus(item.status);
+  // Its words stay as the owner cancelled them: a renamed item would let the
+  // bot add the cancelled title again.
+  if (item.cancelledByOwner && Object.keys(fields).length > 0) {
+    return refuse('not_authorized', 'the owner cancelled this item; its words stay as they are');
+  }
   if (fields.title) {
     const key = titleKey(fields.title);
     if (file.items.some((i) => i !== item && i.cancelledByOwner && titleKey(i.title) === key)) {
@@ -196,7 +202,7 @@ export function botLink(file: WorkItemsFile, n: number, link: WorkItemLink, now:
 
 /** The owner moves items: all or none, each at the revision the owner saw.
  *  Cancelling marks it owner-cancelled; moving one back to open clears it. */
-export function ownerStatus(file: WorkItemsFile, items: ReadonlyArray<{ n: number; expectedRevision: number }>, status: WorkItemStatus, now: number): Done<{ items: WorkItem[] }> | { ok: false; code: 'not_found' | 'revision_conflict' | 'invalid_request' } {
+export function ownerStatus(file: WorkItemsFile, items: ReadonlyArray<{ n: number; expectedRevision: number }>, status: WorkItemStatus, now: number): Done<{ items: WorkItem[] }> | { ok: false; code: 'not_found' | 'revision_conflict' | 'invalid_request' | 'full' } {
   const found: WorkItem[] = [];
   for (const want of items) {
     const item = file.items.find((i) => i.n === want.n);
@@ -207,6 +213,9 @@ export function ownerStatus(file: WorkItemsFile, items: ReadonlyArray<{ n: numbe
   // The owner sets waiting or needs_you through the bot (a comment), since
   // both need what only the bot knows: what it waits on, or its question.
   if (status === 'waiting' || status === 'needs_you') return { ok: false, code: 'invalid_request' };
+  if (isOpenWorkItemStatus(status) && openCount(file) + found.filter((i) => !isOpenWorkItemStatus(i.status)).length > WORK_ITEM_LIMITS.open) {
+    return { ok: false, code: 'full' };
+  }
   for (const item of found) {
     setStatus(item, status, now);
     if (status === 'cancelled') {
@@ -221,10 +230,13 @@ export function ownerStatus(file: WorkItemsFile, items: ReadonlyArray<{ n: numbe
   return { ok: true, items: found };
 }
 
-export function ownerComment(file: WorkItemsFile, n: number, expectedRevision: number, now: number): Done<{ item: WorkItem }> | { ok: false; code: 'not_found' | 'revision_conflict' } {
+export function ownerComment(file: WorkItemsFile, n: number, expectedRevision: number, clientPostId: string, now: number): Done<{ item: WorkItem }> | { ok: false; code: 'not_found' | 'revision_conflict' } {
   const item = file.items.find((i) => i.n === n);
   if (!item) return { ok: false, code: 'not_found' };
+  // A retry of the comment last recorded: nothing new to record, it is sent again.
+  if (item.lastCommentPostId === clientPostId) return { ok: true, item };
   if (item.revision !== expectedRevision) return { ok: false, code: 'revision_conflict' };
+  item.lastCommentPostId = clientPostId;
   pushEvent(item, { at: now, by: 'owner', kind: 'comment' });
   touch(item, now);
   return { ok: true, item };
@@ -247,14 +259,23 @@ export function reconcileAsks(file: WorkItemsFile, askOpen: AskOpen, now: number
   return changed;
 }
 
-/** Closed items past their days leave; nothing else ever does. */
+/** Closed items past their days leave; nothing else ever does. One the
+ *  owner cancelled stays, cut down to its title, so the bot still may not
+ *  add it again. */
 export function expireClosed(file: WorkItemsFile, now: number): boolean {
-  const before = file.items.length;
-  file.items = file.items.filter((i) => isOpenWorkItemStatus(i.status) || (i.closedAt ?? i.updatedAt) > now - WORK_ITEM_LIMITS.closedDays * DAY);
-  return file.items.length !== before;
+  const cutoff = now - WORK_ITEM_LIMITS.closedDays * DAY;
+  const before = JSON.stringify(file.items);
+  file.items = file.items.flatMap((i): WorkItem[] => {
+    if (isOpenWorkItemStatus(i.status) || (i.closedAt ?? i.updatedAt) > cutoff) return [i];
+    if (!i.cancelledByOwner) return [];
+    return [{ n: i.n, title: i.title, status: i.status, revision: i.revision, links: [], cancelledByOwner: true,
+      createdAt: i.createdAt, updatedAt: i.updatedAt, ...(i.closedAt !== undefined ? { closedAt: i.closedAt } : {}), events: [] }];
+  });
+  return JSON.stringify(file.items) !== before;
 }
 
-export const fileBytes = (file: WorkItemsFile): number => Buffer.byteLength(JSON.stringify(file), 'utf8');
+/** The size of the file as atomicWriteJSON writes it (indented). */
+export const fileBytes = (file: WorkItemsFile): number => Buffer.byteLength(JSON.stringify(file, null, 2), 'utf8');
 
 const changeListeners = new Set<(botId: string) => void>();
 /** Told after a bot's items changed on disk; returns the unsubscribe. */
@@ -297,9 +318,10 @@ export class BotWorkItemStore {
 
   /** One write of the bot's file, in its turn. `fn` changes the copy it is
    *  given; a refusal writes nothing. A bot's write that would take the file
-   *  past its byte cap is refused (`full`); the owner's and main's are not,
-   *  being bounded by the items that are there. */
-  async mutate<T extends { ok: boolean }>(botId: string, by: Writer, fn: (file: WorkItemsFile, now: number) => T): Promise<T | Refusal> {
+   *  past its byte cap is refused (`full`), unless it only moves statuses
+   *  (`grows: false`); the owner's and main's are not, being bounded by the
+   *  items that are there. */
+  async mutate<T extends { ok: boolean }>(botId: string, by: Writer, fn: (file: WorkItemsFile, now: number) => T, opts: { grows?: boolean } = {}): Promise<T | Refusal> {
     return this.chain(botId)(async () => {
       const current = this.read(botId);
       const target = workItemsFile(this.wmuxDir, botId);
@@ -314,7 +336,9 @@ export class BotWorkItemStore {
         if (expired) await this.persist(botId, target, base);
         return result;
       }
-      if (by === 'bot' && fileBytes(next) > WORK_ITEM_LIMITS.fileBytes) {
+      // A status move (closing included) adds only bounded bookkeeping, so
+      // a full file never stops the bot from closing items.
+      if (by === 'bot' && opts.grows !== false && fileBytes(next) > WORK_ITEM_LIMITS.fileBytes) {
         return refuse('full', 'your work items are full; close or cancel some, and keep notes short');
       }
       if (JSON.stringify(next) !== JSON.stringify(current)) await this.persist(botId, target, next);
@@ -333,7 +357,8 @@ export class BotWorkItemStore {
     await this.chain(botId)(async () => {
       this.cache.delete(botId);
       const file = workItemsFile(this.wmuxDir, botId);
-      if (file) fs.rmSync(file, { force: true });
+      // The writer's previous snapshot holds the same words.
+      if (file) for (const f of [file, `${file}.bak`]) fs.rmSync(f, { force: true });
     });
     this.chains.delete(botId);
   }
