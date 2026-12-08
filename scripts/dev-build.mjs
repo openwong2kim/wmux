@@ -130,7 +130,7 @@ const steps = {
   // The MCP server, broker, shim and the lazy playwright chunk.
   mcp: () => stamped('mcp', {
     inputs: [...COMMON, 'src/mcp', 'src/shared', 'src/daemon', 'tsconfig.json', 'tsconfig.mcp.json', 'scripts/build-mcp.js', 'scripts/lib/playwright-chunk.cjs'],
-    outputs: ['dist/mcp-bundle/index.js', 'dist/mcp-bundle/broker.js', 'dist/mcp-bundle/shim.js', 'dist/mcp-bundle/playwright-chunk.js'],
+    outputs: ['dist/mcp-bundle/index.js', 'dist/mcp-bundle/server.js', 'dist/mcp-bundle/broker.js', 'dist/mcp-bundle/shim.js', 'dist/mcp-bundle/playwright-chunk.js'],
   }, () => run('mcp', process.execPath, ['scripts/build-mcp.js', '--from-source'])),
 };
 

@@ -65,7 +65,8 @@ async function main() {
   // 1a. The entry agents run: turns on the compile cache, then requires
   //     server.js, kept external so it compiles (and caches) after that.
   await esbuild.build({
-    entryPoints: ['dist/mcp/mcp/compileCacheEntry.js'],
+    entryPoints: [entry('compileCacheEntry')],
+    ...sourceOptions,
     bundle: true,
     platform: 'node',
     outfile,
