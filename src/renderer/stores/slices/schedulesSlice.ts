@@ -33,6 +33,8 @@ export interface SchedulesSlice {
   schedulesViewOpen: boolean;
   /** Automation shown in the detail pane of the Schedules view. */
   schedulesSelectedId: string | null;
+  /** A bot routine shown in the Schedules main pane instead of a schedule. */
+  schedulesRoutineId: string | null;
   /** The last stretch the system slept through (main's powerMonitor), for selectMissedWhileAsleep. */
   sleepWindow: SleepWindow | null;
   /** The missed-while-asleep notice for `sleepWindow` was answered (Run now or Skip). */
@@ -47,6 +49,10 @@ export interface SchedulesSlice {
   closeSchedulesView: () => void;
   toggleSchedulesView: () => void;
   selectSchedule: (automationId: string | null) => void;
+  /** Show a bot routine in the main pane (null: none); clears the schedule. */
+  selectRoutine: (routineId: string | null) => void;
+  /** Open the Schedules page with one bot routine selected. */
+  openRoutineInSchedules: (routineId: string) => void;
 }
 
 function upsertRun(runs: AutomationRun[], run: AutomationRun): AutomationRun[] {
@@ -69,6 +75,7 @@ export const createSchedulesSlice: StateCreator<
   schedulesError: false,
   schedulesViewOpen: false,
   schedulesSelectedId: null,
+  schedulesRoutineId: null,
   sleepWindow: null,
   sleepNoticeDismissed: false,
 
@@ -156,7 +163,10 @@ export const createSchedulesSlice: StateCreator<
   // Schedules is a rail page; the route owns `schedulesViewOpen`.
   openSchedulesView: (automationId) => set((state) => {
     applyAppRoute(state, 'schedules');
-    if (automationId !== undefined) state.schedulesSelectedId = automationId;
+    if (automationId !== undefined) {
+      state.schedulesSelectedId = automationId;
+      state.schedulesRoutineId = null;
+    }
   }),
 
   closeSchedulesView: () => set((state) => {
@@ -169,5 +179,23 @@ export const createSchedulesSlice: StateCreator<
 
   selectSchedule: (automationId) => set((state) => {
     state.schedulesSelectedId = automationId;
+    if (automationId !== null) state.schedulesRoutineId = null;
   }),
+
+  selectRoutine: (routineId) => set((state) => {
+    state.schedulesRoutineId = routineId;
+    if (routineId !== null) state.schedulesSelectedId = null;
+  }),
+
+  openRoutineInSchedules: (routineId) => {
+    // From a bot's profile with unsaved settings, the Bots page asks first
+    // and calls back here once the owner discards them (setAppRoute's rule).
+    const cur = get();
+    if (cur.appRoute === 'bots' && cur.botsLeaveGuard?.(() => get().openRoutineInSchedules(routineId))) return;
+    get().setAppRoute('schedules');
+    set((state) => {
+      state.schedulesRoutineId = routineId;
+      state.schedulesSelectedId = null;
+    });
+  },
 });

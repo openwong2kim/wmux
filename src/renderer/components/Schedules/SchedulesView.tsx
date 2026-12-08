@@ -10,7 +10,7 @@ import { FOCUS_RING } from '../focusRing';
 import { describeTrigger, formatWhen, runStateLabel } from './format';
 import ScheduleDetail from './ScheduleDetail';
 import ScheduleEditor from './ScheduleEditor';
-import { BotRoutinesSection } from './BotRoutines';
+import { BotRoutinesSection, RoutineDetail, useBotRoutines } from './BotRoutines';
 import { MissedWhileAsleepNotice } from './MissedWhileAsleepNotice';
 import { SCHEDULE_TEMPLATES, emptyForm, formFromTemplate, type ScheduleForm, type ScheduleTemplate } from './scheduleModel';
 import { useAccounts } from './useAccounts';
@@ -23,17 +23,20 @@ type Pane =
 
 /**
  * Schedules — a rail page. The list of schedules on the left (drafts from
- * agents first), then the bots' own routines, read-only; on the right the
- * selected schedule, the composer, or — with nothing selected — an empty
+ * agents first), then the bots' own routines; on the right the
+ * selected schedule or bot routine, the composer, or — with nothing selected — an empty
  * state of templates to start from.
  */
 export default function SchedulesView() {
   const t = useT();
-  const { automations, runs, selectedId } = useStore(useShallow((s) => ({
+  const { automations, runs, selectedId, routineId } = useStore(useShallow((s) => ({
     automations: s.automations,
     runs: s.automationRuns,
     selectedId: s.schedulesSelectedId,
+    routineId: s.schedulesRoutineId,
   })));
+  const routineData = useBotRoutines();
+  const selectedRoutine = routineData?.routines.find((r) => r.id === routineId) ?? null;
   // A new schedule runs in the folder of the workspace you were in.
   const defaultCwd = useStore((s) => {
     const ws = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
@@ -143,7 +146,11 @@ export default function SchedulesView() {
           ))}
         </ul>
         {query.trim() && shown.length === 0 && <p className="ui-note px-3">{t('schedules.noMatches')}</p>}
-        <BotRoutinesSection />
+        <BotRoutinesSection
+          data={routineData}
+          selectedId={pane === null ? routineId : null}
+          onSelect={(id) => { setPane(null); useStore.getState().selectRoutine(id); }}
+        />
       </aside>
 
       <div className="wmux-schedules-main">
@@ -160,6 +167,12 @@ export default function SchedulesView() {
               setPane(null);
               useStore.getState().selectSchedule(id);
             }}
+          />
+        ) : selectedRoutine && routineData ? (
+          <RoutineDetail
+            key={selectedRoutine.id}
+            routine={selectedRoutine}
+            names={routineData.names}
           />
         ) : selected ? (
           <ScheduleDetail
