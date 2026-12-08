@@ -75,6 +75,14 @@ export function loadMachineHealthAutoPause(dir?: string): MachineHealthAutoPause
   return readAutoPause(file) ?? readAutoPause(`${file}.bak`) ?? DEFAULT_MACHINE_HEALTH_AUTO_PAUSE;
 }
 
+/** Persist the auto-pause setting (Settings only); an unknown value writes
+ *  nothing. Returns what is in force. The spawn policy in the same file is kept. */
+export async function setMachineHealthAutoPause(value: unknown, dir?: string): Promise<MachineHealthAutoPause> {
+  if (!isMachineHealthAutoPause(value)) return loadMachineHealthAutoPause(dir);
+  await atomicWriteJSON(getMachineHealthPolicyPath(dir), { spawnPolicy: loadMachineHealthSpawnPolicy(dir), autoPause: value });
+  return value;
+}
+
 export type SpawnGateVerdict =
   | { kind: 'clear' }
   | { kind: 'warn'; warning: string }

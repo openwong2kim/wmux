@@ -3,6 +3,8 @@
 // a machine full of agents stalls, and so fan-out can stop adding to it.
 // Nothing here leaves the machine.
 
+import type { PaneTreeUsage, PaneTreeUsageSnapshot } from './paneTreeUsage';
+
 /** `normal` draws nothing; `unknown` (the OS would not say) reads as normal. */
 export type MachineHealthState = 'normal' | 'warning' | 'critical' | 'unknown';
 
@@ -28,6 +30,31 @@ export interface MachineHealthSnapshot {
   /** The largest known system daemon over the threshold, or null. */
   hog: MachineHealthProcess | null;
   sampledAt: number;
+  /** The daemon's pane trees (health.paneTrees), largest first; absent when
+   *  it sent none, or none fresher than MACHINE_HEALTH_PANES_STALE_MS. */
+  panes?: Pick<PaneTreeUsageSnapshot, 'metric' | 'panes' | 'sampledAt'>;
+}
+
+/** Pane trees older than two of main's samples are dropped (a hung daemon
+ *  leaves the line as it reads without them). */
+export const MACHINE_HEALTH_PANES_STALE_MS = 40_000;
+
+/** `s` with the daemon's pane trees when they are fresh and not empty, else without. */
+export function withPaneTrees(s: MachineHealthSnapshot, trees: PaneTreeUsageSnapshot | null, now: number): MachineHealthSnapshot {
+  const base: MachineHealthSnapshot = { ...s };
+  delete base.panes;
+  if (!trees || trees.panes.length === 0 || now - trees.sampledAt > MACHINE_HEALTH_PANES_STALE_MS) return base;
+  return { ...base, panes: { metric: trees.metric, panes: trees.panes, sampledAt: trees.sampledAt } };
+}
+
+/** The pane tree the line names: the largest one, only when it holds more
+ *  than every process name and the flagged daemon (sizes as each was read:
+ *  a tree's footprint on macOS against names' RSS). */
+export function machineHealthLeadPane(s: MachineHealthSnapshot): PaneTreeUsage | null {
+  const pane = s.panes?.panes[0];
+  if (!pane) return null;
+  const largestName = Math.max(s.hog?.rssBytes ?? 0, s.top[0]?.rssBytes ?? 0);
+  return pane.bytes > largestName ? pane : null;
 }
 
 /** A known system daemon holding more than this is flagged (one fixed threshold, no baseline). */
@@ -74,11 +101,14 @@ export function machineHealthProcessText(p: MachineHealthProcess): string {
   return `${p.name}${p.count > 1 ? ` ×${p.count}` : ''} ${formatMemoryBytes(p.rssBytes)}`;
 }
 
-/** The facts after the state: "swap 9.2 GB · fseventsd 24 GB" (the hog, else the top process). */
-export function machineHealthFacts(s: MachineHealthSnapshot): string {
+/** The facts after the state: "swap 9.2 GB · fseventsd 24 GB" (the hog, else
+ *  the top process), or `paneLead` in its place when the caller names the
+ *  pane tree that leads (machineHealthLeadPane). */
+export function machineHealthFacts(s: MachineHealthSnapshot, paneLead?: string): string {
   const parts: string[] = [];
   if (s.swapUsedBytes !== null && s.swapUsedBytes > 0) parts.push(`swap ${formatMemoryBytes(s.swapUsedBytes)}`);
   const lead = s.hog ?? s.top[0];
-  if (lead) parts.push(machineHealthProcessText(lead));
+  if (paneLead) parts.push(paneLead);
+  else if (lead) parts.push(machineHealthProcessText(lead));
   return parts.join(' · ');
 }

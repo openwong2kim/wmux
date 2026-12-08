@@ -120,6 +120,11 @@ export class PaneTreePauses {
     return this.records.get(sessionId)?.at;
   }
 
+  /** Every paused pane, for the app's list after it (re)connects. */
+  list(): Array<{ sessionId: string; at: number; by?: 'auto' }> {
+    return [...this.records.values()].map((r) => ({ sessionId: r.sessionId, at: r.at, ...(r.by ? { by: r.by } : {}) }));
+  }
+
   /** Serialized writes of the whole set, so an older write never lands last.
    *  Rejects when the write fails (persist() logs it instead). */
   private persistStrict(): Promise<void> {

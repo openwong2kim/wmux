@@ -881,6 +881,23 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_GET) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
     setSpawnPolicy: (value: import('../shared/machineHealth').MachineHealthSpawnPolicy) =>
       ipcRenderer.invoke(IPC.MACHINE_HEALTH_POLICY_SET, value) as Promise<import('../shared/machineHealth').MachineHealthSpawnPolicy>,
+    getAutoPause: () =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_AUTO_PAUSE_GET) as Promise<import('../shared/machineHealth').MachineHealthAutoPause>,
+    setAutoPause: (value: import('../shared/machineHealth').MachineHealthAutoPause) =>
+      ipcRenderer.invoke(IPC.MACHINE_HEALTH_AUTO_PAUSE_SET, value) as Promise<import('../shared/machineHealth').MachineHealthAutoPause>,
+  },
+  // Paused pane trees (shared/paneTreeUsage): `list` hydrates on boot and
+  // reconnect, `onChanged` streams one pane (null = no longer paused), `act`
+  // is the owner's Pause / Resume / Stop, relayed by main to the daemon.
+  paneTree: {
+    list: () => ipcRenderer.invoke(IPC.PANE_TREE_PAUSED_LIST) as Promise<Array<{ ptyId: string; paused: import('../shared/paneTreeUsage').PaneTreePausedInfo }>>,
+    onChanged: (callback: (payload: { ptyId: string; paused: import('../shared/paneTreeUsage').PaneTreePausedInfo | null }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId: string; paused: import('../shared/paneTreeUsage').PaneTreePausedInfo | null }) => callback(payload);
+      ipcRenderer.on(IPC.PANE_TREE_PAUSED_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.PANE_TREE_PAUSED_CHANGED, listener); };
+    },
+    act: (action: import('../shared/paneTreeUsage').PaneTreeAction, ptyId: string) =>
+      ipcRenderer.invoke(IPC.PANE_TREE_ACT, action, ptyId) as Promise<{ ok: true } | { ok: false; code: string }>,
   },
   fanout: {
     start: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.FANOUT_START, req),

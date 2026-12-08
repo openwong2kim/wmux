@@ -2233,6 +2233,10 @@ always neutral (the fill ladder).
   - **The chip.** A pane whose Claude turn the daemon reads as stuck (no transcript progress, no tool in flight, nobody asked) shows one chip in its tab strip's flow beside the usage-limit chip: the word "Seems stuck" in `--accent-yellow`, nothing else coloured. It shows only while the stall lasts. Clicking it opens the card.
   - **The card.** The usage-limit card's popover (`placePopover`; Escape, an outside click or a resize closes it): one line saying how long nothing moved and that wmux never stops a turn on its own, then Stop and prefill (secondary) and Keep waiting (ghost). Stop and prefill interrupts the turn and puts the last prompt back into an empty input, unsent. A stop that fails keeps the card open with one line.
   - **The sidebar.** The agent row's trailer reads "Seems stuck" in `--accent-yellow` in place of the live activity. The running mark and the status word stay; no new status mark, never the attention orange.
+- **Paused chip and card** (owner approval 2026-12-08, D6).
+  - **The chip.** A pane whose process tree is paused (by the owner, or by auto-pause at critical memory pressure) shows one chip in its tab strip's flow where "Seems stuck" sits: a pause glyph and `Paused · 14 GB` (the tree's size when last read; `Paused` alone without one) in `--text-sub`. No colour: a pause is a state the owner chose, not an error or a warning. Clicking it opens the card.
+  - **The card.** The usage-limit card's popover (`placePopover`): "Paused by you" or "Paused automatically at critical memory pressure", one line (how many processes are stopped and what they hold, that pausing does not free it, that input and messages to the pane wait until it resumes), then Resume (primary), Stop the tree… (secondary) and Close (ghost). Stop the tree… asks first in the card ("Stops everything under the shell; the pane and its scrollback stay"). wmux never resumes a pane on its own.
+  - **The sidebar.** The agent row's trailer reads "Paused", muted, in place of the live activity (ahead of "Seems stuck"). No new status mark.
 - **Needs you is the attention orange everywhere** — the sidebar ring, hairline,
   labels and counts, the collapsed rail's mark, the rail badge and dot,
   and Fleet's Needs you chip, section dot and row word —
@@ -2540,6 +2544,10 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   and the search catalog (`settings/catalog.ts`) names that tab. Retired tab
   ids resolve through `resolveSettingsTab` (Orchestrator, Agents and Moa all
   open Factory, the agent factory's tab).
+  Roles & fan-out's **Under memory pressure** row (new agent spawns) is
+  followed by **The pane freezing the machine** (Warn only, the default, or
+  Pause it automatically: at most one pane per episode of critical pressure,
+  never resumed for you); not shown on Windows.
   Roles & fan-out ends with **Custom agents**: agent CLIs wmux does not
   know, defined by the user and offered to roles and fan-out rows.
 - **Theme picker:** visual cards whose thumbnails show the look's face,
@@ -3073,6 +3081,18 @@ section, with no warm-first step.
   "system daemon over 8 GB" after a flagged daemon); the line's tooltip lists
   them too. Nothing is drawn when the machine is fine. Read locally, sent
   nowhere.
+  When a pane's process tree is the largest holder of all, the line names it
+  in place of the process: `Memory pressure critical · swap 9.2 GB · #w243-3
+  14 GB, 212 processes`. Details then leads with **Panes holding the most**
+  (the top three trees whose pane is open here, mono `#tag · agent  14 GB ·
+  212 proc`, the pane's one-word label as its tag when it has one) with
+  underlined **Pause** (**Resume** on a paused one), **Stop…** and **Go to
+  pane** at each row's end, above the process names. Stop… confirms in the
+  row ("Stops everything under the shell; the pane and its scrollback
+  stay"); a refused act says why in one line. A tree wmux cannot prove is
+  the pane's offers Go to pane only. Sizes are footprint on macOS, RSS on
+  Linux; pane data older than two samples is dropped. The dot stays the only
+  colour.
 - **Detail area:** under the list — right after its last row, not pinned to
   the page's foot (the list scrolls once the two fill the page) — opened by a
   deliberate selection (an

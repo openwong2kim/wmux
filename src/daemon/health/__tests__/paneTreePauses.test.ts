@@ -83,6 +83,15 @@ describe('PaneTreePauses', () => {
     expect(changes.map(([, p, r]) => (p ? 'paused' : r))).toEqual(['paused', 'resumed']);
   });
 
+  it('lists a paused pane with who paused it, and nothing once resumed', async () => {
+    const { pauses } = setup();
+    expect(pauses.list()).toEqual([]);
+    expect(await pauses.pause('s', 'auto')).toEqual({ ok: true });
+    expect(pauses.list()).toEqual([{ sessionId: 's', at: expect.any(Number), by: 'auto' }]);
+    await pauses.resume('s');
+    expect(pauses.list()).toEqual([]);
+  });
+
   it('answers busy to a second act while one runs', async () => {
     const { pauses } = setup();
     const first = pauses.pause('s');

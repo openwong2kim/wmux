@@ -131,9 +131,12 @@ import Badge from '../ui/Badge';
 import TokenUsageTab from './tabs/TokenUsageTab';
 import './settings.css';
 import {
+  DEFAULT_MACHINE_HEALTH_AUTO_PAUSE,
   DEFAULT_MACHINE_HEALTH_SPAWN_POLICY,
   MACHINE_HEALTH_SPAWN_POLICIES,
+  isMachineHealthAutoPause,
   isMachineHealthSpawnPolicy,
+  type MachineHealthAutoPause,
   type MachineHealthSpawnPolicy,
 } from '../../../shared/machineHealth';
 import { SettingsSection, SettingRow, SettingNote, OwnedDialogContext, useOwnedDialog } from './SettingsLayout';
@@ -2256,6 +2259,8 @@ function FanoutWorkersSection() {
   const [mode, setMode] = useState<FanoutWorkerPermissionMode>(DEFAULT_FANOUT_WORKER_PERMISSION_MODE);
   // Main-side: what a spawn here does under critical memory pressure.
   const [spawnPolicy, setSpawnPolicy] = useState<MachineHealthSpawnPolicy>(DEFAULT_MACHINE_HEALTH_SPAWN_POLICY);
+  // Main-side: pause the one pane tree freezing the machine (not on Windows).
+  const [autoPause, setAutoPause] = useState<MachineHealthAutoPause>(DEFAULT_MACHINE_HEALTH_AUTO_PAUSE);
   // Shown as its own line under the row, not in the (one-line) description,
   // so a failure's text is never cut off behind Learn more.
   const [allowResult, setAllowResult] = useState<{ text: string; failed: boolean } | null>(null);
@@ -2266,6 +2271,11 @@ function FanoutWorkersSection() {
     window.electronAPI?.machineHealth?.getSpawnPolicy?.()
       .then((v) => {
         if (!cancelled && isMachineHealthSpawnPolicy(v)) setSpawnPolicy(v);
+      })
+      .catch(() => undefined);
+    window.electronAPI?.machineHealth?.getAutoPause?.()
+      .then((v) => {
+        if (!cancelled && isMachineHealthAutoPause(v)) setAutoPause(v);
       })
       .catch(() => undefined);
     window.electronAPI?.fanout?.getWorkerPermissionMode?.()
@@ -2362,6 +2372,13 @@ function FanoutWorkersSection() {
     if (!isMachineHealthSpawnPolicy(next)) return;
     void ipcInvoke(() => window.electronAPI.machineHealth.setSpawnPolicy(next)).then((res) => {
       if (res.ok && isMachineHealthSpawnPolicy(res.data)) setSpawnPolicy(res.data);
+    });
+  };
+
+  const onAutoPauseChange = (next: string) => {
+    if (!isMachineHealthAutoPause(next)) return;
+    void ipcInvoke(() => window.electronAPI.machineHealth.setAutoPause(next)).then((res) => {
+      if (res.ok && isMachineHealthAutoPause(res.data)) setAutoPause(res.data);
     });
   };
 
@@ -2491,6 +2508,20 @@ function FanoutWorkersSection() {
           options={MACHINE_HEALTH_SPAWN_POLICIES.map((p) => ({ value: p, label: t(`settings.machineHealthSpawnPolicy.${p}`) }))}
         />
       </SettingRow>
+      {window.electronAPI?.platform !== 'win32' && (
+        <SettingRow
+          id="machinehealthautopause"
+          label={t('settings.machineHealthAutoPause')}
+          description={t('settings.machineHealthAutoPauseDesc')}
+        >
+          <SettingSelect
+            value={autoPause}
+            onChange={onAutoPauseChange}
+            label={t('settings.machineHealthAutoPause')}
+            options={(['off', 'pause-top'] as const).map((v) => ({ value: v, label: t(`settings.machineHealthAutoPause.${v}`) }))}
+          />
+        </SettingRow>
+      )}
       <SettingRow
         id="a2ataskretention"
         label={t('settings.a2aTaskRetention')}

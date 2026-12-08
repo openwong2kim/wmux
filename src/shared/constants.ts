@@ -338,6 +338,15 @@ export const IPC = {
   MACHINE_HEALTH_UPDATE: 'machine-health:update',
   MACHINE_HEALTH_POLICY_GET: 'machine-health:policy:get',
   MACHINE_HEALTH_POLICY_SET: 'machine-health:policy:set',
+  // Auto-pause of the pane tree freezing the machine: Settings only.
+  MACHINE_HEALTH_AUTO_PAUSE_GET: 'machine-health:auto-pause:get',
+  MACHINE_HEALTH_AUTO_PAUSE_SET: 'machine-health:auto-pause:set',
+  // Paused pane trees (shared/paneTreeUsage): the renderer's boot list, main →
+  // renderer push of one pane (`{ ptyId, paused: PaneTreePausedInfo | null }`),
+  // and the owner's Pause / Resume / Stop, relayed to the daemon by main.
+  PANE_TREE_PAUSED_LIST: 'pane-tree:paused:list',
+  PANE_TREE_PAUSED_CHANGED: 'pane-tree:paused:changed',
+  PANE_TREE_ACT: 'pane-tree:act',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',
