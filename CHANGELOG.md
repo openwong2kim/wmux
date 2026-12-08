@@ -102,7 +102,7 @@
 
 - **wmux can pause the one pane that is about to freeze your computer, if you turn it on.** When memory pressure stays critical and one pane's processes are by far the largest and still growing, wmux freezes that pane, once, and says so. It never picks a pane you typed into in the last minute, never acts when a single program outside wmux (its processes added up) holds more, and never resumes the pane for you. Off by default: until you turn it on, wmux only warns. (#3679)
 
-- Bots: the groundwork for looking around, a read-only scheduled turn in which a Claude bot with a repository suggests next steps. It cannot run commands, edit files, post, start workers or write memory, and a failed look never stops the bot. The setting to turn it on comes with the bot settings change that follows.
+- Bots: the groundwork for looking around, a read-only scheduled turn in which a Claude bot with a repository suggests next steps. It cannot run commands, edit files, post, start workers or write memory, and a failed look never stops the bot.
 
 - Bots can look around: turn it on in a bot's settings (Work), choose how often, and the bot's chat lists what it suggests. Start puts a suggestion in the message box unsent and Dismiss hides it. A message sent from a suggestion counts as outside text: the bot runs no commands from it, and you merge anything it starts.
 
@@ -121,7 +121,7 @@
   list lasts across its sessions; each wake tells the bot how many items
   are open. The main window can read, move, cancel and comment on a bot's
   items; a comment reaches the bot as your message in its 1:1. Items
-  disappear when their bot is deleted. The Bots page view comes later.
+  disappear when their bot is deleted.
   (#3696)
 
 - **Paste an MCP server config to add a connection.** Add connection now has a
@@ -143,7 +143,7 @@
   (15 while planned), is listed in the inbox as news. It can be read,
   archived or snoozed like other news; "until it changes" ends when the
   item's status or revision moves. Its marks go once the item leaves the
-  list or its bot is deleted. The inbox view comes later. (#3699)
+  list or its bot is deleted. (#3699)
 
 - **A Codex pane waiting on OpenAI now reads "Waiting (provider)".** While Codex retries on its own, for example after "Selected model is at capacity", the sidebar, Fleet and the pane show it with the same clock as "Waiting (usage limit)" instead of as working, and the workspace filter can pick it out. It clears once Codex resumes. (#3703)
 
