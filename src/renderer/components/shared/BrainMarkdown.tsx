@@ -2,6 +2,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { t } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
+import { toPlatformClipboardText } from '../../../shared/clipboardText';
 import SandboxedHtmlFrame, { sandboxedHtmlDocument } from './SandboxedHtml';
 import SegmentedControl from '../ui/SegmentedControl';
 
@@ -117,7 +118,7 @@ function RichCodeBlock({ code, lang, file, htmlPreview, chat }: { code: string; 
       aria-label={t('botsPage.chat.copyCode')}
       title={t('botsPage.chat.copyCode')}
       onClick={() => {
-        void navigator.clipboard?.writeText(code).then(() => setCopied(true)).catch(() => undefined);
+        void navigator.clipboard?.writeText(toPlatformClipboardText(code, window.electronAPI?.platform)).then(() => setCopied(true)).catch(() => undefined);
       }}
       onBlur={() => setCopied(false)}
       className={`pointer-events-auto h-[22px] rounded-[6px] px-1.5 text-[11px] text-[var(--text-sub)] hover:bg-[var(--hover-fill)] ${chat ? '' : 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100'}`}

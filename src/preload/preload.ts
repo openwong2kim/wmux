@@ -35,6 +35,7 @@ import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
+import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
 import { BOT_FOLDER_IPC } from '../shared/botFolder';
@@ -774,8 +775,8 @@ const electronAPI = {
     // progress) flow through this one shape. Renderer routes by ptyId
     // (preferred) or workspaceId (for surface-less updates like
     // meta.setStatus on the active workspace).
-    onUpdate: (callback: (payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; stoppedBy?: 'user' | 'session' | 'system'; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number }) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; stoppedBy?: 'user' | 'session' | 'system'; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number }) =>
+    onUpdate: (callback: (payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; stoppedBy?: 'user' | 'session' | 'system'; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number; chatHolds?: 'claude' | 'codex' | '' }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { ptyId?: string; workspaceId?: string; gitBranch?: string; cwd?: string; listeningPorts?: number[]; agentStatus?: string; agentName?: string; status?: string; progress?: number; gitIsWorktree?: boolean; pr?: { number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'pending' | 'passing' | 'failing' | null; url: string } | null; gitSync?: { dirty: number; ahead: number; behind: number; hasUpstream: boolean } | null; lastNotificationText?: { ts: number; title: string | null; body: string; source: 'osc9' | 'osc777' | 'osc99' }; activity?: string; teammatesWorking?: true; subagents?: number; shellPrompt?: { shape: 'yes-no' | 'enter' | 'secret'; question?: string } | null; pendingQuestion?: string; lastMessage?: string; lastActivity?: ''; paneId?: string; paneLabel?: string; paneRole?: string; agentSlug?: string | null; hookKind?: string; settled?: boolean; stoppedBy?: 'user' | 'session' | 'system'; daemonTurnOpen?: boolean; stalledSince?: number | null; stallCompactions?: number; chatHolds?: 'claude' | 'codex' | '' }) =>
         callback(payload);
       ipcRenderer.on(IPC.METADATA_UPDATE, listener);
       return () => { ipcRenderer.removeListener(IPC.METADATA_UPDATE, listener); };
@@ -1610,6 +1611,33 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_CREATE, req) as Promise<import('../shared/botCreate').FactoryBotCreateResult>,
     createBotTeam: (req: import('../shared/botCreate').FactoryBotCreateTeamRequest) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_CREATE_TEAM, req) as Promise<import('../shared/botCreate').FactoryBotCreateTeamResult>,
+    // A bot as a file (shared/botPackage.ts).
+    botExportPreview: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_EXPORT_PREVIEW, { botId }) as Promise<import('../shared/botPackage').BotExportPreviewResult>,
+    exportBot: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_EXPORT, { botId }) as Promise<import('../shared/botPackage').BotExportResult>,
+    pickBotFile: () =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_PICK) as Promise<import('../shared/botPackage').BotImportPickResult>,
+    importBot: (req: import('../shared/botPackage').BotImportRequest) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT, req) as Promise<import('../shared/botPackage').BotImportResult>,
+    // A bot's look around (shared/botLookAround.ts).
+    lookView: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_VIEW, { botId }) as Promise<import('../shared/botLookAround').LookViewResult>,
+    lookSet: (botId: string, settings: import('../shared/botLookAround').LookSettings) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_SET, { botId, settings }) as Promise<import('../shared/botLookAround').LookSettingsResult>,
+    lookNow: (botId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_NOW, { botId }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    lookDismiss: (botId: string, suggestionId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_DISMISS, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    lookStart: (botId: string, suggestionId: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_START, { botId, suggestionId }) as Promise<import('../shared/botLookAround').LookStartResult>,
+    lookClearDraft: (botId: string, sent: boolean) =>
+      ipcRenderer.invoke(IPC.FACTORY_LOOK_CLEAR_DRAFT, { botId, sent }) as Promise<import('../shared/botLookAround').LookActionResult>,
+    // The owner's inbox (shared/inbox.ts).
+    inboxList: () =>
+      ipcRenderer.invoke(IPC.INBOX_LIST) as Promise<import('../shared/inbox').InboxListResult>,
+    inboxMark: (patches: import('../shared/inbox').InboxMarkPatch[]) =>
+      ipcRenderer.invoke(IPC.INBOX_MARK, { patches }) as Promise<import('../shared/inbox').InboxMarkResult>,
     pickBotAvatar: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_PICK_AVATAR) as Promise<import('../shared/botCreate').FactoryBotAvatarPickResult>,
     setBotAvatar: (botId: string, avatar: string | null) =>
@@ -1684,6 +1712,22 @@ const electronAPI = {
         ? (resp.result.routines as import('../shared/botRoutine').BotRoutine[])
         : [];
     },
+    // The owner's controls for one routine of a bot (routine.ownerPause /
+    // ownerRun / ownerRemove as the operator): the result, or why not.
+    routineOwner: async (
+      action: 'pause' | 'resume' | 'run' | 'remove',
+      botId: string,
+      routineId: string,
+    ): Promise<{ ok: true } | { ok: false; code: string; message: string }> => {
+      const resp = (await (action === 'run'
+        ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId })
+        : action === 'remove'
+          ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRemove', { botId, routineId })
+          : ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerPause', { botId, routineId, paused: action === 'pause' }))) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown } } | null;
+      if (resp?.ok === true && resp.result?.ok === true) return { ok: true };
+      const r = resp?.ok === true ? resp.result : undefined;
+      return { ok: false, code: typeof r?.code === 'string' ? r.code : 'failed', message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
+    },
     // Bot secrets and logins (renderer/components/Room/botSecrets.ts): names
     // and use come back, never a value.
     secrets: {
@@ -1723,6 +1767,18 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_MEMORY_IPC.remove, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
       clear: (req: import('../shared/botMemory').MemoryClearRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.clear, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
+      // The notes history, and the owner's Undo of one change of it.
+      history: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.history, { botId }) as Promise<import('../shared/botMemory').MemoryHistoryResult>,
+      historyUndo: (req: import('../shared/botMemory').MemoryHistoryUndoRequest) =>
+        ipcRenderer.invoke(BOT_MEMORY_IPC.historyUndo, req) as Promise<import('../shared/botMemory').MemoryHistoryUndoResult>,
+      // The nightly tidy-up of a bot's notes (shared/botMemoryTidy.ts).
+      tidy: {
+        read: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.read, { botId }) as Promise<import('../shared/botMemoryTidy').TidyReadResult>,
+        undo: (req: import('../shared/botMemoryTidy').TidyUndoRequest) => ipcRenderer.invoke(MEMORY_TIDY_IPC.undo, req) as Promise<import('../shared/botMemoryTidy').TidyUndoResult>,
+        setEnabled: (req: import('../shared/botMemoryTidy').TidySetEnabledRequest) =>
+          ipcRenderer.invoke(MEMORY_TIDY_IPC.setEnabled, req) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
+        runNow: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.runNow, { botId }) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
+      },
     },
     // A bot's commands (renderer/components/Bots/BotCommands.tsx): the
     // owner's switch, the decision log, Always allow and the rules; changes
@@ -1835,6 +1891,15 @@ const electronAPI = {
       const listener = () => callback();
       ipcRenderer.on(IPC.PLAN_APPROVALS_CHANGED, listener);
       return () => { ipcRenderer.removeListener(IPC.PLAN_APPROVALS_CHANGED, listener); };
+    },
+  },
+  // Fleet's Answered group: dialogs answered recently, and the option picked (main window only).
+  answeredApprovals: {
+    list: () => ipcRenderer.invoke(IPC.ANSWERED_APPROVALS_LIST) as Promise<import('../shared/answeredApproval').AnsweredApprovalView[]>,
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(IPC.ANSWERED_APPROVALS_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.ANSWERED_APPROVALS_CHANGED, listener); };
     },
   },
   // Moa's track record: the weekly retro card and its settings.

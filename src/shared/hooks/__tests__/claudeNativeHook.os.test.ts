@@ -75,7 +75,10 @@ describe('packagedClaudeNativeSource', () => {
     expect(packagedClaudeNativeSource(checkout, 'darwin')).toBeNull();
     expect(isPackagedBridge(checkout)).toBe(false);
     expect(packagedClaudeNativeSource(path.join(REPO_ROOT, 'dist', 'cli-bundle', 'wmux-bridge.mjs'), 'darwin')).toBeNull();
+    // Windows: the .exe beside it.
     expect(packagedClaudeNativeSource(bridgeSource, 'win32')).toBeNull();
+    fs.writeFileSync(`${nativeSource}.exe`, 'x');
+    expect(packagedClaudeNativeSource(bridgeSource, 'win32')).toBe(`${nativeSource}.exe`);
     expect(packagedClaudeNativeSource(null)).toBeNull();
   });
 });
@@ -110,9 +113,25 @@ describe.skipIf(process.platform === 'win32')('prepareClaudeNative', () => {
     }
   });
 
-  it('copies nothing on Windows, from an isolated instance, or with the runtime set to node', async () => {
+  it('on Windows installs wmux-claude-hook.exe and asks for exec-form entries', async () => {
     shipNative(claudeSelfTestLine(bridgeSource) as string);
-    expect(await prepare({ platform: 'win32' })).toEqual({ binary: null, reason: 'Windows runs the Claude hooks on node' });
+    const exe = path.join(hooks, 'wmux-claude-hook.exe');
+    expect(claudeHookCopyPath(bridgeDest, 'win32')).toBe(exe);
+    expect(await prepare({ platform: 'win32' })).toEqual({ binary: exe, reason: null, exec: true });
+    expect(claudeNativeAvailable(bridgeDest, bridgeSource, 'win32')).toBe(true);
+    // The Unix name is not the Windows copy.
+    expect(claudeNativeAvailable(bridgeDest, bridgeSource, 'darwin')).toBe(false);
+    // Not shipped, or not passing: node, and no exec flag.
+    expect(await prepare({ platform: 'win32', nativeSource: null })).toEqual({ binary: exe, reason: null, exec: true });
+    fs.unlinkSync(exe);
+    expect(await prepare({ platform: 'win32', nativeSource: null })).toEqual({ binary: null, reason: 'not shipped with this build' });
+    shipNative(`wmux-claude-hook protocol 1 pin ${'0'.repeat(64)}`);
+    expect(await prepare({ platform: 'win32' })).toMatchObject({ binary: null });
+    expect(await prepare({ platform: 'win32' })).not.toHaveProperty('exec');
+  });
+
+  it('copies nothing from an isolated instance, or with the runtime set to node', async () => {
+    shipNative(claudeSelfTestLine(bridgeSource) as string);
     expect(await prepare({ suffixed: true })).toMatchObject({ binary: null });
     expect(fs.existsSync(hooks)).toBe(false);
     writeClaudeRuntime(hooks, 'node');

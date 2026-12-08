@@ -93,7 +93,9 @@ export function useWorkspaceMirrorPush(): void {
         // The Bots worker panel shows a worker without changing the active
         // workspace; main must know the owner is reading it at once.
         s.botsWorkerPanel !== prev.botsWorkerPanel ||
-        s.appRoute !== prev.appRoute;
+        s.appRoute !== prev.appRoute ||
+        // Main's readers that wait for the real tree start on this flag.
+        s.sessionLoadSettled !== prev.sessionLoadSettled;
       if (structural) {
         flushLeading();
         return;

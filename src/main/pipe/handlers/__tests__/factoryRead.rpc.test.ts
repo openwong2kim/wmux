@@ -5,8 +5,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WakeTaint, expectWakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import type { RpcContext } from '../../../../shared/rpc';
+import type { WakeItem } from '../../../../shared/wake';
 import { DEFAULT_BOT_BUDGETS, type BotProfile, type BotRole } from '../../../../shared/bot';
 import type { PrLaneFacts } from '../../../../shared/prReview';
 import type { PrVerdictRecord } from '../../../../shared/prVerdict';
@@ -350,6 +352,31 @@ describe('role reads — work already under way on an issue or a PR', () => {
     ] } } } } };
     expect(mapLinkedPrs(raw)).toEqual([{ number: 3, title: 'fix', isDraft: true, author: 'owner', headRefName: 'wtask/t-3', url: 'u' }]);
     expect(mapLinkedPrs({ data: { repository: { issue: null } } })).toBeNull();
+  });
+});
+
+describe('in a look around', () => {
+  const lookOf = (botId: string): void => {
+    const runningWake = (id: string) => (id === botId ? { item: { id: 'w-look', botId, workspaceId: 'ws', reason: { kind: 'look' as const, slot: 1 }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' as const } as WakeItem, startedAt: 1 } : null);
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+  };
+  afterEach(() => {
+    setWakeTaint(null);
+    expectWakeTaint(false);
+  });
+
+  it('a Coordinator reads its own workspace only', async () => {
+    lookOf(MOA.id);
+    expect(await handlePrRead({ prNumber: 7, workspaceId: 'ws-b' }, ctxOf(MOA), deps())).toMatchObject({ ok: false, code: 'cross_workspace' });
+  });
+
+  it('a signed-out GitLab host is refused without asking the owner', async () => {
+    lookOf(VERIFIER.id);
+    const ask = vi.fn();
+    const gate = vi.fn(async () => ({ ok: false as const, reason: 'unauthenticated' as const, message: 'not signed in' }));
+    const d = deps({ repoKeyOf: async () => 'gitlab.example.com/group/proj', hostReady: createHostSetupGate({ gate, ask }) });
+    expect(await handlePrRead({ prNumber: 7 }, ctxOf(VERIFIER), d)).toMatchObject({ ok: false, code: 'host_not_connected' });
+    expect(ask).not.toHaveBeenCalled();
   });
 });
 

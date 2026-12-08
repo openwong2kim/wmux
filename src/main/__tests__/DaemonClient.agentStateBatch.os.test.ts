@@ -4,7 +4,7 @@
 // budget. Real DaemonClient over a real DaemonPipeServer.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import crypto from 'node:crypto';
-import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 
 vi.mock('electron', () => ({ BrowserWindow: class {} }));
@@ -20,10 +20,17 @@ import { DaemonClient } from '../DaemonClient';
 const TOKEN = 'test-token-2372';
 const PANES = 120;
 
+// A Unix socket path is capped near 104 bytes, and a wmux task pane's own
+// TMPDIR (wmux-task-XXXX under /var/folders on macOS) pushes os.tmpdir() past
+// it: listen fails with EINVAL. Sockets live in a short private dir instead.
+const socketDirs: string[] = [];
+
 function pipeName(): string {
   const id = crypto.randomUUID().slice(0, 8);
   if (process.platform === 'win32') return `\\\\.\\pipe\\wmux-test-agentbatch-${id}`;
-  return path.join(os.tmpdir(), `wmux-test-agentbatch-${id}.sock`);
+  const dir = fs.mkdtempSync('/tmp/wmux-ab-');
+  socketDirs.push(dir);
+  return path.join(dir, 'daemon.sock');
 }
 
 const stateOf = (id: string) => ({
@@ -67,6 +74,7 @@ describe('DaemonClient agent reads in a burst (#2372)', () => {
   afterEach(async () => {
     await client.disconnect();
     await server.stop();
+    for (const dir of socketDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
     vi.restoreAllMocks();
   });
 

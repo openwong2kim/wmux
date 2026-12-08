@@ -13,8 +13,8 @@ import { METHOD_CAPABILITY, isAlwaysEnforcedMethod, type RequiredCapability } fr
 import { isLocalExternalWireContext } from '../mcp/rpcProvenance';
 import { noteCommanderTokenUse, resolveCommanderToken } from '../deck/commanderTrust';
 import { COMMANDER_TEARDOWN_DENY } from '../../shared/commanderSurface';
-import { GUEST_SAFE_RPC, GUEST_TURN_SURFACE_REFUSAL, botSurfaceRefusal, type BotRefusal } from '../../shared/botSurface';
-import { guestGateProvenance } from '../factory/wakeTaint';
+import { GUEST_SAFE_RPC, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_RPC, LOOK_TURN_SURFACE_REFUSAL, botSurfaceRefusal, type BotRefusal } from '../../shared/botSurface';
+import { guestGateProvenance, lookGate } from '../factory/wakeTaint';
 import type { EnforcementMode } from '../mcp/enforcementMode';
 import type { ApprovalQueue } from '../mcp/ApprovalQueue';
 import {
@@ -468,6 +468,15 @@ export class RpcRouter {
             id: request.id,
             ok: false,
             error: `method ${request.method}: ${GUEST_TURN_SURFACE_REFUSAL}`,
+          };
+        }
+        // A look around only reads: only LOOK_SAFE_RPC passes.
+        if (!LOOK_SAFE_RPC.has(request.method) && lookGate(binding.bot.botId)) {
+          this.notifyBotRefused({ at: Date.now(), bot: { ...binding.bot }, method: request.method, reason: 'look' });
+          return {
+            id: request.id,
+            ok: false,
+            error: `method ${request.method}: ${LOOK_TURN_SURFACE_REFUSAL}`,
           };
         }
       }

@@ -1,3 +1,5 @@
+// @wmux-lane unit — "win32" is only a value given to process.platform with
+// setPlatform below; electron and the OS calls are mocked.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /**
@@ -166,6 +168,22 @@ describe('CLIPBOARD_WRITE — error surfacing', () => {
     const oneMb = 'x'.repeat(1_000_000);
     await expect(handler({} as never, oneMb)).resolves.toBeUndefined();
     expect(writeText).toHaveBeenCalledWith(oneMb);
+  });
+
+  it('on Windows counts a CRLF as one character, so a copy that fit before its CRLF conversion still fits (#3616)', async () => {
+    setPlatform('win32');
+    const handler = getHandler(IPC.CLIPBOARD_WRITE);
+    const converted = 'x\r\n'.repeat(500_000); // 1,000,000 before conversion, 1,500,000 after
+    await expect(handler({} as never, converted)).resolves.toBeUndefined();
+    expect(writeText).toHaveBeenCalledWith(converted);
+    await expect(handler({} as never, `${converted}x`)).rejects.toThrow(/CLIPBOARD_TOO_LARGE/);
+  });
+
+  it('counts every character elsewhere, CRLF included', async () => {
+    setPlatform('darwin');
+    const handler = getHandler(IPC.CLIPBOARD_WRITE);
+    await expect(handler({} as never, 'x\r\n'.repeat(500_000))).rejects.toThrow(/CLIPBOARD_TOO_LARGE/);
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it('throws CLIPBOARD_WRITE_FAILED when underlying clipboard.writeText throws', async () => {

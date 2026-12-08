@@ -27,6 +27,10 @@ describe('useWorkspaceMirrorPush — push policy wiring', () => {
     expect(src).toMatch(/flushLeading\(\)/);
   });
 
+  it('pushes at once when the startup session load settles (main gates readers on it)', () => {
+    expect(src).toMatch(/s\.sessionLoadSettled\s*!==\s*prev\.sessionLoadSettled/);
+  });
+
   it('debounces status-only churn with a 300ms trailing timer', () => {
     expect(src).toMatch(/STATUS_DEBOUNCE_MS\s*=\s*300/);
     expect(src).toMatch(/scheduleTrailing/);

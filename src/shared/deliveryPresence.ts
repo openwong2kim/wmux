@@ -50,7 +50,9 @@ export type DeliveryPresenceReason =
   | 'attribution-pending'
   | 'composer-mode'
   | 'composer-busy'
-  | 'composer-unknown';
+  | 'composer-unknown'
+  // The pane's process tree is paused: nothing is written until it resumes.
+  | 'tree-paused';
 
 export type DeliveryPresence =
   /**
@@ -67,6 +69,7 @@ export type DeliveryPresence =
 const REASONS: ReadonlySet<string> = new Set<DeliveryPresenceReason>([
   'no-session', 'no-agent', 'agent-ended', 'not-running', 'not-foreground', 'foreground-unknown', 'other-agent',
   'shell-at-prompt', 'no-screen-proof', 'attribution-pending', 'composer-mode', 'composer-busy', 'composer-unknown',
+  'tree-paused',
 ]);
 
 /** The daemon's answer, checked; anything else is undefined (and so no write). */
@@ -99,5 +102,6 @@ export function presenceRefusalDetail(p: DeliveryPresence | undefined): string {
     case 'composer-mode': return "the agent's input box is in a mode that would not take the text as a message (for example a shell mode or a dialog)";
     case 'composer-busy': return "the agent's input box already holds a draft";
     case 'composer-unknown': return "wmux could not confirm that the agent's input box is a plain prompt";
+    case 'tree-paused': return 'the target pane is paused; try again once it is resumed';
   }
 }

@@ -14,8 +14,11 @@ import {
   parseStatuslineArgs,
   normalizedTargetKey,
   WMUX_STATUSLINE_MARKER,
+  refreshStatuslineNative,
+  statuslineNativeOf,
   type SetupStatuslinePaths,
 } from '../setupStatusline';
+import { createHash } from 'node:crypto';
 
 let tmpDir: string;
 
@@ -560,5 +563,125 @@ describe('normalizedTargetKey', () => {
     // darwin and win32 treat those as one file; a case-sensitive FS does not.
     if (process.platform === 'darwin' || process.platform === 'win32') expect(a).toBe(b);
     else expect(a).not.toBe(b);
+  });
+});
+
+// The native form runs the statusline's own wmux-native copy:
+// `"<…/wmux-statusline-native>" "<…/wmux-statusline.mjs>"`. A stand-in binary
+// (a shell script carrying the ownership marker) answers the self-test.
+describe.skipIf(process.platform === 'win32')('the native statusline runtime', () => {
+  const STUB = '// statusline stub\n';
+  const stubPin = createHash('sha256').update(STUB).digest('hex');
+
+  function nativePaths(targets: Array<{ label: string; settingsPath: string }>, pin = stubPin): SetupStatuslinePaths {
+    const nativeSource = path.join(tmpDir, 'build', 'wmux-native');
+    fs.mkdirSync(path.dirname(nativeSource), { recursive: true });
+    fs.writeFileSync(nativeSource, `#!/bin/sh\n# wmux-managed: native-hooks\necho "wmux-statusline protocol 1 ${pin}"\n`, { mode: 0o755 });
+    return { ...makePaths(targets), nativeSource, nativeDest: path.join(tmpDir, '.wmux', 'hooks', 'wmux-statusline-native') };
+  }
+  const commandOf = (t: { settingsPath: string }): string => (readSettings(t).statusLine as { command: string }).command;
+  // The suite runs as the isolated instance `-vitest`; these cases are the installed wmux's.
+  beforeEach(() => { vi.stubEnv('WMUX_DATA_SUFFIX', ''); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('runs the native copy when its pin is the installed script\'s; still a wmux entry', () => {
+    const t = target('acc');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    expect(commandOf(t)).toBe(`"${paths.nativeDest}" "${paths.scriptDest}"`);
+    expect(statuslineNativeOf(commandOf(t))).toBe(paths.nativeDest);
+    expect(fs.statSync(paths.nativeDest!).mode & 0o777).toBe(0o755);
+    expect(classifyStatusLine(readSettings(t))).toBe('wmux');
+  });
+
+  it('a copy ported from another script, or no shipped build: node', () => {
+    const a = target('a');
+    installStatusline(nativePaths([a], 'f'.repeat(64)));
+    expect(commandOf(a)).toMatch(/^node "/);
+    const b = target('b');
+    installStatusline(makePaths([b]));
+    expect(commandOf(b)).toMatch(/^node "/);
+  });
+
+  it('a forced install\'s backup follows the entry to the native form, so remove still restores', () => {
+    const t = target('acc');
+    fs.mkdirSync(path.dirname(t.settingsPath), { recursive: true });
+    fs.writeFileSync(t.settingsPath, JSON.stringify({ statusLine: { type: 'command', command: 'bunx ccusage' } }));
+    installStatusline(makePaths([t]), { force: true });
+    expect(commandOf(t)).toMatch(/^node "/);
+    installStatusline(nativePaths([t]));
+    expect(statuslineNativeOf(commandOf(t))).not.toBeNull();
+    expect(removeStatusline(nativePaths([t])).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  // CodeRabbit on #3646: backup and entry must never disagree, or a later
+  // remove drops the line it promised to put back.
+  function forcedOverForeign(t: { label: string; settingsPath: string }): void {
+    fs.mkdirSync(path.dirname(t.settingsPath), { recursive: true });
+    fs.writeFileSync(t.settingsPath, JSON.stringify({ statusLine: { type: 'command', command: 'bunx ccusage' } }));
+    installStatusline(makePaths([t]), { force: true });
+  }
+  const backupDir = (paths: SetupStatuslinePaths): string => path.join(path.dirname(paths.scriptDest), 'statusline-replaced');
+
+  it.skipIf(process.getuid?.() === 0)('a backup that cannot follow the entry leaves the entry on its old form', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const before = commandOf(t);
+    const paths = nativePaths([t]);
+    const dir = backupDir(paths);
+    fs.chmodSync(dir, 0o500);
+    try {
+      expect(installStatusline(paths).targets[0].outcome).toBe('skipped-no-backup');
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+    expect(commandOf(t)).toBe(before);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  it.skipIf(process.getuid?.() === 0)('a settings write that fails puts the carried backup back', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const paths = nativePaths([t]);
+    fs.chmodSync(path.dirname(t.settingsPath), 0o500);
+    try {
+      expect(installStatusline(paths).targets[0].outcome).toBe('failed');
+    } finally {
+      fs.chmodSync(path.dirname(t.settingsPath), 0o700);
+    }
+    expect(commandOf(t)).toMatch(/^node "/);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  it('at boot, an entry whose native copy is gone goes back to node', () => {
+    const t = target('acc');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    fs.rmSync(paths.nativeDest!);
+    refreshStatuslineNative({ ...paths, nativeSource: null });
+    expect(commandOf(t)).toBe(`node "${paths.scriptDest}"`);
+  });
+
+  it('at boot, a native entry\'s copy is refreshed from the shipped build', () => {
+    const t = target('acc');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    fs.rmSync(paths.nativeDest!);
+    refreshStatuslineNative(paths);
+    expect(fs.existsSync(paths.nativeDest!)).toBe(true);
+    expect(statuslineNativeOf(commandOf(t))).toBe(paths.nativeDest);
+  });
+
+  it('an isolated instance leaves the form of a wmux entry as it is', () => {
+    const t = target('acc');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    const before = commandOf(t);
+    vi.stubEnv('WMUX_DATA_SUFFIX', '-iso');
+    installStatusline(makePaths([t]));
+    expect(commandOf(t)).toBe(before);
   });
 });

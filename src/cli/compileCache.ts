@@ -10,6 +10,9 @@ export interface CompileCacheDeps {
   /** node:module's enableCompileCache; absent on Node older than 22.1. */
   enable: ((dir: string) => unknown) | undefined;
   isDirectory: (dir: string) => boolean;
+  /** The cache dir's name in the data dir; the CLI's when absent. The MCP
+   *  server (src/mcp/compileCacheEntry.ts) keeps its own beside it. */
+  dirName?: string;
 }
 
 /**
@@ -25,7 +28,7 @@ export function enableCliCompileCache(deps: CompileCacheDeps): string | null {
   if (typeof deps.enable !== 'function') return null;
   const dataDir = path.join(deps.homedir, `.wmux${deps.env.WMUX_DATA_SUFFIX || ''}`);
   if (!deps.isDirectory(dataDir)) return null;
-  const dir = path.join(dataDir, 'cli-compile-cache');
+  const dir = path.join(dataDir, deps.dirName ?? 'cli-compile-cache');
   deps.enable(dir);
   return dir;
 }

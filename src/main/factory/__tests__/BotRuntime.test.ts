@@ -10,7 +10,9 @@ import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } fr
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
+import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
+import { RoutineStore, routinesPath } from '../routines';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
@@ -392,6 +394,28 @@ describe('BotRuntime', () => {
     await settle(10);
     expect(r.queue.get(newer.id)).toMatchObject({ state: 'dropped', dropped: { code: 'duplicate' } });
     expect(r.queue.get(latest.id)?.state).toBe('done');
+  });
+
+  it('a routine the owner runs now meets the same budget check as its slot: out of turns it waits', async () => {
+    const r = rig({ mode: 'ok' });
+    const id = createBot(r, 'maintainer', 'ws-1', { maxTurnsPerHour: 1 });
+    r.runtime.wake(id);
+    await settle();
+    const routines = new RoutineStore({
+      file: routinesPath(dir), bots: () => r.store, wakes: () => r.queue, factLog: () => null, rooms: () => null,
+      factoryEnabled: () => true, now: () => clock, log: () => undefined,
+    });
+    routines.load();
+    const set = routines.set({ botId: id, workspaceId: 'ws-1' }, { title: 'Check', prompt: 'Check the build.', schedule: { kind: 'interval', everyMs: HOUR_MS } });
+    if (!set.ok) throw new Error('set');
+    expect(routines.runNow(id, set.routine.id)).toMatchObject({ ok: true });
+    const item = must(r.queue.list().find((w) => w.reason.kind === 'routine'));
+    r.runtime.kick();
+    await settle();
+    expect(r.store.get(id)?.parked?.reason).toBe('budget');
+    expect(r.queue.get(item.id)?.state).toBe('queued');
+    routines.dispose();
+    await routines.flush().catch(() => undefined);
   });
 
   describe('out of turns, the owner\'s words are held, never dropped', () => {
@@ -1437,6 +1461,92 @@ describe('external guests and the bot\'s conversation', () => {
     expect(r.adapters[2].prompts.join('\n')).not.toContain('GUEST-WORDS');
   });
 
+  it('a mail wake runs in a conversation of its own, tainted and never saved; the owner\'s conversation resumes clean after it', async () => {
+    setBotRuntimePorts({ wakeTainted: (item) => item.reason.kind === 'facts' });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { text: 'hello' });
+    await settle();
+    r.adapters[0].end();
+    await settle();
+    expect(r.sessions.get(id)?.sessionId).toBe('sess-1');
+    must(r.queue.enqueue({
+      botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`,
+      reason: { kind: 'facts', factIds: ['mail-1'], trigger: { kind: 'mail.received' } },
+    }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters[0].disposed).toBe(true);
+    expect(r.adapters[1].started?.resumeSessionId).toBeUndefined();
+    expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
+    r.adapters[1].end([{ type: 'turn-end', sessionId: 'sess-mail' }]);
+    await settle();
+    expect(r.adapters[1].disposed).toBe(true);
+    expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-1' });
+    expect(r.sessions.get(id)?.tainted).not.toBe(true);
+    r.runtime.wake(id, { text: 'what came in?' });
+    await settle();
+    expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+  });
+
+  it('a facts wake whose authors may no longer ask runs no turn and gives its turn back; a mixed one shows only the allowed facts', async () => {
+    const fact = { id: 'iss-1', seq: 1, kind: 'issue.opened' as const, at: 1, dedupeKey: 'k', payload: { author: 'alice' } };
+    let refused = true;
+    setBotRuntimePorts({ resolveFacts: (ids) => ids.map((i) => ({ ...fact, id: i, payload: { author: i === 'ok-1' ? 'trusted' : 'alice' } })), factAuthorRefused: (_p, _t, f) => refused && f.payload?.author === 'alice' });
+    const r = rig();
+    const id = createBot(r, 'lead');
+    const turns = r.store.usageOf(id).turns.length;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-1'], trigger: { kind: 'issue.opened' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(0);
+    expect(r.store.usageOf(id).turns.length).toBe(turns);
+    // A batch mixing an allowed author with a refused one runs, showing only the allowed fact.
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-2', 'ok-1'], trigger: { kind: 'issue.opened' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    const prompt = r.adapters[0].prompts.join('\n');
+    expect(prompt).toContain('trusted');
+    expect(prompt).not.toContain('"alice"');
+    r.adapters[0].end();
+    await settle();
+    refused = false;
+    const before = r.adapters.reduce((n, a) => n + a.prompts.length, 0);
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'facts', factIds: ['iss-3'], trigger: { kind: 'issue.opened' } } }));
+    r.runtime.kick();
+    await settle();
+    const prompts = r.adapters.flatMap((a) => a.prompts);
+    expect(prompts).toHaveLength(before + 1);
+    // Now allowed again, alice's issue is in the new prompt.
+    expect(prompts[prompts.length - 1]).toContain('"alice"');
+  });
+
+  it('a mail wake reads none of its 1:1, and one whose rule was removed while it waited runs no turn', async () => {
+    const tails: unknown[] = [];
+    const fact = { id: 'mail-1', seq: 1, kind: 'mail.received' as const, at: 1, dedupeKey: 'k', payload: { account: 'me@example.com', ruleId: 'r1' } };
+    setBotRuntimePorts({ resolveFacts: (ids) => ids.map((i) => ({ ...fact, id: i })), readThreadTail: (_ws, t) => { tails.push(t); return { cards: [], truncated: false }; } });
+    const r = rig();
+    const id = createBot(r, 'lead');
+    expect(r.store.update(id, { googleRules: [{ id: 'r1', source: 'gmail', event: 'new_email', account: 'me@example.com' }] })).toMatchObject({ ok: true });
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'facts', factIds: ['mail-1'], trigger: { kind: 'mail.received' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    expect(tails).toEqual([]);
+    r.adapters[0].end([{ type: 'turn-end', sessionId: 'sess-mail' }]);
+    await settle();
+    expect(r.store.update(id, { googleRules: null })).toMatchObject({ ok: true });
+    const turns = r.store.usageOf(id).turns.length;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'facts', factIds: ['mail-2'], trigger: { kind: 'mail.received' } } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    // Nothing ran, so no turn is charged.
+    expect(r.store.usageOf(id).turns.length).toBe(turns);
+  });
+
   it('a wake derived from a guest\'s message (here a relay dispatch) runs ephemeral and sees guest cards; the owner\'s conversation resumes after it', async () => {
     const r = rig();
     const id = createBot(r);
@@ -1463,6 +1573,122 @@ describe('external guests and the bot\'s conversation', () => {
     r.runtime.wake(id, { text: 'status?' });
     await settle();
     expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
+  });
+
+  it('a look around runs in a conversation of its own, gets its context, is reported when it ends, and the owner\'s conversation resumes after it', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: Array<[string, string]> = [];
+    setBotRuntimePorts({
+      wakeGuest: () => false,
+      lookContext: () => ({ focus: 'PRs waiting on me', listed: ['Old step'], started: [], dismissed: [] }),
+      lookEnded: (botId, item, outcome) => { ended.push([botId, outcome]); expect(item.reason.kind).toBe('look'); },
+    });
+    r.runtime.wake(id, { text: 'hello' });
+    await settle();
+    r.adapters[0].end();
+    await settle();
+    expect(r.sessions.get(id)?.sessionId).toBe('sess-1');
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters[1].started?.resumeSessionId).toBeUndefined();
+    const prompt = r.adapters[1].prompts.join('\n');
+    expect(prompt).toContain('Look around: this turn only reads');
+    expect(prompt).toContain('PRs waiting on me');
+    expect(prompt).toContain('Old step');
+    r.adapters[1].end([{ type: 'turn-end', sessionId: 'sess-look' }]);
+    await settle();
+    expect(r.adapters[1].disposed).toBe(true);
+    expect(ended).toEqual([[id, 'done']]);
+    expect(r.sessions.get(id)?.sessionId).toBe('sess-1');
+    r.runtime.wake(id, { text: 'status?' });
+    await settle();
+    expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
+  });
+
+  it('the owner\'s message stops a running look; the look is reported interrupted and the message runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(1);
+    r.runtime.wake(id, { text: 'are you there?' });
+    await settle();
+    // The fake adapter's interrupt ends the turn at once.
+    expect(r.adapters[0].interrupted).toBe(1);
+    await settle();
+    expect(ended).toEqual(['interrupted']);
+    expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('are you there?');
+  });
+
+  it('the owner\'s text wakes after Start carry the started suggestion until it is cleared', () => {
+    const r = rig();
+    const id = createBot(r);
+    setPendingSuggestion(id, 'sg-1', 'Review PR #12 and say what blocks it');
+    const first = r.runtime.wake(id, { text: 'Review PR #12' });
+    const second = r.runtime.wake(id, { text: 'and the next one' });
+    expect(first?.reason).toMatchObject({ kind: 'human', suggestion: 'sg-1' });
+    expect(second?.reason).toMatchObject({ suggestion: 'sg-1' });
+    clearPendingSuggestion(id);
+    expect(r.runtime.wake(id, { text: 'unrelated' })?.reason).not.toHaveProperty('suggestion');
+  });
+
+  it('a bot looks again at the next slot: a finished look does not swallow the next one', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, i) => { ended.push(String(i.reason.kind === 'look' && i.reason.slot)); } });
+    for (const slot of [1, 2]) {
+      const item = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot } }));
+      expect(item.state).toBe('queued');
+      r.runtime.kick();
+      await settle();
+      r.adapters.at(-1)!.end();
+      await settle();
+    }
+    expect(ended).toEqual(['1', '2']);
+    // The same slot again is the wake already run.
+    expect(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 2 } })?.state).toBe('done');
+  });
+
+  it('a failed look ends its wake: no retry, no park, the owner\'s next message runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const ended: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    const look = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 2, threadId: `dm:${id}`, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    r.adapters[0].end([{ type: 'error', message: 'boom' }]);
+    await settle();
+    expect(ended).toEqual(['failed']);
+    expect(r.queue.get(look.id)?.state).toBe('done');
+    expect(r.store.get(id)?.parked).toBeUndefined();
+    expect(r.adapters).toHaveLength(1);
+    r.runtime.wake(id, { text: 'still there?' });
+    await settle();
+    expect(r.adapters.at(-1)?.prompts.join('\n')).toContain('still there?');
+    vi.restoreAllMocks();
+  });
+
+  it('a look on an engine that cannot hold its tools back never runs, and is not recorded', async () => {
+    const r = rig();
+    const res = r.store.create({ workspaceId: 'ws-1', role: 'verifier', engine: { kind: 'acp', command: 'agent', args: [] } });
+    if (!res.ok) throw new Error(res.message);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const ended: string[] = [];
+    setBotRuntimePorts({ wakeGuest: () => false, lookEnded: (_b, _i, outcome) => { ended.push(outcome); } });
+    must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', priority: 2, reason: { kind: 'look', slot: 1 } }));
+    r.runtime.kick();
+    await settle();
+    expect(r.adapters).toHaveLength(0);
+    expect(ended).toEqual([]);
+    vi.restoreAllMocks();
   });
 
   it('a failed turn in a conversation of its own leaves the bot\'s saved conversation in place', async () => {

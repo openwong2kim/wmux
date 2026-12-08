@@ -50,7 +50,7 @@ export interface DaemonMemoryDiagnostics {
    * share one parse in the snapshot queue; `screenParses` counts the parses.
    * Absent from older daemons.
    */
-  screenReads?: Record<string, { hits: number; joins: number; misses: number }>;
+  screenReads?: Record<string, { hits: number; joins: number; misses: number; held?: number }>;
   /**
    * Parses of a ring by family and depth (`screen`, `pane`, `text<=300`, ...).
    * `ms` runs from asking to the answer, so it includes the queue wait.

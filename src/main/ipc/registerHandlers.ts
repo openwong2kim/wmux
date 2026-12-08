@@ -47,6 +47,7 @@ import { registerWorkLinkHandlers } from './handlers/workLink.handler';
 import { registerCompanyHandlers } from './handlers/company.handler';
 import { registerTrackRecordHandlers } from './handlers/trackRecord.handler';
 import { registerWorkflowHandlers } from './handlers/workflow.handler';
+import { registerWorkItemHandlers } from './handlers/workItem.handler';
 import { registerFactoryHandlers } from './handlers/factory.handler';
 import { registerGitShipHandlers } from './handlers/gitShip.handler';
 import { registerGhLoginHandlers } from './handlers/ghLogin.handler';
@@ -71,6 +72,7 @@ import { registerAgyAccountHandlers } from './handlers/agyAccount.handler';
 import { liveFactoryState, registerRoomIpcHandlers } from './handlers/room.handler';
 import { registerApprovalIpcHandlers } from './handlers/approval.handler';
 import { registerPlanApprovalHandlers } from './handlers/planApproval.handler';
+import { registerAnsweredApprovalHandlers } from './handlers/answeredApproval.handler';
 import { createRpcInvokeHandler } from './rpcInvoke';
 import { createFlashFrameHandler } from '../window/flashFrame';
 import { applyUiZoom } from '../window/uiZoom';
@@ -270,6 +272,7 @@ export function registerAllHandlers(
   const cleanupTrackRecord = registerTrackRecordHandlers(getWindow);
   // Agent factory bots: list, status and settings for the renderer.
   const cleanupWorkflows = registerWorkflowHandlers(getWindow);
+  const cleanupWorkItems = registerWorkItemHandlers(getWindow, options.invokeRendererRpc);
   const cleanupFactory = registerFactoryHandlers(getWindow, {
     cwdOf: getCwd,
     // A WSL pane's distro, for its Linux cwd (botCreate.ts workspaceFolders).
@@ -306,6 +309,8 @@ export function registerAllHandlers(
   const cleanupPaneResources = daemonClient ? registerPaneResourcesHandlers(daemonClient) : null;
   // Fleet's Plan card: Claude's plan dialogs live in the daemon's approval registry.
   const cleanupPlanApprovals = daemonClient ? registerPlanApprovalHandlers(getWindow, daemonClient) : null;
+  // Fleet's Answered group: the dialogs answered recently, and the option picked.
+  const cleanupAnsweredApprovals = daemonClient ? registerAnsweredApprovalHandlers(getWindow, daemonClient) : null;
 
   // wmux web — registered UNCONDITIONALLY (unlike LanLink above) so the titlebar
   // toggle always resolves. The getter closes over the `daemonClient` snapshot;
@@ -679,6 +684,7 @@ export function registerAllHandlers(
     cleanupCompany();
     cleanupTrackRecord();
     cleanupWorkflows();
+    cleanupWorkItems();
     cleanupFactory();
     cleanupGitShip();
     cleanupGhLogin();
@@ -694,6 +700,7 @@ export function registerAllHandlers(
     cleanupNetFirewall();
     if (cleanupPaneResources) cleanupPaneResources();
     if (cleanupPlanApprovals) cleanupPlanApprovals();
+    if (cleanupAnsweredApprovals) cleanupAnsweredApprovals();
     cleanupWeb();
     cleanupGuestBots();
     cleanupAutomation();

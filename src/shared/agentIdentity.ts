@@ -977,6 +977,30 @@ export const AGENT_IDENTITIES = [
     display: 'Hermes Agent',
     roleBinding: false,
   },
+  {
+    // Mistral Vibe (`vibe`), Mistral's terminal coding agent. Its docs,
+    // checked 2026-12-06: https://docs.mistral.ai/vibe/code/cli/work-with-cli,
+    // https://docs.mistral.ai/getting-started/quickstarts/vibe-code/install-cli.
+    // Installed with uv (`uv tool install --python 3.14 mistral-vibe`, or
+    // `curl -LsSf https://mistral.ai/vibe/install.sh | bash`, which runs it):
+    // `vibe` is a Python console script (pyproject `[project.scripts]` vibe =
+    // "vibe.cli.launcher:main"), so the process is the tool environment's
+    // interpreter running `<env>/bin/vibe`, and the image check takes its
+    // `vibe` package (AgentProcessTracker). No setup card: the card is UI.
+    // `vibe --resume` opens its session picker; `--resume SESSION_ID` takes the
+    // full or an 8-character short id, a format it does not document, and no
+    // launch flag sets one, so wmux offers the picker only.
+    // No `mcp`: `~/.vibe/config.toml` lists servers as `[[mcp_servers]]` (an
+    // array of tables, each with a `name`), not the `[mcp_servers.<name>]` map
+    // the toml adapter writes. No screen profile: the docs show no idle, busy or
+    // approval text. Its `notification` hooks (`approval_requested`,
+    // `turn_completed`, in `~/.vibe/hooks.toml`) are where a hook bridge would
+    // read its status; none is wired yet.
+    slug: 'vibe',
+    display: 'Vibe',
+    roleBinding: false,
+    resume: { picker: '--resume', idFormat: 'picker-only' },
+  },
 ] as const satisfies readonly AgentIdentityRow[];
 
 /** SLUG-form agent identifier. Derived, so it can never drift from the table. */

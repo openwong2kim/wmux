@@ -176,6 +176,8 @@ import { registerRemoteAnswerRpc } from './pipe/handlers/remoteAnswer.rpc';
 import { registerRemoteApprovalRpc } from './pipe/handlers/remoteApproval.rpc';
 import { registerHandOutRpc } from './pipe/handlers/handOut.rpc';
 import { registerLedgerRpc } from './pipe/handlers/ledger.rpc';
+import { registerLeaseRpc } from './pipe/handlers/lease.rpc';
+import { registerHistoryRpc } from './pipe/handlers/history.rpc';
 import { registerTaskPushRpc } from './pipe/handlers/taskPush.rpc';
 import { registerVerifyRpc } from './pipe/handlers/verify.rpc';
 import { registerFactoryRpc } from './factory/factoryHost';
@@ -260,7 +262,7 @@ import { raceDaemonShutdown } from './daemonShutdownRace';
 import { migrateScrollbackOnce } from './scrollback/legacyMigration';
 import { DaemonNotificationRouter } from './notification/DaemonNotificationRouter';
 import { resyncAfterResubscribe, serialResync, type DaemonSessionRow } from './notification/resubscribeResync';
-import { markRendererNotificationListenerNotReady } from './notification/rendererNotificationReadiness';
+import { markRendererNotificationListenerNotReady, onRendererNotificationListenerReady } from './notification/rendererNotificationReadiness';
 import { RemoteInboxBridge } from './lanlink/RemoteInboxBridge';
 import { RemoteA2aBridge, rendererReadyProbe } from './a2a/RemoteA2aBridge';
 import { CompanyReleaseBridge, CompanySlotGate, readCompanyWorkingSeats, type CompanyReleaseMark } from './a2a/CompanyReleaseBridge';
@@ -1670,6 +1672,9 @@ registerFanOutRpc(rpcRouter, fanOutService, () => mainWindow, { getDaemonClient:
 registerRemoteSpawnRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteAnswerRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteApprovalRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
+// Named resource leases held by panes (lease tool): the daemon owns the table.
+registerLeaseRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
+registerHistoryRpc(rpcRouter, { getDaemonClient: () => daemonClient });
 // To hand out for agent panes (MCP hand_out): read the list, add to it.
 registerHandOutRpc(rpcRouter, () => mainWindow);
 registerLedgerRpc(rpcRouter, () => mainWindow, {
@@ -3256,6 +3261,8 @@ app.on('ready', async () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('daemon:connected', { replaced });
       }
+      // #3275 — what each chat holds, from the daemon (a restart included): metadata only.
+      void daemonNotificationRouter?.replayChatPaneStates();
       // Phase A — A7. Run the one-time legacy scrollback migration on
       // the first daemon-healthy transition. Idempotent — subsequent
       // calls (e.g. after respawn) return status=already-migrated and
@@ -3351,7 +3358,8 @@ app.on('ready', async () => {
     },
     // #2263 — correct the panes once the daemon ACCEPTED the resubscribe,
     // one pass at a time (resyncSerial above).
-    onEventsResubscribed: (client) => { void resyncSerial(client); },
+    // #3275 — a chat that changed while the subscription was gone: its state again, after the terminals'.
+    onEventsResubscribed: (client) => { void resyncSerial(client).catch(() => undefined).then(() => daemonNotificationRouter?.replayChatPaneStates()); },
     logger: {
       info: (msg) => { logLine('info', 'daemon-respawn', msg); },
       warn: (msg) => { logLine('warn', 'daemon-respawn', msg); },
@@ -3608,6 +3616,9 @@ app.on('ready', async () => {
     }
   };
   pushHydratedPaneLabels();
+  // #3275 — a (re)loaded renderer starts with empty pane maps: the chats' states again, once its
+  // metadata listener is live (it confirms in the same effect that subscribes).
+  onRendererNotificationListenerReady(() => { void daemonNotificationRouter?.replayChatPaneStates(); });
   mainWindow.webContents.once('did-finish-load', pushHydratedPaneLabels);
 
   // Final-review follow-up (P0-1): wire pane lifecycle into MetadataStore.

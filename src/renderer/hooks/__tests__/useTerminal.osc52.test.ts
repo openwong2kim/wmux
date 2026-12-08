@@ -70,7 +70,7 @@ describe('useTerminal OSC 52 clipboard-write wiring (source-level lock)', () => 
   it('writes the decoded text through the clipboard IPC (1 MB cap + lock handling)', () => {
     // Must reach window.clipboardAPI.writeText — the IPC that validates size and
     // surfaces lock failures — not a raw clipboard call that bypasses the cap.
-    expect(SRC).toMatch(/clipboardAPI\.writeText\(text\)/);
+    expect(SRC).toMatch(/clipboardAPI\.writeText\(toPlatformClipboardText\(text, window\.electronAPI\?\.platform\)\)/);
   });
 
   it('disposes the OSC 52 handler on teardown (no leak across remounts)', () => {

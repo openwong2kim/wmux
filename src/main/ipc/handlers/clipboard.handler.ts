@@ -206,7 +206,10 @@ export function registerClipboardHandlers(
     if (typeof text !== 'string') {
       throw new Error('CLIPBOARD_INVALID_TYPE');
     }
-    if (text.length > 1_000_000) {
+    // On Windows the renderer turned each LF into CRLF (toPlatformClipboardText),
+    // so a CRLF counts as one character: whatever fit before still fits.
+    const crlfs = process.platform === 'win32' ? text.split('\r\n').length - 1 : 0;
+    if (text.length - crlfs > 1_000_000) {
       throw new Error('CLIPBOARD_TOO_LARGE');
     }
     try {

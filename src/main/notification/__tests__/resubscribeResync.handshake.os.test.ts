@@ -9,7 +9,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 
 vi.mock('electron', () => ({ BrowserWindow: class {} }));
@@ -24,10 +24,17 @@ import { resyncAfterResubscribe, serialResync, type DaemonSessionRow } from '../
 
 const TOKEN = 'test-token-resync-handshake';
 
+// A Unix socket path is capped near 104 bytes, and a wmux task pane's own
+// TMPDIR (wmux-task-XXXX under /var/folders on macOS) pushes os.tmpdir() past
+// it: listen fails with EINVAL. Sockets live in a short private dir instead.
+const socketDirs: string[] = [];
+
 function pipeName(suffix: string): string {
   const id = crypto.randomUUID().slice(0, 8);
   if (process.platform === 'win32') return `\\\\.\\pipe\\wmux-rstest-${suffix}-${id}`;
-  return path.join(os.tmpdir(), `wmux-rstest-${suffix}-${id}.sock`);
+  const dir = fs.mkdtempSync('/tmp/wmux-rs-');
+  socketDirs.push(dir);
+  return path.join(dir, `${suffix}.sock`);
 }
 
 interface Session { id: string; state: 'attached' | 'dead'; cwd: string; exitCode?: number; exitSignal?: number | null }
@@ -133,6 +140,7 @@ afterEach(async () => {
   await daemon?.stop();
   client = null;
   daemon = null;
+  for (const dir of socketDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 describe('resync after an accepted resubscribe (#2469)', () => {

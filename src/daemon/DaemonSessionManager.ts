@@ -276,6 +276,7 @@ export const SESSION_MANAGER_MAX_LISTENERS = 24;
  *
  * Events:
  *  - 'session:created'      → { session: DaemonSession }
+ *  - 'session:destroying'   → { id: string } (just before; the session is still held)
  *  - 'session:destroyed'    → { id: string }
  *  - 'session:died'         → { id: string, exitCode: number | null }
  *  - 'session:interrupted'  → { id, exitCode, signal, cmd, lastActivityMsAgo }
@@ -361,6 +362,21 @@ export class DaemonSessionManager extends EventEmitter {
 
   setPaneJob(job: PaneJob): void {
     this.paneJob = job;
+  }
+
+  /**
+   * True for a session whose process tree is paused (health/paneTreePauses.ts):
+   * every write to its terminal is then dropped here, at the one place every
+   * writer goes through, so nothing queues in a terminal no process reads and
+   * no Ctrl+C is turned into a signal that fires at resume. Writers that tell
+   * their sender why check the pause themselves first.
+   */
+  private writeHeld: ((id: string) => boolean) | null = null;
+  /** Writes dropped by writeHeld since start (doctor counter). */
+  writesDroppedWhilePaused = 0;
+
+  setWriteHeld(held: (id: string) => boolean): void {
+    this.writeHeld = held;
   }
 
   /**
@@ -1165,6 +1181,14 @@ export class DaemonSessionManager extends EventEmitter {
     const promptLog = new PromptEventLog();
 
     const deferred = params.deferOutput === true;
+    const write = ptyProcess.write.bind(ptyProcess);
+    ptyProcess.write = (data: string | Buffer): void => {
+      if (this.writeHeld?.(params.id)) {
+        this.writesDroppedWhilePaused++;
+        return;
+      }
+      write(data);
+    };
     const managed: ManagedSession = {
       meta,
       ptyProcess,
@@ -1391,6 +1415,12 @@ export class DaemonSessionManager extends EventEmitter {
     // and left the field empty.
     const createdAtFt = getProcessCreatedAtFt(meta.pid);
     if (createdAtFt !== null) meta.pidCreatedAtFt = createdAtFt.toString();
+    // POSIX: the kernel start is an in-process read, taken now while the pid
+    // is surely this spawn's. Without it a pause of the pane's tree is refused.
+    if (process.platform !== 'win32') {
+      const kernel = kernelStartOf(meta.pid);
+      if (kernel !== null) meta.pidStartKernel = kernel;
+    }
     if (process.platform !== 'win32' || createdAtFt === null) {
       // Not awaited — createSession is synchronous and `ps` is a subprocess.
       // The value lands on the live meta well before any tombstone could be
@@ -1451,6 +1481,13 @@ export class DaemonSessionManager extends EventEmitter {
     if (pending) this.emit('session:destroyed', { id });
     const managed = this.sessions.get(id);
     if (!managed) return;
+    // Still held here: a listener can read the session it is about to lose.
+    // A listener that throws must not stop the teardown below.
+    try {
+      this.emit('session:destroying', { id });
+    } catch (err) {
+      console.warn(`[DaemonSessionManager] session:destroying listener threw for ${id}: ${String(err)}`);
+    }
 
     managed.bridge.cleanup();
     try {

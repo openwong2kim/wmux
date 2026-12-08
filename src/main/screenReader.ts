@@ -39,10 +39,12 @@
 
 import { execFile } from 'child_process';
 import path from 'path';
-import { readLinuxProcessTable } from '../daemon/nativeProcessTable';
+import { readDarwinProcessNames, readLinuxProcessTable } from '../daemon/nativeProcessTable';
 
 /** Process names of the screen readers wmux recognizes, per platform. The
- *  Windows names are unverified on a Windows machine so far. */
+ *  Windows names are unverified on a Windows machine so far. macOS reads the
+ *  kernel's name, cut at 16 bytes (listProcessNames), so a darwin name must
+ *  fit in 16 bytes to ever match. */
 export const SCREEN_READER_PROCESSES: Readonly<Partial<Record<NodeJS.Platform, readonly string[]>>> = {
   darwin: ['VoiceOver'],
   win32: ['nvda.exe', 'jfw.exe', 'Narrator.exe'],
@@ -84,12 +86,16 @@ export function parseProcessNames(platform: NodeJS.Platform, output: string): st
   return lines.map((l) => /^"([^"]*)"/.exec(l)?.[1] ?? '').filter(Boolean);
 }
 
-/** The running processes' names; null when they cannot be read. Linux reads
- *  the native table when it can. tasklist by its System32 path: Windows looks
- *  in the current folder first for a bare name. */
+/** The running processes' names; null when they cannot be read. macOS and
+ *  Linux read the native table when they can: on macOS that spawned `ps` every
+ *  poll while any accessibility client kept Chromium's support on. tasklist by
+ *  its System32 path: Windows looks in the current folder first for a bare
+ *  name. */
 export async function listProcessNames(platform: NodeJS.Platform): Promise<string[] | null> {
-  const native = platform === 'linux' ? await readLinuxProcessTable(false) : undefined;
-  if (native) return parseProcessNames(platform, native.map((r) => r.comm).join('\n'));
+  const native = platform === 'linux'
+    ? (await readLinuxProcessTable(false))?.map((r) => r.comm)
+    : platform === 'darwin' ? await readDarwinProcessNames() : undefined;
+  if (native) return parseProcessNames(platform, native.join('\n'));
   const [cmd, args] = platform === 'win32'
     ? [path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe'), ['/FO', 'CSV', '/NH']]
     : platform === 'darwin'

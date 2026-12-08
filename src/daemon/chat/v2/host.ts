@@ -29,9 +29,11 @@ import {
   CHATV2_ANSWER_ARM_MS,
   CHATV2_SEND_LEDGER_MAX,
   CHATV2_STOP_GRACE_MS,
+  CHATV2_RUNNING_REFRESH_MS,
   truncateUtf8,
   utf8Bytes,
 } from '../../../shared/chatv2/limits';
+import { chatPaneStatus, chatPendingSummary, chatStatusAnnounced, type ChatPaneEdge, type ChatPaneState } from '../../../shared/chatv2/paneState';
 import { agentExecEnv } from '../../../shared/execEnv';
 import { newChatSession, sessionNeedsInput, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
 import { CHAT_IMAGE_EXTENSIONS, CHAT_IMAGE_MAX_BYTES } from '../../../shared/transcript/chatAttachments';
@@ -277,6 +279,11 @@ class Host implements ChatV2Host {
   private readonly reserved = new Set<string>();
   private readonly subscribers = new Map<string, Set<string>>();
   private readonly pushListeners = new Set<(push: ChatV2EventsPush) => void>();
+  private readonly paneStateListeners = new Set<(state: ChatPaneState, edge: ChatPaneEdge) => void>();
+  /** #3275 — each pane's chat state as last published, and when. */
+  private readonly published = new Map<string, { state: ChatPaneState; at: number }>();
+  /** #3275 — while a pane's turn runs: its refresh, which a quiet turn (a long tool, silent reasoning) also gets. */
+  private readonly refreshTimers = new Map<string, ReturnType<typeof setInterval>>();
   private started: Promise<void> | null = null;
   private disposed = false;
   /** Work started without an await (a terminal takeover, decisions expiring) that dispose() still waits for. */
@@ -312,6 +319,8 @@ class Host implements ChatV2Host {
         this.stamp(live, { type: 'session.ended', code: null });
       }
       void this.persistNow(live);
+      // A restored chat rests (no driver until the next send): published as idle, holding its pane.
+      this.publishPaneState(live);
     }
     // Bindings the daemon learned before these records were loaded (or while
     // the sweep awaited) found no chat to yield; check them once now.
@@ -354,6 +363,8 @@ class Host implements ChatV2Host {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    for (const timer of this.refreshTimers.values()) clearInterval(timer);
+    this.refreshTimers.clear();
     const lives = [...this.byPane.values()];
     const stops = (async () => {
       await Promise.all(lives.map(async (live) => {
@@ -450,6 +461,92 @@ class Host implements ChatV2Host {
   onPush(listener: (push: ChatV2EventsPush) => void): () => void {
     this.pushListeners.add(listener);
     return () => { this.pushListeners.delete(listener); };
+  }
+
+  /**
+   * #3275 — a pane's chat state, each time it changes (`changed`), and again
+   * every CHATV2_RUNNING_REFRESH_MS while a turn runs (`changed` false), so a
+   * long turn is still heard from. `announce`: a change into needs-you, or the
+   * end of a turn that ran or waited (chatStatusAnnounced). A pane the chat
+   * lets go of (closed, handed off, gone) is published once with `holds: false`.
+   */
+  onPaneState(listener: (state: ChatPaneState, edge: ChatPaneEdge) => void): () => void {
+    this.paneStateListeners.add(listener);
+    return () => { this.paneStateListeners.delete(listener); };
+  }
+
+  /** Every pane a live chat holds, with its state, once the records are loaded (main's replay). */
+  async paneStates(): Promise<ChatPaneState[]> {
+    await this.start();
+    return [...this.byPane.values()].map((live) => this.paneStateOf(live)).filter((state) => state.holds);
+  }
+
+  private paneStateOf(live: Live): ChatPaneState {
+    const { paneId, agent } = live.record;
+    const prev = this.published.get(paneId)?.state;
+    const binding = this.binding(live);
+    // A driver starting with no turn asked of it (a new chat, a restart between turns) is not a turn:
+    // as `running` it would read as a finished turn once it is up.
+    const shown = binding.status === 'starting' && !live.record.session.busy ? { ...binding, status: 'idle' as const } : binding;
+    const status = live.closed ? null : chatPaneStatus(shown, prev?.holds ? prev.status : undefined);
+    if (status === null) return { paneId, agent, status: 'idle', holds: false };
+    return status === 'awaiting_input'
+      ? { paneId, agent, status, holds: true, pending: chatPendingSummary(live.record.session) }
+      : { paneId, agent, status, holds: true };
+  }
+
+  /** Publish the pane's chat state when it changed, or to refresh a running turn. */
+  private publishPaneState(live: Live): void {
+    if (this.disposed) return;
+    const next = this.paneStateOf(live);
+    const prev = this.published.get(next.paneId);
+    // Never published as held: nothing to let go of.
+    if (!next.holds && !prev) return;
+    const statusChanged = !prev || prev.state.status !== next.status;
+    // A second card while one is already waiting changes what it waits on, not whether: shown, not announced again.
+    const changed = statusChanged || prev.state.agent !== next.agent || prev.state.holds !== next.holds || prev.state.pending !== next.pending;
+    const now = this.deps.now();
+    this.armRefresh(live, next);
+    if (!changed && !(next.holds && next.status === 'running' && now - prev.at >= CHATV2_RUNNING_REFRESH_MS)) return;
+    if (next.holds) this.published.set(next.paneId, { state: next, at: now });
+    else this.published.delete(next.paneId);
+    const announce = statusChanged && next.holds && chatStatusAnnounced(next.status, prev?.state.holds ? prev.state.status : undefined);
+    this.emitPaneState(next, { changed, announce });
+  }
+
+  /** A running turn's refresh timer, armed while it runs and cleared otherwise. */
+  private armRefresh(live: Live, state: ChatPaneState): void {
+    const timer = this.refreshTimers.get(state.paneId);
+    if (state.holds && state.status === 'running' && !this.disposed) {
+      if (timer) return;
+      const next = setInterval(() => this.publishPaneState(live), CHATV2_RUNNING_REFRESH_MS);
+      next.unref?.();
+      this.refreshTimers.set(state.paneId, next);
+    } else if (timer) {
+      clearInterval(timer);
+      this.refreshTimers.delete(state.paneId);
+    }
+  }
+
+  /** A record left the pane (closed, or removed after a failed start): let go of it once. */
+  private releasePaneState(paneId: string): void {
+    const prev = this.published.get(paneId);
+    if (!prev || this.byPane.has(paneId)) return;
+    this.published.delete(paneId);
+    const timer = this.refreshTimers.get(paneId);
+    if (timer) clearInterval(timer);
+    this.refreshTimers.delete(paneId);
+    this.emitPaneState({ paneId, agent: prev.state.agent, status: 'idle', holds: false }, { changed: true, announce: false });
+  }
+
+  private emitPaneState(state: ChatPaneState, edge: ChatPaneEdge): void {
+    for (const listener of this.paneStateListeners) {
+      try {
+        listener(state, edge);
+      } catch (error) {
+        this.deps.log('warn', `[chatv2] pane state listener failed: ${String(error)}`);
+      }
+    }
   }
 
   clientGone(clientId: string): void {
@@ -597,6 +694,7 @@ class Host implements ChatV2Host {
       live.closed = true;
       live.batcher.dispose();
       if (this.byPane.get(p.paneId) === live) this.byPane.delete(p.paneId);
+      this.releasePaneState(p.paneId);
       return started.ok ? chatV2Error('driver-failed', 'The chat could not be saved.') : started;
     }
     claimChatV2Pane(p.paneId);
@@ -1326,6 +1424,7 @@ class Host implements ChatV2Host {
     if (live.persistTimer) clearTimeout(live.persistTimer);
     await live.saveChain;
     if (this.byPane.get(live.record.paneId) === live) this.byPane.delete(live.record.paneId);
+    this.releasePaneState(live.record.paneId);
     try {
       this.store.remove(live.record.chatSessionId);
     } catch (error) {
@@ -1392,6 +1491,8 @@ class Host implements ChatV2Host {
       // Still running: keep the record (and the process identity the next
       // daemon start sweeps by) rather than forget a live agent.
       live.closed = false;
+      // A replay meanwhile read it as closed: it still holds the pane.
+      this.publishPaneState(live);
       return chatV2Error('driver-failed', 'The agent did not stop. Try again.');
     }
     await this.expireDecisions(live, 'session-start');
@@ -1401,6 +1502,7 @@ class Host implements ChatV2Host {
     live.batcher.dispose();
     await live.saveChain;
     this.byPane.delete(p.paneId);
+    this.releasePaneState(p.paneId);
     releaseChatV2Pane(p.paneId);
     try {
       this.store.remove(live.record.chatSessionId);
@@ -1638,6 +1740,7 @@ class Host implements ChatV2Host {
       live.error = { code: 'driver-failed', message: code === null || code === undefined ? 'The agent stopped.' : `The agent exited (code ${code}).` };
     }
     live.stopping = false;
+    this.publishPaneState(live);
     void this.track(this.expireDecisions(live, 'pane-gone'));
   }
 
@@ -1905,6 +2008,7 @@ class Host implements ChatV2Host {
         this.deps.log('warn', `[chatv2] push listener failed: ${String(error)}`);
       }
     }
+    this.publishPaneState(live);
   }
 
   private schedulePersist(live: Live): void {
@@ -1922,6 +2026,9 @@ class Host implements ChatV2Host {
    * write failed.
    */
   private persistNow(live: Live): Promise<boolean> {
+    // A driver starting or exiting changes the status without a push; a save follows each such change.
+    // Events still queued for a push (a held fail-closed request and its cancellation) publish with it.
+    if (live.batcher.empty) this.publishPaneState(live);
     if (live.persistTimer) {
       clearTimeout(live.persistTimer);
       live.persistTimer = null;

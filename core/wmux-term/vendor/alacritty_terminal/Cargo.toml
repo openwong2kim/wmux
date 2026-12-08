@@ -81,6 +81,7 @@ version = "0.2.0"
 
 [dependencies.vte]
 version = "0.15.0"
+path = "../vte"
 features = [
     "std",
     "ansi",

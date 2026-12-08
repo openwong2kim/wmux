@@ -8,8 +8,8 @@
 // would put an older binary under these entries. No such build writes this
 // name.
 //
-// Unix only: claude-hook does not exist in the Windows build, whose Claude
-// hooks stay on node.
+// On Windows the copy is wmux-claude-hook.exe, and the entries naming it are
+// exec form (see ClaudeNativePlan.exec).
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -32,13 +32,18 @@ export const CLAUDE_HOOK_BASENAME = 'wmux-claude-hook';
 export const CLAUDE_RUNTIME_FILE = 'claude-runtime';
 /** The binary's own kill switch (claude_hook.rs): a file beside it. */
 export const CLAUDE_KILL_SWITCH_FILE = 'native-disabled';
+/** Windows: why the last install kept the entries on node for the Claude
+ *  Codes installed then (one too old for exec form); absent when it did not.
+ *  Status reads it, since it cannot ask each Claude Code its version. */
+export const CLAUDE_EXEC_REFUSED_FILE = 'claude-exec-refused';
 const SELF_TEST_TIMEOUT_MS = 5000;
 
 export type ClaudeHookRuntime = 'node' | 'native';
 
-/** The copy's path: beside the bridge, which is where it looks for it. */
-export function claudeHookCopyPath(bridgeDest: string): string {
-  return path.join(path.dirname(bridgeDest), CLAUDE_HOOK_BASENAME);
+/** The copy's path: beside the bridge, which is where it looks for it. On
+ *  Windows it carries `.exe`, as anything spawned there must. */
+export function claudeHookCopyPath(bridgeDest: string, platform: NodeJS.Platform = process.platform): string {
+  return path.join(path.dirname(bridgeDest), platform === 'win32' ? `${CLAUDE_HOOK_BASENAME}.exe` : CLAUDE_HOOK_BASENAME);
 }
 
 /** True when the bridge comes from an installed app
@@ -52,10 +57,10 @@ export function isPackagedBridge(bridgeSource: string | null): boolean {
 /**
  * The shipped binary beside a packaged bridge: `<resources>/native-hooks/`.
  * Packaged resources only; a checkout's build is used only when named
- * (`wmux setup-hooks --native-from`). Null on Windows.
+ * (`wmux setup-hooks --native-from`).
  */
 export function packagedClaudeNativeSource(bridgeSource: string | null, platform: NodeJS.Platform = process.platform): string | null {
-  if (platform === 'win32' || !bridgeSource) return null;
+  if (!bridgeSource) return null;
   return packagedNativeHooksSource(path.dirname(bridgeSource), platform);
 }
 
@@ -89,11 +94,41 @@ export function writeClaudeRuntime(hooksDir: string, runtime: ClaudeHookRuntime)
   writeFileAtomic(path.join(hooksDir, CLAUDE_RUNTIME_FILE), `${runtime}\n`);
 }
 
+export function readExecRefusal(hooksDir: string): string | null {
+  try {
+    return fs.readFileSync(path.join(hooksDir, CLAUDE_EXEC_REFUSED_FILE), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Record the reason, or clear it with null. Best-effort: a status that
+ *  cannot read it offers an Update that writes node again. */
+export function recordExecRefusal(hooksDir: string, reason: string | null): void {
+  const file = path.join(hooksDir, CLAUDE_EXEC_REFUSED_FILE);
+  try {
+    if (reason === null) {
+      fs.rmSync(file, { force: true });
+      return;
+    }
+    fs.mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
+    writeFileAtomic(file, `${reason}\n`);
+  } catch { /* best-effort, see above */ }
+}
+
 /** Which form the entries take, and why not native when they do not. */
 export interface ClaudeNativePlan {
   /** The copy the entries run, or null for `node <bridge>`. */
   binary: string | null;
   reason: string | null;
+  /**
+   * Set on Windows when `binary` is: the entries name the copy in exec form
+   * (`command` + `args`), which Claude Code spawns without a shell. A shell
+   * line cannot start with the quoted copy there: without Git Bash Claude
+   * Code runs it through PowerShell, which reads a leading quoted token as a
+   * string expression (#1882).
+   */
+  exec?: true;
 }
 
 export interface PrepareClaudeNativeOptions {
@@ -116,8 +151,12 @@ export interface PrepareClaudeNativeOptions {
  */
 export async function prepareClaudeNative(opts: PrepareClaudeNativeOptions): Promise<ClaudeNativePlan> {
   const platform = opts.platform ?? process.platform;
+  const plan = await prepareFor(opts, platform);
+  return plan.binary && platform === 'win32' ? { ...plan, exec: true } : plan;
+}
+
+async function prepareFor(opts: PrepareClaudeNativeOptions, platform: NodeJS.Platform): Promise<ClaudeNativePlan> {
   // Before anything is copied.
-  if (platform === 'win32') return { binary: null, reason: 'Windows runs the Claude hooks on node' };
   if (opts.suffixed) return { binary: null, reason: 'an isolated instance writes the node form' };
   const hooksDir = path.dirname(opts.bridgeDest);
   if (readClaudeRuntime(hooksDir) === 'node') return { binary: null, reason: 'runtime set to node (`wmux setup-hooks --runtime native` turns it back)' };
@@ -125,14 +164,14 @@ export async function prepareClaudeNative(opts: PrepareClaudeNativeOptions): Pro
   // for this build's bridge, as status counts it.
   if (!opts.nativeSource) {
     return claudeNativeAvailable(opts.bridgeDest, opts.bridgeSource, platform)
-      ? { binary: claudeHookCopyPath(opts.bridgeDest), reason: null }
+      ? { binary: claudeHookCopyPath(opts.bridgeDest, platform), reason: null }
       : { binary: null, reason: 'not shipped with this build' };
   }
   const line = claudeSelfTestLine(opts.bridgeSource);
   if (!line) return { binary: null, reason: 'the bridge this build ships could not be read' };
   const result = await prepareProbedNative({
     sourcePath: opts.nativeSource,
-    destinationPath: claudeHookCopyPath(opts.bridgeDest),
+    destinationPath: claudeHookCopyPath(opts.bridgeDest, platform),
     recordDir: hooksDir,
     line,
     probe: (binary) => runProbe(binary, ['--self-test'], { line }, SELF_TEST_TIMEOUT_MS),
@@ -149,8 +188,8 @@ export async function prepareClaudeNative(opts: PrepareClaudeNativeOptions): Pro
  * `--self-test` verdict, or undefined when none is recorded for that pin.
  * Runs nothing.
  */
-export function claudeCopyVerdict(bridgeDest: string, bridge: string | null): 'missing' | 'pass' | 'fail' | undefined {
-  const copy = claudeHookCopyPath(bridgeDest);
+export function claudeCopyVerdict(bridgeDest: string, bridge: string | null, platform: NodeJS.Platform = process.platform): 'missing' | 'pass' | 'fail' | undefined {
+  const copy = claudeHookCopyPath(bridgeDest, platform);
   if (!fs.existsSync(copy)) return 'missing';
   const line = claudeSelfTestLine(bridge);
   return line ? recordedVerdictOf(copy, path.dirname(bridgeDest), line) : undefined;
@@ -180,10 +219,10 @@ export function judgeClaudeCopy(copy: string): ClaudeCopyJudgement {
   return verdicts.length > 0 ? 'fail' : 'unchecked';
 }
 
-/** True when the entries can run the copy: not Windows, and its recorded
- *  `--self-test` passed for this build's bridge. */
+/** True when the entries can run the copy: its recorded `--self-test`
+ *  passed for this build's bridge. */
 export function claudeNativeAvailable(bridgeDest: string, bridgeSource: string | null, platform: NodeJS.Platform = process.platform): boolean {
-  return platform !== 'win32' && claudeCopyVerdict(bridgeDest, bridgeSource) === 'pass';
+  return claudeCopyVerdict(bridgeDest, bridgeSource, platform) === 'pass';
 }
 
 /** What a copy's `--self-test` answered, for `wmux doctor`. other-pin: a

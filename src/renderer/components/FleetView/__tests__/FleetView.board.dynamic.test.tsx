@@ -86,6 +86,37 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+describe('FleetView — the Answered chip', () => {
+  const answeredRow = { id: 'a1', sessionId: 'pty-1', agent: 'claude', toolName: 'Bash', summary: 'npm test', answeredAt: 1, where: 'desk' as const };
+  const withAnswered = (rows: unknown[]) => {
+    (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.answeredApprovals = {
+      list: async () => rows,
+      onChanged: () => () => undefined,
+    };
+  };
+
+  it('nothing waiting but dialogs answered: an Answered chip opens their history', async () => {
+    withAnswered([answeredRow]);
+    mount();
+    await act(async () => { await Promise.resolve(); });
+    await flushRaf();
+    const chip = container.querySelector<HTMLButtonElement>('[data-fleet-stat="answered"]');
+    expect(chip?.textContent).toBe('Answered 1');
+    expect(container.querySelector('[data-fleet-stat="approvals"]')).toBeNull();
+    act(() => chip!.click());
+    await flushRaf();
+    expect(container.querySelector('[data-fleet-panel="approvals"] [data-answered-approvals]')).not.toBeNull();
+  });
+
+  it('no answered dialogs: no chip', async () => {
+    withAnswered([]);
+    mount();
+    await act(async () => { await Promise.resolve(); });
+    await flushRaf();
+    expect(container.querySelector('[data-fleet-stat="answered"]')).toBeNull();
+  });
+});
+
 describe('FleetView — Board layout', () => {
   it('draws To hand out (empty, as the way to add) and the four status columns in order, each card in the column of its section', async () => {
     act(() => useStore.getState().setFleetLayout('board'));

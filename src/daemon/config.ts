@@ -17,6 +17,7 @@ import {
 } from '../shared/channels';
 import { getWindowsDefaultShell } from '../shared/shellResolution';
 import { stripBom } from '../shared/stripBom';
+import { coerceLeaseLimits, type LeaseLimits } from '../shared/leases';
 import { assertNotLiveWmuxDataDir, dataSuffix, getDaemonSocketPath, getLegacyDaemonSocketPath } from '../shared/constants';
 import { coerceLanLinkConfig, defaultLanLinkConfig } from '../shared/lanlink';
 import { coerceA2aRemoteConfig, defaultA2aRemoteConfig } from './a2aRemote/controller';
@@ -257,6 +258,28 @@ export function readPushPresenceSuppression(): PushPresenceSuppressionConfig {
     });
   } catch {
     return failOpen;
+  }
+}
+
+/**
+ * Read the `leases` slice (shared/leases LeaseLimits) WITHOUT the repair
+ * behaviour of `loadConfig`: the lease sweep reads it every pass, so a read
+ * never writes, and an absent file, slice or field — or an unreadable file —
+ * gets the shipped defaults.
+ */
+export function readLeaseLimits(): LeaseLimits {
+  try {
+    const raw = stripBom(fs.readFileSync(getConfigPath(), 'utf-8'));
+    const parsed: unknown = JSON.parse(raw, (key, value) => {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') return undefined;
+      return value;
+    });
+    const slice = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)['leases']
+      : undefined;
+    return coerceLeaseLimits(slice);
+  } catch {
+    return coerceLeaseLimits(undefined);
   }
 }
 
