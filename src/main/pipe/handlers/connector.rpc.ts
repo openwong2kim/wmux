@@ -81,11 +81,16 @@ const UNDER_KEYS = 'Add it under Keys instead, so it is stored encrypted.';
  *  refusal names the field, never the value. */
 function keyShapedFieldRefusal(c: Pick<Connector, 'stdio' | 'remote'>, prior: Connector | null): { field: string; message: string } | null {
   if (c.stdio) {
-    const before = new Set(prior?.stdio?.args ?? []);
-    const i = c.stdio.args.findIndex((a) => !before.has(a) && looksLikeKey(a));
+    // Compared trimmed on both sides: a legacy record may hold an argument
+    // with spaces the shape check now trims, and it is still not new.
+    const before = new Set((prior?.stdio?.args ?? []).map((a) => a.trim()));
+    const i = c.stdio.args.findIndex((a) => !before.has(a.trim()) && looksLikeKey(a));
     if (i >= 0) return { field: 'args', message: `Argument ${i + 1} looks like a key. ${UNDER_KEYS}` };
     for (const [k, v] of Object.entries(c.stdio.env)) {
-      if (prior?.stdio?.env[k] !== v && looksLikeKey(v)) return { field: 'env', message: `${k}'s value looks like a key. ${UNDER_KEYS}` };
+      if (prior?.stdio?.env[k]?.trim() === v.trim() || !looksLikeKey(v)) continue;
+      // A name that is itself key-shaped is never echoed.
+      const name = looksLikeKey(k) ? 'An environment variable' : k;
+      return { field: 'env', message: `${name}'s value looks like a key. ${UNDER_KEYS}` };
     }
   }
   if (c.remote && c.remote.url !== prior?.remote?.url && looksLikeKey(c.remote.url)) {

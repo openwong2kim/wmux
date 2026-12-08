@@ -331,6 +331,7 @@ describe('a known key shape typed into an argument, the URL or an env value', ()
   const GHP = `ghp_${'x'.repeat(36)}`;
   const SK = `sk-${'y'.repeat(40)}`;
   const GLPAT = `glpat-${'z'.repeat(24)}`;
+  const AKIA = 'AKIAQWERTYUIOPASDFGH';
   const local = (over: Partial<NonNullable<ConnectorDraft['stdio']>> = {}): ConnectorDraft => ({
     name: 'files', transport: 'stdio', stdio: { command: 'npx', args: ['-y', 'srv'], env: {}, ...over }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'all' }, enabled: true,
   });
@@ -368,6 +369,17 @@ describe('a known key shape typed into an argument, the URL or an env value', ()
     expect(changedEnv).toMatchObject({ ok: false, field: 'env' });
   });
 
+  it('passes a legacy argument stored with surrounding spaces on an unchanged Edit', async () => {
+    const legacy = store.save({ ...local(), stdio: { command: '/usr/bin/npx', args: ['-y', ` ${GHP}`], env: {} } });
+    if (!legacy.ok) throw new Error('setup');
+    expect((await saveConnector({ connector: { ...legacy.connector, purpose: 'legacy' } }, deps)).ok).toBe(true);
+  });
+
+  it('does not echo an env name that is itself key-shaped', async () => {
+    const res = await saveConnector({ connector: local({ env: { [AKIA]: SK } }) }, deps);
+    expect(res).toMatchObject({ ok: false, field: 'env', message: 'An environment variable\'s value looks like a key. Add it under Keys instead, so it is stored encrypted.' });
+  });
+
   it('never puts the value, or a slice of it, in a reply, a thrown error or a log line', async () => {
     const mainFrame = {};
     const webContents = { mainFrame };
@@ -385,6 +397,8 @@ describe('a known key shape typed into an argument, the URL or an env value', ()
       [remote(`https://api.example.com/mcp?token=${GHP}`), GHP, 'url'],
       [local({ env: { FOO: SK } }), SK, 'env'],
       [local({ env: { FOO: GLPAT } }), GLPAT, 'env'],
+      [local({ env: { [AKIA]: SK } }), SK, 'env'],
+      [local({ env: { [AKIA]: SK } }), AKIA, 'env'],
     ];
     const replies: unknown[] = [];
     try {
