@@ -469,6 +469,16 @@ lines.push('');
 // comment.
 const BORROWED_SOURCES = [
   {
+    name: 'wmux fork by wisdomLei',
+    license: 'MIT License',
+    repo: 'https://github.com/wisdomLei/wmux',
+    copyright: 'Copyright (c) 2026 alei wisdom',
+    what:
+      'Simplified Chinese strings in src/renderer/i18n/locales/zh.ts were taken\n' +
+      'from this fork\'s modifications where the English source string was\n' +
+      'unchanged.',
+  },
+  {
     name: 'OpenAI Whisper',
     license: 'MIT License',
     repo: 'https://github.com/openai/whisper',
