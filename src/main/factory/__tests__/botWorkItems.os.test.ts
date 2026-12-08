@@ -231,6 +231,20 @@ describe('the work items file', () => {
     expect(fs.existsSync(file)).toBe(false);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('reads a directory it cannot search as unreadable, not as an empty list', async () => {
+    const { call } = harness();
+    await call({ action: 'add', title: 'a' });
+    const folder = path.dirname(workItemsFile(dir, BOT)!);
+    fs.chmodSync(folder, 0o000);
+    try {
+      expect(new BotWorkItemStore(dir).read(BOT)).toBeNull();
+    } finally {
+      fs.chmodSync(folder, 0o700);
+    }
+    expect(new BotWorkItemStore(dir).read(BOT)!.items).toHaveLength(1);
+    expect(new BotWorkItemStore(dir).read('bot-0000000b')!.items).toEqual([]);
+  });
+
   it('a refused change writes nothing of itself', async () => {
     const { call, store } = harness();
     await call({ action: 'add', title: 'a' });
