@@ -11,8 +11,8 @@ const MIN = 60_000;
 function rig() {
   let clock = 1_000_000;
   let n = 0;
-  const changes: Array<{ botId: string; grant: HandGrant | null; ended?: { reason: string; ptyIds: string[] } }> = [];
-  const g = new HandGrants({ now: () => clock, newId: () => `g-${++n}`, onChange: (botId, grant, ended) => changes.push({ botId, grant, ...(ended ? { ended } : {}) }) });
+  const changes: Array<{ botId: string; grant: HandGrant | null; kind: string; ended?: { reason: string; ptyIds: string[] } }> = [];
+  const g = new HandGrants({ now: () => clock, newId: () => `g-${++n}`, onChange: (botId, grant, c) => changes.push({ botId, grant, kind: c.kind, ...(c.kind === 'ended' ? { ended: { reason: c.reason, ptyIds: c.ptyIds } } : {}) }) });
   const agents = new Map<string, { live: boolean; incarnationId?: string; tag?: string }>([
     ['pty-api', { live: true, incarnationId: 'inc-1', tag: 'api' }],
     ['pty-logs', { live: true, tag: 'logs' }],

@@ -32,6 +32,7 @@ import { ROOM_EVENT } from '../shared/room';
 import { BOT_EVENT } from '../shared/bot';
 import { BOT_APPROVAL_IPC } from '../shared/botApproval';
 import { BOT_SECRET_IPC } from '../shared/botSecret';
+import { BOT_HAND_IPC } from '../shared/botHand';
 import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
@@ -1806,6 +1807,21 @@ const electronAPI = {
         ipcRenderer.invoke(CONNECTOR_IPC.setOffForBot, req) as Promise<import('../shared/botConnector').ConnectorSimpleResult>,
       setEnabled: (req: { id: string; enabled: boolean }) =>
         ipcRenderer.invoke(CONNECTOR_IPC.setEnabled, req) as Promise<import('../shared/botConnector').ConnectorSimpleResult>,
+    },
+    // Panes the owner hands a bot (renderer/components/Bots/botHands.ts):
+    // made, extended and taken back from this window only; changes arrive
+    // as BOT_EVENT {type:'hands-changed'}.
+    hands: {
+      list: (req?: { botId?: string }) =>
+        ipcRenderer.invoke(BOT_HAND_IPC.list, req ?? {}) as Promise<{ ok: true; grants: import('../shared/botHand').HandGrant[] } | { ok: false; code: string; message: string }>,
+      grant: (req: import('../shared/botHand').HandGrantRequest) =>
+        ipcRenderer.invoke(BOT_HAND_IPC.grant, req) as Promise<import('../shared/botHand').HandResult<{ grant: import('../shared/botHand').HandGrant }>>,
+      extend: (req: { grantId: string; until: number }) =>
+        ipcRenderer.invoke(BOT_HAND_IPC.extend, req) as Promise<import('../shared/botHand').HandResult<{ grant: import('../shared/botHand').HandGrant }>>,
+      takeBack: (req: { grantId: string } | { botId: string } | { ptyId: string }) =>
+        ipcRenderer.invoke(BOT_HAND_IPC.takeBack, req) as Promise<import('../shared/botHand').HandResult<{ ended: number }>>,
+      check: (req: { workspaceId: string; ptyIds: string[] }) =>
+        ipcRenderer.invoke(BOT_HAND_IPC.check, req) as Promise<{ ok: true; panes: import('../shared/botHand').HandPaneCheck[] } | { ok: false; code: string; message: string }>,
     },
     // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list and
     // the owner's Archive; changes arrive as BOT_EVENT {type:'skills-changed'}.

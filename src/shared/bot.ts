@@ -588,6 +588,8 @@ export interface BotSetJobParams {
  *    (shared/botMemory.ts);
  *  - `commands-changed`: a bot's command decisions, rules or switch
  *    changed (shared/botCommand.ts);
+ *  - `hands-changed`: a pane was handed to a bot, or a hand-off changed or
+ *    ended (shared/botHand.ts);
  *  - `settings-changed`: the factory settings changed (the bots switched
  *    on or off, from any caller). */
 export type BotEventPayload =
@@ -602,6 +604,7 @@ export type BotEventPayload =
   | { type: 'skills-changed'; botId?: string }
   | { type: 'memory-changed'; botId?: string }
   | { type: 'commands-changed'; botId?: string }
+  | { type: 'hands-changed'; botId?: string }
   | { type: 'settings-changed' };
 
 export const BOT_EVENT = 'bot.event';

@@ -27,11 +27,17 @@ import {
   type HandedPane,
 } from '../../shared/botHand';
 
+/** What changed in a bot's grant: made, moved end time, a send logged, or
+ *  panes (all of them when the grant is gone) ended. */
+export type HandChange =
+  | { kind: 'granted' | 'extended' | 'logged' }
+  | { kind: 'ended'; reason: HandEndReason; ptyIds: string[] };
+
 export interface HandGrantsDeps {
   now?: () => number;
   newId?: () => string;
   /** A grant changed or ended (null grant: it is gone). */
-  onChange?: (botId: string, grant: HandGrant | null, ended?: { reason: HandEndReason; ptyIds: string[] }) => void;
+  onChange?: (botId: string, grant: HandGrant | null, change: HandChange) => void;
 }
 
 const PTY_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -109,7 +115,7 @@ export class HandGrants {
     }
     const grant: HandGrant = { grantId: this.newId(), botId: r.botId, workspaceId: r.workspaceId, panes, createdAt: now, until: r.until as number, log: [] };
     this.grants.set(grant.grantId, grant);
-    this.onChange(grant.botId, copy(grant));
+    this.onChange(grant.botId, copy(grant), { kind: 'granted' });
     return { ok: true, grant: copy(grant) };
   }
 
@@ -119,7 +125,7 @@ export class HandGrants {
     if (!g) return refuse('not_found', 'no such grant');
     if (!handUntilValid(until, this.now())) return refuse('invalid_argument', 'the end time must be between a minute and a day from now');
     g.until = until;
-    this.onChange(g.botId, copy(g));
+    this.onChange(g.botId, copy(g), { kind: 'extended' });
     return { ok: true, grant: copy(g) };
   }
 
@@ -167,7 +173,7 @@ export class HandGrants {
     if (!g) return;
     g.log.push({ ...entry, text: entry.text.slice(0, HAND_LIMITS.TEXT_MAX) });
     if (g.log.length > HAND_LIMITS.LOG_MAX) g.log.splice(0, g.log.length - HAND_LIMITS.LOG_MAX);
-    this.onChange(g.botId, copy(g));
+    this.onChange(g.botId, copy(g), { kind: 'logged' });
   }
 
   /** A pane closed, its agent changed, or the owner took it back: that
@@ -181,9 +187,9 @@ export class HandGrants {
       g.panes.splice(i, 1);
       if (g.panes.length === 0) {
         this.grants.delete(g.grantId);
-        this.onChange(g.botId, null, { reason, ptyIds: [ptyId] });
+        this.onChange(g.botId, null, { kind: 'ended', reason, ptyIds: [ptyId] });
       } else {
-        this.onChange(g.botId, copy(g), { reason, ptyIds: [ptyId] });
+        this.onChange(g.botId, copy(g), { kind: 'ended', reason, ptyIds: [ptyId] });
       }
       return 1;
     }
@@ -235,7 +241,7 @@ export class HandGrants {
 
   private end(g: HandGrant, reason: HandEndReason): void {
     if (!this.grants.delete(g.grantId)) return;
-    this.onChange(g.botId, null, { reason, ptyIds: g.panes.map((p) => p.ptyId) });
+    this.onChange(g.botId, null, { kind: 'ended', reason, ptyIds: g.panes.map((p) => p.ptyId) });
   }
 }
 
@@ -321,7 +327,7 @@ let readsSingleton: HandReads | null = null;
 
 /** Main's hand grants (created on first use). */
 export function getHandGrants(): HandGrants {
-  grantsSingleton ??= new HandGrants({ onChange: (botId, grant, ended) => handChangeListener?.(botId, grant, ended) });
+  grantsSingleton ??= new HandGrants({ onChange: (botId, grant, change) => handChangeListener?.(botId, grant, change) });
   return grantsSingleton;
 }
 

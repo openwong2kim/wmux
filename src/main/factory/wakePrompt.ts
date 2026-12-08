@@ -149,6 +149,9 @@ export interface WakePromptInput {
   skills?: readonly SkillIndexEntry[];
   /** How many open work items the bot has (wakeContext.ts): a count only. */
   openWorkItems?: number;
+  /** The panes the owner handed the bot (handGrants.ts), as `#tag` (or a
+   *  plain "a pane"), level and end time. Never in a guest's wake. */
+  handedPanes?: ReadonlyArray<{ tag?: string; level: 'watch' | 'drive'; until: number }>;
   /** Skills the owner archived after approving them (wakeContext.ts). */
   archivedSkills?: readonly string[];
   /** Keys the owner deleted that the bot asked for or last used
@@ -386,6 +389,14 @@ export function buildWakePrompt(input: WakePromptInput): string {
     lines.push(
       'Your skills (approved by the owner; read one with skill_read before work it covers — Claude Code workers you start in a worktree get copies too, research workers do not):',
       fenceData(skillIndexText(skills), 'skills'),
+    );
+  }
+  const handed = input.handedPanes ?? [];
+  if (handed.length > 0) {
+    const hhmm = (at: number) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+    lines.push(
+      `Panes your owner handed you: ${handed.map((p) => `${p.tag ? `#${p.tag}` : 'a pane'} (${p.level === 'drive' ? 'can type' : 'read only'}, until ${hhmm(p.until)})`).join(', ')}.`,
+      'Read one with terminal_read by its #tag. pane_send writes to a can-type one only when your owner asks in this turn, and only to the one pane this conversation has read.',
     );
   }
   const openItems = input.openWorkItems ?? 0;
