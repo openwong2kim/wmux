@@ -78,8 +78,9 @@ function publish(next: HandState): void {
   for (const fn of [...listeners]) fn();
 }
 
-/** Read the grants (and, while any is live, the bots holding them) again. */
-export function reloadHandGrants(): void {
+/** Read the grants again, and the bots holding them when one is not known
+ *  yet or `bots` asks (a factory bot event: a rename or a new avatar). */
+export function reloadHandGrants(opts: { bots?: boolean } = {}): void {
   const p = getBotHandPort();
   if (!p.available) return;
   const mine = ++seq;
@@ -87,11 +88,12 @@ export function reloadHandGrants(): void {
     if (mine !== seq || !r.ok) return;
     let bots = snapshot.bots;
     const missing = r.grants.some((g) => !bots.has(g.botId));
-    if (missing) {
+    if (missing || (opts.bots && r.grants.length > 0)) {
       const bp = getFactoryBotPort();
-      const rows = bp.available ? await bp.list(undefined).catch(() => []) : [];
+      const rows = bp.available ? await bp.list(undefined).catch(() => null) : null;
       if (mine !== seq) return;
-      bots = new Map(rows.map((row) => [row.bot.id, { id: row.bot.id, name: row.bot.name, role: row.bot.role, avatar: row.bot.avatar }]));
+      // A failed read keeps the bots already known.
+      if (rows) bots = new Map(rows.map((row) => [row.bot.id, { id: row.bot.id, name: row.bot.name, role: row.bot.role, avatar: row.bot.avatar }]));
     }
     publish({ grants: r.grants, bots });
   }, () => undefined);
@@ -102,7 +104,7 @@ function subscribe(fn: () => void): () => void {
   if (!started) {
     started = true;
     reloadHandGrants();
-    offEvents = getFactoryBotPort().subscribe(reloadHandGrants);
+    offEvents = getFactoryBotPort().subscribe(() => reloadHandGrants({ bots: true }));
   }
   return () => {
     listeners.delete(fn);

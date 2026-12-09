@@ -1796,7 +1796,7 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
             <button
               className="w-full text-left px-3 py-1.5 text-xs transition-colors hover:bg-[var(--bg-overlay)]"
               style={{ color: 'var(--text-main)' }}
-              onClick={() => { setMenuPos(null); openHandDialog({ workspaceId }); }}
+              onClick={() => { rowRef.current?.focus(); setMenuPos(null); openHandDialog({ workspaceId }); }}
               data-workspace-action="hand-to-bot"
             >
               {t('hand.menu')}

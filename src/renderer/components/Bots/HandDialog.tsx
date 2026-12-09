@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { HAND_DURATIONS, handUntilFor, type HandDuration, type HandLevel, type HandPaneCheck } from '../../../shared/botHand';
 import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
+import { splitShownTerminal } from '../Pane/surfaceKinds';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { activeAgentSlug, leafDisplayName, paneTag } from '../../utils/paneNaming';
@@ -85,11 +86,13 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
   const rows = useMemo<HandPaneRow[]>(() => {
     if (!ws) return [];
     return getWorkspaceLeafPanes(ws).flatMap((leaf) => {
-      const surface = leaf.surfaces.find((s) => s.id === leaf.activeSurfaceId && s.ptyId) ?? leaf.surfaces.find((s) => s.ptyId);
+      // The tab the dialog opened from, else the terminal the leaf shows
+      // (the same tab Pane draws beside an editor).
+      const surface = (open.ptyId ? leaf.surfaces.find((s) => s.ptyId === open.ptyId) : undefined) ?? splitShownTerminal(leaf);
       if (!surface?.ptyId) return [];
       return [{ ptyId: surface.ptyId, name: leafDisplayName(paneLabel, ws, leaf, activeAgentSlug(surfaceAgent, leaf)), tag: paneTag(ws, leaf).slice(1) }];
     });
-  }, [ws, paneLabel, surfaceAgent]);
+  }, [ws, paneLabel, surfaceAgent, open.ptyId]);
 
   const [botId, setBotId] = useState('');
   useEffect(() => { if (!botId && bots[0]) setBotId(bots[0].bot.id); }, [botId, bots]);
@@ -123,7 +126,6 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
   const until = handUntilFor(duration, now());
   const choices = HAND_DURATIONS.filter((d) => handUntilFor(d, now()) !== null);
   const anyDrive = levels.includes('drive');
-  const bypassUnknown = handable.some((r) => picked[r.ptyId] === 'drive' && checks[r.ptyId]?.bypassUnknown);
   const blocked = !botId ? 'hand.dialog.noBots' : levels.length === 0 ? 'hand.dialog.pickPane' : until === null ? 'hand.dialog.pickTime' : null;
 
   const toggle = (ptyId: string) => setPicked((cur) => {
@@ -135,14 +137,21 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
   const setLevel = (ptyId: string, level: HandLevel) => setPicked((cur) => ({ ...cur, [ptyId]: level }));
 
   const submit = async () => {
-    if (blocked || busy || !ws || until === null) return;
+    if (blocked || busy || !ws) return;
+    // The end time is counted from the moment Hand over is pressed, not
+    // from the dialog's last render ("tonight" stays 23:59).
+    const at = handUntilFor(duration, now());
+    if (at === null) {
+      setError(t('hand.dialog.pickTime'));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const res = await port.grant({
         botId,
         workspaceId: ws.id,
-        until,
+        until: at,
         panes: handable.map((r) => ({ ptyId: r.ptyId, level: picked[r.ptyId], tag: r.tag })),
       });
       if (!res.ok) {
@@ -212,7 +221,6 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
             </Select>
           </label>
           {anyDrive && <p data-hand-drive-warning className="text-[12px] text-[var(--text-sub)]">{t('hand.dialog.driveWarning')}</p>}
-          {bypassUnknown && <p data-hand-bypass-warning className="text-[12px] text-[var(--text-sub)]">{t('hand.dialog.bypassUnknown')}</p>}
           {error && <p role="alert" data-hand-error className="text-[12px] text-[var(--accent-red)]">{error}</p>}
           <div className="flex items-center justify-end gap-1.5">
             {blocked && <span data-hand-blocked className="mr-auto min-w-0 truncate text-[11px] text-[var(--text-muted)]">{t(blocked)}</span>}

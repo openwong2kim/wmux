@@ -70,7 +70,12 @@ describe('handWakeVerdict', () => {
 describe('grantFromWindow', () => {
   const deps = (owner: string | null, agent: { agentName?: string; incarnationId?: string } | null) => ({
     resolvePtyWorkspace: async () => owner,
-    getDaemonClient: () => ({ isConnected: true, getAgentState: async () => agent }) as never,
+    // The daemon lists the pane (launched without bypass) and gives no presence answer.
+    getDaemonClient: () => ({
+      isConnected: true,
+      getAgentState: async () => agent,
+      rpc: async (m: string) => { if (m === 'daemon.listSessions') return [{ id: 'pty-api' }]; throw new Error('no presence'); },
+    }) as never,
   });
   const req = { botId: BOT, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level: 'drive', tag: '#api' }], until: Date.now() + 30 * 60_000 };
 
@@ -89,8 +94,8 @@ describe('grantFromWindow', () => {
 
   it('a Stop while the panes are looked up refuses the grant', async () => {
     const slow = {
+      ...deps('ws-dev', { agentName: 'claude', incarnationId: 'inc-7' }),
       resolvePtyWorkspace: async () => { getHandGrants().endBot(BOT, 'bot_off'); return 'ws-dev'; },
-      getDaemonClient: () => ({ isConnected: true, getAgentState: async () => ({ agentName: 'claude', incarnationId: 'inc-7' }) }) as never,
     };
     expect(await grantFromWindow(req, slow)).toMatchObject({ ok: false, code: 'not_authorized' });
     expect(getHandGrants().list()).toEqual([]);
@@ -108,7 +113,7 @@ describe('grantFromWindow', () => {
     expect(await grantFromWindow(req, shell)).toMatchObject({ ok: false, code: 'drive_refused' });
   });
 
-  it('Drive is refused for a confirmed bypass or a pointer-only agent, and allowed where bypass is unknown', async () => {
+  it('Drive is refused for a confirmed bypass or a pointer-only agent, and where the launch could not be checked (Watch stays open)', async () => {
     const withDaemon = (rows: unknown, presence: unknown) => ({
       resolvePtyWorkspace: async () => 'ws-dev',
       getDaemonClient: () => ({
@@ -124,7 +129,12 @@ describe('grantFromWindow', () => {
     expect((await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], { tier: 'none', reason: 'composer-busy' }))).ok).toBe(true);
     __resetHandForTesting();
     const checked = await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'] }, withDaemon(new Error('x'), full));
-    expect(checked).toEqual({ ok: true, panes: [{ ptyId: 'pty-api', live: true, canDrive: true, bypassUnknown: true }] });
+    expect(checked).toEqual({ ok: true, panes: [{ ptyId: 'pty-api', live: true, canDrive: false, noDrive: 'unchecked' }] });
+    // The grant applies the same rule: unreachable daemon, or no row for the pane.
+    expect(await grantFromWindow(req, withDaemon(new Error('x'), full))).toMatchObject({ ok: false, code: 'drive_refused' });
+    expect(await grantFromWindow(req, withDaemon([], full))).toMatchObject({ ok: false, code: 'drive_refused' });
+    expect((await grantFromWindow({ ...req, panes: req.panes.map((p) => ({ ...p, level: 'watch' })) }, withDaemon(new Error('x'), full))).ok).toBe(true);
+    __resetHandForTesting();
     const shell = await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'] }, deps('ws-dev', { agentName: undefined, incarnationId: 'i' }));
     expect(shell).toEqual({ ok: true, panes: [{ ptyId: 'pty-api', live: true, canDrive: false, noDrive: 'no_agent' }] });
     const other = await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'] }, deps('ws-x', { agentName: 'claude', incarnationId: 'i' }));
@@ -183,6 +193,7 @@ describe('handChangeReporter', () => {
     expect(sent[0]).toEqual({ type: 'hands-changed', botId: BOT });
     expect(posted).toEqual([
       'You handed it #api (can type), a pane (can read), until 15:00.',
+      'You gave it more time with #api, a pane, until 15:00.',
       '#api is yours again: the agent in it changed.',
       'a pane is yours again: you took it back.',
     ]);

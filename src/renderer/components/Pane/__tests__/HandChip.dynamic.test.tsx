@@ -12,7 +12,7 @@ import HandChip, { FleetHandLine, HandRowMarker, HAND_DRIVE_COLOR, extendedUntil
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const BOT = { id: 'bot-0000000a', name: 'Release helper', role: 'lead', avatar: undefined, enabled: true, workspaceId: 'ws-bot' };
+let BOT = { id: 'bot-0000000a', name: 'Release helper', role: 'lead', avatar: undefined, enabled: true, workspaceId: 'ws-bot' };
 let grants: HandGrant[] = [];
 let botSubs: Array<() => void> = [];
 const takeBack = vi.fn(async () => ({ ok: true as const, ended: 1 }));
@@ -26,6 +26,11 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  // The card's 30 min more is capped a day from now: a fixed clock keeps
+  // the fixture's end time inside that range on every run date.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 9, 12, 0));
+  BOT = { ...BOT, name: 'Release helper' };
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -46,6 +51,7 @@ beforeEach(() => {
   } as unknown as BotHandPort);
 });
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   container.remove();
   setBotHandPort(null);
@@ -87,6 +93,28 @@ describe('HandChip', () => {
     expect(extend).toHaveBeenCalledWith({ grantId: 'g-1', until: expect.any(Number) });
     await act(async () => { action('take-back')!.click(); });
     expect(takeBack).toHaveBeenCalledWith({ ptyId: 'pty-1' });
+  });
+
+  it('a bot renamed while it holds the pane shows its new name', async () => {
+    await act(async () => { root.render(<HandChip ptyId="pty-1" />); });
+    await pushed([grant('drive')]);
+    expect(chip()?.title).toContain('Release helper');
+    BOT = { ...BOT, name: 'Ship captain' };
+    await pushed([grant('drive')]);
+    expect(chip()?.title).toBe('Ship captain can type here until 15:00');
+  });
+
+  it('the open card closes when the chip moves to another handed pane, and stays open for its own grant', async () => {
+    const two = (until: number): HandGrant => ({ ...grant('drive'), until, panes: [...grant('drive').panes, { ptyId: 'pty-2', level: 'watch', tag: 'w1-2', incarnationId: 'inc-2' }] });
+    await act(async () => { root.render(<HandChip ptyId="pty-1" />); });
+    await pushed([two(new Date(2026, 11, 9, 15, 0).getTime())]);
+    act(() => chip()!.click());
+    expect(document.body.querySelector('[data-hand-card]')).not.toBeNull();
+    // Same grant, new end time: still open.
+    await pushed([two(new Date(2026, 11, 9, 15, 30).getTime())]);
+    expect(document.body.querySelector('[data-hand-card]')).not.toBeNull();
+    await act(async () => { root.render(<HandChip ptyId="pty-2" />); });
+    expect(document.body.querySelector('[data-hand-card]')).toBeNull();
   });
 
   it('a read-only pane shows the marker with no card', async () => {

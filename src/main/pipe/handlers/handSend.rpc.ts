@@ -101,6 +101,7 @@ const NO_DRIVE_MESSAGE: Record<HandNoDrive, string> = {
   no_agent: 'a pane runs no agent, so it can be handed to read only',
   bypass: 'a pane\'s agent runs with its permission prompts bypassed, so it can be handed to read only',
   pointer: 'a pane\'s agent takes only wmux\'s own pointer line, so it can be handed to read only',
+  unchecked: 'wmux could not check how a pane\'s agent was started, so it can be handed to read only for now',
 };
 
 /** What main reads of a pane to hand it. `state` null: the agent state
@@ -146,13 +147,15 @@ export async function readHandPaneFacts(ptyId: string, deps: FactsDeps): Promise
 }
 
 /** Whether a pane may be handed at the Drive level (the dialog and grant
- *  apply this one rule). An agent whose bypass wmux cannot tell from its
- *  launch may be driven; the dialog says so. */
-export function handDriveVerdict(f: HandPaneFacts): { ok: true; bypassUnknown: boolean } | { ok: false; why: HandNoDrive } {
+ *  apply this one rule). A pane whose launch could not be read (the daemon
+ *  did not answer, or has no row for it) is not driven, as at send time;
+ *  Watch stays open. */
+export function handDriveVerdict(f: HandPaneFacts): { ok: true } | { ok: false; why: HandNoDrive } {
   if (!f.state?.agentName) return { ok: false, why: 'no_agent' };
   if (f.bypass === true) return { ok: false, why: 'bypass' };
+  if (f.bypass === 'unknown') return { ok: false, why: 'unchecked' };
   if (f.pointer) return { ok: false, why: 'pointer' };
-  return { ok: true, bypassUnknown: f.bypass === 'unknown' };
+  return { ok: true };
 }
 
 /** The dialog's question: what each listed pane of a workspace can be handed as. */
@@ -166,7 +169,7 @@ export async function checkFromWindow(raw: unknown, deps: FactsDeps): Promise<{ 
     const f = await readHandPaneFacts(ptyId, deps);
     const live = f.workspaceId === ws && f.state !== null;
     const drive = handDriveVerdict(f);
-    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? (drive.bypassUnknown ? { bypassUnknown: true } : {}) : { noDrive: drive.why }) };
+    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? {} : { noDrive: drive.why }) };
   }));
   return { ok: true, panes };
 }
@@ -265,12 +268,15 @@ const END_WORDS: Record<HandEndReason, string> = {
   bots_off: 'bots were turned off',
 };
 
-/** The centred line in the bot's 1:1 for a hand-off made or ended; null
- *  for a change that posts none (an extension, a logged send). Pure. */
+/** The centred line in the bot's 1:1 for a hand-off made, extended or
+ *  ended; null for a logged send, which posts none. Pure. */
 export function handLine(grant: HandGrant | null, change: HandChange, endedPanes: readonly HandedPane[]): string | null {
   if (change.kind === 'granted' && grant) {
     const panes = grant.panes.map((p) => `${paneName(p)} (${p.level === 'drive' ? 'can type' : 'can read'})`).join(', ');
     return `You handed it ${panes}, until ${clock(grant.until)}.`;
+  }
+  if (change.kind === 'extended' && grant) {
+    return `You gave it more time with ${grant.panes.map(paneName).join(', ')}, until ${clock(grant.until)}.`;
   }
   if (change.kind === 'ended') {
     const names = endedPanes.length > 0 ? endedPanes.map(paneName).join(', ') : 'the handed panes';
@@ -282,7 +288,7 @@ export function handLine(grant: HandGrant | null, change: HandChange, endedPanes
 /**
  * Told of every grant change: the window reads the grants again
  * (BOT_EVENT hands-changed) and a hand-off made or ended leaves a line in
- * the bot's 1:1. `known` remembers each grant's panes, so an end names them.
+ * the bot's 1:1, as does an extension. `known` remembers each grant's panes, so an end names them.
  */
 export function handChangeReporter(deps: { send: (payload: BotEventPayload) => void; post: (botId: string, line: string) => void }) {
   const known = new Map<string, HandedPane[]>();

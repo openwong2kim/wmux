@@ -13,7 +13,7 @@ const placeholders = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map(
 describe('hand.* copy', () => {
   it('has every duration and every reason Drive is not offered', () => {
     for (const d of HAND_DURATIONS) expect(KEYS).toContain(`hand.duration.${d}`);
-    for (const why of ['no_agent', 'bypass', 'pointer']) expect(KEYS).toContain(`hand.dialog.noDrive.${why}`);
+    for (const why of ['no_agent', 'bypass', 'pointer', 'unchecked']) expect(KEYS).toContain(`hand.dialog.noDrive.${why}`);
   });
   for (const [name, dict] of Object.entries({ ko, pl, zh }) as [string, Record<string, string>][]) {
     it(`${name}: every key, same placeholders as en`, () => {

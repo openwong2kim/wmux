@@ -138,6 +138,13 @@ export function HandCard({ grant, pane, bot, anchor, triggerRef, onClose, now = 
   );
 }
 
+/** "Release helper can type here until 15:00" (or "can read this pane"):
+ *  a handed pane's tooltip, and its part of a row's or card's accessible
+ *  name. Pure. */
+export function handTitle(held: { grant: HandGrant; pane: HandedPane; bot: HandBot | null }, t: (k: string, v?: Record<string, string | number>) => string): string {
+  return t(held.pane.level === 'drive' ? 'hand.card.drive' : 'hand.card.watch', { bot: held.bot?.name ?? t('hand.aBot'), time: handClock(held.grant.until) });
+}
+
 /** The state word and avatar a handed pane shows (shared with Fleet). */
 export function HandFace({ bot, level, t }: { bot: HandBot | null; level: HandedPane['level']; t: (k: string) => string }) {
   return (
@@ -161,8 +168,7 @@ export function HandRowMarker({ ptyId }: { ptyId: string | null | undefined }) {
   const t = useT();
   const held = handOfPty(useHandState(), ptyId);
   if (!held) return null;
-  const name = held.bot?.name ?? t('hand.aBot');
-  const title = t(held.pane.level === 'drive' ? 'hand.card.drive' : 'hand.card.watch', { bot: name, time: handClock(held.grant.until) });
+  const title = handTitle(held, t);
   return (
     <>
       <span className="flex-none text-[11px] text-[var(--text-muted)]">·</span>
@@ -180,7 +186,7 @@ export function FleetHandLine({ ptyIds }: { ptyIds: ReadonlyArray<string | null 
   const held = ptyIds.map((id) => handOfPty(hands, id)).find((h) => h !== null) ?? null;
   if (!held) return null;
   const name = held.bot?.name ?? t('hand.aBot');
-  const title = t(held.pane.level === 'drive' ? 'hand.card.drive' : 'hand.card.watch', { bot: name, time: handClock(held.grant.until) });
+  const title = handTitle(held, t);
   return (
     <span data-fleet-hand={held.pane.level} className="flex min-w-0 items-center gap-1" title={title}>
       <HandFace bot={held.bot} level={held.pane.level} t={t} />
@@ -195,11 +201,13 @@ export default function HandChip({ ptyId, readOnly = false }: { ptyId: string | 
   const held = handOfPty(hands, ptyId);
   const btnRef = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
-  // The card belongs to one hand-off: it goes when the pane is not handed.
-  useEffect(() => { if (!held) setAnchor(null); }, [held]);
+  // The card belongs to one hand-off of one pane: it goes when the pane is
+  // not handed, or the chip now shows another pane or grant (a tab switch).
+  // An update to the same grant (an extension, a send) keeps it open.
+  const identity = held ? `${ptyId}|${held.grant.grantId}` : null;
+  useEffect(() => { setAnchor(null); }, [identity]);
   if (!held || !ptyId) return null;
-  const name = held.bot?.name ?? t('hand.aBot');
-  const title = t(held.pane.level === 'drive' ? 'hand.card.drive' : 'hand.card.watch', { bot: name, time: handClock(held.grant.until) });
+  const title = handTitle(held, t);
   const face = <HandFace bot={held.bot} level={held.pane.level} t={t} />;
   return (
     <span

@@ -1,5 +1,6 @@
 // Adapted from MonoCode (hardbeat920/monocode@6bd432ca, src/app/shell/Sidebar.tsx), MIT License, Copyright (c) 2026 Nick
-import { HandRowMarker } from '../Pane/HandChip';
+import { HandRowMarker, handTitle } from '../Pane/HandChip';
+import { handOfPty, useHandState } from '../Bots/botHands';
 import { Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
@@ -417,6 +418,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
   // Named resource leases each pane holds or waits for (shared/leases); a
   // projected host row store has none.
   const leasesByPty = useRowStore((s) => s.leasesByPty) ?? NO_LEASES;
+  const hands = useHandState();
   // Browser mirror (wmux web /app): a stashed row cannot be brought back from here.
   const readOnly = useRowStore((s) => s.readOnly);
   // 2026-09-27 — this workspace's tasks, filed under the requesting pane.
@@ -500,6 +502,9 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
               : undefined;
             const rowLeases = paneLeasesOf(leasesByPty, [row.ptyId]);
             const leaseAria = leaseTitle(rowLeases);
+            // The bot holding the pane and until when: HandRowMarker's words.
+            const handed = handOfPty(hands, row.ptyId);
+            const handAria = handed ? handTitle(handed, t) : undefined;
             const elapsedMs = row.ptyId && (!row.remote || hostView) ? fleetIdleForMs(row.ptyId, stampCtx) : undefined;
             const elapsed = elapsedMs !== undefined && elapsedMs >= IDLE_SHOW_AFTER_MS ? formatIdle(elapsedMs) : undefined;
             const agentLabel = row.agentName || t('surface.terminal');
@@ -512,7 +517,7 @@ function WorkspaceAgentRoster({ workspaceId, pulsingPaneId, taskIds, renderTask,
               ? (exited ? t('roster.recoverAction') : t('roster.unstashAction'))
               : undefined;
             const stashedAgo = row.stashedAt ? timeAgo(row.stashedAt) : undefined;
-            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, treePaused ? t('paneTree.label') : stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, leaseAria, stashedAgo, detail, verb]
+            const rowAriaLabel = [row.ptyId && unseenByPtyId[row.ptyId] ? t('sidebar.changedSinceSeen') : undefined, primary, row.coordinator ? t('company.ceo') : undefined, agentLabel !== primary ? agentLabel : undefined, secondary, treePaused ? t('paneTree.label') : stuck ? t('agentStall.label') : undefined, unverifiableLabel ?? statusLabel, subagentLabel, elapsed, leaseAria, handAria, stashedAgo, detail, verb]
               .filter(Boolean)
               .join(', ');
             const rowTaskIds = firstRowOfPane.get(row.paneId) === index ? taskSplit.byPane.get(row.paneId) : undefined;

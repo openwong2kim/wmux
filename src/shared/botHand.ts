@@ -115,18 +115,16 @@ export const BOT_HAND_IPC = {
 } as const;
 
 /** Why a pane cannot be handed at the Drive level. */
-export type HandNoDrive = 'no_agent' | 'bypass' | 'pointer';
+export type HandNoDrive = 'no_agent' | 'bypass' | 'pointer' | 'unchecked';
 
 /** One pane's answer to `check`, from main (the dialog shows it; `grant`
- *  applies the same rule). `bypassUnknown`: wmux cannot tell from the
- *  agent's launch whether its permission prompts are bypassed. */
+ *  applies the same rule). */
 export interface HandPaneCheck {
   ptyId: string;
   /** Live in the asked workspace, with its agent state read. */
   live: boolean;
   canDrive: boolean;
   noDrive?: HandNoDrive;
-  bypassUnknown?: boolean;
 }
 
 /** The end times the dialog offers, by level (`tonight` is 23:59 local). */

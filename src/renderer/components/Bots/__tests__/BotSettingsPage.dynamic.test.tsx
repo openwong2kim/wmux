@@ -234,6 +234,8 @@ describe('BotSettingsPage', () => {
     expect(canDo).toEqual([en['botsPage.canDo.myHermesTalk'], en['botsPage.canDo.myHermesTools']]);
     expect(canDo).not.toContain(en['botsPage.canDo.fanout']);
     expect(q('[data-cannot-do]')?.textContent).toBe(en['botsPage.canDo.myHermesCannot']);
+    // It can still be handed panes: their row sits under What it can do.
+    expect(q('[data-bot-settings-section="canDo"] [data-bot-settings-row="handed"]')).not.toBeNull();
     // No worker figures anywhere: it starts no wmux workers.
     expect(q('.wmux-bot-settings-strip')?.textContent).not.toMatch(/Worker/);
     expect(q('[data-bots-today-line="workerTime"]')).toBeNull();

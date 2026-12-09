@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Hand to bot…: lists the workspace's terminal panes, offers Drive only
 // where main says the pane can take a typed message, shortens the default
-// end time when Drive is picked, warns where bypass can't be told, and
+// end time when Drive is picked, says what Drive means, and
 // sends the grant with each pane's level and tag.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -28,14 +28,16 @@ const grant = vi.fn(async () => ({ ok: true as const, grant: {} as never }));
 let container: HTMLDivElement;
 let root: Root;
 const NOW = new Date(2026, 11, 9, 12, 0).getTime();
+let clockNow = NOW;
 
 beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   held = [];
+  clockNow = NOW;
   checks = [
-    { ptyId: 'pty-api', live: true, canDrive: true, bypassUnknown: true },
+    { ptyId: 'pty-api', live: true, canDrive: true },
     { ptyId: 'pty-sh', live: true, canDrive: false, noDrive: 'no_agent' },
   ];
   useStore.setState({ workspaces: [WS], paneLabel: {}, surfaceAgent: {} } as never);
@@ -54,7 +56,7 @@ const q = <T extends Element>(sel: string) => document.body.querySelector(sel) a
 
 async function open(ptyId?: string) {
   await act(async () => {
-    root.render(<HandDialog target={{ workspaceId: 'ws-dev', ...(ptyId ? { ptyId } : {}) }} onClose={() => undefined} now={() => NOW} />);
+    root.render(<HandDialog target={{ workspaceId: 'ws-dev', ...(ptyId ? { ptyId } : {}) }} onClose={() => undefined} now={() => clockNow} />);
     await new Promise((r) => setTimeout(r, 0));
   });
 }
@@ -83,12 +85,11 @@ describe('HandDialog', () => {
     expect(drive.textContent).toBe('Drive (no agent)');
   });
 
-  it('Drive shortens the default to 30 minutes and shows both warnings; the grant carries levels and tags', async () => {
+  it('Drive shortens the default to 30 minutes and shows the Drive line; the grant carries levels and tags', async () => {
     await open('pty-api');
     change(q<HTMLSelectElement>('[data-hand-pane-level="pty-api"]')!, 'drive');
     expect(q<HTMLSelectElement>('[data-hand-until]')?.value).toBe('30m');
     expect(q('[data-hand-drive-warning]')).not.toBeNull();
-    expect(q('[data-hand-bypass-warning]')).not.toBeNull();
     await act(async () => { q<HTMLButtonElement>('[data-hand-submit]')!.click(); });
     expect(grant).toHaveBeenCalledWith({
       botId: BOT.id,
@@ -117,6 +118,24 @@ describe('HandDialog from a pane another bot holds', () => {
     change(q<HTMLInputElement>('[data-hand-pane-pick="pty-sh"]')!);
     await act(async () => { q<HTMLButtonElement>('[data-hand-submit]')!.click(); });
     expect(grant).toHaveBeenCalledWith(expect.objectContaining({ panes: [{ ptyId: 'pty-sh', level: 'watch', tag: 'w1-2' }] }));
+  });
+});
+
+describe('HandDialog timing and tabs', () => {
+  it('counts the end time from when Hand over is pressed', async () => {
+    await open('pty-api');
+    clockNow = NOW + 10 * 60_000;
+    await act(async () => { q<HTMLButtonElement>('[data-hand-submit]')!.click(); });
+    expect(grant).toHaveBeenCalledWith(expect.objectContaining({ until: NOW + 10 * 60_000 + 2 * 3_600_000 }));
+  });
+
+  it('opened from a background terminal tab of a split pane, it offers that tab', async () => {
+    const split = { ...leaf(1, 'pty-api'), surfaces: [{ id: 's-1', ptyId: 'pty-api', title: 'zsh', shell: 'zsh', cwd: '/repo', surfaceType: 'terminal' }, { id: 's-1b', ptyId: 'pty-b', title: 'zsh', shell: 'zsh', cwd: '/repo', surfaceType: 'terminal' }] };
+    useStore.setState({ workspaces: [{ ...WS, rootPane: split }] } as never);
+    checks = [{ ptyId: 'pty-b', live: true, canDrive: true }];
+    await open('pty-b');
+    expect(q<HTMLInputElement>('[data-hand-pane-pick="pty-b"]')?.checked).toBe(true);
+    expect(q('[data-hand-pane-pick="pty-api"]')).toBeNull();
   });
 });
 
