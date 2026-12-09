@@ -28,6 +28,7 @@ const at = (row: number, col: number, text: string): string => `\x1b[${row};${co
 describe.skipIf(skip)('a screen checkpoint in a real session', () => {
   let cwd: string;
   let prevEngine: string | undefined;
+  let shellPid: number | undefined;
   const mgr = new DaemonSessionManager();
 
   beforeAll(() => {
@@ -35,11 +36,14 @@ describe.skipIf(skip)('a screen checkpoint in a real session', () => {
     process.env.WMUX_TERMINAL_CORE = 'rust';
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-cp-'));
   });
-  afterAll(() => {
+  afterAll(async () => {
     mgr.disposeAll();
     if (prevEngine === undefined) delete process.env.WMUX_TERMINAL_CORE;
     else process.env.WMUX_TERMINAL_CORE = prevEngine;
-    // The killed shell can still be writing in its folder (a shell history file): retry the removal.
+    // Remove the folder only once the shell has exited: until then it can
+    // still write into it (it has no history file, but nothing else may race).
+    const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    if (shellPid !== undefined) await waitFor(() => !alive(shellPid as number), 10_000).catch(() => undefined);
     fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
@@ -47,10 +51,12 @@ describe.skipIf(skip)('a screen checkpoint in a real session', () => {
     const id = 'cp-session';
     await mgr.createSessionAsync({
       id, cmd: SHELL, cwd, cols: COLS, rows: ROWS,
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: cwd, PS1: '$ ', TERM: 'xterm-256color', LC_ALL: 'C' },
+      // No history file: the shell killed at teardown writes nothing on exit.
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: cwd, PS1: '$ ', TERM: 'xterm-256color', LC_ALL: 'C', HISTFILE: '/dev/null', HISTSIZE: '0' },
     });
     const managed = mgr.getSession(id);
     if (!managed) throw new Error('no session');
+    if (typeof managed.meta.pid === 'number') shellPid = managed.meta.pid;
     const capacity = managed.ringBuffer.totalCapacity;
 
     fs.writeFileSync(path.join(cwd, 'frame'), '\x1b[?1049h\x1b[2J'
