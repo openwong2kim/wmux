@@ -81,7 +81,7 @@ export const BOT_RECIPES: readonly BotRecipe[] = [
   recipe('githubWeek', ['github'], ['status-brief']),
   recipe('prReview', ['github'], ['pr-review-checklist']),
   recipe('securityReview', ['github'], ['security-checklist']),
-  recipe('releaseReadiness', ['github'], ['release-readiness']),
+  recipe('releaseReadiness', ['github'], ['release-readiness', 'ci-failure-triage']),
   recipe('releaseNotes', ['github'], ['release-notes-style']),
   recipe('issueTriage', ['github'], ['issue-triage']),
   recipe('docsUpkeep', ['github']),

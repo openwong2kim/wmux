@@ -1,4 +1,5 @@
 // Adapted from stablyai/orca@0d01757c8 (src/main/bots/bot-template-skills/*.ts), MIT
+// Adapted from stablyai/orca@a8436532 (src/main/bots/bot-template-skills/ci-failure-triage.ts), MIT
 //
 // ─── Template skills — SKILL.md text that comes with a recipe ──────────────
 //
@@ -22,6 +23,7 @@ export const BOT_TEMPLATE_SKILL_NAMES = [
   'incident-timeline',
   'spec-format',
   'status-brief',
+  'ci-failure-triage',
 ] as const;
 
 export type BotTemplateSkillName = (typeof BOT_TEMPLATE_SKILL_NAMES)[number];
@@ -284,5 +286,35 @@ A brief is read in a minute. Keep it short; list items one by one only where you
 - Links instead of descriptions. Numbers instead of adjectives.
 - Leave out anything that did not change in the period.
 - If nothing changed, say so in one line.
+`,
+
+  'ci-failure-triage': `---
+name: ci-failure-triage
+description: Tell a flaky check from a real failure or broken infrastructure, and find the change that started it.
+version: 1.0.0
+---
+
+# Triaging a failed check
+
+## Sort it first
+
+- **Real failure:** the same test fails the same way on retry, and the failure points at code in the change.
+- **Flaky:** it passes on retry with no code change, or fails on unrelated changes too. Look at the last runs of the same check on other branches.
+- **Infrastructure:** the runner, network, cache, package registry or a timeout before any test ran. The log ends early or names a service, not the code.
+
+## For a real failure
+
+1. Read the first error, not the last. Later errors are often its echo.
+2. Find the commit that started it: the first failing run after a passing one on the same branch.
+3. Name the file and line and say why the change broke it.
+
+## For a flaky check
+
+- Keep a list: check name, test name, how many of the last runs failed, the error line.
+- Flag a test that fails more than about one run in ten.
+
+## Report
+
+One line per check: name, kind (real, flaky, infrastructure), the cause or the evidence, and the next step. Draft any fix or re-run request in the chat; do not push, re-run or comment anywhere yourself.
 `,
 };
