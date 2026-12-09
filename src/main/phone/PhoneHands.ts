@@ -28,18 +28,20 @@ function defaultPorts(): PhoneHandPorts {
   };
 }
 
-/** The sidebar with each handed pane's `hand`. A pane whose bot cannot be
- *  named is shown as "a bot"; a failure to read the grants leaves the
- *  sidebar as it was. */
+/** The sidebar with each handed pane's `hand`, from main's grants only: a
+ *  `hand` the renderer's snapshot carried is dropped first. A pane whose
+ *  bot cannot be named is shown as "a bot"; a failure to read the grants
+ *  shows no hand at all. */
 export function withPhoneHands(sidebar: PhoneSidebarSnapshot, ports: PhoneHandPorts = defaultPorts()): PhoneSidebarSnapshot {
+  const bare: PhoneSidebarSnapshot = { ...sidebar, panes: sidebar.panes.map(({ hand: _hand, ...pane }) => pane) };
   let grants: HandGrant[];
   try {
     grants = ports.grants();
   } catch (err) {
     console.warn(`[phone] hand-offs left out: ${String(err)}`);
-    return sidebar;
+    return bare;
   }
-  if (grants.length === 0) return sidebar;
+  if (grants.length === 0) return bare;
   const byPty = new Map<string, { botName: string; level: 'watch' | 'drive'; until: number }>();
   for (const g of grants) {
     let name: string | null = null;
@@ -48,11 +50,12 @@ export function withPhoneHands(sidebar: PhoneSidebarSnapshot, ports: PhoneHandPo
     } catch {
       name = null;
     }
-    for (const p of g.panes) byPty.set(p.ptyId, { botName: (name ?? 'a bot').slice(0, 64), level: p.level, until: g.until });
+    const botName = (name?.trim() || 'a bot').slice(0, 64);
+    for (const p of g.panes) byPty.set(p.ptyId, { botName, level: p.level, until: g.until });
   }
   return {
-    ...sidebar,
-    panes: sidebar.panes.map((pane) => {
+    ...bare,
+    panes: bare.panes.map((pane) => {
       const hand = byPty.get(pane.ptyId);
       return hand ? { ...pane, hand } : pane;
     }),
@@ -62,6 +65,7 @@ export function withPhoneHands(sidebar: PhoneSidebarSnapshot, ports: PhoneHandPo
 /** The phone's Take back for one pane; null for any other command. */
 export function handlePhoneHandCommand(command: string, payload: Record<string, unknown>, ports: PhoneHandPorts = defaultPorts()): PhoneHandTakeBackReply | null {
   if (command !== PHONE_HAND_TAKE_BACK_COMMAND) return null;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { invalid: true };
   // The pane, and nothing else: no grant id, no bot, no time or level.
   const keys = Object.keys(payload).filter((k) => k !== 'deviceId');
   if (keys.length !== 1 || keys[0] !== 'ptyId' || !isSidebarId(payload.ptyId)) return { invalid: true };

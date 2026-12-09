@@ -41,8 +41,15 @@ describe('the sidebar hand field', () => {
     expect(drops).toContain('pane.hand');
   });
 
-  it('leaves the sidebar as it was when the grants cannot be read', () => {
-    expect(withPhoneHands(sidebar, ports({ grants: () => { throw new Error('x'); } }))).toBe(sidebar);
+  it('shows only main\'s grants: a hand the renderer\'s snapshot carried is dropped, also when the grants cannot be read', () => {
+    const spoofed: PhoneSidebarSnapshot = { ...sidebar, panes: [{ ptyId: 'pty-2', workspaceId: 'ws-1', hand: { botName: 'Fake', level: 'drive', until: UNTIL } }] };
+    expect(withPhoneHands(spoofed, ports()).panes[0].hand).toBeUndefined();
+    expect(withPhoneHands(spoofed, ports({ grants: () => [] })).panes[0].hand).toBeUndefined();
+    expect(withPhoneHands(spoofed, ports({ grants: () => { throw new Error('x'); } })).panes[0].hand).toBeUndefined();
+  });
+
+  it('a bot with a blank name is shown as "a bot"', () => {
+    expect(withPhoneHands(sidebar, ports({ botName: () => '  ' })).panes[0].hand?.botName).toBe('a bot');
   });
 });
 
@@ -60,6 +67,7 @@ describe('the phone\'s Take back command', () => {
     }
     expect(p.takeBackPane).not.toHaveBeenCalled();
     expect(handlePhoneHandCommand('workspaces.list', { ptyId: 'pty-1' }, p)).toBeNull();
+    expect(handlePhoneHandCommand(PHONE_HAND_TAKE_BACK_COMMAND, null as never, p)).toEqual({ invalid: true });
   });
 
   it('the route body and main\'s reply are held to their shapes', () => {

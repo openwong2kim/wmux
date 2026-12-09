@@ -3125,11 +3125,15 @@ export class WebTerminalServer {
     const handTakeBackRoute = req.method === 'POST' ? HAND_TAKE_BACK_ROUTE.exec(p) : null;
     if (handTakeBackRoute) {
       if (!this.mayInput(principal)) return this.refuseInput(res, principal, 'Taking a pane back from a bot requires input permission');
-      this.readJsonBody(req,res,(body: unknown) => {
-        // The grant is read again once the body is in: a revoke in between refuses.
-        if (!this.mayInput(principal)) return this.refuseInput(res, principal, 'Taking a pane back from a bot requires input permission');
-        void handTakeBackResponse(handTakeBackRoute[1], body, this.availableDesktop()).then(r => this.json(res,r.status,r.body,{'Cache-Control':'no-store'}));
-      });
+      this.readJsonBody(req,res,(body: unknown) => void (async () => {
+        // The credential is checked again once the body is in, as the same
+        // caller still allowed to type: a revoke or unpair in between refuses.
+        const now = await this.authenticate(req,url,false).catch(() => ({ok:false as const}));
+        if (!now.ok || !sameCaller(principal, now.principal)) return this.json(res,401,{error:'authorization-expired'},{'Cache-Control':'no-store'});
+        if (!this.mayInput(now.principal)) return this.refuseInput(res, now.principal, 'Taking a pane back from a bot requires input permission');
+        const r = await handTakeBackResponse(handTakeBackRoute[1], body, this.availableDesktop());
+        this.json(res,r.status,r.body,{'Cache-Control':'no-store'});
+      })());
       return;
     }
     if (p.startsWith('/api/sessions/')) {

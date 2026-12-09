@@ -455,6 +455,8 @@ describe('factory phone routes', () => {
     it('a caller that may type takes the pane back; a view-only pairing and a read-only server are refused and nothing ends', async () => {
       const r = await start({ announce: ['workspaces.handTakeBack'] });
       expect(await r.post(route, {}, 'Bearer d3.s3')).toMatchObject({ status: 403, body: { error: 'read-only: this device was paired without permission to type' } });
+      // Revoked while its body was read: the second credential check refuses.
+      expect(await r.post(route, {}, 'Bearer d5.s5')).toMatchObject({ status: 401, body: { error: 'authorization-expired' } });
       expect(takeBackPane).not.toHaveBeenCalled();
       expect(await r.post(route, {}, 'Bearer d1.s1')).toMatchObject({ status: 200, cache: 'no-store', body: { ended: 1 } });
       expect(takeBackPane).toHaveBeenCalledWith('pty-1');
