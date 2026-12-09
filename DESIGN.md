@@ -1052,11 +1052,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   **Planned**, then the folded **Snoozed**, **Stale** and **Closed** (done
   and cancelled). A group header is 12px/500 `--text-sub` with its count
   muted; a folded one is a chevron toggle. An item sits in one group only:
-  closed in Closed, snoozed in Snoozed, stale in Stale, else by status;
+  closed in Closed, snoozed in Snoozed, then an open item whose worker's
+  pane waits (its task's worker at a usage limit or on its provider, read
+  from the panes' own state, never stored) in Waiting, stale in Stale,
+  else by status;
   empty groups are not drawn. Each group shows five rows, then a muted
   "Show N more". A row is the title in 13px. In a status group a second
   11px muted line shows only what the group name doesn't say: what a
-  Waiting row waits on. In the folded groups, which mix states, the line
+  Waiting row waits on, or for a held worker "usage limit until <clock>"
+  ("usage limit" before a reset is known) or "provider"; its detail reads
+  "Waiting · …" the same way. It returns to its group when the pane's wait
+  ends. In the folded groups, which mix states, the line
   is the status word, "· what it waits on", and on a stale row "· No
   change in N days", the days it has sat (stale after 5, 15 for Planned).
   Colour sits on the status word only (Needs you in the needs-you text,

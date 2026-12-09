@@ -69,12 +69,12 @@ const click = async (sel: string) => {
   await flush();
 };
 
-async function openChat(opts: { groups?: () => Promise<unknown>; open?: boolean } = {}): Promise<void> {
+async function openChat(opts: { groups?: () => Promise<unknown>; open?: boolean; tasks?: FactoryBotRow['tasks'] } = {}): Promise<void> {
   const bot: BotProfile = {
     version: 1, id: LEAD, workspaceId: 'w1', role: 'lead', name: 'Lead', engine: { kind: 'claude-sdk' }, triggers: [],
     budget: DEFAULT_BOT_BUDGETS.lead, enabled: true, createdAt: 2, updatedAt: 2,
   };
-  const bots: FactoryBotRow[] = [{ bot, status: { botId: LEAD, presence: 'idle', queueDepth: 0, budgetLeft: { turnsHour: 5, turnsDay: 30, workerHoursDay: 4 } } }];
+  const bots: FactoryBotRow[] = [{ bot, status: { botId: LEAD, presence: 'idle', queueDepth: 0, budgetLeft: { turnsHour: 5, turnsDay: 30, workerHoursDay: 4 } }, ...(opts.tasks ? { tasks: opts.tasks } : {}) }];
   setFactoryBotPort({ available: true, list: async () => bots, subscribe: () => () => undefined, act: async () => ({ ok: true }) } as FactoryBotPort);
   setBotGroupPort({ available: true, list: opts.groups ?? (async () => ({ ok: true, groups: [] })) } as unknown as BotGroupPort);
   setRoomsApiForTests({
@@ -391,4 +391,25 @@ it("an Inbox ask for a group chat's card waits for the groups before choosing th
   await flush();
   expect(useStore.getState().botsOpenAsk).toBeNull();
   expect(q('[data-bots-chat="group:grp-000000a1"]')).not.toBeNull();
+});
+
+it("an item whose worker's pane hit a usage limit reads Waiting with the reset, and goes back when it lifts", async () => {
+  items = [item(1, 'working', { links: [{ kind: 'task', id: 't1' }] }), item(2, 'working')];
+  await openChat({ tasks: [{ taskId: 't1', taskWorkspaceId: 'wk', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Fix', status: 'in_progress', stage: 'working' } as never] });
+  const worker = { ...ws('wk', 'worker'), rootPane: { ...leaf('wk'), surfaces: [{ id: 's1', ptyId: 'pty-w', title: 'w' }], activeSurfaceId: 's1' } } as unknown as Workspace;
+  const resetsAt = new Date(2026, 11, 9, 14, 0).getTime();
+  act(() => useStore.setState((st) => ({ workspaces: [...st.workspaces, worker], usageLimits: { 'pty-w': { ptyId: 'pty-w', provider: 'claude', detectedAt: 1, resetsAt, source: 'hook' } } }) as never));
+  await click('[data-bots-work-open]');
+  expect(q('[data-bots-work-group="waiting"] [data-bots-work-item="1"]')!.textContent).toMatch(/^Item 1usage limit until /);
+  expect(q('[data-bots-work-group="working"] [data-bots-work-item="2"]')).not.toBeNull();
+  await click('[data-bots-work-item="1"]');
+  expect(q('[data-bots-work-detail] [data-bots-work-held="limit"]')!.textContent).toBe('Waiting');
+  await click('[data-bots-work-back]');
+  // A provider wait reads so; the limit lifting puts it back in progress.
+  act(() => useStore.setState({ usageLimits: {}, providerWaits: { 'pty-w': {} } } as never));
+  await flush();
+  expect(q('[data-bots-work-item="1"]')!.textContent).toBe('Item 1provider');
+  act(() => useStore.setState({ providerWaits: {} } as never));
+  await flush();
+  expect(q('[data-bots-work-group="working"] [data-bots-work-item="1"]')).not.toBeNull();
 });

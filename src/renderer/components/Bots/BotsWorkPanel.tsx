@@ -16,14 +16,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
 import { WORK_ITEM_LIMITS, type OwnerWorkItemFailure, type OwnerWorkItemsResult, type WorkItemEvent, type WorkItemLinkView, type WorkItemStatus, type WorkItemView } from '../../../shared/botWorkItem';
 import { inboxKey, type InboxRow } from '../../../shared/inbox';
+import type { BotTaskView } from '../../../shared/botTask';
+import { formatResetClock } from '../../../shared/usageLimit';
 import { getLocale } from '../../i18n';
+import { useStore } from '../../stores';
+import { collectWorkspaceTerminalSurfaces } from '../../utils/paneTraversal';
 import { FOCUS_RING } from '../focusRing';
 import { IconChevron, IconChevronDir, IconX } from '../icons';
 import Button from '../ui/Button';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import { InlineConfirm } from './InlineConfirm';
 import {
-  FOLDED_WORK_GROUPS, NO_SNOOZE_STATE, groupWorkItems, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays,
+  FOLDED_WORK_GROUPS, NO_SNOOZE_STATE, groupWorkItems, itemPaneWaits, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays,
+  type PaneWait,
   type WorkGroupKey, type WorkSnoozeState,
 } from './botWorkModel';
 
@@ -51,6 +56,37 @@ function statusTone(status: WorkItemStatus): string {
 
 function StatusWord({ status, t }: { status: WorkItemStatus; t: T }) {
   return <span data-bots-work-status={status} className={statusTone(status)}>{t(`botsPage.items.status.${STATUS_KEY[status]}`)}</span>;
+}
+
+/** The items whose worker's pane waits on a usage limit or its provider,
+ *  from the panes' state the renderer already holds (no read of its own). */
+function useHeldItems(items: readonly WorkItemView[] | null, tasks: readonly BotTaskView[] | undefined): ReadonlyMap<number, PaneWait> {
+  const workspaces = useStore((s) => s.workspaces);
+  const limits = useStore((s) => s.usageLimits);
+  const waits = useStore((s) => s.providerWaits);
+  return useMemo(() => {
+    if (!items || !tasks?.length) return new Map<number, PaneWait>();
+    const panesOf = (id: string): string[] => {
+      const ws = workspaces.find((w) => w.id === id);
+      return ws ? collectWorkspaceTerminalSurfaces(ws).map((sf) => sf.ptyId).filter(Boolean) : [];
+    };
+    return itemPaneWaits(items, tasks, panesOf, limits, waits);
+  }, [items, tasks, workspaces, limits, waits]);
+}
+
+/** A held worker's reason: "usage limit until 14:00", "usage limit" (no
+ *  reset known yet) or "provider". */
+function paneWaitText(wait: PaneWait, t: T): string {
+  if (wait.kind === 'provider') return t('botsPage.items.waitProvider');
+  return wait.resetsAt !== undefined
+    ? t('botsPage.items.waitLimitUntil', { clock: formatResetClock(wait.resetsAt, Date.now(), getLocale()) })
+    : t('botsPage.items.waitLimit');
+}
+
+/** The status line's head: a held worker's item reads Waiting, with why. */
+function StatusHead({ item, held, t }: { item: WorkItemView; held: PaneWait | undefined; t: T }) {
+  if (!held) return <StatusWord status={item.status} t={t} />;
+  return <><span data-bots-work-status="waiting" data-bots-work-held={held.kind}>{t('botsPage.items.status.waiting')}</span><span className="truncate">{`· ${paneWaitText(held, t)}`}</span></>;
 }
 
 const shortTime = (at: number): string =>
@@ -108,8 +144,10 @@ function failureText(code: OwnerWorkItemFailure['code'], t: T): string {
   return t('botsPage.items.failed');
 }
 
-export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, itemAsk, style }: {
+export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, itemAsk, style, tasks }: {
   botId: string;
+  /** The bot's tasks: an item's task names the worker whose pane may hold it. */
+  tasks?: readonly BotTaskView[];
   workspaceId: string;
   /** The bot's name. */
   name: string;
@@ -125,6 +163,7 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
   style?: React.CSSProperties;
 }): React.ReactElement {
   const work = useWorkItems(botId, workspaceId);
+  const held = useHeldItems(work.items, tasks);
   const [openN, setOpenN] = useState<number | null>(itemAsk?.n ?? null);
   // An asked item is held until a list read after the ask answers: the
   // list shown may predate it.
@@ -189,6 +228,7 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
           <WorkItemDetail
             key={open.n}
             item={open}
+            {...(held.has(open.n) ? { held: held.get(open.n) } : {})}
             botId={botId}
             workspaceId={workspaceId}
             name={name}
@@ -200,7 +240,7 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
             onOpenAsk={onOpenAsk}
           />
         ) : (
-          <WorkList items={work.items} failed={work.failed} snoozed={work.snooze.snoozed} name={name} t={t} readOnly={readOnly} botId={botId} workspaceId={workspaceId} work={work} onNote={setNote} onOpen={show} unfolded={unfolded} setUnfolded={setUnfolded} expanded={expanded} setExpanded={setExpanded} />
+          <WorkList items={work.items} held={held} failed={work.failed} snoozed={work.snooze.snoozed} name={name} t={t} readOnly={readOnly} botId={botId} workspaceId={workspaceId} work={work} onNote={setNote} onOpen={show} unfolded={unfolded} setUnfolded={setUnfolded} expanded={expanded} setExpanded={setExpanded} />
         )}
       </div>
     </aside>
@@ -211,8 +251,9 @@ type Work = ReturnType<typeof useWorkItems>;
 
 type GroupSet = ReadonlySet<WorkGroupKey>;
 
-function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceId, work, onNote, onOpen, unfolded, setUnfolded, expanded, setExpanded }: {
+function WorkList({ items, held, failed, snoozed, name, t, readOnly, botId, workspaceId, work, onNote, onOpen, unfolded, setUnfolded, expanded, setExpanded }: {
   items: WorkItemView[] | null;
+  held: ReadonlyMap<number, PaneWait>;
   failed: boolean;
   snoozed: ReadonlySet<number>;
   name: string;
@@ -230,7 +271,7 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const groups = useMemo(() => (items ? groupWorkItems(items, snoozed) : []), [items, snoozed]);
+  const groups = useMemo(() => (items ? groupWorkItems(items, snoozed, held) : []), [items, snoozed, held]);
   if (!items) {
     return <p data-bots-work-empty className="wmux-bots-work-muted">{failed ? t('botsPage.items.loadFailed') : t('botsPage.items.loading')}</p>;
   }
@@ -305,7 +346,10 @@ function WorkList({ items, failed, snoozed, name, t, readOnly, botId, workspaceI
                   <li key={item.n}>
                     <button type="button" data-bots-work-item={item.n} onClick={() => onOpen(item.n)} className={`wmux-bots-work-row ${FOCUS_RING}`}>
                       <span className="block truncate text-[13px] text-[var(--text-main)]">{item.title}</span>
-                      {mixed ? (
+                      {held.has(item.n) ? (
+                        // Held by its worker's pane: in Waiting, the reason alone.
+                        <span className="wmux-bots-items-meta"><span className="truncate" data-bots-work-held={held.get(item.n)!.kind}>{paneWaitText(held.get(item.n)!, t)}</span></span>
+                      ) : mixed ? (
                         <span className="wmux-bots-items-meta">
                           <StatusWord status={item.status} t={t} />
                           {item.status === 'waiting' && item.waitingOn && <span className="truncate">{`· ${item.waitingOn}`}</span>}
@@ -349,8 +393,9 @@ function eventText(e: WorkItemEvent, t: T): string {
   }
 }
 
-function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, work, onNote, onOpenAsk }: {
+function WorkItemDetail({ item, held, botId, workspaceId, name, t, readOnly, snooze, work, onNote, onOpenAsk }: {
   item: WorkItemView;
+  held?: PaneWait;
   botId: string;
   workspaceId: string;
   name: string;
@@ -411,7 +456,7 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
     <div data-bots-work-detail={item.n} className="wmux-bots-work-detail">
       <h3 className="text-[14px] font-[var(--title-weight,500)] text-[var(--text-main)]">{item.title}</h3>
       <p className="wmux-bots-items-meta is-detail">
-        <StatusWord status={item.status} t={t} />
+        <StatusHead item={item} held={held} t={t} />
         {item.status === 'waiting' && item.waitingOn && <span>{`· ${item.waitingOn}`}</span>}
         {snoozed && <span>{`· ${t('botsPage.items.group.snoozed')}`}</span>}
         {item.stale && <span>{`· ${t('botsPage.items.staleFor', { count: workIdleDays(item, Date.now()) })}`}</span>}
