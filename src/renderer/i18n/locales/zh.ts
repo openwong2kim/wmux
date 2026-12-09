@@ -760,6 +760,7 @@ export const zh = {
   'inbox.gone': "已不再需要你。",
   'inbox.note.todo': "在它等待的地方回答后，它会自动离开收件箱。",
   'inbox.note.notSnoozable': "这里只能暂缓机器人条目和任务。",
+  'inbox.snoozedUntil': "暂缓至 {time}",
   'inbox.bot': "机器人",
   'inbox.kind.routine': "未能启动",
   'inbox.kind.look': "建议",

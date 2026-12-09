@@ -387,8 +387,10 @@ navigates through it.
     the picks; Esc closes them. A bot row or an A2A task can be snoozed, a
     to-do included; a notification cannot, and says so. A snoozed row sits
     in a folded **Snoozed N** group at the end (a `ui-note` toggle with a
-    chevron, folded each visit) with Unsnooze under each row; it is not
-    counted, read or picked there. A snoozed to-do still counts on its
+    chevron, folded each visit) with Unsnooze under each row; its second
+    line says until when ("Snoozed until <time>" or "Snoozed until it
+    changes"), it has no unread dot, and it is not counted, read or picked
+    there. The choices and Unsnooze sit above the row's divider. A snoozed to-do still counts on its
     source's badge (the Bots rail): the snooze is the Inbox's only.
 
 ### PC switcher

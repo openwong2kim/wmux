@@ -413,6 +413,8 @@ describe('the Inbox', () => {
       act(() => { fold.click(); });
       expect(item('routine:w1:c9')).not.toBeNull();
       expect(item('a2a:t2')).not.toBeNull();
+      // Each says until when, without an unread dot.
+      expect(item('a2a:t2')?.querySelector('[data-inbox-work-item]')?.textContent).toBe('Snoozed until it changes');
       // Not counted in the header, and not pickable.
       expect(item('routine:w1:c9')?.querySelector('[data-inbox-pick]')).toBeNull();
       act(() => { item('routine:w1:c9')!.querySelector<HTMLButtonElement>('[data-inbox-unsnooze]')!.click(); });

@@ -1154,6 +1154,7 @@ export const pl = {
   'inbox.gone': "Już nie wymaga ciebie.",
   'inbox.note.todo': "Odpowiedz tam, gdzie czeka; samo zniknie ze skrzynki.",
   'inbox.note.notSnoozable': "Odłożyć można tu tylko elementy botów i zadania.",
+  'inbox.snoozedUntil': "Odłożone do {time}",
   'inbox.bot': "Bot",
   'inbox.kind.routine': "Nie wystartowała",
   'inbox.kind.look': "Sugestia",

@@ -1194,6 +1194,7 @@ export const en = {
   'inbox.gone': "No longer needs you.",
   'inbox.note.todo': "Answer it where it waits; it leaves the inbox on its own.",
   'inbox.note.notSnoozable': "Only bot items and tasks can be snoozed here.",
+  'inbox.snoozedUntil': "Snoozed until {time}",
   'inbox.bot': "Bot",
   'inbox.kind.routine': "Couldn't start",
   'inbox.kind.look': "Suggestion",

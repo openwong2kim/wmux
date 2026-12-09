@@ -906,6 +906,7 @@ export const ko = {
   'inbox.gone': "이제 확인이 필요 없어요.",
   'inbox.note.todo': "기다리는 곳에서 답하면 수신함에서 저절로 빠져요.",
   'inbox.note.notSnoozable': "여기서는 봇 항목과 작업만 미룰 수 있어요.",
+  'inbox.snoozedUntil': "{time}까지 미룸",
   'inbox.bot': "봇",
   'inbox.kind.routine': "시작 못 함",
   'inbox.kind.look': "제안",

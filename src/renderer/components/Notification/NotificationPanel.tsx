@@ -491,7 +491,9 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           data-inbox-source={entry.source}
           {...(entry.gone ? { 'data-inbox-gone': '' } : {})}
           className={`${ROW_CLASS} ${dim ? 'opacity-60' : ''}`}
-          style={HAIRLINE}
+          // A row with its snooze choices or Unsnooze under it: the divider
+          // goes under those (the wrapper's), so they read as this row's.
+          style={snoozingKey === entry.key || entry.snoozed ? undefined : HAIRLINE}
           onClick={() => onEntryOpen?.(entry)}
           onKeyDown={(e) => {
             // Enter that confirms an IME candidate is not an open.
@@ -522,7 +524,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
                 <p data-inbox-work-item className="m-0 mt-0.5 truncate text-[11px] leading-4 text-[var(--text-muted)]" title={display.label}>{display.label}</p>
               )}
             </div>
-            {!entry.todo && !entry.read && !entry.gone && (
+            {!entry.todo && !entry.read && !entry.gone && !entry.snoozed && (
               <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-2 flex-shrink-0" {...tokenAttrs('accent', 'accent')} />
             )}
           </div>
@@ -530,7 +532,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       );
     }
     return (
-      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`}>
+      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`} style={entry.source !== 'notification' && (snoozingKey === entry.key || entry.snoozed) ? HAIRLINE : undefined}>
         {pickable && (
           // Out of the tab order: the row is the stop, and X picks it. The
           // wrapper places it over the row's icon (the box itself is
@@ -807,6 +809,12 @@ export default function NotificationPanel() {
 
   const inboxDisplay = useMemo(() => {
     const out: Record<string, InboxRowDisplay> = {};
+    // A snoozed row says until when, in place of its other line.
+    const snoozedLabel = (key: string): string | undefined => {
+      const until = inbox.marks[key]?.snoozeUntil;
+      if (until === undefined) return t('git.wt.snoozedUntilChange');
+      return t('inbox.snoozedUntil', { time: new Date(until).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
+    };
     for (const e of [...groups.todos, ...groups.news, ...groups.snoozed]) {
       if (e.source === 'bot') {
         const row = e.row;
@@ -817,17 +825,19 @@ export default function NotificationPanel() {
           ...(row.workItem ? { label: `#${row.workItem.n} ${row.workItem.title}` } : {}),
           ...(row.itemState ? { label: itemStateLabel(row.itemState, t) } : {}),
           ...(row.outside ? { outside: true } : {}),
+          ...(e.snoozed ? { label: snoozedLabel(e.key) } : {}),
         };
       } else if (e.source === 'a2a') {
         const to = e.task.metadata.to;
         out[e.key] = {
           title: `${to.displayName || to.name} · ${t('inbox.kind.task')}`,
           body: e.gone ? t('inbox.gone') : a2aQuestion(e.task) || e.task.metadata.title,
+          ...(e.snoozed ? { label: snoozedLabel(e.key) } : {}),
         };
       }
     }
     return out;
-  }, [groups, actors, t, locale]);
+  }, [groups, actors, t, locale, inbox.marks]);
 
   const entryOf = useCallback((key: string) => listed.find((e) => e.key === key), [listed]);
   const toggleRead = useCallback((key: string) => {
