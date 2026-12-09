@@ -807,6 +807,10 @@ const BORROWED_SOURCES = [
       '- From src/main/bots/bot-template-skills/*.ts: nine of its template\n' +
       '  skills, reworded so that anything written or sent is drafted in the\n' +
       '  chat. wmux file: src/shared/botTemplateSkills.ts.\n' +
+      '- At commit a8436532, from\n' +
+      '  src/main/bots/bot-template-skills/ci-failure-triage.ts: its CI failure\n' +
+      '  triage skill, reworded the same way and offered with the release\n' +
+      '  readiness recipe. wmux file: src/shared/botTemplateSkills.ts.\n' +
       '- From src/shared/bots/bot-access-reach.ts and\n' +
       '  src/shared/bots/bot-access-copy.ts: the access confirm\'s layout (what\n' +
       '  is reached as short rows under one warning line), its advice block\n' +
