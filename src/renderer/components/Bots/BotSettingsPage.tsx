@@ -13,6 +13,7 @@
 // New conversation, Stop, Delete bot) act at once, as they always have.
 // Leaving with unsaved changes asks first (BotsPage holds the ask).
 
+import BotHandedPanes from './BotHandedPanes';
 import { BotLookAroundRows, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -426,6 +427,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 <Row label={t('botsPage.askers.title')} testId="askers">
                   <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />
                 </Row>
+                <Row label={t('hand.settings.label')} testId="handed">
+                  <BotHandedPanes botId={bot.id} t={t} />
+                </Row>
                 <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
                   <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
                   {routines.length > 0 && (
@@ -497,6 +501,12 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 {canDo.map((key) => <li key={key} data-can-do={key}>{t(key)}</li>)}
               </ul>
               {ownHermes && <p data-cannot-do className="text-[12px] text-[var(--text-muted)]">{t(CANNOT_DO_MY_HERMES)}</p>}
+              {/* A My Hermes bot has no Work section, but can still be handed panes. */}
+              {ownHermes && (
+                <Row label={t('hand.settings.label')} testId="handed">
+                  <BotHandedPanes botId={bot.id} t={t} />
+                </Row>
+              )}
               {!ownHermes && isHermesEngine(bot.engine) && <p className="text-[12px] text-[var(--text-muted)]">{t('botsPage.hermes.canDo')}</p>}
             </section>
           </fieldset>

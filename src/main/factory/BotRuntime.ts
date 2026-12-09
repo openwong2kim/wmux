@@ -1359,6 +1359,9 @@ export class BotRuntime {
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
+    // The owner's handed panes are named only in a wake known to be the
+    // owner's own: any guest origin, or one that cannot be told, gets none.
+    if (extras.handedPanes?.length && this.wakeGuest(item) !== false) extras = { ...extras, handedPanes: [] };
     let look: WakeLookContext | null | undefined;
     if (item.reason.kind === 'look') {
       try {

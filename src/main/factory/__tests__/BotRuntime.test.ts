@@ -21,6 +21,7 @@ import { __resetConversationMarksForTesting, conversationMarks, conversationSign
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
+import type { WakeReason } from '../../../shared/wake';
 
 /** A scripted engine session: each send waits for the test to end the turn. */
 class FakeAdapter implements BrainAdapter {
@@ -1227,6 +1228,32 @@ describe('room-wide owner messages, wake context and turn ends', () => {
     expect(r.runtime.currentTurn(e)).not.toBeNull();
     expect(roomRunOf({ reason: { kind: 'human', text: 'x', source: 'desktop', runId: 'r' } })).toBeNull();
   });
+
+  // Each wake origin the guest check can return: only a wake known to be the
+  // owner's own is told which panes the owner handed the bot.
+  const HANDED = { handedPanes: [{ tag: 'w1-1', level: 'drive' as const, until: Date.UTC(2026, 11, 9, 6, 30) }] };
+  const ORIGINS: Array<[string, WakeReason, boolean | 'unknown', boolean]> = [
+    ['a guest message', { kind: 'guest', guestId: '00000000-0000-4000-8000-000000000001', guestName: 'Visitor', cardId: 'c-1', text: 'hi' }, true, false],
+    ['facts from a guest (mention.received)', { kind: 'facts', factIds: ['f-1'], trigger: { kind: 'mention.received' } } as never, true, false],
+    ['a handoff a guest started', { kind: 'handoff', handoffId: 'h-1' } as never, true, false],
+    ['a mention a guest started', { kind: 'mention', cardId: 'c-2', handoffId: 'h-2', fromBotId: 'bot-0000000f' }, true, false],
+    ['a held fan-out from a guest', { kind: 'held_fanout', heldId: 'hf-1', heldAt: 1, titles: ['x'], tainted: true, guest: true }, true, false],
+    ['facts whose provenance cannot be told', { kind: 'facts', factIds: ['f-2'], trigger: { kind: 'task.done' } } as never, 'unknown', false],
+    ['the owner, by hand', { kind: 'manual', by: 'human' }, false, true],
+  ];
+  for (const [origin, reason, guest, told] of ORIGINS) {
+    it(`handed panes in the prompt: ${origin} -> ${told ? 'listed' : 'left out'}`, async () => {
+      const r = rig({ mode: 'ok' });
+      setBotRuntimePorts({ wakeContext: () => HANDED, wakeGuest: () => guest });
+      const id = createBot(r, 'lead');
+      must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason, priority: 0 }));
+      r.runtime.kick();
+      await settle();
+      const prompt = r.adapters[0]?.prompts[0] ?? '';
+      expect(prompt.length).toBeGreaterThan(0);
+      expect(prompt.includes('Panes your owner handed you')).toBe(told);
+    });
+  }
 
   it('the wake context port feeds the prompt, and a finished turn is reported once', async () => {
     const r = rig({ mode: 'ok' });

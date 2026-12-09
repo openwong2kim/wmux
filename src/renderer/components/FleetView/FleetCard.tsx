@@ -1,4 +1,6 @@
 // Adapted from MonoCode (hardbeat920/monocode@6bd432ca, src/app/shell/Sidebar.tsx), MIT License, Copyright (c) 2026 Nick
+import { FleetHandLine, handTitle } from '../Pane/HandChip';
+import { handOfPty, useHandState } from '../Bots/botHands';
 import { memo, useId, useMemo } from 'react';
 import type { FleetPane, FleetRow } from '../../stores/selectors/fleet';
 import { fleetRow, fleetTargetPtyId, GENERIC_TERMINAL_TITLE, selectLatestCompletionEvidenceTask } from '../../stores/selectors/fleet';
@@ -260,6 +262,9 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
       ? t('fleet.cacheWarmUntil', { time: new Date(cacheWarmUntil).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' }) })
       : t('fleet.cacheLikelyCold');
 
+  // The hand-off FleetHandLine draws, in words, for the card's name.
+  const hands = useHandState();
+  const handed = handOfPty(hands, card.ptyId) ?? handOfPty(hands, card.attentionPtyId);
   return (
     <button
       type="button"
@@ -267,7 +272,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
       aria-selected={focused}
       aria-describedby={card.agentStatus === 'complete' && evidenceTask ? evidenceId : undefined}
       aria-label={[displayName, stopped ?? statusLabel, card.workspaceName, device ?? card.remote?.hostLabel,
-        changed ? t('fleet.changedSinceSeen') : '', leaseTitle(leases), said].filter(Boolean).join(', ')}
+        changed ? t('fleet.changedSinceSeen') : '', leaseTitle(leases), handed ? handTitle(handed, t) : '', said].filter(Boolean).join(', ')}
       title={cacheHint}
       data-fleet-cache={cacheWarmUntil === undefined ? undefined : cacheWarmUntil > (now ?? Date.now()) ? 'warm' : 'cold'}
       tabIndex={focused ? 0 : -1}
@@ -327,6 +332,7 @@ function FleetCard({ card, focused, onJump, resource, row: rowProp, changed, onF
           {/* The operator-assigned role (Role… in the row menu): plain text, not a state. */}
           {role && <span data-fleet-chip="role" title={t('deck.fleetPreferredRole')}>{role}</span>}
           {lease && <span data-fleet-lease className="flex min-w-0" title={leaseTitle(leases)}><LeaseWord leases={leases} /></span>}
+          <FleetHandLine ptyIds={[card.ptyId, card.attentionPtyId]} />
           {resource && resource.rss > 0 && (
             <span data-fleet-resource data-rss-bytes={resource.rss} title={`${agentLabel(resource.image)}: ${formatRss(resource.rss)}`}>
               {formatRss(resource.rss)}

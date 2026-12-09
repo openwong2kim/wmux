@@ -20,6 +20,7 @@
 //
 // Every read is best effort: what cannot be read is left out.
 
+import { getHandGrants, type HandGrants } from './handGrants';
 import type { BotImportApp } from '../../shared/botImportApps';
 import { getConnectorStore, type ConnectorStore } from './connectorStore';
 import { getBotSkillStore, type BotSkillStore } from './botSkills';
@@ -51,6 +52,8 @@ export interface WakeContextPorts {
   connectors?: () => Pick<ConnectorStore, 'forBot'> | null;
   /** The bot skills store (default: the running one). */
   skills?: () => Partial<Pick<BotSkillStore, 'index' | 'archivedNames' | 'approvalStatus'>> | null;
+  /** The owner's hand grants (handGrants.ts). */
+  handGrants?: () => Pick<HandGrants, 'list'>;
   /** The bots' work items (botWorkItems.ts). */
   workItems?: () => Pick<BotWorkItemStore, 'read'> | null;
   /** The bot key store (default: the running one). */
@@ -290,6 +293,7 @@ export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: 
     connectors: wakeConnectors(ports, profile),
     skills: wakeSkills(ports, profile),
     openWorkItems: wakeOpenWorkItems(ports, profile),
+    handedPanes: wakeHandedPanes(ports, profile, item),
     archivedSkills: wakeArchivedSkills(ports, profile),
     deletedKeys: wakeDeletedKeys(ports, profile),
     group: wakeGroup(ports, profile, item),
@@ -326,6 +330,17 @@ export function wakeConnectors(ports: WakeContextPorts, profile: BotProfile): Wa
 
 /** The bot's approved skills (name and description) for its wake; a
  *  proposal waiting for the owner is never listed. */
+/** The panes the owner handed the bot, for its own wakes only (a guest's
+ *  wake is not told the owner's pane names). */
+export function wakeHandedPanes(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): WakePromptInput['handedPanes'] {
+  if (item.reason.kind === 'guest') return [];
+  try {
+    return (ports.handGrants ?? getHandGrants)().list(profile.id).flatMap((g) => g.panes.map((p) => ({ ...(p.tag ? { tag: p.tag } : {}), level: p.level, until: g.until })));
+  } catch {
+    return [];
+  }
+}
+
 /** How many open work items the bot has: a count only, never their text. */
 export function wakeOpenWorkItems(ports: WakeContextPorts, profile: BotProfile): number {
   try {

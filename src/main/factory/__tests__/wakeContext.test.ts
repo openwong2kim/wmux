@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import type { RoomCard, ThreadId } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
-import { latinUiLanguage, localeLanguageName, scriptLanguage, wakeApprovals, wakeClock, wakeContext, wakeGroup, wakeLanguage, wakeRunReplies, type WakeContextPorts } from '../wakeContext';
+import { latinUiLanguage, localeLanguageName, scriptLanguage, wakeApprovals, wakeHandedPanes, wakeClock, wakeContext, wakeGroup, wakeLanguage, wakeRunReplies, type WakeContextPorts } from '../wakeContext';
 
 const me: BotProfile = {
   version: 1, id: 'bot-0000000a', workspaceId: 'ws1', role: 'lead', name: 'Wmux Dev', engine: { kind: 'claude-sdk' }, triggers: [],
@@ -163,5 +163,15 @@ describe('wakeContext', () => {
   it('puts it together, best effort', () => {
     const ctx = wakeContext(ports([], { uiLocale: () => 'en', timeZone: () => 'UTC', now: () => 0, approvals: () => [] }), me, wake({ kind: 'intro' }));
     expect(ctx).toMatchObject({ approvals: [], runReplies: [], language: { name: 'English', source: 'ui' }, clock: { timeZone: 'UTC', local: '1970-01-01 00:00' }, now: 0 });
+  });
+});
+
+describe('wakeHandedPanes', () => {
+  const bot = { id: 'bot-0000000a' } as BotProfile;
+  const wake = (kind: string) => ({ id: 'w', botId: bot.id, workspaceId: 'ws1', reason: { kind }, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' }) as unknown as WakeItem;
+  const grants = () => ({ list: () => [{ grantId: 'g', botId: bot.id, workspaceId: 'ws', createdAt: 0, until: 9, log: [], panes: [{ ptyId: 'p', level: 'drive' as const, tag: 'api' }] }] });
+  it('lists the bot\'s handed panes, and none in a guest\'s wake', () => {
+    expect(wakeHandedPanes({ handGrants: grants } as unknown as WakeContextPorts, bot, wake('human'))).toEqual([{ tag: 'api', level: 'drive', until: 9 }]);
+    expect(wakeHandedPanes({ handGrants: grants } as unknown as WakeContextPorts, bot, wake('guest'))).toEqual([]);
   });
 });

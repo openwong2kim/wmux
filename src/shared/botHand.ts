@@ -110,7 +110,37 @@ export const BOT_HAND_IPC = {
   grant: 'factory:hand:grant',
   extend: 'factory:hand:extend',
   takeBack: 'factory:hand:takeBack',
+  /** What each pane of a workspace can be handed as (the dialog). */
+  check: 'factory:hand:check',
 } as const;
+
+/** Why a pane cannot be handed at the Drive level. */
+export type HandNoDrive = 'no_agent' | 'bypass' | 'pointer' | 'unchecked';
+
+/** One pane's answer to `check`, from main (the dialog shows it; `grant`
+ *  applies the same rule). */
+export interface HandPaneCheck {
+  ptyId: string;
+  /** Live in the asked workspace, with its agent state read. */
+  live: boolean;
+  canDrive: boolean;
+  noDrive?: HandNoDrive;
+}
+
+/** The end times the dialog offers, by level (`tonight` is 23:59 local). */
+export const HAND_DURATIONS = ['30m', '2h', 'tonight'] as const;
+export type HandDuration = (typeof HAND_DURATIONS)[number];
+
+/** The end time a duration choice means at `now`, or null when it is not
+ *  one `handUntilValid` takes (tonight with under a minute left). Pure. */
+export function handUntilFor(choice: HandDuration, now: number): number | null {
+  if (choice === '30m') return now + 30 * 60_000;
+  if (choice === '2h') return now + 2 * 3_600_000;
+  const d = new Date(now);
+  d.setHours(23, 59, 0, 0);
+  const until = d.getTime();
+  return handUntilValid(until, now) ? until : null;
+}
 
 /** The RPC method behind a bot's pane_send. */
 export const PANE_SEND_RPC = 'bot.paneSend' as const;

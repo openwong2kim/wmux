@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useCallback, useSyncExternalStore, lazy, Suspense } from 'react';
+import { HandDialogHost } from '../Bots/HandDialog';
 import { isBrowserBackend } from '../../../shared/browserBackend';
 import { deliverChatDrop } from '../Chat/chatAttachments';
 import { deliverBotsDrop } from '../Bots/BotsPhotos';
@@ -2394,6 +2395,7 @@ export default function AppLayout() {
         <FocusManager />
         <ErrorBoundary name="ComposeHost">
           <ComposeHost />
+          <HandDialogHost />
         </ErrorBoundary>
         <AgentToolbarStrip />
       </div>

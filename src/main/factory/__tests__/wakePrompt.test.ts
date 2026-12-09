@@ -29,6 +29,17 @@ describe('defaultBotSystemPrompt (before the roles module starts)', () => {
   });
 });
 
+describe('buildWakePrompt — panes the owner handed the bot', () => {
+  const item: WakeItem = { id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason: { kind: 'human', text: 'Hi', source: 'desktop' }, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' } as WakeItem;
+  it('lists them by tag, level and end time, and says when pane_send may be used; nothing when there are none', () => {
+    const until = new Date(2026, 11, 9, 15, 0).getTime();
+    const text = buildWakePrompt({ item, profile, handedPanes: [{ tag: 'api', level: 'drive', until }, { level: 'watch', until }] });
+    expect(text).toContain('Panes your owner handed you: #api (can type, until 15:00), a pane (read only, until 15:00).');
+    expect(text).toMatch(/pane_send writes to a can-type one only when your owner asks/);
+    expect(buildWakePrompt({ item, profile })).not.toMatch(/Panes your owner handed you/);
+  });
+});
+
 describe('buildWakePrompt — the workers\' engine', () => {
   const item: WakeItem = { id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason: { kind: 'human', text: 'Hi', source: 'desktop', runId: 'run-c-1' }, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' } as WakeItem;
   it('says in one line what the workers run on, default or the owner\'s pick', () => {

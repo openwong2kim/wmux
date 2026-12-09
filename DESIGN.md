@@ -1105,6 +1105,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   whatever thread the card is in. The chip, like the owner's typed "ok",
   approves only a merge or a close; a comment or a new issue is approved on
   its own card.
+- **Handed panes (2026-12-09, PR-17b):** a row in the bot settings page's
+  Work section, above Wakes up on, on the 140px label row "Handed panes":
+  one 12px line per pane handed to the bot (`#tag · workspace`, the hand
+  word, a muted "until 15:00", a ghost Take back on the right), then a
+  secondary "Take back all". With none, one muted line: "None. Hand a pane
+  from its tab menu."
+  A My Hermes bot, which has no Work section, shows the same row under
+  What it can do.
 - **Who can ask (pending owner approval, 2026-12-07):** a row group in
   the bot settings page's Work section, above Wakes up on, on the 140px
   label row "Who can ask". A `SegmentedControl` (hugging its options, not
@@ -1283,6 +1291,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 
 One attention list with a detail area under it — see "Fleet page" after the
 Decisions Log for the full contract.
+
+A card whose pane is handed to a bot adds, in its context line after the
+lease word, the hand word (avatar, "Watching" or "Typing") and the bot's
+name (2026-12-09, PR-17b).
 
 ### Schedules
 
@@ -2391,6 +2403,11 @@ always neutral (the fill ladder).
   - **The chip.** A pane whose process tree is paused (by the owner, or by auto-pause at critical memory pressure) shows one chip in its tab strip's flow where "Seems stuck" sits: a pause glyph and `Paused · 14 GB` (the tree's size when last read; `Paused` alone without one) in `--text-sub`. No colour: a pause is a state the owner chose, not an error or a warning. Clicking it opens the card.
   - **The card.** The usage-limit card's popover (`placePopover`): "Paused by you" or "Paused automatically at critical memory pressure", one line (how many processes are stopped and what they hold, that pausing does not free it, that typing is ignored until it resumes while messages to the pane wait), then Resume (primary), Stop the tree… (secondary) and Close (ghost). Stop the tree… asks first in the card ("Stops everything under the shell; the pane and its scrollback stay"). wmux never resumes a pane on its own.
   - **The sidebar.** The agent row's trailer reads "Paused", muted, in place of the live activity (ahead of "Seems stuck"). No new status mark.
+- **Hand to bot chip and card** (2026-12-09, PR-17b).
+  - **The chip.** A pane the owner handed a bot (shared/botHand.ts) shows one chip in its tab strip's flow beside the other state chips, never a row of its own: the bot's 14px avatar, then "Watching" in `--text-muted` or "Typing" in `--accent-yellow` (caution: another hand can type here). The tooltip names the bot, the level and the end time.
+  - **The card.** The usage-limit card's popover (`placePopover`; Escape, an outside click or a resize closes it): "{Bot} can type here until 15:00" (or "can read this pane"), at Drive the last message the bot sent and its time (muted, three lines at most, and "still in the prompt, not sent" when a send was pasted but not entered), then Take back (primary), 30 min more (secondary) and Close.
+  - **Colour.** Only the Drive word, `--accent-yellow`; Watch is muted. The avatar wears the bot's identity colour as everywhere else.
+- **Hand to bot… dialog** (2026-12-09, PR-17b). From a terminal tab's pane menu (that pane ticked) and the workspace row's menu. A 480px `Dialog`: one description line; Bot (`Select` of bots that are on); the workspace's terminal panes as checkbox rows (name, muted mono `#tag`), each ticked row with a Watch / Drive `Select` (Drive disabled, with its reason in the option, where main says the pane cannot take a typed message: no agent, prompts bypassed, pointer only, or its launch could not be checked; a pane already handed names its bot and is not tickable); Until (`30 minutes`, `2 hours`, `Tonight, 23:59`; 2 hours by default, 30 minutes once any pane is at Drive); one plain `--text-sub` line while Drive is picked; then Cancel and the primary "Hand over". No colour.
 - **Needs you is the attention orange everywhere** — the sidebar ring, hairline,
   labels and counts, the collapsed rail's mark, the rail badge and dot,
   and Fleet's Needs you chip, section dot and row word —
@@ -2955,6 +2972,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-07 | Look around: a row group in a bot's settings › Work and a Suggestions strip above its chat's working rail, with a muted line under the composer while a started suggestion's words are in it (Components › Bots) | New surfaces in the existing grammar (the 140px-label rows, the rail's padding, `--line` bordered rows); text only, colour still carries state only |
 | 2026-12-08 | Owner decision (option A): a bot routine in Schedules selects into a detail pane with Run now, Pause or Resume and Delete (with the schedule's delete confirm); the profile's routine lines open it. Amends "nothing here edits them" (Schedules › Bot routines) | The owner needs to stop, run or remove a bot's routine without asking the bot in chat. The detail pane is the existing schedule grammar, so there is no new surface and no actions crammed into the 300px list |
 | 2026-12-08 | A routine's "Couldn't start" card gains one secondary Run again; once used the card reads "Ran again" and takes no second use (Components › Bots) | The owner sees why a routine did not run on the card itself, and the card is where they act on it. One use per card, recorded by main on the card, keeps a stale view from starting the routine twice |
+| 2026-12-09 | Hand to bot (PR-17b, orchestrator decision under the owner's delegation): a chip and card in the tab strip's flow, a hand word in the sidebar roster and Fleet, the Hand to bot… dialog and a Handed panes row in a bot's settings (Work). Drive's word is `--accent-yellow`; Watch is muted. The plan's in-pane strip is not built | The owner always sees which bot can read or type in a pane, where it already looks for a pane's state. A chip keeps the terminal's height (a strip would be a new row inside the frame). Typing is the caution state: another hand can type here, which the owner should notice without it reading as needs-you |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 | 2026-12-09 | Owner-approved (inbox plan D1–D3, D5, D6): the notification panel becomes the Inbox. Needs you (bot to-dos, A2A tasks waiting on input) sits above Everything else (notifications, bot news), under the pinned security notices; bare-letter row keys inside the list (J K U E X, Shift+Esc; E archives); a bot to-do is opened on demand and adds no count, rail item or badge; pick mode shows a news row's checkbox on hover or focus, with Mark read, Mark unread and Archive in the header while anything is picked. Enter jumps to the source; nothing is answered in place | What waits on the owner was spread across the Bots badge, chat cards and an A2A ticket dot with no list. The panel already floats over every page, keeps the record and says Needs you, so growing it adds no rendition. Letter keys stay inside the focused list, so no terminal sees them, and they are matched on the physical key so a Korean IME does not swallow them |
 
@@ -3020,6 +3038,11 @@ no empty reply row or reserved gap under the latest prompt.
   (`Holds sim:ios, gpu · Waits for db/test`). A pane with no lease shows
   nothing. It has its own slot, so nothing takes its place: it stays beside
   a "Paused" or "Seems stuck" trailer and a "Waiting (provider)" status word.
+- **Hand word** (2026-12-09, PR-17b): after the lease word, the handed
+  pane's bot (12px-row avatar) and its state word, "Watching" muted or
+  "Typing" in `--accent-yellow`, the bot and end time in the tooltip and the
+  accessible name. It shows for a stashed pane too. A pane not handed shows
+  nothing.
 - **Agent kind:** no identity glyph. Claude is the default and gets no mark;
   any other agent names itself in muted 11px text after the title (its display
   name, e.g. `Codex CLI`, truncating before the title does), and only when the

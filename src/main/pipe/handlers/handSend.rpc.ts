@@ -4,7 +4,9 @@
 // factory runs and the bot may act.
 
 import { ipcMain } from 'electron';
-import { BOT_HAND_IPC, HAND_LIMITS, PANE_SEND_RPC, type HandGrant, type HandGrantRequest, type HandResult } from '../../../shared/botHand';
+import { BOT_HAND_IPC, HAND_LIMITS, PANE_SEND_RPC, type HandGrant, type HandGrantRequest, type HandEndReason, type HandNoDrive, type HandPaneCheck, type HandResult, type HandedPane } from '../../../shared/botHand';
+import { parseDeliveryPresence } from '../../../shared/deliveryPresence';
+import { isAgentSlug } from '../../../shared/agentIdentity';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import type { GatedSubmitResult } from '../../../shared/ptyMessageDelivery';
 import type { RpcContext } from '../../../shared/rpc';
@@ -17,7 +19,10 @@ import { conversationSignedIn, conversationTainted } from '../../factory/convers
 import { currentWakeItem } from '../../factory/wakeQueue';
 import { runningWakeTainted } from '../../factory/wakeTaint';
 import { getRoutineStore } from '../../factory/routines';
-import { getHandGrants, getHandReads } from '../../factory/handGrants';
+import { getHandGrants, getHandReads, setHandChangeListener, type HandChange } from '../../factory/handGrants';
+import { getRoomWriter } from '../../factory/roomWriter';
+import { BOT_EVENT, type BotEventPayload } from '../../../shared/bot';
+import { dmThreadId } from '../../../shared/room';
 import { deliverHandSend, type HandSendPorts } from '../../factory/handSend';
 import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceFactsFeed';
 import { turnOnOwnerWords } from './routine.rpc';
@@ -92,10 +97,87 @@ export function registerHandSendRpc(router: Pick<FactoryRouter, 'register'>, dep
 
 const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
+const NO_DRIVE_MESSAGE: Record<HandNoDrive, string> = {
+  no_agent: 'a pane runs no agent, so it can be handed to read only',
+  bypass: 'a pane\'s agent runs with its permission prompts bypassed, so it can be handed to read only',
+  pointer: 'a pane\'s agent takes only wmux\'s own pointer line, so it can be handed to read only',
+  unchecked: 'wmux could not check how a pane\'s agent was started, so it can be handed to read only for now',
+};
+
+/** What main reads of a pane to hand it. `state` null: the agent state
+ *  could not be read (not the same as no agent). */
+export interface HandPaneFacts {
+  workspaceId: string | null;
+  state: { agentName: string | null; incarnationId: string } | null;
+  bypass: boolean | 'unknown';
+  /** The daemon answered that its agent gets only wmux's pointer line. */
+  pointer: boolean;
+}
+
+type FactsDeps = Pick<FactoryHostDeps, 'getDaemonClient' | 'resolvePtyWorkspace'>;
+
+export async function readHandPaneFacts(ptyId: string, deps: FactsDeps): Promise<HandPaneFacts> {
+  const dc = deps.getDaemonClient();
+  const [workspaceId, state, bypass, presence] = await Promise.all([
+    deps.resolvePtyWorkspace(ptyId).catch(() => null),
+    (async () => {
+      try {
+        return dc?.isConnected ? await dc.getAgentState(ptyId, { timeoutMs: 1_000 }) : null;
+      } catch {
+        return null;
+      }
+    })(),
+    paneBypassVerdict(ptyId, dc),
+    (async () => {
+      if (!dc?.isConnected) return undefined;
+      try {
+        return parseDeliveryPresence(await dc.rpc('daemon.deliveryPresence', { id: ptyId, phase: 'paste' }, { timeoutMs: 1_500 }), isAgentSlug);
+      } catch {
+        return undefined;
+      }
+    })(),
+  ]);
+  return {
+    workspaceId,
+    state: state ? { agentName: state.agentName, incarnationId: state.incarnationId } : null,
+    bypass,
+    // Only a positive answer: a passing "none" (a busy composer) is not it.
+    pointer: !!presence && presence.tier !== 'none' && presence.input === 'pointer',
+  };
+}
+
+/** Whether a pane may be handed at the Drive level (the dialog and grant
+ *  apply this one rule). A pane whose launch could not be read (the daemon
+ *  did not answer, or has no row for it) is not driven, as at send time;
+ *  Watch stays open. */
+export function handDriveVerdict(f: HandPaneFacts): { ok: true } | { ok: false; why: HandNoDrive } {
+  if (!f.state?.agentName) return { ok: false, why: 'no_agent' };
+  if (f.bypass === true) return { ok: false, why: 'bypass' };
+  if (f.bypass === 'unknown') return { ok: false, why: 'unchecked' };
+  if (f.pointer) return { ok: false, why: 'pointer' };
+  return { ok: true };
+}
+
+/** The dialog's question: what each listed pane of a workspace can be handed as. */
+export async function checkFromWindow(raw: unknown, deps: FactsDeps): Promise<{ ok: true; panes: HandPaneCheck[] } | { ok: false; code: 'invalid_argument'; message: string }> {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { workspaceId?: unknown; ptyIds?: unknown };
+  if (typeof r.workspaceId !== 'string' || !Array.isArray(r.ptyIds) || r.ptyIds.length > HAND_LIMITS.PANES_MAX * 4 || !r.ptyIds.every((id) => typeof id === 'string')) {
+    return { ok: false, code: 'invalid_argument', message: 'name a workspace and its panes' };
+  }
+  const ws = r.workspaceId;
+  const panes = await Promise.all((r.ptyIds as string[]).map(async (ptyId): Promise<HandPaneCheck> => {
+    const f = await readHandPaneFacts(ptyId, deps);
+    const live = f.workspaceId === ws && f.state !== null;
+    const drive = handDriveVerdict(f);
+    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? {} : { noDrive: drive.why }) };
+  }));
+  return { ok: true, panes };
+}
+
 /**
  * The owner's grant from the window: each pane must be live in the named
- * workspace; its agent session is read from the daemon now (none, or no
- * daemon: a shell pane, which takes no drive send).
+ * workspace, with its agent state read now. A pane at the Drive level must
+ * pass handDriveVerdict, the dialog's own rule.
  */
 export async function grantFromWindow(
   raw: unknown,
@@ -109,26 +191,30 @@ export async function grantFromWindow(
   const epoch = getHandGrants().epoch();
   const facts = new Map<string, { live: boolean; incarnationId?: string; tag?: string }>();
   let unknownAgent = false;
+  let noDrive: HandNoDrive | null = null;
   if (Array.isArray(r.panes) && r.panes.length <= HAND_LIMITS.PANES_MAX && typeof r.workspaceId === 'string') {
-    const dc = deps.getDaemonClient();
     await Promise.all(r.panes.map(async (p) => {
       const ptyId = (p as { ptyId?: unknown })?.ptyId;
       if (typeof ptyId !== 'string' || facts.has(ptyId)) return;
-      const owner = await deps.resolvePtyWorkspace(ptyId).catch(() => null);
+      const f = await readHandPaneFacts(ptyId, deps);
       // No answer is not "no agent": a grant made on it would skip the
       // agent check for good. The daemon answers a shell pane with a state
       // whose agentName is null; null itself means it could not be read.
-      const state = dc?.isConnected ? await dc.getAgentState(ptyId, { timeoutMs: 1_000 }).catch(() => null) : null;
-      if (!state) unknownAgent = true;
+      if (!f.state) unknownAgent = true;
+      if ((p as { level?: unknown }).level === 'drive') {
+        const v = handDriveVerdict(f);
+        if (!v.ok) noDrive = v.why;
+      }
       const tag = (p as { tag?: unknown }).tag;
       facts.set(ptyId, {
-        live: owner === r.workspaceId,
-        ...(state?.agentName && state.incarnationId ? { incarnationId: state.incarnationId } : {}),
+        live: f.workspaceId === r.workspaceId,
+        ...(f.state?.agentName ? { incarnationId: f.state.incarnationId } : {}),
         ...(typeof tag === 'string' && TAG_RE.test(tag.replace(/^#/, '')) ? { tag: tag.replace(/^#/, '') } : {}),
       });
     }));
   }
   if (unknownAgent) return { ok: false, code: 'not_found', message: 'a pane\'s agent could not be read right now; try again' };
+  if (noDrive) return { ok: false, code: 'drive_refused', message: NO_DRIVE_MESSAGE[noDrive as HandNoDrive] };
   // Read again after the awaits.
   const now = typeof r.botId === 'string' ? getBotStore()?.get(r.botId) ?? null : null;
   if (!getFactorySettings().enabled || !now || !now.enabled || now.parked) return { ok: false, code: 'not_authorized', message: 'the bot was stopped or turned off; hand it again' };
@@ -157,8 +243,75 @@ export function registerHandIpc(deps: Pick<FactoryHostDeps, 'getMainWindow' | 'g
     return getHandGrants().extend(p.grantId, p.until);
   }));
   ipcMain.handle(BOT_HAND_IPC.takeBack, guard((req) => getHandGrants().takeBack(req)));
+  ipcMain.handle(BOT_HAND_IPC.check, guard((req) => checkFromWindow(req, deps)));
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
+  };
+}
+
+/** "15:04", local time. */
+function clock(at: number): string {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function paneName(p: HandedPane): string {
+  return p.tag ? `#${p.tag}` : 'a pane';
+}
+
+const END_WORDS: Record<HandEndReason, string> = {
+  taken_back: 'you took it back',
+  expired: 'its time ran out',
+  pane_closed: 'the pane closed',
+  agent_changed: 'the agent in it changed',
+  bot_off: 'the bot was stopped or turned off',
+  bots_off: 'bots were turned off',
+};
+
+/** The centred line in the bot's 1:1 for a hand-off made, extended or
+ *  ended; null for a logged send, which posts none. Pure. */
+export function handLine(grant: HandGrant | null, change: HandChange, endedPanes: readonly HandedPane[]): string | null {
+  if (change.kind === 'granted' && grant) {
+    const panes = grant.panes.map((p) => `${paneName(p)} (${p.level === 'drive' ? 'can type' : 'can read'})`).join(', ');
+    return `You handed it ${panes}, until ${clock(grant.until)}.`;
+  }
+  if (change.kind === 'extended' && grant) {
+    return `You gave it more time with ${grant.panes.map(paneName).join(', ')}, until ${clock(grant.until)}.`;
+  }
+  if (change.kind === 'ended') {
+    const names = endedPanes.length > 0 ? endedPanes.map(paneName).join(', ') : 'the handed panes';
+    return `${names} ${endedPanes.length === 1 ? 'is' : 'are'} yours again: ${END_WORDS[change.reason]}.`;
+  }
+  return null;
+}
+
+/**
+ * Told of every grant change: the window reads the grants again
+ * (BOT_EVENT hands-changed) and a hand-off made or ended leaves a line in
+ * the bot's 1:1, as does an extension. `known` remembers each grant's panes, so an end names them.
+ */
+export function handChangeReporter(deps: { send: (payload: BotEventPayload) => void; post: (botId: string, line: string) => void }) {
+  const known = new Map<string, HandedPane[]>();
+  return (botId: string, grant: HandGrant | null, change: HandChange): void => {
+    let ended: HandedPane[] = [];
+    if (change.kind === 'ended') {
+      const ids = new Set(change.ptyIds);
+      const all = [...known.entries()].filter(([, panes]) => panes.some((p) => ids.has(p.ptyId)));
+      ended = all.flatMap(([, panes]) => panes.filter((p) => ids.has(p.ptyId)));
+      if (!grant) for (const [id] of all) known.delete(id);
+    }
+    if (grant) known.set(grant.grantId, grant.panes.map((p) => ({ ...p })));
+    try {
+      deps.send({ type: 'hands-changed', botId });
+    } catch { /* the window reads the grants on its next event */ }
+    const line = handLine(grant, change, ended);
+    if (line) {
+      try {
+        deps.post(botId, line);
+      } catch (err) {
+        console.warn(`[factory] hand line for ${botId} not posted: ${String(err)}`);
+      }
+    }
   };
 }
 
@@ -191,6 +344,17 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
   return {
     start() {
       offIpc = registerHandIpc(hostDeps);
+      setHandChangeListener(handChangeReporter({
+        send: (payload) => {
+          const win = hostDeps.getMainWindow();
+          if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
+        },
+        post: (botId, line) => {
+          const bot = getBotStore()?.get(botId);
+          if (!bot) return;
+          getRoomWriter()?.append({ workspaceId: bot.workspaceId, threadId: dmThreadId(bot.id), kind: 'fact', actor: { kind: 'system' }, title: line });
+        },
+      }));
       // Ends fire at their time, not only at the next use, so the window's
       // who-drives marker goes when the grant does.
       sweepTimer = setInterval(() => getHandGrants().sweep(), 15_000);
@@ -207,6 +371,8 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
       sweepTimer = null;
       offIpc?.();
       offIpc = null;
+      // Quitting: the grants end with the app, with no line and no push.
+      setHandChangeListener(null);
       getHandGrants().endAll('bots_off');
     },
   };
