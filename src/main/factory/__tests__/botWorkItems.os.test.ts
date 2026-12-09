@@ -8,6 +8,7 @@ import { __resetFactoryStopForTesting } from '../factoryStop';
 import { WORK_ITEM_LIMITS, WORK_ITEM_RPC, type WorkItemsFile } from '../../../shared/botWorkItem';
 import type { BotProfile } from '../../../shared/bot';
 import type { Handoff } from '../../../shared/handoff';
+import type { BotTaskPr } from '../../../shared/botTask';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import type { FactoryRouter } from '../factoryHost';
@@ -28,11 +29,12 @@ let wakeId: string;
 let rows: Partial<LedgerEntry>[];
 let handoffs: Map<string, Handoff | null>;
 let cards: Map<string, string>;
+let prs: Map<string, BotTaskPr>;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-items-'));
   guest = false; wakeTainted = () => false; convTainted = false; wakeId = 'wake-1';
-  rows = []; handoffs = new Map(); cards = new Map();
+  rows = []; handoffs = new Map(); cards = new Map(); prs = new Map();
   __resetFactoryStopForTesting();
 });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
@@ -55,6 +57,7 @@ function harness(store = new BotWorkItemStore(dir)) {
     workflowOwned: (id, botId) => id === 'wf-mine' && botId === BOT,
     handoff: (id) => handoffs.get(id) ?? null,
     questionCard: (id) => cards.get(id) ?? null,
+    taskPrs: async (_bot, ids) => new Map(ids.flatMap((id): Array<[string, BotTaskPr]> => (prs.has(id) ? [[id, prs.get(id)!]] : []))),
     active: () => true,
   };
   const handlers = new Map<string, Parameters<FactoryRouter['register']>[1]>();
@@ -165,6 +168,17 @@ describe('work item caps', () => {
     const { call } = harness();
     for (let i = 0; i < WORK_ITEM_LIMITS.writesPerWake; i++) expect((await call({ action: 'add', title: `t${i}` })).ok).toBe(true);
     expect(await call({ action: 'add', title: 'over' })).toMatchObject({ ok: false, code: 'RESOURCE_EXHAUSTED' });
+  });
+
+  it('does not let two concurrent closes share the last write of a wake', async () => {
+    const { call } = harness();
+    expect((await call({ action: 'add', title: 'a' })).ok).toBe(true);
+    expect((await call({ action: 'add', title: 'b' })).ok).toBe(true);
+    for (let i = 2; i < WORK_ITEM_LIMITS.writesPerWake - 1; i++) expect((await call({ action: 'add', title: `t${i}` })).ok).toBe(true);
+    // One write left; both closes await the PR lookup before writing.
+    const [first, second] = await Promise.all([call({ action: 'close', n: 1 }), call({ action: 'close', n: 2 })]);
+    expect([first.ok, second.ok].sort()).toEqual([false, true]);
+    expect([first, second].find((r) => !r.ok)).toMatchObject({ code: 'RESOURCE_EXHAUSTED' });
   });
 
   it('refuses a bot write past the byte cap', async () => {
@@ -316,5 +330,75 @@ describe('review regressions', () => {
     await store.remove(BOT);
     expect(fs.existsSync(file)).toBe(false);
     expect(fs.existsSync(`${file}.bak`)).toBe(false);
+  });
+});
+
+describe('a bot closing an item as done over open work', () => {
+  const task = (id: string, status: LedgerEntry['status']) =>
+    ({ id, status, ownerWorkspaceId: WS, dispatch: { origin: { kind: 'bot', botId: BOT } } }) as Partial<LedgerEntry>;
+  async function linked(...ids: string[]) {
+    const h = harness();
+    await h.call({ action: 'add', title: 'ship it', status: 'working' });
+    for (const id of ids) expect(await h.call({ action: 'link', n: 1, link: { kind: 'task', id } })).toMatchObject({ ok: true });
+    return h;
+  }
+
+  it('is refused while a linked worker runs or its PR is open, naming each link', async () => {
+    rows = [task('t-run', 'working'), task('t-pr', 'completed')];
+    const { call } = await linked('t-run', 't-pr');
+    prs.set('t-pr', { number: 456, state: 'open' });
+    const r = await call({ action: 'close', n: 1 });
+    expect(r).toEqual({ ok: false, code: 'open_work', message: '#1 still has open work: worker t-run is running; PR #456 is open. Finish it, or pass force with a reason.' });
+    expect(await call({ action: 'update', n: 1, status: 'done' })).toMatchObject({ ok: false, code: 'open_work' });
+    // Cancelling is not guarded.
+    expect(await call({ action: 'close', n: 1, status: 'cancelled' })).toMatchObject({ ok: true });
+  });
+
+  it('passes once the worker ended and the PR merged or closed, and when state is unknown', async () => {
+    rows = [task('t-a', 'input_required'), task('t-b', 'completed')];
+    const { call } = await linked('t-a', 't-b');
+    prs.set('t-b', { number: 7, state: 'open' });
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: false, message: expect.stringContaining('worker t-a is running; PR #7 is open') });
+    rows = [task('t-a', 'completed'), task('t-b', 'completed')];
+    prs.set('t-b', { number: 7, state: 'merged' });
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: true, item: { status: 'done' } });
+
+    // Closed PR passes; a task with no row or no known PR is unknown and passes.
+    rows = [task('t-c', 'completed'), task('t-d', 'completed')];
+    const h2 = harness();
+    await h2.call({ action: 'add', title: 'second' });
+    for (const id of ['t-c', 't-d']) await h2.call({ action: 'link', n: 2, link: { kind: 'task', id } });
+    prs.set('t-c', { number: 8, state: 'closed' });
+    rows = [task('t-c', 'completed')];
+    expect(await h2.call({ action: 'close', n: 2 })).toMatchObject({ ok: true });
+  });
+
+  it('force with a reason closes it and records the reason; force without one is refused', async () => {
+    rows = [task('t-run', 'working')];
+    const { call, store } = await linked('t-run');
+    expect(await call({ action: 'close', n: 1, force: true })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT', message: expect.stringContaining('force needs a reason') });
+    expect(await call({ action: 'close', n: 1, force: true, reason: '   ' })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+    expect(await call({ action: 'close', n: 1, reason: 'x' })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+    expect(await call({ action: 'close', n: 1, force: true, reason: 'x'.repeat(WORK_ITEM_LIMITS.reasonChars + 1) })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+    expect(await call({ action: 'close', n: 1, force: true, reason: ' review-only audit; the worker belongs to the owner ' })).toMatchObject({ ok: true, item: { status: 'done' } });
+    const events = store.read(BOT)!.items[0].events;
+    expect(events.at(-1)).toMatchObject({ by: 'bot', kind: 'status', status: 'done', forced: true, reason: 'review-only audit; the worker belongs to the owner' });
+  });
+
+  it('a tainted wake cannot store a force reason', async () => {
+    rows = [task('t-run', 'working')];
+    const { call } = await linked('t-run');
+    wakeTainted = () => true;
+    expect(await call({ action: 'close', n: 1, force: true, reason: 'because' })).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+  });
+
+  it('the owner closing an item is not guarded', async () => {
+    rows = [task('t-run', 'working')];
+    const { store } = await linked('t-run');
+    prs.set('t-run', { number: 9, state: 'open' });
+    const rev = store.read(BOT)!.items[0].revision;
+    const r = await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'done', at));
+    expect(r).toMatchObject({ ok: true });
+    expect(store.read(BOT)!.items[0].status).toBe('done');
   });
 });

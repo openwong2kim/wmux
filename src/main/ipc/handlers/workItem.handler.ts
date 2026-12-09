@@ -17,10 +17,12 @@ import {
 import { getBotWorkItemStore, onWorkItemsChanged, ownerComment, ownerStatus, reconcileAsks, type BotWorkItemStore } from '../../factory/botWorkItems';
 import { askOpenOf, itemView, liveLinkPorts, type LinkPorts } from '../../factory/botWorkItemsModule';
 import { getBotDirectory } from '../../factory/botStore';
-import { getBotTaskSources, indexPrFacts, prOfBranch } from '../../factory/botTasks';
+import { liveTaskPrs } from '../../factory/botTasks';
 import { isMainWindowSender } from '../mainWindowSender';
 import { wrapHandler } from '../wrapHandler';
 import { unwrapRpc } from './room.handler';
+
+export { liveTaskPrs };
 
 type Sender = { sender?: unknown; senderFrame?: unknown };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -36,24 +38,6 @@ export interface WorkItemOwnerPorts {
   /** Each linked task's pull request, from the repository facts main holds. */
   taskPrs?: (bot: BotProfile, taskIds: readonly string[]) => Promise<Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>>;
   now?: () => number;
-}
-
-export async function liveTaskPrs(bot: BotProfile, taskIds: readonly string[]): Promise<Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>> {
-  const out = new Map<string, { number: number; state: 'open' | 'merged' | 'closed' }>();
-  const sources = getBotTaskSources();
-  if (!sources || taskIds.length === 0) return out;
-  try {
-    const want = new Set(taskIds);
-    const rows = sources.rows().filter((r) => want.has(r.id));
-    const branches = await sources.branches(rows);
-    const index = indexPrFacts(sources.prFacts());
-    for (const r of rows) {
-      // The repository the task started in, whatever the bot's is now.
-      const pr = prOfBranch(index, r.dispatch?.repoKey ?? bot.repo?.repoKey, branches.get(r.id));
-      if (pr) out.set(r.id, pr);
-    }
-  } catch { /* no pull requests shown */ }
-  return out;
 }
 
 /** The bot named, in the workspace named. */
