@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BotWorkItemStore, botAdd, botUpdate, checkbackDue } from '../botWorkItems';
-import { registerWorkItemRpc, type WorkItemPorts } from '../botWorkItemsModule';
-import { runCheckbacks, type CheckbackPorts } from '../workItemCheckback';
+import { registerWorkItemRpc, WORK_ITEM_OUTSIDE_READ_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
+import { checkbackDropped, runCheckbacks, startCheckbacks, type CheckbackPorts } from '../workItemCheckback';
 import { sanitizeWakeReason } from '../wakeQueue';
 import { WakeTaint } from '../wakeTaint';
 import { buildWakePrompt } from '../wakePrompt';
@@ -56,6 +56,13 @@ function ports(over: Partial<CheckbackPorts> = {}): CheckbackPorts {
         return item;
       },
       list: (f: { botId?: string; states?: readonly WakeState[] } = {}) => queued.filter((w) => (!f.botId || w.botId === f.botId) && (!f.states || f.states.includes(w.state))),
+      drop: (id: string, code: NonNullable<WakeItem['dropped']>['code']) => {
+        const w = queued.find((x) => x.id === id);
+        if (!w) return null;
+        w.state = 'dropped';
+        w.dropped = { code };
+        return w;
+      },
     }),
     factoryEnabled: () => factoryOn,
     askOpen: (id) => (open.has(id) ? open.get(id)! : false),
@@ -174,17 +181,76 @@ describe('check-back episodes', () => {
 });
 
 describe('check-back gates and caps', () => {
-  it('not for a disabled bot, an owner- or error-parked bot, or with Run bots off; a budget-parked bot still gets it', async () => {
+  it('not for a disabled bot, a bot parked for any reason, My Hermes, or with Run bots off', async () => {
     await waiting('Ship it');
     clock += 3 * DAY;
-    for (const b of [{ ...bot, enabled: false }, { ...bot, parked: { reason: 'human' as const, at: 1 } }, { ...bot, parked: { reason: 'error' as const, at: 1 } }]) {
+    for (const b of [{ ...bot, enabled: false }, ...(['human', 'error', 'budget'] as const).map((reason) => ({ ...bot, parked: { reason, at: 1 } }))]) {
       expect(await runCheckbacks(ports({ bots: () => [b] }))).toBe(0);
     }
     expect(await runCheckbacks(ports({ bots: () => [{ ...bot, engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'own' } as BotProfile['engine'] }] }))).toBe(0);
     factoryOn = false;
     expect(await sweep()).toBe(0);
     factoryOn = true;
-    expect(await runCheckbacks(ports({ bots: () => [{ ...bot, parked: { reason: 'budget', at: 1 } }] }))).toBe(1);
+    // Once it can run, it gets the check-back it waited for.
+    expect(await sweep()).toBe(1);
+  });
+
+  it('a check-back wake the queue drops unrun gives the items their episode back', async () => {
+    const n = await waiting('Ship it');
+    clock += 3 * DAY;
+    expect(await sweep()).toBe(1);
+    queued[0].state = 'dropped';
+    queued[0].dropped = { code: 'expired' };
+    await checkbackDropped(store, queued[0]);
+    expect(item(n).checkedBackAt).toBeUndefined();
+    clock += 60_000;
+    expect(await sweep()).toBe(1);
+    expect(queued[1].reason).toEqual({ kind: 'checkback', items: [n] });
+  });
+
+  it('a stopped sweep or Run bots switched off mid-sweep queues nothing more', async () => {
+    await waiting('Ship it');
+    clock += 3 * DAY;
+    expect(await runCheckbacks(ports({ active: () => false }))).toBe(0);
+    // Stopped between the bot's turn coming up and its write: judged again inside it.
+    let reads = 0;
+    expect(await runCheckbacks(ports({ active: () => reads++ < 1 }))).toBe(0);
+    expect(reads).toBe(2);
+    expect(queued).toHaveLength(0);
+    vi.useFakeTimers();
+    try {
+      const stop = startCheckbacks(ports());
+      stop();
+      await vi.runOnlyPendingTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(queued).toHaveLength(0);
+  });
+
+  it('two sweeps at once send one wake', async () => {
+    // More than one wake holds: the second sweep finds the first still on its way.
+    for (let i = 0; i < CHECKBACK_PER_WAKE + 1; i++) await waiting(`Item ${i}`);
+    clock += 3 * DAY;
+    const [a, b] = await Promise.all([sweep(), sweep()]);
+    expect(a + b).toBe(1);
+    expect(queued).toHaveLength(1);
+  });
+
+  it('takes the wake back when the mark cannot be saved', async () => {
+    let fail = false;
+    store = new BotWorkItemStore(dir, () => clock, async (file, value) => {
+      if (fail) throw new Error('disk full');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(value));
+    });
+    const n = await waiting('Ship it');
+    clock += 3 * DAY;
+    fail = true;
+    expect(await sweep()).toBe(0);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ state: 'dropped', dropped: { code: 'withdrawn' } });
+    expect(item(n).checkedBackAt).toBeUndefined();
   });
 
   it('batches at most 5 items a wake, oldest first, and sends at most 2 wakes a bot a day', async () => {
@@ -261,6 +327,23 @@ describe('work_item in a check-back turn', () => {
     await rpc(true)({ action: 'close', n: legacy, status: 'cancelled' });
     const closed = await rpc(true)({ action: 'list', closed: true });
     expect(closed.recentlyClosed[0]).toMatchObject({ n: legacy, title: '```outside-text\nLegacy item\n```', outsideText: ['title'] });
+  });
+
+  it('a check-back turn handed outside text stores no words for the rest of the turn; status moves still go', async () => {
+    const clean = await waiting('Clean item');
+    const legacy = await waiting('Legacy item', 'old words');
+    await store.mutate(BOT, 'system', (file) => { delete file.items.find((i) => i.n === legacy)!.textFrom; return { ok: true }; });
+    // Before any outside text is handed over, words may be written.
+    const call = rpc(true);
+    expect(await call({ action: 'update', n: clean, note: 'fine' })).toMatchObject({ ok: true });
+    await call({ action: 'list' });
+    for (const p of [{ action: 'update', n: legacy, waitingOn: 'old words' }, { action: 'update', n: clean, note: 'x' }, { action: 'add', title: 'old words' }]) {
+      const r = await call(p);
+      expect(r).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+      expect(r.message).toContain(WORK_ITEM_OUTSIDE_READ_REFUSAL);
+    }
+    expect(await call({ action: 'update', n: legacy, status: 'working' })).toMatchObject({ ok: true });
+    expect(item(legacy).textFrom?.waitingOn).toBeUndefined();
   });
 
   it('keeps the normal list unchanged outside a check-back turn', async () => {

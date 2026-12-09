@@ -31,8 +31,8 @@ import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotWorkflowStore } from './botWorkflow';
 import { getHandoffRouter } from './handoffRouter';
 import { isWakeStoppedByOwner } from './factoryStop';
-import { getWakeQueue, wakeItemById } from './wakeQueue';
-import { startCheckbacks } from './workItemCheckback';
+import { getWakeQueue, onWakeDropped, wakeItemById } from './wakeQueue';
+import { checkbackDropped, startCheckbacks } from './workItemCheckback';
 import { getFactorySettings } from './factorySettings';
 import { fenceData } from './wakePrompt';
 
@@ -83,9 +83,14 @@ function owner(ctx: RpcContext | undefined, p: WorkItemPorts): BotProfile | null
   return bot && bot.workspaceId === ctx.bot.workspaceId ? bot : null;
 }
 
+/** What a check-back turn that was handed outside text is told. */
+export const WORK_ITEM_OUTSIDE_READ_REFUSAL = 'this wake was handed work item text marked as outside text, so it stores no words in a work item; you may still move an item\'s status or link your own work to it';
+
 /** Why the bot's running wake may not store words now, or null. Fails
- *  closed: anything the gate cannot tell refuses. */
-export function workItemTextRefusal(botId: string, p: Pick<WorkItemPorts, 'guestSourced' | 'wakeTainted' | 'conversationTainted'>): string | null {
+ *  closed: anything the gate cannot tell refuses. `outsideRead`: this wake
+ *  was handed fenced outside text (a check-back turn). */
+export function workItemTextRefusal(botId: string, p: Pick<WorkItemPorts, 'guestSourced' | 'wakeTainted' | 'conversationTainted'>, outsideRead = false): string | null {
+  if (outsideRead) return WORK_ITEM_OUTSIDE_READ_REFUSAL;
   try {
     if (p.guestSourced(botId) !== false) return GUEST_TURN_STARTS_NO_WORKERS;
     if (p.wakeTainted(botId) !== false) return WORK_ITEM_TEXT_REFUSAL;
@@ -177,6 +182,8 @@ function parseLink(v: unknown): WorkItemLink | null {
 
 export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now: () => number = Date.now): void {
   const writes = new Map<string, number>();
+  /** Wakes handed fenced outside text: they store no more words. */
+  const outsideRead = new Set<string>();
   const askOpen = askOpenOf(p);
 
   router.register(WORK_ITEM_RPC, async (raw, ctx) => {
@@ -189,7 +196,13 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     // A check-back turn is clean only while what it reads is: fails closed.
     let checkback: boolean;
     try { checkback = p.checkbackWake?.(turn.wakeId) ?? false; } catch { checkback = true; }
-    const toBot = (view: WorkItemView) => { const b = botItem(view); return checkback ? fenceOutsideText(b) : b; };
+    const toBot = (view: WorkItemView) => {
+      const b = botItem(view);
+      if (!checkback) return b;
+      const fenced = fenceOutsideText(b);
+      if (fenced.outsideText) outsideRead.add(turn.wakeId);
+      return fenced;
+    };
 
     // Questions answered or dropped since: their needs_you items go back to working.
     await p.store.mutate(bot.id, 'system', (file, at) => ({ ok: reconcileAsks(file, askOpen, at) }));
@@ -214,6 +227,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
           recentlyClosed: closed.map((i) => {
             const pr = i.links.filter((l) => l.kind === 'task').map((l) => prs.get(l.id)).find((x) => x !== undefined);
             const t = checkback ? fenceOutsideText({ title: i.title, textFrom: i.textFrom }) : { title: i.title };
+            if ('outsideText' in t && t.outsideText) outsideRead.add(turn.wakeId);
             return { n: i.n, title: t.title, ...('outsideText' in t ? { outsideText: t.outsideText } : {}), status: i.status, ...(pr ? { pr: pr.number } : {}) };
           }),
         };
@@ -231,7 +245,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
 
     const writesText = action === 'add' || TEXT_KEYS.some((k) => params[k] !== undefined) || params.reason !== undefined;
     if (writesText) {
-      const why = workItemTextRefusal(bot.id, p);
+      const why = workItemTextRefusal(bot.id, p, outsideRead.has(turn.wakeId));
       if (why) return refuse('FAILED_PRECONDITION', `work_item: ${why}`);
     }
     const fields = prepareFields(action === 'close' ? { ...(params.note !== undefined ? { note: params.note } : {}) } : params);
@@ -281,7 +295,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       // Judged again in the write's own turn: the same wake, still allowed.
       if (p.turn(bot.id)?.wakeId !== turn.wakeId || isWakeStoppedByOwner(turn.wakeId)) return refuse('FAILED_PRECONDITION', 'the wake that asked for it has ended');
       if (writesText) {
-        const why = workItemTextRefusal(bot.id, p);
+        const why = workItemTextRefusal(bot.id, p, outsideRead.has(turn.wakeId));
         if (why) return refuse('FAILED_PRECONDITION', `work_item: ${why}`);
       }
       if (action === 'add') return botAdd(file, fields.fields, status, at);
@@ -323,7 +337,8 @@ registerFactoryRpcModule('work-items', (router, deps) => {
   };
   registerWorkItemRpc(router, ports);
   let stopCheckbacks: (() => void) | null = null;
-  const halt = () => { stopCheckbacks?.(); stopCheckbacks = null; };
+  let offDropped: (() => void) | null = null;
+  const halt = () => { stopCheckbacks?.(); stopCheckbacks = null; offDropped?.(); offDropped = null; };
   return {
     start() {
       active = true;
@@ -336,6 +351,10 @@ registerFactoryRpcModule('work-items', (router, deps) => {
         factoryEnabled: () => getFactorySettings().enabled,
         askOpen: askOpenOf(liveLinkPorts()),
         log: (m) => console.warn(`[factory] work items: ${m}`),
+      });
+      // A check-back wake dropped unrun gives its items their episode back.
+      offDropped = onWakeDropped((wake) => {
+        void checkbackDropped(active ? store : null, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
       });
     },
     stop() { active = false; halt(); },

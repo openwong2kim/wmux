@@ -1319,8 +1319,9 @@ export class BotRuntime {
     let thread: WakePromptThread | null = null;
     try {
       // A mail or calendar wake is shown none of the 1:1 it lands in: its
-      // turn starts from someone else's words.
-      if (item.threadId && !this.googleWake(item)) {
+      // turn starts from someone else's words. A check-back carries only
+      // its numbers and sentence: it posts to the 1:1 but reads none of it.
+      if (item.threadId && !this.googleWake(item) && r.kind !== 'checkback') {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         if (tail) thread = { threadId: item.threadId, cards: tail.cards.slice(-WAKE_THREAD_TAIL_CARDS), truncated: tail.truncated, ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };

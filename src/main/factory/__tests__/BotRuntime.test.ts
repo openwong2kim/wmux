@@ -1053,6 +1053,23 @@ describe('BotRuntime', () => {
     expect(r.adapters[0].prompts[0]).toContain('EARLIER NOTE');
   });
 
+  it('a check-back wake reads none of its 1:1\'s cards', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const asked: unknown[] = [];
+    setBotRuntimePorts({
+      readThreadTail: (ws, thread) => {
+        asked.push(thread);
+        return { cards: [{ version: 1, id: 'c1', seq: 1, workspaceId: ws, threadId: thread, kind: 'human', at: 0, actor: { kind: 'human' }, title: 'TAIL CARD TEXT' }], truncated: false };
+      },
+    });
+    r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'checkback', items: [4] }, priority: 2, threadId: `dm:${id}` });
+    await settle();
+    expect(asked).toEqual([]);
+    expect(r.adapters[0].prompts[0]).toContain('Work item #4 has waited 3 days');
+    expect(r.adapters[0].prompts[0]).not.toContain('TAIL CARD TEXT');
+  });
+
   it('presence: a session ended for an engine change reads unknown, not idle or stopped', async () => {
     const r = rig();
     const id = createBot(r);
