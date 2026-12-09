@@ -9,6 +9,9 @@
 // Each group shows five rows, then "Show N more". BotsWorkPanel.tsx draws it.
 import { WORK_ITEM_LIMITS, WORK_ITEM_STALE_DAYS, type WorkItemStatus, type WorkItemView } from '../../../shared/botWorkItem';
 import type { InboxRow } from '../../../shared/inbox';
+import type { BotTaskView } from '../../../shared/botTask';
+import type { PaneUsageLimit } from '../../../shared/usageLimit';
+import type { PaneProviderWait } from '../../../shared/providerWait';
 
 export type WorkGroupKey = 'needs_you' | 'working' | 'waiting' | 'planned' | 'snoozed' | 'stale' | 'closed';
 
@@ -47,20 +50,73 @@ export function workSnoozeState(rows: readonly InboxRow[], botId: string): WorkS
 
 const isClosed = (s: WorkItemStatus): boolean => s === 'done' || s === 'cancelled';
 
-/** The group an item sits in. Pure. */
-export function workGroupOf(item: WorkItemView, snoozed: ReadonlySet<number>): WorkGroupKey {
+/** What holds an item's worker pane: its provider's usage limit (until
+ *  `resetsAt`, once known), or the provider itself (a retry). */
+export type PaneWait = { kind: 'limit'; resetsAt?: number } | { kind: 'provider' };
+
+/** The wait of any of a worker's panes; a usage limit wins. Pure. */
+export function paneWaitOf(
+  ptyIds: readonly string[],
+  limits: Readonly<Record<string, PaneUsageLimit>>,
+  waits: Readonly<Record<string, PaneProviderWait>>,
+): PaneWait | null {
+  let provider = false;
+  for (const id of ptyIds) {
+    const limit = limits[id];
+    if (limit) return { kind: 'limit', ...(limit.resetsAt !== undefined ? { resetsAt: limit.resetsAt } : {}) };
+    if (waits[id]) provider = true;
+  }
+  return provider ? { kind: 'provider' } : null;
+}
+
+/**
+ * The open items (in progress or planned) whose worker is held: an item's
+ * `task` link names the task, the task its worker's workspace, and a pane
+ * there at a usage limit or waiting on its provider holds it. Nothing is
+ * stored: it ends when the pane's wait does. Pure.
+ */
+export function itemPaneWaits(
+  items: readonly WorkItemView[],
+  tasks: readonly BotTaskView[],
+  panesOf: (workspaceId: string) => readonly string[],
+  limits: Readonly<Record<string, PaneUsageLimit>>,
+  waits: Readonly<Record<string, PaneProviderWait>>,
+): Map<number, PaneWait> {
+  const out = new Map<number, PaneWait>();
+  for (const item of items) {
+    if (item.status !== 'working' && item.status !== 'planned') continue;
+    // Every linked task is checked: a usage limit on any wins over a
+    // provider wait on another, whatever the links' order.
+    let found: PaneWait | null = null;
+    for (const link of item.links) {
+      if (link.kind !== 'task' || link.gone) continue;
+      const task = tasks.find((t) => t.taskId === link.id);
+      if (!task || (task.stage !== 'working' && task.stage !== 'needs_input')) continue;
+      const wait = paneWaitOf(panesOf(task.workerWorkspaceId ?? task.taskWorkspaceId), limits, waits);
+      if (wait?.kind === 'limit') { found = wait; break; }
+      if (wait && !found) found = wait;
+    }
+    if (found) out.set(item.n, found);
+  }
+  return out;
+}
+
+/** The group an item sits in: one its worker's pane holds reads as
+ *  Waiting. Pure. */
+export function workGroupOf(item: WorkItemView, snoozed: ReadonlySet<number>, held: ReadonlyMap<number, PaneWait> = new Map()): WorkGroupKey {
   if (isClosed(item.status)) return 'closed';
   if (snoozed.has(item.n)) return 'snoozed';
+  if (held.has(item.n)) return 'waiting';
   if (item.stale) return 'stale';
   return item.status as Exclude<WorkItemStatus, 'done' | 'cancelled'>;
 }
 
 /** The non-empty groups in order, newest change first in each (Closed by
  *  when it closed). Pure. */
-export function groupWorkItems(items: readonly WorkItemView[], snoozed: ReadonlySet<number>): WorkGroup[] {
+export function groupWorkItems(items: readonly WorkItemView[], snoozed: ReadonlySet<number>, held: ReadonlyMap<number, PaneWait> = new Map()): WorkGroup[] {
   const by = new Map<WorkGroupKey, WorkItemView[]>();
   for (const item of items) {
-    const key = workGroupOf(item, snoozed);
+    const key = workGroupOf(item, snoozed, held);
     const list = by.get(key);
     if (list) list.push(item);
     else by.set(key, [item]);

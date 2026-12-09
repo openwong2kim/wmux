@@ -2732,6 +2732,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         key={conversation.row.bot.id}
         botId={conversation.row.bot.id}
         workspaceId={conversation.row.bot.workspaceId}
+        {...(conversation.row.tasks ? { tasks: conversation.row.tasks } : {})}
         name={title}
         t={t}
         readOnly={readOnly}

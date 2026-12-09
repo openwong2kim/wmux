@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WORK_ITEM_LIMITS, type WorkItemStatus, type WorkItemView } from '../../../../shared/botWorkItem';
 import type { InboxRow } from '../../../../shared/inbox';
-import { groupWorkItems, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays } from '../botWorkModel';
+import { groupWorkItems, itemPaneWaits, paneWaitOf, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays } from '../botWorkModel';
 
 const item = (n: number, status: WorkItemStatus, over: Partial<WorkItemView> = {}): WorkItemView => ({
   n, title: `item ${n}`, status, revision: n + 10, links: [], createdAt: 1, updatedAt: 100 + n, events: [], stale: false, ...over,
@@ -83,5 +83,36 @@ describe('stale helpers', () => {
     expect(staleCancelBatch([item(1, 'working'), item(2, 'planned')])).toEqual([{ n: 1, expectedRevision: 11 }, { n: 2, expectedRevision: 12 }]);
     const many = Array.from({ length: WORK_ITEM_LIMITS.bulk + 3 }, (_, i) => item(i + 1, 'working'));
     expect(staleCancelBatch(many)).toHaveLength(WORK_ITEM_LIMITS.bulk);
+  });
+});
+
+describe('a worker held at its pane', () => {
+  const limit = (ptyId: string, resetsAt?: number) => ({ ptyId, provider: 'claude', detectedAt: 1, source: 'hook', ...(resetsAt ? { resetsAt } : {}) }) as never;
+  const task = (taskId: string, stage: string, taskWorkspaceId: string) => ({ taskId, stage, taskWorkspaceId, ownerWorkspaceId: 'w', botId: 'b', title: 't', status: 'in_progress' }) as never;
+
+  it('a usage limit wins over a provider wait; none is null', () => {
+    expect(paneWaitOf(['p1', 'p2'], { p2: limit('p2', 99) }, { p1: {} as never })).toEqual({ kind: 'limit', resetsAt: 99 });
+    expect(paneWaitOf(['p1'], {}, { p1: {} as never })).toEqual({ kind: 'provider' });
+    expect(paneWaitOf(['p1'], {}, {})).toBeNull();
+  });
+
+  it("an open item whose live task's worker pane is held reads as Waiting; others keep their group", () => {
+    const linked = (n: number, status: 'working' | 'planned' | 'waiting' | 'done', taskId: string) => ({ ...item(n, status), links: [{ kind: 'task' as const, id: taskId }] });
+    const items = [linked(1, 'working', 't1'), linked(2, 'planned', 't2'), linked(3, 'working', 't3'), linked(4, 'done', 't1'), linked(5, 'waiting', 't1')];
+    const tasks = [task('t1', 'working', 'wsA'), task('t2', 'needs_input', 'wsB'), task('t3', 'coded', 'wsA')];
+    const panes: Record<string, string[]> = { wsA: ['pA'], wsB: ['pB'] };
+    const held = itemPaneWaits(items, tasks, (ws) => panes[ws] ?? [], { pA: limit('pA', 50) }, { pB: {} as never });
+    // A coded task's worker is done; closed and already-waiting items keep theirs.
+    expect([...held.entries()]).toEqual([[1, { kind: 'limit', resetsAt: 50 }], [2, { kind: 'provider' }]]);
+    const groups = groupWorkItems(items, new Set(), held);
+    expect(groups.find((g) => g.key === 'waiting')?.items.map((i) => i.n).sort()).toEqual([1, 2, 5]);
+    expect(groups.find((g) => g.key === 'working')?.items.map((i) => i.n)).toEqual([3]);
+  });
+
+  it('a usage limit on any linked task wins over a provider wait on an earlier one', () => {
+    const both = { ...item(1, 'working'), links: [{ kind: 'task' as const, id: 'tP' }, { kind: 'task' as const, id: 'tL' }] };
+    const tasks = [task('tP', 'working', 'wsP'), task('tL', 'working', 'wsL')];
+    const held = itemPaneWaits([both], tasks, (ws) => (ws === 'wsP' ? ['pP'] : ['pL']), { pL: limit('pL') }, { pP: {} as never });
+    expect(held.get(1)).toEqual({ kind: 'limit' });
   });
 });
