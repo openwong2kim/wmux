@@ -32,6 +32,8 @@ export const WORK_ITEM_LIMITS = {
   open: 60,
   fileBytes: 256 * 1024,
   closedDays: 60,
+  /** The most closed items `work_item list` with `closed` returns, newest first. */
+  closedList: 20,
   writesPerWake: 30,
   commentChars: 4_000,
   /** Items one owner status call may move. */
