@@ -11,10 +11,12 @@ import { buildWakePrompt } from '../wakePrompt';
 import { wakeContext } from '../wakeContext';
 import { workItemNews } from '../inboxSources';
 import { __resetFactoryStopForTesting } from '../factoryStop';
+import { __resetConversationMarksForTesting, conversationTainted, startConversation } from '../conversationMarks';
 import { CHECKBACK_PER_WAKE, WORK_ITEM_RPC, workItemStale, type WorkItem } from '../../../shared/botWorkItem';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import type { WakeItem, WakeState } from '../../../shared/wake';
 import type { RpcContext } from '../../../shared/rpc';
+import type { RoomCard } from '../../../shared/room';
 import type { FactoryRouter } from '../factoryHost';
 import type { WakeEnqueueInput } from '../wakeQueue';
 
@@ -43,7 +45,7 @@ beforeEach(() => {
   open = new Map();
   __resetFactoryStopForTesting();
 });
-afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); __resetConversationMarksForTesting(); });
 
 function ports(over: Partial<CheckbackPorts> = {}): CheckbackPorts {
   return {
@@ -56,13 +58,6 @@ function ports(over: Partial<CheckbackPorts> = {}): CheckbackPorts {
         return item;
       },
       list: (f: { botId?: string; states?: readonly WakeState[] } = {}) => queued.filter((w) => (!f.botId || w.botId === f.botId) && (!f.states || f.states.includes(w.state))),
-      drop: (id: string, code: NonNullable<WakeItem['dropped']>['code']) => {
-        const w = queued.find((x) => x.id === id);
-        if (!w) return null;
-        w.state = 'dropped';
-        w.dropped = { code };
-        return w;
-      },
     }),
     factoryEnabled: () => factoryOn,
     askOpen: (id) => (open.has(id) ? open.get(id)! : false),
@@ -105,6 +100,22 @@ describe('check-back wake reason, prompt and taint', () => {
     for (const marker of ['TITLE-MARK', 'WAITING-MARK', 'NOTE-MARK', 'DONE-MARK', 'h-LINK-MARK']) expect(text).not.toContain(marker);
     const one = buildWakePrompt({ item: { ...wake, reason: { kind: 'checkback', items: [3] } }, profile });
     expect(one).toContain('Work item #3 has waited 3 days with nothing set to wake you. Read it with work_item list, then set a new wait, move it, or close it.');
+  });
+
+  it('a check-back prompt names the owner\'s language but quotes none of their words', () => {
+    const profile = { version: 1, id: BOT, workspaceId: WS, role: 'lead', name: 'Lead', engine: { kind: 'claude-sdk' }, triggers: [], budget: { ...DEFAULT_BOT_BUDGETS.lead }, enabled: true, createdAt: 1, updatedAt: 1 } as BotProfile;
+    const dm = `dm:${BOT}` as const;
+    const owner = { version: 1, id: 'c1', seq: 1, workspaceId: WS, threadId: dm, kind: 'human', at: 1, actor: { kind: 'human' }, title: 'OWNER-DM-WORDS please look at the vendor again' } as RoomCard;
+    const cards = () => [owner];
+    const wake = (reason: WakeItem['reason']) => ({ id: 'w-1', botId: BOT, workspaceId: WS, reason, priority: 2, threadId: dm, enqueuedAt: 1, attempts: 1, state: 'running' }) as WakeItem;
+    const cb = wake({ kind: 'checkback', items: [3] });
+    const text = buildWakePrompt({ ...wakeContext({ cards, findCard: () => null, botName: () => null, uiLocale: () => 'en' }, profile, cb), item: cb, profile });
+    expect(text).toMatch(/Write to the owner in English, the language of their latest message\./);
+    expect(text).not.toContain('OWNER-DM-WORDS');
+    expect(text).not.toContain('vendor again');
+    // Another wake still quotes them (the sample is only left out of a check-back).
+    const other = wake({ kind: 'schedule', scheduleId: 's' });
+    expect(buildWakePrompt({ ...wakeContext({ cards, findCard: () => null, botName: () => null, uiLocale: () => 'en' }, profile, other), item: other, profile })).toContain('OWNER-DM-WORDS');
   });
 
   it('is clean and not guest', () => {
@@ -237,20 +248,30 @@ describe('check-back gates and caps', () => {
     expect(queued).toHaveLength(1);
   });
 
-  it('takes the wake back when the mark cannot be saved', async () => {
+  it('queues no wake until the mark is saved: a slow save that fails sends nothing and leaves no mark', async () => {
     let fail = false;
+    let release: (() => void) | null = null;
     store = new BotWorkItemStore(dir, () => clock, async (file, value) => {
-      if (fail) throw new Error('disk full');
+      if (fail) {
+        await new Promise<void>((resolve) => { release = resolve; });
+        throw new Error('disk full');
+      }
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, JSON.stringify(value));
     });
     const n = await waiting('Ship it');
     clock += 3 * DAY;
     fail = true;
-    expect(await sweep()).toBe(0);
-    expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ state: 'dropped', dropped: { code: 'withdrawn' } });
+    const run = sweep();
+    // The save is still in flight: no wake the bot could run yet.
+    for (let i = 0; i < 10 && !release; i++) await Promise.resolve();
+    expect(release).not.toBeNull();
+    expect(queued).toHaveLength(0);
+    release!();
+    expect(await run).toBe(0);
+    expect(queued).toHaveLength(0);
     expect(item(n).checkedBackAt).toBeUndefined();
+    expect(item(n).events.some((e) => e.kind === 'checked_back')).toBe(false);
   });
 
   it('batches at most 5 items a wake, oldest first, and sends at most 2 wakes a bot a day', async () => {
@@ -280,6 +301,7 @@ describe('check-back gates and caps', () => {
     clock += 3 * DAY;
     expect(await runCheckbacks(ports({ wakes: () => ({ enqueue: () => null, list: () => [] }) }))).toBe(0);
     expect(item(n).checkedBackAt).toBeUndefined();
+    expect(item(n).events.some((e) => e.kind === 'checked_back')).toBe(false);
     expect(await sweep()).toBe(1);
   });
 });
@@ -344,6 +366,29 @@ describe('work_item in a check-back turn', () => {
     }
     expect(await call({ action: 'update', n: legacy, status: 'working' })).toMatchObject({ ok: true });
     expect(item(legacy).textFrom?.waitingOn).toBeUndefined();
+  });
+
+  it('a check-back turn handed outside text taints the conversation: a later clean wake in it stores no words', async () => {
+    const clean = await waiting('Clean item');
+    const legacy = await waiting('Legacy item', 'old words');
+    await store.mutate(BOT, 'system', (file) => { delete file.items.find((i) => i.n === legacy)!.textFrom; return { ok: true }; });
+    startConversation(BOT, { tainted: false, signedIn: false });
+    // The live conversation mark, as the runtime reads it; not this test's stub.
+    const live = (checkback: boolean, wakeId: string) => {
+      let handler: Parameters<FactoryRouter['register']>[1] | undefined;
+      registerWorkItemRpc({ register: (_n, fn) => { handler = fn; }, onBotRefused: () => () => undefined }, {
+        store, profile: (id) => ({ id, workspaceId: WS, enabled: true } as BotProfile), turn: () => ({ wakeId }),
+        guestSourced: () => false, wakeTainted: () => false, conversationTainted,
+        rows: () => [], workflowOwned: () => false, handoff: () => null, questionCard: () => null,
+        checkbackWake: () => checkback, active: () => true,
+      }, () => clock);
+      return (params: Record<string, unknown>) => handler!({ ...params }, context) as Promise<Record<string, any>>;
+    };
+    expect((await live(true, 'w-cb')({ action: 'list' })).items.some((i: { outsideText?: string[] }) => i.outsideText)).toBe(true);
+    expect(conversationTainted(BOT)).toBe(true);
+    const later = await live(false, 'w-human')({ action: 'update', n: clean, note: 'old words' });
+    expect(later).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+    expect(await live(false, 'w-human')({ action: 'update', n: clean, status: 'working' })).toMatchObject({ ok: true });
   });
 
   it('keeps the normal list unchanged outside a check-back turn', async () => {

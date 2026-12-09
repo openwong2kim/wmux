@@ -29,7 +29,7 @@ export interface CheckbackPorts {
   store: () => Pick<BotWorkItemStore, 'read' | 'mutate'> | null;
   /** The enabled bots (guest workspaces' not included). */
   bots: () => BotProfile[];
-  wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list' | 'drop'>>) | null;
+  wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list'>>) | null;
   factoryEnabled: () => boolean;
   askOpen: AskOpen;
   /** The owner's local day of a time (morningSchedule.ts). */
@@ -53,13 +53,16 @@ export function checkbacksOn(file: WorkItemsFile, day: string, dayOf: (t: number
 }
 
 /** A check-back wake left unrun: its items still waiting in the episode it
- *  marked lose the mark, so a later sweep checks back again. */
-export function undoCheckback(file: WorkItemsFile, items: readonly number[]): boolean {
+ *  marked lose the mark (and its event), so a later sweep checks back
+ *  again. `at`: only the mark made then. */
+export function undoCheckback(file: WorkItemsFile, items: readonly number[], at?: number): boolean {
   let changed = false;
   for (const i of file.items) {
     if (!items.includes(i.n) || i.status !== 'waiting' || i.checkedBackAt === undefined || i.waitingSince === undefined) continue;
-    if (i.checkedBackAt <= i.waitingSince) continue;
+    if (i.checkedBackAt <= i.waitingSince || (at !== undefined && i.checkedBackAt !== at)) continue;
+    const mark = i.checkedBackAt;
     delete i.checkedBackAt;
+    i.events = i.events.filter((e) => !(e.kind === 'checked_back' && e.at === mark));
     changed = true;
   }
   return changed;
@@ -74,10 +77,26 @@ export async function checkbackDropped(store: Pick<BotWorkItemStore, 'mutate'> |
 
 const LIVE: WakeItem['state'][] = ['queued', 'running', 'parked'];
 
-/** One sweep over every bot; returns the wakes sent. */
+/** Bots with a check-back between its mark and its wake: one at a time. */
+const pending = new Set<string>();
+
+/** One sweep over every bot; returns the wakes sent. Each bot's items are
+ *  marked and saved first, and only then is the wake queued (a queued wake
+ *  may run at once): a mark that is not saved sends nothing, and a wake the
+ *  queue refuses takes its mark back. */
 export async function runCheckbacks(ports: CheckbackPorts): Promise<number> {
   const live = (): boolean => { try { return ports.active?.() !== false; } catch { return false; } };
   const dayOf = ports.day ?? localDay;
+  /** The bot and the queue when a check-back may go to it now, else null. */
+  const ready = (botId: string) => {
+    if (!live() || !ports.factoryEnabled()) return null;
+    const bot = ports.bots().find((b) => b.id === botId);
+    const wakes = ports.wakes();
+    if (!bot || !wakes || !checkbackBotCanRun(bot, true)) return null;
+    // One that has not run yet is still on its way.
+    if (wakes.list?.({ botId, states: LIVE }).some((w) => w.reason.kind === 'checkback')) return null;
+    return { bot, wakes };
+  };
   let listed: BotProfile[];
   try { listed = ports.bots(); } catch { return 0; }
   let sent = 0;
@@ -85,38 +104,52 @@ export async function runCheckbacks(ports: CheckbackPorts): Promise<number> {
     if (!live()) break;
     const store = ports.store();
     if (!store) break;
-    const queued: { id?: string; wakes?: ReturnType<CheckbackPorts['wakes']> } = {};
+    if (pending.has(botId)) continue;
+    pending.add(botId);
     try {
-      const result = await store.mutate(botId, 'system', (file, at) => {
-        // Judged again in the bot's own write: stop, Run bots, the bot itself.
-        if (!live() || !ports.factoryEnabled()) return { ok: false };
-        const bot = ports.bots().find((b) => b.id === botId);
-        const wakes = ports.wakes();
-        if (!bot || !wakes || !checkbackBotCanRun(bot, true)) return { ok: false };
-        // One that has not run yet is still on its way.
-        if (wakes.list?.({ botId, states: LIVE }).some((w) => w.reason.kind === 'checkback')) return { ok: false };
-        if (checkbacksOn(file, dayOf(at), dayOf) >= CHECKBACK_WAKES_PER_DAY) return { ok: false };
-        const due = file.items.filter((i) => checkbackDue(i, ports.askOpen, at))
-          .sort((a, b) => (a.waitingSince ?? 0) - (b.waitingSince ?? 0))
-          .slice(0, CHECKBACK_PER_WAKE)
-          .map((i) => i.n);
-        if (due.length === 0) return { ok: false };
-        const item = wakes.enqueue({ botId, workspaceId: bot.workspaceId, reason: { kind: 'checkback', items: due }, priority: 2, threadId: dmThreadId(botId) });
-        // Marked only once the wake is queued: a refused one tries again later.
-        if (!item) return { ok: false };
-        queued.id = item.id;
-        queued.wakes = wakes;
-        markCheckedBack(file, due, at);
-        return { ok: true };
-      }, { grows: false });
-      if (result.ok) sent += 1;
-    } catch (err) {
-      // The mark was not saved: take the wake back, so it is not sent again
-      // every sweep past the daily cap.
-      if (queued.id) {
-        try { queued.wakes?.drop?.(queued.id, 'withdrawn'); } catch { /* the log below says enough */ }
+      const marked: { due?: number[]; at?: number } = {};
+      try {
+        await store.mutate(botId, 'system', (file, at) => {
+          // Judged in the bot's own write: stop, Run bots, the bot itself.
+          if (!ready(botId)) return { ok: false };
+          if (checkbacksOn(file, dayOf(at), dayOf) >= CHECKBACK_WAKES_PER_DAY) return { ok: false };
+          const due = file.items.filter((i) => checkbackDue(i, ports.askOpen, at))
+            .sort((a, b) => (a.waitingSince ?? 0) - (b.waitingSince ?? 0))
+            .slice(0, CHECKBACK_PER_WAKE)
+            .map((i) => i.n);
+          if (due.length === 0) return { ok: false };
+          markCheckedBack(file, due, at);
+          marked.due = due;
+          marked.at = at;
+          return { ok: true };
+        }, { grows: false });
+      } catch (err) {
+        // Not saved: nothing was queued, and the mark is not on disk.
+        ports.log?.(`check-back for ${botId} not marked: ${String(err)}`);
+        continue;
       }
-      ports.log?.(`check-back for ${botId} not sent: ${String(err)}`);
+      const { due, at } = marked;
+      if (!due || at === undefined) continue;
+      // Saved: judged again (a stop may have come meanwhile), then queued.
+      let item: WakeItem | null = null;
+      try {
+        const now = ready(botId);
+        item = now ? now.wakes.enqueue({ botId, workspaceId: now.bot.workspaceId, reason: { kind: 'checkback', items: due }, priority: 2, threadId: dmThreadId(botId) }) : null;
+      } catch (err) {
+        ports.log?.(`check-back wake for ${botId} not queued: ${String(err)}`);
+      }
+      if (item) {
+        sent += 1;
+        continue;
+      }
+      // Not queued: the mark goes, so a later sweep tries again.
+      try {
+        await store.mutate(botId, 'system', (file) => ({ ok: undoCheckback(file, due, at) }), { grows: false });
+      } catch (err) {
+        ports.log?.(`check-back mark of ${botId} not taken back: ${String(err)}`);
+      }
+    } finally {
+      pending.delete(botId);
     }
   }
   return sent;

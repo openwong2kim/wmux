@@ -26,7 +26,7 @@ import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from './conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation } from './conversationMarks';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotWorkflowStore } from './botWorkflow';
 import { getHandoffRouter } from './handoffRouter';
@@ -55,6 +55,9 @@ export interface WorkItemPorts {
   taskPrs?(bot: BotProfile, taskIds: readonly string[]): Promise<Map<string, BotTaskPr>>;
   /** Whether wake `wakeId` is a check-back (workItemCheckback.ts). */
   checkbackWake?(wakeId: string): boolean;
+  /** The bot was handed fenced outside text: its conversation is tainted
+   *  (default: the live conversation's mark, conversationMarks.ts). */
+  markOutsideRead?(botId: string): void;
   active(): boolean;
 }
 
@@ -184,6 +187,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
   const writes = new Map<string, number>();
   /** Wakes handed fenced outside text: they store no more words. */
   const outsideRead = new Set<string>();
+  const markOutside = p.markOutsideRead ?? ((botId: string) => markConversation(botId, 'tainted'));
   const askOpen = askOpenOf(p);
 
   router.register(WORK_ITEM_RPC, async (raw, ctx) => {
@@ -196,11 +200,13 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     // A check-back turn is clean only while what it reads is: fails closed.
     let checkback: boolean;
     try { checkback = p.checkbackWake?.(turn.wakeId) ?? false; } catch { checkback = true; }
+    // The rest of this wake and every later one in this conversation store no words.
+    const handedOutside = () => { outsideRead.add(turn.wakeId); markOutside(bot.id); };
     const toBot = (view: WorkItemView) => {
       const b = botItem(view);
       if (!checkback) return b;
       const fenced = fenceOutsideText(b);
-      if (fenced.outsideText) outsideRead.add(turn.wakeId);
+      if (fenced.outsideText) handedOutside();
       return fenced;
     };
 
@@ -227,7 +233,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
           recentlyClosed: closed.map((i) => {
             const pr = i.links.filter((l) => l.kind === 'task').map((l) => prs.get(l.id)).find((x) => x !== undefined);
             const t = checkback ? fenceOutsideText({ title: i.title, textFrom: i.textFrom }) : { title: i.title };
-            if ('outsideText' in t && t.outsideText) outsideRead.add(turn.wakeId);
+            if ('outsideText' in t && t.outsideText) handedOutside();
             return { n: i.n, title: t.title, ...('outsideText' in t ? { outsideText: t.outsideText } : {}), status: i.status, ...(pr ? { pr: pr.number } : {}) };
           }),
         };
