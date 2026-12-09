@@ -48,8 +48,10 @@ describe('the sidebar hand field', () => {
     expect(withPhoneHands(spoofed, ports({ grants: () => { throw new Error('x'); } })).panes[0].hand).toBeUndefined();
   });
 
-  it('a bot with a blank name is shown as "a bot"', () => {
+  it('a bot with a blank name is shown as "a bot"; a name with a bidi mark keeps its marker through the strict parse', () => {
     expect(withPhoneHands(sidebar, ports({ botName: () => '  ' })).panes[0].hand?.botName).toBe('a bot');
+    const out = withPhoneHands(sidebar, ports({ botName: () => 'Release\u200ehelper' }));
+    expect(parsePhoneSidebarSnapshot(out)?.panes[0].hand).toEqual({ botName: 'Releasehelper', level: 'drive', until: UNTIL });
   });
 });
 

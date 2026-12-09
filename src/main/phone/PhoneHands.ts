@@ -6,7 +6,7 @@
 // here grants, extends or changes a level.
 
 import type { HandGrant } from '../../shared/botHand';
-import { isSidebarId, type PhoneSidebarSnapshot } from '../../shared/phoneFleetSidebar';
+import { PHONE_SIDEBAR_LIMITS, clampSidebarString, isSidebarId, type PhoneSidebarSnapshot } from '../../shared/phoneFleetSidebar';
 import { PHONE_HAND_TAKE_BACK_COMMAND, type PhoneHandTakeBackReply } from '../../shared/phoneHand';
 import { getHandGrants } from '../factory/handGrants';
 import { getBotStore } from '../factory/botStore';
@@ -50,7 +50,9 @@ export function withPhoneHands(sidebar: PhoneSidebarSnapshot, ports: PhoneHandPo
     } catch {
       name = null;
     }
-    const botName = (name?.trim() || 'a bot').slice(0, 64);
+    // The sidebar's own text rules (bidi controls out), so the daemon's
+    // strict parse keeps the name.
+    const botName = clampSidebarString(name, PHONE_SIDEBAR_LIMITS.handBotName) ?? 'a bot';
     for (const p of g.panes) byPty.set(p.ptyId, { botName, level: p.level, until: g.until });
   }
   return {

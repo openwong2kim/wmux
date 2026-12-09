@@ -3125,13 +3125,17 @@ export class WebTerminalServer {
     const handTakeBackRoute = req.method === 'POST' ? HAND_TAKE_BACK_ROUTE.exec(p) : null;
     if (handTakeBackRoute) {
       if (!this.mayInput(principal)) return this.refuseInput(res, principal, 'Taking a pane back from a bot requires input permission');
-      this.readJsonBody(req,res,(body: unknown) => void (async () => {
+      this.readJsonBody(req,res,(_body: unknown, raw: string) => void (async () => {
         // The credential is checked again once the body is in, as the same
         // caller still allowed to type: a revoke or unpair in between refuses.
         const now = await this.authenticate(req,url,false).catch(() => ({ok:false as const}));
         if (!now.ok || !sameCaller(principal, now.principal)) return this.json(res,401,{error:'authorization-expired'},{'Cache-Control':'no-store'});
         if (!this.mayInput(now.principal)) return this.refuseInput(res, now.principal, 'Taking a pane back from a bot requires input permission');
-        const r = await handTakeBackResponse(handTakeBackRoute[1], body, this.availableDesktop());
+        // The body as sent (JSON.parse with no reviver adds no prototype):
+        // a key the pollution guard would drop still makes it not `{}`.
+        let sent: unknown = null;
+        try { sent = raw ? JSON.parse(raw) : null; } catch { sent = null; }
+        const r = await handTakeBackResponse(handTakeBackRoute[1], sent, this.availableDesktop());
         this.json(res,r.status,r.body,{'Cache-Control':'no-store'});
       })());
       return;
@@ -9732,12 +9736,13 @@ export class WebTerminalServer {
    * Read a small JSON body. On a body that is too large or not JSON, this
    * answers the request itself and never calls back — so a caller can treat the
    * callback as "a parsed body arrived". An empty body parses as `null`, which
-   * the caller rejects as a missing decision.
+   * the caller rejects as a missing decision. `raw` is the body's text as
+   * sent, for a caller that must see a key the pollution guard removes.
    */
   private readJsonBody(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    onBody: (body: unknown) => void,
+    onBody: (body: unknown, raw: string) => void,
     maxBytes = MAX_JSON_BODY_BYTES,
   ): void {
     const chunks: Buffer[] = [];
@@ -9757,7 +9762,7 @@ export class WebTerminalServer {
     req.on('end', () => {
       if (aborted) return;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (!raw) return onBody(null);
+      if (!raw) return onBody(null, raw);
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw, (key, value) => {
@@ -9768,7 +9773,7 @@ export class WebTerminalServer {
       } catch {
         return this.json(res, 400, { error: 'invalid JSON body' });
       }
-      onBody(parsed);
+      onBody(parsed, raw);
     });
     req.on('error', () => {
       aborted = true;

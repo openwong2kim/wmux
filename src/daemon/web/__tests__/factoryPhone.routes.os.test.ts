@@ -468,7 +468,7 @@ describe('factory phone routes', () => {
 
     it('only ends: a body asking for a time, a level or a grant is refused, and there is no route to grant or extend', async () => {
       const r = await start({ announce: ['workspaces.handTakeBack'] });
-      for (const body of [{ until: Date.now() + 3_600_000 }, { level: 'drive' }, { grantId: 'g-1' }, { botId: 'bot-0000000a' }]) {
+      for (const body of [{ until: Date.now() + 3_600_000 }, { level: 'drive' }, { grantId: 'g-1' }, { botId: 'bot-0000000a' }, { constructor: 1 }, JSON.parse('{"__proto__":{"x":1}}'), { prototype: 1 }]) {
         expect(await r.post(route, body), JSON.stringify(body)).toMatchObject({ status: 400, body: { error: 'invalid-take-back-request' } });
       }
       for (const other of ['/api/sessions/pty-1/hand/grant', '/api/sessions/pty-1/hand/extend', '/api/sessions/pty-1/hand']) {
