@@ -126,7 +126,7 @@ describe('inbox handlers', () => {
     const h = make();
     await h.mark(e, { patches: [{ key: 'card:ws-1:c-q', op: 'snooze', until: NOW + 60_000 }, { key: 'a2a:task-1', op: 'snooze', sig: 'input-required:1' }] });
     const listed = await h.list(e);
-    expect(listed.ok && listed.items[0].snoozed).toBe(true);
+    expect(listed.ok && listed.items[0]).toMatchObject({ snoozed: true, snoozeUntil: NOW + 60_000 });
     expect(listed.ok && listed.marks).toEqual({ 'a2a:task-1': { at: NOW, snoozeSig: 'input-required:1' } });
     cards = [notStarted];
     await h.list(e);

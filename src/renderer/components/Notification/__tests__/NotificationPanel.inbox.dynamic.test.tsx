@@ -36,7 +36,7 @@ const baseRows = (): InboxRow[] => [
   }),
   row({ key: LOOK, kind: 'look', at: 200, title: 'Flaky test in CI', outside: true }),
   row({ key: ITEM, kind: 'item', at: 100, title: 'Tidy the docs', read: true, itemState: { waitingOn: 'CI on PR #412' }, target: { kind: 'item', botId: LEAD, n: 4 } }),
-  row({ key: 'routine:w1:c9', kind: 'routine', at: 150, title: 'Snoozed one', snoozed: true }),
+  row({ key: 'routine:w1:c9', kind: 'routine', at: 150, title: 'Snoozed one', snoozed: true, snoozeUntil: Date.UTC(2026, 11, 20, 9, 0) }),
 ];
 
 const task = (id: string, state: Task['status']['state'], at: number, text = ''): Task => ({
@@ -415,6 +415,7 @@ describe('the Inbox', () => {
       expect(item('a2a:t2')).not.toBeNull();
       // Each says until when, without an unread dot.
       expect(item('a2a:t2')?.querySelector('[data-inbox-work-item]')?.textContent).toBe('Snoozed until it changes');
+      expect(item('routine:w1:c9')?.querySelector('[data-inbox-work-item]')?.textContent).toMatch(/^Snoozed until .*20/);
       // Not counted in the header, and not pickable.
       expect(item('routine:w1:c9')?.querySelector('[data-inbox-pick]')).toBeNull();
       act(() => { item('routine:w1:c9')!.querySelector<HTMLButtonElement>('[data-inbox-unsnooze]')!.click(); });

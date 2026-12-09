@@ -810,8 +810,9 @@ export default function NotificationPanel() {
   const inboxDisplay = useMemo(() => {
     const out: Record<string, InboxRowDisplay> = {};
     // A snoozed row says until when, in place of its other line.
-    const snoozedLabel = (key: string): string | undefined => {
-      const until = inbox.marks[key]?.snoozeUntil;
+    const snoozedLabel = (key: string, rowUntil?: number): string | undefined => {
+      // A bot row carries its end; an A2A task's is in the marks main sends.
+      const until = rowUntil ?? inbox.marks[key]?.snoozeUntil;
       if (until === undefined) return t('git.wt.snoozedUntilChange');
       return t('inbox.snoozedUntil', { time: new Date(until).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
     };
@@ -825,7 +826,7 @@ export default function NotificationPanel() {
           ...(row.workItem ? { label: `#${row.workItem.n} ${row.workItem.title}` } : {}),
           ...(row.itemState ? { label: itemStateLabel(row.itemState, t) } : {}),
           ...(row.outside ? { outside: true } : {}),
-          ...(e.snoozed ? { label: snoozedLabel(e.key) } : {}),
+          ...(e.snoozed ? { label: snoozedLabel(e.key, row.snoozeUntil) } : {}),
         };
       } else if (e.source === 'a2a') {
         const to = e.task.metadata.to;
