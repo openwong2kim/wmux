@@ -11,6 +11,8 @@ import { RoomWriter } from '../../../main/factory/roomWriter';
 import { handlePhoneRoomCommand, withPhoneFactory, type PhoneFactoryPorts } from '../../../main/phone/PhoneFactory';
 import { handlePhoneBotApprovalCommand } from '../../../main/phone/PhoneBotApprovals';
 import { clearPhoneWorkerResumeReceipts, handlePhoneWorkerResumeCommand } from '../../../main/phone/PhoneWorkerResume';
+import { handlePhoneHandCommand, withPhoneHands } from '../../../main/phone/PhoneHands';
+import type { HandGrant } from '../../../shared/botHand';
 import type { WorkerResumeResult } from '../../../main/factory/workerReclaim';
 import { parsePhoneSidebarSnapshot } from '../../../shared/phoneFleetSidebar';
 import { PHONE_ROOM_LIMITS } from '../../../shared/phoneRooms';
@@ -56,6 +58,8 @@ describe('factory phone routes', () => {
   let roomDir: string;
   let approvals: { get: ReturnType<typeof vi.fn>; decide: ReturnType<typeof vi.fn> };
   let resume: ReturnType<typeof vi.fn<(taskId: string) => Promise<WorkerResumeResult>>>;
+  let takeBackPane: ReturnType<typeof vi.fn<(ptyId: string) => number>>;
+  let handed: HandGrant[];
 
   beforeEach(() => {
     roomDir = fs.mkdtempSync(path.join(tmp, 'rooms-'));
@@ -67,6 +71,8 @@ describe('factory phone routes', () => {
     legacyMoa = false;
     resume = vi.fn(async (taskId: string): Promise<WorkerResumeResult> => ({ ok: true, taskId, sessionId: 'daemon-1', resumeSessionId: 'conv-1', workspaceId: 'ws-task' }));
     clearPhoneWorkerResumeReceipts();
+    takeBackPane = vi.fn(() => 1);
+    handed = [];
     approvals = { get: vi.fn(() => APPROVAL), decide: vi.fn(() => ({ ok: true, request: { ...APPROVAL, state: 'denied', decidedBy: 'owner', decidedAt: 2 } })) };
   });
   afterEach(async () => { if (server?.isRunning) await server.stop(); server = undefined; });
@@ -89,11 +95,13 @@ describe('factory phone routes', () => {
       const data = (event as { data: { requestId: string; command: string; payload: Record<string, unknown> } }).data;
       queueMicrotask(async () => {
         let result: unknown;
-        if (data.command === 'workspaces.workerResume') {
+        if (data.command === 'workspaces.handTakeBack') {
+          result = handlePhoneHandCommand(data.command, data.payload, { grants: () => [], botName: () => null, takeBackPane });
+        } else if (data.command === 'workspaces.workerResume') {
           result = await handlePhoneWorkerResumeCommand(data.command, data.payload, { resume, taskKnown: (id) => id.startsWith('wtask-'), now: () => Date.now(), log: () => undefined });
         } else if (data.command === 'workspaces.list') {
           const parsed = parsePhoneSidebarSnapshot({ ...legacySidebar, ...(legacyMoa ? { moa: true } : {}) })!;
-          result = { workspaces: [], sidebar: withPhoneFactory(parsed, ports()) };
+          result = { workspaces: [], sidebar: withPhoneHands(withPhoneFactory(parsed, ports()), { grants: () => handed, botName: () => 'Release helper', takeBackPane }) };
         } else if (data.command.startsWith('workspaces.botApproval')) {
           result = handlePhoneBotApprovalCommand(data.command, data.payload, () => approvals as never);
         } else {
@@ -413,6 +421,58 @@ describe('factory phone routes', () => {
       expect(await r.post(route, { clientRequestId: rid(4) })).toMatchObject({ status: 409, retryAfter: '5', body: { code: 'busy' } });
       expect(await r.post('/api/bot-tasks/other/resume', { clientRequestId: rid(5) })).toMatchObject({ status: 404, body: { error: 'task-not-found' } });
       expect(await r.post(route, { clientRequestId: 'x' })).toMatchObject({ status: 400, body: { error: 'invalid-resume-request' } });
+    });
+  });
+
+  describe('/api/sessions/:id/hand/take-back', () => {
+    const route = '/api/sessions/pty-1/hand/take-back';
+
+    it('a handed pane carries its hand on /api/sessions and /api/workspaces: bot name, level and end time only', async () => {
+      const until = Date.now() + 1_800_000;
+      handed = [{ grantId: 'g-secret', botId: 'bot-1111bbbb', workspaceId: 'ws-1', createdAt: 1, until, log: [{ at: 2, ptyId: 's1', text: 'sent text', ok: true }], panes: [{ ptyId: 's1', level: 'watch', tag: 'w1-1', incarnationId: 'inc' }] }];
+      const r = await start({ announce: ['workspaces.handTakeBack'] });
+      const sessions = (await r.get('/api/sessions', 'Bearer d3.s3')).body as { sessions: Array<Record<string, unknown>> };
+      expect(sessions.sessions.find((x) => x.id === 's1')?.hand).toEqual({ botName: 'Release helper', level: 'watch', until });
+      const ws = (await r.get('/api/workspaces', 'Bearer d3.s3')).body as { workspaces: Array<{ panes?: Array<Record<string, unknown>> }> };
+      const pane = ws.workspaces.flatMap((w) => w.panes ?? []).find((x) => x.sessionId === 's1');
+      expect(pane?.hand).toEqual({ botName: 'Release helper', level: 'watch', until });
+      const text = JSON.stringify([sessions, ws]);
+      expect(text).not.toContain('g-secret');
+      expect(text).not.toContain('sent text');
+    });
+
+    it('/api/config: true for a caller that may type, false for a view-only pairing, absent without the desktop command', async () => {
+      const r = await start({ announce: ['workspaces.handTakeBack'] });
+      expect((await r.get('/api/config', r.operator)).body.handTakeBack).toBe(true);
+      expect((await r.get('/api/config', 'Bearer d1.s1')).body.handTakeBack).toBe(true);
+      expect((await r.get('/api/config', 'Bearer d3.s3')).body.handTakeBack).toBe(false);
+      await server!.stop();
+      const without = await start();
+      expect((await without.get('/api/config')).body).not.toHaveProperty('handTakeBack');
+      expect(await without.post(route, {})).toMatchObject({ status: 503, body: { error: 'take-back-unavailable' } });
+    });
+
+    it('a caller that may type takes the pane back; a view-only pairing and a read-only server are refused and nothing ends', async () => {
+      const r = await start({ announce: ['workspaces.handTakeBack'] });
+      expect(await r.post(route, {}, 'Bearer d3.s3')).toMatchObject({ status: 403, body: { error: 'read-only: this device was paired without permission to type' } });
+      expect(takeBackPane).not.toHaveBeenCalled();
+      expect(await r.post(route, {}, 'Bearer d1.s1')).toMatchObject({ status: 200, cache: 'no-store', body: { ended: 1 } });
+      expect(takeBackPane).toHaveBeenCalledWith('pty-1');
+      await server!.stop();
+      const ro = await start({ announce: ['workspaces.handTakeBack'], allowInput: false });
+      expect((await ro.post(route, {}, ro.operator)).status).toBe(403);
+      expect(takeBackPane).toHaveBeenCalledTimes(1);
+    });
+
+    it('only ends: a body asking for a time, a level or a grant is refused, and there is no route to grant or extend', async () => {
+      const r = await start({ announce: ['workspaces.handTakeBack'] });
+      for (const body of [{ until: Date.now() + 3_600_000 }, { level: 'drive' }, { grantId: 'g-1' }, { botId: 'bot-0000000a' }]) {
+        expect(await r.post(route, body), JSON.stringify(body)).toMatchObject({ status: 400, body: { error: 'invalid-take-back-request' } });
+      }
+      for (const other of ['/api/sessions/pty-1/hand/grant', '/api/sessions/pty-1/hand/extend', '/api/sessions/pty-1/hand']) {
+        expect((await r.post(other, { level: 'drive' })).status, other).not.toBe(200);
+      }
+      expect(takeBackPane).not.toHaveBeenCalled();
     });
   });
 });
