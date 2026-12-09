@@ -411,11 +411,15 @@ export function openQuestionsBy(
   return n;
 }
 
-/** The bot's live plan and open proposals. Pure. */
+/** The bot's live plan and open proposals, and the open access requests
+ *  (people it did not let ask it) main wrote in its 1:1. Pure. */
 export function openApprovalsBy(cards: readonly RoomCard[], botId: string): number {
   const live = livePlanIds(cards);
   let n = 0;
-  for (const c of cards) if (c.actor.kind === 'bot' && c.actor.botId === botId && awaitsApproval(c, live)) n += 1;
+  for (const c of cards) {
+    if (c.actor.kind === 'bot' && c.actor.botId === botId && awaitsApproval(c, live)) n += 1;
+    else if (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === botId) n += 1;
+  }
   return n;
 }
 

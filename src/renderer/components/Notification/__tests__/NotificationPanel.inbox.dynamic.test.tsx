@@ -404,6 +404,20 @@ describe('the Inbox', () => {
       expect(factory.inboxMark).not.toHaveBeenCalled();
     });
 
+    it('Esc closes open choices first even with focus moved off them, and focus returns to the row', async () => {
+      rowEl(LOOK).focus();
+      press(rowEl(LOOK), { key: 's', code: 'KeyS' });
+      // J from a choice moves focus to the next row; the choices stay open.
+      rowEl(ITEM).focus();
+      press(rowEl(ITEM), { key: 'Escape', code: 'Escape' });
+      expect(host.querySelector('[data-inbox-snooze-choices]')).toBeNull();
+      expect(useStore.getState().notificationPanelVisible).toBe(true);
+      press(rowEl(LOOK), { key: 's', code: 'KeyS' });
+      act(() => { [...host.querySelectorAll<HTMLButtonElement>('[data-inbox-snooze-choices] button')].find((b) => b.textContent === 'Cancel')?.click(); });
+      await act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())); });
+      expect(document.activeElement).toBe(rowEl(LOOK));
+    });
+
     it('the snoozed sit in a folded Snoozed group at the end, woken by Unsnooze or s', () => {
       const fold = host.querySelector<HTMLButtonElement>('[data-inbox-snoozed-fold]')!;
       expect(fold.textContent).toContain('Snoozed');
@@ -415,7 +429,8 @@ describe('the Inbox', () => {
       expect(item('a2a:t2')).not.toBeNull();
       // Each says until when, without an unread dot.
       expect(item('a2a:t2')?.querySelector('[data-inbox-work-item]')?.textContent).toBe('Snoozed until it changes');
-      expect(item('routine:w1:c9')?.querySelector('[data-inbox-work-item]')?.textContent).toMatch(/^Snoozed until .*20/);
+      const end = new Date(Date.UTC(2026, 11, 20, 9, 0)).toLocaleString(useStore.getState().locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      expect(item('routine:w1:c9')?.querySelector('[data-inbox-work-item]')?.textContent).toBe(`Snoozed until ${end}`);
       // Not counted in the header, and not pickable.
       expect(item('routine:w1:c9')?.querySelector('[data-inbox-pick]')).toBeNull();
       act(() => { item('routine:w1:c9')!.querySelector<HTMLButtonElement>('[data-inbox-unsnooze]')!.click(); });

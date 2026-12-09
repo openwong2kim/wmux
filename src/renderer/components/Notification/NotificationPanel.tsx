@@ -27,6 +27,12 @@ import { useInboxRows } from './useInboxRows';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
 
+/** A listed row's focusable element, by its key. */
+function rowFocusTarget(list: HTMLElement | null, key: string): HTMLElement | null {
+  const item = [...(list?.querySelectorAll<HTMLElement>('[data-inbox-key]') ?? [])].find((el) => el.dataset.inboxKey === key);
+  return item?.querySelector<HTMLElement>('[tabindex="0"]') ?? null;
+}
+
 /** Archiving a look around suggestion dismisses it at its source too, as
  *  Dismiss on the bot's page does: it is not offered again. */
 function dismissLooks(entries: readonly InboxEntry[]): void {
@@ -873,6 +879,20 @@ export default function NotificationPanel() {
     if (e.snoozed) { inbox.mark([{ key, op: 'unsnooze' }]); return; }
     setSnoozingKey(key);
   }, [entryOf, inbox, say, t]);
+  // Esc or Cancel: focus goes back where the choices were opened from.
+  const snoozingRef = useRef<string | null>(null);
+  useEffect(() => { snoozingRef.current = snoozingKey; }, [snoozingKey]);
+  const cancelSnooze = useCallback(() => {
+    const key = snoozingRef.current;
+    snoozingRef.current = null;
+    setSnoozingKey(null);
+    requestAnimationFrame(() => {
+      const from = key === BULK_SNOOZE
+        ? panelRef.current?.querySelector<HTMLElement>('[data-inbox-bulk-snooze]')
+        : key ? rowFocusTarget(listRef.current, key) : null;
+      (from ?? closeBtnRef.current)?.focus({ preventScroll: true });
+    });
+  }, []);
   const chooseSnooze = useCallback((choice: SnoozeChoice) => {
     const until = snoozeUntil(choice, Date.now());
     const targets = snoozingKey === BULK_SNOOZE
@@ -886,7 +906,7 @@ export default function NotificationPanel() {
     const next = at < 0 ? undefined : orderedKeys[at + 1] ?? orderedKeys[at - 1];
     setSnoozingKey(null);
     requestAnimationFrame(() => {
-      const row = next ? listRef.current?.querySelector<HTMLElement>(`[data-inbox-key="${CSS.escape(next)}"] [tabindex="0"]`) : null;
+      const row = next ? rowFocusTarget(listRef.current, next) : null;
       (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
     });
   }, [snoozingKey, listed, selection, inbox, orderedKeys]);
@@ -934,12 +954,14 @@ export default function NotificationPanel() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.shiftKey) return;
       e.preventDefault();
-      if (selection.keys().size > 0) selection.clear();
+      // Open snooze choices close first, wherever focus went.
+      if (snoozingRef.current !== null) cancelSnooze();
+      else if (selection.keys().size > 0) selection.clear();
       else toggleNotificationPanel();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [notificationPanelVisible, toggleNotificationPanel, selection]);
+  }, [notificationPanelVisible, toggleNotificationPanel, selection, cancelSnooze]);
 
   // ─── Outside click to close ────────────────────────────────────────────────
   // Deferred one tick (the PresetPicker / create-channel pattern) so the
@@ -1165,7 +1187,7 @@ export default function NotificationPanel() {
       onToggleSnoozed={() => setSnoozedOpen((v) => !v)}
       snoozingKey={snoozingKey}
       onSnoozeChoice={chooseSnooze}
-      onSnoozeCancel={() => setSnoozingKey(null)}
+      onSnoozeCancel={cancelSnooze}
       onBulkSnooze={() => setSnoozingKey(BULK_SNOOZE)}
       onUnsnooze={(key) => inbox.mark([{ key, op: 'unsnooze' }])}
       inboxDisplay={inboxDisplay}
