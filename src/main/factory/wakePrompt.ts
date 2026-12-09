@@ -21,6 +21,7 @@ import { botFanoutIdempotencyKey, type WakeItem } from '../../shared/wake';
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel } from '../../shared/botWorkerAgent';
 import type { SkillIndexEntry } from '../../shared/botSkill';
 import { ROOM_FILE_LIMITS } from '../../shared/roomFiles';
+import { CHECKBACK_AFTER_DAYS } from '../../shared/botWorkItem';
 
 /** A fan-out task as the wake reports it (from its ledger row). */
 export interface WakeTaskSummary {
@@ -259,6 +260,14 @@ export interface WakeRoutineSummary {
 const DATA_MAX_CHARS = 4_000;
 /** The skill index's lines, leaving fenceData room for its "more" line. */
 export const SKILL_INDEX_MAX_CHARS = DATA_MAX_CHARS - 200;
+
+/** A check-back wake's one sentence: the item numbers, nothing else. Pure. */
+export function checkbackSentence(items: readonly number[]): string {
+  const ns = items.map((n) => `#${n}`).join(', ');
+  return items.length === 1
+    ? `Work item ${ns} has waited ${CHECKBACK_AFTER_DAYS} days with nothing set to wake you. Read it with work_item list, then set a new wait, move it, or close it.`
+    : `Work items ${ns} have waited ${CHECKBACK_AFTER_DAYS} days with nothing set to wake you. Read them with work_item list, then set a new wait, move them, or close them.`;
+}
 
 /** Fence `text` as data: a backtick fence longer than any run inside it.
  *  Cut at `max` characters (a held fan-out's arguments, bounded where they
@@ -541,6 +550,10 @@ export function buildWakePrompt(input: WakePromptInput): string {
       break;
     case 'schedule':
       lines.push('', `Scheduled wake (${r.scheduleId}).`);
+      break;
+    case 'checkback':
+      // Numbers and one fixed sentence only: never an item's text.
+      lines.push('', checkbackSentence(r.items));
       break;
     case 'held_fanout': {
       const key = botFanoutIdempotencyKey(item.id, 1);

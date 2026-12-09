@@ -42,6 +42,14 @@ export const WORK_ITEM_LIMITS = {
 
 export const WORK_ITEM_STALE_DAYS = { planned: 15, other: 5 } as const;
 
+/** A waiting item checks back with its bot once per waiting episode, after
+ *  this many days (main/factory/workItemCheckback.ts). */
+export const CHECKBACK_AFTER_DAYS = 3;
+/** Items one check-back wake names. */
+export const CHECKBACK_PER_WAKE = 5;
+/** Check-back wakes per bot per local day. */
+export const CHECKBACK_WAKES_PER_DAY = 2;
+
 export const WORK_ITEM_STATUSES = ['planned', 'working', 'waiting', 'needs_you', 'done', 'cancelled'] as const;
 export type WorkItemStatus = (typeof WORK_ITEM_STATUSES)[number];
 export const OPEN_WORK_ITEM_STATUSES: ReadonlySet<WorkItemStatus> = new Set(['planned', 'working', 'waiting', 'needs_you']);
@@ -54,7 +62,9 @@ export type WorkItemLinkKind = (typeof WORK_ITEM_LINK_KINDS)[number];
  *  raised later; main finds it on read). */
 export interface WorkItemLink { kind: WorkItemLinkKind; id: string }
 
-export type WorkItemEventKind = 'made' | 'edited' | 'status' | 'linked' | 'comment' | 'cancelled_by_owner' | 'ask_closed';
+/** `checked_back`: the system woke the bot to re-check a waiting item.
+ *  System-only: never shown to the owner. */
+export type WorkItemEventKind = 'made' | 'edited' | 'status' | 'linked' | 'comment' | 'cancelled_by_owner' | 'ask_closed' | 'checked_back';
 export interface WorkItemEvent {
   at: number;
   by: 'bot' | 'owner' | 'system';
@@ -66,6 +76,13 @@ export interface WorkItemEvent {
   reason?: string;
 }
 
+export const WORK_ITEM_TEXT_KEYS = ['title', 'doneMeans', 'note', 'waitingOn'] as const;
+export type WorkItemTextKey = (typeof WORK_ITEM_TEXT_KEYS)[number];
+/** Where a text field's words came from: the owner, or a bot wake known
+ *  clean and not guest-sourced. Anything else (no stamp: an item written
+ *  before stamps) is unknown. */
+export type WorkItemTextSource = 'owner' | 'clean';
+
 export interface WorkItem {
   /** Per bot, from a counter that never hands out a number twice. */
   n: number;
@@ -75,6 +92,13 @@ export interface WorkItem {
   status: WorkItemStatus;
   /** Required while `waiting`. */
   waitingOn?: string;
+  /** Per text field, where its words came from (missing: unknown). */
+  textFrom?: Partial<Record<WorkItemTextKey, WorkItemTextSource>>;
+  /** When the current waiting episode started: the last write that set
+   *  `waiting` or changed `waitingOn`. Cleared when it leaves waiting. */
+  waitingSince?: number;
+  /** When the system last checked back on it (no revision bump). */
+  checkedBackAt?: number;
   /** Bumped on every write; owner actions name the one they saw. */
   revision: number;
   links: WorkItemLink[];

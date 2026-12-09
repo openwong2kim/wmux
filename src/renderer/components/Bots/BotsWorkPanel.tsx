@@ -346,6 +346,8 @@ function eventText(e: WorkItemEvent, t: T): string {
     case 'comment': return t('botsPage.items.event.comment');
     case 'cancelled_by_owner': return t('botsPage.items.event.cancelled');
     case 'ask_closed': return t('botsPage.items.event.askClosed');
+    // System-only (main leaves it out of the owner's view): never shown.
+    case 'checked_back': return '';
   }
 }
 
@@ -370,7 +372,7 @@ function WorkItemDetail({ item, botId, workspaceId, name, t, readOnly, snooze, w
   const open = item.status !== 'done' && item.status !== 'cancelled';
   const snoozed = snooze.snoozed.has(item.n);
   const snoozable = open && snooze.listed.has(item.n) && !snoozed;
-  const events = useMemo(() => [...item.events].sort((a, b) => b.at - a.at), [item.events]);
+  const events = useMemo(() => item.events.filter((e) => e.kind !== 'checked_back').sort((a, b) => b.at - a.at), [item.events]);
   const run = async (call: () => Promise<OwnerWorkItemsResult>): Promise<boolean> => {
     setBusy(true);
     const r = await call().catch(() => UNAVAILABLE);

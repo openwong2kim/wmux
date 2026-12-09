@@ -17,9 +17,9 @@
 //   enqueue returns that item, so a redelivery or a retry is idempotent.
 // - Caps: at most PER_BOT_QUEUE_CAP queued items per bot (`queue_full`); a bot
 //   that is disabled gets nothing (`bot_disabled`), nor a wake that names a
-//   workspace other than its own (`cross_workspace`); facts, schedule and
-//   routine wakes expire after FACT_TTL_MS (`expired`, checked when the item
-//   would run).
+//   workspace other than its own (`cross_workspace`); facts, schedule,
+//   routine and check-back wakes expire after FACT_TTL_MS (`expired`,
+//   checked when the item would run).
 //   A wake marked `overCap` (an owner's message, the answer to a bot's own
 //   question) may go past the cap, by at most OVER_CAP_RESERVE of its kind.
 // - Restart (R8): an item that was `running` when the app quit becomes
@@ -41,6 +41,7 @@ import { createFilePersister, readVersionedFile, type FilePersister } from './ve
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { sanitizeHeldFanoutArgs } from './heldFanouts';
 import { FANOUT_MAX_TASKS } from '../../shared/workTask';
+import { CHECKBACK_PER_WAKE } from '../../shared/botWorkItem';
 
 export const WAKE_QUEUE_VERSION = 1 as const;
 
@@ -156,6 +157,12 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       const guestName = sanitizeGuestName(r.guestName);
       if (!guestName || typeof r.text !== 'string' || r.text.trim().length === 0 || r.text.length > HUMAN_TEXT_MAX) return null;
       return { kind: 'guest', guestId: r.guestId, guestName, cardId: r.cardId, text: r.text };
+    }
+    case 'checkback': {
+      const items = r.items;
+      if (!Array.isArray(items) || items.length === 0 || items.length > CHECKBACK_PER_WAKE) return null;
+      if (!items.every((n) => Number.isSafeInteger(n) && (n as number) > 0) || new Set(items).size !== items.length) return null;
+      return { kind: 'checkback', items: [...(items as number[])] };
     }
     case 'held_fanout': {
       if (!boundedId(r.heldId) || !Number.isSafeInteger(r.heldAt) || typeof r.tainted !== 'boolean') return null;
@@ -438,7 +445,7 @@ export class WakeQueue implements WakeSinkApi {
   }
 
   private expired(i: WakeItem, now: number): boolean {
-    if (i.reason.kind !== 'facts' && i.reason.kind !== 'schedule' && i.reason.kind !== 'routine' && i.reason.kind !== 'held_fanout') return false;
+    if (i.reason.kind !== 'facts' && i.reason.kind !== 'schedule' && i.reason.kind !== 'routine' && i.reason.kind !== 'held_fanout' && i.reason.kind !== 'checkback') return false;
     return now - i.enqueuedAt > WAKE_LIMITS.FACT_TTL_MS;
   }
 

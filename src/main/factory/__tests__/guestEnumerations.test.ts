@@ -59,6 +59,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/botCreate.ts#otherBotsRepo': { kind: 'one-workspace', why: 'the repository of the other bots in one bot\'s workspace' },
   'src/main/factory/botCreate.ts#workspaceBotsRepo': { kind: 'one-workspace', why: 'the repository of one workspace' },
   'src/main/factory/botStore.ts#enabledBotsIncludingGuest': { kind: 'including-guest', why: 'the helper itself' },
+  'src/main/factory/botWorkItemsModule.ts#start': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s check-back reads only its own work items' },
   'src/main/factory/botWorkflowModule.ts#registerWorkflowRpc': { kind: 'not-bots', why: 'the workflow store, by the bot and its workspace' },
   'src/main/factory/factoryWiring.ts#factoryPhoneMessage': { kind: 'including-guest', why: 'the owner\'s phone message; postHumanMessage holds the boundary' },
   'src/main/factory/factoryWiring.ts#handBackWorkerRuns': { kind: 'not-bots', why: 'bot ids for each bot\'s own worker-time runs, no profile read' },
