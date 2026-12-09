@@ -402,3 +402,33 @@ describe('a bot closing an item as done over open work', () => {
     expect(store.read(BOT)!.items[0].status).toBe('done');
   });
 });
+
+describe('work_item list with closed', () => {
+  const task = (id: string) =>
+    ({ id, status: 'completed', ownerWorkspaceId: WS, dispatch: { origin: { kind: 'bot', botId: BOT } } }) as Partial<LedgerEntry>;
+
+  it('lists recently closed items newest first: number, title, status and a linked PR only', async () => {
+    rows = [task('t-1')];
+    prs.set('t-1', { number: 77, state: 'merged' });
+    const { call } = harness();
+    expect((await call({ action: 'add', title: 'first', note: 'private note' })).ok).toBe(true);
+    expect((await call({ action: 'add', title: 'second' })).ok).toBe(true);
+    expect((await call({ action: 'add', title: 'still open' })).ok).toBe(true);
+    expect(await call({ action: 'link', n: 1, link: { kind: 'task', id: 't-1' } })).toMatchObject({ ok: true });
+    expect((await call({ action: 'close', n: 1 })).ok).toBe(true);
+    expect((await call({ action: 'close', n: 2, status: 'cancelled' })).ok).toBe(true);
+    const res = await call({ action: 'list', closed: true });
+    expect(res.ok).toBe(true);
+    expect(res.recentlyClosed.map((i: { n: number }) => i.n).sort()).toEqual([1, 2]);
+    expect(res.recentlyClosed.find((i: { n: number }) => i.n === 1)).toEqual({ n: 1, title: 'first', status: 'done', pr: 77 });
+    expect(res.recentlyClosed.find((i: { n: number }) => i.n === 2)).toEqual({ n: 2, title: 'second', status: 'cancelled' });
+    expect(res.items).toBeUndefined();
+  });
+
+  it('keeps the plain list unchanged and refuses a closed flag that is not a boolean', async () => {
+    const { call } = harness();
+    expect((await call({ action: 'add', title: 'a' })).ok).toBe(true);
+    expect(await call({ action: 'list' })).toMatchObject({ ok: true, closed: 0 });
+    expect(await call({ action: 'list', closed: 'yes' })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+  });
+});

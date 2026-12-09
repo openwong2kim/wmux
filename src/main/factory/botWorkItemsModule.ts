@@ -165,8 +165,26 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     await p.store.mutate(bot.id, 'system', (file, at) => ({ ok: reconcileAsks(file, askOpen, at) }));
 
     if (action === 'list') {
+      if (params.closed !== undefined && typeof params.closed !== 'boolean') return refuse('INVALID_ARGUMENT', 'closed is true or false');
       const file = p.store.read(bot.id);
       if (!file) return refuse('UNAVAILABLE', 'your work items cannot be read now');
+      if (params.closed === true) {
+        // What the bot finished lately (kept WORK_ITEM_LIMITS.closedDays):
+        // number, title, status and the PR of a linked task, nothing more.
+        const closed = file.items.filter((i) => !isOpenWorkItemStatus(i.status))
+          .sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt))
+          .slice(0, WORK_ITEM_LIMITS.closedList);
+        const taskIds = [...new Set(closed.flatMap((i) => i.links.filter((l) => l.kind === 'task').map((l) => l.id)))];
+        let prs = new Map<string, BotTaskPr>();
+        try { prs = await (p.taskPrs ?? (async () => new Map<string, BotTaskPr>()))(bot, taskIds); } catch { prs = new Map(); }
+        return {
+          ok: true,
+          recentlyClosed: closed.map((i) => {
+            const pr = i.links.filter((l) => l.kind === 'task').map((l) => prs.get(l.id)).find((x) => x !== undefined);
+            return { n: i.n, title: i.title, status: i.status, ...(pr ? { pr: pr.number } : {}) };
+          }),
+        };
+      }
       const at = now();
       const open = file.items.filter((i) => isOpenWorkItemStatus(i.status));
       return { ok: true, items: open.map((i) => botItem(itemView(i, bot, p, at))), closed: file.items.length - open.length };
