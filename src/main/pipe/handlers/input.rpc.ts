@@ -2642,8 +2642,9 @@ export function registerInputRpc(
    * the result is labeled untrusted.
    */
   router.register('input.readScreen', async (params, ctx?: RpcContext) => {
-    // A factory bot reads its own workspace and the task panes it started,
-    // nothing else: its workspace comes from its binding, never a param.
+    // A factory bot reads the panes of the tasks it started and the panes
+    // its owner handed it, nothing else: its workspace comes from its
+    // binding, never a param.
     // Every read it gets back is labeled untrusted.
     const bot = ctx?.bot;
     const p = bot ? { ...(params ?? {}), workspaceId: bot.workspaceId } : params ?? {};
@@ -2676,13 +2677,12 @@ export function registerInputRpc(
     }
 
     if (typeof p['ptyId'] === 'string' && p['ptyId'].length > 0) {
-      const access = await assertCallerMayAccessPty(
-        getWindow,
-        p['ptyId'],
-        callerWs,
-        'input.readScreen',
-        bot ? botTaskLane(bot) : taskOwnerLane(p, ctx),
-      );
+      const lane = bot ? botTaskLane(bot) : taskOwnerLane(p, ctx);
+      // A bot refused here is told its read scope, the same words whichever
+      // workspace holds the pane (an owner workspace is not named to it).
+      const access = bot
+        ? await assertCallerMayAccessPty(getWindow, p['ptyId'], callerWs, 'input.readScreen', lane).catch(() => { throw new Error(BOT_READ_SCOPE); })
+        : await assertCallerMayAccessPty(getWindow, p['ptyId'], callerWs, 'input.readScreen', lane);
       if (access.lane !== 'task-owner') {
         // A bot reads its own workers' panes and the panes its owner handed
         // it, not every pane of its workspace.

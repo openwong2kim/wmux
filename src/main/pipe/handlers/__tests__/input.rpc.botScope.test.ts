@@ -1,6 +1,7 @@
-// §13 rule 3: a factory bot's input.readScreen reaches its own workspace and
-// the open task panes IT started — not another bot's tasks in the same
-// workspace, not another workspace, whatever workspaceId it names. Dispatched
+// §13 rule 3: a factory bot's input.readScreen reaches the open task panes IT
+// started (and the panes handed to it) — not its own workspace's panes, not
+// another bot's tasks in the same workspace, not another workspace, whatever
+// workspaceId it names. Dispatched
 // through the real RpcRouter with a real bot token.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,11 +106,13 @@ describe('input.readScreen — bot scope', () => {
     expect(await asBot(router, { ptyId: 'pty-reclaimed' })).toMatchObject({ ok: true, result: { text: 'SCREEN', untrusted: true } });
   });
 
-  it('refuses another bot\'s task, a pane-started task, and a foreign workspace', async () => {
+  it('refuses another bot\'s task, a pane-started task, and a foreign workspace, all with the read-scope words', async () => {
     const router = wire();
     for (const ptyId of ['pty-other-bot', 'pty-pane-task', 'pty-stranger', 'pty-reclaimed-other']) {
       const res = await asBot(router, { ptyId });
-      expect(res.ok, ptyId).toBe(false);
+      expect(res, ptyId).toMatchObject({ ok: false, error: expect.stringContaining('panes of the workers it started and the panes its owner handed it') });
+      // The workspace that holds the pane is not named to the bot.
+      expect(JSON.stringify(res), ptyId).not.toMatch(/owner:|ws-other|ws-stranger/);
     }
   });
 
