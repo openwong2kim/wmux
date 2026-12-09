@@ -2,7 +2,7 @@
 // from main's marks; an A2A task snoozed until it changes comes back once its
 // signature moves; picks that leave the list are dropped.
 import { describe, expect, it } from 'vitest';
-import { a2aEntries, a2aSig, inboxBulkPlan, notificationEntry, type InboxEntry } from '../inboxModel';
+import { a2aEntries, a2aSig, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry, type InboxEntry } from '../inboxModel';
 import { createInboxSelection } from '../inboxSelection';
 import { INBOX_LIMITS, type InboxRow } from '../../../../shared/inbox';
 import type { Task } from '../../../../shared/types';
@@ -50,9 +50,29 @@ describe('a2aEntries', () => {
   it('a snooze until it changes holds the sig and ends once the task changes', () => {
     const t = task('t1', 'input-required', ts);
     const marks = { 'a2a:t1': { at: 1, snoozeSig: a2aSig(t) } };
-    expect(a2aEntries({ t1: t }, marks, 0, none)).toEqual([]);
+    expect(a2aEntries({ t1: t }, marks, 0, none).map((e) => e.snoozed)).toEqual([true]);
     const moved = task('t1', 'input-required', '2026-12-09T01:00:00.000Z');
-    expect(a2aEntries({ t1: moved }, marks, 0, none).map((e) => e.key)).toEqual(['a2a:t1']);
+    expect(a2aEntries({ t1: moved }, marks, 0, none).map((e) => [e.key, e.snoozed])).toEqual([['a2a:t1', undefined]]);
+  });
+});
+
+describe('snooze', () => {
+  const ts = '2026-12-09T00:00:00.000Z';
+  const none = () => false;
+  it('a snoozed row, to-do or news, sits only in the Snoozed group', () => {
+    const rows = [bot('t', true, false), bot('n', false, false), { ...bot('zt', true, false), snoozed: true as const }, { ...bot('zn', false, true), snoozed: true as const }];
+    const g = groupInbox(rows, null);
+    expect(g.todos.map((e) => e.key)).toEqual(['t']);
+    expect(g.news.map((e) => e.key)).toEqual(['n']);
+    expect(g.snoozed.map((e) => e.key)).toEqual(['zt', 'zn']);
+  });
+  it('a bot row or a task can be snoozed, a notification cannot; until it changes, a task carries its sig', () => {
+    expect(inboxSnoozable(bot('b', true, false))).toBe(true);
+    expect(inboxSnoozable(notificationEntry({ id: 'x', title: 'x', body: '', timestamp: 1, read: false } as never))).toBe(false);
+    const a = a2aEntries({ t1: task('t1', 'input-required', ts) }, {}, 0, none)[0];
+    expect(inboxSnoozePatch(a, null)).toEqual({ key: 'a2a:t1', op: 'snooze', sig: a2aSig(task('t1', 'input-required', ts)) });
+    expect(inboxSnoozePatch(a, 99)).toEqual({ key: 'a2a:t1', op: 'snooze', until: 99 });
+    expect(inboxSnoozePatch(bot('b', false, false), null)).toEqual({ key: 'b', op: 'snooze' });
   });
 });
 

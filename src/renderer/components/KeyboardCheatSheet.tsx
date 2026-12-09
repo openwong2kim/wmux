@@ -96,6 +96,7 @@ export function buildInboxKeys(platform: string | undefined): CheatSheetEntry[] 
     { label: 'inbox.keys.open', combo: 'Enter' },
     { label: 'inbox.keys.read', combo: 'U' },
     { label: 'inbox.keys.archive', combo: 'E' },
+    { label: 'inbox.keys.snooze', combo: 'S' },
     { label: 'inbox.keys.pick', combo: 'X' },
     { label: 'inbox.keys.dropPicks', combo: 'Esc' },
     { label: 'inbox.keys.markAllRead', combo: `${shift}Esc` },

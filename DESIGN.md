@@ -346,7 +346,8 @@ navigates through it.
 - **Inbox (the notification panel, 2026-12-09).** Ctrl+I, its tooltip and
   its palette command call it Inbox. It lists live to-dos beside
   notifications: a bot's open questions, plans, proposals, approvals and
-  requests, and A2A tasks waiting on input (not one another host sent, not
+  requests, an access request (people a bot did not let ask it), and A2A
+  tasks waiting on input (not one another host sent, not
   a channel mention). Pending security notices stay pinned on top, then:
   - **Needs you:** the to-dos. They are answered where they wait, never
     read, archived or picked here. One opened and since answered stays,
@@ -370,15 +371,25 @@ navigates through it.
     the physical key, ignored while an IME composes. J/↓ and K/↑ move,
     Home/End jump, Enter opens where it is answered (the bot's chat, a
     card's thread, a work item in the Work panel, the asking pane), U
-    toggles read, E archives and focuses the next row, X picks (Shift+X a
-    range), Esc drops the picks or else closes, Shift+Esc marks all read.
+    toggles read, E archives and focuses the next row, S snoozes (on a
+    snoozed row it unsnoozes), X picks (Shift+X a range), Esc drops the
+    picks or else closes, Shift+Esc marks all read.
     E, U or X on a to-do does nothing and says so in one polite line.
     Backspace is not bound. The shortcut sheet lists them as an Inbox
     group.
   - **Pick mode:** a news row's checkbox takes its icon's place on hover or
     focus, and on every news row while anything is picked. The header then
-    reads `N picked` with Mark read, Mark unread and Archive (ghost). Clear
-    archives all news; to-dos stay. Snooze is not drawn yet.
+    reads `N picked` with Mark read, Mark unread, Archive and Snooze
+    (ghost). Clear archives all news; to-dos stay. Archiving a look around
+    suggestion here dismisses it on the bot's page too.
+  - **Snooze:** the Worktrees grammar (1 hour, 1 day, 1 week, Until it
+    changes, Cancel) as ghost buttons under the row, or under the header for
+    the picks; Esc closes them. A bot row or an A2A task can be snoozed, a
+    to-do included; a notification cannot, and says so. A snoozed row sits
+    in a folded **Snoozed N** group at the end (a `ui-note` toggle with a
+    chevron, folded each visit) with Unsnooze under each row; it is not
+    counted, read or picked there. A snoozed to-do still counts on its
+    source's badge (the Bots rail): the snooze is the Inbox's only.
 
 ### PC switcher
 

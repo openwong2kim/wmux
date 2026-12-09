@@ -13,7 +13,7 @@ const RENAMED = ['notification.title', 'notification.empty', 'notification.close
 describe('inbox.* copy', () => {
   it('has the groups, the bulk actions and the row keys', () => {
     for (const k of ['group.needsYou', 'group.everythingElse', 'picked', 'markRead', 'markUnread', 'archive', 'gone', 'note.todo', 'outside']) expect(KEYS).toContain(`inbox.${k}`);
-    for (const k of ['move', 'ends', 'open', 'read', 'archive', 'pick', 'dropPicks', 'markAllRead']) expect(KEYS).toContain(`inbox.keys.${k}`);
+    for (const k of ['move', 'ends', 'open', 'read', 'archive', 'snooze', 'pick', 'dropPicks', 'markAllRead']) expect(KEYS).toContain(`inbox.keys.${k}`);
     expect((en as Record<string, string>)['notification.title']).toBe('Inbox');
   });
   for (const [name, dict] of Object.entries({ ko, pl, zh }) as [string, Record<string, string>][]) {

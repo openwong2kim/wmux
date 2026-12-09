@@ -25,6 +25,8 @@ interface EntryBase {
   at: number;
   /** An opened to-do that has since left: it lingers, muted, for the visit. */
   gone?: true;
+  /** The owner snoozed it: it sits in the folded Snoozed group. */
+  snoozed?: true;
 }
 
 export type InboxEntry =
@@ -38,10 +40,9 @@ export function notificationEntry(notif: Notification): InboxEntry {
   return { source: 'notification', key: notifKey(notif.id), todo: false, read: notif.read, at: notif.timestamp, notif };
 }
 
-/** A row from main; a snoozed one is not listed (the Snoozed fold is not
- *  drawn yet). */
+/** A row from main; a snoozed one is marked so (the Snoozed group). */
 export function botEntries(rows: readonly InboxRow[]): InboxEntry[] {
-  return rows.filter((r) => !r.snoozed).map((row) => ({ source: 'bot', key: row.key, todo: row.todo, read: row.read, at: row.at, row }));
+  return rows.map((row) => ({ source: 'bot', key: row.key, todo: row.todo, read: row.read, at: row.at, row, ...(row.snoozed ? { snoozed: true as const } : {}) }));
 }
 
 /** An A2A task's state signature, for "until it changes". */
@@ -53,7 +54,7 @@ export function a2aSig(task: Task): string {
  * The A2A tasks that wait on this desktop's owner: in `input-required`,
  * neither a task another host sent here (`metadata.remote`: that host
  * answers) nor a channel mention (agents answer those). A task the owner
- * snoozed (a mark main keeps) is not listed. Pure.
+ * snoozed (a mark main keeps) is marked so (the Snoozed group). Pure.
  */
 export function a2aEntries(
   tasks: Readonly<Record<string, Task>>,
@@ -67,8 +68,8 @@ export function a2aEntries(
     const key = inboxKey.a2a(task.id);
     const sig = a2aSig(task);
     const at = Date.parse(task.status.timestamp) || Date.parse(task.metadata.updatedAt) || 0;
-    if (inboxMarkState({ todo: true, at, sig }, marks[key], now).snoozed) continue;
-    out.push({ source: 'a2a', key, todo: true, read: false, at, task, sig });
+    const snoozed = inboxMarkState({ todo: true, at, sig }, marks[key], now).snoozed;
+    out.push({ source: 'a2a', key, todo: true, read: false, at, task, sig, ...(snoozed ? { snoozed: true as const } : {}) });
   }
   return out;
 }
@@ -80,16 +81,32 @@ export function a2aQuestion(task: Task): string {
 }
 
 /**
- * The visit's rows in two groups, in the order given: Needs you (to-dos),
- * then everything else. The last opened to-do, once it has left the list,
- * stays at the end of Needs you, marked gone, until the panel closes or
- * another row opens. Pure.
+ * The visit's rows in groups, in the order given: Needs you (to-dos), then
+ * everything else, then the snoozed (folded). The last opened to-do, once
+ * it has left the list, stays at the end of Needs you, marked gone, until
+ * the panel closes or another row opens. Pure.
  */
-export function groupInbox(ordered: readonly InboxEntry[], opened: InboxEntry | null): { todos: InboxEntry[]; news: InboxEntry[] } {
-  const todos = ordered.filter((e) => e.todo);
-  const news = ordered.filter((e) => !e.todo);
+export function groupInbox(ordered: readonly InboxEntry[], opened: InboxEntry | null): { todos: InboxEntry[]; news: InboxEntry[]; snoozed: InboxEntry[] } {
+  const awake = ordered.filter((e) => !e.snoozed);
+  const todos = awake.filter((e) => e.todo);
+  const news = awake.filter((e) => !e.todo);
   if (opened && opened.todo && !ordered.some((e) => e.key === opened.key)) todos.push({ ...opened, gone: true });
-  return { todos, news };
+  return { todos, news, snoozed: ordered.filter((e) => e.snoozed) };
+}
+
+/** Whether a row can be snoozed: what main keeps marks for (a bot row, an
+ *  A2A task), not a notification, nor a to-do opened and gone. Pure. */
+export const inboxSnoozable = (e: InboxEntry): boolean => e.source !== 'notification' && !e.gone;
+
+/** The mark patch that snoozes a row: until a time, or until it changes
+ *  (an A2A task carries its signature; main keeps no A2A tasks). Pure. */
+export function inboxSnoozePatch(e: InboxEntry, until: number | null): InboxMarkPatch {
+  return {
+    key: e.key,
+    op: 'snooze',
+    ...(until !== null ? { until } : {}),
+    ...(until === null && e.source === 'a2a' ? { sig: e.sig } : {}),
+  };
 }
 
 export type InboxBulkOp = 'read' | 'unread' | 'archive';

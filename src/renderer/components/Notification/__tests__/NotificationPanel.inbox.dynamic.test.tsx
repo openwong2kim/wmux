@@ -70,6 +70,7 @@ let botEvent: (() => void) | null;
 const factory = {
   inboxList: vi.fn(async () => ({ ok: true as const, items: rows, marks })),
   inboxMark: vi.fn(async (patches: Array<{ key: string }>) => ({ ok: true as const, results: patches.map((p) => ({ key: p.key, ok: true as const })) })),
+  lookDismiss: vi.fn(async () => ({ ok: true as const })),
   onBotEvent: vi.fn((cb: () => void) => { botEvent = cb; return () => { botEvent = null; }; }),
 };
 
@@ -187,6 +188,8 @@ describe('the Inbox', () => {
     press(rowEl(LOOK), { key: 'e', code: 'KeyE' });
     expect(factory.inboxMark).toHaveBeenCalledWith([{ key: LOOK, op: 'archive' }]);
     expect(item(LOOK)).toBeNull();
+    // A suggestion archived here is dismissed at its source too.
+    expect(factory.lookDismiss).toHaveBeenCalledWith(LEAD, 's1');
     expect(document.activeElement).toBe(rowEl(ITEM));
     await settle();
   });
@@ -360,5 +363,75 @@ describe('the Inbox', () => {
     await act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())); });
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Close inbox');
     factory.inboxList.mockImplementation(async () => ({ ok: true as const, items: rows, marks }));
+  });
+  describe('snooze', () => {
+    const choose = (label: string) => act(() => { [...host.querySelectorAll<HTMLButtonElement>('[data-inbox-snooze-choice]')].find((b) => b.textContent === label)?.click(); });
+
+    it('s opens the Worktrees choices under the row; a timed snooze sends its end, and the row leaves', () => {
+      rowEl(LOOK).focus();
+      press(rowEl(LOOK), { key: 's', code: 'KeyS' });
+      expect(item(LOOK)?.querySelector('[data-inbox-snooze-choices]')?.textContent).toBe('1 hour1 day1 week' + 'Until it changesCancel');
+      const before = Date.now();
+      choose('1 hour');
+      const [[patches]] = factory.inboxMark.mock.calls.slice(-1) as unknown as Array<[Array<{ key: string; op: string; until?: number }>]>;
+      expect(patches).toHaveLength(1);
+      expect(patches[0]).toMatchObject({ key: LOOK, op: 'snooze' });
+      expect(patches[0].until).toBeGreaterThanOrEqual(before + 3_600_000);
+      expect(host.querySelector('[data-inbox-snooze-choices]')).toBeNull();
+    });
+
+    it('a to-do can be snoozed until it changes; an A2A task carries its signature', () => {
+      rowEl(CARD).focus();
+      press(rowEl(CARD), { key: 's', code: 'KeyS' });
+      choose('Until it changes');
+      expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: CARD, op: 'snooze' }]);
+      rowEl('a2a:t1').focus();
+      press(rowEl('a2a:t1'), { key: 's', code: 'KeyS' });
+      choose('Until it changes');
+      expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: 'a2a:t1', op: 'snooze', sig: `input-required:${new Date(400).toISOString()}` }]);
+    });
+
+    it('s on a notification does nothing and says so; Esc closes the choices, not the panel', () => {
+      rowEl('notif:n1').focus();
+      press(rowEl('notif:n1'), { key: 's', code: 'KeyS' });
+      expect(host.querySelector('[data-inbox-snooze-choices]')).toBeNull();
+      expect(host.querySelector('[data-inbox-note]')?.textContent).toContain('Only bot items and tasks');
+      rowEl(LOOK).focus();
+      press(rowEl(LOOK), { key: 's', code: 'KeyS' });
+      press(host.querySelector('[data-inbox-snooze-choice]')!, { key: 'Escape', code: 'Escape' });
+      expect(host.querySelector('[data-inbox-snooze-choices]')).toBeNull();
+      expect(useStore.getState().notificationPanelVisible).toBe(true);
+      expect(factory.inboxMark).not.toHaveBeenCalled();
+    });
+
+    it('the snoozed sit in a folded Snoozed group at the end, woken by Unsnooze or s', () => {
+      const fold = host.querySelector<HTMLButtonElement>('[data-inbox-snoozed-fold]')!;
+      expect(fold.textContent).toContain('Snoozed');
+      expect(fold.textContent).toContain('2');
+      expect(fold.getAttribute('aria-expanded')).toBe('false');
+      expect(item('routine:w1:c9')).toBeNull();
+      act(() => { fold.click(); });
+      expect(item('routine:w1:c9')).not.toBeNull();
+      expect(item('a2a:t2')).not.toBeNull();
+      // Not counted in the header, and not pickable.
+      expect(item('routine:w1:c9')?.querySelector('[data-inbox-pick]')).toBeNull();
+      act(() => { item('routine:w1:c9')!.querySelector<HTMLButtonElement>('[data-inbox-unsnooze]')!.click(); });
+      expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: 'routine:w1:c9', op: 'unsnooze' }]);
+      rowEl('a2a:t2').focus();
+      press(rowEl('a2a:t2'), { key: 's', code: 'KeyS' });
+      expect(factory.inboxMark).toHaveBeenLastCalledWith([{ key: 'a2a:t2', op: 'unsnooze' }]);
+    });
+
+    it('the picks snooze together from the header; a notification among them is left as it is', () => {
+      rowEl('notif:n1').focus();
+      press(rowEl('notif:n1'), { key: 'x', code: 'KeyX' });
+      press(rowEl(ITEM), { key: 'X', code: 'KeyX', shiftKey: true });
+      act(() => { host.querySelector<HTMLButtonElement>('[data-inbox-bulk-snooze]')!.click(); });
+      choose('1 day');
+      const [[patches]] = factory.inboxMark.mock.calls.slice(-1) as unknown as Array<[Array<{ key: string; op: string; until?: number }>]>;
+      expect(patches.map((p) => [p.key, p.op])).toEqual([[LOOK, 'snooze'], [ITEM, 'snooze']]);
+      expect(patches.every((p) => typeof p.until === 'number')).toBe(true);
+      expect(host.querySelector('[data-inbox-bulk]')).toBeNull();
+    });
   });
 });
