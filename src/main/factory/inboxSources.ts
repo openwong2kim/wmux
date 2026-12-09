@@ -7,6 +7,8 @@
 // - To-dos: a bot's cards that wait on the owner (`waitsOnOwner`, the Bots
 //   badge's predicate: an open question, the bot's live plan, an open
 //   proposal, approval, key or login request), of a bot that still exists.
+//   Also an open access request (people a bot did not let ask it), which
+//   main writes in that bot's 1:1.
 // - News: a routine's "Couldn't start" card; a bot's look around
 //   suggestions (outside text, as a look's words are). Neither older than
 //   INBOX_LIMITS.NEWS_MAX_AGE_MS. A "Couldn't start" card leaves when the
@@ -106,6 +108,24 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
     const cards = read.cards;
     const live = livePlanIds(cards);
     for (const c of cards) {
+      // An access request (main writes it, in the bot's 1:1) waits on the
+      // owner too: people the bot did not let ask it.
+      const accessBot = c.kind === 'access_request' && c.state === 'open' && c.threadId.startsWith('dm:') ? c.threadId.slice(3) : null;
+      if (accessBot && botIds.has(accessBot)) {
+        out.push({
+          key: inboxKey.card(c.workspaceId, c.id),
+          kind: 'card',
+          todo: true,
+          at: c.at,
+          sig: `${c.state ?? ''}:${c.seq}`,
+          title: clip(c.title),
+          botId: accessBot,
+          workspaceId: c.workspaceId,
+          cardKind: c.kind,
+          target: { kind: 'card', workspaceId: c.workspaceId, threadId: c.threadId, cardId: c.id },
+        });
+        continue;
+      }
       if (waitsOnOwner(c, live)) {
         if (c.actor.kind !== 'bot' || !botIds.has(c.actor.botId)) continue;
         out.push({
