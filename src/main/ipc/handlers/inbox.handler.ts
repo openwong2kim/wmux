@@ -63,7 +63,8 @@ export function createInboxHandlers(getWindow: () => BrowserWindow | null, over:
       for (const item of items) {
         const state = inboxMarkState(item, marks[item.key], now);
         if (state.archived) continue;
-        rows.push({ ...item, read: state.read, snoozed: state.snoozed });
+        const until = state.snoozed ? marks[item.key]?.snoozeUntil : undefined;
+        rows.push({ ...item, read: state.read, snoozed: state.snoozed, ...(until !== undefined ? { snoozeUntil: until } : {}) });
       }
       const a2a: Record<string, InboxMark> = {};
       for (const [key, mark] of Object.entries(marks)) if (inboxKeyKind(key) === 'a2a') a2a[key] = mark;

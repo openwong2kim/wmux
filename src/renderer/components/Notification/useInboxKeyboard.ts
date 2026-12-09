@@ -31,13 +31,15 @@ export interface InboxKeyboardOptions {
   /** Archives the row; returns whether it left the list, so focus moves on. */
   onArchive: (key: string) => boolean;
   onPick: (key: string, range: boolean) => void;
+  /** Opens the row's snooze choices, or unsnoozes a snoozed row. */
+  onSnooze: (key: string) => void;
   /** Returns whether there were picks to drop, so Esc stays free otherwise. */
   onDropPicks: () => boolean;
   onMarkAllRead: () => void;
 }
 
 export function useInboxKeyboard(opts: InboxKeyboardOptions): (event: React.KeyboardEvent<HTMLElement>) => void {
-  const { listRef, fallbackFocusRef, orderedKeys, onToggleRead, onArchive, onPick, onDropPicks, onMarkAllRead } = opts;
+  const { listRef, fallbackFocusRef, orderedKeys, onToggleRead, onArchive, onPick, onSnooze, onDropPicks, onMarkAllRead } = opts;
   return useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     const target = event.target;
     const list = listRef.current;
@@ -93,6 +95,10 @@ export function useInboxKeyboard(opts: InboxKeyboardOptions): (event: React.Keyb
         event.preventDefault();
         onPick(key, event.shiftKey);
         return;
+      case 'KeyS':
+        event.preventDefault();
+        onSnooze(key);
+        return;
       case 'KeyE': {
         event.preventDefault();
         const next = orderedKeys[index + 1] ?? orderedKeys[index - 1];
@@ -102,5 +108,5 @@ export function useInboxKeyboard(opts: InboxKeyboardOptions): (event: React.Keyb
         return;
       }
     }
-  }, [listRef, fallbackFocusRef, orderedKeys, onToggleRead, onArchive, onPick, onDropPicks, onMarkAllRead]);
+  }, [listRef, fallbackFocusRef, orderedKeys, onToggleRead, onArchive, onPick, onSnooze, onDropPicks, onMarkAllRead]);
 }

@@ -10,14 +10,15 @@ import type { ThreadId } from '../../../shared/room';
 import { findWorkspaceSurfaceByPtyId } from '../../utils/paneTraversal';
 import { describeNotificationSource, focusNotificationTarget, osToastBody } from '../../hooks/useNotificationListener';
 import { AGENT_IDENTITIES } from '../../../shared/agentIdentity';
-import { NO_INBOX_RANKS, orderInboxRows, type InboxRanks, type InboxRow } from '../../../shared/inbox';
+import { INBOX_LIMITS, NO_INBOX_RANKS, orderInboxRows, type InboxRanks, type InboxRow } from '../../../shared/inbox';
 import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import { IconBell, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
+import { IconBell, IconChevron, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
+import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import {
-  a2aEntries, a2aQuestion, botEntries, botKindKey, groupInbox, inboxBulkPlan, notificationEntry,
+  a2aEntries, a2aQuestion, botEntries, botKindKey, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
   type InboxBulkOp, type InboxEntry,
 } from './inboxModel';
 import { createInboxSelection, useInboxPicks } from './inboxSelection';
@@ -25,6 +26,22 @@ import { useInboxKeyboard } from './useInboxKeyboard';
 import { useInboxRows } from './useInboxRows';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
+
+/** A listed row's focusable element, by its key. */
+function rowFocusTarget(list: HTMLElement | null, key: string): HTMLElement | null {
+  const item = [...(list?.querySelectorAll<HTMLElement>('[data-inbox-key]') ?? [])].find((el) => el.dataset.inboxKey === key);
+  return item?.querySelector<HTMLElement>('[tabindex="0"]') ?? null;
+}
+
+/** Archiving a look around suggestion dismisses it at its source too, as
+ *  Dismiss on the bot's page does: it is not offered again. */
+function dismissLooks(entries: readonly InboxEntry[]): void {
+  const dismiss = window.electronAPI?.factory?.lookDismiss;
+  if (!dismiss) return;
+  for (const e of entries) {
+    if (e.source === 'bot' && e.row.target.kind === 'look') void dismiss(e.row.target.botId, e.row.target.suggestionId).catch(() => undefined);
+  }
+}
 
 /** Why a work item is news: how long it has sat, or what it waits on. */
 function itemStateLabel(state: NonNullable<InboxRow['itemState']>, t: ReturnType<typeof useT>): string {
@@ -302,6 +319,13 @@ export interface InboxLabels {
   /** The pick checkbox's name (the row's title follows it). */
   pick: string;
   outside: string;
+  /** The snooze words (the Worktrees grammar). */
+  snooze: string;
+  snoozed: string;
+  unsnooze: string;
+  snoozeFor: string;
+  snoozeCancel: string;
+  snoozeChoices: Readonly<Record<SnoozeChoice, string>>;
 }
 
 export interface NotificationPanelViewProps {
@@ -333,6 +357,16 @@ export interface NotificationPanelViewProps {
   /** The Inbox's two groups, in order. Absent: every notification is news. */
   todos?: readonly InboxEntry[];
   news?: readonly InboxEntry[];
+  /** The snoozed rows: a folded group at the end. */
+  snoozed?: readonly InboxEntry[];
+  snoozedOpen?: boolean;
+  onToggleSnoozed?: () => void;
+  /** The row whose snooze choices are open, or BULK_SNOOZE for the picks. */
+  snoozingKey?: string | null;
+  onSnoozeChoice?: (choice: SnoozeChoice) => void;
+  onSnoozeCancel?: () => void;
+  onBulkSnooze?: () => void;
+  onUnsnooze?: (key: string) => void;
   /** How each bot or A2A row reads, by key. */
   inboxDisplay?: Readonly<Record<string, InboxRowDisplay>>;
   inboxLabels?: InboxLabels;
@@ -357,6 +391,8 @@ export interface NotificationPanelViewProps {
 
 const ROW_CLASS = 'wmux-notification-row px-4 py-3 cursor-pointer hover:bg-[var(--surface-fill)] transition-colors';
 const HAIRLINE = { borderBottom: '1px solid var(--surface-hairline)' };
+/** The snooze choices' key while they act on the picks. */
+export const BULK_SNOOZE = '*picks';
 
 /**
  * Stateless presentation. Receives all data + handlers via props.
@@ -371,6 +407,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
     securityNotices, securityHeadingLabel = '', securityGoToPaneLabel = '', securityAckLabel = '',
     onSecurityGoToPane, onSecurityAcknowledge,
     inboxDisplay, inboxLabels, picks, note, onEntryOpen, onPick, onBulk, onListKeyDown,
+    snoozedOpen = false, onToggleSnoozed, snoozingKey = null, onSnoozeChoice, onSnoozeCancel, onBulkSnooze, onUnsnooze,
     firstUnreadRef, markAllReadBtnRef, closeBtnRef, listRef, onListScroll, panelRef,
   } = props;
 
@@ -379,11 +416,29 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
   const firstRowKey = props.firstRowKey !== undefined
     ? props.firstRowKey
     : news.find((e) => !e.read)?.key ?? null;
-  const hasRows = todos.length + news.length > 0;
+  const snoozed = props.snoozed ?? [];
+  const hasRows = todos.length + news.length + snoozed.length > 0;
+  // The Worktrees snooze grammar, inline under its row (or the header).
+  const snoozeChoices = (): ReactElement | null => inboxLabels && onSnoozeChoice ? (
+    <div
+      role="group"
+      aria-label={inboxLabels.snoozeFor}
+      data-inbox-snooze-choices
+      className="flex flex-wrap items-center gap-1 px-4 pb-2 pl-[30px]"
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onSnoozeCancel?.(); } }}
+    >
+      {SNOOZE_CHOICES.map((choice, i) => (
+        <Button key={choice} variant="ghost" size="sm" autoFocus={i === 0} data-inbox-snooze-choice={choice} onClick={() => onSnoozeChoice(choice)}>
+          {inboxLabels.snoozeChoices[choice]}
+        </Button>
+      ))}
+      <Button variant="ghost" size="sm" onClick={() => onSnoozeCancel?.()}>{inboxLabels.snoozeCancel}</Button>
+    </div>
+  ) : null;
   const picking = !!picks && picks.size > 0 && !!inboxLabels;
 
   const renderEntry = (entry: InboxEntry): ReactElement => {
-    const pickable = !entry.todo && !entry.gone && !!onPick && !!inboxLabels;
+    const pickable = !entry.todo && !entry.gone && !entry.snoozed && !!onPick && !!inboxLabels;
     const picked = !!picks?.has(entry.key);
     const focusRef = entry.key === firstRowKey ? firstUnreadRef : undefined;
     let row: ReactElement;
@@ -442,7 +497,9 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           data-inbox-source={entry.source}
           {...(entry.gone ? { 'data-inbox-gone': '' } : {})}
           className={`${ROW_CLASS} ${dim ? 'opacity-60' : ''}`}
-          style={HAIRLINE}
+          // A row with its snooze choices or Unsnooze under it: the divider
+          // goes under those (the wrapper's), so they read as this row's.
+          style={snoozingKey === entry.key || entry.snoozed ? undefined : HAIRLINE}
           onClick={() => onEntryOpen?.(entry)}
           onKeyDown={(e) => {
             // Enter that confirms an IME candidate is not an open.
@@ -473,7 +530,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
                 <p data-inbox-work-item className="m-0 mt-0.5 truncate text-[11px] leading-4 text-[var(--text-muted)]" title={display.label}>{display.label}</p>
               )}
             </div>
-            {!entry.todo && !entry.read && !entry.gone && (
+            {!entry.todo && !entry.read && !entry.gone && !entry.snoozed && (
               <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-2 flex-shrink-0" {...tokenAttrs('accent', 'accent')} />
             )}
           </div>
@@ -481,7 +538,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       );
     }
     return (
-      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`}>
+      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`} style={entry.source !== 'notification' && (snoozingKey === entry.key || entry.snoozed) ? HAIRLINE : undefined}>
         {pickable && (
           // Out of the tab order: the row is the stop, and X picks it. The
           // wrapper places it over the row's icon (the box itself is
@@ -505,6 +562,12 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           </span>
         )}
         {row}
+        {snoozingKey === entry.key && snoozeChoices()}
+        {entry.snoozed && inboxLabels && onUnsnooze && (
+          <div className="px-4 pb-2 pl-[42px]">
+            <Button variant="ghost" size="sm" data-inbox-unsnooze onClick={() => onUnsnooze(entry.key)}>{inboxLabels.unsnooze}</Button>
+          </div>
+        )}
       </div>
     );
   };
@@ -547,6 +610,8 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
             <Button variant="ghost" size="sm" onClick={() => onBulk?.('read')}>{inboxLabels.markRead}</Button>
             <Button variant="ghost" size="sm" onClick={() => onBulk?.('unread')}>{inboxLabels.markUnread}</Button>
             <Button variant="ghost" size="sm" onClick={() => onBulk?.('archive')}>{inboxLabels.archive}</Button>
+            {onBulkSnooze && <Button variant="ghost" size="sm" data-inbox-bulk-snooze onClick={onBulkSnooze}>{inboxLabels.snooze}</Button>}
+            {snoozingKey === BULK_SNOOZE && <div className="w-full">{snoozeChoices()}</div>}
           </div>
         ) : hasRows && (
           <div className="-ml-2.5 flex flex-wrap items-center gap-1">
@@ -614,6 +679,21 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
                 {/* Named only below Needs you: alone it is just the list. */}
                 {todos.length > 0 && <div className="ui-note px-4 pb-1 pt-2.5" aria-hidden="true">{inboxLabels?.everythingElse}</div>}
                 {news.map(renderEntry)}
+              </div>
+            )}
+            {snoozed.length > 0 && inboxLabels && (
+              <div role="group" aria-label={inboxLabels.snoozed} data-inbox-group="snoozed">
+                <button
+                  type="button"
+                  data-inbox-snoozed-fold
+                  aria-expanded={snoozedOpen}
+                  onClick={() => onToggleSnoozed?.()}
+                  className="ui-note flex w-full items-center gap-1 px-4 pb-1 pt-2.5 text-left"
+                >
+                  <span aria-hidden="true" className="inline-flex transition-transform" style={{ transform: snoozedOpen ? 'rotate(90deg)' : undefined }}><IconChevron size={10} /></span>
+                  {inboxLabels.snoozed} <span className="tabular-nums">{snoozed.length}</span>
+                </button>
+                {snoozedOpen && snoozed.map(renderEntry)}
               </div>
             )}
           </>
@@ -701,10 +781,13 @@ export default function NotificationPanel() {
   }, [order, notificationPanelVisible]);
   const [opened, setOpened] = useState<InboxEntry | null>(null);
   const groups = useMemo(() => groupInbox(order.ordered, opened), [order, opened]);
-  const listed = useMemo(() => [...groups.todos, ...groups.news], [groups]);
+  // The Snoozed fold starts folded each visit; its rows join the keys open.
+  const [snoozedOpen, setSnoozedOpen] = useState(false);
+  const [snoozingKey, setSnoozingKey] = useState<string | null>(null);
+  const listed = useMemo(() => [...groups.todos, ...groups.news, ...(snoozedOpen ? groups.snoozed : [])], [groups, snoozedOpen]);
   const orderedKeys = useMemo(() => listed.map((e) => e.key), [listed]);
-  const firstRowKey = listed.find((e) => (e.todo && !e.gone) || (!e.todo && !e.read))?.key ?? null;
-  const count = listed.filter((e) => !e.gone && (e.todo || !e.read)).length;
+  const firstRowKey = listed.find((e) => !e.snoozed && ((e.todo && !e.gone) || (!e.todo && !e.read)))?.key ?? null;
+  const count = listed.filter((e) => !e.gone && !e.snoozed && (e.todo || !e.read)).length;
 
   const [selection] = useState(createInboxSelection);
   const picks = useInboxPicks(selection);
@@ -725,12 +808,21 @@ export default function NotificationPanel() {
     if (notificationPanelVisible) return;
     setOpened(null);
     setNote(null);
+    setSnoozedOpen(false);
+    setSnoozingKey(null);
     selection.clear();
   }, [notificationPanelVisible, selection]);
 
   const inboxDisplay = useMemo(() => {
     const out: Record<string, InboxRowDisplay> = {};
-    for (const e of listed) {
+    // A snoozed row says until when, in place of its other line.
+    const snoozedLabel = (key: string, rowUntil?: number): string | undefined => {
+      // A bot row carries its end; an A2A task's is in the marks main sends.
+      const until = rowUntil ?? inbox.marks[key]?.snoozeUntil;
+      if (until === undefined) return t('git.wt.snoozedUntilChange');
+      return t('inbox.snoozedUntil', { time: new Date(until).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
+    };
+    for (const e of [...groups.todos, ...groups.news, ...groups.snoozed]) {
       if (e.source === 'bot') {
         const row = e.row;
         const bot = (row.botId && actors[row.botId]?.name) || t('inbox.bot');
@@ -740,17 +832,19 @@ export default function NotificationPanel() {
           ...(row.workItem ? { label: `#${row.workItem.n} ${row.workItem.title}` } : {}),
           ...(row.itemState ? { label: itemStateLabel(row.itemState, t) } : {}),
           ...(row.outside ? { outside: true } : {}),
+          ...(e.snoozed ? { label: snoozedLabel(e.key, row.snoozeUntil) } : {}),
         };
       } else if (e.source === 'a2a') {
         const to = e.task.metadata.to;
         out[e.key] = {
           title: `${to.displayName || to.name} · ${t('inbox.kind.task')}`,
           body: e.gone ? t('inbox.gone') : a2aQuestion(e.task) || e.task.metadata.title,
+          ...(e.snoozed ? { label: snoozedLabel(e.key) } : {}),
         };
       }
     }
     return out;
-  }, [listed, actors, t, locale]);
+  }, [groups, actors, t, locale, inbox.marks]);
 
   const entryOf = useCallback((key: string) => listed.find((e) => e.key === key), [listed]);
   const toggleRead = useCallback((key: string) => {
@@ -769,7 +863,7 @@ export default function NotificationPanel() {
     if (!e || e.gone) return false;
     if (e.todo) { say(t('inbox.note.todo')); return false; }
     if (e.source === 'notification') useStore.getState().removeNotification(e.notif.id);
-    else if (e.source === 'bot') inbox.mark([{ key, op: 'archive' }]);
+    else if (e.source === 'bot') { inbox.mark([{ key, op: 'archive' }]); dismissLooks([e]); }
     return true;
   }, [entryOf, inbox, say, t]);
   const pick = useCallback((key: string, range: boolean) => {
@@ -777,6 +871,45 @@ export default function NotificationPanel() {
     if (e?.todo) { say(t('inbox.note.todo')); return; }
     if (e && !e.gone) selection.toggle(key, range);
   }, [entryOf, selection, say, t]);
+  // S: open a row's snooze choices, or wake a snoozed row. A to-do may be
+  // snoozed (it still counts on its source's badge); a notification may not.
+  const snooze = useCallback((key: string) => {
+    const e = entryOf(key);
+    if (!e || !inboxSnoozable(e)) { say(t('inbox.note.notSnoozable')); return; }
+    if (e.snoozed) { inbox.mark([{ key, op: 'unsnooze' }]); return; }
+    setSnoozingKey(key);
+  }, [entryOf, inbox, say, t]);
+  // Esc or Cancel: focus goes back where the choices were opened from.
+  const snoozingRef = useRef<string | null>(null);
+  useEffect(() => { snoozingRef.current = snoozingKey; }, [snoozingKey]);
+  const cancelSnooze = useCallback(() => {
+    const key = snoozingRef.current;
+    snoozingRef.current = null;
+    setSnoozingKey(null);
+    requestAnimationFrame(() => {
+      const from = key === BULK_SNOOZE
+        ? panelRef.current?.querySelector<HTMLElement>('[data-inbox-bulk-snooze]')
+        : key ? rowFocusTarget(listRef.current, key) : null;
+      (from ?? closeBtnRef.current)?.focus({ preventScroll: true });
+    });
+  }, []);
+  const chooseSnooze = useCallback((choice: SnoozeChoice) => {
+    const until = snoozeUntil(choice, Date.now());
+    const targets = snoozingKey === BULK_SNOOZE
+      ? listed.filter((e) => selection.keys().has(e.key) && inboxSnoozable(e) && !e.snoozed)
+      : listed.filter((e) => e.key === snoozingKey && inboxSnoozable(e));
+    const patches = targets.map((e) => inboxSnoozePatch(e, until));
+    for (let i = 0; i < patches.length; i += INBOX_LIMITS.PATCH_MAX) inbox.mark(patches.slice(i, i + INBOX_LIMITS.PATCH_MAX));
+    if (snoozingKey === BULK_SNOOZE) selection.clear();
+    // A snoozed row leaves for the fold: focus goes to the row after it.
+    const at = orderedKeys.indexOf(snoozingKey ?? '');
+    const next = at < 0 ? undefined : orderedKeys[at + 1] ?? orderedKeys[at - 1];
+    setSnoozingKey(null);
+    requestAnimationFrame(() => {
+      const row = next ? rowFocusTarget(listRef.current, next) : null;
+      (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
+    });
+  }, [snoozingKey, listed, selection, inbox, orderedKeys]);
   const dropPicks = useCallback((): boolean => {
     if (selection.keys().size === 0) return false;
     selection.clear();
@@ -787,7 +920,7 @@ export default function NotificationPanel() {
     // The action also clears paneNotificationRing as part of the global
     // "seen everything" semantics (see notificationSlice.markAllRead).
     useStore.getState().markAllRead();
-    inbox.mark(listed.filter((e) => e.source === 'bot' && !e.todo && !e.read && !e.gone).map((e) => ({ key: e.key, op: 'read' as const })));
+    inbox.mark(listed.filter((e) => e.source === 'bot' && !e.todo && !e.read && !e.gone && !e.snoozed).map((e) => ({ key: e.key, op: 'read' as const })));
   }, [inbox, listed]);
   const bulk = useCallback((op: InboxBulkOp) => {
     const plan = inboxBulkPlan(listed, selection.keys(), op);
@@ -798,6 +931,7 @@ export default function NotificationPanel() {
       else st.removeNotification(id);
     }
     for (const patches of plan.patches) inbox.mark(patches);
+    if (op === 'archive') dismissLooks(listed.filter((e) => selection.keys().has(e.key) && !e.todo && !e.gone));
   }, [inbox, listed, selection]);
 
   const onListKeyDown = useInboxKeyboard({
@@ -808,6 +942,7 @@ export default function NotificationPanel() {
     onToggleRead: toggleRead,
     onArchive: archive,
     onPick: pick,
+    onSnooze: snooze,
     onDropPicks: dropPicks,
     onMarkAllRead: markAllRead,
   });
@@ -819,12 +954,14 @@ export default function NotificationPanel() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.shiftKey) return;
       e.preventDefault();
-      if (selection.keys().size > 0) selection.clear();
+      // Open snooze choices close first, wherever focus went.
+      if (snoozingRef.current !== null) cancelSnooze();
+      else if (selection.keys().size > 0) selection.clear();
       else toggleNotificationPanel();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [notificationPanelVisible, toggleNotificationPanel, selection]);
+  }, [notificationPanelVisible, toggleNotificationPanel, selection, cancelSnooze]);
 
   // ─── Outside click to close ────────────────────────────────────────────────
   // Deferred one tick (the PresetPicker / create-channel pattern) so the
@@ -999,7 +1136,9 @@ export default function NotificationPanel() {
   // (archived). To-dos stay; they leave once answered.
   const handleClear = () => {
     useStore.getState().clearNotifications();
-    inbox.mark(listed.filter((e) => e.source === 'bot' && !e.todo && !e.gone).map((e) => ({ key: e.key, op: 'archive' as const })));
+    const news = listed.filter((e) => e.source === 'bot' && !e.todo && !e.gone && !e.snoozed);
+    inbox.mark(news.map((e) => ({ key: e.key, op: 'archive' as const })));
+    dismissLooks(news);
   };
 
   // Acknowledging is the store (unpin; a read row joins the list) and main
@@ -1043,6 +1182,14 @@ export default function NotificationPanel() {
       onSecurityAcknowledge={handleSecurityAcknowledge}
       todos={groups.todos}
       news={groups.news}
+      snoozed={groups.snoozed}
+      snoozedOpen={snoozedOpen}
+      onToggleSnoozed={() => setSnoozedOpen((v) => !v)}
+      snoozingKey={snoozingKey}
+      onSnoozeChoice={chooseSnooze}
+      onSnoozeCancel={cancelSnooze}
+      onBulkSnooze={() => setSnoozingKey(BULK_SNOOZE)}
+      onUnsnooze={(key) => inbox.mark([{ key, op: 'unsnooze' }])}
       inboxDisplay={inboxDisplay}
       inboxLabels={{
         needsYou: t('inbox.group.needsYou'),
@@ -1053,6 +1200,17 @@ export default function NotificationPanel() {
         archive: t('inbox.archive'),
         pick: t('inbox.pick'),
         outside: t('inbox.outside'),
+        snooze: t('git.wt.snoozeAction'),
+        snoozed: t('git.wt.snoozed'),
+        unsnooze: t('git.wt.unsnooze'),
+        snoozeFor: t('git.wt.snoozeFor'),
+        snoozeCancel: t('git.wt.snoozeCancel'),
+        snoozeChoices: {
+          hour: t('git.wt.snooze.hour'),
+          day: t('git.wt.snooze.day'),
+          week: t('git.wt.snooze.week'),
+          change: t('git.wt.snooze.change'),
+        },
       }}
       picks={picks}
       note={note}

@@ -108,6 +108,18 @@ describe('inboxItems', () => {
   });
 });
 
+describe('inboxItems: access requests', () => {
+  it("lists an open access request in a live bot's 1:1 as a to-do, never a closed one or another bot's", () => {
+    const open = card({ kind: 'access_request', state: 'open', threadId: 'dm:bot-a', actor: { kind: 'system' }, title: 'People asked Lead to work' });
+    const closed = card({ kind: 'access_request', state: 'resolved', threadId: 'dm:bot-a', actor: { kind: 'system' } });
+    const gone = card({ kind: 'access_request', state: 'open', threadId: 'dm:bot-gone', actor: { kind: 'system' } });
+    const { items, complete } = inboxItems(ports({ roomCards: [open, closed, gone] }));
+    expect(items.map((i) => i.key)).toEqual([`card:ws-1:${open.id}`]);
+    expect(items[0]).toMatchObject({ kind: 'card', todo: true, botId: 'bot-a', cardKind: 'access_request', target: { kind: 'card', threadId: 'dm:bot-a', cardId: open.id } });
+    expect(complete.has('card')).toBe(true);
+  });
+});
+
 describe('inboxItems: work items', () => {
   const DAY = 86_400_000;
   let n = 0;

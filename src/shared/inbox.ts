@@ -104,6 +104,8 @@ export interface InboxMarkPatch {
 export interface InboxRow extends InboxItem {
   read: boolean;
   snoozed: boolean;
+  /** A timed snooze's end, while snoozed; absent: until it changes. */
+  snoozeUntil?: number;
 }
 
 export type InboxListResult =

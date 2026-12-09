@@ -523,6 +523,13 @@ describe('buildBots', () => {
     expect(openApprovalsBy([old, fresh, prop], LEAD)).toBe(1);
   });
 
+  it('an open access request in a bot\'s 1:1 counts on its needs-you count; a closed one does not', () => {
+    const open = card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'access_request', state: 'open', threadId: `dm:${LEAD}` as RoomCard['threadId'] });
+    const closed = card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'access_request', state: 'resolved', threadId: `dm:${LEAD}` as RoomCard['threadId'] });
+    expect(openApprovalsBy([open, closed], LEAD)).toBe(1);
+    expect(openApprovalsBy([open], VERIFIER)).toBe(0);
+  });
+
   it('read-only (bots paused): the rows are kept, nothing is counted', () => {
     const cards = new Map<string, RoomCard[]>([['w1', [card({ workspaceId: 'w1', actor: bot('w1', LEAD), kind: 'question', state: 'open' })]]]);
     const m = buildBots(input({ cards, readOnly: true, botTaskOf: { t1: LEAD }, workerClass: { t1: 'needsYou' } }));
