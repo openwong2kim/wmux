@@ -85,13 +85,18 @@ export function itemPaneWaits(
   const out = new Map<number, PaneWait>();
   for (const item of items) {
     if (item.status !== 'working' && item.status !== 'planned') continue;
+    // Every linked task is checked: a usage limit on any wins over a
+    // provider wait on another, whatever the links' order.
+    let found: PaneWait | null = null;
     for (const link of item.links) {
       if (link.kind !== 'task' || link.gone) continue;
       const task = tasks.find((t) => t.taskId === link.id);
       if (!task || (task.stage !== 'working' && task.stage !== 'needs_input')) continue;
       const wait = paneWaitOf(panesOf(task.workerWorkspaceId ?? task.taskWorkspaceId), limits, waits);
-      if (wait) { out.set(item.n, wait); break; }
+      if (wait?.kind === 'limit') { found = wait; break; }
+      if (wait && !found) found = wait;
     }
+    if (found) out.set(item.n, found);
   }
   return out;
 }

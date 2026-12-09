@@ -398,7 +398,7 @@ it("an item whose worker's pane hit a usage limit reads Waiting with the reset, 
   await openChat({ tasks: [{ taskId: 't1', taskWorkspaceId: 'wk', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Fix', status: 'in_progress', stage: 'working' } as never] });
   const worker = { ...ws('wk', 'worker'), rootPane: { ...leaf('wk'), surfaces: [{ id: 's1', ptyId: 'pty-w', title: 'w' }], activeSurfaceId: 's1' } } as unknown as Workspace;
   const resetsAt = new Date(2026, 11, 9, 14, 0).getTime();
-  act(() => useStore.setState((st) => ({ workspaces: [...st.workspaces, worker], usageLimits: { 'pty-w': { ptyId: 'pty-w', provider: 'claude', detectedAt: 1, resetsAt, source: 'hook' } } }) as never));
+  act(() => useStore.setState((st) => ({ workspaces: [...st.workspaces, worker], usageLimits: { 'pty-w': { ptyId: 'pty-w', provider: 'claude', detectedAt: 1, resetsAt, source: 'hook' } }, usageLimitWaiting: { 'pty-w': true } }) as never));
   await click('[data-bots-work-open]');
   expect(q('[data-bots-work-group="waiting"] [data-bots-work-item="1"]')!.textContent).toMatch(/^Item 1usage limit until /);
   expect(q('[data-bots-work-group="working"] [data-bots-work-item="2"]')).not.toBeNull();
@@ -406,10 +406,26 @@ it("an item whose worker's pane hit a usage limit reads Waiting with the reset, 
   expect(q('[data-bots-work-detail] [data-bots-work-held="limit"]')!.textContent).toBe('Waiting');
   await click('[data-bots-work-back]');
   // A provider wait reads so; the limit lifting puts it back in progress.
-  act(() => useStore.setState({ usageLimits: {}, providerWaits: { 'pty-w': {} } } as never));
-  await flush();
-  expect(q('[data-bots-work-item="1"]')!.textContent).toBe('Item 1provider');
-  act(() => useStore.setState({ providerWaits: {} } as never));
+  // A limit kept on record after its hold ended holds nothing.
+  act(() => useStore.setState({ usageLimitWaiting: {} } as never));
   await flush();
   expect(q('[data-bots-work-group="working"] [data-bots-work-item="1"]')).not.toBeNull();
+  act(() => useStore.setState({ usageLimits: {}, providerWaits: { 'pty-w': {} }, providerWaiting: { 'pty-w': true } } as never));
+  await flush();
+  expect(q('[data-bots-work-item="1"]')!.textContent).toBe('Item 1provider');
+  act(() => useStore.setState({ providerWaits: {}, providerWaiting: {} } as never));
+  await flush();
+  expect(q('[data-bots-work-group="working"] [data-bots-work-item="1"]')).not.toBeNull();
+});
+
+it('a snoozed item whose worker is held stays in Snoozed with its status word', async () => {
+  items = [item(1, 'working', { links: [{ kind: 'task', id: 't1' }], stale: true })];
+  rows = [inboxRow(1, true)];
+  await openChat({ tasks: [{ taskId: 't1', taskWorkspaceId: 'wk', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Fix', status: 'in_progress', stage: 'working' } as never] });
+  const worker = { ...ws('wk', 'worker'), rootPane: { ...leaf('wk'), surfaces: [{ id: 's1', ptyId: 'pty-w', title: 'w' }], activeSurfaceId: 's1' } } as unknown as Workspace;
+  act(() => useStore.setState((st) => ({ workspaces: [...st.workspaces, worker], usageLimits: { 'pty-w': { ptyId: 'pty-w', provider: 'claude', detectedAt: 1, source: 'hook' } }, usageLimitWaiting: { 'pty-w': true } }) as never));
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-fold="snoozed"]');
+  expect(q('[data-bots-work-group="snoozed"] [data-bots-work-item="1"] [data-bots-work-status="working"]')).not.toBeNull();
+  expect(q('[data-bots-work-group="snoozed"] [data-bots-work-stale]')).not.toBeNull();
 });

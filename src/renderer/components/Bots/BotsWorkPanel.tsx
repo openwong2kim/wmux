@@ -62,16 +62,22 @@ function StatusWord({ status, t }: { status: WorkItemStatus; t: T }) {
  *  from the panes' state the renderer already holds (no read of its own). */
 function useHeldItems(items: readonly WorkItemView[] | null, tasks: readonly BotTaskView[] | undefined): ReadonlyMap<number, PaneWait> {
   const workspaces = useStore((s) => s.workspaces);
-  const limits = useStore((s) => s.usageLimits);
-  const waits = useStore((s) => s.providerWaits);
+  const allLimits = useStore((s) => s.usageLimits);
+  const allWaits = useStore((s) => s.providerWaits);
+  // Only holds still in force (the timed maps the pane chips use): a limit
+  // whose hold ended stays on record for its reset time, not as a hold.
+  const holding = useStore((s) => s.usageLimitWaiting);
+  const waiting = useStore((s) => s.providerWaiting);
   return useMemo(() => {
     if (!items || !tasks?.length) return new Map<number, PaneWait>();
+    const limits = Object.fromEntries(Object.entries(allLimits).filter(([id]) => holding[id] === true));
+    const waits = Object.fromEntries(Object.entries(allWaits).filter(([id]) => waiting?.[id] === true));
     const panesOf = (id: string): string[] => {
       const ws = workspaces.find((w) => w.id === id);
       return ws ? collectWorkspaceTerminalSurfaces(ws).map((sf) => sf.ptyId).filter(Boolean) : [];
     };
     return itemPaneWaits(items, tasks, panesOf, limits, waits);
-  }, [items, tasks, workspaces, limits, waits]);
+  }, [items, tasks, workspaces, allLimits, allWaits, holding, waiting]);
 }
 
 /** A held worker's reason: "usage limit until 14:00", "usage limit" (no
@@ -346,7 +352,7 @@ function WorkList({ items, held, failed, snoozed, name, t, readOnly, botId, work
                   <li key={item.n}>
                     <button type="button" data-bots-work-item={item.n} onClick={() => onOpen(item.n)} className={`wmux-bots-work-row ${FOCUS_RING}`}>
                       <span className="block truncate text-[13px] text-[var(--text-main)]">{item.title}</span>
-                      {held.has(item.n) ? (
+                      {key === 'waiting' && held.has(item.n) ? (
                         // Held by its worker's pane: in Waiting, the reason alone.
                         <span className="wmux-bots-items-meta"><span className="truncate" data-bots-work-held={held.get(item.n)!.kind}>{paneWaitText(held.get(item.n)!, t)}</span></span>
                       ) : mixed ? (

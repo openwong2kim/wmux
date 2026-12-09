@@ -108,4 +108,11 @@ describe('a worker held at its pane', () => {
     expect(groups.find((g) => g.key === 'waiting')?.items.map((i) => i.n).sort()).toEqual([1, 2, 5]);
     expect(groups.find((g) => g.key === 'working')?.items.map((i) => i.n)).toEqual([3]);
   });
+
+  it('a usage limit on any linked task wins over a provider wait on an earlier one', () => {
+    const both = { ...item(1, 'working'), links: [{ kind: 'task' as const, id: 'tP' }, { kind: 'task' as const, id: 'tL' }] };
+    const tasks = [task('tP', 'working', 'wsP'), task('tL', 'working', 'wsL')];
+    const held = itemPaneWaits([both], tasks, (ws) => (ws === 'wsP' ? ['pP'] : ['pL']), { pL: limit('pL') }, { pP: {} as never });
+    expect(held.get(1)).toEqual({ kind: 'limit' });
+  });
 });

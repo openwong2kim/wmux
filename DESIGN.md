@@ -1052,7 +1052,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   **Planned**, then the folded **Snoozed**, **Stale** and **Closed** (done
   and cancelled). A group header is 12px/500 `--text-sub` with its count
   muted; a folded one is a chevron toggle. An item sits in one group only:
-  closed in Closed, snoozed in Snoozed, then an open item whose worker's
+  closed in Closed, snoozed in Snoozed, then an In progress or Planned
+  item whose worker's
   pane waits (its task's worker at a usage limit or on its provider, read
   from the panes' own state, never stored) in Waiting, stale in Stale,
   else by status;
