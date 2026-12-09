@@ -25,6 +25,8 @@ const PANE_OWNERS: Record<string, string> = {
   'pty-pane-task': 'ws-task-pane',
   'pty-stranger': 'ws-stranger',
   'pty-reclaimed': 'ws-task-reopened',
+  // A pane the owner opened later in the reclaimed worker's workspace.
+  'pty-reclaimed-later': 'ws-task-reopened',
   'pty-reclaimed-other': 'ws-task-other-reopened',
   'pty-signed': 'ws-task-signed',
   'pty-reclaimed-signed': 'ws-task-signed-reopened',
@@ -104,6 +106,14 @@ describe('input.readScreen — bot scope', () => {
   it('reads the pane of an ended task it started whose worker main reclaimed (resumed in a new pane)', async () => {
     const router = wire();
     expect(await asBot(router, { ptyId: 'pty-reclaimed' })).toMatchObject({ ok: true, result: { text: 'SCREEN', untrusted: true } });
+  });
+
+  it('in a reclaimed worker\'s workspace, reads that worker\'s pane only, not a pane the owner opened there later', async () => {
+    const router = wire();
+    sendToRendererMock.mockClear();
+    expect(await asBot(router, { ptyId: 'pty-reclaimed-later' })).toMatchObject({ ok: false, error: expect.stringContaining('panes of the workers it started and the panes its owner handed it') });
+    expect(sendToRendererMock.mock.calls.some((c) => c[1] === 'input.readScreen')).toBe(false);
+    expect(await asBot(router, { ptyId: 'pty-reclaimed' })).toMatchObject({ ok: true });
   });
 
   it('refuses another bot\'s task, a pane-started task, and a foreign workspace, all with the read-scope words', async () => {
