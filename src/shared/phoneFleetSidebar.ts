@@ -22,6 +22,8 @@ export const PHONE_SIDEBAR_LIMITS = {
   id: 128,
   surfaceTitle: 100,
   paneName: 64,
+  /** The name of the bot a pane is handed to (`PhoneSidebarPane.hand`). */
+  handBotName: 64,
   gitBranch: 200,
   /** A pending hand-off notice (`PhoneSidebarWorkspace.moaHandoff`). */
   moaHandoffTitle: 80,
@@ -322,6 +324,17 @@ export interface PhoneSidebarLayout {
   activePaneId?: string;
 }
 
+/** A pane the owner handed to a bot (shared/botHand.ts), as the phone
+ *  shows it: who holds it, at which level, until when. Nothing else of the
+ *  hand-off (its id, what the bot sent, the pane's text) is in it. */
+export interface PhoneSidebarHand {
+  botName: string;
+  /** `watch`: the bot reads the pane. `drive`: it may also type a message. */
+  level: 'watch' | 'drive';
+  /** Epoch ms when the hand-off ends. */
+  until: number;
+}
+
 export interface PhoneSidebarPane {
   ptyId: string;
   workspaceId: string;
@@ -329,6 +342,17 @@ export interface PhoneSidebarPane {
   paneId?: string;
   surfaceTitle?: string;
   paneName?: string;
+  /** Present while the pane is handed to a bot. Additive-optional. */
+  hand?: PhoneSidebarHand;
+}
+
+/** The strict shape of a pane's `hand`, or undefined. Pure. */
+export function parsePhoneSidebarHand(value: unknown): PhoneSidebarHand | undefined {
+  if (!isRecord(value)) return undefined;
+  const botName = boundedString(value.botName, PHONE_SIDEBAR_LIMITS.handBotName);
+  const level = value.level === 'watch' || value.level === 'drive' ? value.level : undefined;
+  const until = typeof value.until === 'number' && Number.isSafeInteger(value.until) && value.until > 0 ? value.until : undefined;
+  return botName !== undefined && level !== undefined && until !== undefined ? { botName, level, until } : undefined;
 }
 
 export interface PhoneSidebarSnapshot {
@@ -851,6 +875,9 @@ function parsePane(value: unknown, drop: SidebarDropReporter): PhoneSidebarPane 
   const paneName = boundedString(value.paneName, PHONE_SIDEBAR_LIMITS.paneName);
   if (paneName !== undefined) row.paneName = paneName;
   else if (value.paneName !== undefined) drop('pane.paneName');
+  const hand = parsePhoneSidebarHand(value.hand);
+  if (hand !== undefined) row.hand = hand;
+  else if (value.hand !== undefined) drop('pane.hand');
   return row;
 }
 

@@ -1,3 +1,4 @@
+import { handlePhoneHandCommand, withPhoneHands } from './PhoneHands';
 import { isPhoneWorkspaceId } from '../../shared/phoneWorkspaceRequests';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -103,6 +104,9 @@ export async function handlePhoneWorkspaces(command: string, payload: Record<str
   // A stopped worker's Resume by the phone's operator.
   const resumed = await handlePhoneWorkerResumeCommand(command, payload);
   if (resumed) return resumed;
+  // The phone's Take back of a pane handed to a bot.
+  const takenBack = handlePhoneHandCommand(command, payload);
+  if (takenBack) return takenBack;
   // A browser help request answered on the phone.
   const helped = await handlePhoneBrowserHelpCommand(command, payload);
   if (helped) return helped;
@@ -130,7 +134,7 @@ export async function handlePhoneWorkspaces(command: string, payload: Record<str
     };
     // The agent factory's fields are main's own (bots, rooms, handoffs).
     const parsed = takeSidebar(sidebarRaw, drops.report);
-    const sidebar = parsed ? withPhoneFactory(parsed) : null;
+    const sidebar = parsed ? withPhoneHands(withPhoneFactory(parsed)) : null;
     if (!sidebar && sidebarRaw !== null) drops.report('renderer.notSnapshot');
     const fitted = sidebar ? fitSidebarToBudget(reply, sidebar, PHONE_WORKSPACES_REPLY_BUDGET_BYTES, drops.report) : null;
     if (fitted) reply.sidebar = fitted;
@@ -262,6 +266,8 @@ export function fitSidebarToBudget(
       ptyId: pane.ptyId,
       workspaceId: pane.workspaceId,
       ...(pane.paneName !== undefined ? { paneName: pane.paneName } : {}),
+      // Who holds the pane is kept with its name (a few bytes).
+      ...(pane.hand !== undefined ? { hand: pane.hand } : {}),
     })),
   };
   if (fits(withoutTitles)) return withoutTitles;

@@ -382,11 +382,12 @@ GET /api/events?since=<cursor>     (Bearer)
 GET /api/config    → {allowInput, allowUpload, allowTranscript, inlineImages?, liveActivityPush?,
                       gatedTools, gateEnabled?, fleetSidebar?, moaDelegations?, fleetTickets?, moa?, moaSessionId?, moaWake?,
                       moaWakeBlocked?, factory?, rooms?, channels?, terminalPromptDetail?,
-                      terminalPromptDecline?, keepAwake?, protocolVersion, minProtocolVersion,
+                      terminalPromptDecline?, keepAwake?, handTakeBack?, protocolVersion, minProtocolVersion,
                       serverVersion, hostPlatform}
 GET /api/sessions  → {sessions: [{id, cwd, spawnCwd?, cols, rows, state, agent, lastActivity,
                       workspace?, workspaceId?, shell?, lastDetectedAgent?, agentAlive?, cwdLeaf?,
-                      liveness?, lastFailure?, lastAssistantText?, surfaceTitle?, paneName?, role?, deferred?}]}
+                      liveness?, lastFailure?, lastAssistantText?, surfaceTitle?, paneName?, role?, deferred?,
+                      hand?}]}
 POST /api/input?session=<id>   body: raw bytes
 ```
 
@@ -578,6 +579,43 @@ pane's own `cols`/`rows`, and do not ask again this connection.
 Available **without `--allow-input`**, unlike the keyboard and the two lifecycle
 routes below: this delivers a SIGWINCH and changes two numbers. No byte reaches
 the child's stdin and nothing is executed. The Bearer gate still applies.
+
+### A pane handed to a bot — `hand` and Take back
+
+The owner can hand a pane to one of their bots for a while, from the desktop
+("Hand to bot…"). At `watch` the bot reads the pane; at `drive` it may also
+type one message at a time to the agent in it. The phone shows who holds a
+pane and can take it back. **The phone can only end a hand-off:** there is no
+route that hands a pane over, extends one or changes its level.
+
+```
+GET /api/sessions    → sessions[i].hand?
+GET /api/workspaces  → workspaces[i].panes[j].hand?
+hand = {botName, level: "watch" | "drive", until}
+
+POST /api/sessions/:id/hand/take-back   body: {}   → 200 {ended}
+GET  /api/config     → handTakeBack?
+```
+
+- **`hand` is additive and optional.** It is present only while the pane is
+  handed, and an app that does not know it ignores it and behaves exactly as
+  before. It carries the bot's display name (at most 64 characters), the level,
+  and `until` (epoch ms, when the hand-off ends by itself), and nothing else:
+  no hand-off id, nothing the bot sent, and no pane text. Draw it as a small
+  marker on the pane ("Typing" for `drive`, "Watching" for `watch`, with the
+  bot's name and the end time). Treat a `hand` whose `until` has passed as
+  gone; the next list will drop it.
+- **`handTakeBack`** in `/api/config`: absent when this desktop cannot take a
+  pane back from the phone (show the marker, no button); `true` when this
+  caller may; `false` for a caller that may not, a view-only pairing or a
+  server started without `--allow-input` (show the marker, no button).
+- **`POST /api/sessions/:id/hand/take-back`** ends the hand-off of that one
+  pane, the same Take back the desktop runs. The body is `{}` and nothing
+  else. A pane that is no longer handed answers `200 {ended: 0}`, so a retry
+  is safe. Errors: `403` read-only (the same bodies as the other writes),
+  `400 invalid-take-back-request` (a body with any field), `404
+  session-not-found` (an id that is not a pane id), `503 desktop-unavailable`
+  or `take-back-unavailable`, `504 desktop-timeout`, `502 desktop-bad-reply`.
 
 ### Creating and closing panes
 

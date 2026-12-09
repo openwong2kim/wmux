@@ -210,6 +210,7 @@ import { BROWSER_CHROME_PREVIEW_CAPABILITY, BROWSER_STREAM_CAPABILITY, BROWSER_S
 import { BROWSER_HELP_DECISION_ROUTE, BROWSER_HELP_LIST_ROUTE, browserHelpDecisionRefusal, browserHelpDecisionResponse, browserHelpListResponse, browserHelpSupported, type BrowserHelpTableView } from './browserHelp';
 import { browserHelpFrameJson, isBrowserHelpId, type PhoneBrowserHelpFrame } from '../../shared/phoneBrowserHelp';
 import { WORKER_RESUME_ROUTE, workerResumeRefusal, workerResumeResponse, workerResumeSupported } from './workerResume';
+import { HAND_TAKE_BACK_ROUTE, handTakeBackResponse, handTakeBackSupported } from './handTakeBack';
 import type { ChatV2Binding } from '../../shared/chatv2/ipc';
 import { buildWebCsp, WEB_APP_FONT_FILE } from './webCsp';
 import { folderTrustRefusal } from '../folderTrustState';
@@ -3040,6 +3041,11 @@ export class WebTerminalServer {
         // `POST /api/bot-tasks/:taskId/resume` answers here: a desktop that
         // announced the command. OMITTED otherwise. A resume still needs the grant.
         ...(workerResumeSupported(this.availableDesktop()) ? { workerResume: true } : {}),
+        // `POST /api/sessions/:id/hand/take-back` answers here: a desktop that
+        // announced the command. Then true only for a caller that may type; a
+        // view-only pairing gets false (it sees a pane's `hand`, not the
+        // button). OMITTED otherwise.
+        ...(handTakeBackSupported(this.availableDesktop()) ? { handTakeBack: this.mayInput(principal) } : {}),
         // Whether `/api/devices` answers here, and how much of the roster this
         // caller may see and act on (see handleDeviceList). OMITTED, not
         // false, when the device store cannot list, revoke and set grants —
@@ -3113,6 +3119,26 @@ export class WebTerminalServer {
     }
     if (req.method === 'GET' && p.startsWith('/api/moa/messages/')) {
       return this.handleMoaSendReceipt(res, p.slice('/api/moa/messages/'.length), principal);
+    }
+    // A pane handed to a bot, taken back: a phone write, so a caller that may
+    // not type is refused before the body is read (handTakeBack.ts).
+    const handTakeBackRoute = req.method === 'POST' ? HAND_TAKE_BACK_ROUTE.exec(p) : null;
+    if (handTakeBackRoute) {
+      if (!this.mayInput(principal)) return this.refuseInput(res, principal, 'Taking a pane back from a bot requires input permission');
+      this.readJsonBody(req,res,(_body: unknown, raw: string) => void (async () => {
+        // The credential is checked again once the body is in, as the same
+        // caller still allowed to type: a revoke or unpair in between refuses.
+        const now = await this.authenticate(req,url,false).catch(() => ({ok:false as const}));
+        if (!now.ok || !sameCaller(principal, now.principal)) return this.json(res,401,{error:'authorization-expired'},{'Cache-Control':'no-store'});
+        if (!this.mayInput(now.principal)) return this.refuseInput(res, now.principal, 'Taking a pane back from a bot requires input permission');
+        // The body as sent (JSON.parse with no reviver adds no prototype):
+        // a key the pollution guard would drop still makes it not `{}`.
+        let sent: unknown = null;
+        try { sent = raw ? JSON.parse(raw) : null; } catch { sent = null; }
+        const r = await handTakeBackResponse(handTakeBackRoute[1], sent, this.availableDesktop());
+        this.json(res,r.status,r.body,{'Cache-Control':'no-store'});
+      })());
+      return;
     }
     if (p.startsWith('/api/sessions/')) {
       const rest = p.slice('/api/sessions/'.length);
@@ -3915,14 +3941,18 @@ export class WebTerminalServer {
         const label = sidebarPanes.get(pane.sessionId);
         // The desktop's own pane name ("w1-1" or its label) and tab title,
         // as its sidebar draws them. Additive-optional, like paneId.
+        // Who holds the pane rides with the workspace agreement alone: it
+        // stays when the budget dropped the pane ids.
+        const held = label?.hand !== undefined && label.workspaceId === w.id ? { hand: label.hand } : {};
         return label?.paneId !== undefined && label.workspaceId === w.id
           ? {
               ...pane,
               paneId: label.paneId,
               ...(label.paneName ? { paneName: label.paneName } : {}),
               ...(label.surfaceTitle ? { surfaceTitle: label.surfaceTitle } : {}),
+              ...held,
             }
-          : pane;
+          : { ...pane, ...held };
       });
       return extra
         ? {
@@ -3988,6 +4018,8 @@ export class WebTerminalServer {
           ...(pane.paneId !== undefined && pane.workspaceId === s.workspaceId ? { paneId: pane.paneId } : {}),
           ...(pane.surfaceTitle !== undefined ? { surfaceTitle: pane.surfaceTitle } : {}),
           ...(pane.paneName !== undefined ? { paneName: pane.paneName } : {}),
+          // Who holds the pane, where both sides agree on its workspace.
+          ...(pane.hand !== undefined && pane.workspaceId === s.workspaceId ? { hand: pane.hand } : {}),
           ...role,
         };
       }),
@@ -9704,12 +9736,13 @@ export class WebTerminalServer {
    * Read a small JSON body. On a body that is too large or not JSON, this
    * answers the request itself and never calls back — so a caller can treat the
    * callback as "a parsed body arrived". An empty body parses as `null`, which
-   * the caller rejects as a missing decision.
+   * the caller rejects as a missing decision. `raw` is the body's text as
+   * sent, for a caller that must see a key the pollution guard removes.
    */
   private readJsonBody(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    onBody: (body: unknown) => void,
+    onBody: (body: unknown, raw: string) => void,
     maxBytes = MAX_JSON_BODY_BYTES,
   ): void {
     const chunks: Buffer[] = [];
@@ -9729,7 +9762,7 @@ export class WebTerminalServer {
     req.on('end', () => {
       if (aborted) return;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (!raw) return onBody(null);
+      if (!raw) return onBody(null, raw);
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw, (key, value) => {
@@ -9740,7 +9773,7 @@ export class WebTerminalServer {
       } catch {
         return this.json(res, 400, { error: 'invalid JSON body' });
       }
-      onBody(parsed);
+      onBody(parsed, raw);
     });
     req.on('error', () => {
       aborted = true;
