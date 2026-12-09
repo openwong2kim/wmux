@@ -49,6 +49,7 @@ import { actorLabel, formatCardTime } from '../Room/roomFormat';
 import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
+import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
 import { BotsChat } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
@@ -656,7 +657,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     };
   }), [model.conversations, nameOf, t, locale, bots, actors, seenAt, everyCard, cardsByWs, roomThreads]);
   const q = query.trim().toLowerCase();
-  const shown = q ? rows.filter((r) => r.title.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)) : rows;
+  // Message text matches too (main's room search, debounced): a matching
+  // row previews the match while the query stands.
+  const chatSearch = useBotsChatSearch(q, api);
+  const shown = mergeChatSearch(rows, q, chatSearch.matches);
   const { live: shownLive, archived: shownArchived } = splitArchive(shown);
   // Archive's fold: folded until toggled, and open while searching or while
   // one of its chats is open (DESIGN.md › Bots › Archive), toggled or not.
@@ -1163,7 +1167,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             className="wmux-bots-rows"
             onKeyDown={(e) => onEscape(e, !!rowMenu || !!folderMenu)}
           >
-            {shown.length === 0 && rows.length > 0 && <p className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noMatch')}</p>}
+            {shown.length === 0 && rows.length > 0 && !chatSearch.pending && <p className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noMatch')}</p>}
             {rows.length === 0 && !starting && <p data-bots-empty className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noConversations')}</p>}
             {folderError !== null && <p data-bots-folder-error role="alert" className="px-4 py-2 text-[12px] text-[var(--accent-red)]">{t('botsPage.folders.failed', { reason: folderError })}</p>}
             {naming && (

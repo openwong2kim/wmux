@@ -269,6 +269,27 @@ describe('Bots page', () => {
     expect(rowIds()).toContain(`bot:${GONE}`);
   });
 
+  it('search matches message text: the matching row shows, previewing the match', async () => {
+    const withSearch = api();
+    const searchConversations = vi.fn(async () => ({ ok: true as const, matches: [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo cache is rebuilt…' }] }));
+    (withSearch as unknown as { searchConversations: typeof searchConversations }).searchConversations = searchConversations;
+    setRoomsApiForTests(withSearch);
+    seedRooms(true);
+    await render(<BotsPage />);
+    act(() => q('[data-bots-search-toggle]')!.click());
+    const search = q<HTMLInputElement>('[data-bots-search]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Flamingo');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // Before main answers: no title or preview matches, and no false "no match".
+    expect(rowIds()).toEqual([]);
+    expect(container.textContent).not.toContain('No conversation matches.');
+    await vi.waitFor(() => expect(rowIds()).toEqual([`bot:${VERIFIER}`]), { timeout: 5_000 });
+    expect(searchConversations).toHaveBeenCalledWith('flamingo');
+    expect(q(`[data-bots-row="bot:${VERIFIER}"]`)!.textContent).toContain('…the flamingo cache is rebuilt…');
+  });
+
   it('with every bot deleted, a kept 1:1 still lists (no first-bot screen), its room read from the actors', async () => {
     const GONE = 'bot-0000000d';
     const gone = { role: 'lead' as BotRole, name: 'Old', removed: true as const, workspaceId: 'w1', hue: 2 };
