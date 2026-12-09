@@ -2035,19 +2035,25 @@ export function registerInputRpc(
    *  (the ledger row's dispatch origin names the bot). */
   // Its open tasks, and the panes of ended tasks whose worker main reclaimed
   // (a resume may run there, in the task's own or a new workspace).
+  const botOpenTaskWorkspaces = (bot: BotBinding): string[] => ledgerOf()
+    .list({ ownerWorkspaceId: bot.workspaceId, openOnly: true })
+    .filter((e) => e.dispatch?.origin.kind === 'bot' && e.dispatch.origin.botId === bot.botId)
+    .map((e) => e.taskWorkspaceId);
   const botTaskLane = (bot: BotBinding): TaskOwnerLane => ({
     commanderWorkspace: bot.workspaceId,
     openTaskWorkspacesOf: (owner) =>
       owner !== bot.workspaceId
         ? []
-        : [
-          ...ledgerOf()
-            .list({ ownerWorkspaceId: owner, openOnly: true })
-            .filter((e) => e.dispatch?.origin.kind === 'bot' && e.dispatch.origin.botId === bot.botId)
-            .map((e) => e.taskWorkspaceId),
-          ...reclaimedOf(bot.botId, owner),
-        ].filter((ws) => typeof ws === 'string' && ws.length > 0 && ws !== owner),
+        : [...botOpenTaskWorkspaces(bot), ...reclaimedOf(bot.botId, owner)]
+          .filter((ws) => typeof ws === 'string' && ws.length > 0 && ws !== owner),
   });
+  /** A task-lane pane a bot may read: any pane of a workspace an open task
+   *  of its own runs in; in a workspace that is in its lane only because a
+   *  reclaimed worker runs there, that worker's recorded pane only. */
+  const botMayReadLanePane = (bot: BotBinding, taskWorkspaceId: string, ptyId: string): boolean => {
+    if (botOpenTaskWorkspaces(bot).includes(taskWorkspaceId)) return true;
+    return reclaimedTaskOf(taskWorkspaceId, ptyId)?.botId === bot.botId;
+  };
 
   /**
    * #2398 — a daemon session this process holds no writable pipe to cannot
@@ -2689,6 +2695,7 @@ export function registerInputRpc(
         if (bot) throw new Error(BOT_READ_SCOPE);
         return withLabel(await readScreenFor(getWindow, p, false), botLabel);
       }
+      if (bot && !botMayReadLanePane(bot, access.taskWorkspaceId, p['ptyId'])) throw new Error(BOT_READ_SCOPE);
       // What a signed-in task's worker shows is what it read with the
       // owner's sign-in: no bot reads that pane. Its result reaches the bot
       // that started it as the task's report, in its 1:1 (fanout.rpc.ts).
