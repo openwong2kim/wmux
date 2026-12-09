@@ -148,6 +148,16 @@ it('opens from the chat head with the groups, five rows and Show N more; Closed 
   expect(q('[data-bots-work-panel]')).toBeNull();
 });
 
+it('a system check-back event is never listed as activity', async () => {
+  items = [item(3, 'waiting', { waitingOn: 'Vendor', events: [{ at: 5, by: 'bot', kind: 'made' }, { at: 9, by: 'system', kind: 'checked_back' }] })];
+  await openChat();
+  await click('[data-bots-work-open]');
+  await click('[data-bots-work-item="3"]');
+  const events = [...container!.querySelectorAll('[data-bots-work-events] li')].map((li) => li.textContent);
+  expect(events).toHaveLength(1);
+  expect(events[0]).toContain('Lead · Added');
+});
+
 it('list → detail → back; a comment names the revision and one id, kept for a retry of the same words', async () => {
   items = [item(3, 'working', { doneMeans: 'Tests pass', note: 'Halfway', events: [{ at: 5, by: 'bot', kind: 'made' }, { at: 9, by: 'owner', kind: 'comment' }] })];
   await openChat();

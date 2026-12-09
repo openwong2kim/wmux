@@ -14,8 +14,8 @@ import { createSerialChain } from '../deck/serialChain';
 import { BOT_ID_RE } from '../../shared/bot';
 import { secretValueKind } from '../../shared/secretGuard';
 import {
-  WORK_ITEM_LIMITS, WORK_ITEM_LINK_KINDS, WORK_ITEM_STATUSES, isOpenWorkItemStatus,
-  type WorkItem, type WorkItemEvent, type WorkItemLink, type WorkItemStatus, type WorkItemsFile,
+  CHECKBACK_AFTER_DAYS, WORK_ITEM_LIMITS, WORK_ITEM_LINK_KINDS, WORK_ITEM_STATUSES, WORK_ITEM_TEXT_KEYS, isOpenWorkItemStatus,
+  type WorkItem, type WorkItemEvent, type WorkItemLink, type WorkItemStatus, type WorkItemTextSource, type WorkItemsFile,
 } from '../../shared/botWorkItem';
 import { redactStoredSecrets } from './secretRedaction';
 
@@ -36,6 +36,9 @@ const empty = (): WorkItemsFile => ({ version: 1, nextN: 1, items: [] });
 const isStatus = (v: unknown): v is WorkItemStatus => typeof v === 'string' && (WORK_ITEM_STATUSES as readonly string[]).includes(v);
 const isLinkKind = (v: unknown): v is WorkItemLink['kind'] => typeof v === 'string' && (WORK_ITEM_LINK_KINDS as readonly string[]).includes(v);
 const optText = (v: unknown, max: number): boolean => v === undefined || (typeof v === 'string' && v.length <= max);
+const optTime = (v: unknown): boolean => v === undefined || Number.isFinite(v);
+const validTextFrom = (v: unknown): boolean => v === undefined || (object(v)
+  && Object.entries(v).every(([k, src]) => (WORK_ITEM_TEXT_KEYS as readonly string[]).includes(k) && (src === 'owner' || src === 'clean')));
 
 function validItem(v: unknown): v is WorkItem {
   if (!object(v)) return false;
@@ -48,6 +51,7 @@ function validItem(v: unknown): v is WorkItem {
     && v.links.every((l) => object(l) && isLinkKind(l.kind) && typeof l.id === 'string' && l.id.length > 0 && l.id.length <= WORK_ITEM_LIMITS.linkIdChars)
     && (v.cancelledByOwner === undefined || v.cancelledByOwner === true)
     && optText(v.lastCommentPostId, 200)
+    && validTextFrom(v.textFrom) && optTime(v.waitingSince) && optTime(v.checkedBackAt)
     && Number.isFinite(v.createdAt) && Number.isFinite(v.updatedAt) && (v.closedAt === undefined || Number.isFinite(v.closedAt))
     && Array.isArray(v.events) && v.events.length <= WORK_ITEM_LIMITS.events * 2
     && v.events.every((e) => object(e) && Number.isFinite(e.at) && ['bot', 'owner', 'system'].includes(String(e.by)) && typeof e.kind === 'string');
@@ -97,7 +101,16 @@ function setStatus(item: WorkItem, status: WorkItemStatus, now: number): void {
   item.status = status;
   if (isOpenWorkItemStatus(status)) delete item.closedAt;
   else item.closedAt = now;
-  if (status !== 'waiting') delete item.waitingOn;
+  if (status !== 'waiting') {
+    delete item.waitingOn;
+    delete item.waitingSince;
+    if (item.textFrom) delete item.textFrom.waitingOn;
+  }
+}
+
+/** Record where the text fields just written came from. */
+function stampText(item: WorkItem, fields: BotTextFields, source: WorkItemTextSource): void {
+  for (const key of WORK_ITEM_TEXT_KEYS) if (fields[key] !== undefined) item.textFrom = { ...item.textFrom, [key]: source };
 }
 
 const openCount = (file: WorkItemsFile): number => file.items.filter((i) => isOpenWorkItemStatus(i.status)).length;
@@ -172,6 +185,8 @@ export function botAdd(file: WorkItemsFile, fields: BotTextFields, status: WorkI
     n: file.nextN, title: fields.title, status: s, revision: 1, links: [], createdAt: now, updatedAt: now, events: [],
     ...(fields.doneMeans ? { doneMeans: fields.doneMeans } : {}), ...(fields.note ? { note: fields.note } : {}),
   };
+  // Bot text reaches here only past workItemTextRefusal: a clean, non-guest wake.
+  stampText(item, fields, 'clean');
   pushEvent(item, { at: now, by: 'bot', kind: 'made', status: s });
   file.nextN += 1;
   file.items.push(item);
@@ -194,7 +209,10 @@ export function botUpdate(file: WorkItemsFile, n: number, fields: BotTextFields,
       return refuse('not_authorized', 'the owner cancelled an item with this title; ask the owner before taking it on again');
     }
   }
+  const waitingOnChanged = fields.waitingOn !== undefined && fields.waitingOn !== item.waitingOn;
   Object.assign(item, fields);
+  // Bot text reaches here only past workItemTextRefusal: a clean, non-guest wake.
+  stampText(item, fields, 'clean');
   if (status) {
     if (!wasOpen && isOpenWorkItemStatus(status) && openCount(file) >= WORK_ITEM_LIMITS.open) return refuse('full', FULL);
     const why = botStatusRefusal(item, status, askOpen, guard);
@@ -206,6 +224,8 @@ export function botUpdate(file: WorkItemsFile, n: number, fields: BotTextFields,
   } else if (item.status === 'waiting' && !item.waitingOn) {
     return refuse('invalid', 'waiting needs waitingOn');
   }
+  // Setting waiting (again) or a new waitingOn starts a new waiting episode.
+  if (item.status === 'waiting' && (status === 'waiting' || waitingOnChanged)) item.waitingSince = now;
   if (Object.keys(fields).length > 0) pushEvent(item, { at: now, by: 'bot', kind: 'edited' });
   touch(item, now);
   return { ok: true, item };
@@ -277,6 +297,37 @@ export function reconcileAsks(file: WorkItemsFile, askOpen: AskOpen, now: number
     setStatus(item, 'working', now);
     pushEvent(item, { at: now, by: 'system', kind: 'ask_closed', status: 'working' });
     touch(item, now);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Whether a waiting item is due a check-back: its episode is
+ *  CHECKBACK_AFTER_DAYS old and not checked back yet, no question of it may
+ *  still be open (an answer wakes the bot), the owner did not cancel it, and
+ *  every text field it holds is known to come from the owner or a clean
+ *  wake (unknown never becomes clean). Pure. */
+export function checkbackDue(item: WorkItem, askOpen: AskOpen, now: number): boolean {
+  if (item.status !== 'waiting' || item.cancelledByOwner || item.waitingSince === undefined) return false;
+  if (now - item.waitingSince < CHECKBACK_AFTER_DAYS * DAY) return false;
+  if (item.checkedBackAt !== undefined && item.checkedBackAt > item.waitingSince) return false;
+  if (item.links.some((l) => l.kind === 'ask' && askOpen(l.id) !== false)) return false;
+  return textKnownClean(item);
+}
+
+/** Whether every text field the item holds came from the owner or a clean wake. Pure. */
+export function textKnownClean(item: WorkItem): boolean {
+  return WORK_ITEM_TEXT_KEYS.every((k) => item[k] === undefined || item.textFrom?.[k] === 'owner' || item.textFrom?.[k] === 'clean');
+}
+
+/** Mark items checked back: a system event and the time, with no revision
+ *  bump and no updatedAt change, so staleness and the owner's view stay. */
+export function markCheckedBack(file: WorkItemsFile, ns: readonly number[], now: number): boolean {
+  let changed = false;
+  for (const item of file.items) {
+    if (!ns.includes(item.n)) continue;
+    item.checkedBackAt = now;
+    pushEvent(item, { at: now, by: 'system', kind: 'checked_back' });
     changed = true;
   }
   return changed;

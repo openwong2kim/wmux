@@ -204,6 +204,7 @@ export class WakeTaint {
       case 'schedule':
       case 'routine':
       case 'intro':
+      case 'checkback':
         return false;
       case 'guest':
         return true;
@@ -330,6 +331,7 @@ export class WakeTaint {
       case 'schedule':
       case 'routine':
       case 'intro':
+      case 'checkback': // the timer, item numbers and one fixed sentence: all system-made
         return false;
       case 'handoff':
         return this.handoffTainted(reason.handoffId);

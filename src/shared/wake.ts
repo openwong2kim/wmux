@@ -56,12 +56,15 @@ export type WakeReason =
    *  `cardId` is its `guest` card, `text` what it said (redacted). Always
    *  tainted (wakeTaint.ts): nothing this wake starts merges without the
    *  owner. */
-  | { kind: 'guest'; guestId: string; guestName: string; cardId: string; text: string };
+  | { kind: 'guest'; guestId: string; guestName: string; cardId: string; text: string }
+  /** Work items that have waited 3 days with nothing set to wake the bot
+   *  (main/factory/workItemCheckback.ts): their numbers only, never text. */
+  | { kind: 'checkback'; items: number[] };
 
 /** The reason kind of the wake a held fan-out was asked in. */
 export type HeldWakeKind = Exclude<WakeReason['kind'], 'held_fanout'>;
 
-const HELD_WAKE_KINDS: Record<HeldWakeKind, true> = { facts: true, human: true, handoff: true, manual: true, schedule: true, routine: true, mention: true, intro: true, guest: true, look: true };
+const HELD_WAKE_KINDS: Record<HeldWakeKind, true> = { facts: true, human: true, handoff: true, manual: true, schedule: true, routine: true, mention: true, intro: true, guest: true, look: true, checkback: true };
 
 /** Whether a stored value is a held fan-out's asking wake kind. Pure. */
 export function isHeldWakeKind(v: unknown): v is HeldWakeKind {

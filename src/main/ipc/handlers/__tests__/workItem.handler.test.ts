@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { BrowserWindow } from 'electron';
-import { BotWorkItemStore, botAdd } from '../../../factory/botWorkItems';
+import { BotWorkItemStore, botAdd, markCheckedBack } from '../../../factory/botWorkItems';
 import { liveTaskPrs, workItemOwnerHandlers } from '../workItem.handler';
 import { setBotTaskSources } from '../../../factory/botTasks';
 import type { LedgerEntry } from '../../../../shared/ledger';
@@ -48,6 +48,18 @@ describe('owner work item IPC', () => {
     expect(await handlers.status(other, { botId: BOT, workspaceId: WS, status: 'cancelled', items: [{ n: 1, expectedRevision: 1 }] })).toEqual({ ok: false, code: 'operator_only' });
     expect(await handlers.comment(other, { botId: BOT, workspaceId: WS, n: 1, expectedRevision: 1, text: 'hi', clientPostId: 'p1' })).toEqual({ ok: false, code: 'operator_only' });
     expect(store.read(BOT)!.items[0].status).toBe('planned');
+  });
+
+  it('never shows the owner a system check-back, as an event or a field', async () => {
+    const { handlers, store, event } = setup();
+    await seed(store);
+    await store.mutate(BOT, 'system', (file, at) => ({ ok: markCheckedBack(file, [1], at) }));
+    expect(store.read(BOT)!.items[0].events.some((e) => e.kind === 'checked_back')).toBe(true);
+    const listed = await handlers.list(event, { botId: BOT, workspaceId: WS });
+    expect(listed.ok).toBe(true);
+    if (!listed.ok) return;
+    expect(listed.items[0].events.map((e) => e.kind)).toEqual(['made']);
+    expect(listed.items[0].checkedBackAt).toBeUndefined();
   });
 
   it('refuses a stale revision when a bot write lands first, and moves all or none', async () => {

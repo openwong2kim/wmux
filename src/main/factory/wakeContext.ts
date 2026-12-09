@@ -183,7 +183,8 @@ export function wakeLanguage(ports: WakeContextPorts, profile: BotProfile, item:
     const script = scriptLanguage(said);
     const locale = script ? undefined : ports.uiLocale?.();
     const name = script ?? (locale && latinScript(said) ? latinUiLanguage(locale) : null);
-    const sample = human || !script ? said.replace(/\s+/g, ' ').trim().slice(0, WAKE_CONTEXT_LIMITS.SAMPLE_MAX) : undefined;
+    // A check-back carries no one's words, the owner's included: the name only.
+    const sample = item.reason.kind !== 'checkback' && (human || !script) ? said.replace(/\s+/g, ' ').trim().slice(0, WAKE_CONTEXT_LIMITS.SAMPLE_MAX) : undefined;
     return { name, source: 'owner', ...(sample ? { sample } : {}), ...(human ? {} : { earlier: true as const }) };
   }
   const locale = ports.uiLocale?.();
