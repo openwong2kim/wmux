@@ -171,7 +171,9 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       if (params.closed === true) {
         // What the bot finished lately (kept WORK_ITEM_LIMITS.closedDays):
         // number, title, status and the PR of a linked task, nothing more.
-        const closed = file.items.filter((i) => !isOpenWorkItemStatus(i.status))
+        // An owner-cancelled stub kept past the window (for its title) is not listed.
+        const cutoff = now() - WORK_ITEM_LIMITS.closedDays * 86_400_000;
+        const closed = file.items.filter((i) => !isOpenWorkItemStatus(i.status) && (i.closedAt ?? i.updatedAt) > cutoff)
           .sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt))
           .slice(0, WORK_ITEM_LIMITS.closedList);
         const taskIds = [...new Set(closed.flatMap((i) => i.links.filter((l) => l.kind === 'task').map((l) => l.id)))];

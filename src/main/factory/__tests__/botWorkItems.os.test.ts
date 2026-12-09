@@ -425,6 +425,17 @@ describe('work_item list with closed', () => {
     expect(res.items).toBeUndefined();
   });
 
+  it('leaves out an owner-cancelled stub kept past the closed window', async () => {
+    const store = new BotWorkItemStore(dir);
+    const old = Date.now() - (WORK_ITEM_LIMITS.closedDays + 1) * 86_400_000;
+    const stub: WorkItemsFile = { version: 1, nextN: 2, items: [
+      { n: 1, title: 'old cancelled', status: 'cancelled', revision: 2, links: [], cancelledByOwner: true, createdAt: old, updatedAt: old, closedAt: old, events: [] },
+    ] };
+    await store.mutate(BOT, 'system', (file) => { Object.assign(file, stub); return { ok: true }; });
+    const { call } = harness(store);
+    expect(await call({ action: 'list', closed: true })).toMatchObject({ ok: true, recentlyClosed: [] });
+  });
+
   it('keeps the plain list unchanged and refuses a closed flag that is not a boolean', async () => {
     const { call } = harness();
     expect((await call({ action: 'add', title: 'a' })).ok).toBe(true);
