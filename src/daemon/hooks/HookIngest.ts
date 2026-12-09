@@ -1830,6 +1830,13 @@ export class HookIngest {
       // never, if a rebuttal cue lands inside the window).
       return { ok: true };
     }
+    // A clean lead stop the alarm dropped (the turn already announced, e.g. by
+    // a confirmed permission_prompt Notification) never reaches fanOut, yet
+    // the turn did end: retire its records here, as a confirmed stop would.
+    // A dropped stop is not a rebuttal, so this cannot undo a live dialog.
+    if (signal.kind === 'agent.stop' && cue.class === 'stop' && !cue.child && cue.leftoverWork === 0) {
+      this.deps.approvals?.expireForSession(sessionId, 'turn-ended');
+    }
     return this.broadcast(sessionId, {
       agent: agentSlugToDisplay(signal.agent),
       status,
