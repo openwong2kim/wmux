@@ -52,9 +52,7 @@ const RULES: readonly { code: EngineErrorCode; re: RegExp }[] = [
   },
   // claudeApiKey.ts CLAUDE_API_KEY_MISSING_MESSAGE / _UNREADABLE_MESSAGE.
   { code: 'api_key_missing', re: /bots are set to run on a claude api key, but/i },
-  // A stored sign-in that ran out and could not be renewed: "Failed to
-  // authenticate: OAuth session expired and could not be refreshed".
-  { code: 'not_logged_in', re: /not signed in|not logged in|sign-?in could not be read|claude auth login|failed to authenticate|oauth session expired|could not be refreshed|invalid_grant/i },
+  { code: 'not_logged_in', re: /not signed in|not logged in|sign-?in could not be read|claude auth login/i },
   { code: 'mcp_missing', re: /mcp bundle was not found|would have no tools/i },
   { code: 'hermes_not_ready', re: new RegExp(escapeRe(HERMES_NOT_READY_LEAD), 'i') },
   { code: 'hermes_mcp_missing', re: new RegExp(escapeRe(HERMES_MCP_MISSING_LEAD), 'i') },
@@ -69,21 +67,22 @@ const RULES: readonly { code: EngineErrorCode; re: RegExp }[] = [
 /** The API refusing the credential itself. On a sign-in (not an API key)
  *  that is the sign-in; with Bots on an API key, it is that key. */
 const CREDENTIAL_REFUSED_RE = /authentication_error|invalid x-api-key/i;
+/** A stored Claude sign-in that ran out and could not be renewed ("Failed
+ *  to authenticate: OAuth session expired and could not be refreshed").
+ *  Read only for a Claude engine: another engine's provider words it alike. */
+const CLAUDE_SIGN_IN_RAN_OUT_RE = /failed to authenticate|oauth session expired|could not be refreshed|invalid_grant/i;
 
 /** Map a raw engine_unavailable (or similar) message to a stable code.
+ *  `claude`: the bot runs a Claude engine, so a sign-in that ran out or a
+ *  refused credential is its Claude sign-in (not for another engine).
  *  `apiKeyMode`: Bots run on a Claude API key, so a refused credential is
- *  not a sign-in. Pure. */
-export function classifyEngineError(message: string, opts: { apiKeyMode?: boolean } = {}): EngineErrorCode {
+ *  that key, never a sign-in to renew. Pure. */
+export function classifyEngineError(message: string, opts: { apiKeyMode?: boolean; claude?: boolean } = {}): EngineErrorCode {
   const m = typeof message === 'string' ? message : '';
-  // On an API key, a refused credential is that key, whatever else the
-  // line says ("Failed to authenticate … invalid x-api-key"): never a
-  // sign-in to renew. A missing key keeps its own code.
-  const keyRefused = opts.apiKeyMode === true && CREDENTIAL_REFUSED_RE.test(m);
   for (const r of RULES) {
-    if (keyRefused && r.code === 'not_logged_in') continue;
     if (r.re.test(m)) return r.code;
   }
-  if (!opts.apiKeyMode && CREDENTIAL_REFUSED_RE.test(m)) return 'not_logged_in';
+  if (opts.claude && !opts.apiKeyMode && (CLAUDE_SIGN_IN_RAN_OUT_RE.test(m) || CREDENTIAL_REFUSED_RE.test(m))) return 'not_logged_in';
   return 'other';
 }
 

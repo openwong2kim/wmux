@@ -53,24 +53,30 @@ describe('isSubscriptionRefusal', () => {
 });
 
 describe('a sign-in that ran out', () => {
+  const C = { claude: true };
   const owner = 'Claude Code returned an error result: Failed to authenticate: OAuth session expired and could not be refreshed';
   it('the owner-reported line, and each of its phrases, read as signed out', () => {
-    expect(classifyEngineError(owner)).toBe('not_logged_in');
+    expect(classifyEngineError(owner, C)).toBe('not_logged_in');
     for (const m of ['Failed to authenticate', 'OAuth session expired', 'token could not be refreshed', 'error: invalid_grant']) {
-      expect(classifyEngineError(m)).toBe('not_logged_in');
+      expect(classifyEngineError(m, C)).toBe('not_logged_in');
     }
   });
   it('a refused credential is the sign-in, unless Bots run on an API key', () => {
     for (const m of ['{"type":"error","error":{"type":"authentication_error"}}', '401 invalid x-api-key']) {
-      expect(classifyEngineError(m)).toBe('not_logged_in');
-      expect(classifyEngineError(m, { apiKeyMode: true })).toBe('other');
+      expect(classifyEngineError(m, C)).toBe('not_logged_in');
+      expect(classifyEngineError(m, { ...C, apiKeyMode: true })).toBe('other');
     }
   });
   it('on an API key, a refused key is never read as a sign-in, even worded "Failed to authenticate"', () => {
     const m = 'Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}';
-    expect(classifyEngineError(m, { apiKeyMode: true })).toBe('other');
-    expect(classifyEngineError(m, { apiKeyMode: false })).toBe('not_logged_in');
-    expect(classifyEngineError(m)).toBe('not_logged_in');
+    expect(classifyEngineError(m, { ...C, apiKeyMode: true })).toBe('other');
+    expect(classifyEngineError(m, { ...C, apiKeyMode: false })).toBe('not_logged_in');
+  });
+  it('another engine\'s provider wording it alike is not a Claude sign-in', () => {
+    expect(classifyEngineError(owner)).toBe('other');
+    expect(classifyEngineError('provider said: Failed to authenticate (invalid_grant)', { claude: false })).toBe('other');
+    // The plain signed-out words keep their code for every engine.
+    expect(classifyEngineError('Not logged in · Please run /login')).toBe('not_logged_in');
   });
   it('is never a subscription refusal, while a refusal stays one', () => {
     expect(isSubscriptionRefusal(owner)).toBe(false);

@@ -1677,7 +1677,8 @@ export class BotRuntime {
     // Neither does a missing API key, nor a Hermes that is not ready or
     // offered a tool outside the allowed set (the owner fixes Hermes first).
     const apiKeyMode = botClaudeAuthMode(this.deps.settings()) !== 'subscription';
-    const noRetryCode = classifyEngineError(message, { apiKeyMode });
+    const claude = profile.engine.kind === 'claude-sdk' || profile.engine.kind === 'claude-pty';
+    const noRetryCode = classifyEngineError(message, { apiKeyMode, claude });
     // Nor a failed My Hermes turn: it may have run part of the owner's
     // message with the owner's own tools, so it is never sent again.
     // A sign-in that ran out does not come back by retrying: the bot parks
