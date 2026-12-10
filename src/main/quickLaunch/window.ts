@@ -7,6 +7,7 @@
 // panel on macOS, so the composer takes keys while the app the person was in
 // stays frontmost and wmux's main window is not brought forward.
 
+import { spellcheckEnabled } from '../spellcheckSetting';
 import { BrowserWindow, screen } from 'electron';
 import * as path from 'path';
 import { normalizeDevServerUrl } from '../window/createWindow';
@@ -57,6 +58,7 @@ function build(): BrowserWindow {
     // Its own preload exposes only the composer's calls, and the renderer is
     // sandboxed: this window can start agents, nothing else.
     webPreferences: {
+      spellcheck: spellcheckEnabled(),
       preload: path.join(__dirname, 'quickLaunchPreload.js'),
       contextIsolation: true,
       nodeIntegration: false,

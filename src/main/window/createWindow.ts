@@ -1,3 +1,4 @@
+import { spellcheckEnabled } from '../spellcheckSetting';
 import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
@@ -285,6 +286,8 @@ export function createWindow(
       },
     }),
     webPreferences: {
+      // Settings › Spell check (main/spellcheckSetting.ts).
+      spellcheck: spellcheckEnabled(),
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,

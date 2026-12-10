@@ -1686,6 +1686,18 @@ function TabGeneral() {
     storeSetSecretGuard(enabled);
     window.electronAPI.settings.setSecretGuardEnabled(enabled);
   };
+  const prStatusEnabled = useStore((s) => s.prStatusEnabled);
+  const storeSetPrStatus = useStore((s) => s.setPrStatusEnabled);
+  const setPrStatusEnabled = (enabled: boolean) => {
+    storeSetPrStatus(enabled);
+    window.electronAPI.settings.setPrStatusEnabled(enabled);
+  };
+  const spellcheckEnabled = useStore((s) => s.spellcheckEnabled);
+  const storeSetSpellcheck = useStore((s) => s.setSpellcheckEnabled);
+  const setSpellcheckEnabled = (enabled: boolean) => {
+    storeSetSpellcheck(enabled);
+    window.electronAPI.settings.setSpellcheckEnabled(enabled);
+  };
   const siblingCollisionWatch = useStore((s) => s.siblingCollisionWatch);
   const setSiblingCollisionWatch = useStore((s) => s.setSiblingCollisionWatch);
   const siblingCollisionIntervalMin = useStore((s) => s.siblingCollisionIntervalMin);
@@ -1712,6 +1724,9 @@ function TabGeneral() {
           />
         </SettingRow>
         <UpdateStatus />
+        <SettingRow id="spellcheck" label={t('settings.spellcheck')} description={t('settings.spellcheckDesc')}>
+          <Toggle checked={spellcheckEnabled} onChange={setSpellcheckEnabled} label={t('settings.spellcheck')} />
+        </SettingRow>
       </SettingsSection>
 
       <SettingsSection title={t('settings.sectionStartupPower')}>
@@ -1729,6 +1744,9 @@ function TabGeneral() {
         </SettingRow>
         <SecretHookSetting />
         <CredentialEnvSetting />
+        <SettingRow id="prstatus" label={t('settings.prStatus')} description={t('settings.prStatusDesc')}>
+          <Toggle checked={prStatusEnabled} onChange={setPrStatusEnabled} label={t('settings.prStatus')} />
+        </SettingRow>
         <SettingRow id="siblingcollision" label={t('settings.siblingCollision')} description={t('settings.siblingCollisionDesc')}>
           <Toggle checked={siblingCollisionWatch} onChange={setSiblingCollisionWatch} label={t('settings.siblingCollision')} />
         </SettingRow>

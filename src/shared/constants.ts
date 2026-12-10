@@ -419,6 +419,11 @@ export const IPC = {
   // Settings › General "Block passwords and keys in commits, pushes and PRs",
   // mirrored to main, which runs those paths (main/git/secretGuardSetting.ts).
   SECRET_GUARD_ENABLED: 'settings:secret-guard-enabled',
+  // Settings › Git safety "Show pull request status", mirrored to main
+  // (main/metadata/prStatusSetting.ts), which runs `gh pr view`.
+  PR_STATUS_ENABLED: 'settings:pr-status-enabled',
+  // Settings › Language and updates "Spell check" (main/spellcheckSetting.ts).
+  SPELLCHECK_ENABLED: 'settings:spellcheck-enabled',
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',
   LABS_SETTINGS_GET: 'settings:labs:get',
   LABS_SETTINGS_SET: 'settings:labs:set',

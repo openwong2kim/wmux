@@ -1254,6 +1254,14 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
 
       // Secret guard, ahead of the empty-workspace return below. Strict
       // boolean: an absent or malformed value keeps the guard on.
+      if (typeof data.prStatusEnabled === 'boolean') {
+        state.prStatusEnabled = data.prStatusEnabled;
+        window.electronAPI.settings.setPrStatusEnabled?.(data.prStatusEnabled);
+      }
+      if (typeof data.spellcheckEnabled === 'boolean') {
+        state.spellcheckEnabled = data.spellcheckEnabled;
+        window.electronAPI.settings.setSpellcheckEnabled?.(data.spellcheckEnabled);
+      }
       if (typeof data.secretGuardEnabled === 'boolean') {
         state.secretGuardEnabled = data.secretGuardEnabled;
         window.electronAPI.settings.setSecretGuardEnabled?.(data.secretGuardEnabled);

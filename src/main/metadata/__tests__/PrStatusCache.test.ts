@@ -89,6 +89,17 @@ describe('PrStatusCache', () => {
     expect(exec).toHaveBeenCalledTimes(2); // TTL expired
   });
 
+  it('Settings › Show pull request status off: no gh is run at all, and turning it back on runs it again', async () => {
+    let on = false;
+    const exec = vi.fn().mockResolvedValue({ stdout: PR_JSON });
+    const cache = new PrStatusCache(() => 0, exec, () => on);
+    expect(await cache.get('D:\\repo', 'main')).toBeNull();
+    expect(exec).not.toHaveBeenCalled();
+    on = true;
+    expect((await cache.get('D:\\repo', 'main'))?.number).toBe(7);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
   it('keys the cache by cwd+branch', async () => {
     const exec = vi.fn().mockResolvedValue({ stdout: PR_JSON });
     const cache = new PrStatusCache(() => 0, exec);

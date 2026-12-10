@@ -1,3 +1,4 @@
+import { prStatusEnabled } from './prStatusSetting';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { PrStatus } from '../../shared/types';
@@ -101,6 +102,7 @@ export class PrStatusCache {
       args: string[],
       opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv; windowsHide: boolean },
     ) => Promise<{ stdout: string }> = execFileAsync,
+    private enabled: () => boolean = prStatusEnabled,
   ) {}
 
   /**
@@ -110,6 +112,8 @@ export class PrStatusCache {
    * itself resolves the PR from the checkout.
    */
   async get(cwd: string, branch: string): Promise<PrStatus | null> {
+    // Settings › Git safety "Show pull request status" off: no `gh` is run.
+    if (!this.enabled()) return null;
     const now = this.now();
     if (this.ghMissingAt !== null && now - this.ghMissingAt < TTL_MS) return null;
     const key = cacheKey(cwd, branch);

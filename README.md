@@ -48,7 +48,7 @@ winget install openwong2kim.wmux    # or: choco install wmux
 
 **Linux** — experimental AppImage / .deb / .rpm builds are on the [releases page](https://github.com/openwong2kim/wmux/releases/latest).
 
-<sub>Windows x64 and macOS arm64 update themselves: wmux checks for a release every 30 minutes and verifies it against a published SHA-256 before installing.</sub>
+<sub>Windows x64 and macOS arm64 update themselves: wmux checks for a release every 30 minutes and verifies it against a published SHA-256 before installing. How releases are signed: [code signing policy](#code-signing-policy). What wmux connects to on its own: [PRIVACY.md](PRIVACY.md).</sub>
 
 ## Features
 
@@ -188,6 +188,22 @@ npm run make       # build installer
 Requires Node 18+ and Python 3.x, plus a native toolchain: VS Build Tools (C++ workload) on Windows — `WMUX_FROM_SOURCE=1 irm …/install.ps1 | iex` auto-installs them — or the Xcode Command Line Tools on macOS (`xcode-select --install`).
 
 The MCP server's browser tools need Node.js 20 or later. An agent that runs the MCP server with an older Node keeps its other wmux tools, and the browser tools answer with an error that names the Node version they need.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+- **Committers and reviewers:** [openwong2kim](https://github.com/openwong2kim) (sole maintainer)
+- **Approvers:** [openwong2kim](https://github.com/openwong2kim)
+
+Every release is approved by hand before it is signed.
+
+**Privacy:** wmux sends no telemetry. The connections it makes on its own, and the setting that turns each one off, are listed in [PRIVACY.md](PRIVACY.md).
+
+**Uninstall:**
+- Windows: Settings › Apps › Installed apps › wmux › Uninstall, or `winget uninstall openwong2kim.wmux`, or `choco uninstall wmux`.
+- macOS: quit wmux and move wmux from Applications to the Trash.
+- Linux: delete the AppImage, or remove the package (`sudo apt remove wmux` or `sudo dnf remove wmux`).
 
 ## Contributors
 
