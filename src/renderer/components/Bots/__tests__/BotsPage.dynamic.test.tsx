@@ -1831,6 +1831,10 @@ describe('Bots page', () => {
     expect(line.textContent).toContain('Lead is signed out of Claude');
     await act(async () => { (line.querySelector('[data-bots-card-signin]') as HTMLButtonElement).click(); });
     expect(factoryEngineLogin).toHaveBeenCalledWith({ botId: LEAD });
+    // A sign-in that could not open says why.
+    factoryEngineLogin.mockRejectedValueOnce(new Error('No terminal could be opened'));
+    await act(async () => { (line.querySelector('[data-bots-card-signin]') as HTMLButtonElement).click(); });
+    expect(useStore.getState().toasts.some((x) => x.message === 'No terminal could be opened' && x.level === 'error')).toBe(true);
   });
 
   it('a routine\'s "Couldn\'t start" line offers Run again, and asks main for that routine and card', async () => {
