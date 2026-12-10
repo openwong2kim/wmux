@@ -464,6 +464,8 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     hiddenPaneRetentionEnabled: state.hiddenPaneRetentionEnabled,
     coldParkEnabled: state.coldParkEnabled,
     inlineImagesEnabled: state.inlineImagesEnabled,
+    linkWarningEnabled: state.linkWarningEnabled,
+    remoteLinkWarningEnabled: state.remoteLinkWarningEnabled,
     plainDragSelectEnabled: state.plainDragSelectEnabled,
     browserLightweightMode: state.browserLightweightMode,
     browserDiscardHidden: state.browserDiscardHidden,

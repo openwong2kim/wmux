@@ -632,6 +632,10 @@ export const it = {
   // ─── Elemento area di lavoro: avviso confine del worktree dell'attività ───
   'workspace.cwdDeparted': "Il cwd del pannello è uscito dal confine del worktree dell'attività: {cwd}",
   'workspace.departed': 'uscito',
+  'settings.linkWarning': "Avvisa prima di aprire i link",
+  'settings.linkWarningDesc': "Chiedi conferma prima di aprire un link del terminale il cui testo può nascondere l’indirizzo.",
+  'settings.remoteLinkWarning': "Avvisa prima di aprire i link di macchine remote",
+  'settings.remoteLinkWarningDesc': "Chiedi conferma prima di aprire un link di questo tipo stampato da un terminale su un’altra macchina.",
   'settings.plainDragSelect': "Seleziona il testo trascinando, anche se l'app usa il mouse",
   'settings.plainDragSelectDesc': "Un semplice trascinamento seleziona il testo anche nelle app che usano il mouse, come Codex; un clic arriva comunque all'app. Tieni premuto Maiusc (macOS) o Alt (Windows, Linux) mentre trascini per inviare il trascinamento all'app.",
   'pcRail.notChecked': "Non ancora controllato",

@@ -627,6 +627,10 @@ export const vi = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd của khung đã rời khỏi ranh giới worktree của tác vụ: {cwd}',
   'workspace.departed': 'đã rời',
+  'settings.linkWarning': "Cảnh báo trước khi mở liên kết",
+  'settings.linkWarningDesc': "Hỏi trước khi mở liên kết trong terminal mà phần chữ có thể che địa chỉ thật.",
+  'settings.remoteLinkWarning': "Cảnh báo trước khi mở liên kết từ máy từ xa",
+  'settings.remoteLinkWarningDesc': "Hỏi trước khi mở liên kết như vậy do terminal trên máy khác in ra.",
   'settings.plainDragSelect': "Kéo để chọn văn bản, kể cả khi ứng dụng dùng chuột",
   'settings.plainDragSelectDesc': "Kéo thông thường sẽ chọn văn bản ngay cả trong ứng dụng dùng chuột như Codex; cú nhấp vẫn được gửi tới ứng dụng. Giữ Shift (macOS) hoặc Alt (Windows, Linux) khi kéo để gửi thao tác kéo tới ứng dụng.",
   'pcRail.notChecked': "Chưa kiểm tra",

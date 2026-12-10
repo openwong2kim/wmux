@@ -571,6 +571,14 @@ export interface UISlice {
   inlineImagesEnabled: boolean;
   setInlineImagesEnabled: (enabled: boolean) => void;
 
+  // Ask before opening an OSC 8 link, whose label can hide its address
+  // (default ON). Local and remote terminals have separate switches, so
+  // dismissing a local warning never silences links another machine prints.
+  linkWarningEnabled: boolean;
+  setLinkWarningEnabled: (enabled: boolean) => void;
+  remoteLinkWarningEnabled: boolean;
+  setRemoteLinkWarningEnabled: (enabled: boolean) => void;
+
   // #1947: a plain left-drag selects text even while the foreground app
   // tracks the mouse (default ON). Read at every mousedown, so a toggle
   // applies to open panes immediately.
@@ -1857,6 +1865,18 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   setColdParkEnabled: (enabled) => set((state) => {
     state.coldParkEnabled = enabled;
+  }),
+
+  linkWarningEnabled: true,
+
+  setLinkWarningEnabled: (enabled) => set((state) => {
+    state.linkWarningEnabled = enabled;
+  }),
+
+  remoteLinkWarningEnabled: true,
+
+  setRemoteLinkWarningEnabled: (enabled) => set((state) => {
+    state.remoteLinkWarningEnabled = enabled;
   }),
 
   inlineImagesEnabled: true,

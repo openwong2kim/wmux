@@ -1824,6 +1824,9 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       if (typeof data.coldParkEnabled === 'boolean') state.coldParkEnabled = data.coldParkEnabled;
       // #1641: default ON; only an explicit persisted false opts out.
       if (typeof data.inlineImagesEnabled === 'boolean') state.inlineImagesEnabled = data.inlineImagesEnabled;
+      // Link warnings: default ON; only an explicit persisted false opts out.
+      if (typeof data.linkWarningEnabled === 'boolean') state.linkWarningEnabled = data.linkWarningEnabled;
+      if (typeof data.remoteLinkWarningEnabled === 'boolean') state.remoteLinkWarningEnabled = data.remoteLinkWarningEnabled;
       // #1947: default ON; only an explicit persisted false opts out.
       if (typeof data.plainDragSelectEnabled === 'boolean') state.plainDragSelectEnabled = data.plainDragSelectEnabled;
       if (typeof data.startupDirectory === 'string') state.startupDirectory = data.startupDirectory.trim();

@@ -632,6 +632,10 @@ export const id = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd panel keluar dari batas worktree tugas: {cwd}',
   'workspace.departed': 'keluar',
+  'settings.linkWarning': "Peringatkan sebelum membuka tautan",
+  'settings.linkWarningDesc': "Tanyakan sebelum membuka tautan terminal yang teksnya dapat menyembunyikan alamatnya.",
+  'settings.remoteLinkWarning': "Peringatkan sebelum membuka tautan dari mesin jarak jauh",
+  'settings.remoteLinkWarningDesc': "Tanyakan sebelum membuka tautan seperti itu yang dicetak oleh terminal di mesin lain.",
   'settings.plainDragSelect': "Pilih teks dengan menyeret, meski aplikasi memakai mouse",
   'settings.plainDragSelectDesc': "Seret biasa memilih teks bahkan di aplikasi yang memakai mouse, seperti Codex; klik tetap diteruskan ke aplikasi. Tahan Shift (macOS) atau Alt (Windows, Linux) saat menyeret untuk mengirim seretan ke aplikasi.",
   'pcRail.notChecked': "Belum diperiksa",

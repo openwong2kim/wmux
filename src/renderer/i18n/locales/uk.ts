@@ -633,6 +633,10 @@ export const uk = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd панелі вийшов за межу worktree задачі: {cwd}',
   'workspace.departed': 'поза межами',
+  'settings.linkWarning': "Попереджати перед відкриттям посилань",
+  'settings.linkWarningDesc': "Запитувати перед відкриттям посилання в терміналі, текст якого може приховувати адресу.",
+  'settings.remoteLinkWarning': "Попереджати перед відкриттям посилань із віддалених комп’ютерів",
+  'settings.remoteLinkWarningDesc': "Запитувати перед відкриттям такого посилання, виведеного терміналом на іншому комп’ютері.",
   'settings.plainDragSelect': "Виділяти текст перетягуванням, навіть якщо застосунок використовує мишу",
   'settings.plainDragSelectDesc': "Звичайне перетягування виділяє текст навіть у застосунках, що використовують мишу, як-от Codex; клацання й надалі передається застосунку. Утримуйте Shift (macOS) або Alt (Windows, Linux) під час перетягування, щоб передати його застосунку.",
   'pcRail.notChecked': "Ще не перевірено",

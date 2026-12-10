@@ -629,6 +629,10 @@ export const de = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'Bereichs-cwd hat die worktree-Grenze der Task verlassen: {cwd}',
   'workspace.departed': 'verlassen',
+  'settings.linkWarning': "Vor dem Öffnen von Links warnen",
+  'settings.linkWarningDesc': "Nachfragen, bevor ein Terminal-Link geöffnet wird, dessen Text die Adresse verbergen kann.",
+  'settings.remoteLinkWarning': "Vor dem Öffnen von Links entfernter Rechner warnen",
+  'settings.remoteLinkWarningDesc': "Nachfragen, bevor ein solcher Link geöffnet wird, den ein Terminal auf einem anderen Rechner ausgegeben hat.",
   'settings.plainDragSelect': "Text per Ziehen markieren, auch wenn die App die Maus nutzt",
   'settings.plainDragSelectDesc': "Einfaches Ziehen markiert Text auch in Apps, die die Maus verwenden, etwa Codex; ein Klick geht weiterhin an die App. Halte beim Ziehen Shift (macOS) oder Alt (Windows, Linux) gedrückt, um das Ziehen an die App zu senden.",
   'pcRail.notChecked': "Noch nicht geprüft",

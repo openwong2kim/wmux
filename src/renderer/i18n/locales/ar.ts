@@ -629,6 +629,10 @@ export const ar = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'خرج cwd الخاص بالجزء عن حدود worktree للمهمة: {cwd}',
   'workspace.departed': 'خرج',
+  'settings.linkWarning': "التحذير قبل فتح الروابط",
+  'settings.linkWarningDesc': "السؤال قبل فتح رابط في الطرفية قد يُخفي نصُّه عنوانَه.",
+  'settings.remoteLinkWarning': "التحذير قبل فتح الروابط من الأجهزة البعيدة",
+  'settings.remoteLinkWarningDesc': "السؤال قبل فتح رابط كهذا تطبعه طرفية على جهاز آخر.",
   'settings.plainDragSelect': "تحديد النص بالسحب حتى عندما يستخدم التطبيق الماوس",
   'settings.plainDragSelectDesc': "السحب العادي يحدد النص حتى في التطبيقات التي تستخدم الماوس مثل Codex، بينما تظل النقرة تصل إلى التطبيق. اضغط مع الاستمرار على Shift (macOS) أو Alt (Windows وLinux) أثناء السحب لإرسال السحب إلى التطبيق.",
   'pcRail.notChecked': "لم يُفحص بعد",

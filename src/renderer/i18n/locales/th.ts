@@ -627,6 +627,10 @@ export const th = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd ของพาเนลออกนอกขอบเขต worktree ของงาน: {cwd}',
   'workspace.departed': 'ออกไปแล้ว',
+  'settings.linkWarning': "เตือนก่อนเปิดลิงก์",
+  'settings.linkWarningDesc': "ถามก่อนเปิดลิงก์ในเทอร์มินัลที่ข้อความอาจซ่อนที่อยู่จริง",
+  'settings.remoteLinkWarning': "เตือนก่อนเปิดลิงก์จากเครื่องระยะไกล",
+  'settings.remoteLinkWarningDesc': "ถามก่อนเปิดลิงก์ลักษณะนี้ที่เทอร์มินัลบนเครื่องอื่นแสดงออกมา",
   'settings.plainDragSelect': "ลากเพื่อเลือกข้อความ แม้แอปจะใช้เมาส์อยู่",
   'settings.plainDragSelectDesc': "การลากตามปกติจะเลือกข้อความได้แม้ในแอปที่ใช้เมาส์ เช่น Codex ส่วนการคลิกยังส่งไปที่แอปเหมือนเดิม กด Shift (macOS) หรือ Alt (Windows, Linux) ค้างไว้ขณะลากเพื่อส่งการลากไปที่แอป",
   'pcRail.notChecked': "ยังไม่ได้ตรวจ",

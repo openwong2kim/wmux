@@ -633,6 +633,10 @@ export const es = {
   // ─── Elemento de espacio de trabajo: aviso de límite del worktree de la tarea ───
   'workspace.cwdDeparted': 'El cwd del panel salió del límite del worktree de la tarea: {cwd}',
   'workspace.departed': 'fuera',
+  'settings.linkWarning': "Avisar antes de abrir enlaces",
+  'settings.linkWarningDesc': "Preguntar antes de abrir un enlace de la terminal cuyo texto puede ocultar su dirección.",
+  'settings.remoteLinkWarning': "Avisar antes de abrir enlaces de equipos remotos",
+  'settings.remoteLinkWarningDesc': "Preguntar antes de abrir un enlace así impreso por una terminal de otro equipo.",
   'settings.plainDragSelect': "Seleccionar texto al arrastrar, aunque la app use el ratón",
   'settings.plainDragSelectDesc': "Arrastrar sin más selecciona texto incluso en apps que usan el ratón, como Codex; un clic sigue llegando a la app. Mantén pulsado Shift (macOS) o Alt (Windows, Linux) al arrastrar para enviar el arrastre a la app.",
   'pcRail.notChecked': "Aún sin comprobar",

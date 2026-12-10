@@ -633,6 +633,10 @@ export const tr = {
   // ─── Çalışma alanı ögesi: görev worktree sınırı uyarısı ───
   'workspace.cwdDeparted': "Bölme cwd'si görev worktree sınırının dışına çıktı: {cwd}",
   'workspace.departed': 'ayrıldı',
+  'settings.linkWarning': "Bağlantıları açmadan önce uyar",
+  'settings.linkWarningDesc': "Metni adresini gizleyebilecek bir terminal bağlantısını açmadan önce sor.",
+  'settings.remoteLinkWarning': "Uzak makinelerden gelen bağlantıları açmadan önce uyar",
+  'settings.remoteLinkWarningDesc': "Başka bir makinedeki terminalin yazdırdığı böyle bir bağlantıyı açmadan önce sor.",
   'settings.plainDragSelect': "Uygulama fareyi kullansa bile sürükleyerek metin seç",
   'settings.plainDragSelectDesc': "Düz sürükleme, Codex gibi fareyi kullanan uygulamalarda bile metni seçer; tıklama yine uygulamaya gider. Sürüklemeyi uygulamaya göndermek için sürüklerken Shift (macOS) veya Alt (Windows, Linux) tuşunu basılı tutun.",
   'pcRail.notChecked': "Henüz denetlenmedi",

@@ -633,6 +633,10 @@ export const ptBR = {
   // ─── Item de espaço de trabalho: aviso de limite do worktree da tarefa ───
   'workspace.cwdDeparted': 'O cwd do painel saiu do limite do worktree da tarefa: {cwd}',
   'workspace.departed': 'fora',
+  'settings.linkWarning': "Avisar antes de abrir links",
+  'settings.linkWarningDesc': "Perguntar antes de abrir um link do terminal cujo texto pode esconder o endereço.",
+  'settings.remoteLinkWarning': "Avisar antes de abrir links de máquinas remotas",
+  'settings.remoteLinkWarningDesc': "Perguntar antes de abrir um link desse tipo exibido por um terminal em outra máquina.",
   'settings.plainDragSelect': "Selecionar texto ao arrastar, mesmo quando o app usa o mouse",
   'settings.plainDragSelectDesc': "Arrastar normalmente seleciona texto mesmo em apps que usam o mouse, como o Codex; um clique continua indo para o app. Segure Shift (macOS) ou Alt (Windows, Linux) ao arrastar para enviar o arraste ao app.",
   'pcRail.notChecked': "Ainda não verificado",

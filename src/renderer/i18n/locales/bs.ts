@@ -632,6 +632,10 @@ export const bs = {
   // ─── Stavka radnog prostora: upozorenje o granici worktree-a zadatka ───
   'workspace.cwdDeparted': 'Panel cwd napustio granicu worktree-a zadatka: {cwd}',
   'workspace.departed': 'napustio',
+  'settings.linkWarning': "Upozori prije otvaranja linkova",
+  'settings.linkWarningDesc': "Pitaj prije otvaranja linka u terminalu čiji tekst može sakriti adresu.",
+  'settings.remoteLinkWarning': "Upozori prije otvaranja linkova s udaljenih računara",
+  'settings.remoteLinkWarningDesc': "Pitaj prije otvaranja takvog linka koji ispiše terminal na drugom računaru.",
   'settings.plainDragSelect': "Označi tekst prevlačenjem, čak i kad aplikacija koristi miš",
   'settings.plainDragSelectDesc': "Obično prevlačenje označava tekst čak i u aplikacijama koje koriste miš, poput Codexa; klik i dalje ide aplikaciji. Držite Shift (macOS) ili Alt (Windows, Linux) dok prevlačite da biste prevlačenje poslali aplikaciji.",
   'pcRail.notChecked': "Još nije provjereno",

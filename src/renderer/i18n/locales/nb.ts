@@ -632,6 +632,10 @@ export const nb = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'Panelets cwd forlot oppgavens worktree-grense: {cwd}',
   'workspace.departed': 'forlatt',
+  'settings.linkWarning': "Advar før lenker åpnes",
+  'settings.linkWarningDesc': "Spør før en terminallenke der teksten kan skjule adressen, åpnes.",
+  'settings.remoteLinkWarning': "Advar før lenker fra eksterne maskiner åpnes",
+  'settings.remoteLinkWarningDesc': "Spør før en slik lenke skrevet ut av en terminal på en annen maskin, åpnes.",
   'settings.plainDragSelect': "Merk tekst ved å dra, også når appen bruker musen",
   'settings.plainDragSelectDesc': "Et vanlig dra merker tekst også i apper som bruker musen, som Codex; et klikk går fortsatt til appen. Hold Shift (macOS) eller Alt (Windows, Linux) mens du drar for å sende dra-bevegelsen til appen.",
   'pcRail.notChecked': "Ikke sjekket ennå",
