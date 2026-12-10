@@ -75,7 +75,12 @@ const CREDENTIAL_REFUSED_RE = /authentication_error|invalid x-api-key/i;
  *  not a sign-in. Pure. */
 export function classifyEngineError(message: string, opts: { apiKeyMode?: boolean } = {}): EngineErrorCode {
   const m = typeof message === 'string' ? message : '';
+  // On an API key, a refused credential is that key, whatever else the
+  // line says ("Failed to authenticate … invalid x-api-key"): never a
+  // sign-in to renew. A missing key keeps its own code.
+  const keyRefused = opts.apiKeyMode === true && CREDENTIAL_REFUSED_RE.test(m);
   for (const r of RULES) {
+    if (keyRefused && r.code === 'not_logged_in') continue;
     if (r.re.test(m)) return r.code;
   }
   if (!opts.apiKeyMode && CREDENTIAL_REFUSED_RE.test(m)) return 'not_logged_in';

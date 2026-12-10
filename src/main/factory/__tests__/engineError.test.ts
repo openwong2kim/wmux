@@ -66,6 +66,12 @@ describe('a sign-in that ran out', () => {
       expect(classifyEngineError(m, { apiKeyMode: true })).toBe('other');
     }
   });
+  it('on an API key, a refused key is never read as a sign-in, even worded "Failed to authenticate"', () => {
+    const m = 'Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}';
+    expect(classifyEngineError(m, { apiKeyMode: true })).toBe('other');
+    expect(classifyEngineError(m, { apiKeyMode: false })).toBe('not_logged_in');
+    expect(classifyEngineError(m)).toBe('not_logged_in');
+  });
   it('is never a subscription refusal, while a refusal stays one', () => {
     expect(isSubscriptionRefusal(owner)).toBe(false);
     expect(isSubscriptionRefusal('401 OAuth session expired and could not be refreshed')).toBe(false);
