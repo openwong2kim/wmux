@@ -792,7 +792,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   tidied {time} · N changes" with a muted Review text button, and a
   secondary "Tidy now" ("Tidying…" while it runs). An applied tidy-up is
   one centred system line in the bot's 1:1, "Tidied its notes · N
-  changes", with the same muted Review. Review opens a Dialog "Last
+  changes", with the same muted Review. A bot whose Claude sign-in ran out
+  (or was refused) parks at once and writes one system line "<bot> is
+  signed out of Claude" over Claude's words, with a secondary Sign in that
+  opens the sign-in for that bot's account. Review opens a Dialog "Last
   tidy-up": each change whole and left-aligned, its muted kind (merged,
   removed a duplicate), muted Before / After (or Already in) labels over
   main-text notes, a muted note on what Undo keeps, then the secondary

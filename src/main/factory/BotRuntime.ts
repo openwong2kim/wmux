@@ -1676,10 +1676,13 @@ export class BotRuntime {
       && isSubscriptionRefusal(message);
     // Neither does a missing API key, nor a Hermes that is not ready or
     // offered a tool outside the allowed set (the owner fixes Hermes first).
-    const noRetryCode = classifyEngineError(message);
+    const apiKeyMode = botClaudeAuthMode(this.deps.settings()) !== 'subscription';
+    const noRetryCode = classifyEngineError(message, { apiKeyMode });
     // Nor a failed My Hermes turn: it may have run part of the owner's
     // message with the owner's own tools, so it is never sent again.
-    const noRetry = subscriptionRefused || noRetryCode === 'api_key_missing'
+    // A sign-in that ran out does not come back by retrying: the bot parks
+    // with its Sign in fix at once, a routine run included.
+    const noRetry = subscriptionRefused || noRetryCode === 'api_key_missing' || noRetryCode === 'not_logged_in'
       || noRetryCode === 'hermes_not_ready' || noRetryCode === 'hermes_mcp_missing' || noRetryCode === 'hermes_tools_changed'
       || (outcome === 'failed' && isOwnHermesEngine(profile.engine));
     const retryIn = outcome === 'failed' && limitNotice === null && !noRetry ? this.transientRetryDelay(item.id, message) : null;
@@ -1743,7 +1746,7 @@ export class BotRuntime {
       // logged in · Please run /login") gets the same code as the engine's
       // own refusal, so the parked bot shows its Fix card; any other failed
       // turn keeps no code.
-      const classified: EngineErrorCode = subscriptionRefused ? 'subscription_refused' : classifyEngineError(message);
+      const classified: EngineErrorCode = subscriptionRefused ? 'subscription_refused' : noRetryCode;
       const code = outcome === 'engine' || classified !== 'other' ? classified : undefined;
       const shown = subscriptionRefused ? `${SUBSCRIPTION_REFUSED_GUIDANCE} Claude said: ${message}` : message;
       // Signed out on a registered account: the card names it (main's own
@@ -1759,7 +1762,7 @@ export class BotRuntime {
         if (outcome === 'failed' && isOwnHermesEngine(profile.engine)) this.deps.queue.finish(item.id);
         else this.deps.queue.park(item.id);
         if (this.deps.store.get(botId)) this.deps.store.setParked(botId, { reason: 'error', at });
-        emitBotHook({ type: 'bot.error', botId, workspaceId: profile.workspaceId, message: shown.slice(0, 500), wakeId: item.id, at });
+        emitBotHook({ type: 'bot.error', botId, workspaceId: profile.workspaceId, message: shown.slice(0, 500), wakeId: item.id, ...(code ? { code } : {}), at });
       }
     }
     this.pushStatus(botId);

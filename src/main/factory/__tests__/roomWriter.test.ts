@@ -509,6 +509,11 @@ describe('facts → system cards', () => {
     expect(limit.notice).toEqual({ code: 'bot.usageLimit', args: { bot: expect.any(String), until } });
     const [plain] = writeFactCards(w, fact('bot.error', { id: 'f-e', workspaceId: 'ws1', ref: { botId: 'bot-00000001' }, payload: { message: 'boom' } }), bots);
     expect(plain.title).toMatch(/ hit an error$/);
+    // A sign-in that ran out: the card says so and carries the Sign in code.
+    const [signedOut] = writeFactCards(w, fact('bot.error', { id: 'f-s', workspaceId: 'ws1', ref: { botId: 'bot-00000001' }, payload: { message: 'Failed to authenticate', code: 'not_logged_in' } }), bots);
+    expect(signedOut.title).toMatch(/ is signed out of Claude$/);
+    expect(signedOut.notice).toEqual({ code: 'bot.signedOut', args: { bot: expect.any(String) } });
+    expect(signedOut.refs?.botId).toBe('bot-00000001');
     expect(plain.body).toBe('boom');
     expect(plain.notice).toEqual({ code: 'bot.error', args: { bot: expect.any(String) } });
   });

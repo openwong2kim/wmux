@@ -51,3 +51,24 @@ describe('isSubscriptionRefusal', () => {
     expect(classifyEngineError('Bots are set to run on a Claude API key, but no key is saved on this computer: add one in Settings › Bots')).toBe('api_key_missing');
   });
 });
+
+describe('a sign-in that ran out', () => {
+  const owner = 'Claude Code returned an error result: Failed to authenticate: OAuth session expired and could not be refreshed';
+  it('the owner-reported line, and each of its phrases, read as signed out', () => {
+    expect(classifyEngineError(owner)).toBe('not_logged_in');
+    for (const m of ['Failed to authenticate', 'OAuth session expired', 'token could not be refreshed', 'error: invalid_grant']) {
+      expect(classifyEngineError(m)).toBe('not_logged_in');
+    }
+  });
+  it('a refused credential is the sign-in, unless Bots run on an API key', () => {
+    for (const m of ['{"type":"error","error":{"type":"authentication_error"}}', '401 invalid x-api-key']) {
+      expect(classifyEngineError(m)).toBe('not_logged_in');
+      expect(classifyEngineError(m, { apiKeyMode: true })).toBe('other');
+    }
+  });
+  it('is never a subscription refusal, while a refusal stays one', () => {
+    expect(isSubscriptionRefusal(owner)).toBe(false);
+    expect(isSubscriptionRefusal('401 OAuth session expired and could not be refreshed')).toBe(false);
+    expect(isSubscriptionRefusal('API Error: 401 OAuth authentication is currently not supported.')).toBe(true);
+  });
+});

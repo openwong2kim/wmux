@@ -3132,6 +3132,8 @@ export const en = {
   'room.notice.secret.deleted': "Key deleted: {name}",
   'room.notice.secret.deleted.body': "The owner deleted it from the keys in Settings. Workers already running keep it until they stop, and the bot's next wake is told it is gone.",
   'room.notice.bot.error': "{bot} hit an error",
+  'room.notice.bot.signedOut': "{bot} is signed out of Claude",
+  'room.signIn': "Sign in",
   'room.notice.worker.reportAfterEnd': "Worker of \"{title}\" reported after its task ended",
   'room.notice.worker.reportAfterEnd.body': "Its task had already ended, so the report was not recorded and the task stays as it was. The bot that started it was woken with the worker's message.",
   'room.notice.wake.refused.routineBotWritten': "My Hermes runs only routines you set for it yourself; a bot wrote this one, so it is paused.",

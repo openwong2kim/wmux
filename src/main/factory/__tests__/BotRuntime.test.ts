@@ -671,6 +671,18 @@ describe('BotRuntime', () => {
     expect(plain.runtime.status(other)?.lastError).not.toHaveProperty('code');
   });
 
+  it('a sign-in that ran out parks the bot on the first failure, with the Sign in code, never retried', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const item = r.runtime.wake(id);
+    await settle(10);
+    r.adapters[0].end([{ type: 'error', message: 'Claude Code returned an error result: Failed to authenticate: OAuth session expired and could not be refreshed' }]);
+    await settle(10);
+    expect(r.queue.get(item!.id)?.state).toBe('parked');
+    expect(r.adapters[0].prompts).toHaveLength(1);
+    expect(r.runtime.status(id)).toMatchObject({ presence: 'parked', lastError: { code: 'not_logged_in' } });
+  });
+
   it('a usage limit parks the bot until the reset, then it picks up by itself; its turn is not charged', async () => {
     const timers: Array<{ fn: () => void; at: number }> = [];
     const r = rig({ timers });

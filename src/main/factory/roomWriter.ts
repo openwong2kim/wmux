@@ -1594,12 +1594,14 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
       // At the provider's usage limit: when the bot picks up by itself.
       const name = botLabel(bots, fact.ref?.botId);
       const until = typeof p.until === 'number' && Number.isFinite(p.until) && p.until > 0 ? p.until : null;
+      // Signed out (a sign-in that ran out): the card offers Sign in.
+      const signedOut = until === null && p.code === 'not_logged_in';
       return {
         workspaces: factRooms(fact, bots), threadId: GENERAL_THREAD, kind: 'fact',
-        title: until !== null ? `${name} hit its usage limit; it picks up again at ${formatHeldUntil(until, fact.at)}` : `${name} hit an error`,
+        title: until !== null ? `${name} hit its usage limit; it picks up again at ${formatHeldUntil(until, fact.at)}` : signedOut ? `${name} is signed out of Claude` : `${name} hit an error`,
         ...(capBody(p.message, 1000) ? { body: capBody(p.message, 1000) } : {}),
         refs: baseRefs,
-        notice: until !== null ? { code: 'bot.usageLimit', args: { bot: name, until } } : { code: 'bot.error', args: { bot: name } },
+        notice: until !== null ? { code: 'bot.usageLimit', args: { bot: name, until } } : signedOut ? { code: 'bot.signedOut', args: { bot: name } } : { code: 'bot.error', args: { bot: name } },
       };
     }
     default:

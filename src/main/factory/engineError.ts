@@ -52,7 +52,9 @@ const RULES: readonly { code: EngineErrorCode; re: RegExp }[] = [
   },
   // claudeApiKey.ts CLAUDE_API_KEY_MISSING_MESSAGE / _UNREADABLE_MESSAGE.
   { code: 'api_key_missing', re: /bots are set to run on a claude api key, but/i },
-  { code: 'not_logged_in', re: /not signed in|not logged in|sign-?in could not be read|claude auth login/i },
+  // A stored sign-in that ran out and could not be renewed: "Failed to
+  // authenticate: OAuth session expired and could not be refreshed".
+  { code: 'not_logged_in', re: /not signed in|not logged in|sign-?in could not be read|claude auth login|failed to authenticate|oauth session expired|could not be refreshed|invalid_grant/i },
   { code: 'mcp_missing', re: /mcp bundle was not found|would have no tools/i },
   { code: 'hermes_not_ready', re: new RegExp(escapeRe(HERMES_NOT_READY_LEAD), 'i') },
   { code: 'hermes_mcp_missing', re: new RegExp(escapeRe(HERMES_MCP_MISSING_LEAD), 'i') },
@@ -64,12 +66,19 @@ const RULES: readonly { code: EngineErrorCode; re: RegExp }[] = [
   { code: 'unusable', re: /claude --version|could not run claude|claude is installed but|failed to spawn claude code process|exists but failed to launch|claude code process exited with code [1-9]/i },
 ];
 
-/** Map a raw engine_unavailable (or similar) message to a stable code. Pure. */
-export function classifyEngineError(message: string): EngineErrorCode {
+/** The API refusing the credential itself. On a sign-in (not an API key)
+ *  that is the sign-in; with Bots on an API key, it is that key. */
+const CREDENTIAL_REFUSED_RE = /authentication_error|invalid x-api-key/i;
+
+/** Map a raw engine_unavailable (or similar) message to a stable code.
+ *  `apiKeyMode`: Bots run on a Claude API key, so a refused credential is
+ *  not a sign-in. Pure. */
+export function classifyEngineError(message: string, opts: { apiKeyMode?: boolean } = {}): EngineErrorCode {
   const m = typeof message === 'string' ? message : '';
   for (const r of RULES) {
     if (r.re.test(m)) return r.code;
   }
+  if (!opts.apiKeyMode && CREDENTIAL_REFUSED_RE.test(m)) return 'not_logged_in';
   return 'other';
 }
 
@@ -90,7 +99,7 @@ const SUBSCRIPTION_REFUSAL_RES: readonly RegExp[] = [
 ];
 /** A sign-in that ran out or was signed out: signing in again fixes it,
  *  not an API key. */
-const SIGNED_OUT_RE = /token has expired|expired token|has been revoked|run \/login|not (?:signed|logged) in/i;
+const SIGNED_OUT_RE = /token has expired|expired token|has been revoked|run \/login|not (?:signed|logged) in|oauth session expired|could not be refreshed|invalid_grant/i;
 
 /** The subscription turning a bot's request away, as the API or claude
  *  words it: its sign-in refused for this use (401/403 about OAuth or the

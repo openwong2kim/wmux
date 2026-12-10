@@ -1816,6 +1816,23 @@ describe('Bots page', () => {
     expect(resumeWorker).toHaveBeenCalledWith(taskId);
   });
 
+  it('a bot whose sign-in ran out: its line offers Sign in, for that bot', async () => {
+    cards.push(card({
+      workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: 'Lead is signed out of Claude',
+      body: 'Failed to authenticate: OAuth session expired and could not be refreshed',
+      refs: { botId: LEAD }, notice: { code: 'bot.signedOut', args: { bot: 'Lead' } }, at: 500,
+    }));
+    seedRooms();
+    const factoryEngineLogin = vi.fn(async () => undefined);
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { factoryEngineLogin } });
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const line = q('[data-bots-bubble="system"] [data-bots-card-signin]')!.closest('[data-bots-bubble="system"]')!;
+    expect(line.textContent).toContain('Lead is signed out of Claude');
+    await act(async () => { (line.querySelector('[data-bots-card-signin]') as HTMLButtonElement).click(); });
+    expect(factoryEngineLogin).toHaveBeenCalledWith({ botId: LEAD });
+  });
+
   it('a routine\'s "Couldn\'t start" line offers Run again, and asks main for that routine and card', async () => {
     cards.push(card({
       workspaceId: 'w1', actor: { kind: 'system' }, kind: 'routine', title: "Couldn't start: Check PRs",

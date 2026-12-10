@@ -1195,6 +1195,8 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
   // A memory tidy-up's line opens its review (BotMemoryTidy.tsx).
   const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
+  // A bot whose sign-in ran out: Sign in opens it for that bot's account.
+  const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
   const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
@@ -1216,8 +1218,13 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {signInBot && (
+              <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void window.electronAPI?.factory?.factoryEngineLogin?.({ botId: signInBot })?.catch(() => undefined); }}>
+                {t('room.signIn')}
+              </Button>
+            )}
             {tidyBot && (
               <button type="button" data-bots-tidy-review onClick={() => setReviewing(true)} className={`text-[11px] text-[var(--text-sub)] underline-offset-2 hover:underline ${FOCUS_RING}`}>
                 {t('bots.memoryTidy.review')}
