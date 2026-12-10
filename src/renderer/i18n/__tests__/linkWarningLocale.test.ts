@@ -29,6 +29,10 @@ const KEYS = [
   'settings.linkWarningDesc',
   'settings.remoteLinkWarning',
   'settings.remoteLinkWarningDesc',
+  'linkWarning.title',
+  'linkWarning.body',
+  'linkWarning.dontShowAgain',
+  'linkWarning.open',
 ] as const;
 
 type LinkWarningTranslationKey = (typeof KEYS)[number];

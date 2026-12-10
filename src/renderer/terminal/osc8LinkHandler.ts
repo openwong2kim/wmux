@@ -1,4 +1,6 @@
 import type { ILinkHandler } from '@xterm/xterm';
+import { useStore } from '../stores';
+import type { LinkWarningKind } from '../stores/slices/uiSlice';
 
 // C0/C1 controls (Cc) and format characters (Cf), which include the bidi
 // overrides/isolates (U+202A-U+202E, U+2066-U+2069) and zero-width marks.
@@ -49,8 +51,9 @@ export function isLoopbackHref(href: string): boolean {
 }
 
 /**
- * OSC 8 links can hide their destination behind a label, so retain xterm's
- * confirmation. Its default window.open() starts with about:blank, which
+ * OSC 8 links can hide their destination behind a label, so ask first (unless
+ * the user turned off the warning for this `kind` of terminal). xterm's own
+ * handler is replaced because its window.open() starts with about:blank, which
  * Electron correctly denies before the destination can be assigned. Dispatch
  * the confirmed URL through the same route as plain-text terminal links.
  *
@@ -59,6 +62,7 @@ export function isLoopbackHref(href: string): boolean {
  */
 export function createOsc8LinkHandler(
   activate: (event: MouseEvent, uri: string) => void,
+  kind: LinkWarningKind,
   isAllowed: (href: string) => boolean = () => true,
   openFile?: (event: MouseEvent, uri: string) => void,
 ): ILinkHandler {
@@ -78,9 +82,13 @@ export function createOsc8LinkHandler(
       // the user approves is exactly what opens.
       const href = normalizeOsc8Uri(uri);
       if (href === null || !isAllowed(href)) return;
-      if (window.confirm(`Do you want to navigate to ${href}?\n\nWARNING: This link could potentially be dangerous`)) {
+      const state = useStore.getState();
+      const warn = kind === 'remote' ? state.remoteLinkWarningEnabled : state.linkWarningEnabled;
+      if (!warn) {
         activate(event, href);
+        return;
       }
+      state.showLinkWarning({ href, kind, open: () => activate(event, href) });
     },
   };
 }

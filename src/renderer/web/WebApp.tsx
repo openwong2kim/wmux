@@ -16,6 +16,7 @@ import Sidebar from '../components/Sidebar/Sidebar';
 import MiniSidebar from '../components/Sidebar/MiniSidebar';
 import { WorkspaceViewport } from '../components/Layout/WorkspaceViewport';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import LinkWarningDialog from '../components/Terminal/LinkWarningDialog';
 import { getLeafPanes } from '../../shared/paneUtils';
 import { FOCUS_RING } from '../components/focusRing';
 import { IconPlus } from '../components/icons';
@@ -282,6 +283,7 @@ export function WebApp() {
             </div>
           </ErrorBoundary>
         </div>
+        <LinkWarningDialog />
       </div>
     </ErrorBoundary>
   );

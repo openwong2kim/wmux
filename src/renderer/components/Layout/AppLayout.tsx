@@ -41,6 +41,7 @@ import FileTreePanel from '../FileTree/FileTreePanel';
 import ExecuteApprovalDialog from '../A2a/ExecuteApprovalDialog';
 import PermissionApprovalDialogContainer from '../Approval/PermissionApprovalDialogContainer';
 import CloseTabConfirm from '../Pane/CloseTabConfirm';
+import LinkWarningDialog from '../Terminal/LinkWarningDialog';
 import ScratchDropConfirm from '../Editor/ScratchDropConfirm';
 import { isWorkSurfaceType } from '../Pane/surfaceKinds';
 import { forgetAutoResumeClaims } from '../Pane/Pane';
@@ -2455,6 +2456,7 @@ export default function AppLayout() {
       {!inboxOwnsApprovals && <ExecuteApprovalDialog />}
       {!inboxOwnsApprovals && <PermissionApprovalDialogContainer />}
       <CloseTabConfirm />
+      <LinkWarningDialog />
       <ScratchDropConfirm />
       <ProjectConfigDialog />
       <WorkspacePrepDialog />

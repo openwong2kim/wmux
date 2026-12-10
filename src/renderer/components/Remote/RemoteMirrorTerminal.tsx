@@ -762,6 +762,7 @@ export default function RemoteMirrorTerminal({ attachId, error, insecureTranspor
       // services.
       linkHandler: createOsc8LinkHandler(
         (_event, href) => { void window.electronAPI?.shell?.openExternal(href); },
+        'remote',
         (href) => !isLoopbackHref(href),
       ),
     });

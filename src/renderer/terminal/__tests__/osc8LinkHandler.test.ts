@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Terminal, type ILink, type ILinkProvider } from '@xterm/xterm';
+import { Terminal, type ILink, type ILinkHandler, type ILinkProvider } from '@xterm/xterm';
 import { createOsc8LinkHandler, isLoopbackHref, normalizeOsc8Uri } from '../osc8LinkHandler';
 import { openTerminalUrl } from '../../utils/browserPaneActions';
 import { useStore } from '../../stores';
@@ -11,21 +11,28 @@ const openExternal = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   // Match Electron's window-open policy: a blank popup is denied.
   vi.spyOn(window, 'open').mockReturnValue(null);
   Object.defineProperty(window, 'electronAPI', {
     configurable: true, value: { shell: { openExternal } },
   });
-  useStore.setState({ browserBackend: 'external' });
+  useStore.setState({
+    browserBackend: 'external', linkWarning: null, linkWarningEnabled: true, remoteLinkWarningEnabled: true,
+  });
 });
 afterEach(() => { terminals.splice(0).forEach((t) => t.dispose()); vi.restoreAllMocks(); });
+
+const pending = () => useStore.getState().linkWarning;
+/** What the dialog's Open button does with the request. */
+const accept = () => { pending()?.open(); useStore.getState().dismissLinkWarning(); };
+const click = (handler: ILinkHandler, uri: string) =>
+  handler.activate(new MouseEvent('click'), uri, undefined as never);
 
 async function hyperlink(uri: string): Promise<ILink | undefined> {
   const terminal = new Terminal({ cols: 80, rows: 24 });
   terminals.push(terminal);
   terminal.options.linkHandler = createOsc8LinkHandler((event, url) =>
-    openTerminalUrl(url, { modifierHeld: event.ctrlKey || event.metaKey }));
+    openTerminalUrl(url, { modifierHeld: event.ctrlKey || event.metaKey }), 'local');
   await new Promise<void>((resolve) => terminal.write(`\x1b]8;;${uri}\x07Report\x1b]8;;\x07`, resolve));
   // Use xterm's actual OSC 8 parser/provider, not an invented link callback.
   const core = (terminal as unknown as {
@@ -43,7 +50,9 @@ describe('formatted terminal hyperlinks', () => {
     const link = await hyperlink(url as string);
     expect(link).toBeDefined();
     link!.activate(new MouseEvent('click', { ctrlKey: ctrlKey as boolean }), link!.text);
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining(url as string));
+    expect(pending()?.href).toBe(url);
+    expect(openExternal).not.toHaveBeenCalled();
+    accept();
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
     expect(window.open).not.toHaveBeenCalled();
   });
@@ -53,6 +62,7 @@ describe('formatted terminal hyperlinks', () => {
     const url = 'http://localhost:4991/osc8-report';
     const link = await hyperlink(url);
     link!.activate(new MouseEvent('click'), link!.text);
+    accept();
     const browsers = useStore.getState().workspaces.flatMap((ws) =>
       getLeafPanes(ws.rootPane).flatMap((pane) => pane.surfaces).filter((surface) => surface.surfaceType === 'browser'));
     expect(browsers.some((surface) => surface.browserUrl === url)).toBe(true);
@@ -61,9 +71,9 @@ describe('formatted terminal hyperlinks', () => {
   });
 
   it('does not open anything when the destination confirmation is cancelled', async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
     const link = await hyperlink('https://example.com/report');
     link!.activate(new MouseEvent('click'), link!.text);
+    useStore.getState().dismissLinkWarning();
     expect(openExternal).not.toHaveBeenCalled();
     expect(window.open).not.toHaveBeenCalled();
   });
@@ -75,7 +85,8 @@ describe('formatted terminal hyperlinks', () => {
   ])('mouse button %i asks and opens: %s (#2901)', async (button, opens) => {
     const link = await hyperlink('https://example.com/report');
     link!.activate(new MouseEvent('mouseup', { button }), link!.text);
-    expect(window.confirm).toHaveBeenCalledTimes(opens ? 1 : 0);
+    expect(pending() !== null).toBe(opens);
+    accept();
     expect(openExternal).toHaveBeenCalledTimes(opens ? 1 : 0);
     expect(window.open).not.toHaveBeenCalled();
   });
@@ -83,7 +94,7 @@ describe('formatted terminal hyperlinks', () => {
   it.each(['file:///C:/Windows/notepad.exe', 'javascript:alert(1)', 'custom:launch'])('does not activate non-web OSC 8 destinations: %s', async (url) => {
     expect(await hyperlink(url)).toBeUndefined();
     expect(openExternal).not.toHaveBeenCalled();
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(pending()).toBeNull();
   });
 });
 
@@ -119,35 +130,36 @@ describe('OSC 8 destination normalization (#1272)', () => {
 
   it('does not prompt for a userinfo-spoofed destination', () => {
     const activate = vi.fn();
-    createOsc8LinkHandler(activate).activate(new MouseEvent('click'), 'https://google.com@evil.com/', undefined as never);
-    expect(window.confirm).not.toHaveBeenCalled();
+    click(createOsc8LinkHandler(activate, 'local'), 'https://google.com@evil.com/');
+    expect(pending()).toBeNull();
     expect(activate).not.toHaveBeenCalled();
   });
 
   it('skips the prompt and activation when the caller disallows the href', () => {
     const activate = vi.fn();
     const isAllowed = vi.fn(() => false);
-    createOsc8LinkHandler(activate, isAllowed).activate(new MouseEvent('click'), 'https://аpple.com/', undefined as never);
+    click(createOsc8LinkHandler(activate, 'local', isAllowed), 'https://аpple.com/');
     expect(isAllowed).toHaveBeenCalledExactlyOnceWith('https://xn--pple-43d.com/');
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(pending()).toBeNull();
     expect(activate).not.toHaveBeenCalled();
   });
 
   it('confirms and activates the same normalized href', () => {
     const activate = vi.fn();
     const event = new MouseEvent('click');
-    createOsc8LinkHandler(activate).activate(event, 'https://аpple.com/‮evil', undefined as never);
+    createOsc8LinkHandler(activate, 'local').activate(event, 'https://аpple.com/‮evil', undefined as never);
     const expected = 'https://xn--pple-43d.com/%E2%80%AEevil';
-    const shown = vi.mocked(window.confirm).mock.calls[0][0] as string;
-    expect(shown).toContain(expected);
+    const shown = pending()?.href as string;
+    expect(shown).toBe(expected);
     expect(shown).not.toMatch(/[а‮]/);
+    accept();
     expect(activate).toHaveBeenCalledExactlyOnceWith(event, expected);
   });
 
   it('neither confirms nor activates an unparseable destination', () => {
     const activate = vi.fn();
-    createOsc8LinkHandler(activate).activate(new MouseEvent('click'), 'http://[bad', undefined as never);
-    expect(window.confirm).not.toHaveBeenCalled();
+    click(createOsc8LinkHandler(activate, 'local'), 'http://[bad');
+    expect(pending()).toBeNull();
     expect(activate).not.toHaveBeenCalled();
   });
 });
@@ -184,35 +196,75 @@ describe('isLoopbackHref', () => {
 describe('OSC 8 file: links', () => {
   it('opens file: links without a prompt when a file opener is supplied', () => {
     const openFile = vi.fn();
-    const handler = createOsc8LinkHandler(vi.fn(), undefined, openFile);
+    const handler = createOsc8LinkHandler(vi.fn(), 'local', undefined, openFile);
     expect(handler.allowNonHttpProtocols).toBe(true);
     handler.activate(new MouseEvent('mouseup', { button: 0 }), 'file:///tmp/x.md', {} as never);
     expect(openFile).toHaveBeenCalledWith(expect.anything(), 'file:///tmp/x.md');
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(pending()).toBeNull();
   });
 
   it('ignores non-left clicks and keeps http(s) on the prompt path', () => {
     const openFile = vi.fn();
     const activate = vi.fn();
-    const handler = createOsc8LinkHandler(activate, undefined, openFile);
+    const handler = createOsc8LinkHandler(activate, 'local', undefined, openFile);
     handler.activate(new MouseEvent('mouseup', { button: 2 }), 'file:///tmp/x.md', {} as never);
     expect(openFile).not.toHaveBeenCalled();
     handler.activate(new MouseEvent('mouseup', { button: 0 }), 'https://example.com/', {} as never);
-    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(pending()?.href).toBe('https://example.com/');
+    accept();
     expect(activate).toHaveBeenCalledTimes(1);
   });
 
   it('never opens other schemes even when file links are enabled', () => {
     const openFile = vi.fn();
     const activate = vi.fn();
-    const handler = createOsc8LinkHandler(activate, undefined, openFile);
+    const handler = createOsc8LinkHandler(activate, 'local', undefined, openFile);
     handler.activate(new MouseEvent('mouseup', { button: 0 }), 'javascript:alert(1)', {} as never);
     expect(openFile).not.toHaveBeenCalled();
     expect(activate).not.toHaveBeenCalled();
   });
 
   it('without a file opener, file: stays refused', () => {
-    expect(createOsc8LinkHandler(vi.fn()).allowNonHttpProtocols).toBe(false);
+    expect(createOsc8LinkHandler(vi.fn(), 'local').allowNonHttpProtocols).toBe(false);
   });
 });
 
+
+describe('turning the link warning off', () => {
+  it.each([
+    ['local', 'linkWarningEnabled'],
+    ['remote', 'remoteLinkWarningEnabled'],
+  ] as const)('%s links open at once when %s is off', (kind, setting) => {
+    useStore.setState({ [setting]: false });
+    const activate = vi.fn();
+    click(createOsc8LinkHandler(activate, kind), 'https://example.com/a');
+    expect(activate).toHaveBeenCalledTimes(1);
+    expect(pending()).toBeNull();
+  });
+
+  it.each([
+    ['local', 'remoteLinkWarningEnabled'],
+    ['remote', 'linkWarningEnabled'],
+  ] as const)('%s links still warn when only %s is off', (kind, otherSetting) => {
+    useStore.setState({ [otherSetting]: false });
+    const activate = vi.fn();
+    click(createOsc8LinkHandler(activate, kind), 'https://example.com/a');
+    expect(activate).not.toHaveBeenCalled();
+    expect(pending()?.kind).toBe(kind);
+  });
+
+  it('keeps blocked destinations blocked with warnings off', () => {
+    useStore.setState({ linkWarningEnabled: false, remoteLinkWarningEnabled: false });
+    const activate = vi.fn();
+    click(createOsc8LinkHandler(activate, 'local'), 'https://google.com@evil.com/');
+    click(createOsc8LinkHandler(activate, 'remote', (h) => !isLoopbackHref(h)), 'http://localhost:3000/');
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first request while the dialog is open', () => {
+    const handler = createOsc8LinkHandler(vi.fn(), 'local');
+    click(handler, 'https://example.com/first');
+    click(handler, 'https://example.com/second');
+    expect(pending()?.href).toBe('https://example.com/first');
+  });
+});

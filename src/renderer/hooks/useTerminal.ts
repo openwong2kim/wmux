@@ -2045,6 +2045,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // Rebind adopted terminals too, so the callback uses the current pane ref.
     terminal.options.linkHandler = createOsc8LinkHandler(
       activateTerminalUrl,
+      'local',
       undefined,
       (_event, uri) => openTerminalPath(uri, undefined, true),
     );
