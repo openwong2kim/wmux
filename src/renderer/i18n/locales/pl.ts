@@ -3077,6 +3077,8 @@ export const pl = {
   'room.notice.secret.deleted': "Klucz usunięty: {name}",
   'room.notice.secret.deleted.body': "Właściciel usunął go z kluczy w Ustawieniach. Działające workery zachowają go do zatrzymania, a przy następnym wybudzeniu bot dowie się, że go nie ma.",
   'room.notice.bot.error': "{bot} napotkał błąd",
+  'room.notice.bot.signedOut': "{bot} jest wylogowany z Claude",
+  'room.signIn': "Zaloguj się",
   'room.notice.worker.reportAfterEnd': "Worker zadania \"{title}\" zgłosił się po jego zakończeniu",
   'room.notice.worker.reportAfterEnd.body': "Zadanie było już zakończone, więc zgłoszenia nie zapisano i zadanie pozostaje bez zmian. Bot, który je uruchomił, został wybudzony z wiadomością workera.",
   'room.notice.wake.refused.routineBotWritten': "My Hermes uruchamia tylko rutyny ustawione przez Ciebie; tę napisał bot, więc jest wstrzymana.",

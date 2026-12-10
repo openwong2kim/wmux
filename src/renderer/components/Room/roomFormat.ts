@@ -185,7 +185,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['verify.notRunNoBot', true], ['verify.notRunNoWorktree', true], ['verify.notRunNoBaseRef', true],
   ['pr.merged', false], ['pr.closed', false], ['verdict.recorded', false],
   ['handoff.sent', false], ['thread.finished', false], ['thread.stopped', false],
-  ['bot.error', false], ['worker.startFailed', false],
+  ['bot.error', false], ['bot.signedOut', false], ['worker.startFailed', false],
   ['skill.archived', true],
   ['memory.tidied', false], ['memory.tidyOff', false],
   ['secret.deleted', true],

@@ -5332,6 +5332,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `budget.held` | `bot` string, `until` number | `Queued: {bot} is out of turns` | `until`: when it has turns again. |
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |
 | `bot.error` | `bot` string | `{bot} hit an error` | — |
+| `bot.signedOut` | `bot` string | `{bot} is signed out of Claude` | Its sign-in ran out; signing in again fixes it (on the computer). |
 | `task.done` | `title` string | `Task done: {title}` | — |
 | `task.reported` | `title` string | `Task reported · in review: {title}` | — |
 | `task.failed` | `title` string | `Task failed: {title}` | — |

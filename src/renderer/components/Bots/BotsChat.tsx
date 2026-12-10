@@ -70,6 +70,7 @@ import { getLocale } from '../../i18n';
 import { normalizeRepoKey } from '../../../shared/repoKey';
 import { roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
 import { useStore } from '../../stores';
+import { showWorkspaces } from '../../utils/showWorkspaces';
 import { getFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../Room/factoryPorts';
 import { RoomCard, useIdLabels } from '../Room/RoomCard';
 import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
@@ -1185,6 +1186,19 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
   );
 }
 
+/** Sign in again for a bot's account (the Bots page's Fix does the same):
+ *  a terminal tab the page steps aside to, or the reason it did not open. */
+async function signIn(botId: string, t: T): Promise<void> {
+  const st = useStore.getState();
+  try {
+    await window.electronAPI?.factory?.factoryEngineLogin?.({ botId });
+    st.pushToast({ message: t('botsPage.onboarding.loginOpened'), level: 'info' });
+    showWorkspaces(st);
+  } catch (err) {
+    st.pushToast({ message: err instanceof Error ? err.message : String(err), level: 'error' });
+  }
+}
+
 /** A system card: the evidence itself (a refusal's reasons, a gate's
  *  result, a task's end, an error), as a centred line with its body folded
  *  to two lines under Show more (by height: a markdown list does not
@@ -1195,6 +1209,8 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
   // A memory tidy-up's line opens its review (BotMemoryTidy.tsx).
   const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
+  // A bot whose sign-in ran out: Sign in opens it for that bot's account.
+  const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
   const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
@@ -1216,8 +1232,13 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {signInBot && (
+              <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
+                {t('room.signIn')}
+              </Button>
+            )}
             {tidyBot && (
               <button type="button" data-bots-tidy-review onClick={() => setReviewing(true)} className={`text-[11px] text-[var(--text-sub)] underline-offset-2 hover:underline ${FOCUS_RING}`}>
                 {t('bots.memoryTidy.review')}

@@ -303,7 +303,7 @@ export function factFromBotHook(ev: BotHookEvent): FactDraft | null {
     return { kind: 'bot.workers_full', ...base, payload: { scope: ev.scope, running: ev.running, limit: ev.limit, held: ev.held } };
   }
   if (ev.type === 'bot.error') {
-    return { kind: 'bot.error', ...base, payload: { message: ev.message.slice(0, 500), ...(ev.wakeId ? { wakeId: ev.wakeId } : {}), ...(ev.until !== undefined ? { until: ev.until } : {}) } };
+    return { kind: 'bot.error', ...base, payload: { message: ev.message.slice(0, 500), ...(ev.wakeId ? { wakeId: ev.wakeId } : {}), ...(ev.until !== undefined ? { until: ev.until } : {}), ...(ev.code ? { code: ev.code } : {}) } };
   }
   return null;
 }
