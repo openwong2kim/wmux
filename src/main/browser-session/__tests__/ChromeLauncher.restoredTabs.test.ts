@@ -22,12 +22,29 @@ function fakeTransport(over: Partial<ChromeTransport>): ChromeTransport {
   } as ChromeTransport;
 }
 
-/** The launcher's restored-tab pass, run against `transport`. */
-function closeRestoredTabs(transport: ChromeTransport): Promise<string | null> {
+/** The launcher's restored-tab pass, run against `transport`, with the launch's start ceiling `startBy` when given. */
+function closeRestoredTabs(transport: ChromeTransport, startBy?: number): Promise<string | null> {
   const launcher = new ChromeLauncher('/tmp/restored-tabs-profile');
-  const inner = launcher as unknown as { bound: unknown; closeRestoredTabs: () => Promise<string | null> };
+  const inner = launcher as unknown as { bound: unknown; closeRestoredTabs: (startBy?: number) => Promise<string | null> };
   inner.bound = { transport, ready: true };
-  return inner.closeRestoredTabs();
+  return inner.closeRestoredTabs(startBy);
+}
+
+/** A page list that answers each request after `delays[i]` ms (the last delay repeats), or not at all for Infinity, honouring the abort. */
+function slowList(delays: number[], answers: Target[][]) {
+  let n = 0;
+  return vi.fn((signal?: AbortSignal) => {
+    const i = n++;
+    const delay = delays[Math.min(i, delays.length - 1)];
+    const answer = answers[Math.min(i, answers.length - 1)];
+    return new Promise<Target[]>((resolve, reject) => {
+      const timer = Number.isFinite(delay) ? setTimeout(() => resolve(answer), delay) : null;
+      signal?.addEventListener('abort', () => {
+        if (timer) clearTimeout(timer);
+        reject(new Error('ChromeLauncher: Target.getTargets aborted'));
+      }, { once: true });
+    });
+  });
 }
 
 /** Runs the pass to its end, its 2 s bounds included. */
@@ -88,6 +105,67 @@ describe('closeRestoredTabs: the step that failed', () => {
       closeTarget: async () => { closed = true; },
     });
     expect(await settled(transport)).toBe('the page list went unanswered while confirming the closed tabs were gone; pages [about:blank, chrome://welcome/]');
+  });
+});
+
+describe('closeRestoredTabs: a cold start', () => {
+  // AbortSignal.timeout runs on real timers; these bounds run on the fake clock.
+  beforeEach(() => {
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(), ms);
+      return c.signal;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const startup: Target[] = [{ id: 'S', type: 'page', url: 'chrome://newtab/' }];
+
+  // A cold Chrome lists no page yet, then answers the next list only once its
+  // first window is up, past the 2 s settle window but inside the start ceiling.
+  it('waits for a slow first answer up to the start ceiling', async () => {
+    const listTargets = slowList([0, 5_000, 0], [[], startup]);
+    const result = closeRestoredTabs(fakeTransport({ listTargets }), Date.now() + 30_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await result).toBeNull();
+    expect(listTargets.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('closes a restored page that a slow first answer lists', async () => {
+    const pages: Target[] = [...startup, { id: 'R', type: 'page', url: 'https://mail.example.com/inbox' }];
+    let closed = false;
+    const first = slowList([4_000, 0], [pages]);
+    const listTargets = vi.fn((signal?: AbortSignal) => (closed ? Promise.resolve(startup) : first(signal)));
+    const closeTarget = vi.fn(async () => { closed = true; });
+    const result = closeRestoredTabs(fakeTransport({ listTargets, closeTarget }), Date.now() + 30_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await result).toBeNull();
+    expect(closeTarget.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['R']);
+  });
+
+  it('still refuses when the list never answers by the start ceiling', async () => {
+    const listTargets = slowList([Infinity], [startup]);
+    const result = closeRestoredTabs(fakeTransport({ listTargets }), Date.now() + 30_000);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(listTargets).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await result).toBe('the page list went unanswered (ChromeLauncher: Target.getTargets aborted)');
+  });
+
+  it('keeps the 2 s bound once the list has shown a page', async () => {
+    const listTargets = slowList([0, Infinity], [startup]);
+    const result = closeRestoredTabs(fakeTransport({ listTargets }), Date.now() + 30_000);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await result).toBe('the page list went unanswered (ChromeLauncher: Target.getTargets aborted)');
+  });
+
+  it('without a start ceiling, a first answer slower than 2 s is still refused', async () => {
+    const listTargets = slowList([5_000], [startup]);
+    const result = closeRestoredTabs(fakeTransport({ listTargets }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await result).toBe('the page list went unanswered (ChromeLauncher: Target.getTargets aborted)');
   });
 });
 
