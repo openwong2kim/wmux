@@ -1214,7 +1214,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
                       />
                     </div>
                   )}
-                  <div id={listId} role="group" aria-label={folder.name} hidden={!open}>
+                  <div id={listId} role="group" aria-label={folder.name} className="wmux-bots-folder-rows" hidden={!open}>
                     {open && members.map(renderEntry)}
                   </div>
                 </section>

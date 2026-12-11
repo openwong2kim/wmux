@@ -62,8 +62,11 @@ export function useBotFolderDrag({ selection, selectedIds, order, folderOfBot, m
         if (!accepts()) return;
         e.preventDefault();
         e.stopPropagation();
-        const live = new Set(order);
-        const ids = (dragIds.current ?? []).filter((id) => live.has(id) && folderOfBot(id) !== folderId);
+        // A bot still on screen or still selected: the open bot stays selected
+        // while its collapsed folder hides its row, so the drag moves the same
+        // bots as Move to folder…; a bot gone mid-drag is in neither.
+        const known = new Set([...order, ...selection]);
+        const ids = (dragIds.current ?? []).filter((id) => known.has(id) && folderOfBot(id) !== folderId);
         dragEnd();
         moveBots(ids, folderId);
       },
