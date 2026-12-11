@@ -1430,6 +1430,28 @@ function refuseUnattributedSharedServer(
   );
 }
 
+/**
+ * The task supervisor calls (as_supervisor) are refused from a shared Codex
+ * app-server session outright, a thread-attributed call included: main checks
+ * the supervisor's pane against the connection itself, and a session of the
+ * shared server can't name the pane that made the call. A session whose
+ * parent could not be inspected is refused as well.
+ */
+async function refuseSupervisorFromSharedServer(): Promise<void> {
+  const subject = 'The task supervisor';
+  if (!codexParentClass && !NON_CODEX_CLIENTS.has(getClientIdentity().name ?? '')) {
+    if ((await classifyCodexParent()) === 'unknown') throw unverifiedCodexSession(subject);
+  }
+  if (codexParentUnverified && !codexParentClass) throw unverifiedCodexSession(subject);
+  if (codexParentClass === 'shared-server' || threadOnlyScope()) {
+    throw new Error(
+      `${subject} is not available in this Codex session. It runs on the shared Codex background server, ` +
+        'and wmux checks the supervisor\'s pane against the calling process itself. Run Codex in this pane ' +
+        'without the shared background server, or use the `wmux task --as-supervisor` command in this pane.',
+    );
+  }
+}
+
 function unverifiedCodexSession(subject: string): Error {
   return new Error(
     `${subject} could not verify this Codex session: wmux could not inspect the process that ` +
@@ -2374,6 +2396,7 @@ server.tool(
     if (workspace_ids !== undefined && as_supervisor !== true) {
       return { content: [{ type: 'text' as const, text: 'a2a_task_query: workspace_ids goes with as_supervisor' }], isError: true };
     }
+    if (as_supervisor === true) await refuseSupervisorFromSharedServer();
     const wsId = await requireWorkspaceId();
     // As the task supervisor: main identifies the pane from the connection itself.
     if (as_supervisor === true) {
@@ -2435,6 +2458,7 @@ server.tool(
     if ((workspace_ids !== undefined || all_workspaces !== undefined) && as_supervisor !== true) {
       return { content: [{ type: 'text' as const, text: 'a2a_task_cancel: workspace_ids and all_workspaces go with as_supervisor' }], isError: true };
     }
+    if (as_supervisor === true) await refuseSupervisorFromSharedServer();
     const wsId = await requireWorkspaceId();
     const params: Record<string, unknown> = { workspaceId: wsId, reason };
     if (as_supervisor === true) {

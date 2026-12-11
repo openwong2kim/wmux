@@ -25,6 +25,7 @@ import { shapeTaskQueryResult } from '../../../shared/a2aTaskQueryView';
 import { TERMINAL_STATES } from '../../../shared/types';
 import { A2A_BULK_CANCEL_MAX, parseBulkCancel, planBulkCancel, type BulkCancelRequest, type CleanupRow } from '../../../shared/a2aTaskCleanup';
 import { a2aSupervisorCaller } from './a2aCaller';
+import type { McpParentClass } from '../../../mcp/codexThreadIdentity';
 import type { TaskSupervisorRecords } from '../../a2a/taskSupervisorRecord';
 
 export interface SupervisorTaskDeps {
@@ -35,6 +36,8 @@ export interface SupervisorTaskDeps {
   workspaceName(workspaceId: string): string | undefined;
   /** The pane main's walk finds from the connection's peer pid (peerPidShadow.paneOfPeer). */
   paneOfPeer(ctx: RpcContext): Promise<{ workspaceId: string; ptyId: string } | null>;
+  /** Who started the connection's peer process (see a2aSupervisorCaller). */
+  peerClass(ctx: RpcContext & { peerPid: number }): Promise<McpParentClass>;
   /** The pane of `ptyId` in `workspaceId`, from main's pane tree read; null when there is none. */
   paneIdOf(workspaceId: string, ptyId: string): Promise<string | null>;
   /** A cancel the daemon committed (from its commit event): stop its worker, update the caches. */
@@ -76,7 +79,7 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
 
   /** The verified pane, main's grant for its workspace, and the epoch to stamp. */
   async function stampFor(method: string, params: Record<string, unknown>, ctx: RpcContext | undefined): Promise<Result<Stamp>> {
-    const caller = await a2aSupervisorCaller(method, params, ctx, { paneOfPeer: deps.paneOfPeer, platform: deps.platform });
+    const caller = await a2aSupervisorCaller(method, params, ctx, { paneOfPeer: deps.paneOfPeer, peerClass: deps.peerClass, platform: deps.platform });
     if (!caller.ok) return caller;
     const grant = deps.grant();
     if (!grant || grant.workspaceId !== caller.workspaceId) {

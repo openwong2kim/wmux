@@ -738,6 +738,46 @@ describe('shared Codex app-server on win32', () => {
     expect(sent.map((c) => `${c.method}/${String(c.params.senderPtyId)}`)).toEqual(['a2a.remote.approve/pty-a']);
   });
 
+  it('refuses as_supervisor from a shared app-server session, a recorded thread included, before any RPC', async () => {
+    writeOwner(T1, 'pty-a', 'ws-1');
+    const sent: Array<Record<string, unknown>> = [];
+    extraRpc = (method, params) => {
+      if (method === 'a2a.task.query' || method === 'a2a.task.cancel') sent.push({ method, ...params });
+      return { ok: true, tasks: [] };
+    };
+    const client = await connect();
+    const results = [
+      await call(client, 'a2a_task_query', { as_supervisor: true }),
+      await call(client, 'a2a_task_query', { as_supervisor: true }, T1),
+      await call(client, 'a2a_task_cancel', { as_supervisor: true, task_id: 't-1', reason: 'r' }),
+      await call(client, 'a2a_task_cancel', { as_supervisor: true, task_ids: ['t-1'], all_workspaces: true, reason: 'r' }, T1),
+    ];
+    // Without as_supervisor the recorded thread keeps its own pane's query.
+    const own = await call(client, 'a2a_task_query', {}, T1);
+    await client.close();
+    for (const res of results) {
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toMatch(/task supervisor is not available in this Codex session/);
+    }
+    expect(own.isError).toBeFalsy();
+    expect(sent.filter((p) => p.asSupervisor === true)).toEqual([]);
+    expect(sent.map((p) => p.workspaceId)).toEqual(['ws-1']);
+  });
+
+  it('lets as_supervisor through to main from a pane-side Codex', async () => {
+    parentChain.mockResolvedValue([MCP_ENTRY, PANE_CODEX]);
+    const sent: Array<Record<string, unknown>> = [];
+    extraRpc = (method, params) => {
+      if (method === 'a2a.task.query') sent.push(params);
+      return { ok: true, tasks: [] };
+    };
+    const client = await connect();
+    const res = await call(client, 'a2a_task_query', { as_supervisor: true });
+    await client.close();
+    expect(res.isError).toBeFalsy();
+    expect(sent.map((p) => p.asSupervisor)).toEqual([true]);
+  });
+
   it('keeps remote_approve for a pane-side Codex', async () => {
     parentChain.mockResolvedValue([MCP_ENTRY, PANE_CODEX]);
     const sent: string[] = [];

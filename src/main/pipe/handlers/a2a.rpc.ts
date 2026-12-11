@@ -1492,6 +1492,13 @@ export function registerA2aRpc(
     records: () => opts.taskSupervisor?.records() ?? null,
     workspaceName: (id) => opts.taskSupervisor?.workspaceName(id),
     paneOfPeer,
+    // The peer's class, read for the process the connection came from: should
+    // its pid pass to a later process meanwhile, the answer is not used.
+    peerClass: async (ctx) => {
+      const cls = await classifyCodexCaller(ctx.peerPid);
+      if (ctx.peerStartedAt !== undefined && String(claimStartTime(ctx.peerPid)) !== String(ctx.peerStartedAt)) return 'unknown';
+      return cls;
+    },
     paneIdOf: async (workspaceId, ptyId) => {
       const pane = await resolveCallerPane(getWindow, workspaceId, ptyId);
       return pane.kind === 'resolved' ? pane.paneId : null;

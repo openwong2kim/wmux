@@ -16,6 +16,7 @@
 import type { BrowserWindow } from 'electron';
 import { hostedBindingOf, isHostedCaller, type RpcContext } from '../../../shared/rpc';
 import { resolvePtyOwnerWorkspace } from '../../workspace/ptyOwnership';
+import type { McpParentClass } from '../../../mcp/codexThreadIdentity';
 
 export type A2aCaller =
   | { ok: true; trusted: true }
@@ -76,6 +77,9 @@ export type A2aSupervisorCaller =
  * `senderPtyId` that differs from the envelope's is refused. Every other kind
  * of caller is refused, and so is Windows, where no peer pid is read and a
  * pane claim is minted from a pid taken as sent (peerPidShadow.checkClaim).
+ * A session of a shared Codex app-server is refused too: its calls do not name
+ * the pane that made them (a thread claim is not checked against the peer, and
+ * the walk names the pane that started the server).
  */
 export async function a2aSupervisorCaller(
   method: string,
@@ -83,6 +87,8 @@ export async function a2aSupervisorCaller(
   ctx: RpcContext | undefined,
   deps: {
     paneOfPeer(ctx: RpcContext): Promise<{ workspaceId: string; ptyId: string } | null>;
+    /** Who started the connection's peer process (classifyMcpParent over its parent chain); 'unknown' when it can't be told. */
+    peerClass(ctx: RpcContext & { peerPid: number }): Promise<McpParentClass>;
     platform?: NodeJS.Platform;
   },
 ): Promise<A2aSupervisorCaller> {
@@ -96,6 +102,12 @@ export async function a2aSupervisorCaller(
   if (ctx.workspaceClaim?.kind === 'bound' && ctx.workspaceClaim.browserOnly) return refuse('a browser-only claim may not call');
   const sender = text(params.senderPtyId);
   if (sender && sender !== text(ctx.callerPtyId)) return refuse('senderPtyId does not match the calling pane');
+  const sharedServer = 'not available from a shared Codex app-server session; run Codex in this pane without the shared background server';
+  if (params.codexThreadId !== undefined || params.codexCallerPid !== undefined) return refuse(sharedServer);
+  if (typeof ctx.peerPid !== 'number') return refuse('wmux could not read which process is calling');
+  const cls = await deps.peerClass(ctx as RpcContext & { peerPid: number }).catch((): McpParentClass => 'unknown');
+  if (cls === 'shared-server') return refuse(sharedServer);
+  if (cls !== 'other') return refuse('wmux could not check which process is calling; retry in a minute');
   let pane: { workspaceId: string; ptyId: string } | null = null;
   const claim = ctx.workspaceClaim;
   if (claim?.kind === 'bound' && claim.ptyId) {

@@ -13,6 +13,7 @@ import type { ClaudeWorker } from '../../../a2a/ClaudeWorker';
 import type { DaemonClient } from '../../../DaemonClient';
 import { registerA2aRpc } from '../a2a.rpc';
 import { a2aSupervisorCaller } from '../a2aCaller';
+import type { McpParentClass } from '../../../../mcp/codexThreadIdentity';
 import { setPaneOfPeer } from '../peerPidShadow';
 import { AppendOnlyLog } from '../../../../daemon/eventlog/AppendOnlyLog';
 import { A2aTaskService } from '../../../../daemon/a2a/A2aTaskService';
@@ -34,8 +35,11 @@ const NAMES: Record<string, string> = { 'ws-sup': 'Planner', 'ws-a': 'Build', 'w
 const REVOKED = `a2a.task.cancel: ${TASK_SUPERVISOR_REVOKED}`;
 const win = () => ({}) as BrowserWindow;
 /** The supervisor's pane, as a claim main bound. */
-const supCtx: RpcContext = { origin: 'local', callerPtyId: 'pty-ws-sup', workspaceClaim: { kind: 'bound', workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' } };
+const supCtx: RpcContext = { origin: 'local', peerPid: 4242, callerPtyId: 'pty-ws-sup', workspaceClaim: { kind: 'bound', workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' } };
 
+/** The class main reads for a connection's peer pid; tests set one per pid. */
+let peerClassOf: (pid: number) => McpParentClass = () => 'other';
+const other = async (): Promise<McpParentClass> => 'other';
 let dir: string;
 let svc: A2aTaskService;
 let holder: DaemonSupervisorGrant;
@@ -86,6 +90,7 @@ const a2aRpc = registerA2aRpc(
   {
     getDaemonClient: () => (daemonUp ? daemon : null),
     taskSupervisor: { grant: () => mainGrant, records: () => records, workspaceName: (id) => NAMES[id] },
+    classifyCodexCaller: async (pid) => peerClassOf(pid),
   },
 );
 const call = (method: string, params: Record<string, unknown>, ctx: RpcContext = supCtx) => (handlers.get(method) as Handler)(params, ctx);
@@ -110,6 +115,7 @@ beforeEach(async () => {
   delivered = [];
   records = new TaskSupervisorRecords({ deliver: (r) => { delivered.push(r); }, workspaceName: (id) => NAMES[id] });
   daemonUp = true;
+  peerClassOf = () => 'other';
   daemonCalls = [];
   onWorkerCancel = () => undefined;
   beforeSupervisorCancel = async () => undefined;
@@ -282,7 +288,7 @@ describe('who may act as the supervisor', () => {
   });
 
   it('an advisory pane id alone fails closed; a peer-pid-verified pane is taken', async () => {
-    const advisory: RpcContext = { origin: 'local', callerPtyId: 'pty-ws-sup' };
+    const advisory: RpcContext = { origin: 'local', peerPid: 4243, callerPtyId: 'pty-ws-sup' };
     expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r', senderPtyId: 'pty-ws-sup' }, advisory)).toMatchObject({ error: expect.stringMatching(/could not trace this process/) });
     expect(supervisorCancels()).toHaveLength(0);
     try {
@@ -300,10 +306,10 @@ describe('who may act as the supervisor', () => {
       { commanderWorkspace: 'ws-sup' }, { fencedWorker: true }, { origin: 'remote' },
     ];
     for (const lane of lanes) {
-      const res = await a2aSupervisorCaller('m', {}, { ...supCtx, ...lane } as RpcContext, { paneOfPeer: peer, platform: 'darwin' });
+      const res = await a2aSupervisorCaller('m', {}, { ...supCtx, ...lane } as RpcContext, { paneOfPeer: peer, peerClass: other, platform: 'darwin' });
       expect(res).toEqual({ ok: false, error: 'm: as the task supervisor, only an agent pane may call' });
     }
-    expect(await a2aSupervisorCaller('m', {}, { origin: 'local', workspaceClaim: { kind: 'stale' } }, { paneOfPeer: peer, platform: 'darwin' }))
+    expect(await a2aSupervisorCaller('m', {}, { origin: 'local', workspaceClaim: { kind: 'stale' } }, { paneOfPeer: peer, peerClass: other, platform: 'darwin' }))
       .toEqual({ ok: false, error: 'm: as the task supervisor, the workspace you claimed is gone' });
     expect(peer).not.toHaveBeenCalled();
   });
@@ -311,7 +317,7 @@ describe('who may act as the supervisor', () => {
   it('Windows fails closed, a bound claim included (its pid is taken as sent there)', async () => {
     const peer = vi.fn(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
     for (const ctx of [{ origin: 'local' } as RpcContext, supCtx]) {
-      expect(await a2aSupervisorCaller('m', {}, ctx, { paneOfPeer: peer, platform: 'win32' })).toMatchObject({ ok: false, error: expect.stringMatching(/not available on Windows/) });
+      expect(await a2aSupervisorCaller('m', {}, ctx, { paneOfPeer: peer, peerClass: other, platform: 'win32' })).toMatchObject({ ok: false, error: expect.stringMatching(/not available on Windows/) });
     }
     expect(peer).not.toHaveBeenCalled();
   });
@@ -359,10 +365,29 @@ describe('review fixes', () => {
     expect(mcpSrc).toMatch(/if \(workspace_ids !== undefined && as_supervisor !== true\)/);
   });
 
+  it('as_supervisor is refused from a shared Codex app-server session, a bound pane claim included', async () => {
+    peerClassOf = (pid) => (pid === 4242 ? 'shared-server' : 'other');
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' })).toMatchObject({ error: expect.stringMatching(/not available from a shared Codex app-server session/) });
+    expect(await query({ asSupervisor: true })).toMatchObject({ error: expect.stringMatching(/not available from a shared Codex app-server session/) });
+    peerClassOf = () => 'other';
+    // A thread or caller pid param marks a shared-server session, whatever the peer is.
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r', codexThreadId: 'th-1' })).toMatchObject({ error: expect.stringMatching(/shared Codex app-server/) });
+    expect(await query({ asSupervisor: true, codexCallerPid: 4242 })).toMatchObject({ error: expect.stringMatching(/shared Codex app-server/) });
+    // A peer that can't be told, or no peer pid at all, is refused too.
+    peerClassOf = () => 'unknown';
+    expect(await query({ asSupervisor: true })).toMatchObject({ error: expect.stringMatching(/could not check which process is calling/) });
+    peerClassOf = () => 'other';
+    const { peerPid: _omit, ...noPeer } = supCtx;
+    expect(await query({ asSupervisor: true }, noPeer)).toMatchObject({ error: expect.stringMatching(/could not read which process is calling/) });
+    expect(supervisorCancels()).toHaveLength(0);
+    expect(svc.getTask('t-ab')?.status.state).toBe('submitted');
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' })).toMatchObject({ ok: true });
+  });
+
   it('a browser-only claim is refused even when the peer walk finds a pane', async () => {
     const peer = vi.fn(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
     const ctx: RpcContext = { origin: 'local', workspaceClaim: { kind: 'bound', workspaceId: 'ws-sup', browserOnly: true } };
-    expect(await a2aSupervisorCaller('m', {}, ctx, { paneOfPeer: peer, platform: 'darwin' })).toEqual({ ok: false, error: 'm: as the task supervisor, a browser-only claim may not call' });
+    expect(await a2aSupervisorCaller('m', {}, ctx, { paneOfPeer: peer, peerClass: other, platform: 'darwin' })).toEqual({ ok: false, error: 'm: as the task supervisor, a browser-only claim may not call' });
     expect(peer).not.toHaveBeenCalled();
   });
 
