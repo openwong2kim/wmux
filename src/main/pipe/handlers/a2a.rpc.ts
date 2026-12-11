@@ -510,6 +510,8 @@ export function registerA2aRpc(
       grant(): TaskSupervisorGrant;
       records(): TaskSupervisorRecords | null;
       workspaceName(workspaceId: string): string | undefined;
+      /** The platform the supervisor path decides for; tests pin one. */
+      platform?: NodeJS.Platform;
     };
   } = {},
 ): { onSupervisorEvent(event: { type?: unknown; data?: unknown } | null | undefined): void } {
@@ -1492,6 +1494,7 @@ export function registerA2aRpc(
     records: () => opts.taskSupervisor?.records() ?? null,
     workspaceName: (id) => opts.taskSupervisor?.workspaceName(id),
     paneOfPeer,
+    ...(opts.taskSupervisor?.platform !== undefined && { platform: opts.taskSupervisor.platform }),
     // The peer's class, read for the process the connection came from: should
     // its pid pass to a later process meanwhile, the answer is not used.
     peerClass: async (ctx) => {

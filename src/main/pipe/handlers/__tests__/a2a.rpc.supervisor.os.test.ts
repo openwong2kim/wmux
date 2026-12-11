@@ -89,7 +89,8 @@ const a2aRpc = registerA2aRpc(
   worker as unknown as ClaudeWorker,
   {
     getDaemonClient: () => (daemonUp ? daemon : null),
-    taskSupervisor: { grant: () => mainGrant, records: () => records, workspaceName: (id) => NAMES[id] },
+    // The supervisor path itself fails closed on Windows (its own test below), so the rest runs as macOS does.
+    taskSupervisor: { grant: () => mainGrant, records: () => records, workspaceName: (id) => NAMES[id], platform: 'darwin' },
     classifyCodexCaller: async (pid) => peerClassOf(pid),
   },
 );
