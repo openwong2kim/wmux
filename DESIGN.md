@@ -1002,12 +1002,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
 - **Max calls per task (2026-12-11):** in the connection dialog, a remote
-  connection that sends no key (no key, no Authorization or Cookie header: one
+  HTTP connection that sends no key (no key, no Authorization or Cookie header: one
   that runs on a sign-in, whose calls go through wmux) has one stacked field
   after Tools, "Max calls per task": a 120px number input (1–10000) whose
   placeholder reads "No limit" (empty saves none), with one muted hint line,
   "Counts calls through this signed-in connection, per task." A local or keyed
-  connection shows no such field: wmux does not see its calls.
+  connection shows no such field: wmux does not see its calls. A capped
+  connection that is not signed in when a bot task starts is refused for
+  that task ("…which wmux counts only once it is signed in…"), never run
+  uncounted.
 - **Connection calls line (2026-12-11):** a task with a capped connection
   shows one muted 11px line per place its facts show — the worker tree's
   row, the rail's task row (after " · ") and its work item's row: "image-gen:

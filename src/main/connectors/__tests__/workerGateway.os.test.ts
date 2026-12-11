@@ -20,7 +20,7 @@ import {
   workerGatewaySandbox,
   workerCallLimitMessage,
   WORKER_CALL_CLOSED_MESSAGE,
-  WORKER_CALL_WRITE_MS,
+  WORKER_CALL_WRITE_MS, WORKER_CALL_STOP_ATTEMPTS,
   createWorkerCallWriter,
   type GatewayOAuth,
   type WorkerCallCount,
@@ -191,6 +191,9 @@ describe('Max calls per task', () => {
     expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 1, reached: true });
     r.setConnector({ ...r.connector()!, maxCallsPerTask: 3 });
     const resumed = await r.worker('wtask-1');
+    // Cleared as the lease opens, before any call.
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 1, reached: false });
+    expect(r.onCalls.mock.calls.at(-1)?.[0]).toMatchObject({ calls: 1, limit: 3, reached: false });
     expect((await resumed.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
     expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 2, reached: false });
     expect(r.onCalls.mock.calls.map(([c]) => [c.calls, c.limit, c.reached])).toEqual([[1, 1, false], [1, 1, true], [1, 3, false], [2, 3, false]]);
@@ -276,6 +279,24 @@ describe('the call count writer', () => {
     await vi.advanceTimersByTimeAsync(WORKER_CALL_WRITE_MS);
     const last = record.mock.calls.slice(-2).map(([c]) => [c.connectorId, c.reached]);
     expect(last).toEqual(expect.arrayContaining([['con-1a2b3c4d', true], ['con-00000000', false]]));
+  });
+
+  it('tries a failed final write again on stop, a bounded number of times', async () => {
+    let failures = 1;
+    const record = vi.fn(async (_c: WorkerCallCount) => { if (failures-- > 0) throw new Error('busy'); return {}; });
+    const log = vi.fn();
+    const w = createWorkerCallWriter({ record, changed: vi.fn(), log, debounceMs: 60_000 });
+    w.report(count(3));
+    await w.stop();
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(w.unwritten('wtask-1', 'con-1a2b3c4d')).toBe(0);
+    // Always failing: it gives up after the bounded attempts and says so.
+    const failing = vi.fn(async (_c: WorkerCallCount) => { throw new Error('disk full'); });
+    const w2 = createWorkerCallWriter({ record: failing, changed: vi.fn(), log, debounceMs: 60_000 });
+    w2.report(count(3));
+    await w2.stop();
+    expect(failing).toHaveBeenCalledTimes(WORKER_CALL_STOP_ATTEMPTS);
+    expect(log.mock.calls.some(([m]) => String(m).includes('not written before quitting'))).toBe(true);
   });
 
   it('writes a task\'s counts when it ends, and every count on stop, settling the writes', async () => {
@@ -428,6 +449,9 @@ describe('accepting a task with signed-in connections', () => {
     expect(gatewayConnectorsOf([c, plain, stdio], oauth)).toEqual({ gateway: [c] });
     expect(gatewayConnectorsOf([c], { hasRecord: () => 'unknown' })).toHaveProperty('refusal');
     expect(gatewayConnectorsOf([c], null)).toEqual({ gateway: [] });
+    // A capped connection with no sign-in would be called directly, uncounted.
+    const capped = { ...plain, maxCallsPerTask: 5 };
+    expect(gatewayConnectorsOf([c, capped], oauth)).toEqual({ refusal: expect.stringContaining('Max calls per task') });
     // A sign-in service of the catalog with no sign-in is never sent directly.
     const notion = { ...c, id: 'con-00000004', name: 'notion', remote: { url: 'https://mcp.notion.com/mcp', headers: {} } };
     expect(isSignInService(notion)).toBe(true);

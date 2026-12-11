@@ -52,7 +52,7 @@ export function connectorCallsLabel(calls: BotTaskView['connectorCalls'], t: T):
 export function TaskConnectorCalls({ calls, t, className, prefix = '' }: { calls: BotTaskView['connectorCalls']; t: T; className: string; prefix?: string }) {
   const label = connectorCallsLabel(calls, t);
   if (!label || !calls) return null;
-  return <span data-bots-task-connector-calls={calls.some((c) => c.reached) ? 'reached' : 'counting'} className={className}>{`${prefix}${label}`}</span>;
+  return <span data-bots-task-connector-calls={calls.some((c) => c.reached) ? 'reached' : 'counting'} title={label} className={className}>{`${prefix}${label}`}</span>;
 }
 
 /** The Sidebar's status mark for a tree row's state. */
@@ -91,7 +91,9 @@ export function treeRowLabel(row: BotTreeRow, t: T): string {
 function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: boolean; t: T; onOpen: () => void }) {
   const meta = useStore((s) => s.workspaces.find((w) => w.id === row.workspaceId)?.metadata);
   const state = treeRowState(row, t);
-  const label = treeRowLabel(row, t);
+  // The row's name carries the call count too: the line under it is not
+  // part of the button's label.
+  const label = [treeRowLabel(row, t), connectorCallsLabel(row.connectorCalls, t)].filter(Boolean).join(' · ');
   const needsYou = row.state === 'needsYou';
   return (
     <button

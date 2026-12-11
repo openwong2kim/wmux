@@ -87,9 +87,9 @@ const lines = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter
 
 /** The form's connection goes through wmux, which can count its calls
  *  (connectorCountsCalls, the rule main applies on save). Pure. */
-export function countsCalls(f: Pick<Form, 'kind' | 'keys' | 'headers'>): boolean {
+export function countsCalls(f: Pick<Form, 'kind' | 'remoteTransport' | 'keys' | 'headers'>): boolean {
   return connectorCountsCalls({
-    remote: f.kind === 'remote',
+    remote: f.kind === 'remote' && f.remoteTransport === 'http',
     hasKeys: f.keys.some((k) => k.secret.trim()),
     headerNames: lines(f.headers).filter((l) => l.includes(':')).map((l) => l.slice(0, l.indexOf(':'))),
   });

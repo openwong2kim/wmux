@@ -121,6 +121,9 @@ export function gatewayConnectorsOf(connectors: readonly Connector[], oauth: Pic
     if (rec === 'unknown') return { refusal: `the sign-in of ${c.name} cannot be read now (the system keychain is locked or unavailable); try again later` };
     if (rec) gateway.push(c);
     else if (isSignInService(c)) return { refusal: `${c.name} is not signed in: ask the owner to sign in to it in Plugins › Connectors` };
+    // A Max calls per task is counted only through the gateway: a capped
+    // connection with no sign-in would be called directly, uncounted.
+    else if (c.maxCallsPerTask !== undefined) return { refusal: `${c.name} has a Max calls per task, which wmux counts only once it is signed in: ask the owner to sign in to it in Plugins › Connectors, or to clear its limit` };
   }
   return { gateway };
 }
@@ -400,8 +403,7 @@ export class WorkerGatewayRegistry {
    *  the limit, and counted once it is forwarded. A closed lease or an ended
    *  task is refused before any count starts. */
   private callCap(lease: Lease, limit: number): () => { refusal: string } | { forwarded: () => void; release: () => void } {
-    return () => {
-      if (lease.closed || !this.deps.taskOpen(lease.taskId)) return { refusal: WORKER_CALL_CLOSED_MESSAGE };
+    const stateOf = () => {
       const key = `${lease.taskId} ${lease.connectorId}`;
       let s = this.calls.get(key);
       if (!s) {
@@ -410,14 +412,34 @@ export class WorkerGatewayRegistry {
         s = { calls: Number.isInteger(prior) && prior > 0 ? prior : 0, inflight: 0, reached: false };
         this.calls.set(key, s);
       }
-      const state = s;
-      const report = () => {
-        try {
-          this.deps.onCalls?.({ taskId: lease.taskId, connectorId: lease.connectorId, connectorName: lease.connectorName, calls: state.calls, limit, reached: state.reached });
-        } catch (err) {
-          this.log(`[connectors] worker call count not recorded: ${String(err)}`);
-        }
-      };
+      return s;
+    };
+    const reportOf = (state: { calls: number; reached: boolean }) => () => {
+      try {
+        this.deps.onCalls?.({ taskId: lease.taskId, connectorId: lease.connectorId, connectorName: lease.connectorName, calls: state.calls, limit, reached: state.reached });
+      } catch (err) {
+        this.log(`[connectors] worker call count not recorded: ${String(err)}`);
+      }
+    };
+    // The lease opens with its limit: a count the task already has is
+    // reported at once, so a raised limit clears "limit reached" on the
+    // task's row without waiting for its next call.
+    if (!lease.closed && this.deps.taskOpen(lease.taskId)) {
+      let prior = 0;
+      if (!this.calls.has(`${lease.taskId} ${lease.connectorId}`)) {
+        try { prior = this.deps.priorCalls?.(lease.taskId, lease.connectorId) ?? 0; } catch { prior = 0; }
+      }
+      // A task with no calls yet gets no count until its first one.
+      if (this.calls.has(`${lease.taskId} ${lease.connectorId}`) || (Number.isInteger(prior) && prior > 0)) {
+        const opened = stateOf();
+        if (opened.reached && opened.calls < limit) opened.reached = false;
+        if (opened.calls > 0) reportOf(opened)();
+      }
+    }
+    return () => {
+      if (lease.closed || !this.deps.taskOpen(lease.taskId)) return { refusal: WORKER_CALL_CLOSED_MESSAGE };
+      const state = stateOf();
+      const report = reportOf(state);
       // A later lease with a raised limit: the refusal no longer holds.
       if (state.reached && state.calls < limit) {
         state.reached = false;
@@ -549,6 +571,8 @@ export function workerGatewaySandbox(input: { cwd: string; tmpDir?: string; wmux
  *  the task's row; a count at its limit, a refusal, a task's end and a stop
  *  are written at once. */
 export const WORKER_CALL_WRITE_MS = 5_000;
+/** How many times a stop tries a count's final write. */
+export const WORKER_CALL_STOP_ATTEMPTS = 3;
 
 /** The capped connections' counts on their way to the task rows. */
 export interface WorkerCallWriter {
@@ -639,8 +663,14 @@ export function createWorkerCallWriter(deps: {
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = null;
-      void write(take(() => true));
-      await Promise.all([...underway]);
+      // A final write that fails is put back; try it again a bounded number
+      // of times before quitting, so a resumed task does not start low.
+      for (let attempt = 0; attempt < WORKER_CALL_STOP_ATTEMPTS; attempt++) {
+        void write(take(() => true));
+        await Promise.all([...underway]);
+        if (pending.size === 0) return;
+      }
+      deps.log(`[connectors] ${pending.size} call count(s) not written before quitting`);
     },
   };
 }

@@ -1,10 +1,10 @@
 // Max calls per task shows only for a connection whose calls go through wmux
-// (a remote one with no key), and only such a connection saves a limit.
+// (a remote HTTP one with no key), and only such a connection saves a limit.
 import { describe, expect, it } from 'vitest';
 import { countsCalls } from '../ConnectionDialog';
 import { connectorCountsCalls } from '../../../../shared/botConnector';
 
-const base = { kind: 'remote' as const, keys: [] as Array<{ secret: string }>, headers: '' };
+const base = { kind: 'remote' as const, remoteTransport: 'http' as const, keys: [] as Array<{ secret: string }>, headers: '' };
 
 describe('countsCalls', () => {
   it('is true for a remote connection that sends no key', () => {
@@ -13,6 +13,8 @@ describe('countsCalls', () => {
   });
   it('is false for a local connection, a key, or an Authorization or Cookie header', () => {
     expect(countsCalls({ ...base, kind: 'stdio' } as never)).toBe(false);
+    // An SSE connection never goes through the gateway.
+    expect(countsCalls({ ...base, remoteTransport: 'sse' } as never)).toBe(false);
     expect(countsCalls({ ...base, keys: [{ secret: 'IMG_KEY' }] } as never)).toBe(false);
     expect(countsCalls({ ...base, headers: 'Authorization: Bearer x' } as never)).toBe(false);
     expect(countsCalls({ ...base, headers: 'cookie: a=b' } as never)).toBe(false);
