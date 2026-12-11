@@ -23,16 +23,20 @@ afterEach(() => {
 });
 
 describe('observePrs', () => {
-  it('leaves the stored PR state and the CI router alone while pull request status is off', async () => {
+  it('while pull request status is off, keeps the PR state and the CI router as they were but still reads new commits', async () => {
     mocks.entries = [{ id: 'w1', activePtyId: 'pty-1', metadata: { cwd: '/repo', gitBranch: 'feat' } }];
     mocks.observe.mockResolvedValue({ pr: null, failed: false });
-    mocks.syncGet.mockResolvedValue({ hasUpstream: true, ahead: 0 });
+    mocks.syncGet.mockResolvedValue({ hasUpstream: true, ahead: 2 });
     const svc = { presentIds: () => ['w1'], wantsPrObservation: () => true, notePr: vi.fn() };
 
     setPrStatusEnabled(false);
     await observePrs(svc as unknown as WorkspaceSettleService, true);
-    expect(svc.notePr).not.toHaveBeenCalled();
+    // `undefined` keeps the stored PR key; the ahead count still counts as activity.
+    expect(svc.notePr).toHaveBeenCalledWith('w1', undefined, 2);
+    expect(mocks.observe).not.toHaveBeenCalled();
     expect(mocks.noteCi).not.toHaveBeenCalled();
+    svc.notePr.mockClear();
+    mocks.syncGet.mockResolvedValue({ hasUpstream: true, ahead: 0 });
 
     setPrStatusEnabled(true);
     await observePrs(svc as unknown as WorkspaceSettleService, true);
