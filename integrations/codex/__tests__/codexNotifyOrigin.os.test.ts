@@ -45,6 +45,22 @@ describe('ancestorChainWindows: native helper first, PowerShell after', () => {
     expect(calls).toEqual([{ file: NATIVE, args: ['codex', '--origin-chain', '1234'], timeout: 900 }]);
   });
 
+  it('skips the native helper when native runs are turned off', () => {
+    const off = runner(() => LINES);
+    const disabled = path.join(__dirname, '..', 'bin', 'native-disabled');
+    expect(ancestorChainWindows(1234, 900, off.run, (p: string) => p === NATIVE || p === disabled)).toEqual(CHAIN);
+    expect(off.calls.map(c => path.basename(c.file))).toEqual(['powershell.exe']);
+    const saved = process.env.WMUX_HOOK_RUNTIME;
+    process.env.WMUX_HOOK_RUNTIME = 'node';
+    try {
+      const env = runner(() => LINES);
+      expect(ancestorChainWindows(1234, 900, env.run, (p: string) => p === NATIVE)).toEqual(CHAIN);
+      expect(env.calls.map(c => path.basename(c.file))).toEqual(['powershell.exe']);
+    } finally {
+      if (saved === undefined) delete process.env.WMUX_HOOK_RUNTIME; else process.env.WMUX_HOOK_RUNTIME = saved;
+    }
+  });
+
   it('starts PowerShell when the helper is missing, fails, or prints no ancestor', () => {
     const answers: Array<(file: string) => string> = [
       (file) => { if (file === NATIVE) throw Object.assign(new Error('exit 1'), { status: 1 }); return LINES; },
@@ -55,21 +71,21 @@ describe('ancestorChainWindows: native helper first, PowerShell after', () => {
     expect(missing.calls.map(c => path.basename(c.file))).toEqual(['powershell.exe']);
     for (const answer of answers) {
       const { calls, run } = runner(answer);
-      expect(ancestorChainWindows(1234, 900, run, () => true)).toEqual(CHAIN);
+      expect(ancestorChainWindows(1234, 900, run, (p: string) => p === NATIVE)).toEqual(CHAIN);
       expect(calls.map(c => path.basename(c.file))).toEqual(['wmux-codex-native.exe', 'powershell.exe']);
       expect(calls[1].timeout).toBeGreaterThan(0);
       expect(calls[1].timeout).toBeLessThanOrEqual(900);
     }
     // A spawn error falls back too.
     const spawnError = runner((file) => { if (file === NATIVE) throw fail('ENOENT'); return LINES; });
-    expect(ancestorChainWindows(1234, 900, spawnError.run, () => true)).toEqual(CHAIN);
+    expect(ancestorChainWindows(1234, 900, spawnError.run, (p: string) => p === NATIVE)).toEqual(CHAIN);
     expect(spawnError.calls).toHaveLength(2);
   });
 
   it('keeps what a timed-out helper printed and does not start PowerShell', () => {
     const { calls, run } = runner(() => { throw fail('ETIMEDOUT', 'Lnode wmux-codex-notify.mjs\r\n'); });
     let thrown: { code?: string; chain?: unknown } | undefined;
-    try { ancestorChainWindows(1234, 900, run, () => true); } catch (error) { thrown = error as typeof thrown; }
+    try { ancestorChainWindows(1234, 900, run, (p: string) => p === NATIVE); } catch (error) { thrown = error as typeof thrown; }
     expect(thrown?.code).toBe('ETIMEDOUT');
     expect(thrown?.chain).toEqual([['node', 'wmux-codex-notify.mjs']]);
     expect(calls).toHaveLength(1);

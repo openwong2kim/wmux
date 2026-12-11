@@ -226,13 +226,16 @@ function procEntryPs(pid, timeout) {
 // fails, or prints no ancestor (a copy older than the subcommand prints only
 // its usage, on stderr, and exits 0), the PowerShell walk runs on what is left
 // of the budget. A native run that times out keeps what it printed, as
-// PowerShell's does. Exported for tests; `run` and `exists` stand in for
-// execFileSync and existsSync there.
+// PowerShell's does. The native runs' kill switch (WMUX_HOOK_RUNTIME=node, or
+// a `native-disabled` file beside it) skips it here too. Exported for tests;
+// `run` and `exists` stand in for execFileSync and existsSync there.
 const CODEX_NATIVE_BASENAME = 'wmux-codex-native.exe';
 export function ancestorChainWindows(startPid, timeout, run = execFileSync, exists = existsSync) {
   const started = Date.now();
-  const native = join(dirname(fileURLToPath(import.meta.url)), CODEX_NATIVE_BASENAME);
-  if (exists(native)) {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const native = join(dir, CODEX_NATIVE_BASENAME);
+  const nativeOff = process.env.WMUX_HOOK_RUNTIME === 'node' || exists(join(dir, 'native-disabled'));
+  if (!nativeOff && exists(native)) {
     try {
       const chain = parseWindowsChain(run(native, ['codex', '--origin-chain', String(Number(startPid))],
         { encoding: 'utf8', timeout, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
