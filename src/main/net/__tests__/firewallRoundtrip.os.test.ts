@@ -232,6 +232,35 @@ describe.runIf(RUN)('firewall Fix round trip (CI runner only, group wmux-ci)', (
     expect(await verdict()).toBe('not-covered');
     expect(await outsideDiff()).toBe('');
   }, 180_000);
+
+  it('the install\'s two layouts: a Fix keeps one pair, and Remove from either takes both away (#3025)', async () => {
+    // The daemon's staged copy (#2922) hashes the daemon-runtime folder, the
+    // install's own program its root: two IDs for one install.
+    const staged = path.join(root, '.wmux', 'daemon-runtime', '1.2.3-1700000000000', 'wmux.exe');
+    fs.mkdirSync(path.dirname(staged), { recursive: true });
+    fs.writeFileSync(staged, '');
+    const own = firewallRuleIds('a2a', exe, SCOPE);
+    const other = firewallRuleIds('a2a', staged, SCOPE);
+    expect(other.base).not.toBe(own.base);
+    const fixFor = (program: string, otherLayoutExe?: string) =>
+      buildFixScript({ listener: 'a2a', port: PORT, exe: program, reportedExe: program, tailnet: false, scope: SCOPE, facts: FACTS, otherLayoutExe });
+    const count = async () => [await ruleCount(own.allow), await ruleCount(own.pubblock), await ruleCount(other.allow), await ruleCount(other.pubblock)];
+
+    // A staging that worked, then one that failed: the Fix leaves one pair.
+    expect((await ps(fixFor(staged))).code).toBe(0);
+    let r = await ps(fixFor(exe, staged));
+    expect(r.code, r.stderr).toBe(0);
+    expect(await count()).toEqual([1, 1, 0, 0]);
+
+    // Both pairs present (made before this fix): Remove from the staged copy takes both.
+    expect((await ps(fixFor(staged))).code).toBe(0);
+    expect(await count()).toEqual([1, 1, 1, 1]);
+    r = await ps(buildRemoveScript({ listener: 'a2a', exe: staged, reportedExe: staged, scope: SCOPE, facts: FACTS, otherLayoutExe: exe }));
+    expect(r.code, r.stderr).toBe(0);
+    expect(await count()).toEqual([0, 0, 0, 0]);
+    expect(await ruleCount('wmux-ci-live-1')).toBe(1);
+    expect(await outsideDiff()).toBe('');
+  }, 240_000);
 });
 
 describe.runIf(!RUN)('firewall Fix round trip', () => {

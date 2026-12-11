@@ -231,6 +231,42 @@ describe('FirewallFixer.remove', () => {
   });
 });
 
+describe('the install\'s other layout (#3025)', () => {
+  const STAGED = 'C:\\Users\\me\\.wmux\\daemon-runtime\\4.10.0-1793650000123\\wmux.exe';
+  const STAGED_IDS = firewallRuleIds('a2a', STAGED, SCOPE);
+  const byName = (ids: { allow: string; pubblock: string }) => `NetSecurity\\Remove-NetFirewallRule -Name '${ids.allow}','${ids.pubblock}' -ErrorAction SilentlyContinue`;
+  const stagedStatus = (over: Partial<InboundStatus> = {}) => status({ exe: STAGED, ruleIds: { allow: STAGED_IDS.allow, pubblock: STAGED_IDS.pubblock }, ...over });
+
+  it('a Remove from the staged copy also removes the install\'s pair', async () => {
+    const t = setup({ stagedExe: STAGED, probes: [stagedStatus({ verdict: 'covered' }), stagedStatus()], target: { exe: STAGED } });
+    await t.fixer.status('a2a');
+    expect((await t.fixer.remove('a2a')).outcome).toEqual({ kind: 'ok' });
+    expect(t.scripts[0]).toContain(byName(STAGED_IDS));
+    expect(t.scripts[0]).toContain(byName(IDS));
+  });
+
+  it('a Fix or Remove from the install also removes the staged copy\'s pair', async () => {
+    const f = setup({ stagedExe: STAGED });
+    await f.fixer.status('a2a');
+    expect((await f.fixer.fix('a2a')).outcome).toEqual({ kind: 'ok' });
+    expect(f.scripts[0]).toContain(byName(STAGED_IDS));
+    expect(f.scripts[0]).not.toContain(`New-NetFirewallRule -Name '${STAGED_IDS.allow}'`);
+
+    const r = setup({ stagedExe: STAGED, probes: [status({ verdict: 'covered' }), status()] });
+    await r.fixer.status('a2a');
+    await r.fixer.remove('a2a');
+    expect(r.scripts[0]).toContain(byName(IDS));
+    expect(r.scripts[0]).toContain(byName(STAGED_IDS));
+  });
+
+  it('where nothing is staged (not a Squirrel install), only this pair', async () => {
+    const t = setup({ stagedExe: null, probes: [status({ verdict: 'covered' }), status()] });
+    await t.fixer.status('a2a');
+    await t.fixer.remove('a2a');
+    expect(t.scripts[0].match(/Remove-NetFirewallRule -Name/g)).toHaveLength(1);
+  });
+});
+
 describe('macOS (unverified on a Mac)', () => {
   it('runs the AppleScript for the reported program', async () => {
     const mac = status({ platform: 'darwin', exe: '/Applications/wmux.app/Contents/MacOS/wmux', ruleIds: null });

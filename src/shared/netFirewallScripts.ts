@@ -263,6 +263,27 @@ export interface FixScriptInput {
   tailnet: boolean;
   scope: RuleScope;
   facts: PathFacts;
+  /**
+   * The same install's program in its other layout, from main: the install's
+   * own wmux.exe when the daemon runs from its staged copy, or the staged copy
+   * when it runs from the install (#3025). Its rule IDs hash another root, so
+   * a staging that failed on one start and worked on another leaves a second
+   * pair; the Fix and the Remove take that pair away too. Only hashed into
+   * IDs, never written into a rule, so it need not exist.
+   */
+  otherLayoutExe?: string | null;
+}
+
+/** The other layout's pair, or null when there is none or it is this pair. */
+function otherLayoutIds(listener: FirewallListener, ids: RuleIds, otherExe: string | null | undefined, scope: RuleScope): RuleIds | null {
+  if (!otherExe) return null;
+  const other = firewallRuleIds(listener, otherExe, scope);
+  return other.base === ids.base ? null : other;
+}
+
+/** Remove one pair by ID; a pair that is not there is not an error. */
+function removePairById(ids: RuleIds): string {
+  return `NetSecurity\\Remove-NetFirewallRule -Name ${psQuote(ids.allow)},${psQuote(ids.pubblock)} -ErrorAction SilentlyContinue`;
 }
 
 /**
@@ -285,18 +306,20 @@ export const ON_A_DRIVE = "($p -match '^[A-Za-z]:\\\\')";
 
 /**
  * Stage 10 (exit 10 on failure): load NetSecurity, then remove this
- * listener's pair for this install (by ID, whatever port it had), every rule
+ * listener's pair for this install (by ID, whatever port it had, in both of
+ * the install's layouts), every rule
  * in our group whose program is gone (uninstalled or updated-away installs,
  * any listener), and the legacy `wmux LanLink (…)` rules whose program is
  * gone or belongs to this install. A legacy rule of another live install, or
  * one for any program, is left alone.
  */
-function cleanupStage(ids: RuleIds): string {
+function cleanupStage(ids: RuleIds, other: RuleIds | null): string {
   const legacy = LEGACY_LANLINK_RULES.map((n) => psQuote(n)).join(',');
   return [
     'try {',
     `${IMPORT_NETSECURITY};`,
-    `NetSecurity\\Remove-NetFirewallRule -Name ${psQuote(ids.allow)},${psQuote(ids.pubblock)} -ErrorAction SilentlyContinue;`,
+    `${removePairById(ids)};`,
+    ...(other ? [`${removePairById(other)};`] : []),
     `NetSecurity\\Get-NetFirewallRule -Group $g -ErrorAction SilentlyContinue | Where-Object { $p=($_ | NetSecurity\\Get-NetFirewallApplicationFilter).Program; ${ON_A_DRIVE} -and ${PROGRAM_GONE} } | NetSecurity\\Remove-NetFirewallRule -ErrorAction Stop;`,
     `NetSecurity\\Get-NetFirewallRule -DisplayName ${legacy} -ErrorAction SilentlyContinue | Where-Object { $p=($_ | NetSecurity\\Get-NetFirewallApplicationFilter).Program; ${ON_A_DRIVE} -and ((${PROGRAM_GONE}) -or ((Split-Path -Parent $p) -eq $root) -or ((Split-Path -Parent (Split-Path -Parent $p)) -eq $root)) } | NetSecurity\\Remove-NetFirewallRule -ErrorAction Stop`,
     `} catch { exit ${FIX_STAGE_EXIT.cleanup} }`,
@@ -323,7 +346,7 @@ export function buildFixScript(input: FixScriptInput): string {
     `$exe=${psQuote(exe)}`,
     `$root=${psQuote(root)}`,
     `$g=${psQuote(input.scope.group)}`,
-    cleanupStage(ids),
+    cleanupStage(ids, otherLayoutIds(input.listener, ids, input.otherLayoutExe, input.scope)),
     `try { NetSecurity\\New-NetFirewallRule -Name ${psQuote(ids.allow)} -Group $g -DisplayName ${psQuote(`wmux ${label} inbound (TCP ${input.port})`)} -Description ${description} -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${input.port} -Program $exe -Profile Private -RemoteAddress ${remote} -EdgeTraversalPolicy Block -ErrorAction Stop | Out-Null } catch { exit ${FIX_STAGE_EXIT.allow} }`,
     `try { NetSecurity\\New-NetFirewallRule -Name ${psQuote(ids.pubblock)} -Group $g -DisplayName ${psQuote(`wmux ${label} block on public networks (TCP ${input.port})`)} -Description ${description} -Direction Inbound -Action Block -Protocol TCP -LocalPort ${input.port} -Program $exe -Profile Public -ErrorAction Stop | Out-Null } catch { exit ${FIX_STAGE_EXIT.pubblock} }`,
     'exit 0',
@@ -332,13 +355,19 @@ export function buildFixScript(input: FixScriptInput): string {
 
 export type RemoveScriptInput = Omit<FixScriptInput, 'port' | 'tailnet'>;
 
-/** Details › Remove: this listener's pair for this install, by ID. Nothing else. Exit 10 when NetSecurity cannot load. */
+/**
+ * Details › Remove: this listener's pair for this install, by ID, and the
+ * pair the install's other layout made (#3025). Nothing else. Exit 10 when
+ * NetSecurity cannot load.
+ */
 export function buildRemoveScript(input: RemoveScriptInput): string {
   const exe = checkedExe(input.exe, input.reportedExe, input.facts);
   const ids = firewallRuleIds(input.listener, exe, input.scope);
+  const other = otherLayoutIds(input.listener, ids, input.otherLayoutExe, input.scope);
+  const removes = [removePairById(ids), ...(other ? [removePairById(other)] : [])].join('; ');
   return oneLine([
     "$ErrorActionPreference='Stop'",
-    `try { ${IMPORT_NETSECURITY}; NetSecurity\\Remove-NetFirewallRule -Name ${psQuote(ids.allow)},${psQuote(ids.pubblock)} -ErrorAction SilentlyContinue } catch { exit ${FIX_STAGE_EXIT.cleanup} }`,
+    `try { ${IMPORT_NETSECURITY}; ${removes} } catch { exit ${FIX_STAGE_EXIT.cleanup} }`,
     'exit 0',
   ]);
 }
