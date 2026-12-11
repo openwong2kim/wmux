@@ -47,6 +47,17 @@ describe('readAgyExhaustedResetAt', () => {
     expect(await readAgyExhaustedResetAt(deps(record))).toBe(Date.parse('2026-10-02T00:00:00Z'));
   });
 
+  it('a bucket with a sliver left (rounds to 100%) is not used up, so its later reset is not the one', async () => {
+    const record = {
+      quotaCapturedAtMs: CAPTURED,
+      quota: {
+        'gemini-5h': { remaining_fraction: 0, reset_time: '2026-10-01T15:00:00Z' },
+        'gemini-weekly': { remaining_fraction: 0.004, reset_time: '2026-10-08T00:00:00Z' },
+      },
+    };
+    expect(await readAgyExhaustedResetAt(deps(record))).toBe(Date.parse('2026-10-01T15:00:00Z'));
+  });
+
   it('is null with no bucket used up, or no sensor record', async () => {
     const record = { quota: { 'gemini-5h': { remaining_fraction: 0.2, reset_time: '2026-10-01T15:00:00Z' } } };
     expect(await readAgyExhaustedResetAt(deps(record))).toBeNull();

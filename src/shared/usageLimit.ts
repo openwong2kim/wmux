@@ -340,10 +340,10 @@ export function parseUsageLimitReset(text: string, now: number): number | null {
   if (epoch) return Number(epoch[1]) * 1000;
 
   // The Google API's "Your quota will reset after 19h14m47s." (agy).
-  const after = /\breset\s+after\s+(?=\d)(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)(?:\.\d+)?s)?/i.exec(text);
+  const after = /\breset\s+after\s+(?=\d)(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i.exec(text);
   if (after) {
     const [, d, h, m, sec] = after;
-    const ms = (Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(m ?? 0) * 60 + Number(sec ?? 0)) * 1000;
+    const ms = Math.round((Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(m ?? 0) * 60 + Number(sec ?? 0)) * 1000);
     if (ms > 0) return now + ms;
   }
 

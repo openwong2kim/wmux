@@ -264,7 +264,9 @@ export async function readAgyQuota(deps: AgyAdapterDeps = {}): Promise<ProviderQ
     const remaining = bucket.remaining_fraction;
     const usedPct =
       typeof remaining === 'number' && Number.isFinite(remaining)
-        ? Math.max(0, Math.min(100, Math.round((1 - remaining) * 100)))
+        // 100 only for a bucket that is used up: one with any quota left
+        // reads at most 99, so it never counts as exhausted (a pane's reset).
+        ? Math.max(0, Math.min(remaining > 0 ? 99 : 100, Math.round((1 - remaining) * 100)))
         : null;
 
     let resetAtMs: number | null = null;

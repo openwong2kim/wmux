@@ -167,6 +167,9 @@ describe('agy screen rows', () => {
     const row = 'You have exhausted your quota on this model. Your quota will reset after 19h14m47s.';
     expect(scanner.feed(row)).toEqual({ resetsAt: NOW + ((19 * 60 + 14) * 60 + 47) * 1000, message: row });
     expect(parseUsageLimitReset('Your quota will reset after 0s.', NOW)).toBeNull();
+    // Fractional seconds count whole: "0.5s" is half a second, not nothing.
+    expect(parseUsageLimitReset('Your quota will reset after 0.5s.', NOW)).toBe(NOW + 500);
+    expect(parseUsageLimitReset('Your quota will reset after 1m2.25s.', NOW)).toBe(NOW + 62_250);
   });
 });
 
