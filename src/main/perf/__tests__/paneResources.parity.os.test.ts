@@ -39,7 +39,11 @@ const only = (snapshot: ProcSnapshot, pids: Set<number>): ProcSnapshot =>
 
 describe.runIf(native)('pane resources: native table parity with CIM', () => {
   let child: ChildProcess | undefined;
-  afterAll(() => { child?.kill(); });
+  let grandchild: number | undefined;
+  afterAll(() => {
+    child?.kill();
+    try { if (grandchild) process.kill(grandchild); } catch { /* already gone */ }
+  });
 
   it('reads the same rows and the same per-pane memory', async () => {
     // A pane stand-in: an idle node with an idle node child, so the tree has
@@ -51,7 +55,8 @@ describe.runIf(native)('pane resources: native table parity with CIM', () => {
     // Wait for the grandchild, then for both to finish starting up.
     await expect.poll(async () => {
       const snap = await snapshotProcessesNative();
-      return snap ? [...snap.values()].some((r) => r.ppid === root) : false;
+      grandchild = snap ? [...snap].find(([, r]) => r.ppid === root)?.[0] : undefined;
+      return grandchild !== undefined;
     }, { timeout: 15_000 }).toBe(true);
     await deliberateSleep(2_000, 'a just-started node keeps faulting pages in; let both settle before reading');
 

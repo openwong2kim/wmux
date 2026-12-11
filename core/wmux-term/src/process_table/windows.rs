@@ -1032,11 +1032,13 @@ mod tests {
 
     /// The working set the kernel list gives this process is the one
     /// GetProcessMemoryInfo reads, in both modes. A wrong offset would read a
-    /// neighbouring field (the peak, a virtual size, a pool usage), which is
-    /// non-zero too: hence a comparison, not a `> 0` check. The two reads are
-    /// moments apart, and the test's own allocations move the working set by
-    /// a few pages; a quarter (or 8 MiB) leaves room for that, and none for a
-    /// virtual size gigabytes away.
+    /// neighbouring field (a virtual size, a pool usage), which is non-zero
+    /// too: hence a comparison, not a `> 0` check. The two reads are moments
+    /// apart, and the test's own allocations move the working set by a few
+    /// pages; a quarter (or 8 MiB) leaves room for that, and none for a
+    /// virtual size gigabytes away. The peak working set, next to it, can be
+    /// as close as the current one: `the_record_offsets_match_the_declared_layout`
+    /// tells those two apart.
     #[cfg(target_pointer_width = "64")]
     #[test]
     fn the_own_working_set_agrees_with_get_process_memory_info() {
