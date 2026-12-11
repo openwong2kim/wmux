@@ -223,6 +223,38 @@ describe('HeldDeliveryStore', () => {
     expect(s.attempt('h1')).toEqual({ ok: true });
   });
 
+  it("wmux's own /clear landing between the paste mark and a settle is taken by the settle, so the copy reads same across an app restart and is typed once", () => {
+    const { w, make, rec } = world();
+    const s = make();
+    w.starts.set('pty-1', { seq: 3, at: w.t });
+    s.put(rec('h1', { opts: { newTask: true, taskId: 't1', senderTaskIds: ['t1'] } }));
+    expect(s.attempt('h1')).toEqual({ ok: true });
+    // The fresh-context step's /clear, then the paste refused with nothing written.
+    w.starts.set('pty-1', { seq: 4, at: w.t + 1_000 });
+    expect(s.settle('h1', 'user_typing', { taskId: 't1', senderTaskIds: ['t1'] })).toEqual({ ok: true });
+    // The app restarts: a new main reads the copies of the same daemon run.
+    const restarted = make();
+    expect(restarted.list().entries).toMatchObject([{ id: 'h1', identity: 'same', opts: { taskId: 't1' } }]);
+    expect(restarted.list().entries[0]).not.toHaveProperty('attemptedAt');
+    expect(restarted.list().entries[0].opts).not.toHaveProperty('newTask');
+    expect(restarted.attempt('h1')).toEqual({ ok: true });
+    expect(restarted.remove({ id: 'h1' })).toBe(1);
+    expect(make().list().entries).toEqual([]);
+  });
+
+  it("removes the writer's kept copies of this file after a write, and no other file's", () => {
+    const { make, rec } = world();
+    const s = make();
+    s.put(rec('h1'));
+    fs.mkdirSync(path.join(dir, 'corrupted'), { recursive: true });
+    const mine = [path.join(dir, 'corrupted', `${HELD_DELIVERIES_FILE}.1.bak`), path.join(dir, `${HELD_DELIVERIES_FILE}.kept-1`)];
+    const other = path.join(dir, 'corrupted', 'outbox.json.1.bak');
+    for (const f of [...mine, other]) fs.writeFileSync(f, 'old text');
+    expect(s.remove({ id: 'h1' })).toBe(1);
+    for (const f of mine) expect(fs.existsSync(f)).toBe(false);
+    expect(fs.existsSync(other)).toBe(true);
+  });
+
   it('a user /clear while the app was down (no settle since) still reads changed on restore', () => {
     const { w, make, rec } = world();
     const s = make();

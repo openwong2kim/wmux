@@ -8424,9 +8424,11 @@ function registerRpcHandlers(
           const meta = a2aTaskService?.getTask(taskId)?.metadata;
           if (!meta) return undefined;
           const fromPaneId = meta.from?.paneId;
+          const fromSurfaceId = meta.from?.surfaceId;
           const toName = meta.to?.displayName;
           return {
             ...(typeof fromPaneId === 'string' && fromPaneId.length > 0 && fromPaneId.length <= 256 ? { fromPaneId } : {}),
+            ...(typeof fromSurfaceId === 'string' && fromSurfaceId.length > 0 && fromSurfaceId.length <= 256 ? { fromSurfaceId } : {}),
             ...(typeof toName === 'string' && toName.length > 0 ? { toName: toName.slice(0, HELD_NAME_MAX) } : {}),
           };
         },

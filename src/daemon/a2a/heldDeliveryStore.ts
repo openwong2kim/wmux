@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteJSONSync } from '../util/atomicWrite';
+import { keptCopiesOf } from '../util/atomicWrite/quarantine';
 import { isPlainObject, loadStore, type StoreLog } from '../a2aRemote/storeFile';
 import {
   HELD_LIST_PAGE_MAX_CHARS,
@@ -81,7 +82,7 @@ export interface HeldDeliveryStoreOptions {
   /** The task's state in the daemon's task rows. */
   taskState: (taskId: string) => HeldTaskState;
   /** The task's sender pane and receiver name, from its row. */
-  taskSides?: (taskId: string) => { fromPaneId?: string; toName?: string } | undefined;
+  taskSides?: (taskId: string) => { fromPaneId?: string; fromSurfaceId?: string; toName?: string } | undefined;
   /** The panes the task pins, if any. */
   taskPins?: (taskId: string) => HeldTaskPins | undefined;
   /** The pane session's incarnation while it is live (attached or detached); undefined when gone. */
@@ -153,6 +154,7 @@ export class HeldDeliveryStore {
           ...next,
           storedAt: prior.storedAt,
           ...(next.fromPaneId ?? prior.fromPaneId ? { fromPaneId: next.fromPaneId ?? prior.fromPaneId } : {}),
+          ...(next.fromSurfaceId ?? prior.fromSurfaceId ? { fromSurfaceId: next.fromSurfaceId ?? prior.fromSurfaceId } : {}),
           ...(next.toName ?? prior.toName ? { toName: next.toName ?? prior.toName } : {}),
         } : e));
       }) ? { ok: true } : { ok: false, reason: 'unavailable' };
@@ -236,8 +238,9 @@ export class HeldDeliveryStore {
       // (a new task's row may have landed after the copy was made).
       const sides = e.fromPaneId && e.toName ? undefined : this.opts.taskSides?.(e.taskId);
       const fromPaneId = e.fromPaneId ?? sides?.fromPaneId;
+      const fromSurfaceId = e.fromPaneId ? e.fromSurfaceId : sides?.fromSurfaceId;
       const toName = e.toName ?? sides?.toName;
-      const shown: HeldDeliveryListEntry = { ...copyRecord(e), ...(fromPaneId ? { fromPaneId } : {}), ...(toName ? { toName } : {}), ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}), identity: this.identityOf(e), ...(pin && (pin.paneIds.length > 0 || pin.ptyIds.length > 0) ? { pin } : {}) };
+      const shown: HeldDeliveryListEntry = { ...copyRecord(e), ...(fromPaneId ? { fromPaneId } : {}), ...(fromSurfaceId ? { fromSurfaceId } : {}), ...(toName ? { toName } : {}), ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}), identity: this.identityOf(e), ...(pin && (pin.paneIds.length > 0 || pin.ptyIds.length > 0) ? { pin } : {}) };
       const size = JSON.stringify(shown).length + 1;
       if (out.length > 0 && chars + size > maxChars) return { entries: out, next: last };
       out.push(shown);
@@ -308,6 +311,9 @@ export class HeldDeliveryStore {
     // No older generation stays on disk: a removed or typed text leaves it.
     this.unlinkQuietly(`${this.filePath}.bak`);
     for (const name of this.corruptCopies()) this.unlinkQuietly(path.join(this.opts.dir, name));
+    // Nor the copies the writer keeps of a primary it could not judge good
+    // (`corrupted/held-deliveries.json.<ts>.bak`, `.kept-<ts>`): this file's only.
+    for (const kept of keptCopiesOf(this.filePath)) this.unlinkQuietly(kept);
   }
 
   private corruptCopies(): string[] {
@@ -382,6 +388,7 @@ function copyRecord(r: HeldDeliveryRecord): HeldDeliveryRecord {
     storedAt: r.storedAt,
     reason: r.reason,
     ...(r.fromPaneId ? { fromPaneId: r.fromPaneId } : {}),
+    ...(r.fromSurfaceId ? { fromSurfaceId: r.fromSurfaceId } : {}),
     ...(r.toName ? { toName: r.toName } : {}),
   };
 }
@@ -404,8 +411,9 @@ export function parseHeldOpts(v: unknown): HeldDeliveryOpts | null {
 /** Validate one held record (wire or file); null when malformed. */
 export function parseHeldRecord(v: unknown): HeldDeliveryRecord | null {
   if (!isPlainObject(v)) return null;
-  const { id, taskId, ptyId, text, agent, opts, agentName, incarnationId, sessionStartAt, storedAt, reason, fromPaneId, toName } = v;
+  const { id, taskId, ptyId, text, agent, opts, agentName, incarnationId, sessionStartAt, storedAt, reason, fromPaneId, fromSurfaceId, toName } = v;
   if (fromPaneId !== undefined && !isId(fromPaneId)) return null;
+  if (fromSurfaceId !== undefined && !isId(fromSurfaceId)) return null;
   if (toName !== undefined && (typeof toName !== 'string' || toName.length === 0 || toName.length > HELD_NAME_MAX)) return null;
   if (!isId(id) || !isId(taskId) || !isId(ptyId) || typeof text !== 'string' || text.length === 0) return null;
   if (agent !== null && typeof agent !== 'string') return null;
@@ -417,6 +425,7 @@ export function parseHeldRecord(v: unknown): HeldDeliveryRecord | null {
   return copyRecord({
     id, taskId, ptyId, text, agent, opts: parsedOpts, agentName, incarnationId, sessionStartAt, storedAt, reason,
     ...(typeof fromPaneId === 'string' ? { fromPaneId } : {}),
+    ...(typeof fromSurfaceId === 'string' ? { fromSurfaceId } : {}),
     ...(typeof toName === 'string' ? { toName } : {}),
   });
 }

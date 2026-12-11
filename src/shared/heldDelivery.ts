@@ -50,7 +50,10 @@ export const HELD_RPC_TIMEOUT_MS = 1_000;
 export const A2A_HELD_RPC = Object.freeze({
   /** `HeldDeliveryRecord & { attemptedAt? }` → `HeldDeliveryPutResult`: keep a copy (an upsert by `id`, re-stamped each time; a paste mark is never cleared by it). */
   put: 'a2a.held.put',
-  /** `{ id }` → `HeldDeliveryMarkResult`: a paste of it starts now. */
+  /** `{ id }` → `HeldDeliveryMarkResult`: a paste of it starts now. When the
+   *  pane no longer runs the stamped agent (identity not `same`, `unknown`
+   *  included) the copy is removed and `{ ok: false, reason: 'agent-changed' }`
+   *  answered: nothing may be pasted and the copy cannot be tried again. */
   attempt: 'a2a.held.attempt',
   /** `{ id, reason, opts? }` → `HeldDeliveryMarkResult`: refused with nothing pasted; it may be tried again. */
   settle: 'a2a.held.settle',
@@ -83,6 +86,8 @@ export interface HeldDeliveryRecord {
   /** The task's sender pane (`metadata.from.paneId`), read from the task row
    *  once it was there: the pane that shows the "Waiting for" chip. */
   fromPaneId?: string;
+  /** The task's sender tab (`metadata.from.surfaceId`), when the row names it. */
+  fromSurfaceId?: string;
   /** The receiver's display name (`metadata.to.displayName`), from the task row. */
   toName?: string;
 }
@@ -140,6 +145,8 @@ export interface HeldDeliveryCount {
   count: number;
   /** The task's sender pane, when known: it shows the "Waiting for" chip. */
   fromPaneId?: string;
+  /** The sender tab in that pane, when known: only it shows the chip. */
+  fromSurfaceId?: string;
   /** The receiver's display name, when known. */
   toName?: string;
 }
