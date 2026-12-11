@@ -12,7 +12,8 @@ export function useHeldDeliveryBridge(): void {
     // A push that lands while a list() is out is newer than that list.
     let seq = 0;
     const hydrate = () => {
-      const begin = seq;
+      // A newer list or push supersedes this one.
+      const begin = ++seq;
       void api.list().then((counts) => {
         if (seq === begin) useStore.getState().setHeldDeliveries(Array.isArray(counts) ? counts : []);
       }).catch(() => { /* best-effort — the next daemon:connected retries */ });
@@ -24,6 +25,8 @@ export function useHeldDeliveryBridge(): void {
       useStore.getState().setHeldDeliveries(Array.isArray(counts) ? counts : []);
     });
     return () => {
+      // A list still out must not land after unmount.
+      seq++;
       offConnected?.();
       offChanged();
     };

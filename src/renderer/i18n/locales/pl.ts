@@ -2166,6 +2166,7 @@ export const pl = {
   'held.titleHere': "Wiadomości czekające na wpisanie tutaj: {count}. wmux wpisze je, gdy agent będzie mógł je przyjąć.",
   'held.titleHereOne': "1 wiadomość czeka na wpisanie tutaj. wmux wpisze ją, gdy agent będzie mógł ją przyjąć.",
   'held.titleSent': "Czeka na {name}",
+  'held.titleSentUnnamed': "Czeka na drugi panel",
   'paneTree.label': "Wstrzymany",
   'paneTree.labelSize': "Wstrzymany · {size}",
   'paneTree.openCard': "Otwórz kartę wstrzymania",

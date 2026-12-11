@@ -1209,6 +1209,7 @@ export const zh = {
   'held.titleHere': "{count} 条消息等待在此输入；代理可以接收时 wmux 会输入。",
   'held.titleHereOne': "1 条消息等待在此输入；代理可以接收时 wmux 会输入。",
   'held.titleSent': "等待 {name}",
+  'held.titleSentUnnamed': "等待另一个窗格",
   'paneTree.label': "已暂停",
   'paneTree.labelSize': "已暂停 · {size}",
   'paneTree.openCard': "打开暂停卡片",

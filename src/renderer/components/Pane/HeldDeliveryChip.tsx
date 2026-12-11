@@ -6,6 +6,7 @@
 // not a control.
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
+import { findSurfaceByPtyId } from '../../utils/paneTraversal';
 
 export default function HeldDeliveryChip({ ptyId, paneId }: {
   ptyId: string | undefined;
@@ -13,18 +14,28 @@ export default function HeldDeliveryChip({ ptyId, paneId }: {
 }) {
   const t = useT();
   const here = useStore((s) => (ptyId ? s.heldDeliveries.reduce((n, c) => (c.ptyId === ptyId ? n + c.count : n), 0) : 0));
-  // Held for another pane on a task this pane sent (its task pins this pane as the sender).
+  // Held for the task's other side on a task this pane sent (its task pins
+  // this pane as the sender, and the held entry is for the receiving pane).
   const sent = useStore((s) => {
     let count = 0;
+    let unnamed = false;
     const names: string[] = [];
     for (const c of s.heldDeliveries) {
       const meta = s.a2aTasks[c.taskId]?.metadata;
-      if (!meta || meta.from?.paneId !== paneId || c.ptyId === ptyId) continue;
+      if (!meta || meta.from?.paneId !== paneId) continue;
+      let heldPane: string | undefined;
+      for (const ws of s.workspaces) {
+        heldPane = findSurfaceByPtyId(ws.rootPane, c.ptyId)?.paneId;
+        if (heldPane) break;
+      }
+      const toOther = meta.to?.ptyId ? c.ptyId === meta.to.ptyId : meta.to?.paneId ? heldPane === meta.to.paneId : heldPane !== undefined && heldPane !== paneId;
+      if (!toOther) continue;
       count += c.count;
-      const name = meta.to?.displayName || meta.to?.name;
-      if (name && !names.includes(name)) names.push(name);
+      const name = meta.to?.displayName;
+      if (!name) unnamed = true;
+      else if (!names.includes(name)) names.push(name);
     }
-    return count > 0 ? `${count}\u0000${names.join(', ')}` : '';
+    return count > 0 ? `${count}\u0000${unnamed ? '' : names.join(', ')}` : '';
   });
   if (here === 0 && !sent) return null;
   const [sentCount, sentNames] = sent.split('\u0000');
@@ -32,7 +43,7 @@ export default function HeldDeliveryChip({ ptyId, paneId }: {
   const label = t('held.label', { count });
   const title = here > 0
     ? (here === 1 ? t('held.titleHereOne') : t('held.titleHere', { count: here }))
-    : t('held.titleSent', { name: sentNames });
+    : sentNames ? t('held.titleSent', { name: sentNames }) : t('held.titleSentUnnamed');
   return (
     <span
       data-testid="held-deliveries-chip"

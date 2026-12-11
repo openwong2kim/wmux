@@ -5696,6 +5696,7 @@ export const ko = {
   'held.titleHere': "메시지 {count}개가 여기 입력되기를 기다립니다. 에이전트가 받을 수 있을 때 wmux가 입력합니다.",
   'held.titleHereOne': "메시지 1개가 여기 입력되기를 기다립니다. 에이전트가 받을 수 있을 때 wmux가 입력합니다.",
   'held.titleSent': "{name} 대기 중",
+  'held.titleSentUnnamed': "상대 패널 대기 중",
   'paneTree.label': "일시정지됨",
   'paneTree.labelSize': "일시정지됨 · {size}",
   'paneTree.openCard': "일시정지 카드 열기",
