@@ -88,7 +88,7 @@ const POSIX = { platform: 'linux', exists: () => false, home: '/home/me', ownerH
 describe('scrubEnv', () => {
   it('drops the parent pane identity and Claude session, then sets our suffix', () => {
     const env = scrubEnv({ PATH: '/bin', WMUX_PTY_ID: 'p', WMUX_DATA_SUFFIX: '', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' }, '-verify-a', POSIX);
-    expect(env).toEqual({ PATH: '/bin', CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+    expect(env).toEqual({ PATH: '/bin', CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_NO_PATH_REFRESH: '1', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
   });
 });
 
@@ -118,10 +118,10 @@ describe('scrubEnv: the owner\'s agent homes', () => {
     // A CODEX_HOME outside the sandbox is the owner's: pinned instead.
     expect(scrubEnv({ CODEX_HOME: '/home/me/.codex' }, '-verify-a', opts).CODEX_HOME).toBe('/tmp/sb/.wmux-verify-a/codex-home');
   });
-  it('on Windows, turns off the app\'s PATH refresh from the registry (it would bring the owner\'s PATH back); --env-file can turn it on', () => {
+  it('turns off the app\'s PATH refresh on every platform (it would bring the owner\'s PATH back); --env-file can turn it on', () => {
     const win = { platform: 'win32', exists: () => false, home: 'C:\\Users\\me', ownerHome: 'C:\\Users\\me' };
     expect(scrubEnv({}, '-verify-a', win).WMUX_NO_PATH_REFRESH).toBe('1');
-    expect(scrubEnv({}, '-verify-a', POSIX)).not.toHaveProperty('WMUX_NO_PATH_REFRESH');
+    expect(scrubEnv({}, '-verify-a', POSIX).WMUX_NO_PATH_REFRESH).toBe('1');
     expect(launchEnv({}, '-verify-a', { WMUX_NO_PATH_REFRESH: '0' }, win).env.WMUX_NO_PATH_REFRESH).toBe('0');
   });
 });
@@ -165,7 +165,7 @@ describe('launchEnv', () => {
     expect(launchEnv({}, '-verify-a', { WMUX_MCP_REGISTER_EXTERNAL: '1' }).refusal).toMatch(/WMUX_MCP_REGISTER_EXTERNAL/);
     expect(launchEnv({}, '-verify-a', { wmux_mcp_register_external: '0' }).refusal).toMatch(/WMUX_MCP_REGISTER_EXTERNAL/);
     // Inherited, it never reaches the instance either: the scrub drops WMUX_*.
-    expect(launchEnv({ WMUX_MCP_REGISTER_EXTERNAL: '1' }, '-verify-a', {}, POSIX).env).toEqual({ CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+    expect(launchEnv({ WMUX_MCP_REGISTER_EXTERNAL: '1' }, '-verify-a', {}, POSIX).env).toEqual({ CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_NO_PATH_REFRESH: '1', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
   });
 });
 
