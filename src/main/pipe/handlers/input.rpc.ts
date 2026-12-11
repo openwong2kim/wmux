@@ -3520,11 +3520,12 @@ export function registerInputRpc(
   const answered = <T extends { ok: boolean }>(res: unknown): T | null =>
     res && typeof res === 'object' && typeof (res as { ok?: unknown }).ok === 'boolean' ? (res as T) : null;
   const held: PendingDeliveryDaemon | undefined = getDaemonClient ? {
-    put: async (rec) => answered<HeldDeliveryPutResult>(await heldCall(A2A_HELD_RPC.put, { ...rec })) ?? { ok: false, reason: 'unavailable' },
+    put: async (rec, attemptedAt) => answered<HeldDeliveryPutResult>(await heldCall(A2A_HELD_RPC.put, { ...rec, ...(attemptedAt !== undefined ? { attemptedAt } : {}) })) ?? { ok: false, reason: 'unavailable' },
     attempt: async (id) => answered<HeldDeliveryMarkResult>(await heldCall(A2A_HELD_RPC.attempt, { id })) ?? { ok: false, reason: 'unavailable' },
     settle: async (id, reason, opts) => answered<HeldDeliveryMarkResult>(await heldCall(A2A_HELD_RPC.settle, { id, reason, opts: { ...opts } })) ?? { ok: false, reason: 'unavailable' },
     remove: async (id) => {
-      if (!answered(await heldCall(A2A_HELD_RPC.remove, { id }))) throw new Error('held deliveries: remove not answered');
+      const res = answered<{ ok: boolean; reason?: string }>(await heldCall(A2A_HELD_RPC.remove, { id }));
+      if (res?.ok !== true) throw new Error(`held deliveries: remove ${res ? `refused (${res.reason ?? 'no reason'})` : 'not answered'}`);
     },
     list: async (cursor) => {
       const res = answered<HeldDeliveryListResult>(await heldCall(A2A_HELD_RPC.list, cursor === undefined ? {} : { cursor }));
