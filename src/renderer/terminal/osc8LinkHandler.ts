@@ -66,12 +66,18 @@ export function isLoopbackHref(href: string): boolean {
  *
  * `openFile` opts in to `file:` links: they open a read-only tab in wmux, so
  * there is no confirmation. Without it only http(s) links exist at all.
+ *
+ * `clearSelection` drops the selection a Ctrl/Cmd+Shift+click extends, before
+ * the warning: copy-on-select is debounced, so waiting for Open would let it
+ * overwrite the clipboard, even on Cancel. With the warning off, `activate`
+ * runs at once and handles that itself.
  */
 export function createOsc8LinkHandler(
   activate: (event: MouseEvent, uri: string) => void,
   kind: LinkWarningKind,
   isAllowed: (href: string) => boolean = () => true,
   openFile?: (event: MouseEvent, uri: string) => void,
+  clearSelection?: () => void,
 ): ILinkHandler {
   return {
     allowNonHttpProtocols: openFile !== undefined,
@@ -95,6 +101,7 @@ export function createOsc8LinkHandler(
         activate(event, href);
         return;
       }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey) clearSelection?.();
       state.showLinkWarning({ href, kind, open: () => activate(event, href) });
     },
   };

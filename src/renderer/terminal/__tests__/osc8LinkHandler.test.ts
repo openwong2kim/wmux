@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Terminal, type ILink, type ILinkHandler, type ILinkProvider } from '@xterm/xterm';
 import { createOsc8LinkHandler, isLoopbackHref, normalizeOsc8Uri } from '../osc8LinkHandler';
 import { openTerminalUrl } from '../../utils/browserPaneActions';
 import { useStore } from '../../stores';
 import { getLeafPanes } from '../../../shared/paneUtils';
+import { readSourceText } from '../../../test-utils/sourceText';
 
 const terminals: Terminal[] = [];
 const openExternal = vi.fn();
@@ -283,5 +285,53 @@ describe('turning the link warning off', () => {
     click(handler, 'https://example.com/first');
     click(handler, 'https://example.com/second');
     expect(pending()?.href).toBe('https://example.com/first');
+  });
+});
+
+// Shift on a Ctrl/Cmd+Shift+click also extends xterm's selection. Opening used
+// to clear it at once; with the warning in between, the debounced copy-on-select
+// would overwrite the clipboard before the user answers, even with Cancel.
+describe('the selection a new-tab click leaves behind', () => {
+  const run = (init: MouseEventInit, uri = 'https://example.com/a') => {
+    const clearSelection = vi.fn();
+    createOsc8LinkHandler(vi.fn(), 'local', undefined, vi.fn(), clearSelection)
+      .activate(new MouseEvent('mouseup', init), uri, undefined as never);
+    return clearSelection;
+  };
+
+  it.each([
+    ['Ctrl', { ctrlKey: true, shiftKey: true }],
+    ['Cmd', { metaKey: true, shiftKey: true }],
+  ])('%s+Shift+click clears it before the warning is shown', (_name, init) => {
+    const warningWhenCleared: unknown[] = [];
+    const clearSelection = vi.fn(() => { warningWhenCleared.push(pending()); });
+    createOsc8LinkHandler(vi.fn(), 'local', undefined, undefined, clearSelection)
+      .activate(new MouseEvent('mouseup', init), 'https://example.com/a', undefined as never);
+    expect(clearSelection).toHaveBeenCalledTimes(1);
+    expect(warningWhenCleared).toEqual([null]);
+    expect(pending()).not.toBeNull();
+  });
+
+  it.each([
+    ['plain', {}],
+    ['Ctrl', { ctrlKey: true }],
+    ['Shift', { shiftKey: true }],
+    ['right Ctrl+Shift', { ctrlKey: true, shiftKey: true, button: 2 }],
+  ])('a %s click leaves it alone', (_name, init) => {
+    expect(run(init)).not.toHaveBeenCalled();
+  });
+
+  it('is left to the opener when the warning is off', () => {
+    useStore.setState({ linkWarningEnabled: false });
+    expect(run({ ctrlKey: true, shiftKey: true })).not.toHaveBeenCalled();
+  });
+
+  it.each(['file:///tmp/x.md', 'https://google.com@evil.com/'])('is left alone when no warning is shown: %s', (uri) => {
+    expect(run({ ctrlKey: true, shiftKey: true }, uri)).not.toHaveBeenCalled();
+  });
+
+  it('is wired to the local pane\'s terminal', () => {
+    const source = readSourceText(path.resolve(__dirname, '../../hooks/useTerminal.ts'));
+    expect(source).toMatch(/createOsc8LinkHandler\([^;]*\(\) => terminal\.clearSelection\(\),\s*\);/);
   });
 });
