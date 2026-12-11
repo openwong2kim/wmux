@@ -35,6 +35,7 @@ export const it = {
   'roster.unstashAction': 'Riporta nel layout',
   'roster.recoverAction': 'Riporta e ripristina',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Annulla',
   'common.undo': 'Annulla',
 
   // Pane
@@ -632,6 +633,15 @@ export const it = {
   // ─── Elemento area di lavoro: avviso confine del worktree dell'attività ───
   'workspace.cwdDeparted': "Il cwd del pannello è uscito dal confine del worktree dell'attività: {cwd}",
   'workspace.departed': 'uscito',
+  'settings.linkWarning': "Avvisa prima di aprire i link",
+  'settings.linkWarningDesc': "Chiedi conferma prima di aprire un link del terminale il cui testo può nascondere l’indirizzo. Include ssh in un terminale locale.",
+  'settings.remoteLinkWarning': "Avvisa prima di aprire i link di macchine remote",
+  'settings.remoteLinkWarningDesc': "Vale solo per i riquadri delle macchine remote di wmux. ssh in un terminale locale conta come locale.",
+  'linkWarning.title': "Aprire questo link?",
+  'linkWarning.body': "Questo link potrebbe essere pericoloso.",
+  'linkWarning.dontShowAgainLocal': "Non mostrare più per i terminali locali",
+  'linkWarning.dontShowAgainRemote': "Non mostrare più per i riquadri delle macchine remote",
+  'linkWarning.open': "Apri",
   'settings.plainDragSelect': "Seleziona il testo trascinando, anche se l'app usa il mouse",
   'settings.plainDragSelectDesc': "Un semplice trascinamento seleziona il testo anche nelle app che usano il mouse, come Codex; un clic arriva comunque all'app. Tieni premuto Maiusc (macOS) o Alt (Windows, Linux) mentre trascini per inviare il trascinamento all'app.",
   'pcRail.notChecked': "Non ancora controllato",

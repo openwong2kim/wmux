@@ -35,6 +35,7 @@ export const ru = {
   'roster.unstashAction': 'Вернуть в макет',
   'roster.recoverAction': 'Вернуть и восстановить',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Отмена',
   'common.undo': 'Отменить',
 
   // Pane
@@ -633,6 +634,15 @@ export const ru = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd панели вышел за границу worktree задачи: {cwd}',
   'workspace.departed': 'вне границ',
+  'settings.linkWarning': "Предупреждать перед открытием ссылок",
+  'settings.linkWarningDesc': "Спрашивать перед открытием ссылки в терминале, текст которой может скрывать адрес. Включая ssh в локальном терминале.",
+  'settings.remoteLinkWarning': "Предупреждать перед открытием ссылок с удалённых компьютеров",
+  'settings.remoteLinkWarningDesc': "Только для панелей удалённых компьютеров в wmux. ssh в локальном терминале считается локальным.",
+  'linkWarning.title': "Открыть эту ссылку?",
+  'linkWarning.body': "Эта ссылка может быть опасной.",
+  'linkWarning.dontShowAgainLocal': "Больше не показывать для локальных терминалов",
+  'linkWarning.dontShowAgainRemote': "Больше не показывать для панелей удалённых компьютеров",
+  'linkWarning.open': "Открыть",
   'settings.plainDragSelect': "Выделять текст перетаскиванием, даже если приложение использует мышь",
   'settings.plainDragSelectDesc': "Обычное перетаскивание выделяет текст даже в приложениях, которые используют мышь, например в Codex; щелчок по-прежнему передаётся приложению. Удерживайте Shift (macOS) или Alt (Windows, Linux) при перетаскивании, чтобы передать его приложению.",
   'pcRail.notChecked': "Ещё не проверено",

@@ -41,6 +41,7 @@ import FileTreePanel from '../FileTree/FileTreePanel';
 import ExecuteApprovalDialog from '../A2a/ExecuteApprovalDialog';
 import PermissionApprovalDialogContainer from '../Approval/PermissionApprovalDialogContainer';
 import CloseTabConfirm from '../Pane/CloseTabConfirm';
+import LinkWarningDialog from '../Terminal/LinkWarningDialog';
 import ScratchDropConfirm from '../Editor/ScratchDropConfirm';
 import { isWorkSurfaceType } from '../Pane/surfaceKinds';
 import { forgetAutoResumeClaims } from '../Pane/Pane';
@@ -464,6 +465,8 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     hiddenPaneRetentionEnabled: state.hiddenPaneRetentionEnabled,
     coldParkEnabled: state.coldParkEnabled,
     inlineImagesEnabled: state.inlineImagesEnabled,
+    linkWarningEnabled: state.linkWarningEnabled,
+    remoteLinkWarningEnabled: state.remoteLinkWarningEnabled,
     plainDragSelectEnabled: state.plainDragSelectEnabled,
     browserLightweightMode: state.browserLightweightMode,
     browserDiscardHidden: state.browserDiscardHidden,
@@ -2455,6 +2458,7 @@ export default function AppLayout() {
       {!inboxOwnsApprovals && <ExecuteApprovalDialog />}
       {!inboxOwnsApprovals && <PermissionApprovalDialogContainer />}
       <CloseTabConfirm />
+      <LinkWarningDialog />
       <ScratchDropConfirm />
       <ProjectConfigDialog />
       <WorkspacePrepDialog />
