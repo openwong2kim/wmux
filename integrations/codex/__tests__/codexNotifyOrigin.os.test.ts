@@ -11,6 +11,7 @@ import {
   classifyNotifierOrigin, isSharedServerArgv, claimsPaneIdentity, tokenizeCommandLine, parseProcEntry, parsePsEntry,
   parseHandedArgv, wslAgentProcessFromEnv,
 } from '../bin/wmux-codex-notify.mjs';
+import { ancestorChainWindows } from '../bin/wmux-codex-thread.mjs';
 
 describe('wslAgentProcessFromEnv (#1727)', () => {
   it('passes a report up to 8192 characters and drops a longer or empty one', () => {
@@ -18,6 +19,61 @@ describe('wslAgentProcessFromEnv (#1727)', () => {
     expect(wslAgentProcessFromEnv({ WMUX_WSL_AGENT_PROC: 'x'.repeat(8193) })).toBeUndefined();
     expect(wslAgentProcessFromEnv({ WMUX_WSL_AGENT_PROC: '' })).toBeUndefined();
     expect(wslAgentProcessFromEnv({})).toBeUndefined();
+  });
+});
+
+// The Windows walk asks the native helper beside the thread module first and
+// starts PowerShell only when that helper is missing or does not answer.
+describe('ancestorChainWindows: native helper first, PowerShell after', () => {
+  const NATIVE = path.join(__dirname, '..', 'bin', 'wmux-codex-native.exe');
+  const LINES = 'Lnode "C:\\h\\wmux-codex-notify.mjs" {}\r\nL"C:\\codex.exe" app-server\r\n';
+  const CHAIN = [['node', 'C:\\h\\wmux-codex-notify.mjs', '{}'], ['C:\\codex.exe', 'app-server']];
+  type Call = { file: string; args: string[]; timeout: number };
+  function runner(answer: (file: string) => string) {
+    const calls: Call[] = [];
+    const run = (file: string, args: string[], options: { timeout: number }) => {
+      calls.push({ file, args, timeout: options.timeout });
+      return answer(file);
+    };
+    return { calls, run };
+  }
+  const fail = (code: string, stdout?: string) => Object.assign(new Error(code), { code, stdout });
+
+  it('uses the native helper when it is installed and answers', () => {
+    const { calls, run } = runner(() => LINES);
+    expect(ancestorChainWindows(1234, 900, run, (p: string) => p === NATIVE)).toEqual(CHAIN);
+    expect(calls).toEqual([{ file: NATIVE, args: ['codex', '--origin-chain', '1234'], timeout: 900 }]);
+  });
+
+  it('starts PowerShell when the helper is missing, fails, or prints no ancestor', () => {
+    const answers: Array<(file: string) => string> = [
+      () => { throw fail('ENOENT'); },
+      (file) => { if (file === NATIVE) throw Object.assign(new Error('exit 1'), { status: 1 }); return LINES; },
+      (file) => (file === NATIVE ? '' : LINES),
+    ];
+    const missing = runner(() => LINES);
+    expect(ancestorChainWindows(1234, 900, missing.run, () => false)).toEqual(CHAIN);
+    expect(missing.calls.map(c => path.basename(c.file))).toEqual(['powershell.exe']);
+    for (const answer of answers.slice(1)) {
+      const { calls, run } = runner(answer);
+      expect(ancestorChainWindows(1234, 900, run, () => true)).toEqual(CHAIN);
+      expect(calls.map(c => path.basename(c.file))).toEqual(['wmux-codex-native.exe', 'powershell.exe']);
+      expect(calls[1].timeout).toBeGreaterThan(0);
+      expect(calls[1].timeout).toBeLessThanOrEqual(900);
+    }
+    // A spawn error falls back too.
+    const spawnError = runner((file) => { if (file === NATIVE) throw fail('ENOENT'); return LINES; });
+    expect(ancestorChainWindows(1234, 900, spawnError.run, () => true)).toEqual(CHAIN);
+    expect(spawnError.calls).toHaveLength(2);
+  });
+
+  it('keeps what a timed-out helper printed and does not start PowerShell', () => {
+    const { calls, run } = runner(() => { throw fail('ETIMEDOUT', 'Lnode wmux-codex-notify.mjs\r\n'); });
+    let thrown: any;
+    try { ancestorChainWindows(1234, 900, run, () => true); } catch (error) { thrown = error; }
+    expect(thrown?.code).toBe('ETIMEDOUT');
+    expect(thrown.chain).toEqual([['node', 'wmux-codex-notify.mjs']]);
+    expect(calls).toHaveLength(1);
   });
 });
 
