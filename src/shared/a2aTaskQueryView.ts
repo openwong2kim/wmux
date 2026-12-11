@@ -156,7 +156,27 @@ const HELD_UNITS_MAX = 20;
  */
 function reasonOf(status: Rec): string | undefined {
   if (status.state !== 'failed' && status.state !== 'canceled') return undefined;
-  const raw = isRec(status.evidence) ? str(status.evidence.summary) : undefined;
+  return oneLine(isRec(status.evidence) ? str(status.evidence.summary) : undefined);
+}
+
+/** A task the task supervisor canceled: its workspace, and its reason (one bounded line, kept under `untrusted`). */
+function actedByOf(status: Rec): { workspaceId: string; reason?: string } | undefined {
+  const by = isRec(status.actedBy) ? status.actedBy : undefined;
+  const workspaceId = by ? str(by.workspaceId) : undefined;
+  if (!by || !workspaceId) return undefined;
+  const reason = oneLine(str(by.reason));
+  return { workspaceId, ...(reason ? { reason } : {}) };
+}
+
+/** Words of another side on a summary row: a failure or cancel reason, a supervisor's reason. */
+function untrustedOf(status: Rec): Rec {
+  const reason = reasonOf(status);
+  const supervisorReason = actedByOf(status)?.reason;
+  if (!reason && !supervisorReason) return {};
+  return { untrusted: { ...(reason ? { reason } : {}), ...(supervisorReason ? { supervisorReason } : {}) } };
+}
+
+function oneLine(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   const line = raw.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
   if (!line) return undefined;
@@ -255,7 +275,9 @@ export function summarizeTask(task: Rec): Rec {
     // A remote task: its messages held here, or dropped after their hold expired.
     ...(isRec(meta.remote) && heldUnitsOf(meta.remote).length > 0 ? { heldUnits: heldUnitsOf(meta.remote) } : {}),
     // Why it failed or was canceled, apart from this side's own words.
-    ...(reasonOf(status) ? { untrusted: { reason: reasonOf(status) } } : {}),
+    ...untrustedOf(status),
+    // Canceled by the task supervisor: which workspace (its reason is under `untrusted`).
+    ...(actedByOf(status) ? { actedBy: { workspaceId: actedByOf(status)?.workspaceId } } : {}),
     ...(last !== undefined && {
       lastMessage: {
         ...(isRec(last) && str(last.role) !== undefined && { role: last.role }),

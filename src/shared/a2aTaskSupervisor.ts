@@ -54,18 +54,6 @@ export type TaskSupervisorSetResult =
 /** The daemon's refusal once the stamped grant is no longer the one it holds; a bulk cancel stops on it. */
 export const TASK_SUPERVISOR_REVOKED = 'the task supervisor permission was removed';
 
-/**
- * Fields main stamps on a supervisor call to the daemon. `grantEpoch` is the
- * epoch of main's grant; the daemon refuses unless it equals the one it holds.
- */
-export interface A2aSupervisorStamp {
-  asSupervisor: true;
-  /** The supervisor workspace, as main verified the calling pane. */
-  workspaceId: string;
-  callerPaneId: string;
-  grantEpoch: number;
-}
-
 export const TASK_SUPERVISOR_WORKSPACE_ID_MAX = 256;
 export const TASK_SUPERVISOR_REASON_MAX = 500;
 

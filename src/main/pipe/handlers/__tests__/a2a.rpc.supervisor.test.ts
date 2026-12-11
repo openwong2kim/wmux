@@ -143,6 +143,12 @@ describe('supervisor cancel', () => {
     expect(delivered.map((r) => r.text)).toEqual(['Planner canceled 1 task (Docs 1): "superseded by #12"']);
   });
 
+  it('the task\'s own parties see who canceled it, with the reason kept apart as untrusted words', async () => {
+    await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'superseded' });
+    const res = await query({ workspaceId: 'ws-a', view: 'page' }, { origin: 'local', callerPtyId: 'pty-ws-a', workspaceClaim: { kind: 'bound', workspaceId: 'ws-a', ptyId: 'pty-ws-a' } }) as { tasks: Array<Record<string, unknown>> };
+    expect(res.tasks.find((t) => t.id === 't-ab')).toMatchObject({ state: 'canceled', actedBy: { workspaceId: 'ws-sup' }, untrusted: { supervisorReason: 'superseded' } });
+  });
+
   it('a bulk cancel across named workspaces makes exactly one record, and refuses ids outside them', async () => {
     const res = await cancel({ asSupervisor: true, taskIds: ['t-ab', 't-ca', 't-cd'], workspaceIds: ['ws-a'], reason: 'sprint closed' });
     expect(res).toMatchObject({
@@ -259,22 +265,39 @@ describe('who may act as the supervisor', () => {
     expect(supervisorCancels()).toHaveLength(0);
   });
 
-  it('an unverifiable pane fails closed; a peer-pid-verified pane is taken', async () => {
+  it('an advisory pane id alone fails closed; a peer-pid-verified pane is taken', async () => {
     const advisory: RpcContext = { origin: 'local', callerPtyId: 'pty-ws-sup' };
     expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r', senderPtyId: 'pty-ws-sup' }, advisory)).toMatchObject({ error: expect.stringMatching(/could not trace this process/) });
-    for (const ctx of [{ origin: 'local', operator: true }, { origin: 'local', firstParty: true }, { origin: 'local', commanderWorkspace: 'ws-sup' }, { origin: 'local', fencedWorker: true }, { origin: 'local', workspaceClaim: { kind: 'stale' } }] as RpcContext[]) {
-      expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' }, ctx)).toMatchObject({ error: expect.stringMatching(/as the task supervisor/) });
-    }
     expect(supervisorCancels()).toHaveLength(0);
-    setPaneOfPeer(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
-    expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' }, advisory)).toMatchObject({ ok: true });
+    try {
+      setPaneOfPeer(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
+      expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' }, advisory)).toMatchObject({ ok: true });
+    } finally {
+      setPaneOfPeer(null);
+    }
   });
 
-  it('on Windows only a bound claim is taken', async () => {
+  it('the operator lane, main itself, plugin hosts, bots, commander tokens, fenced workers, stale claims and non-local callers are refused even with a verified pane', async () => {
     const peer = vi.fn(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
-    expect(await a2aSupervisorCaller('m', {}, { origin: 'local' }, { paneOfPeer: peer, platform: 'win32' })).toMatchObject({ ok: false, error: expect.stringMatching(/not available on Windows/) });
+    const lanes: Array<Partial<RpcContext>> = [
+      { operator: true }, { firstParty: true }, { hostedWorkspace: 'ws-sup' }, { bot: {} as RpcContext['bot'] },
+      { commanderWorkspace: 'ws-sup' }, { fencedWorker: true }, { origin: 'remote' },
+    ];
+    for (const lane of lanes) {
+      const res = await a2aSupervisorCaller('m', {}, { ...supCtx, ...lane } as RpcContext, { paneOfPeer: peer, platform: 'darwin' });
+      expect(res).toEqual({ ok: false, error: 'm: as the task supervisor, only an agent pane may call' });
+    }
+    expect(await a2aSupervisorCaller('m', {}, { origin: 'local', workspaceClaim: { kind: 'stale' } }, { paneOfPeer: peer, platform: 'darwin' }))
+      .toEqual({ ok: false, error: 'm: as the task supervisor, the workspace you claimed is gone' });
     expect(peer).not.toHaveBeenCalled();
-    expect(await a2aSupervisorCaller('m', {}, supCtx, { paneOfPeer: peer, platform: 'win32' })).toEqual({ ok: true, workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' });
+  });
+
+  it('Windows fails closed, a bound claim included (its pid is taken as sent there)', async () => {
+    const peer = vi.fn(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
+    for (const ctx of [{ origin: 'local' } as RpcContext, supCtx]) {
+      expect(await a2aSupervisorCaller('m', {}, ctx, { paneOfPeer: peer, platform: 'win32' })).toMatchObject({ ok: false, error: expect.stringMatching(/not available on Windows/) });
+    }
+    expect(peer).not.toHaveBeenCalled();
   });
 
   it('other methods do not take as_supervisor', async () => {

@@ -74,7 +74,8 @@ export type A2aSupervisorCaller =
  * a pane claim main bound, or the pane main's own walk finds from the
  * connection's peer pid. Advisory pty ids never decide it, and a
  * `senderPtyId` that differs from the envelope's is refused. Every other kind
- * of caller is refused, as is a platform where the pane cannot be verified.
+ * of caller is refused, and so is Windows, where no peer pid is read and a
+ * pane claim is minted from a pid taken as sent (peerPidShadow.checkClaim).
  */
 export async function a2aSupervisorCaller(
   method: string,
@@ -86,7 +87,8 @@ export async function a2aSupervisorCaller(
   },
 ): Promise<A2aSupervisorCaller> {
   const refuse = (why: string): A2aSupervisorCaller => ({ ok: false, error: `${method}: as the task supervisor, ${why}` });
-  if (!ctx || ctx.operator === true || ctx.firstParty === true || isHostedCaller(ctx) || ctx.bot || ctx.commanderWorkspace || ctx.fencedWorker) {
+  if ((deps.platform ?? process.platform) === 'win32') return refuse('not available on Windows yet: wmux can\'t verify which pane asked');
+  if (!ctx || ctx.origin !== 'local' || ctx.operator === true || ctx.firstParty === true || isHostedCaller(ctx) || ctx.bot || ctx.commanderWorkspace || ctx.fencedWorker) {
     return refuse('only an agent pane may call');
   }
   if (ctx.workspaceClaim?.kind === 'stale') return refuse('the workspace you claimed is gone');
@@ -96,8 +98,6 @@ export async function a2aSupervisorCaller(
   const claim = ctx.workspaceClaim;
   if (claim?.kind === 'bound' && claim.ptyId && !claim.browserOnly) {
     pane = { workspaceId: claim.workspaceId, ptyId: claim.ptyId };
-  } else if ((deps.platform ?? process.platform) === 'win32') {
-    return refuse('not available on Windows yet: wmux can\'t verify which pane asked');
   } else {
     pane = await deps.paneOfPeer(ctx).catch(() => null);
     if (!pane) return refuse('wmux could not trace this process to a wmux pane; run it from a wmux pane terminal');
