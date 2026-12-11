@@ -137,11 +137,25 @@ export class FirewallFixer {
   /** The daemon's program is main's, or the copy of it this build stages
    *  (case-insensitive on Windows). */
   private isSelf(exe: string): boolean {
-    const win = (this.deps.platform ?? process.platform) === 'win32';
-    const same = (a: string, b: string) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
-    if (same(exe, this.deps.selfExe())) return true;
+    const self = this.deps.selfExe();
     const staged = this.deps.stagedExe?.() ?? null;
-    return staged !== null && same(exe, staged);
+    return this.same(exe, self) || (staged !== null && this.same(exe, staged));
+  }
+
+  /** The program of the install's other layout (#3025): the staged copy when
+   *  the daemon runs main's own program, main's own when it runs the copy. */
+  private otherLayout(exe: string): string | null {
+    const self = this.deps.selfExe();
+    const staged = this.deps.stagedExe?.() ?? null;
+    if (staged === null) return null;
+    if (this.same(exe, self)) return staged;
+    if (this.same(exe, staged)) return self;
+    return null;
+  }
+
+  private same(a: string, b: string): boolean {
+    const win = (this.deps.platform ?? process.platform) === 'win32';
+    return win ? a.toLowerCase() === b.toLowerCase() : a === b;
   }
 
   private async run(listener: FirewallListener, action: 'fix' | 'remove'): Promise<FirewallActionResult> {
@@ -175,12 +189,15 @@ export class FirewallFixer {
       const scope = this.deps.scope();
       const ids = firewallRuleIds(listener, target.exe, scope);
       if (shown.ruleIds?.allow !== ids.allow || shown.ruleIds?.pubblock !== ids.pubblock) return refused('changed');
+      // A staging that failed on one start and worked on another leaves the
+      // other layout's pair too; both scripts take it away (#3025).
+      const otherLayoutExe = this.otherLayout(target.exe);
       let script: string;
       try {
         script =
           action === 'fix'
-            ? buildFixScript({ listener, port: target.port, exe: shown.exe, reportedExe: target.exe, tailnet: target.tailnet, scope, facts: this.deps.facts })
-            : buildRemoveScript({ listener, exe: shown.exe, reportedExe: target.exe, scope, facts: this.deps.facts });
+            ? buildFixScript({ listener, port: target.port, exe: shown.exe, reportedExe: target.exe, tailnet: target.tailnet, scope, facts: this.deps.facts, otherLayoutExe })
+            : buildRemoveScript({ listener, exe: shown.exe, reportedExe: target.exe, scope, facts: this.deps.facts, otherLayoutExe });
       } catch (err) {
         if (err instanceof FirewallInputError) return refused(err.reason === 'bad-input' ? 'changed' : err.reason);
         throw err;

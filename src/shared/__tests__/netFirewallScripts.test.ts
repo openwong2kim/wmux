@@ -20,6 +20,8 @@ import {
 import type { FirewallListener } from '../netFirewall';
 
 const EXE = 'C:\\Users\\me\\AppData\\Local\\wmux\\app-4.10.0\\wmux.exe';
+/** The same install's daemon, run from its staged copy (#2922). */
+const STAGED = 'C:\\Users\\me\\.wmux\\daemon-runtime\\4.10.0-1793650000123\\wmux.exe';
 const SCOPE: RuleScope = { dataSuffix: '', user: 'DESK\\me', group: 'wmux' };
 const facts: PathFacts = { exists: () => true, onLocalFixedDrive: () => true };
 
@@ -46,6 +48,8 @@ const ALL_SCRIPTS = (): Array<[string, string]> => {
   for (const listener of ['a2a', 'web', 'lanlink'] as FirewallListener[]) {
     for (const tailnet of [false, true]) out.push([`fix ${listener} tailnet=${tailnet}`, fix({ listener, tailnet })]);
     out.push([`remove ${listener}`, buildRemoveScript({ listener, exe: EXE, reportedExe: EXE, scope: SCOPE, facts })]);
+    out.push([`fix ${listener} other layout`, fix({ listener, otherLayoutExe: STAGED })]);
+    out.push([`remove ${listener} other layout`, buildRemoveScript({ listener, exe: STAGED, reportedExe: STAGED, scope: SCOPE, facts, otherLayoutExe: EXE })]);
     out.push([
       `probe ${listener}`,
       buildProbeScript({ exe: EXE, port: 45660, ips: ['192.168.1.10', '100.88.120.107'], ruleIds: firewallRuleIds(listener, EXE, SCOPE), legacyScan: listener === 'lanlink' }),
@@ -146,6 +150,50 @@ describe('every script', () => {
       "$ErrorActionPreference='Stop'; try { Import-Module -Name (Join-Path $PSHOME 'Modules\\NetSecurity\\NetSecurity.psd1') -ErrorAction Stop; " +
         `NetSecurity\\Remove-NetFirewallRule -Name '${ids.allow}','${ids.pubblock}' -ErrorAction SilentlyContinue } catch { exit 10 }; exit 0`,
     );
+  });
+});
+
+describe('the install\'s other layout (#3025)', () => {
+  const own = firewallRuleIds('a2a', EXE, SCOPE);
+  const staged = firewallRuleIds('a2a', STAGED, SCOPE);
+  const byName = (ids: { allow: string; pubblock: string }) =>
+    `NetSecurity\\Remove-NetFirewallRule -Name '${ids.allow}','${ids.pubblock}' -ErrorAction SilentlyContinue`;
+
+  it('the two layouts hash different roots, so they would leave two pairs', () => {
+    expect(staged.base).not.toBe(own.base);
+  });
+
+  it('the Fix removes the other layout\'s pair in stage 10, before it makes its own', () => {
+    const s = fix({ otherLayoutExe: STAGED });
+    const cleanupEnd = s.indexOf('exit 10 }');
+    expect(s.indexOf(byName(own))).toBeGreaterThan(0);
+    expect(s.indexOf(byName(staged))).toBeGreaterThan(s.indexOf(byName(own)));
+    expect(s.indexOf(byName(staged))).toBeLessThan(cleanupEnd);
+    // The rules it makes are still this layout's only.
+    expect(s).toContain(`New-NetFirewallRule -Name '${own.allow}'`);
+    expect(s).not.toContain(`New-NetFirewallRule -Name '${staged.allow}'`);
+  });
+
+  it('Remove takes both layouts\' pairs away, from either layout', () => {
+    expect(buildRemoveScript({ listener: 'a2a', exe: STAGED, reportedExe: STAGED, scope: SCOPE, facts, otherLayoutExe: EXE })).toBe(
+      "$ErrorActionPreference='Stop'; try { Import-Module -Name (Join-Path $PSHOME 'Modules\\NetSecurity\\NetSecurity.psd1') -ErrorAction Stop; " +
+        `${byName(staged)}; ${byName(own)} } catch { exit 10 }; exit 0`,
+    );
+    const fromInstall = buildRemoveScript({ listener: 'web', exe: EXE, reportedExe: EXE, scope: SCOPE, facts, otherLayoutExe: STAGED });
+    expect(fromInstall).toContain(byName(firewallRuleIds('web', EXE, SCOPE)));
+    expect(fromInstall).toContain(byName(firewallRuleIds('web', STAGED, SCOPE)));
+  });
+
+  it('no other layout, or one with the same IDs, adds nothing', () => {
+    expect(fix({ otherLayoutExe: null })).toBe(fix());
+    expect(fix({ otherLayoutExe: EXE.replace('4.10.0', '4.11.0') })).toBe(fix());
+    const plain = buildRemoveScript({ listener: 'a2a', exe: EXE, reportedExe: EXE, scope: SCOPE, facts });
+    expect(buildRemoveScript({ listener: 'a2a', exe: EXE, reportedExe: EXE, scope: SCOPE, facts, otherLayoutExe: EXE })).toBe(plain);
+  });
+
+  it('the other layout\'s program need not exist: it is only hashed into IDs', () => {
+    const exists = (p: string) => p !== STAGED;
+    expect(() => fix({ otherLayoutExe: STAGED, facts: { exists, onLocalFixedDrive: () => true } })).not.toThrow();
   });
 });
 
