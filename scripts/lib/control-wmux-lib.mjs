@@ -211,8 +211,9 @@ export function filterAgentPath(value, platform = process.platform, exists = fs.
  * to the owner's ~/.codex). PATH loses the directories holding an agent's
  * executable. When the driver runs under a sandbox home (not the account's
  * own), that sandbox's directories and a CODEX_HOME inside it are its own
- * fakes and stay. On Windows the app's PATH refresh from the registry (which
- * would bring the owner's PATH back) is off, unless --env-file turns it on.
+ * fakes and stay. The app's PATH refresh (the registry on Windows; the login
+ * shell and fixed agent dirs elsewhere, which would bring the owner's PATH
+ * back) is off, unless --env-file turns it on.
  */
 export function scrubEnv(env, suffix, {
   platform = process.platform,
@@ -237,7 +238,7 @@ export function scrubEnv(env, suffix, {
   }
   if (keptCodexHome) out.CODEX_HOME = keptCodexHome;
   else if (home) out.CODEX_HOME = p.join(home, `.wmux${suffix}`, 'codex-home');
-  if (platform === 'win32') out.WMUX_NO_PATH_REFRESH = '1';
+  out.WMUX_NO_PATH_REFRESH = '1';
   out.WMUX_DATA_SUFFIX = suffix;
   // The test harness opt-in (src/main/browser-session/cdpTestOptIn.ts).
   out.WMUX_TEST_CDP_PORT = '1';

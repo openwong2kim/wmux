@@ -85,3 +85,41 @@ describe('getExecEnv on Windows', () => {
     expect(getExecEnv()).toBe(process.env);
   });
 });
+
+describe('agentExecEnv in an isolated instance', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    // macOS, whatever an earlier block's doMock left.
+    vi.doMock('../platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../platform')>();
+      return { ...actual, isMac: true, isLinux: false };
+    });
+  });
+
+  const withEnv = async (vars: Record<string, string | undefined>, run: () => Promise<void>) => {
+    const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+    for (const [k, v] of Object.entries(vars)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    try { await run(); } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  };
+
+  it('a data suffix with WMUX_NO_PATH_REFRESH=1 launches agents on the PATH as given, with no fixed agent dirs', async () => {
+    await withEnv({ WMUX_DATA_SUFFIX: '-verify-a', WMUX_NO_PATH_REFRESH: '1' }, async () => {
+      const { agentExecEnv } = await import('../execEnv');
+      const env = await agentExecEnv({ PATH: '/rig/fake-bin:/usr/bin', HOME: '/rig' });
+      expect(env.PATH).toBe('/rig/fake-bin:/usr/bin');
+    });
+  });
+
+  it('the normal app (no suffix), or a suffix without the knob, still adds the fixed agent dirs', async () => {
+    for (const vars of [{ WMUX_DATA_SUFFIX: undefined, WMUX_NO_PATH_REFRESH: '1' }, { WMUX_DATA_SUFFIX: '-dev', WMUX_NO_PATH_REFRESH: undefined }]) {
+      // A shell that is no login shell: no real shell runs in the test.
+      await withEnv({ ...vars, SHELL: '/x/not-a-login-shell' }, async () => {
+        const { agentExecEnv } = await import('../execEnv');
+        const env = await agentExecEnv({ PATH: '/usr/bin', HOME: '/rig' });
+        expect(env.PATH).toContain('/opt/homebrew/bin');
+      });
+    }
+  });
+});

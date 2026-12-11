@@ -160,5 +160,17 @@ export function resolveLoginShellPath(now: number = Date.now()): Promise<string[
  */
 export async function agentExecEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   if (!isMac && !isLinux) return env;
+  if (isolatedNoPathRefresh()) return env;
   return mergePath(env, (await resolveLoginShellPath()) ?? []);
+}
+
+/**
+ * An isolated instance (its own data suffix, as for the updater's opt-out)
+ * that asks for no PATH refresh: a test rig whose launch PATH is exactly what
+ * its agents may resolve. Adding the login shell's PATH and the fixed agent
+ * dirs back would find the user's real claude or codex. The same knob turns
+ * off the Windows PATH refresh (windowsPathEnv.ts).
+ */
+function isolatedNoPathRefresh(): boolean {
+  return (process.env.WMUX_DATA_SUFFIX ?? '') !== '' && process.env.WMUX_NO_PATH_REFRESH === '1';
 }
