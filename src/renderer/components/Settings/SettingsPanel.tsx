@@ -2,6 +2,7 @@ import { TerminalEngineSetting } from './TerminalEngineSetting';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, normalizeFanoutAccountPoolSettings, type FanoutAccountPoolSettings } from '../../../shared/fanoutAccountPool';
 import { QuickCommandsSection } from './QuickCommandsSection';
 import { SecretHookSetting } from './SecretHookSetting';
+import { TaskSupervisorSetting } from './TaskSupervisorSetting';
 import { CredentialEnvSetting } from './CredentialEnvSetting';
 import { useEffect, useMemo, useRef, useState, useCallback, type ReactNode } from 'react';
 import type { LabsStatus } from '../../../shared/labsSettings';
@@ -2683,6 +2684,7 @@ function TabRoles() {
             label={t('settings.a2aAutoApproveExecute')}
           />
         </SettingRow>
+        <TaskSupervisorSetting />
       </SettingsSection>
 
       {/* Fan-out workers */}

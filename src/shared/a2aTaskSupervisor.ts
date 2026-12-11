@@ -54,6 +54,25 @@ export type TaskSupervisorSetResult =
   | { ok: true; grant: TaskSupervisorGrant; persisted: boolean }
   | { ok: false; grant: null; error: string };
 
+/**
+ * One supervisor call's record as the Inbox lists it: who canceled, why, and
+ * how many tasks in which workspaces. Names are main's, taken when the call
+ * ended. `reason` is the supervisor's own words: untrusted, shown as plain text.
+ */
+export interface TaskSupervisorInboxRecord {
+  /** The call's rpcId and a sequence number: a late commit of one call is a row of its own. */
+  id: string;
+  supervisorWorkspaceId: string;
+  supervisorName: string;
+  reason: string;
+  count: number;
+  byWorkspace: Array<{ workspaceId: string; workspaceName: string; count: number }>;
+  at: number;
+  read: boolean;
+}
+
+export type TaskSupervisorInboxMarkOp = 'read' | 'unread' | 'archive';
+
 /** The daemon's refusal once the stamped grant is no longer the one it holds; a bulk cancel stops on it. */
 export const TASK_SUPERVISOR_REVOKED = 'the task supervisor permission was removed';
 
