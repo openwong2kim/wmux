@@ -42,8 +42,11 @@ folder inside the distro, and you sign in to it there once.
   distro's default user is someone else.
 - **Signed out later.** If the agent in a bound WSL pane loses its sign-in,
   **Sign in again** on the notice opens the sign-in in a WSL tab of the same
-  distro, as the Linux user that pane runs as, for that account's WSL folder. A Windows pane of the same account
-  has its own notice.
+  distro, as the Linux user that pane runs as, for that account's WSL folder.
+  It looks only at the panes that signed out when the notice appeared; if
+  all of them are closed by then, the tab runs as the distro's default user,
+  which may use a different home. A Windows pane of the same account has its
+  own notice.
 - **Continue on another account.** In a WSL pane, **Continue on <account>**
   stops Claude, copies the conversation into that account's folder in the
   same distro (created if needed, as your pane's user), and resumes it there
