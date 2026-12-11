@@ -43,6 +43,7 @@ import { getWorkspaceRepoStore } from '../../factory/workspaceRepos';
 import { renderStrandedDeckWorkBlock } from '../../deck/deckWorkStore';
 import { recordTaskState } from '../../workLink/a2aProducer';
 import { getWorkLinkStore } from '../../workLink/workLinkStore';
+import { getTaskSupervisorGrant } from '../../a2a/taskSupervisorGrant';
 import { getMissionTaskId } from '../../deck/taskLedgerHost';
 import { noteTrackOwnerMessage } from '../../deck/trackRecordFeed';
 
@@ -197,6 +198,8 @@ export function registerChannelLocalHandlers(getDaemonClient: () => DaemonClient
         // so no "running" card points at a workspace that no longer exists.
         const removedWs = (p.workspaceId as string).trim();
         void getWorkLinkStore().abandonOrphaned((id) => id !== removedWs);
+        // A task supervisor grant naming it ends.
+        void getTaskSupervisorGrant()?.clearIfWorkspace(removedWs).catch(() => undefined);
         // Its bots' remembered repository (or None) goes with it.
         getWorkspaceRepoStore()?.clear(removedWs);
         try {

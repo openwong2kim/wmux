@@ -18,6 +18,8 @@ import { app, ipcMain } from 'electron';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
 import { loadA2aTaskRetentionDays, setA2aTaskRetentionDays } from '../../a2a/a2aTaskRetention';
+import { getTaskSupervisorGrant } from '../../a2a/taskSupervisorGrant';
+import type { TaskSupervisorSetResult } from '../../../shared/a2aTaskSupervisor';
 import { ORCH_ROLES, normalizeRoleBindings, sanitizeOrchRole, type OrchestratorRoleBindings } from '../../../shared/orchestratorRole';
 
 /** A role name only if it is one wmux actually defines; '' otherwise. */
@@ -141,6 +143,22 @@ export function registerFanOutHandler(service: FanOutService): () => void {
     wrapHandler(IPC.A2A_TASK_RETENTION_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setA2aTaskRetentionDays(value),
     ),
+  );
+  // The task supervisor workspace (a2a/taskSupervisorGrant.ts): set from Settings
+  // only; resolves once the daemon has acknowledged it.
+  ipcMain.removeHandler(IPC.A2A_TASK_SUPERVISOR_GET);
+  ipcMain.handle(
+    IPC.A2A_TASK_SUPERVISOR_GET,
+    wrapHandler(IPC.A2A_TASK_SUPERVISOR_GET, async () => getTaskSupervisorGrant()?.get() ?? null),
+  );
+  ipcMain.removeHandler(IPC.A2A_TASK_SUPERVISOR_SET);
+  ipcMain.handle(
+    IPC.A2A_TASK_SUPERVISOR_SET,
+    wrapHandler(IPC.A2A_TASK_SUPERVISOR_SET, async (_event: Electron.IpcMainInvokeEvent, workspaceId: unknown): Promise<TaskSupervisorSetResult> => {
+      const store = getTaskSupervisorGrant();
+      if (!store) return { ok: false, grant: null, error: 'the task supervisor setting is not ready' };
+      return store.set(workspaceId);
+    }),
   );
   ipcMain.removeHandler(IPC.FANOUT_HOURLY_CAP_GET);
   ipcMain.handle(

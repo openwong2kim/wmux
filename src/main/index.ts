@@ -266,7 +266,11 @@ import { raceDaemonShutdown } from './daemonShutdownRace';
 import { migrateScrollbackOnce } from './scrollback/legacyMigration';
 import { DaemonNotificationRouter } from './notification/DaemonNotificationRouter';
 import { resyncAfterResubscribe, serialResync, type DaemonSessionRow } from './notification/resubscribeResync';
-import { markRendererNotificationListenerNotReady, onRendererNotificationListenerReady } from './notification/rendererNotificationReadiness';
+import { isRendererNotificationListenerReady, markRendererNotificationListenerNotReady, onRendererNotificationListenerReady } from './notification/rendererNotificationReadiness';
+import { sendNotification } from './notification/sendNotification';
+import { electronSecretCrypto } from './factory/secretStore';
+import { getTaskSupervisorGrant, initTaskSupervisorGrant } from './a2a/taskSupervisorGrant';
+import { A2A_SUPERVISOR_RPC, type A2aSupervisorSetResult } from '../shared/a2aTaskSupervisor';
 import { RemoteInboxBridge } from './lanlink/RemoteInboxBridge';
 import { RemoteA2aBridge, rendererReadyProbe } from './a2a/RemoteA2aBridge';
 import { CompanyReleaseBridge, CompanySlotGate, readCompanyWorkingSeats, type CompanyReleaseMark } from './a2a/CompanyReleaseBridge';
@@ -2961,6 +2965,29 @@ app.on('ready', async () => {
   // daemon-hang cases the socket-close path misses, and renderer
   // signaling via `daemon:reconnecting` / `daemon:reconnected` /
   // `daemon:respawn-exhausted` so UX can show a toast/badge.
+  //
+  // The task supervisor grant: read from disk once, here, before any daemon
+  // connection, so the first identify sends what boot decided.
+  let taskSupervisorNotice: string | null = null;
+  const showTaskSupervisorNotice = (): void => {
+    if (!taskSupervisorNotice || !isRendererNotificationListenerReady()) return;
+    const body = taskSupervisorNotice;
+    taskSupervisorNotice = null;
+    sendNotification(mainWindow, null, { title: 'Task supervisor', body, type: 'info' });
+  };
+  onRendererNotificationListenerReady(showTaskSupervisorNotice);
+  initTaskSupervisorGrant({
+    dir: getWmuxDir(),
+    crypto: electronSecretCrypto(),
+    send: async (grant) => {
+      const client = daemonClient;
+      if (!client) throw new Error('Daemon not connected');
+      const result = (await client.rpc(A2A_SUPERVISOR_RPC.set, { grant })) as A2aSupervisorSetResult | null;
+      if (result?.ok !== true) throw new Error(result?.error ?? 'the daemon refused the task supervisor setting');
+    },
+    notify: (text) => { taskSupervisorNotice = text; showTaskSupervisorNotice(); },
+    log: (message) => logLine('warn', 'a2a', message),
+  });
   daemonRespawnController = new DaemonRespawnController({
     ensureDaemon,
     // A daemon that stops answering but still uses CPU is slow (a system short
@@ -3001,6 +3028,8 @@ app.on('ready', async () => {
       void client
         .rpc('daemon.client.identify', { role: 'main' })
         .then(() => {
+          // A daemon that starts holds no task supervisor, and one that outlived the app may hold an old one.
+          void getTaskSupervisorGrant()?.resend();
           reportDesktopPresence(() => client, focusedPrimaryWindow() !== null);
           // After identify: the daemon takes the host window from the app only.
           reportHostWindow(() => client, mainWindow);
