@@ -1973,7 +1973,7 @@ leaves the page.
   reads as a second step. Ungrouped rows keep the list's depth, so the last
   grouped row and the first ungrouped one below never look alike. Bots-page
   folders use the same recipe (Bots › Folders).
-  **Drag to file (proposed, #3273):** in Manual order a row dropped on a
+  **Drag to file (#3273):** in Manual order a row dropped on a
   group's header (which takes `--hover-fill` as the drop mark; a folded group
   stays folded) or at the line between its rows is filed there, and a grouped
   row dropped on the ungrouped rows below the groups (that area tinted
