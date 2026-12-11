@@ -134,7 +134,7 @@ import { registerPcEnvRpc } from './pipe/handlers/pcEnv.rpc';
 import { cachedAgentEnvSummary } from './pcdiff/agentEnv';
 import { AGENT_ENV_COMMAND } from '../shared/agentEnvSummary';
 import { UsageReserve, setUsageReserve } from './usage/usageReserve';
-import { poolAccountOfWorkspace, setFanoutAccountPoolHost } from './worktask/fanoutAccountPool';
+import { learnLiveWslHomes, poolAccountOfWorkspace, setFanoutAccountPoolHost } from './worktask/fanoutAccountPool';
 import { accountsWithoutCurrentHooks, isUncPath, primaryHookPaths } from './ipc/handlers/hooksBridge.handler';
 import { poolCallerFallbackToastText, usageReserveToastText } from './automation/toastText';
 import { formatResetClock } from '../shared/usageLimit';
@@ -2145,7 +2145,12 @@ ipcMain.on(IPC.USAGE_REFRESH, () => {
 // the opt-in/cooldown gates in the service). The UPDATE push is wired above.
 ipcMain.handle(IPC.ACCOUNT_USAGE_LIST, () => accountUsageService.getAll());
 // Each WSL account home's line in Settings › Accounts (wslAccountState.ts).
-ipcMain.handle(IPC.ACCOUNT_WSL_STATUS, () => getWslAccountState().statuses());
+// After an app-only restart the live panes' homes are read first, once per
+// run, so they are listed before a fan-out or their next turn (#3550).
+ipcMain.handle(IPC.ACCOUNT_WSL_STATUS, async () => {
+  await learnLiveWslHomes();
+  return getWslAccountState().statuses();
+});
 ipcMain.on(IPC.ACCOUNT_USAGE_REFRESH, (_event, accountId: unknown) => {
   if (typeof accountId === 'string' && accountId) {
     void accountUsageService.refreshNow(accountId);

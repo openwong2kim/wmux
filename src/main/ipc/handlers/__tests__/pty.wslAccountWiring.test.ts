@@ -54,3 +54,35 @@ describe('local-mode create', () => {
     expect(manager).toContain('setWslAccountKeys(env, [...accountSourcedKeys(env, accountEnv), ...paneKeys]);');
   });
 });
+
+// #3549: a WSL re-sign-in tab that names a Linux user runs as that user. The
+// decision is behaviour-tested in account/__tests__/wslAccountSpawn.test.ts.
+describe('a WSL re-sign-in tab as the reported Linux user', () => {
+  it('checks the user against the homes and the live WSL panes, and refuses before anything is recorded', () => {
+    const decideAt = after(handler, 'const signIn = signInUser');
+    expect(handler.slice(decideAt, decideAt + 600)).toMatch(/wslSignInTarget\(\{ user: options\?\.wslUser, distro: options\?\.wslDistro, homeKey: options\?\.wslAccountHomeKey \}/);
+    expect(handler.slice(decideAt, decideAt + 600)).toContain('getWslAccountState().statuses()');
+    expect(handler).toMatch(/recoverySessions = \(recoveryId \|\| wslFromId \|\| signInUser\) && isWslShell\(shell\)/);
+    const refuseAt = after(handler, "if (signIn && 'refusal' in signIn) throw failCreate(signIn.refusal);", decideAt);
+    expect(refuseAt).toBeLessThan(after(handler, 'recordFanoutTaskPane(options, sessionId);'));
+  });
+
+  it('spawns the daemon session as that target and never records it as a plain pane\'s start place', () => {
+    expect(handler).toContain('const knownTarget = wslFromTarget ?? signInTarget ?? ');
+    expect(handler).toContain('wslTarget: wslFromTarget ?? signInTarget ?? trustedRecovery?.wslTarget ?? poolTarget ?? switchTarget,');
+    expect(handler).toContain('if (isWslShell(shell) && !wslFromTarget && !signInTarget && !trustedRecovery && !poolTarget && !switchTarget && validWslTarget(createdTarget)) {');
+  });
+
+  it('is refused in local mode, which cannot run a WSL pane as a named user', () => {
+    const localAt = after(handler, 'if (options?.wslFrom !== undefined) throw new Error(WSL_FROM_NO_DAEMON);');
+    expect(handler.slice(localAt, localAt + 300)).toContain('if (isWslShell(shell) && options?.wslUser !== undefined) throw new Error(WSL_USER_NO_DAEMON);');
+  });
+});
+
+// #3550: Settings › Accounts reads the live WSL homes itself after an app-only restart.
+describe('Settings › Accounts WSL status', () => {
+  const index = readSourceText(path.join(__dirname, '..', '..', '..', 'index.ts'));
+  it('learns the live homes once per run before it lists them', () => {
+    expect(index).toMatch(/ipcMain\.handle\(IPC\.ACCOUNT_WSL_STATUS, async \(\) => \{\s+await learnLiveWslHomes\(\);\s+return getWslAccountState\(\)\.statuses\(\);/);
+  });
+});

@@ -75,11 +75,12 @@ const WSL_READING_STALE_MS = 10 * 60 * 1000;
  * Each WSL home of the account, as its WSL panes reported it
  * (wslAccountState.ts): the distro, the sign-in and the usage, wrapping
  * rather than cut; when it was seen is the tooltip. A signed-out home has its
- * own Sign in, which signs in that distro's home (never the Windows folder).
+ * own Sign in, which signs in that distro's home (never the Windows folder),
+ * as the Linux user the home was reported under (#3549).
  */
 export function WslStatusLines({ statuses, onSignIn }: {
   statuses: readonly WslAccountStatus[];
-  onSignIn?: (distro: string) => void;
+  onSignIn?: (distro: string, user: string) => void;
 }): React.ReactElement | null {
   const t = useT();
   if (statuses.length === 0) return null;
@@ -114,7 +115,7 @@ export function WslStatusLines({ statuses, onSignIn }: {
                 <button
                   type="button"
                   className="underline underline-offset-2 text-[var(--text-main)] hover:text-[var(--text-main)]"
-                  onClick={() => onSignIn(s.distribution)}
+                  onClick={() => onSignIn(s.distribution, s.user)}
                   data-account-wsl-sign-in={s.distribution}
                 >
                   {t('accounts.wslSignInShort')}
@@ -534,7 +535,7 @@ export function AccountsSection(): React.ReactElement | null {
   /** The WSL sign-in being confirmed: the account and its distro (null: the
    *  default one). Every one asks first: opening the tab starts that distro
    *  if it is not running. */
-  const [confirmWslDefault, setConfirmWslDefault] = useState<{ row: AccountRow; distro: string | null } | null>(null);
+  const [confirmWslDefault, setConfirmWslDefault] = useState<{ row: AccountRow; distro: string | null; user?: string } | null>(null);
   const [wslStatuses, setWslStatuses] = useState<WslAccountStatus[]>([]);
   const [bindings, setBindings] = useState<Record<string, Partial<Record<Vendor, string>>>>({});
   const [move, setMove] = useState<PendingMove | null>(null);
@@ -776,7 +777,7 @@ export function AccountsSection(): React.ReactElement | null {
           {r.vaultCount > 0 && (
             <span className="text-[11px] text-[var(--text-sub)] truncate" data-account-vault-count>{t('accounts.vaultCount', { n: r.vaultCount })}</span>
           )}
-          <WslStatusLines statuses={wslStatuses.filter((s) => s.accountId === r.id)} onSignIn={(distro) => setConfirmWslDefault({ row: r, distro })} />
+          <WslStatusLines statuses={wslStatuses.filter((s) => s.accountId === r.id)} onSignIn={(distro, user) => setConfirmWslDefault({ row: r, distro, user })} />
         </span>
       )}
       <AccountRowStatus
@@ -860,18 +861,20 @@ export function AccountsSection(): React.ReactElement | null {
         <Dialog onClose={() => setConfirmWslDefault(null)} width={420}>
           <DialogHeader
             title={t('accounts.wslSignInDefaultTitle', { name: confirmWslDefault.row.name })}
-            description={confirmWslDefault.distro
-              ? t('accounts.wslSignInNamedDesc', { distro: confirmWslDefault.distro })
-              : t('accounts.wslSignInDefaultDesc')}
+            description={confirmWslDefault.distro && confirmWslDefault.user
+              ? t('accounts.wslSignInNamedUserDesc', { distro: confirmWslDefault.distro, user: confirmWslDefault.user })
+              : confirmWslDefault.distro
+                ? t('accounts.wslSignInNamedDesc', { distro: confirmWslDefault.distro })
+                : t('accounts.wslSignInDefaultDesc')}
             closeLabel={t('common.cancel')}
           />
           <DialogFooter>
             <Button variant="ghost" size="md" onClick={() => setConfirmWslDefault(null)}>{t('common.cancel')}</Button>
             <Button variant="primary" size="md" onClick={() => {
-              const { row, distro } = confirmWslDefault;
+              const { row, distro, user } = confirmWslDefault;
               setConfirmWslDefault(null);
               // Each failure says why itself: no local pane, or the spawn's error.
-              void startWslSignIn(row, distro);
+              void startWslSignIn(row, distro, user);
             }}>{t('accounts.wslSignInDefaultGo')}</Button>
           </DialogFooter>
         </Dialog>

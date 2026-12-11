@@ -347,7 +347,8 @@ export class WslAccountState {
       for (const a of claudeAccounts) {
         const key = canonicalAccountFolder(a.configDir) === folder ? wslStateKey(a.id, place) : null;
         if (!key) continue;
-        // Named, so Settings lists the home after a restart before its next turn.
+        // Named, so Settings lists the home after a restart before its next
+        // turn: Settings asks for this read itself (learnLiveWslHomes).
         this.entry(key, { accountId: a.id, place }).live = true;
         marked = true;
       }
@@ -360,6 +361,12 @@ export class WslAccountState {
    *  distro with no start place yet. */
   liveSessionsPending(): boolean {
     return !this.liveHomesRead || this.hasUnlearnedPlainPanes();
+  }
+
+  /** Whether the daemon's sessions have not been read for live claude homes
+   *  in this run yet (learnFromLiveSessions with the accounts). */
+  liveHomesPending(): boolean {
+    return !this.liveHomesRead;
   }
 
   /** Whether a kept plain pane's distro has no start place in this run yet:

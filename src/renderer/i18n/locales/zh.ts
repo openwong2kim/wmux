@@ -1223,6 +1223,7 @@ export const zh = {
   'settings.machineHealthAutoPause.off': "仅警告",
   'settings.machineHealthAutoPause.pause-top': "自动暂停",
   'accounts.wslSignInNamedDesc': "这会在 {distro} 中打开一个 WSL 标签页，并在那里登录此账户。如果 {distro} 未在运行，打开标签页会启动它。",
+  'accounts.wslSignInNamedUserDesc': "这会在 {distro} 中以 Linux 用户 {user} 打开一个 WSL 标签页，并在那里登录此账户。如果 {distro} 未在运行，打开标签页会启动它。",
   'accounts.wslSignInNoTab': "无法在此处打开 WSL 登录标签页。请打开一个本机工作区后重试。",
   'accounts.showVault': "显示保险库",
   'accounts.hideVault': "隐藏保险库",

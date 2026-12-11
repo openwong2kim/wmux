@@ -22,7 +22,7 @@ import { resolveSpawnEnv } from '../../pty/resolveSpawnEnv';
 import { idleRiseTracker, paneUsageAccount } from '../../usage/idleRise';
 import { launchInlineEnvKeys } from '../../../shared/accountQuota';
 import { accountSourcedKeys, setWslAccountKeys } from '../../../shared/wslAccountHome';
-import { paneAccountKeys, requestedAccountRefusal } from '../../account/wslAccountSpawn';
+import { paneAccountKeys, requestedAccountRefusal, wslSignInTarget } from '../../account/wslAccountSpawn';
 import { withFreshWindowsPath } from '../../../shared/windowsPathEnv';
 import { getAccountStore, type Account } from '../../account/accountStore';
 import { appAccountVault, createAccountOverride, mergeVaultSecretEnv, noteVaultSignInPane, vaultAccountsForCreate, vaultOnlyClaudeAccount, withAccountFolderEnv } from '../../account/accountVault';
@@ -173,6 +173,13 @@ type PtyCreateOptions = {
    */
   wslAccountHomeKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME';
   /**
+   * With `wslAccountHomeKey` and `wslDistro`: the Linux user whose home the
+   * re-sign-in is for (#3549). Honoured only for a user this run has seen in
+   * that distro (wslSignInTarget); the tab then runs as that user. Daemon
+   * mode only.
+   */
+  wslUser?: string;
+  /**
    * Agent-setup panes (first-run "Agent ready" cards) only: spawn without the
    * workspace's bound-account env, so an install or sign-in targets the same
    * default config dir the card's detection reads.
@@ -263,6 +270,7 @@ function withWmuxTools(options: PtyCreateOptions | undefined): PtyCreateOptions 
 
 const WSL_FROM_GONE = 'PTY_CREATE: the WSL pane this conversation was continued from has closed, so the new pane was not opened. The copy is kept on the account; resume it from a WSL pane.';
 const WSL_FROM_NOT_WSL = 'PTY_CREATE: a conversation continued from a WSL pane opens only in a WSL shell, so the new pane was not opened.';
+const WSL_USER_NO_DAEMON = 'PTY_CREATE: the wmux background service is not connected, so the WSL sign-in tab was not opened. Try again once it reconnects.';
 const WSL_FROM_NO_DAEMON = 'PTY_CREATE: the wmux background service is not connected, so the new WSL pane for this conversation was not opened. Try again once it reconnects.';
 
 /** The distro and user of a live WSL pane in the daemon's list, or undefined. */
@@ -1054,9 +1062,11 @@ export function registerPTYHandlers(
       // Resolved before stageCreate: the quota gate decides by where it runs.
       const wslFromId = options?.wslFrom === undefined ? undefined : String(options.wslFrom);
       if (wslFromId !== undefined && !isWslShell(shell)) throw failCreate(WSL_FROM_NOT_WSL);
+      // A WSL re-sign-in tab that names a Linux user is checked against the live panes too.
+      const signInUser = isWslShell(shell) && options?.wslUser !== undefined;
       let recoverySessions: Array<{ id: string; state: string; cmd: string; args?: string[]; wslTarget?: WslTarget }>;
       try {
-        recoverySessions = (recoveryId || wslFromId) && isWslShell(shell)
+        recoverySessions = (recoveryId || wslFromId || signInUser) && isWslShell(shell)
           ? await daemonClient.rpc('daemon.listSessions', {}) as Array<{ id: string; state: string; cmd: string; args?: string[]; wslTarget?: WslTarget }>
           : [];
       } catch (err) {
@@ -1066,7 +1076,17 @@ export function registerPTYHandlers(
       const trustedRecovery = recoveryId ? recoverySessions.find(s => s.id === recoveryId && s.state === 'dead' && isWslShell(s.cmd)) : undefined;
       const wslFromTarget = wslFromId ? liveWslTarget(recoverySessions, wslFromId) : undefined;
       if (wslFromId !== undefined && !wslFromTarget) throw failCreate(WSL_FROM_GONE);
-      const knownTarget = wslFromTarget ?? (validWslTarget(trustedRecovery?.wslTarget) ? trustedRecovery.wslTarget : undefined);
+      // #3549: a re-sign-in tab for a WSL home runs as the Linux user whose
+      // home reported signed out, never as whoever the distro starts as now.
+      const signIn = signInUser
+        ? wslSignInTarget({ user: options?.wslUser, distro: options?.wslDistro, homeKey: options?.wslAccountHomeKey }, [
+          ...getWslAccountState().statuses().map((st) => ({ distribution: st.distribution, user: st.user })),
+          ...recoverySessions.filter((x) => (x.state === 'attached' || x.state === 'detached') && validWslTarget(x.wslTarget)).map((x) => x.wslTarget as WslTarget),
+        ])
+        : null;
+      if (signIn && 'refusal' in signIn) throw failCreate(signIn.refusal);
+      const signInTarget = signIn?.target;
+      const knownTarget = wslFromTarget ?? signInTarget ?? (validWslTarget(trustedRecovery?.wslTarget) ? trustedRecovery.wslTarget : undefined);
       // The distro a plain pane asks for, read once: the gate, the spawn and
       // the place recorded after it agree even if the setting changes meanwhile.
       const requestedDistro = requestedWslDistro(options);
@@ -1313,7 +1333,7 @@ export function registerPTYHandlers(
           cmd: shell,
           ...(wslArgs ? { args: wslArgs } : {}),
           cwd: effectiveCwd,
-          wslTarget: wslFromTarget ?? trustedRecovery?.wslTarget ?? poolTarget ?? switchTarget,
+          wslTarget: wslFromTarget ?? signInTarget ?? trustedRecovery?.wslTarget ?? poolTarget ?? switchTarget,
           cols: options?.cols || 80,
           rows: options?.rows || 24,
           env: resolvedEnv,
@@ -1325,7 +1345,7 @@ export function registerPTYHandlers(
 
         // Where a plain WSL pane starts: the place the gate reads for the next plain launch.
         const createdTarget = (result as { wslTarget?: unknown })?.wslTarget;
-        if (isWslShell(shell) && !wslFromTarget && !trustedRecovery && !poolTarget && !switchTarget && validWslTarget(createdTarget)) {
+        if (isWslShell(shell) && !wslFromTarget && !signInTarget && !trustedRecovery && !poolTarget && !switchTarget && validWslTarget(createdTarget)) {
           getWslAccountState().noteDefaultPlace(requestedDistro, createdTarget);
           // Kept so a restart can learn the place again from this same process.
           getWslAccountState().notePlainPane(sessionId, result as Record<string, unknown> | undefined, requestedDistro);
@@ -1579,6 +1599,8 @@ export function registerPTYHandlers(
       if (accountRefusal) throw new Error(accountRefusal);
       // Only the daemon knows a live WSL pane's user (and continues a conversation).
       if (options?.wslFrom !== undefined) throw new Error(WSL_FROM_NO_DAEMON);
+      // Nor which Linux user a WSL home was reported under (#3549).
+      if (isWslShell(shell) && options?.wslUser !== undefined) throw new Error(WSL_USER_NO_DAEMON);
       const safeCwd = cwdResolution.safeCwd;
       const effectiveCwd = safeCwd ?? undefined;
       // Split off initialCommand — it's written into the shell post-create, not

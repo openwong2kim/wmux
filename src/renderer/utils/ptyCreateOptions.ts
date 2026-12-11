@@ -52,6 +52,9 @@ export interface PtyCreateOptions {
   wslAccountLoginEnvKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME';
   /** A re-sign-in tab for a WSL account home: this variable runs as that account in WSL (main checks it). */
   wslAccountHomeKey?: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME';
+  /** With `wslAccountHomeKey`: the Linux user whose home the sign-in is for
+   *  (main honours only a user it has seen in that distro). */
+  wslUser?: string;
   /** Agent-setup panes: main skips the workspace's bound-account env. */
   ignoreAccountBinding?: boolean;
   /** Run on this registered account instead of the workspace's bound one of

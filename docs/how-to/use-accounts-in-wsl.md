@@ -26,15 +26,23 @@ folder inside the distro, and you sign in to it there once.
   picked under **Terminal › WSL distribution**, or else WSL's default). Each
   asks first, because opening the tab starts that distribution if it is not
   running, then opens a WSL tab there that signs in that account's WSL folder.
-  The tab runs as the distro's default Linux user. The status line below
-  changes after the next Claude turn there.
+  These menu entries run the tab as the distro's default Linux user. The
+  status line below changes after the next Claude turn there.
 - **Status per distro.** Under the account's name, each distro its WSL panes
   reported shows one line: `WSL Ubuntu: signed in · 5h 40% · 7d 12% · seen 3m
   ago`, or `signed out` after a turn there failed on its sign-in. wmux learns
-  this only from those panes and never reads the distro's files.
+  this only from those panes and never reads the distro's files. After you
+  restart only the app (the background service keeps running), a pane that is
+  still running Claude on an account's WSL folder is listed again as soon as
+  you open **Settings › Accounts**, before its next turn.
+- **Sign in from a status line.** A `signed out` line has its own **Sign in**.
+  It asks first, then opens the sign-in tab in that distro as the Linux user
+  the line was reported under (shown in the line's tooltip and in the
+  question), so the sign-in lands in that user's WSL folder even when the
+  distro's default user is someone else.
 - **Signed out later.** If the agent in a bound WSL pane loses its sign-in,
   **Sign in again** on the notice opens the sign-in in a WSL tab of the same
-  distro, for that account's WSL folder. A Windows pane of the same account
+  distro, as the Linux user that pane runs as, for that account's WSL folder. A Windows pane of the same account
   has its own notice.
 - **Continue on another account.** In a WSL pane, **Continue on <account>**
   stops Claude, copies the conversation into that account's folder in the

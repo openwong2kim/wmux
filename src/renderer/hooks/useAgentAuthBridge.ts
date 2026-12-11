@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { authConfigEnvKey, type AuthLostEntry } from '../../shared/agentAuthLost';
 import { parseWslAuthRef } from '../../shared/wslAccountMark';
 import { loginInitialCommand, openTerminalTab } from '../utils/accountLogin';
+import { paneWslSession } from '../terminal/paneForegroundProbe';
 
 // ─── Lost sign-in bridge (N4) ────────────────────────────────────────────────
 //
@@ -76,12 +77,15 @@ export async function signInAgain(
     // A WSL pane on a bound account signed out of that account's Linux home:
     // sign in there, in the same distro, not in the Windows folder.
     const wsl = parseWslAuthRef(entry.configDir);
+    // As the Linux user that pane runs as, so the sign-in lands on the home
+    // that reported signed out, not the distro default user's (#3549).
+    const wslUser = wsl ? await reportedWslUser(entry.ptyIds, wsl.distro) : undefined;
     const tab = await openTerminalTab({
       // The account's own folder, or nothing: never the workspace's bound account,
       // which is not necessarily the one that was signed out.
       plainEnv: true,
       ...(wsl
-        ? { env: { [envKey]: wsl.configDir }, wslAccountHomeKey: envKey, shell: 'wsl.exe', wslDistro: wsl.distro }
+        ? { env: { [envKey]: wsl.configDir }, wslAccountHomeKey: envKey, shell: 'wsl.exe', wslDistro: wsl.distro, ...(wslUser ? { wslUser } : {}) }
         : entry.configDir ? { env: { [envKey]: entry.configDir }, wslAccountLoginEnvKey: envKey } : {}),
       initialCommand: loginInitialCommand(entry.agent),
       title: t('agentAuth.signInTabTitle', { agent: AGENT_NAME[entry.agent] }),
@@ -117,6 +121,21 @@ export async function signInAgain(
       if (!settled && stillLost(entry.key)) offerSignIn(entry);
     }
   }
+}
+
+/**
+ * The Linux user the entry's WSL panes run as in `distro`, from the daemon's
+ * session list: the first pane still listed there. Undefined when none is (the
+ * tab then runs as the distro starts, as before).
+ */
+async function reportedWslUser(ptyIds: readonly string[], distro: string): Promise<string | undefined> {
+  const pty = window.electronAPI?.pty;
+  if (!pty?.list) return undefined;
+  for (const ptyId of ptyIds) {
+    const session = await paneWslSession(ptyId, pty);
+    if (session.user && session.distro?.toLowerCase() === distro.toLowerCase()) return session.user;
+  }
+  return undefined;
 }
 
 function stillLost(key: string): boolean {
