@@ -34,7 +34,7 @@ export interface WorkspaceGroupSlice {
 }
 
 /** A row that can be filed: a local workspace (a shadow is another computer's). */
-function fileable(state: StoreState, workspaceId: string): Workspace | undefined {
+export function fileable(state: StoreState, workspaceId: string): Workspace | undefined {
   if (isShadowWorkspaceId(workspaceId)) return undefined;
   return state.workspaces.find((w: Workspace) => w.id === workspaceId);
 }

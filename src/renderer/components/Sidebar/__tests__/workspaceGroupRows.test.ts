@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { partitionWorkspaceGroups, workspaceDropMovesRow, workspaceListPart } from '../workspaceGroupRows';
+import { partitionWorkspaceGroups, workspaceDropMovesRow, workspaceFilingDrop, workspaceListPart, workspacePartGroupId } from '../workspaceGroupRows';
 import { ORPHAN_GROUP_KEY } from '../sidebarTree';
 import type { WorkspaceGroup } from '../../../../shared/workspaceGroups';
 
@@ -64,16 +64,38 @@ describe('workspaceListPart', () => {
 });
 
 describe('workspaceDropMovesRow', () => {
-  it('offers drops inside a part and the pin rules, never into or out of a group', () => {
+  it('offers drops inside a part, the pin rules, and filing into, out of or between groups', () => {
     expect(workspaceDropMovesRow('group:g1', 'group:g1')).toBe(true);
     expect(workspaceDropMovesRow('rest', 'rest')).toBe(true);
     // Dropping on a pinned row pins; a pinned row dropped in the rest unpins.
     expect(workspaceDropMovesRow('rest', 'pinned')).toBe(true);
     expect(workspaceDropMovesRow('group:g1', 'pinned')).toBe(true);
     expect(workspaceDropMovesRow('pinned', 'rest')).toBe(true);
-    expect(workspaceDropMovesRow('group:g1', 'group:g2')).toBe(false);
-    expect(workspaceDropMovesRow('group:g1', 'rest')).toBe(false);
-    expect(workspaceDropMovesRow('rest', 'group:g1')).toBe(false);
+    // #3273 — a drop among another part's rows files the row there.
+    expect(workspaceDropMovesRow('group:g1', 'group:g2')).toBe(true);
+    expect(workspaceDropMovesRow('group:g1', 'rest')).toBe(true);
+    expect(workspaceDropMovesRow('rest', 'group:g1')).toBe(true);
+    // A pinned row is never drawn in a group.
     expect(workspaceDropMovesRow('pinned', 'group:g1')).toBe(false);
+  });
+});
+
+describe('workspaceFilingDrop', () => {
+  it('offers a header or ungrouped-area drop only when it files the row somewhere new', () => {
+    expect(workspaceFilingDrop('rest', 'g1')).toBe(true);
+    expect(workspaceFilingDrop('group:g1', 'g2')).toBe(true);
+    expect(workspaceFilingDrop('group:g1', undefined)).toBe(true);
+    // Already there: nothing would change.
+    expect(workspaceFilingDrop('group:g1', 'g1')).toBe(false);
+    expect(workspaceFilingDrop('rest', undefined)).toBe(false);
+    // A pinned row is never filed.
+    expect(workspaceFilingDrop('pinned', 'g1')).toBe(false);
+    expect(workspaceFilingDrop('pinned', undefined)).toBe(false);
+  });
+
+  it('names the group a part files into', () => {
+    expect(workspacePartGroupId('group:g1')).toBe('g1');
+    expect(workspacePartGroupId('rest')).toBeUndefined();
+    expect(workspacePartGroupId('pinned')).toBeUndefined();
   });
 });

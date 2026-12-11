@@ -53,7 +53,9 @@ import { taskNeedsYou } from './sidebarTree';
 import { WORKSPACE_COLOR_IDS, WORKSPACE_COLOR_HEX, workspaceColorHex, workspaceColorLabelKey } from '../../../shared/workspaceColors';
 import { WORKSPACE_SNOOZE_PRESETS, workspaceSnoozeUntil } from '../../../shared/workspaceSettle';
 import WorkspaceGroupSubmenu from './WorkspaceGroupSubmenu';
-import { workspaceDropMovesRow, workspaceListPart } from './workspaceGroupRows';
+import { claimRowDrop, workspaceDropMovesRow, workspaceListPart, workspacePartGroupId } from './workspaceGroupRows';
+import { endWorkspaceDrag } from './workspaceFilingDrop';
+import { fileable } from '../../stores/slices/workspaceGroupSlice';
 import { sendWorkspaceSettleCommand } from '../../hooks/useWorkspaceSettleBridge';
 import { isOurHandoffDrag, takeHandoffDrop } from '../Git/handoffDrag';
 import { sanitizeDisplayText } from '../../../shared/phoneText';
@@ -1021,16 +1023,23 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
 
   // #3069 — a drop that would leave the row where its group draws it is not
   // offered: it would promise a move it cannot show (workspaceDropMovesRow).
-  const dropMovesRow = (fromIndex: number) => {
+  // #3273 — a drop into, out of or between groups files the row first
+  // (`file`, into `groupId` or out of any group), then places it here.
+  const dropPlan = (fromIndex: number): { fromId: string; file: boolean; groupId: string | undefined } | null => {
     const st = useStore.getState();
     const fromId = st.workspaces[fromIndex]?.id;
-    if (fromId === undefined) return false;
+    if (fromId === undefined) return null;
     const opts = {
       pinned: st.sidebarPinnedIds,
       groupOf: (id: string) => st.workspaces.find((w) => w.id === id)?.groupId,
       groups: st.workspaceGroups,
     };
-    return workspaceDropMovesRow(workspaceListPart(fromId, opts), workspaceListPart(workspaceId, opts));
+    const fromPart = workspaceListPart(fromId, opts);
+    const toPart = workspaceListPart(workspaceId, opts);
+    if (!workspaceDropMovesRow(fromPart, toPart)) return null;
+    const file = fromPart !== toPart && fromPart !== 'pinned' && toPart !== 'pinned';
+    if (file && !fileable(st, fromId)) return null;
+    return { fromId, file, groupId: workspacePartGroupId(toPart) };
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -1057,7 +1066,8 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
     // and external text composers rejected it with 🚫.
     if (reorderFrom === ownIndex()) return;
     if (sortPaused && !draggedRowPinned(reorderFrom)) return;
-    if (!dropMovesRow(reorderFrom)) return;
+    if (!dropPlan(reorderFrom)) return;
+    claimRowDrop(e.nativeEvent);
     e.dataTransfer.dropEffect = 'move';
     const rect = e.currentTarget.getBoundingClientRect();
     const midY = rect.top + rect.height / 2;
@@ -1096,7 +1106,9 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
     if (fromIndex === index) return;
     // A sorted order only accepts pinned-to-pinned drops.
     if (sortPaused && !draggedRowPinned(fromIndex)) return;
-    if (!dropMovesRow(fromIndex)) return;
+    const plan = dropPlan(fromIndex);
+    if (!plan) return;
+    claimRowDrop(e.nativeEvent);
 
     // 드롭 위치를 아이템 중간 기준으로 결정
     // 위 절반 → 현재 index 앞으로, 아래 절반 → 현재 index 뒤로
@@ -1105,6 +1117,10 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
     const toIndex = e.clientY < midY
       ? (fromIndex < index ? index - 1 : index)
       : (fromIndex > index ? index + 1 : index);
+    if (plan.file) {
+      useStore.getState().moveWorkspaceToGroup(plan.fromId, plan.groupId);
+      endWorkspaceDrag();
+    }
     onReorder(fromIndex, toIndex, pinned);
   };
 

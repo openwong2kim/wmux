@@ -17,6 +17,7 @@ import { IconChevron } from '../icons';
 import { InlineConfirm } from '../Bots/InlineConfirm';
 import { FOLDER_MENU_ITEM, FolderContextMenu, FolderNameInput, menuKeyPoint } from '../Bots/BotFolderUi';
 import { normalizeWorkspaceGroupName, WORKSPACE_GROUP_NAME_MAX, type WorkspaceGroup } from '../../../shared/workspaceGroups';
+import { useWorkspaceFilingDrop } from './workspaceFilingDrop';
 
 export default function WorkspaceGroupSection({ group, count, forceOpen = false, containsActive = false, children }: {
   group: WorkspaceGroup;
@@ -37,6 +38,9 @@ export default function WorkspaceGroupSection({ group, count, forceOpen = false,
   // The header's menu; `confirmDelete` swaps its items for the delete confirm.
   const [menu, setMenu] = useState<{ x: number; y: number; confirmDelete: boolean } | null>(null);
   const headRef = useRef<HTMLButtonElement>(null);
+  // #3273 — a row dragged onto the header (or a gap among the rows) is filed
+  // here; a folded group stays folded and only its count rises.
+  const drop = useWorkspaceFilingDrop(group.id);
   const open = forceOpen || !group.collapsed;
   // Folded over the open workspace: the header stands in for its selected row.
   const hidesActive = containsActive && !open;
@@ -70,7 +74,7 @@ export default function WorkspaceGroupSection({ group, count, forceOpen = false,
     .filter(Boolean).join(', ');
 
   return (
-    <div className="wmux-ws-group" data-workspace-group={group.id}>
+    <div className="wmux-ws-group" data-workspace-group={group.id} {...drop.handlers}>
       {renaming ? (
         <div className="wmux-ws-group-head">
           {chevron}
@@ -107,7 +111,7 @@ export default function WorkspaceGroupSection({ group, count, forceOpen = false,
             const at = menuKeyPoint(e);
             if (at) setMenu({ ...at, confirmDelete: false });
           }}
-          className={`wmux-ws-group-head ${FOCUS_RING}`}
+          className={`wmux-ws-group-head ${FOCUS_RING} ${drop.over ? 'is-drop' : ''}`}
         >
           {chevron}
           <span className="min-w-0 flex-1 truncate text-left">{group.name}</span>

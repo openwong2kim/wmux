@@ -10,6 +10,7 @@ import { partitionWorkspaceSettle, workspaceSettleGroupOf } from './workspaceSet
 import WorkspaceSettleGroup from './WorkspaceSettleGroup';
 import WorkspaceGroupSection from './WorkspaceGroupSection';
 import { partitionWorkspaceGroups } from './workspaceGroupRows';
+import { WorkspaceUngroupedArea } from './workspaceFilingDrop';
 import SidebarTaskGroup, { ClosedPaneTaskGroup } from './SidebarTaskGroup';
 import SidebarResizeHandle from './SidebarResizeHandle';
 import { resolveTaskLink } from '../../utils/fanoutProvenance';
@@ -655,7 +656,10 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
             {groupTree.top.map((node) => renderNode(node, groupTree.taskIds, true))}
           </WorkspaceGroupSection>
         )))}
-        {trees.rest.top.map((node) => renderNode(node, trees.rest.taskIds))}
+        {/* #3273 — a grouped row dropped here leaves its group. */}
+        <WorkspaceUngroupedArea hasGroups={workspaceGroups.length > 0}>
+          {trees.rest.top.map((node) => renderNode(node, trees.rest.taskIds))}
+        </WorkspaceUngroupedArea>
         {/* Until the first lineage + ledger refresh lands, a task whose owner
             is not yet known to be gone is not called orphaned: it waits as a
             plain task row instead of flashing into the group. */}
