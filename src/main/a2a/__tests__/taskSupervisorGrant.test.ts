@@ -8,6 +8,7 @@ import {
   TASK_SUPERVISOR_BOOT_NOTICE,
   TASK_SUPERVISOR_FILE,
   TASK_SUPERVISOR_SEALED_FILE,
+  TASK_SUPERVISOR_STORE_FAILED_NOTICE,
   TaskSupervisorGrantStore,
   type TaskSupervisorGrantDeps,
 } from '../taskSupervisorGrant';
@@ -28,7 +29,7 @@ function fakeCrypto(state: SecretCryptoState = 'ok'): SecretCrypto {
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-supervisor-')); });
-afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 function makeStore(over: Partial<TaskSupervisorGrantDeps> = {}) {
   const sent: TaskSupervisorGrant[] = [];
@@ -175,6 +176,57 @@ describe('TaskSupervisorGrantStore: the stored copy', () => {
     expect(result).toEqual({ ok: true, grant: { workspaceId: 'ws-a', epoch: 1 }, persisted: false });
     expect(fs.existsSync(plainPath())).toBe(false);
     expect(fs.existsSync(sealedPath())).toBe(false);
+  });
+});
+
+describe('TaskSupervisorGrantStore: read and store failures', () => {
+  it('stored files that exist but cannot be read at boot mean no grant, plus one notice', async () => {
+    await makeStore().store.set('ws-a');
+    for (const file of [plainPath(), sealedPath()]) { fs.unlinkSync(file); fs.mkdirSync(file); }
+    const { store, notices } = makeStore();
+    store.loadAtBoot();
+    expect(store.get()).toBeNull();
+    expect(notices).toEqual([TASK_SUPERVISOR_BOOT_NOTICE]);
+  });
+
+  it('a revoke whose store fails removes the previous pair, so the old grant does not return at boot', async () => {
+    let sealFails = false;
+    const base = fakeCrypto();
+    const crypto: SecretCrypto = { ...base, encrypt: (plain) => { if (sealFails) throw new Error('seal failed'); return base.encrypt(plain); } };
+    const { store, notices } = makeStore({ crypto });
+    await store.set('ws-a');
+    sealFails = true;
+    expect(await store.set(null)).toEqual({ ok: true, grant: null, persisted: false });
+    expect(notices).toEqual([]);
+    const next = makeStore();
+    next.store.loadAtBoot();
+    expect(next.store.get()).toBeNull();
+    expect(next.notices).toEqual([]);
+  });
+
+  it('a failed store that cannot remove the previous pair tells the person', async () => {
+    let sealFails = false;
+    const base = fakeCrypto();
+    const crypto: SecretCrypto = { ...base, encrypt: (plain) => { if (sealFails) throw new Error('seal failed'); return base.encrypt(plain); } };
+    const { store, notices } = makeStore({ crypto });
+    await store.set('ws-a');
+    sealFails = true;
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(() => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); });
+    await store.set(null);
+    expect(notices).toEqual([TASK_SUPERVISOR_STORE_FAILED_NOTICE]);
+  });
+
+  it('a removed workspace clears memory and disk before the daemon answers', async () => {
+    let block = false;
+    const { store } = makeStore({ send: (g) => (block && g === null ? new Promise<void>(() => undefined) : Promise.resolve()) });
+    await store.set('ws-a');
+    block = true;
+    void store.clearIfWorkspace('ws-a');
+    await vi.waitFor(() => expect(store.get()).toBeNull(), { timeout: 5_000 });
+    expect(JSON.parse(fs.readFileSync(plainPath(), 'utf8')).grant).toBeNull();
+    const next = makeStore();
+    next.store.loadAtBoot();
+    expect(next.store.get()).toBeNull();
   });
 });
 

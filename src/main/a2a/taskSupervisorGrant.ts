@@ -18,6 +18,9 @@ export const TASK_SUPERVISOR_SEALED_FILE = 'a2a-task-supervisor.sealed';
 export const TASK_SUPERVISOR_BOOT_NOTICE =
   'The task supervisor setting was changed outside wmux and is off. Choose it again in Settings.';
 
+export const TASK_SUPERVISOR_STORE_FAILED_NOTICE =
+  'The task supervisor setting could not be saved. The previous choice may come back after wmux restarts.';
+
 export interface TaskSupervisorGrantDeps {
   /** The directory holding the two files (the wmux dir). */
   dir: string;
@@ -52,10 +55,11 @@ export class TaskSupervisorGrantStore {
 
   /** Read the stored grant once, at boot. Anything but a plain file that matches its sealed copy is no grant. */
   loadAtBoot(): void {
-    const plain = readOrNull(() => fs.readFileSync(this.plainPath, 'utf8'));
-    const sealed = readOrNull(() => fs.readFileSync(this.sealedPath, 'utf8'));
-    if (plain === null && sealed === null) return;
-    const stored = this.verify(plain, sealed);
+    const plain = readStored(this.plainPath);
+    const sealed = readStored(this.sealedPath);
+    // Both absent is a first run; a file that exists but cannot be read is not.
+    if (plain === ABSENT && sealed === ABSENT) return;
+    const stored = this.verify(textOf(plain), textOf(sealed));
     if (stored) {
       this.epoch = stored.epoch;
       this.grant = stored.grant;
@@ -125,11 +129,18 @@ export class TaskSupervisorGrantStore {
     });
   }
 
-  /** A workspace was removed: the grant naming it ends. */
+  /** A workspace was removed: the grant naming it ends, in memory and on disk before the daemon is told. */
   clearIfWorkspace(workspaceId: string): Promise<void> {
     return this.enqueue(async () => {
       if (this.grant?.workspaceId !== workspaceId) return;
-      await this.applySet(null);
+      this.epoch += 1;
+      this.grant = null;
+      this.persist(null);
+      try {
+        await this.deps.send(null);
+      } catch (err) {
+        this.deps.log?.(`task supervisor: clearing on the daemon failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     });
   }
 
@@ -159,17 +170,37 @@ export class TaskSupervisorGrantStore {
       return true;
     } catch (err) {
       this.deps.log?.(`task supervisor: could not store the setting: ${err instanceof Error ? err.message : String(err)}`);
+      this.invalidateStored();
       return false;
+    }
+  }
+
+  /** Remove the stored pair after a failed store, so the next boot finds none; say so when even that fails. */
+  private invalidateStored(): void {
+    try {
+      removeIfPresent(this.plainPath);
+      removeIfPresent(this.sealedPath);
+    } catch (err) {
+      this.deps.log?.(`task supervisor: could not remove the stored setting: ${err instanceof Error ? err.message : String(err)}`);
+      this.deps.notify(TASK_SUPERVISOR_STORE_FAILED_NOTICE);
     }
   }
 }
 
-function readOrNull(read: () => string): string | null {
+const ABSENT = Symbol('absent');
+const UNREADABLE = Symbol('unreadable');
+type StoredRead = string | typeof ABSENT | typeof UNREADABLE;
+
+function readStored(file: string): StoredRead {
   try {
-    return read();
-  } catch {
-    return null;
+    return fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? ABSENT : UNREADABLE;
   }
+}
+
+function textOf(read: StoredRead): string | null {
+  return typeof read === 'string' ? read : null;
 }
 
 function removeIfPresent(file: string): void {
