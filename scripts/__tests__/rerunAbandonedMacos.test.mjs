@@ -36,8 +36,29 @@ describe('decide', () => {
     expect(decide(1, [...green, job('validate (2/2)', 'failure'), job(CORE, 'cancelled', []), job(E2E, 'failure')])).toMatchObject({ rerun: false, why: expect.stringContaining('validate (2/2)') });
   });
 
-  it('does not rerun a second attempt', () => {
-    expect(decide(2, [...green, job(CORE, 'cancelled', []), job(E2E, 'failure')])).toMatchObject({ rerun: false, why: 'not the first attempt' });
+  it('reruns a second attempt that lost its macOS runner again, but not a third', () => {
+    expect(decide(2, [...green, job(CORE, 'cancelled', []), job(E2E, 'failure')]).rerun).toBe(true);
+    expect(decide(3, [...green, job(CORE, 'cancelled', []), job(E2E, 'failure')])).toMatchObject({ rerun: false, why: expect.stringContaining('attempt 3') });
+  });
+
+  it('reruns when the macOS e2e itself was abandoned after its core passed', () => {
+    expect(decide(1, [...green, job(CORE, 'success'), job(E2E, 'cancelled', [])]).rerun).toBe(true);
+    expect(decide(1, [...green, job(CORE, 'success'), job(E2E, 'cancelled', [step()])]).rerun).toBe(false);
+  });
+
+  it('reruns a Cross-Platform Baseline run whose macOS leg was abandoned before any step', () => {
+    const baseline = [job('Baseline (ubuntu-22.04)', 'success')];
+    expect(decide(1, [...baseline, job('Baseline (macos-15)', 'cancelled', [])]).rerun).toBe(true);
+    expect(decide(1, [...baseline, job('Baseline (macos-15)', 'failure')]).rerun).toBe(false);
+    expect(decide(1, [...baseline, job('Baseline (macos-15)', 'cancelled', [step()])]).rerun).toBe(false);
+  });
+
+  it('does not rerun for an abandoned job that is not a macOS one', () => {
+    expect(decide(1, [...green, job('validate (2/2)', 'cancelled', [])]).rerun).toBe(false);
+  });
+
+  it('does not rerun the macOS e2e failing on its own while its core passed', () => {
+    expect(decide(1, [...green, job(CORE, 'success'), job(E2E, 'failure')]).rerun).toBe(false);
   });
 
   it('does not rerun when the macOS core failed itself, or ran steps before it stopped', () => {
@@ -51,10 +72,10 @@ describe('decide', () => {
 });
 
 describe('the workflow', () => {
-  it('runs after CI completes, on a failed first attempt only', () => {
-    expect(doc.on).toEqual({ workflow_run: { workflows: ['CI'], types: ['completed'] } });
+  it('runs after CI or the Cross-Platform Baseline completes, on a failed first or second attempt', () => {
+    expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline'], types: ['completed'] } });
     expect(doc.jobs.rerun.if).toContain("github.event.workflow_run.conclusion == 'failure'");
-    expect(doc.jobs.rerun.if).toContain('github.event.workflow_run.run_attempt == 1');
+    expect(doc.jobs.rerun.if).toContain('github.event.workflow_run.run_attempt <= 2');
   });
 
   it('asks for actions: write and nothing else, and checks out nothing', () => {
@@ -65,9 +86,9 @@ describe('the workflow', () => {
     expect(doc.jobs.rerun.steps).toHaveLength(1);
   });
 
-  it('reads the run again right before the rerun and sends it only while the run is on its first attempt', () => {
+  it('reads the run again right before the rerun and sends it only while the run is on the attempt it judged', () => {
     const before = script.indexOf('rerun-failed-jobs');
-    const recheck = script.indexOf('now.run_attempt !== 1');
+    const recheck = script.indexOf('now.run_attempt !== attempt');
     expect(recheck).toBeGreaterThan(0);
     expect(recheck).toBeLessThan(before);
     expect(script.match(/rerun-failed-jobs/g)).toHaveLength(1);
@@ -78,5 +99,9 @@ describe('the workflow', () => {
     expect(ci).toContain(`name: ${CORE}`);
     expect(ci).toContain('first-run e2e (${{ matrix.os }})');
     expect(ci).toMatch(/^name: CI$/m);
+    const baseline = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci-cross-platform-baseline.yml'), 'utf8');
+    expect(baseline).toMatch(/^name: CI Cross-Platform Baseline$/m);
+    expect(baseline).toContain('name: Baseline (${{ matrix.os }})');
+    expect(baseline).toContain('- macos-15');
   });
 });
