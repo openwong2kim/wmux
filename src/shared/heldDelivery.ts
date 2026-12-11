@@ -80,7 +80,15 @@ export interface HeldDeliveryRecord {
   storedAt: number;
   /** The pane's last refusal of it. */
   reason: string;
+  /** The task's sender pane (`metadata.from.paneId`), read from the task row
+   *  once it was there: the pane that shows the "Waiting for" chip. */
+  fromPaneId?: string;
+  /** The receiver's display name (`metadata.to.displayName`), from the task row. */
+  toName?: string;
 }
+
+/** The longest `toName` kept. */
+export const HELD_NAME_MAX = 128;
 
 export type HeldDeliveryPutResult =
   /** `evicted`: the ids of copies the daemon gave up for this one's room
@@ -130,4 +138,8 @@ export interface HeldDeliveryCount {
   ptyId: string;
   taskId: string;
   count: number;
+  /** The task's sender pane, when known: it shows the "Waiting for" chip. */
+  fromPaneId?: string;
+  /** The receiver's display name, when known. */
+  toName?: string;
 }

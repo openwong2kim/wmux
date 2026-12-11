@@ -4,6 +4,7 @@ import { atomicWriteJSONSync } from '../util/atomicWrite';
 import { isPlainObject, loadStore, type StoreLog } from '../a2aRemote/storeFile';
 import {
   HELD_LIST_PAGE_MAX_CHARS,
+  HELD_NAME_MAX,
   PENDING_DELIVERY_TTL_MS,
   PENDING_PER_PANE_CAP,
   PENDING_PER_TASK_CAP,
@@ -79,6 +80,8 @@ export interface HeldDeliveryStoreOptions {
   runId: string;
   /** The task's state in the daemon's task rows. */
   taskState: (taskId: string) => HeldTaskState;
+  /** The task's sender pane and receiver name, from its row. */
+  taskSides?: (taskId: string) => { fromPaneId?: string; toName?: string } | undefined;
   /** The panes the task pins, if any. */
   taskPins?: (taskId: string) => HeldTaskPins | undefined;
   /** The pane session's incarnation while it is live (attached or detached); undefined when gone. */
@@ -146,7 +149,12 @@ export class HeldDeliveryStore {
     if (prior) {
       // Stored again: it keeps its place, its age and any paste mark.
       return this.mutate(() => {
-        this.entries = this.entries.map((e) => (e === prior ? { ...next, storedAt: prior.storedAt } : e));
+        this.entries = this.entries.map((e) => (e === prior ? {
+          ...next,
+          storedAt: prior.storedAt,
+          ...(next.fromPaneId ?? prior.fromPaneId ? { fromPaneId: next.fromPaneId ?? prior.fromPaneId } : {}),
+          ...(next.toName ?? prior.toName ? { toName: next.toName ?? prior.toName } : {}),
+        } : e));
       }) ? { ok: true } : { ok: false, reason: 'unavailable' };
     }
     // At each cap the storing task gives up its own oldest copy there (the
@@ -181,7 +189,10 @@ export class HeldDeliveryStore {
    *  was stamped with; otherwise the copy is removed and the paste refused. */
   attempt(id: string): HeldDeliveryMarkResult {
     const e = this.entries.find((x) => x.id === id);
-    if (e && this.writable && this.identityOf(e) !== 'same') {
+    // The conversation-start check guards the gap across an app restart only
+    // (list): within a run main checks the pane's session starts itself, and
+    // wmux's own fresh-context `/clear` must not drop the delivery.
+    if (e && this.writable && this.identityOf(e, { sessions: false }) !== 'same') {
       return this.mutate(() => { this.entries = this.entries.filter((x) => x !== e); })
         ? { ok: false, reason: 'agent-changed' }
         : { ok: false, reason: 'unavailable' };
@@ -189,10 +200,12 @@ export class HeldDeliveryStore {
     return this.mark(id, (x) => ({ ...x, attemptedAt: this.now() }));
   }
 
-  /** `id` was refused with nothing pasted: it may be tried again. */
+  /** `id` was refused with nothing pasted: it may be tried again. Main has
+   *  just run the full gate on the pane, so the conversation start it saw
+   *  then is the one the copy is stamped with. */
   settle(id: string, reason: string, opts?: HeldDeliveryOpts): HeldDeliveryMarkResult {
     return this.mark(id, (e) => {
-      const next: StoredHeld = { ...e, reason, ...(opts ? { opts: copyOpts(opts) } : {}) };
+      const next: StoredHeld = { ...e, reason, sessionSeq: this.opts.sessionStart?.(e.ptyId)?.seq ?? 0, ...(opts ? { opts: copyOpts(opts) } : {}) };
       delete next.attemptedAt;
       return next;
     });
@@ -219,7 +232,12 @@ export class HeldDeliveryStore {
     for (const e of this.entries) {
       if (e.seq <= cursor) continue;
       const pin = this.opts.taskPins?.(e.taskId);
-      const shown: HeldDeliveryListEntry = { ...copyRecord(e), ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}), identity: this.identityOf(e), ...(pin && (pin.paneIds.length > 0 || pin.ptyIds.length > 0) ? { pin } : {}) };
+      // The sender pane and receiver name as kept, or from the task row now
+      // (a new task's row may have landed after the copy was made).
+      const sides = e.fromPaneId && e.toName ? undefined : this.opts.taskSides?.(e.taskId);
+      const fromPaneId = e.fromPaneId ?? sides?.fromPaneId;
+      const toName = e.toName ?? sides?.toName;
+      const shown: HeldDeliveryListEntry = { ...copyRecord(e), ...(fromPaneId ? { fromPaneId } : {}), ...(toName ? { toName } : {}), ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}), identity: this.identityOf(e), ...(pin && (pin.paneIds.length > 0 || pin.ptyIds.length > 0) ? { pin } : {}) };
       const size = JSON.stringify(shown).length + 1;
       if (out.length > 0 && chars + size > maxChars) return { entries: out, next: last };
       out.push(shown);
@@ -246,14 +264,14 @@ export class HeldDeliveryStore {
     }) ? stale.length : 0;
   }
 
-  private identityOf(e: StoredHeld): HeldDeliveryIdentity {
+  private identityOf(e: StoredHeld, { sessions = true }: { sessions?: boolean } = {}): HeldDeliveryIdentity {
     const session = this.opts.session(e.ptyId);
     if (!session) return 'gone';
     if (session.incarnationId !== e.incarnationId || e.runId !== this.opts.runId) return 'changed';
     // The conversation was started again (`/clear`, `/resume`) since the
     // stamp. One that had none yet takes its first start within the grace as
     // that same agent's (it was held before its hook came).
-    const start = this.opts.sessionStart?.(e.ptyId);
+    const start = sessions ? this.opts.sessionStart?.(e.ptyId) : undefined;
     const firstOwnStart = e.sessionSeq === 0 && start?.seq === 1 && start.at - e.storedAt < PENDING_TASK_ROW_GRACE_MS;
     if (start && start.seq !== e.sessionSeq && !firstOwnStart) return 'changed';
     const now = (this.opts.currentStamp ?? this.opts.agentStamp)(e.ptyId);
@@ -363,6 +381,8 @@ function copyRecord(r: HeldDeliveryRecord): HeldDeliveryRecord {
     sessionStartAt: r.sessionStartAt,
     storedAt: r.storedAt,
     reason: r.reason,
+    ...(r.fromPaneId ? { fromPaneId: r.fromPaneId } : {}),
+    ...(r.toName ? { toName: r.toName } : {}),
   };
 }
 
@@ -384,7 +404,9 @@ export function parseHeldOpts(v: unknown): HeldDeliveryOpts | null {
 /** Validate one held record (wire or file); null when malformed. */
 export function parseHeldRecord(v: unknown): HeldDeliveryRecord | null {
   if (!isPlainObject(v)) return null;
-  const { id, taskId, ptyId, text, agent, opts, agentName, incarnationId, sessionStartAt, storedAt, reason } = v;
+  const { id, taskId, ptyId, text, agent, opts, agentName, incarnationId, sessionStartAt, storedAt, reason, fromPaneId, toName } = v;
+  if (fromPaneId !== undefined && !isId(fromPaneId)) return null;
+  if (toName !== undefined && (typeof toName !== 'string' || toName.length === 0 || toName.length > HELD_NAME_MAX)) return null;
   if (!isId(id) || !isId(taskId) || !isId(ptyId) || typeof text !== 'string' || text.length === 0) return null;
   if (agent !== null && typeof agent !== 'string') return null;
   if (typeof agentName !== 'string' || !agentName || !isId(incarnationId)) return null;
@@ -392,7 +414,11 @@ export function parseHeldRecord(v: unknown): HeldDeliveryRecord | null {
   if (!isTime(storedAt) || typeof reason !== 'string' || !reason || reason.length > REASON_MAX) return null;
   const parsedOpts = parseHeldOpts(opts);
   if (!parsedOpts) return null;
-  return copyRecord({ id, taskId, ptyId, text, agent, opts: parsedOpts, agentName, incarnationId, sessionStartAt, storedAt, reason });
+  return copyRecord({
+    id, taskId, ptyId, text, agent, opts: parsedOpts, agentName, incarnationId, sessionStartAt, storedAt, reason,
+    ...(typeof fromPaneId === 'string' ? { fromPaneId } : {}),
+    ...(typeof toName === 'string' ? { toName } : {}),
+  });
 }
 
 /** Whole-file validation: any bad entry rejects the file. */

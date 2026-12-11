@@ -8,8 +8,8 @@ import os from 'node:os';
 
 import { AppendOnlyLog } from '../../eventlog/AppendOnlyLog';
 import { A2aTaskService } from '../A2aTaskService';
-import { HELD_DELIVERIES_FILE, HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskState } from '../heldDeliveryStore';
-import { PENDING_DELIVERY_TTL_MS, PENDING_PER_TASK_CAP, PENDING_TASK_ROW_GRACE_MS, type HeldDeliveryRecord } from '../../../shared/heldDelivery';
+import { HELD_DELIVERIES_FILE, HeldDeliveryStore, parseHeldRecord, type HeldAgentStamp, type HeldSessionStart, type HeldTaskState } from '../heldDeliveryStore';
+import { HELD_NAME_MAX, PENDING_DELIVERY_TTL_MS, PENDING_PER_TASK_CAP, PENDING_TASK_ROW_GRACE_MS, type HeldDeliveryRecord } from '../../../shared/heldDelivery';
 import { TERMINAL_STATES, type CompletionEvidence } from '../../../shared/types';
 
 const DONE: CompletionEvidence = { summary: 'done', items: [{ kind: 'inspection', status: 'verified', summary: 'checked' }] };
@@ -207,6 +207,58 @@ describe('HeldDeliveryStore', () => {
     s.put(rec('h2', { ptyId: 'pty-2', incarnationId: 'inc-2' }));
     w.starts.set('pty-2', { seq: 1, at: w.t + PENDING_TASK_ROW_GRACE_MS });
     expect(s.list().entries.find((e) => e.id === 'h2')?.identity).toBe('changed');
+  });
+
+  it("wmux's own /clear between two pastes does not drop the copy: attempt skips the conversation check and settle re-stamps it", () => {
+    const { w, make, rec } = world();
+    const s = make();
+    w.starts.set('pty-1', { seq: 3, at: w.t });
+    s.put(rec('h1'));
+    expect(s.attempt('h1')).toEqual({ ok: true });
+    // The fresh-context step's own /clear, then a refusal that pasted nothing.
+    w.starts.set('pty-1', { seq: 4, at: w.t + 1_000 });
+    expect(s.attempt('h1')).toEqual({ ok: true });
+    expect(s.settle('h1', 'user_typing')).toEqual({ ok: true });
+    expect(s.list().entries[0].identity).toBe('same');
+    expect(s.attempt('h1')).toEqual({ ok: true });
+  });
+
+  it('a user /clear while the app was down (no settle since) still reads changed on restore', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    w.starts.set('pty-1', { seq: 3, at: w.t });
+    s.put(rec('h1'));
+    w.starts.set('pty-1', { seq: 4, at: w.t + 1_000 });
+    expect(make().list().entries[0].identity).toBe('changed');
+  });
+
+  it('a delivery held for a relaunched agent before its first start reads same once that start arrives', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    // The old agent's starts were counted; its death edge resets the count (daemon/index.ts).
+    w.starts.delete('pty-1');
+    w.stamps.set('pty-1', { pid: 300, startedAt: 9 });
+    s.put(rec('h1'));
+    w.starts.set('pty-1', { seq: 1, at: w.t + 2_000 });
+    expect(s.list().entries[0].identity).toBe('same');
+    expect(s.attempt('h1')).toEqual({ ok: true });
+  });
+
+  it('keeps the sender pane and receiver name, validated, and fills them from the task row when the copy has none', () => {
+    const { make, rec } = world();
+    const s = make();
+    expect(s.put(rec('h1', { fromPaneId: 'pane-a', toName: 'B.worker' }))).toEqual({ ok: true });
+    // A later put without them keeps them.
+    expect(s.put(rec('h1'))).toEqual({ ok: true });
+    expect(make().list().entries[0]).toMatchObject({ fromPaneId: 'pane-a', toName: 'B.worker' });
+    expect(parseHeldRecord({ ...rec('h2'), toName: 'x'.repeat(HELD_NAME_MAX + 1) })).toBeNull();
+    expect(parseHeldRecord({ ...rec('h2'), fromPaneId: 7 })).toBeNull();
+    const filled = new HeldDeliveryStore({
+      dir, runId: 'run-1', taskState: () => 'open', session: () => ({ incarnationId: 'inc-1' }), agentStamp: () => ({ pid: 1, startedAt: 1 }),
+      taskSides: () => ({ fromPaneId: 'pane-row', toName: 'Row.name' }), write: () => undefined,
+    });
+    filled.put(rec('h3'));
+    expect(filled.list().entries.find((e) => e.id === 'h3')).toMatchObject({ fromPaneId: 'pane-row', toName: 'Row.name' });
   });
 
   it('pages by the last listed copy, so a copy removed between pages does not skip another', () => {

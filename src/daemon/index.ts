@@ -212,6 +212,7 @@ import { A2A_TASK_RETENTION_FILE, A2A_TASK_RETENTION_SWEEP_MS, parseRetentionFil
 import { parsePublicCreateTask } from './a2a/publicCreateParams';
 import { registerCompanyHoldRpc } from './a2a/companyHoldRpc';
 import { registerHeldDeliveryRpc } from './a2a/heldDeliveryRpc';
+import { HELD_NAME_MAX } from '../shared/heldDelivery';
 import { HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskPins } from './a2a/heldDeliveryStore';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
@@ -8419,6 +8420,16 @@ function registerRpcHandlers(
           if (!task) return 'missing';
           return (TERMINAL_STATES as readonly string[]).includes(task.status.state) ? 'ended' : 'open';
         },
+        taskSides: (taskId) => {
+          const meta = a2aTaskService?.getTask(taskId)?.metadata;
+          if (!meta) return undefined;
+          const fromPaneId = meta.from?.paneId;
+          const toName = meta.to?.displayName;
+          return {
+            ...(typeof fromPaneId === 'string' && fromPaneId.length > 0 && fromPaneId.length <= 256 ? { fromPaneId } : {}),
+            ...(typeof toName === 'string' && toName.length > 0 ? { toName: toName.slice(0, HELD_NAME_MAX) } : {}),
+          };
+        },
         taskPins: (taskId): HeldTaskPins | undefined => {
           const meta = a2aTaskService?.getTask(taskId)?.metadata;
           if (!meta) return undefined;
@@ -11687,7 +11698,8 @@ async function main(): Promise<void> {
       }
     }
     if (!state.alive) { agentCommandLineRead.delete(sessionId); agentLaunchFacts.delete(sessionId); agentProcessStart.delete(sessionId); }
-    if (!state.alive || state.replacedLive) heldAgentStamps.delete(sessionId);
+    // A new agent in the pane counts its conversation starts from 0.
+    if (!state.alive || state.replacedLive) { heldAgentStamps.delete(sessionId); heldSessionStarts.delete(sessionId); }
     // N4 — an agent that starts in a pane whose account is signed out gets
     // the notice now, not after its first turn fails. It still runs: the pane
     // is the user's own. Once per agent process (the tracker re-emits alive);

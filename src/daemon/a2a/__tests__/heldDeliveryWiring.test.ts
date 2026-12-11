@@ -16,6 +16,10 @@ describe('held delivery stamps in daemon/index.ts', () => {
     expect(src).toMatch(/sessionManager\.on\('session:destroyed', \(payload: \{ id: string \}\) => \{ heldAgentStamps\.delete\(payload\.id\); heldSessionStarts\.delete\(payload\.id\); \}\);/);
   });
 
+  it('resets a pane\'s agent stamp and session-start count on its agent\'s death or relaunch edge', () => {
+    expect(src).toMatch(/if \(!state\.alive \|\| state\.replacedLive\) \{ heldAgentStamps\.delete\(sessionId\); heldSessionStarts\.delete\(sessionId\); \}/);
+  });
+
   it('counts each pane-exact session start but a compaction, and hands the count to the store', () => {
     expect(src).toMatch(/signal\.kind === 'agent\.session_start' && signal\.ptyId === sessionId && signal\.payload\?\.\['source'\] !== 'compact'/);
     expect(src).toMatch(/sessionStart: \(ptyId\) => heldSessionStarts\.get\(ptyId\)/);
