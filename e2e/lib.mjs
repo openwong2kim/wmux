@@ -105,6 +105,20 @@ export function setWorkerScript(sb, body) {
   fs.writeFileSync(path.join(sb.home, '.e2e-worker.sh'), `set -e\n${body}\n`);
 }
 
+/** A launch that timed out because Chromium could not bind its DevTools port. */
+export function devtoolsBindFailed(err) {
+  const text = `${err?.message ?? ''}\n${Array.isArray(err?.log) ? err.log.join('\n') : ''}`;
+  return err?.name === 'TimeoutError' && text.includes('Cannot start http server for devtools');
+}
+
+/** Playwright stops a launch that timed out; make sure that app is gone
+ *  before the next one asks for the single-instance lock. */
+function killLaunchedPid(err) {
+  const m = /<launched> pid=(\d+)/.exec(`${err?.message ?? ''}\n${Array.isArray(err?.log) ? err.log.join('\n') : ''}`);
+  if (!m) return;
+  try { process.kill(Number(m[1]), 'SIGKILL'); } catch { /* already gone */ }
+}
+
 /** `extraArgs` go to Electron after the harness's own (e.g. --force-device-scale-factor=2).
  *  `appRoot` is the app directory Electron starts (default: this checkout). */
 export async function launchApp(sb, { extraArgs = [], appRoot = ROOT } = {}) {
@@ -134,17 +148,33 @@ export async function launchApp(sb, { extraArgs = [], appRoot = ROOT } = {}) {
       WMUX_NO_PATH_REFRESH: '1',
     });
   }
-  const app = await _electron.launch({
-    executablePath: require('electron'),
-    // On macOS Electron puts userData under the real ~/Library, not $HOME, so
-    // every run would restore the previous run's session.json.
-    // The sandbox HOME has no login keychain, so the first safeStorage call
-    // (the secret store loads at startup) would ask macOS to create one and
-    // block the main thread on that dialog; a mock keychain never asks.
-    args: [appRoot, '--no-sandbox', '--use-mock-keychain', `--user-data-dir=${path.join(sb.home, 'electron-user-data')}`, ...extraArgs],
-    env,
-    timeout: 90_000,
-  });
+  const launch = () =>
+    _electron.launch({
+      executablePath: require('electron'),
+      // On macOS Electron puts userData under the real ~/Library, not $HOME, so
+      // every run would restore the previous run's session.json.
+      // The sandbox HOME has no login keychain, so the first safeStorage call
+      // (the secret store loads at startup) would ask macOS to create one and
+      // block the main thread on that dialog; a mock keychain never asks.
+      args: [appRoot, '--no-sandbox', '--use-mock-keychain', `--user-data-dir=${path.join(sb.home, 'electron-user-data')}`, ...extraArgs],
+      env,
+      timeout: 90_000,
+    });
+  let app;
+  try {
+    app = await launch();
+  } catch (err) {
+    // The app draws its own CDP port (src/main/browser-session/cdpPort.ts).
+    // When something still holds that port, Chromium cannot bind it, prints
+    // no DevTools endpoint, and Playwright waits out its whole timeout
+    // (wongtty-core on windows-latest, run 48763881042: WSAEADDRINUSE on
+    // 18806 at the suite's third launch). That says nothing about the code
+    // under test, so launch once more: the next start draws another port.
+    if (!devtoolsBindFailed(err)) throw err;
+    killLaunchedPid(err);
+    console.warn('[e2e] the app could not bind its CDP port; launching again');
+    app = await launch();
+  }
   const logs = [];
   const keep = (d) => {
     logs.push(String(d));
