@@ -202,8 +202,7 @@ Every release is approved by hand before it is signed.
 
 **Uninstall:**
 - Windows: Settings › Apps › Installed apps › wmux › Uninstall, or `winget uninstall openwong2kim.wmux`, or `choco uninstall wmux`.
-- macOS: quit wmux and move wmux from Applications to the Trash.
-- Linux: delete the AppImage, or remove the package (`sudo apt remove wmux` or `sudo dnf remove wmux`).
+- macOS and Linux: first run `wmux uninstall-integrations` (it removes wmux's MCP entries and hooks from your agents' settings; the Windows uninstaller does this itself). Then on macOS quit wmux and move it from Applications to the Trash; on Linux delete the AppImage, or remove the package (`sudo apt remove wmux` or `sudo dnf remove wmux`).
 
 ## Contributors
 

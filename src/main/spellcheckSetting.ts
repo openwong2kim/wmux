@@ -2,7 +2,10 @@
 // Chromium's spellchecker downloads Hunspell dictionaries for the UI language
 // from a Google CDN; on macOS it uses the system's and downloads nothing.
 // Off: every session, the ones that exist and the ones made later, has its
-// spellchecker turned off, and new windows are built with `spellcheck: false`.
+// spellchecker turned off, and new windows and browser pages are built with
+// `spellcheck: false`, so no page asks for a dictionary. A page built while it
+// was off keeps that until it is rebuilt: turning it back on reaches the open
+// windows after a restart.
 // The saved choice is read before the first window (main/index.ts), and the
 // renderer mirrors later changes here (IPC.SPELLCHECK_ENABLED).
 

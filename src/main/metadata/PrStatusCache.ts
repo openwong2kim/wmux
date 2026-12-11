@@ -111,9 +111,11 @@ export class PrStatusCache {
    * absence is the contract. `branch` is only a cache-key component; gh
    * itself resolves the PR from the checkout.
    */
-  async get(cwd: string, branch: string): Promise<PrStatus | null> {
-    // Settings › Git safety "Show pull request status" off: no `gh` is run.
-    if (!this.enabled()) return null;
+  async get(cwd: string, branch: string, opts: { requested?: boolean } = {}): Promise<PrStatus | null> {
+    // Settings › Git safety "Show pull request status" off: the background
+    // lookups run no `gh`. A lookup the user asked for (the Git page's ship
+    // actions, `requested`) still runs.
+    if (!opts.requested && !this.enabled()) return null;
     const now = this.now();
     if (this.ghMissingAt !== null && now - this.ghMissingAt < TTL_MS) return null;
     const key = cacheKey(cwd, branch);

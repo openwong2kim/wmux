@@ -302,7 +302,7 @@ export class ShipActions {
 
   constructor(
     private run: Run = spawnRun,
-    private prOf: (cwd: string, branch: string) => Promise<PrStatus | null> = (cwd, branch) => prStatusCache.get(cwd, branch),
+    private prOf: (cwd: string, branch: string) => Promise<PrStatus | null> = (cwd, branch) => prStatusCache.get(cwd, branch, { requested: true }),
     private forgetPr: (cwd: string, branch: string) => void = (cwd, branch) => prStatusCache.invalidate(cwd, branch),
     private now: () => number = Date.now,
     private exists: (p: string) => boolean = existsSync,

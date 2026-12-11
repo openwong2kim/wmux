@@ -19,15 +19,15 @@ These three happen without you asking. Each has a setting that turns it off.
 - **What it does:** for each pane whose folder is a git repository on a branch, wmux runs the GitHub CLI (`gh pr view`) to show that branch's pull request in the pane and sidebar.
 - **To:** the repository's host, through `gh`, with **your own** `gh` sign-in. Nothing happens if `gh` is not installed or not signed in.
 - **What is sent:** what `gh pr view` sends for the current branch.
-- **When:** while panes are open, at most once every 5 minutes per folder and branch.
-- **Off:** Settings › Git safety › **Show pull request status**. When it is off, wmux does not run `gh` for this.
+- **When:** while panes are open, normally once every 5 minutes per folder and branch, and again right after you create a pull request from wmux.
+- **Off:** Settings › Git safety › **Show pull request status**. When it is off, wmux does not look up pull requests in the background. The Git page still does when you use its commit, push and pull request actions.
 
 ### 3. Spell check dictionaries
 
 - **Platforms:** Windows and Linux. On macOS, wmux uses the system's spell checker and downloads nothing.
 - **What it does:** the spell checker built into Electron (Chromium) downloads the dictionary for your language from a Google server.
 - **What is sent:** a request for that dictionary file, plus what any web request carries.
-- **Off:** Settings › Language and updates › **Spell check**. When it is off, the spell checker is disabled in every window and no dictionary is downloaded.
+- **Off:** Settings › Language and updates › **Spell check**. When it is off, wmux turns the spell checker off in every session and builds its windows and browser pages without it, so none of them asks for a dictionary. Turning it back on reaches open windows after wmux restarts.
 
 ## Connections you set up
 

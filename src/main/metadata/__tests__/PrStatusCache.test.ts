@@ -100,6 +100,13 @@ describe('PrStatusCache', () => {
     expect(exec).toHaveBeenCalledTimes(1);
   });
 
+  it('a lookup the user asked for (the Git page) runs with the setting off', async () => {
+    const exec = vi.fn().mockResolvedValue({ stdout: PR_JSON });
+    const cache = new PrStatusCache(() => 0, exec, () => false);
+    expect((await cache.get('D:\\repo', 'main', { requested: true }))?.number).toBe(7);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
   it('keys the cache by cwd+branch', async () => {
     const exec = vi.fn().mockResolvedValue({ stdout: PR_JSON });
     const cache = new PrStatusCache(() => 0, exec);
