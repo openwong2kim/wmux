@@ -4,6 +4,7 @@
 // real wmux (suffix validation, CDP port ownership, env scrubbing) can be unit
 // tested without launching anything. See scripts/__tests__/controlWmux.test.mjs.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseCimDate } from '../perf-process-tree.mjs';
 
@@ -163,22 +164,89 @@ export function releaseRecordedClaim(dir, { port, pid }, deps) {
   return holder === pid ? `cdp claim ${port}: rewritten meanwhile, left in place` : `cdp claim ${port}: names pid ${holder}, not ${pid}, left in place`;
 }
 
+/** Agent homes the owner's env may point at; an isolated instance must not
+ *  read them (an import from Settings would open the owner's real home). */
+const AGENT_HOME_VARS = new Set(['HERMES_HOME', 'HERMES_GIT_BASH_PATH', 'OPENCLAW_STATE_DIR']);
+/** Agents whose own executable on PATH would run against the owner's real
+ *  profile from inside the instance. */
+const AGENT_EXECUTABLES = ['hermes', 'openclaw', 'claude', 'codex'];
+
+/** Does `dir` hold one of the agents' executables? */
+export function holdsAgentExecutable(dir, platform = process.platform, exists = fs.existsSync) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1', ''] : [''];
+  return AGENT_EXECUTABLES.some((name) => exts.some((ext) => {
+    try { return exists(p.join(dir, name + ext)); } catch { return false; }
+  }));
+}
+
+/** Is `child` `dir` itself or inside it? */
+function within(child, dir, platform) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const rel = p.relative(dir, child);
+  return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
+}
+
+/**
+ * PATH without the directories that hold an agent's executable. `keepUnder`:
+ * a sandbox home whose own directories stay (a harness's fake agents).
+ */
+export function filterAgentPath(value, platform = process.platform, exists = fs.existsSync, keepUnder = null) {
+  const sep = platform === 'win32' ? ';' : ':';
+  return value.split(sep)
+    .filter((dir) => !dir || (keepUnder && within(dir, keepUnder, platform)) || !holdsAgentExecutable(dir, platform, exists))
+    .join(sep);
+}
+
 /**
  * Environment for the launched instance. An agent usually runs INSIDE the
  * owner's wmux, so its env carries that instance's pane identity (WMUX_*) and
  * the parent Claude Code session (CLAUDE*). Inheriting either would make the
  * isolated instance, or agents inside it, talk to / impersonate the real one.
+ *
+ * The owner's agent homes go too: HERMES_HOME, HERMES_GIT_BASH_PATH and
+ * OPENCLAW_STATE_DIR are dropped, and CODEX_HOME is pinned to
+ * `<home>/.wmux<suffix>/codex-home` (`home` is the driver's own home, so
+ * `stop --purge` takes it with the rest; unset, a real codex would fall back
+ * to the owner's ~/.codex). PATH loses the directories holding an agent's
+ * executable. When the driver runs under a sandbox home (not the account's
+ * own), that sandbox's directories and a CODEX_HOME inside it are its own
+ * fakes and stay. On Windows the app's PATH refresh from the registry (which
+ * would bring the owner's PATH back) is off, unless --env-file turns it on.
  */
-export function scrubEnv(env, suffix) {
+export function scrubEnv(env, suffix, {
+  platform = process.platform,
+  exists = fs.existsSync,
+  home = os.homedir(),
+  ownerHome = safeOwnerHome(),
+} = {}) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  // Any home other than the account's own is a sandbox, a temp dir under the
+  // account's profile included (a harness's sandbox on Windows often is).
+  const sandbox = home && ownerHome && !(within(home, ownerHome, platform) && within(ownerHome, home, platform)) ? home : null;
   const out = {};
+  let keptCodexHome = null;
   for (const [k, v] of Object.entries(env)) {
-    if (/^WMUX_/.test(k) || /^CLAUDE/.test(k)) continue;
-    out[k] = v;
+    const upper = k.toUpperCase();
+    if (/^WMUX_/.test(k) || /^CLAUDE/.test(k) || AGENT_HOME_VARS.has(upper)) continue;
+    if (upper === 'CODEX_HOME') {
+      if (sandbox && typeof v === 'string' && v && within(v, sandbox, platform)) keptCodexHome = v;
+      continue;
+    }
+    out[k] = upper === 'PATH' && typeof v === 'string' ? filterAgentPath(v, platform, exists, sandbox) : v;
   }
+  if (keptCodexHome) out.CODEX_HOME = keptCodexHome;
+  else if (home) out.CODEX_HOME = p.join(home, `.wmux${suffix}`, 'codex-home');
+  if (platform === 'win32') out.WMUX_NO_PATH_REFRESH = '1';
   out.WMUX_DATA_SUFFIX = suffix;
   // The test harness opt-in (src/main/browser-session/cdpTestOptIn.ts).
   out.WMUX_TEST_CDP_PORT = '1';
   return out;
+}
+
+/** The account's own home, whatever HOME/USERPROFILE say; null if unknown. */
+function safeOwnerHome() {
+  try { return os.userInfo().homedir || null; } catch { return null; }
 }
 
 /**
@@ -187,11 +255,11 @@ export function scrubEnv(env, suffix) {
  * WMUX_* knob survives it. The suffix is only ever the one `--suffix` chose.
  * Returns { env } or { refusal }.
  */
-export function launchEnv(baseEnv, suffix, extra = {}) {
+export function launchEnv(baseEnv, suffix, extra = {}, scrubOpts = {}) {
   if (extra === null || typeof extra !== 'object' || Array.isArray(extra)) {
     return { refusal: '--env-file must hold a JSON object of string values' };
   }
-  const env = scrubEnv(baseEnv, suffix);
+  const env = scrubEnv(baseEnv, suffix, scrubOpts);
   for (const [key, value] of Object.entries(extra)) {
     if (key.toUpperCase() === 'WMUX_DATA_SUFFIX') {
       return { refusal: '--env-file may not set WMUX_DATA_SUFFIX; pass --suffix' };
