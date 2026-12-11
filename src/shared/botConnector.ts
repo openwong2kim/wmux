@@ -106,6 +106,14 @@ export function maxCallsPerTaskOf(raw: unknown): number | undefined | null {
   return raw;
 }
 
+/** A connection whose bot worker calls go through wmux, which can count
+ *  them: a remote one that sends no key and no Authorization or Cookie
+ *  header (a signed-in one). Any of those means the worker calls the service
+ *  directly, so a Max calls per task would count nothing. Pure. */
+export function connectorCountsCalls(c: { remote: boolean; hasKeys: boolean; headerNames: readonly string[] }): boolean {
+  return c.remote && !c.hasKeys && !c.headerNames.some((h) => /^(authorization|cookie)$/i.test(h.trim()));
+}
+
 /** Main-window IPC (the owner only). */
 export const CONNECTOR_IPC = {
   list: 'factory:connector:list',
@@ -347,6 +355,10 @@ export function parseConnectorShape(
   }
   const maxCallsPerTask = maxCallsPerTaskOf(raw.maxCallsPerTask);
   if (maxCallsPerTask === null) return refuse('maxCallsPerTask', `Max calls per task is a whole number from 1 to ${CONNECTOR_LIMITS.CALLS_PER_TASK}, or empty for no limit.`);
+  // A direct connection's calls are not counted: its limit is left out, the
+  // record kept (an older record still loads).
+  const keepsMaxCalls = maxCallsPerTask !== undefined
+    && connectorCountsCalls({ remote: transport !== 'stdio', hasKeys: secrets.length > 0, headerNames: Object.keys(remote?.headers ?? {}) });
   const offFor = raw.offFor === undefined ? [] : stringList(raw.offFor, CONNECTOR_LIMITS.BOTS, (s) => BOT_ID_RE.test(s));
   if (!offFor) return refuse('scope', 'The bots it is off for are malformed.');
   if (typeof raw.enabled !== 'boolean') return refuse('enabled', 'On or off is missing.');
@@ -364,7 +376,7 @@ export function parseConnectorShape(
       tools,
       scope,
       ...(terminalAccess ? { terminalAccess } : {}),
-      ...(maxCallsPerTask !== undefined ? { maxCallsPerTask } : {}),
+      ...(keepsMaxCalls ? { maxCallsPerTask } : {}),
       // Off-for applies to an every-bot connection only.
       offFor: scope.kind === 'all' ? [...new Set(offFor)] : [],
       enabled: raw.enabled,

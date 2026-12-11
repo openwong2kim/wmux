@@ -22,7 +22,7 @@ import BotAvatar from '../Room/BotAvatar';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getBotConnectorPort, type BotConnectorPort } from '../Room/botConnectors';
 import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
-import { CONNECTOR_LIMITS, type ConnectorDraft, type ConnectorSecret, type ConnectorView } from '../../../shared/botConnector';
+import { CONNECTOR_LIMITS, connectorCountsCalls, type ConnectorDraft, type ConnectorSecret, type ConnectorView } from '../../../shared/botConnector';
 import { CONNECTOR_PRESETS, customConnectorDraft } from '../../../shared/botConnectorPresets';
 import { parseConnectorPaste, type ConnectorPasteRefusal, type PastedConnector } from '../../../shared/connectorPaste';
 
@@ -85,12 +85,14 @@ function formOf(d: ConnectorDraft, presetId: string): Form {
 
 const lines = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter(Boolean);
 
-/** A remote connection that sends no key: one that runs on a sign-in, so a
- *  bot worker's calls go through wmux, which can count them. A key or an
- *  Authorization or Cookie header means the worker calls the service
- *  directly. Pure. */
+/** The form's connection goes through wmux, which can count its calls
+ *  (connectorCountsCalls, the rule main applies on save). Pure. */
 export function countsCalls(f: Pick<Form, 'kind' | 'keys' | 'headers'>): boolean {
-  return f.kind === 'remote' && !f.keys.some((k) => k.secret.trim()) && !lines(f.headers).some((l) => /^(authorization|cookie)\s*:/i.test(l));
+  return connectorCountsCalls({
+    remote: f.kind === 'remote',
+    hasKeys: f.keys.some((k) => k.secret.trim()),
+    headerNames: lines(f.headers).filter((l) => l.includes(':')).map((l) => l.slice(0, l.indexOf(':'))),
+  });
 }
 
 /** The form as a draft for main (main validates it again). Pure. */
