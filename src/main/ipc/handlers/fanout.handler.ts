@@ -14,11 +14,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, type BrowserWindow } from 'electron';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
 import { loadA2aTaskRetentionDays, setA2aTaskRetentionDays } from '../../a2a/a2aTaskRetention';
-import { getTaskSupervisorGrant } from '../../a2a/taskSupervisorGrant';
+import { getTaskSupervisorGrant, type TaskSupervisorGrantStore } from '../../a2a/taskSupervisorGrant';
+import { isMainWindowSender } from '../mainWindowSender';
 import type { TaskSupervisorSetResult } from '../../../shared/a2aTaskSupervisor';
 import { ORCH_ROLES, normalizeRoleBindings, sanitizeOrchRole, type OrchestratorRoleBindings } from '../../../shared/orchestratorRole';
 
@@ -67,7 +68,19 @@ function savedRoleBindings(): OrchestratorRoleBindings {
   }
 }
 
-export function registerFanOutHandler(service: FanOutService): () => void {
+/** Settings' SET of the task supervisor: answered for the main window only. */
+export async function setTaskSupervisorFromIpc(
+  event: { sender?: unknown; senderFrame?: unknown },
+  workspaceId: unknown,
+  win: BrowserWindow | null,
+  store: Pick<TaskSupervisorGrantStore, 'set'> | null = getTaskSupervisorGrant(),
+): Promise<TaskSupervisorSetResult> {
+  if (!isMainWindowSender(event, win)) return { ok: false, grant: null, error: 'answered for the main window only' };
+  if (!store) return { ok: false, grant: null, error: 'the task supervisor setting is not ready' };
+  return store.set(workspaceId);
+}
+
+export function registerFanOutHandler(service: FanOutService, getWindow?: () => BrowserWindow | null): () => void {
   // The Fleet Approvals tab's "recent unattended fan-outs" list.
   ipcMain.removeHandler(IPC.FANOUT_AUDIT_RECENT);
   ipcMain.handle(
@@ -154,11 +167,8 @@ export function registerFanOutHandler(service: FanOutService): () => void {
   ipcMain.removeHandler(IPC.A2A_TASK_SUPERVISOR_SET);
   ipcMain.handle(
     IPC.A2A_TASK_SUPERVISOR_SET,
-    wrapHandler(IPC.A2A_TASK_SUPERVISOR_SET, async (_event: Electron.IpcMainInvokeEvent, workspaceId: unknown): Promise<TaskSupervisorSetResult> => {
-      const store = getTaskSupervisorGrant();
-      if (!store) return { ok: false, grant: null, error: 'the task supervisor setting is not ready' };
-      return store.set(workspaceId);
-    }),
+    wrapHandler(IPC.A2A_TASK_SUPERVISOR_SET, async (event: Electron.IpcMainInvokeEvent, workspaceId: unknown) =>
+      setTaskSupervisorFromIpc(event, workspaceId, getWindow?.() ?? null)),
   );
   ipcMain.removeHandler(IPC.FANOUT_HOURLY_CAP_GET);
   ipcMain.handle(

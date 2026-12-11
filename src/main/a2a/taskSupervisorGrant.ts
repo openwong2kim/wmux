@@ -5,7 +5,11 @@
 // acknowledged it, and is then stored as a plain file plus a safeStorage-
 // sealed copy of the same bytes. The files are read once, at boot, and only a
 // plain file that matches its sealed copy is honoured; otherwise there is no
-// grant and the person is told once. Nothing reads them after boot.
+// grant, the files are removed and the person is told once. Nothing reads
+// them after boot.
+//
+// Epochs only rise, across restarts too: each set takes at least the current
+// time in milliseconds.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,15 +25,30 @@ export const TASK_SUPERVISOR_BOOT_NOTICE =
 export const TASK_SUPERVISOR_STORE_FAILED_NOTICE =
   'The task supervisor setting could not be saved. The previous choice may come back after wmux restarts.';
 
+/** Shown at boot when a stored grant is restored. */
+export function taskSupervisorRestoredNotice(workspaceName: string): string {
+  return `The task supervisor is "${workspaceName}", as set before wmux restarted. Change it in Settings.`;
+}
+
+/** Delay before retry `attempt` (1-based) of a push the daemon did not acknowledge. */
+export function taskSupervisorRetryDelayMs(attempt: number): number {
+  return Math.min(250 * 2 ** (attempt - 1), 30_000);
+}
+
 export interface TaskSupervisorGrantDeps {
   /** The directory holding the two files (the wmux dir). */
   dir: string;
   crypto: SecretCrypto;
   /** Push `grant` to the daemon; resolves on its ack, throws when it is refused or unreachable. */
   send(grant: TaskSupervisorGrant): Promise<void>;
-  /** Tell the person once (the boot check refused the stored grant). */
+  /** Tell the person (the boot check, a restored grant, a store that could not be undone). */
   notify(text: string): void;
+  /** A workspace's name for a notice; its id when unknown. */
+  workspaceName?(workspaceId: string): string | undefined;
   log?(message: string): void;
+  now?(): number;
+  /** Wait before a retry; a timer by default. */
+  wait?(ms: number): Promise<void>;
 }
 
 interface StoredFile {
@@ -38,11 +57,17 @@ interface StoredFile {
   grant: TaskSupervisorGrant;
 }
 
+const defaultWait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+
 export class TaskSupervisorGrantStore {
   private grant: TaskSupervisorGrant = null;
   private epoch = 0;
-  /** Every send runs after the one before it, so the daemon ends with main's latest value. */
+  /** Sets run one after another. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Bumped by every push; a retry stops once a newer push exists. */
+  private pushSeq = 0;
+  /** Workspaces removed this session: never granted again. */
+  private readonly removed = new Set<string>();
 
   constructor(private readonly deps: TaskSupervisorGrantDeps) {}
 
@@ -63,9 +88,15 @@ export class TaskSupervisorGrantStore {
     if (stored) {
       this.epoch = stored.epoch;
       this.grant = stored.grant;
+      if (stored.grant) {
+        const name = this.deps.workspaceName?.(stored.grant.workspaceId) || stored.grant.workspaceId;
+        this.deps.notify(taskSupervisorRestoredNotice(name));
+      }
       return;
     }
     this.deps.log?.('task supervisor: the stored setting did not match its sealed copy; no supervisor');
+    // Removed, so the same files are not honoured at a later boot either.
+    this.invalidateStored();
     this.deps.notify(TASK_SUPERVISOR_BOOT_NOTICE);
   }
 
@@ -90,6 +121,11 @@ export class TaskSupervisorGrantStore {
     }
   }
 
+  private nextEpoch(): number {
+    this.epoch = Math.max(this.epoch + 1, Math.floor((this.deps.now ?? Date.now)()));
+    return this.epoch;
+  }
+
   /**
    * Settings' SET: `workspaceId` (or null for none). Resolves once the daemon
    * has acknowledged it. A refusal or an unreachable daemon leaves no grant.
@@ -102,46 +138,63 @@ export class TaskSupervisorGrantStore {
     if (workspaceId !== null && !isTaskSupervisorWorkspaceId(workspaceId)) {
       return { ok: false, grant: null, error: 'workspaceId must be a workspace id or null' };
     }
-    this.epoch += 1;
-    const next: TaskSupervisorGrant = workspaceId === null ? null : { workspaceId, epoch: this.epoch };
+    if (workspaceId !== null && this.removed.has(workspaceId)) {
+      return { ok: false, grant: null, error: 'that workspace was removed' };
+    }
+    const next: TaskSupervisorGrant = workspaceId === null ? null : { workspaceId, epoch: this.nextEpoch() };
+    if (next === null) this.nextEpoch();
+    ++this.pushSeq;
     try {
       await this.deps.send(next);
+      if (next !== null && this.removed.has(next.workspaceId)) throw new Error('that workspace was removed');
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
+      this.nextEpoch();
       this.grant = null;
       this.persist(null);
-      // The daemon may have applied it before failing to answer: ask it for none too.
-      if (next !== null) await this.deps.send(null).catch(() => undefined);
+      // The daemon may hold the old grant or have applied this one before failing to answer: it is asked for none until it acknowledges.
+      void this.pushUntilAcked(null);
       return { ok: false, grant: null, error };
     }
     this.grant = next;
     return { ok: true, grant: next, persisted: this.persist(next) };
   }
 
-  /** Send the grant in force again (a daemon that starts holds none, and one that outlived main may hold an old one). */
-  resend(): Promise<void> {
-    return this.enqueue(async () => {
-      try {
-        await this.deps.send(this.grant);
-      } catch (err) {
-        this.deps.log?.(`task supervisor: re-send failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    });
+  /**
+   * Send the grant in force again, retrying until the daemon acknowledges or a
+   * newer push replaces it (a daemon that starts holds none, and one that
+   * outlived main may hold an old one).
+   */
+  async resend(): Promise<void> {
+    // Started after any set in flight, so it sends the value that set left.
+    const started = await this.enqueue(async () => ({ loop: this.pushUntilAcked(this.grant) }));
+    await started.loop;
   }
 
-  /** A workspace was removed: the grant naming it ends, in memory and on disk before the daemon is told. */
-  clearIfWorkspace(workspaceId: string): Promise<void> {
-    return this.enqueue(async () => {
-      if (this.grant?.workspaceId !== workspaceId) return;
-      this.epoch += 1;
-      this.grant = null;
-      this.persist(null);
+  /** A workspace was removed: the grant naming it ends at once, in memory and on disk; the daemon is told after. */
+  clearIfWorkspace(workspaceId: string): void {
+    this.removed.add(workspaceId);
+    if (this.grant?.workspaceId !== workspaceId) return;
+    this.nextEpoch();
+    this.grant = null;
+    this.persist(null);
+    void this.resend();
+  }
+
+  /** Send `grant` until acknowledged; stops, unsent, as soon as a newer push exists. */
+  private async pushUntilAcked(grant: TaskSupervisorGrant): Promise<void> {
+    const seq = ++this.pushSeq;
+    const wait = this.deps.wait ?? defaultWait;
+    for (let attempt = 1; ; attempt++) {
+      if (seq !== this.pushSeq) return;
       try {
-        await this.deps.send(null);
+        await this.deps.send(grant);
+        return;
       } catch (err) {
-        this.deps.log?.(`task supervisor: clearing on the daemon failed: ${err instanceof Error ? err.message : String(err)}`);
+        this.deps.log?.(`task supervisor: daemon push failed (attempt ${attempt}): ${err instanceof Error ? err.message : String(err)}`);
       }
-    });
+      await wait(taskSupervisorRetryDelayMs(attempt));
+    }
   }
 
   private enqueue<T>(run: () => Promise<T>): Promise<T> {
@@ -175,7 +228,7 @@ export class TaskSupervisorGrantStore {
     }
   }
 
-  /** Remove the stored pair after a failed store, so the next boot finds none; say so when even that fails. */
+  /** Remove the stored pair, so the next boot finds none; say so when even that fails. */
   private invalidateStored(): void {
     try {
       removeIfPresent(this.plainPath);

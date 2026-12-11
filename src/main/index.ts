@@ -1665,7 +1665,7 @@ getWorkerTempDirSweeper().setLiveTempDirs(async () => {
   return Array.isArray(sessions) ? liveTempDirsFromSessions(sessions) : null;
 });
 let quickLaunch: ReturnType<typeof initQuickLaunch> | null = null;
-registerFanOutHandler(fanOutService);
+registerFanOutHandler(fanOutService, () => mainWindow);
 // The Git page's hand-off (issue / PR → agent pane or new worktree): the
 // operator RPC lane for the A2A send (so the task joins its work link) and
 // the fan-out service for a new worktree.
@@ -2968,12 +2968,12 @@ app.on('ready', async () => {
   //
   // The task supervisor grant: read from disk once, here, before any daemon
   // connection, so the first identify sends what boot decided.
-  let taskSupervisorNotice: string | null = null;
+  const taskSupervisorNotices: string[] = [];
   const showTaskSupervisorNotice = (): void => {
-    if (!taskSupervisorNotice || !isRendererNotificationListenerReady()) return;
-    const body = taskSupervisorNotice;
-    taskSupervisorNotice = null;
-    sendNotification(mainWindow, null, { title: 'Task supervisor', body, type: 'info' });
+    if (!isRendererNotificationListenerReady()) return;
+    for (const body of taskSupervisorNotices.splice(0)) {
+      sendNotification(mainWindow, null, { title: 'Task supervisor', body, type: 'info' });
+    }
   };
   onRendererNotificationListenerReady(showTaskSupervisorNotice);
   initTaskSupervisorGrant({
@@ -2985,7 +2985,8 @@ app.on('ready', async () => {
       const result = (await client.rpc(A2A_SUPERVISOR_RPC.set, { grant })) as A2aSupervisorSetResult | null;
       if (result?.ok !== true) throw new Error(result?.error ?? 'the daemon refused the task supervisor setting');
     },
-    notify: (text) => { taskSupervisorNotice = text; showTaskSupervisorNotice(); },
+    notify: (text) => { taskSupervisorNotices.push(text); showTaskSupervisorNotice(); },
+    workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
     log: (message) => logLine('warn', 'a2a', message),
   });
   daemonRespawnController = new DaemonRespawnController({

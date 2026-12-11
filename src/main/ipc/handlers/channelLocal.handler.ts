@@ -165,6 +165,14 @@ export function registerChannelLocalHandlers(getDaemonClient: () => DaemonClient
         p.workspaceId.trim().length > 0 &&
         p.memberId === undefined &&
         p.principalId === undefined;
+      // A task supervisor grant naming a removed workspace ends here, whether or not the daemon answers.
+      if (isWholeWorkspacePurge) {
+        try {
+          getTaskSupervisorGrant()?.clearIfWorkspace((p.workspaceId as string).trim());
+        } catch {
+          // Never fails the removal.
+        }
+      }
       const dc = getDaemonClient();
       if (!dc) throw new Error('Daemon not connected');
       const result = await dc.rpc(method as RpcMethod, p);
@@ -198,8 +206,6 @@ export function registerChannelLocalHandlers(getDaemonClient: () => DaemonClient
         // so no "running" card points at a workspace that no longer exists.
         const removedWs = (p.workspaceId as string).trim();
         void getWorkLinkStore().abandonOrphaned((id) => id !== removedWs);
-        // A task supervisor grant naming it ends.
-        void getTaskSupervisorGrant()?.clearIfWorkspace(removedWs).catch(() => undefined);
         // Its bots' remembered repository (or None) goes with it.
         getWorkspaceRepoStore()?.clear(removedWs);
         try {

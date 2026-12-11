@@ -299,6 +299,19 @@ export class SessionManager {
     }
   }
 
+  /** A saved workspace's name, read at boot for a notice; null when unknown. */
+  readWorkspaceName(workspaceId: string): string | null {
+    try {
+      const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
+        validate: SessionManager.isSessionData,
+      });
+      const name = loaded?.workspaces.find((w) => w.id === workspaceId)?.name;
+      return typeof name === 'string' && name ? name : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The persisted Settings › Spell check choice, read before the first
    *  window like readAutoUpdateEnabled; null when none is saved. */
   readSpellcheckEnabled(): boolean | null {

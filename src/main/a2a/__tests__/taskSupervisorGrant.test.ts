@@ -9,6 +9,7 @@ import {
   TASK_SUPERVISOR_FILE,
   TASK_SUPERVISOR_SEALED_FILE,
   TASK_SUPERVISOR_STORE_FAILED_NOTICE,
+  taskSupervisorRestoredNotice,
   TaskSupervisorGrantStore,
   type TaskSupervisorGrantDeps,
 } from '../taskSupervisorGrant';
@@ -39,6 +40,10 @@ function makeStore(over: Partial<TaskSupervisorGrantDeps> = {}) {
     crypto: fakeCrypto(),
     send: async (grant) => { sent.push(grant); },
     notify: (text) => { notices.push(text); },
+    // A clock at zero: epochs count 1, 2, 3 unless a test sets the time.
+    now: () => 0,
+    // Retries wait forever unless a test drives them.
+    wait: () => new Promise<void>(() => undefined),
     ...over,
   };
   return { store: new TaskSupervisorGrantStore(deps), sent, notices };
@@ -101,12 +106,37 @@ describe('TaskSupervisorGrantStore: the stored copy', () => {
     expect(store.get()?.workspaceId).toBe('ws-a');
   });
 
-  it('a stored grant that matches its sealed copy is restored at boot, with no notice', async () => {
+  it('a stored grant that matches its sealed copy is restored at boot, with a notice naming the workspace', async () => {
     await makeStore().store.set('ws-a');
-    const next = makeStore();
+    const next = makeStore({ workspaceName: (id) => (id === 'ws-a' ? 'Planner' : undefined) });
     next.store.loadAtBoot();
     expect(next.store.get()).toEqual({ workspaceId: 'ws-a', epoch: 1 });
+    expect(next.notices).toEqual([taskSupervisorRestoredNotice('Planner')]);
+    expect(next.notices[0]).toContain('Planner');
+  });
+
+  it('a stored revoke is restored at boot with no notice', async () => {
+    const first = makeStore();
+    await first.store.set('ws-a');
+    await first.store.set(null);
+    const next = makeStore();
+    next.store.loadAtBoot();
+    expect(next.store.get()).toBeNull();
     expect(next.notices).toEqual([]);
+  });
+
+  it('a refused boot removes the stored pair, so a later boot has no grant even once the cause is gone', async () => {
+    await makeStore().store.set('ws-a');
+    // safeStorage unavailable at this boot: refused.
+    const refused = makeStore({ crypto: fakeCrypto('unavailable') });
+    refused.store.loadAtBoot();
+    expect(refused.store.get()).toBeNull();
+    expect(refused.notices).toEqual([TASK_SUPERVISOR_BOOT_NOTICE]);
+    // safeStorage is back: still no grant, and nothing to report.
+    const later = makeStore();
+    later.store.loadAtBoot();
+    expect(later.store.get()).toBeNull();
+    expect(later.notices).toEqual([]);
   });
 
   it('a clean boot (no files) is no grant and no notice, even without safeStorage', () => {
@@ -186,7 +216,7 @@ describe('TaskSupervisorGrantStore: read and store failures', () => {
     const { store, notices } = makeStore();
     store.loadAtBoot();
     expect(store.get()).toBeNull();
-    expect(notices).toEqual([TASK_SUPERVISOR_BOOT_NOTICE]);
+    expect(notices).toContain(TASK_SUPERVISOR_BOOT_NOTICE);
   });
 
   it('a revoke whose store fails removes the previous pair, so the old grant does not return at boot', async () => {
@@ -221,8 +251,8 @@ describe('TaskSupervisorGrantStore: read and store failures', () => {
     const { store } = makeStore({ send: (g) => (block && g === null ? new Promise<void>(() => undefined) : Promise.resolve()) });
     await store.set('ws-a');
     block = true;
-    void store.clearIfWorkspace('ws-a');
-    await vi.waitFor(() => expect(store.get()).toBeNull(), { timeout: 5_000 });
+    store.clearIfWorkspace('ws-a');
+    expect(store.get()).toBeNull();
     expect(JSON.parse(fs.readFileSync(plainPath(), 'utf8')).grant).toBeNull();
     const next = makeStore();
     next.store.loadAtBoot();
@@ -242,11 +272,12 @@ describe('TaskSupervisorGrantStore: daemon and workspaces', () => {
   it('a removed workspace clears the grant that names it, and only that one', async () => {
     const { store, sent } = makeStore();
     await store.set('ws-a');
-    await store.clearIfWorkspace('ws-b');
+    store.clearIfWorkspace('ws-b');
     expect(store.get()?.workspaceId).toBe('ws-a');
-    await store.clearIfWorkspace('ws-a');
+    store.clearIfWorkspace('ws-a');
     expect(store.get()).toBeNull();
-    expect(sent.at(-1)).toBeNull();
+    await vi.waitFor(() => expect(sent.at(-1)).toBeNull(), { timeout: 5_000 });
+    expect((await store.set('ws-a')).ok).toBe(false);
     expect(JSON.parse(fs.readFileSync(plainPath(), 'utf8')).grant).toBeNull();
   });
 
@@ -267,5 +298,103 @@ describe('TaskSupervisorGrantStore: daemon and workspaces', () => {
     await both;
     expect(order).toEqual(['start:ws-a', 'end:ws-a', 'start:ws-b', 'end:ws-b']);
     expect(store.get()?.workspaceId).toBe('ws-b');
+  });
+});
+
+describe('TaskSupervisorGrantStore: epochs only rise across restarts', () => {
+  // Time moves on between runs, as it does across a restart.
+  let t = 1_000;
+  const now = () => t++;
+  const restartEpochAbove = async (prior: number[], over: Partial<TaskSupervisorGrantDeps> = {}) => {
+    const next = makeStore({ now, ...over });
+    next.store.loadAtBoot();
+    const grant = (await next.store.set('ws-z')).grant;
+    for (const e of prior) expect(grant!.epoch).toBeGreaterThan(e);
+  };
+
+  it('after a refused boot', async () => {
+    const first = makeStore({ now });
+    const epochs = [(await first.store.set('ws-a')).grant!.epoch];
+    fs.writeFileSync(plainPath(), 'edited');
+    await restartEpochAbove(epochs);
+  });
+
+  it('without safeStorage', async () => {
+    const first = makeStore({ now, crypto: fakeCrypto('unavailable') });
+    const epochs = [(await first.store.set('ws-a')).grant!.epoch, (await first.store.set('ws-b')).grant!.epoch];
+    await restartEpochAbove(epochs, { crypto: fakeCrypto('unavailable') });
+  });
+
+  it('after a failed store', async () => {
+    let sealFails = false;
+    const base = fakeCrypto();
+    const crypto: SecretCrypto = { ...base, encrypt: (plain) => { if (sealFails) throw new Error('seal failed'); return base.encrypt(plain); } };
+    const first = makeStore({ now, crypto });
+    const epochs = [(await first.store.set('ws-a')).grant!.epoch];
+    sealFails = true;
+    epochs.push((await first.store.set('ws-b')).grant!.epoch);
+    await restartEpochAbove(epochs);
+  });
+});
+
+describe('TaskSupervisorGrantStore: pushes retried until acknowledged', () => {
+  it('a re-send that fails is retried until the daemon acknowledges', async () => {
+    let failures = 2;
+    const sent: TaskSupervisorGrant[] = [];
+    const waits: number[] = [];
+    const { store } = makeStore({
+      send: async (g) => { sent.push(g); if (failures-- > 0) throw new Error('rate limited'); },
+      wait: async (ms) => { waits.push(ms); },
+    });
+    await store.resend();
+    expect(sent).toEqual([null, null, null]);
+    expect(waits).toEqual([250, 500]);
+  });
+
+  it('a failed set asks the daemon for none until it acknowledges', async () => {
+    let down = true;
+    const sent: TaskSupervisorGrant[] = [];
+    let release!: () => void;
+    const { store } = makeStore({
+      send: async (g) => { sent.push(g); if (down) throw new Error('Daemon not connected'); },
+      wait: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    expect((await store.set('ws-a')).ok).toBe(false);
+    await vi.waitFor(() => expect(sent).toEqual([{ workspaceId: 'ws-a', epoch: 1 }, null]), { timeout: 5_000 });
+    down = false;
+    release();
+    await vi.waitFor(() => expect(sent).toEqual([{ workspaceId: 'ws-a', epoch: 1 }, null, null]), { timeout: 5_000 });
+  });
+
+  it('a retry stops once a newer set replaces it, and never sends the old value', async () => {
+    let failing = true;
+    const sent: TaskSupervisorGrant[] = [];
+    let release!: () => void;
+    const { store } = makeStore({
+      send: async (g) => { sent.push(g); if (failing) throw new Error('rate limited'); },
+      wait: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    const resent = store.resend();
+    await vi.waitFor(() => expect(sent).toEqual([null]), { timeout: 5_000 });
+    failing = false;
+    expect((await store.set('ws-b')).ok).toBe(true);
+    release();
+    await resent;
+    expect(sent).toEqual([null, { workspaceId: 'ws-b', epoch: 1 }]);
+  });
+
+  it('a re-send asked for while a set is in flight sends the value that set leaves', async () => {
+    let ack!: () => void;
+    const sent: TaskSupervisorGrant[] = [];
+    const { store } = makeStore({
+      send: (g) => { sent.push(g); return sent.length === 1 ? new Promise<void>((resolve) => { ack = resolve; }) : Promise.resolve(); },
+    });
+    const setting = store.set('ws-a');
+    const resent = store.resend();
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5_000 });
+    ack();
+    await setting;
+    await resent;
+    expect(sent).toEqual([{ workspaceId: 'ws-a', epoch: 1 }, { workspaceId: 'ws-a', epoch: 1 }]);
   });
 });
