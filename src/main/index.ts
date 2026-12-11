@@ -1336,8 +1336,13 @@ const inputRpc = registerInputRpc(
   {
     readTurnStartedAt: (ptyId) => hookSignalRouter?.promptSubmitAtFor(ptyId),
     readSessionStart: (ptyId) => hookSignalRouter?.sessionStartFor(ptyId),
+    // The held chips: the whole list each time what is held changes.
+    onHeldChange: (counts) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, counts);
+    },
   },
 );
+ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => inputRpc.heldCounts());
 // Non-operator deliveries (A2A, channel mention nudges) are pasted
 // and submitted here, behind the same approval guard as `input.send`, checked
 // again right before the Enter. Registered once, beside the router, so
@@ -3006,6 +3011,9 @@ app.on('ready', async () => {
       // A closed pane leaves its hand grant.
       client.on('session:died', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
       client.on('session:destroyed', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
+      // A supervised restart keeps the pane session's incarnation but starts a
+      // new agent: what main held for that pane is dropped.
+      client.on('session:restarted', ({ sessionId }: { sessionId: string }) => { inputRpc.agentEnded(sessionId); });
       console.log('[Main] Connected to wmux-daemon (auth verified)');
       // Each pane's last refused tool call (agents/toolRefusals.ts), as this client holds it.
       setToolRefusalSource((ptyId) => client.toolRefusalOf(ptyId));
@@ -3220,6 +3228,12 @@ app.on('ready', async () => {
       // daemon's nudge, on every (re)connect (start pulls at once) and on a
       // backstop; never through the router, so the approval gate applies.
       const rendererReady = rendererReadyProbe((method, params, opts) => sendToRenderer(() => mainWindow, method, params, opts));
+      // Deliveries held for a busy pane: the first connect since the app
+      // started takes back what the daemon kept of them; a reconnect
+      // reconciles what each side still keeps.
+      void inputRpc.restoreHeldDeliveries().catch((err: unknown) => {
+        logLine('warn', 'main', `held deliveries restore failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
       remoteA2aBridge?.stop();
       remoteA2aBridge = new RemoteA2aBridge({
         daemonRpc: (method, params) => client.rpc(method, params),

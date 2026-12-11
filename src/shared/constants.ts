@@ -350,6 +350,11 @@ export const IPC = {
   PANE_TREE_PAUSED_LIST: 'pane-tree:paused:list',
   PANE_TREE_PAUSED_CHANGED: 'pane-tree:paused:changed',
   PANE_TREE_ACT: 'pane-tree:act',
+  // Deliveries main holds for a busy pane (shared/heldDelivery): the
+  // renderer's list of `HeldDeliveryCount`s, and main's push of the whole
+  // list each time it changes.
+  HELD_DELIVERIES_LIST: 'held-deliveries:list',
+  HELD_DELIVERIES_CHANGED: 'held-deliveries:changed',
   // Quota-driven account choice for Claude and Codex launches (per vendor
   // switch + quota rows).
   ACCOUNT_ROTATION_GET: 'account:rotation:get',

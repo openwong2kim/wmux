@@ -83,6 +83,7 @@ import { useBrowserHelpBridge } from '../../hooks/useBrowserHelpBridge';
 import { useUsageLimitBridge } from '../../hooks/useUsageLimitBridge';
 import { useProviderWaitBridge } from '../../hooks/useProviderWaitBridge';
 import { usePaneTreePauseBridge } from '../../hooks/usePaneTreePauseBridge';
+import { useHeldDeliveryBridge } from '../../hooks/useHeldDeliveryBridge';
 import { useLeaseBridge } from '../../hooks/useLeaseBridge';
 import { useAgentMarkersBridge } from '../../hooks/useAgentMarkersBridge';
 import { useAgentAuthBridge } from '../../hooks/useAgentAuthBridge';
@@ -979,6 +980,7 @@ export default function AppLayout() {
   useUsageLimitBridge();
   useProviderWaitBridge();
   usePaneTreePauseBridge();
+  useHeldDeliveryBridge();
   useLeaseBridge();
   // Each pane's computer-use marker colour, for its sidebar row and tab dot.
   useAgentMarkersBridge();

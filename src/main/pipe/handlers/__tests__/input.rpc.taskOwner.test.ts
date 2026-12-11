@@ -65,6 +65,9 @@ interface Wiring {
   agentEnded: ReturnType<typeof registerInputRpc>['agentEnded'];
   /** Change what the harness answers between a refusal and a retry. */
   live: WireOpts;
+  /** The daemon's held-delivery calls, in order (with `held`). */
+  heldCalls: Array<{ method: string; params: Record<string, unknown> }>;
+  restoreHeldDeliveries: ReturnType<typeof registerInputRpc>['restoreHeldDeliveries'];
   /** Move the virtual clock (with `virtualClock`). */
   advance: (ms: number) => void;
   /** The virtual clock now. */
@@ -72,6 +75,14 @@ interface Wiring {
 }
 
 interface WireOpts {
+  /** How the daemon answers `a2a.held.*`: as a daemon that keeps copies, or one that predates the methods. */
+  held?: 'ok' | 'unknown-method';
+  /** The copies `a2a.held.list` answers with (with `held: 'ok'`). */
+  heldList?: unknown[];
+  /** Awaited by `a2a.held.list` (a first restore still out). */
+  heldListGate?: Promise<void>;
+  /** How long a new delivery waits for the first restore. */
+  restoreGateMs?: number;
   entries?: Entry[];
   pending?: unknown[];
   ledgerThrows?: boolean;
@@ -124,9 +135,16 @@ function wire(initial: WireOpts = {}): Wiring {
   const logs: string[] = [];
   const notices: string[] = [];
   const writes: Array<{ ptyId: string; data: string }> = [];
+  const heldCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const dc = {
     isConnected: true,
     rpc: async (method: string, params: Record<string, unknown> = {}) => {
+      if (method.startsWith('a2a.held.') && opts.held) {
+        heldCalls.push({ method, params });
+        if (opts.held === 'unknown-method') throw new Error(`Unknown method: ${method}`);
+        if (method === 'a2a.held.list') await opts.heldListGate;
+        return method === 'a2a.held.list' ? { ok: true, entries: opts.heldList ?? [] } : { ok: true };
+      }
       if (method === 'daemon.approvals.list') return { pending: opts.pending ?? [] };
       if (method === 'a2a.channel.getMessages') {
         const author = opts.mentionAuthors?.[`${String(params['channelId'])}:${String(params['sinceSeq'])}`];
@@ -155,7 +173,7 @@ function wire(initial: WireOpts = {}): Wiring {
     opts.entries ?? [{ ownerWorkspaceId: 'ws-owner', taskWorkspaceId: 'ws-task', status: 'working' }],
   );
   const router = new RpcRouter();
-  const { deliveryGate, gatedSubmit, retryPendingDeliveries, agentEnded } = registerInputRpc(
+  const { deliveryGate, gatedSubmit, retryPendingDeliveries, agentEnded, restoreHeldDeliveries } = registerInputRpc(
     router,
     { get: () => undefined } as unknown as PTYManager,
     () => fakeWindow,
@@ -168,6 +186,7 @@ function wire(initial: WireOpts = {}): Wiring {
         return ledger;
       },
       ownerAnswers: () => opts.ownerAnswers ?? 'all',
+      ...(opts.restoreGateMs !== undefined ? { restoreGateMs: opts.restoreGateMs } : {}),
       paneAgent: async () => (opts.agent === undefined ? 'claude' : opts.agent),
       ownerLaneNotice: (ws) => notices.push(ws),
       log: (line) => logs.push(line),
@@ -206,7 +225,7 @@ function wire(initial: WireOpts = {}): Wiring {
         : {}),
     },
   );
-  return { router, writes, logs, notices, deliveryGate, gatedSubmit, retryPendingDeliveries, agentEnded, live: opts, advance: (ms) => { clock += ms; }, now: () => clock };
+  return { router, writes, logs, notices, deliveryGate, gatedSubmit, retryPendingDeliveries, agentEnded, heldCalls, restoreHeldDeliveries, live: opts, advance: (ms) => { clock += ms; }, now: () => clock };
 }
 
 type Answer = { ok: boolean; error?: string; result?: Record<string, unknown> };
@@ -1042,6 +1061,80 @@ describe('a refused local delivery, stored and typed later', () => {
     // Typed once: a later pass finds nothing.
     await w.retryPendingDeliveries('pty-task');
     expect(pasted(w)).toHaveLength(1);
+  });
+
+  it("keeps a copy in the daemon, marks it before the paste and removes it once typed", async () => {
+    const w = wire({ ...UNPASSABLE, tasks: [], held: 'ok' });
+    const send = beginDeliverySend('ws-owner');
+    const res = await w.gatedSubmit('pty-task', 'hello', 'claude', { newTask: true, taskId: 't-new', senderSendKey: send.key });
+    send.end();
+    expect(res).toMatchObject({ ok: false, reason: 'gate_unavailable', stored: true });
+    await vi.waitFor(() => expect(w.heldCalls.map((c) => c.method)).toEqual(['a2a.held.put']), { timeout: 5_000 });
+    expect(w.heldCalls[0].params).toMatchObject({ taskId: 't-new', ptyId: 'pty-task', text: 'hello', incarnationId: 'inc-1', opts: { newTask: true, taskId: 't-new' } });
+    w.live.daemonTrust = PASSABLE;
+    w.live.tasks = [row('t-new', 'ws-owner', 'ws-task')];
+    await w.retryPendingDeliveries('pty-task');
+    expect(pasted(w)).toHaveLength(1);
+    const id = w.heldCalls[0].params['id'];
+    await vi.waitFor(() => expect(w.heldCalls.map((c) => [c.method, c.params['id']])).toEqual([['a2a.held.put', id], ['a2a.held.attempt', id], ['a2a.held.remove', id]]), { timeout: 5_000 });
+  });
+
+  it('while the first restore is still out, a newer message of a task is stored behind, and the older one read back is typed first', async () => {
+    let open: () => void = () => undefined;
+    const older = {
+      id: 'h0', taskId: 't-new', ptyId: 'pty-task', text: 'older', agent: 'claude', opts: { senderTaskIds: ['t-new'] },
+      agentName: 'Claude Code', incarnationId: 'inc-1', sessionStartAt: null, storedAt: 900_000, reason: 'gate_unavailable', identity: 'same',
+    };
+    const w = wire({
+      screen: { parked: 'WORKER SCREEN' }, daemonTrust: PASSABLE, virtualClock: true, tasks: [row('t-new', 'ws-owner', 'ws-task')],
+      held: 'ok', heldList: [older], heldListGate: new Promise<void>((r) => { open = r; }), restoreGateMs: 0,
+    });
+    const restoring = w.restoreHeldDeliveries();
+    const res = await w.gatedSubmit('pty-task', 'hello', 'claude', { senderTaskIds: ['t-new'] });
+    expect(res).toMatchObject({ ok: false, stored: true });
+    expect((res as { detail: string }).detail).toContain('still being read back');
+    expect(pasted(w)).toEqual([]);
+    open();
+    await restoring;
+    await w.retryPendingDeliveries('pty-task');
+    await w.retryPendingDeliveries('pty-task');
+    const typed = w.writes.map((x) => x.data).filter((d) => d.includes('older') || d.includes('hello'));
+    expect(typed.map((d) => (d.includes('older') ? 'older' : 'hello'))).toEqual(['older', 'hello']);
+  });
+
+  it('a copy taken back after an app restart is typed once into a pane its task pins, and never into another', async () => {
+    const copy = (id: string, pin: { paneIds: string[]; ptyIds: string[] }) => ({
+      id, taskId: 't-new', ptyId: 'pty-task', text: 'hello', agent: 'claude', opts: { newTask: true, taskId: 't-new', senderTaskIds: ['t-new'] },
+      agentName: 'Claude Code', incarnationId: 'inc-1', sessionStartAt: null, storedAt: 1_000_000, reason: 'gate_unavailable', identity: 'same', pin,
+    });
+    const restart = async (pin: { paneIds: string[]; ptyIds: string[] }) => {
+      const w = wire({ screen: { parked: 'WORKER SCREEN' }, daemonTrust: PASSABLE, virtualClock: true, tasks: [row('t-new', 'ws-owner', 'ws-task')], held: 'ok', heldList: [copy('h1', pin)] });
+      await w.restoreHeldDeliveries();
+      await w.retryPendingDeliveries('pty-task');
+      await w.retryPendingDeliveries('pty-task');
+      return w;
+    };
+    const here = await restart({ paneIds: [], ptyIds: ['pty-task'] });
+    expect(pasted(here)).toHaveLength(1);
+    await vi.waitFor(() => expect(here.heldCalls.map((c) => c.method)).toEqual(['a2a.held.list', 'a2a.held.attempt', 'a2a.held.remove']), { timeout: 5_000 });
+    const elsewhere = await restart({ paneIds: [], ptyIds: ['pty-other'] });
+    expect(pasted(elsewhere)).toEqual([]);
+    expect(elsewhere.logs.some((l) => l.includes('dropped stored task "t-new" for pane "pty-task": agent changed'))).toBe(true);
+    await vi.waitFor(() => expect(elsewhere.heldCalls.map((c) => c.method)).toEqual(['a2a.held.list', 'a2a.held.attempt', 'a2a.held.remove']), { timeout: 5_000 });
+  });
+
+  it('with a daemon that predates the held copies, the delivery is kept in memory only and still typed once', async () => {
+    const w = wire({ ...UNPASSABLE, tasks: [], held: 'unknown-method' });
+    const send = beginDeliverySend('ws-owner');
+    await w.gatedSubmit('pty-task', 'hello', 'claude', { newTask: true, taskId: 't-new', senderSendKey: send.key });
+    send.end();
+    await vi.waitFor(() => expect(w.logs.some((l) => l.includes('in memory only'))).toBe(true), { timeout: 5_000 });
+    w.live.daemonTrust = PASSABLE;
+    w.live.tasks = [row('t-new', 'ws-owner', 'ws-task')];
+    await w.retryPendingDeliveries('pty-task');
+    await w.retryPendingDeliveries('pty-task');
+    expect(pasted(w)).toHaveLength(1);
+    expect(w.heldCalls.map((c) => c.method)).toEqual(['a2a.held.put']);
   });
 
   it("a non-owner's stored message is still refused at retry", async () => {

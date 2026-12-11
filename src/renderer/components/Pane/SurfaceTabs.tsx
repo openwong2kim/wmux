@@ -15,6 +15,7 @@ import PaneTreePausedChip from './PaneTreePausedChip';
 import SiblingCollisionChip from './SiblingCollisionChip';
 import PaneFenceChip from './PaneFenceChip';
 import HandChip from './HandChip';
+import HeldDeliveryChip from './HeldDeliveryChip';
 import { openHandDialog } from '../Bots/HandDialog';
 import { setTabWorkerFence } from '../../utils/paneFence';
 import { computePaneAutoName, paneDisplayName, paneLabelRejectionKey, paneTag } from '../../utils/paneNaming';
@@ -1482,6 +1483,7 @@ export default function SurfaceTabs({
       <SiblingCollisionChip workspace={workspace} paneId={paneId} readOnly={readOnly} />
       <PaneFenceChip surface={surfaces.find((sf) => sf.id === activeSurfaceId)} />
       <HandChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
+      <HeldDeliveryChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} paneId={paneId} surfaceId={activeSurfaceId ?? undefined} />
       {supervision && (
         <span
           data-pane-supervision={supervision.status}

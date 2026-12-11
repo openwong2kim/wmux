@@ -33,7 +33,7 @@ describe('DaemonSessionManager listener limit', () => {
 
   it('pins the boot-time subscribers of the busiest events, all below the limit', () => {
     expect(subscribers('session:died')).toBe(16);
-    expect(subscribers('session:destroyed')).toBe(17);
+    expect(subscribers('session:destroyed')).toBe(18);
     expect(Math.max(subscribers('session:died'), subscribers('session:destroyed'))).toBeLessThan(SESSION_MANAGER_MAX_LISTENERS);
   });
 

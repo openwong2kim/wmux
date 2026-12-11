@@ -904,6 +904,16 @@ const electronAPI = {
     act: (action: import('../shared/paneTreeUsage').PaneTreeAction, ptyId: string) =>
       ipcRenderer.invoke(IPC.PANE_TREE_ACT, action, ptyId) as Promise<{ ok: true } | { ok: false; code: string }>,
   },
+  // Deliveries main holds for a busy pane (shared/heldDelivery): `list`
+  // hydrates on boot and reconnect, `onChanged` streams the whole list.
+  heldDeliveries: {
+    list: () => ipcRenderer.invoke(IPC.HELD_DELIVERIES_LIST) as Promise<import('../shared/heldDelivery').HeldDeliveryCount[]>,
+    onChanged: (callback: (counts: import('../shared/heldDelivery').HeldDeliveryCount[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, counts: import('../shared/heldDelivery').HeldDeliveryCount[]) => callback(counts);
+      ipcRenderer.on(IPC.HELD_DELIVERIES_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.HELD_DELIVERIES_CHANGED, listener); };
+    },
+  },
   fanout: {
     start: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.FANOUT_START, req),
     lineage: (workspaceIds: string[]) =>

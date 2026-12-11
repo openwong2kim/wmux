@@ -211,11 +211,14 @@ import { A2aTaskService, statusMessageFromWire } from './a2a/A2aTaskService';
 import { A2A_TASK_RETENTION_FILE, A2A_TASK_RETENTION_SWEEP_MS, parseRetentionFile, retentionMs } from '../shared/a2aTaskCleanup';
 import { parsePublicCreateTask } from './a2a/publicCreateParams';
 import { registerCompanyHoldRpc } from './a2a/companyHoldRpc';
+import { registerHeldDeliveryRpc } from './a2a/heldDeliveryRpc';
+import { HELD_NAME_MAX } from '../shared/heldDelivery';
+import { HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskPins } from './a2a/heldDeliveryStore';
 import { DaemonSupervisorGrant, registerSupervisorGrantRpc } from './a2a/supervisorGrant';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
 import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
-import { isTaskState, type AgentStatus, type Message, type Task } from '../shared/types';
+import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
 import { SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence } from '../shared/deliveryPresence';
@@ -603,6 +606,16 @@ const agentLaunchFacts = new Map<string, AgentLaunchFact>();
 // conversation (no resume grammar, so its line is never read above), for its
 // launch time when the shell reports no command start; cleared on its death edge.
 const agentProcessStart = new Map<string, AgentProcessStart>();
+// The agent process each pane's held deliveries were stamped with
+// (a2a/heldDeliveryStore.ts): taken once per process, so the same process
+// reads the same each time; cleared on its death or relaunch edge.
+const heldAgentStamps = new Map<string, HeldAgentStamp>();
+// Each pane's conversation starts (session-start hooks, a compaction aside),
+// counted, for the held deliveries' stamp: a copy stamped before a `/clear` or
+// `/resume` is not typed after an app restart. Cleared with the pane.
+const heldSessionStarts = new Map<string, HeldSessionStart>();
+// This daemon run, for the held deliveries' stamp: a copy from another run is never typed.
+const heldDeliveryRunId = randomUUID();
 // N4 — the agent pid each pane's sign-in was last checked for (once per agent process).
 const loginCheckedProcess = new Map<string, number>();
 // #1163 — registerRpcHandlers' canonical agent-state reader (readDaemonAgentState),
@@ -5245,6 +5258,7 @@ function registerRpcHandlers(
       const live = sessionManager.getSession(id);
       if (!live) return;
       for (const known of agentCommandLineRead.keys()) if (!sessionManager.getSession(known)) { agentCommandLineRead.delete(known); agentLaunchFacts.delete(known); }
+      for (const known of heldAgentStamps.keys()) if (!sessionManager.getSession(known)) heldAgentStamps.delete(known);
       agentCommandLineRead.set(id, processKey);
       // Where the start time cannot be read (Windows), the moment this line was
       // read stands in: it is after the real start, so a binding has to be
@@ -5287,6 +5301,7 @@ function registerRpcHandlers(
   pipeServer.onClientClose((clientId) => paneLocks.releaseClient(clientId));
   sessionManager.on('session:died', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => paneLocks.dropSession(payload.id));
+  sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
   unsentPasteHolds = new UnsentPasteHolds({
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
@@ -6120,6 +6135,11 @@ function registerRpcHandlers(
       // --add` takes effect on the next tool call without a daemon restart.
       gateConfig: () => coerceGate(loadConfig().gate),
       onResolvedSignal: (sessionId, signal) => {
+        // A conversation started in the pane (a compaction keeps it): a held
+        // delivery stamped before it is not taken back after an app restart.
+        if (signal.kind === 'agent.session_start' && signal.ptyId === sessionId && signal.payload?.['source'] !== 'compact') {
+          heldSessionStarts.set(sessionId, { seq: (heldSessionStarts.get(sessionId)?.seq ?? 0) + 1, at: Date.now() });
+        }
         // The conversation reports from a pane now, so it is not external.
         if (signal.agentSessionId) externalSessions?.forget(signal.agent, signal.agentSessionId);
         // Exact pane identity only: a cwd-resolved guess could hold (or later
@@ -8380,6 +8400,79 @@ function registerRpcHandlers(
   // Company mode: tasks held on their blockers (main's delivery RPCs).
   registerCompanyHoldRpc(pipeServer, a2aTaskService);
 
+  // Deliveries main held for a busy pane, kept here so an app restart does
+  // not lose them (shared/heldDelivery.ts). The stamp is the pane's live
+  // agent process: its pid and start, as read when it was launched.
+  {
+    const liveSession = (ptyId: string): { incarnationId: string | null } | undefined => {
+      const s = sessionManager.getSession(ptyId);
+      return s && (s.meta.state === 'attached' || s.meta.state === 'detached') ? { incarnationId: s.meta.incarnationId ?? null } : undefined;
+    };
+    const currentStamp = (ptyId: string): HeldAgentStamp | undefined => {
+      const pid = agentProcessTracker.pidFor(ptyId);
+      const stamp = heldAgentStamps.get(ptyId);
+      return pid !== undefined && agentProcessTracker.identityFor(ptyId)?.alive && stamp?.pid === pid ? stamp : undefined;
+    };
+    let heldStore: HeldDeliveryStore | null = null;
+    try {
+      heldStore = new HeldDeliveryStore({
+        dir: path.join(wmuxDir, 'a2a'),
+        runId: heldDeliveryRunId,
+        taskState: (taskId) => {
+          if (!a2aTaskService) return null;
+          const task = a2aTaskService.getTask(taskId);
+          if (!task) return 'missing';
+          return (TERMINAL_STATES as readonly string[]).includes(task.status.state) ? 'ended' : 'open';
+        },
+        taskSides: (taskId) => {
+          const meta = a2aTaskService?.getTask(taskId)?.metadata;
+          if (!meta) return undefined;
+          const fromPaneId = meta.from?.paneId;
+          const fromSurfaceId = meta.from?.surfaceId;
+          const toName = meta.to?.displayName;
+          return {
+            ...(typeof fromPaneId === 'string' && fromPaneId.length > 0 && fromPaneId.length <= 256 ? { fromPaneId } : {}),
+            ...(typeof fromSurfaceId === 'string' && fromSurfaceId.length > 0 && fromSurfaceId.length <= 256 ? { fromSurfaceId } : {}),
+            ...(typeof toName === 'string' && toName.length > 0 ? { toName: toName.slice(0, HELD_NAME_MAX) } : {}),
+          };
+        },
+        taskPins: (taskId): HeldTaskPins | undefined => {
+          const meta = a2aTaskService?.getTask(taskId)?.metadata;
+          if (!meta) return undefined;
+          const sides = [meta.to, meta.from];
+          // A side pinned to its workspace only takes any of its panes: no pin then.
+          if (sides.some((side) => !side?.paneId && !side?.ptyId)) return undefined;
+          return {
+            paneIds: sides.map((side) => side?.paneId).filter((v): v is string => typeof v === 'string' && v.length > 0),
+            ptyIds: sides.map((side) => side?.ptyId).filter((v): v is string => typeof v === 'string' && v.length > 0),
+          };
+        },
+        session: liveSession,
+        currentStamp,
+        sessionStart: (ptyId) => heldSessionStarts.get(ptyId),
+        agentStamp: (ptyId) => {
+          const known = currentStamp(ptyId);
+          if (known) return known;
+          const pid = agentProcessTracker.pidFor(ptyId);
+          if (pid === undefined || !agentProcessTracker.identityFor(ptyId)?.alive) return undefined;
+          // The start read at the agent's launch: its command-line read, or the
+          // launch-time read of an agent whose line names no conversation.
+          const fact = [agentLaunchFacts.get(ptyId), agentProcessStart.get(ptyId)].find((f) => f?.pid === pid && typeof f.startedAt === 'number');
+          if (!fact || fact.startedAt === undefined) return undefined;
+          const stamp = { pid, startedAt: fact.startedAt };
+          heldAgentStamps.set(ptyId, stamp);
+          return stamp;
+        },
+        log: (level, msg) => log(level, msg),
+      });
+      const store = heldStore;
+      store.sweep();
+      setInterval(() => { store.sweep(); }, 5 * 60 * 1000).unref();
+    } catch (err) {
+      log('warn', 'held deliveries: store unavailable:', err);
+    }
+    registerHeldDeliveryRpc(pipeServer, heldStore);
+  }
   // The task supervisor grant: set by main only, held in memory only.
   registerSupervisorGrantRpc(pipeServer, a2aSupervisorGrant, (message) => log('warn', `[a2a] ${message}`));
 
@@ -11613,6 +11706,8 @@ async function main(): Promise<void> {
       }
     }
     if (!state.alive) { agentCommandLineRead.delete(sessionId); agentLaunchFacts.delete(sessionId); agentProcessStart.delete(sessionId); }
+    // A new agent in the pane counts its conversation starts from 0.
+    if (!state.alive || state.replacedLive) { heldAgentStamps.delete(sessionId); heldSessionStarts.delete(sessionId); }
     // N4 — an agent that starts in a pane whose account is signed out gets
     // the notice now, not after its first turn fails. It still runs: the pane
     // is the user's own. Once per agent process (the tracker re-emits alive);
