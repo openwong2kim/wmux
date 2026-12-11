@@ -37,7 +37,7 @@ let open: Map<string, boolean | null>;
 
 /**
  * The store's file written plainly. The durable default (fsync, backup
- * rotation, win32 rename retries) is covered by botWorkItems.os.test.ts and
+ * rotation, Windows rename retries) is covered by botWorkItems.os.test.ts and
  * the atomicWrite suites; these tests are about the check-back gates, and a
  * few dozen durable writes outran the timeout on a loaded Windows runner.
  */
