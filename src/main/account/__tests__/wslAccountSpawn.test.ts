@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paneAccountKeys, requestedAccountRefusal } from '../wslAccountSpawn';
+import { paneAccountKeys, requestedAccountRefusal, wslSignInTarget } from '../wslAccountSpawn';
 
 const accounts = () => [
   { vendor: 'claude' as const, configDir: 'C:\\Users\\dev\\.wmux\\accounts\\work' },
@@ -40,5 +40,33 @@ describe('requestedAccountRefusal', () => {
     const removed = 'C:\\Users\\dev\\.wmux\\accounts\\gone';
     const keys = paneAccountKeys({ CLAUDE_CONFIG_DIR: removed }, { requested: 'CLAUDE_CONFIG_DIR', supplied: { CLAUDE_CONFIG_DIR: removed }, accounts });
     expect(requestedAccountRefusal('CLAUDE_CONFIG_DIR', keys)).not.toBeNull();
+  });
+});
+
+// #3549: a WSL re-sign-in tab runs as the Linux user whose home reported signed out.
+describe('wslSignInTarget', () => {
+  const seen = [{ distribution: 'Ubuntu', user: 'dev' }, { distribution: 'Debian', user: 'root' }];
+  const ask = (over: { user?: unknown; distro?: unknown; homeKey?: unknown }) =>
+    wslSignInTarget({ distro: 'Ubuntu', homeKey: 'CLAUDE_CONFIG_DIR', ...over }, seen);
+
+  it('runs a tab that names no user as before', () => {
+    expect(wslSignInTarget({ distro: 'Ubuntu', homeKey: 'CLAUDE_CONFIG_DIR' }, seen)).toBeNull();
+  });
+
+  it('runs as a user this run has seen in that distro, spelled as that evidence spells the distro', () => {
+    expect(ask({ user: 'dev' })).toEqual({ target: { distribution: 'Ubuntu', user: 'dev' } });
+    expect(ask({ user: 'dev', distro: 'ubuntu' })).toEqual({ target: { distribution: 'Ubuntu', user: 'dev' } });
+    expect(ask({ user: 'root', distro: 'Debian', homeKey: 'CODEX_HOME' })).toEqual({ target: { distribution: 'Debian', user: 'root' } });
+  });
+
+  it('refuses a user not seen in that distro, rather than run as someone else', () => {
+    // Seen, but in another distro; never seen; a Linux user name compares exactly.
+    for (const user of ['root', 'other', 'Dev']) expect(ask({ user })).toEqual({ refusal: expect.stringMatching(/not opened: no WSL pane in this run reported the Linux user/) });
+  });
+
+  it('refuses a user without an account home key or a valid distro, and a user that is not a name', () => {
+    for (const over of [{ homeKey: undefined }, { homeKey: 'PATH' }, { distro: undefined }, { distro: '-d' }, { user: '' }, { user: '-u' }, { user: 'a"b' }, { user: 7 }]) {
+      expect(ask({ user: 'dev', ...over })).toEqual({ refusal: expect.stringMatching(/needs an account and a WSL distribution/) });
+    }
   });
 });

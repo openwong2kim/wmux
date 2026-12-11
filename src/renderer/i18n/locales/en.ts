@@ -2233,6 +2233,7 @@ export const en = {
   'settings.machineHealthAutoPause.off': "Warn only",
   'settings.machineHealthAutoPause.pause-top': "Pause it automatically",
   'accounts.wslSignInNamedDesc': "This opens a WSL tab in {distro} and signs this account in there. If {distro} is not running, opening the tab starts it.",
+  'accounts.wslSignInNamedUserDesc': "This opens a WSL tab in {distro} as the Linux user {user} and signs this account in there. If {distro} is not running, opening the tab starts it.",
   'accounts.wslSignInNoTab': "The WSL sign-in tab could not open here. Open a local workspace and try again.",
   'accounts.showVault': "Show vault",
   'accounts.hideVault': "Hide vault",

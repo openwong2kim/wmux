@@ -231,6 +231,17 @@ describe('startWslSignIn', () => {
     expect(opts).not.toHaveProperty('wslAccountLoginEnvKey');
   });
 
+  // #3549: a status line's Sign in runs as the Linux user that line was reported under.
+  it('names the Linux user a status line reported, and only with a named distro', async () => {
+    const acc = { vendor: 'claude' as const, name: 'Work', configDir: 'C:\\acc\\claude-b' };
+    const named = setup();
+    await startWslSignIn(acc, 'Ubuntu', 'dev');
+    expect((named.pty.create.mock.calls[0] as unknown[])[0]).toMatchObject({ shell: 'wsl.exe', wslDistro: 'Ubuntu', wslUser: 'dev', wslAccountHomeKey: 'CLAUDE_CONFIG_DIR' });
+    const fallback = setup();
+    await startWslSignIn(acc, null, 'dev');
+    expect((fallback.pty.create.mock.calls[0] as unknown[])[0]).not.toHaveProperty('wslUser');
+  });
+
   it('names no distro for the default one (the person confirmed it may start)', async () => {
     const { pty } = setup();
     await startWslSignIn({ vendor: 'claude', name: 'Work', configDir: 'C:\\acc\\claude-b' }, null);

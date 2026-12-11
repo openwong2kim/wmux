@@ -42,7 +42,7 @@ describe('pty.handler PTY_CREATE — account quota before wmux tools', () => {
     const daemon = source.slice(source.indexOf('ipcMain.handle(IPC.PTY_CREATE'));
     const target = daemon.indexOf('const switchTarget = namedAccount === undefined && options?.accountId !== undefined');
     expect(target).toBeGreaterThan(daemon.indexOf('options = staged.options;'));
-    expect(daemon).toContain('wslTarget: wslFromTarget ?? trustedRecovery?.wslTarget ?? poolTarget ?? switchTarget,');
+    expect(daemon).toContain('wslTarget: wslFromTarget ?? signInTarget ?? trustedRecovery?.wslTarget ?? poolTarget ?? switchTarget,');
     expect(daemon).toContain('!poolTarget && !switchTarget && validWslTarget(createdTarget)');
   });
 });

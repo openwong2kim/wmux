@@ -101,17 +101,19 @@ async function openLoginTab(req: AccountLoginRequest): Promise<LoginTab | null> 
  * WSL pane starts in, the Settings pick or else wsl.exe's default, which
  * starts it if it is not running; only on the person's explicit choice)
  * whose agent runs on the account's own home there, the same tab "Sign in
- * again" opens for a WSL pane (useAgentAuthBridge). With no place for the
+ * again" opens for a WSL pane (useAgentAuthBridge). `user`, with a distro:
+ * the Linux user whose home a status line reported, so the tab runs as that
+ * user and not as the distro's default one (#3549). With no place for the
  * tab, a toast says so.
  */
-export async function startWslSignIn(account: { vendor: LoginVendor; name: string; configDir: string }, distro: string | null): Promise<LoginTab | null> {
+export async function startWslSignIn(account: { vendor: LoginVendor; name: string; configDir: string }, distro: string | null, user?: string): Promise<LoginTab | null> {
   const envKey = loginEnvKey(account.vendor);
   return openTerminalTab({
     plainEnv: true,
     env: { [envKey]: account.configDir },
     wslAccountHomeKey: envKey,
     shell: 'wsl.exe',
-    ...(distro ? { wslDistro: distro } : {}),
+    ...(distro ? { wslDistro: distro, ...(user ? { wslUser: user } : {}) } : {}),
     initialCommand: loginInitialCommand(account.vendor),
     title: t('accounts.wslSignInTabTitle', { name: account.name }),
     cwd: null,
@@ -134,6 +136,8 @@ export async function openTerminalTab(req: {
   shell?: string;
   /** With a WSL `shell`: this distro instead of the default one. */
   wslDistro?: string;
+  /** With `wslDistro` and `wslAccountHomeKey`: run as this Linux user (main checks it). */
+  wslUser?: string;
   /** Start here instead of the workspace's startup folder; null = the home folder. */
   cwd?: string | null;
   /**
@@ -184,6 +188,7 @@ export async function openTerminalTab(req: {
         ...(req.wslAccountHomeKey ? { wslAccountHomeKey: req.wslAccountHomeKey } : {}),
         ...(req.shell ? { shell: req.shell } : {}),
         ...(req.wslDistro ? { wslDistro: req.wslDistro } : {}),
+        ...(req.wslUser ? { wslUser: req.wslUser } : {}),
         initialCommand: req.initialCommand,
         // A sign-in or setup tab reads the credentials the fence hides.
         workerFence: false,

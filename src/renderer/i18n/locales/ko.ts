@@ -5698,6 +5698,7 @@ export const ko = {
   'settings.machineHealthAutoPause.off': "경고만",
   'settings.machineHealthAutoPause.pause-top': "자동으로 일시정지",
   'accounts.wslSignInNamedDesc': "{distro}에서 WSL 탭을 열고 이 계정으로 로그인합니다. {distro}가 꺼져 있으면 탭을 여는 순간 켜집니다.",
+  'accounts.wslSignInNamedUserDesc': "{distro}에서 Linux 사용자 {user}(으)로 WSL 탭을 열고 이 계정으로 로그인합니다. {distro}가 꺼져 있으면 탭을 여는 순간 켜집니다.",
   'accounts.wslSignInNoTab': "여기서는 WSL 로그인 탭을 열 수 없습니다. 이 PC의 워크스페이스를 연 뒤 다시 시도하세요.",
   'accounts.showVault': "금고 보기",
   'accounts.hideVault': "금고 닫기",

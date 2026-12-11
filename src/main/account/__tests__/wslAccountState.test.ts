@@ -99,6 +99,7 @@ describe('wslAccountState', () => {
     // A's last turn failed on its sign-in: a live claude there does not undo that.
     s.noteAuth('acc-a', PLACE, false);
     expect(s.liveSessionsPending()).toBe(true);
+    expect(s.liveHomesPending()).toBe(true);
     s.learnFromLiveSessions([
       { id: 'b', state: 'detached', liveAgent: 'claude', wslTarget: PLACE, env: onHome('c:/users/me/.wmux/accounts/b/') },
       { id: 'a', state: 'attached', liveAgent: 'claude', wslTarget: PLACE, env: onHome(accounts[0].configDir) },
@@ -115,6 +116,7 @@ describe('wslAccountState', () => {
     expect(s.statuses().map((h) => [h.accountId, h.signedIn])).toEqual([['acc-a', false], ['acc-b', null]]);
     // Read once per run.
     expect(s.liveSessionsPending()).toBe(false);
+    expect(s.liveHomesPending()).toBe(false);
   });
 
   it('learns the start place again after a restart only from a plain pane still running as the same process', () => {

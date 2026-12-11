@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { WORKER_SLOTS_FILENAME, WorkerSlots } from '../../factory/workerSlots';
-import { guiFanOutAccountPick, learnPoolStartPlaces, pickFromPool, type FanoutAccountPoolHost, type PickDeps, type PreparedPool } from '../fanoutAccountPool';
+import { guiFanOutAccountPick, learnLiveWslHomes, learnPoolStartPlaces, pickFromPool, type FanoutAccountPoolHost, type PickDeps, type PreparedPool } from '../fanoutAccountPool';
 import type { Account } from '../../account/accountStore';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS } from '../../../shared/fanoutAccountPool';
 import { WslAccountState } from '../../account/wslAccountState';
@@ -111,5 +111,39 @@ describe('a GUI fan-out\'s account pick', () => {
     await h.accountPick.prepare({ index: 0 });
     expect(h.accountPick.pick({ index: 0, cwd: 'C:\\wt' })).toEqual({ callerAccount: 'acc-caller' });
     expect(h.notifyFallback).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #3550: Settings › Accounts asks for the live homes itself after an app-only restart.
+describe('learnLiveWslHomes', () => {
+  const acc = { id: 'acc-a', vendor: 'claude', configDir: 'C:\\Users\\me\\.wmux\\accounts\\a' } as unknown as Account;
+  const live = { id: 'pty-a', state: 'attached', liveAgent: 'claude', wslTarget: BOX, env: { CLAUDE_CONFIG_DIR: acc.configDir, WMUX_WSL_ACCOUNT_KEYS: 'CLAUDE_CONFIG_DIR' } };
+
+  it('names a reattached pane\'s home without a fan-out, and reads the daemon once per run', async () => {
+    const state = new WslAccountState();
+    const daemonSessions = vi.fn(async () => [live]);
+    const host = { daemonSessions } as unknown as FanoutAccountPoolHost;
+    expect(state.statuses()).toEqual([]);
+    await learnLiveWslHomes({ host, state, accounts: () => [acc] });
+    expect(state.statuses()).toEqual([{ accountId: 'acc-a', distribution: 'wmuxbox', user: 'box', signedIn: null, sessionPct: null, weeklyPct: null, seenAtMs: null }]);
+    await learnLiveWslHomes({ host, state, accounts: () => [acc] });
+    expect(daemonSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again next time when the daemon was not connected or the read failed', async () => {
+    const state = new WslAccountState();
+    const daemonSessions = vi.fn<() => Promise<unknown>>().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce([live]);
+    const host = { daemonSessions } as unknown as FanoutAccountPoolHost;
+    await learnLiveWslHomes({ host, state, accounts: () => [acc] });
+    await learnLiveWslHomes({ host, state, accounts: () => [acc] });
+    expect(state.statuses()).toEqual([]);
+    await learnLiveWslHomes({ host, state, accounts: () => [acc] });
+    expect(state.statuses().map((h) => h.accountId)).toEqual(['acc-a']);
+  });
+
+  it('does nothing without a host that can list the daemon\'s sessions', async () => {
+    const state = new WslAccountState();
+    await learnLiveWslHomes({ host: null, state, accounts: () => [acc] });
+    expect(state.liveHomesPending()).toBe(true);
   });
 });

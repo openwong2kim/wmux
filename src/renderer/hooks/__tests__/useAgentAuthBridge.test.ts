@@ -84,6 +84,27 @@ describe('lost sign-in bridge', () => {
     expect(useStore.getState().toasts).toHaveLength(2);
   });
 
+  // #3549: the tab runs as the Linux user the signed-out pane runs as, not the distro's default user.
+  it('signs a WSL account home in as the Linux user its pane runs as', async () => {
+    const list = vi.fn(async () => [
+      { id: 'pty-other', wslTarget: { distribution: 'Ubuntu', user: 'someone' } },
+      { id: 'pty-1', wslTarget: { distribution: 'ubuntu', user: 'dev' } },
+    ]);
+    vi.stubGlobal('electronAPI', { agentAuth: { loginState }, pty: { list } });
+    const lost = entry({ configDir: 'wsl:Ubuntu:C:\\acc\\work', key: 'claude:wsl:Ubuntu:C:\\acc\\work' });
+    await signInAgain(lost, { sleep: async () => undefined });
+    expect(openTerminalTab).toHaveBeenCalledWith(expect.objectContaining({ shell: 'wsl.exe', wslDistro: 'Ubuntu', wslUser: 'dev', wslAccountHomeKey: 'CLAUDE_CONFIG_DIR' }));
+  });
+
+  it('names no Linux user when its pane is gone or runs in another distro', async () => {
+    const list = vi.fn(async () => [{ id: 'pty-1', wslTarget: { distribution: 'Debian', user: 'dev' } }]);
+    vi.stubGlobal('electronAPI', { agentAuth: { loginState }, pty: { list } });
+    const lost = entry({ configDir: 'wsl:Ubuntu:C:\\acc\\work', key: 'claude:wsl:Ubuntu:C:\\acc\\work', ptyIds: ['pty-1', 'pty-gone'] });
+    await signInAgain(lost, { sleep: async () => undefined });
+    expect(openTerminalTab).toHaveBeenCalledWith(expect.objectContaining({ wslDistro: 'Ubuntu' }));
+    expect(openTerminalTab).not.toHaveBeenCalledWith(expect.objectContaining({ wslUser: expect.anything() }));
+  });
+
   it('offers a WSL account\'s toast again when its sign-in tab cannot open', async () => {
     const lost = entry({ configDir: 'wsl:Ubuntu:C:\\acc\\gone', key: 'claude:wsl:Ubuntu:C:\\acc\\gone' });
     applyAuthLostEntries([lost]);

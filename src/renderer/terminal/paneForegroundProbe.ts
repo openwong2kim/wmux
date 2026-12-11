@@ -87,17 +87,18 @@ export function paneForegroundProbe(
  * Whether a pane's shell runs inside WSL, read from its session: a WSL target
  * or a `wsl.exe` shell path. The tab's `shell` field is a display label
  * ("Terminal" for Ctrl+T and palette tabs), so it cannot answer this. `distro`
- * is set only when the session names one (a `wslTarget`, or `wsl.exe -d <name>`).
+ * is set only when the session names one (a `wslTarget`, or `wsl.exe -d <name>`),
+ * and `user` only with a `wslTarget` (the Linux user the pane runs as).
  * A failed or empty session list reads as not WSL.
  */
 export async function paneWslSession(
   ptyId: string,
   api: Pick<PaneForegroundApi, 'list'>,
-): Promise<{ wsl: boolean; distro?: string }> {
+): Promise<{ wsl: boolean; distro?: string; user?: string }> {
   try {
     const session = (await api.list()).find((x) => x.id === ptyId);
     const target = session?.wslTarget;
-    if (validWslTarget(target)) return { wsl: true, distro: target.distribution };
+    if (validWslTarget(target)) return { wsl: true, distro: target.distribution, user: target.user };
     if (isWslDistroSpawnArgs(session?.shell, session?.args)) return { wsl: true, distro: session.args[1] };
     return { wsl: isWslShellPath(session?.shell) };
   } catch {

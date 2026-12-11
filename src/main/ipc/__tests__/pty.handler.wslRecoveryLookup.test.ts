@@ -30,7 +30,7 @@ describe('pty.handler PTY_CREATE (daemon) — recovery lookup scope', () => {
     expect(lookups).toHaveLength(1);
     // Non-WSL (or no source session) short-circuits to [] with no RPC.
     expect(region).toMatch(
-      /recoverySessions = \(recoveryId \|\| wslFromId\) && isWslShell\(shell\)\s*\?\s*await daemonClient\.rpc\('daemon\.listSessions', \{\}\)[^\n]*\n\s*: \[\];/,
+      /recoverySessions = \(recoveryId \|\| wslFromId \|\| signInUser\) && isWslShell\(shell\)\s*\?\s*await daemonClient\.rpc\('daemon\.listSessions', \{\}\)[^\n]*\n\s*: \[\];/,
     );
     // A create naming a WSL source pane with a non-WSL shell is refused before any lookup.
     expect(region.indexOf('throw failCreate(WSL_FROM_NOT_WSL)')).toBeLessThan(region.indexOf('recoverySessions = (recoveryId'));

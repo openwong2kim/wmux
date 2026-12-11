@@ -655,6 +655,20 @@ export async function learnPoolStartPlaces(deps: { host?: FanoutAccountPoolHost 
   } catch { /* not known: such a task runs on the caller's account */ }
 }
 
+/** After an app-only restart, name the WSL homes that live claude panes run
+ *  on (wslAccountState.ts learnLiveHomes) once in this run, without waiting
+ *  for a fan-out: Settings › Accounts asks for it before it lists the homes,
+ *  so a reattached pane's home is listed before its next turn (#3550). */
+export async function learnLiveWslHomes(deps: { host?: FanoutAccountPoolHost | null; state?: Pick<WslAccountState, 'liveHomesPending' | 'learnFromLiveSessions'>; accounts?: () => readonly Account[] } = {}): Promise<void> {
+  const h = deps.host === undefined ? host : deps.host;
+  const state = deps.state ?? getWslAccountState();
+  if (!h?.daemonSessions || !state.liveHomesPending()) return;
+  try {
+    const sessions = await h.daemonSessions();
+    if (Array.isArray(sessions)) state.learnFromLiveSessions(sessions as Array<Record<string, unknown>>, poolClaudeAccounts(deps.accounts));
+  } catch { /* not read: asked again on the next request */ }
+}
+
 const GUI_POOL_FRESH_MS = 10_000;
 
 /**

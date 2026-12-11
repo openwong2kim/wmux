@@ -2180,6 +2180,7 @@ export const pl = {
   'settings.machineHealthAutoPause.off': "Tylko ostrzegaj",
   'settings.machineHealthAutoPause.pause-top': "Wstrzymaj automatycznie",
   'accounts.wslSignInNamedDesc': "Otwiera kartę WSL w {distro} i loguje tam to konto. Jeśli {distro} nie działa, otwarcie karty ją uruchomi.",
+  'accounts.wslSignInNamedUserDesc': "Otwiera kartę WSL w {distro} jako użytkownik Linuksa {user} i loguje tam to konto. Jeśli {distro} nie działa, otwarcie karty ją uruchomi.",
   'accounts.wslSignInNoTab': "Nie można tu otworzyć karty logowania WSL. Otwórz lokalny obszar roboczy i spróbuj ponownie.",
   'accounts.showVault': "Pokaż sejf",
   'accounts.hideVault': "Ukryj sejf",
