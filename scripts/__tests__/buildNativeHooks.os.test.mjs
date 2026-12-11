@@ -60,6 +60,7 @@ describe('build-native-hooks', () => {
   it('uses the marker the binary carries and the installer looks for', () => {
     expect(read('core', 'wmux-native', 'src', 'main.rs')).toContain(`pub const MARKER: &str = "${NATIVE_HOOKS_MARKER}";`);
     expect(read('src', 'shared', 'hooks', 'hookFlavours.ts')).toContain(`export const NATIVE_HOOKS_MARKER = '${NATIVE_HOOKS_MARKER}';`);
+    expect(read('integrations', 'codex', 'bin', 'wmux-codex-thread.mjs')).toContain(`const NATIVE_HOOKS_MARKER = '${NATIVE_HOOKS_MARKER}';`);
   });
 
   // Same architectures; Linux swaps glibc for a static musl build, so the
