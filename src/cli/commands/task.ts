@@ -21,11 +21,17 @@ wmux task — your workspace's A2A tasks
   --dry-run lists what would be canceled and changes nothing. Each cancel is
   recorded in the task log as your workspace. Tasks of other workspaces are
   refused, as with a single cancel.
+
+  --as-supervisor --reason <text> [--workspace <id>… | --all-workspaces]
+      Only in the workspace a person made the task supervisor in Settings:
+      cancel other workspaces' tasks. A bulk cancel names the workspaces.
+      Not available on Windows yet.
 `;
 
 /** The a2a.task.cancel params for `wmux task cancel <args>`, or an error to print. */
 export function buildTaskCancelParams(args: readonly string[]): Record<string, unknown> | { error: string } {
   const ids: string[] = [];
+  const workspaces: string[] = [];
   const params: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -36,7 +42,13 @@ export function buildTaskCancelParams(args: readonly string[]): Record<string, u
       return v;
     };
     if (a === '--dry-run') params.dryRun = true;
-    else if (a === '--reason') {
+    else if (a === '--as-supervisor') params.asSupervisor = true;
+    else if (a === '--all-workspaces') params.allWorkspaces = true;
+    else if (a === '--workspace') {
+      const v = value();
+      if (v === undefined) return { error: '--workspace needs a workspace id' };
+      workspaces.push(v);
+    } else if (a === '--reason') {
       const v = value();
       if (v === undefined) return { error: '--reason needs a text' };
       params.reason = v;
@@ -58,7 +70,13 @@ export function buildTaskCancelParams(args: readonly string[]): Record<string, u
     return { error: '--state and --older-than-days go together' };
   }
   if (!filter && ids.length === 0) return { error: 'name a task id, or --state with --older-than-days' };
-  if (!filter) params.taskIds = ids;
+  if ((workspaces.length > 0 || params.allWorkspaces === true) && params.asSupervisor !== true) {
+    return { error: '--workspace and --all-workspaces go with --as-supervisor' };
+  }
+  if (workspaces.length > 0) params.workspaceIds = workspaces;
+  // One task as the supervisor is a single cancel, which names no workspace.
+  if (!filter && ids.length === 1 && params.asSupervisor === true && workspaces.length === 0 && params.allWorkspaces !== true) params.taskId = ids[0];
+  else if (!filter) params.taskIds = ids;
   return params;
 }
 
@@ -75,12 +93,14 @@ export async function handleTask(sub: string | undefined, args: string[], jsonMo
   }
   // Only the pane: main derives the workspace from it (a2aCaller.ts). The
   // pane's WMUX_WORKSPACE_ID can be stale after a restore, so it is not sent.
-  const senderPtyId = await resolveSenderPtyId();
-  if (!senderPtyId) {
+  // As the task supervisor main reads the pane from this process itself.
+  const asSupervisor = (built as Record<string, unknown>).asSupervisor === true;
+  const senderPtyId = asSupervisor ? '' : await resolveSenderPtyId();
+  if (!senderPtyId && !asSupervisor) {
     console.error('Error: run this from a shell inside a wmux pane (no pane identity).');
     process.exit(1);
   }
-  const response = await sendRequest('a2a.task.cancel', { ...built, senderPtyId }, A2A_BULK_CANCEL_CLIENT_TIMEOUT_MS);
+  const response = await sendRequest('a2a.task.cancel', { ...built, ...(senderPtyId ? { senderPtyId } : {}) }, A2A_BULK_CANCEL_CLIENT_TIMEOUT_MS);
   if (jsonMode) {
     printResult(response);
     return;
@@ -98,7 +118,11 @@ export function formatBulkResult(result: unknown): string {
     refused?: Array<{ taskId: string; error: string }>;
     unchanged?: Array<{ taskId: string; state: string }>;
     more?: number;
+    taskId?: string;
+    state?: string;
   };
+  // A single cancel answers with the task and its state.
+  if (r.taskId && !r.canceled && !r.wouldCancel) return r.state && r.state !== 'canceled' ? `unchanged     ${r.taskId} (already ${r.state})` : `canceled  ${r.taskId}`;
   const lines: string[] = [];
   const changed = (r.dryRun ? r.wouldCancel : r.canceled) ?? [];
   for (const id of changed) lines.push(`${r.dryRun ? 'would cancel' : 'canceled'}  ${id}`);

@@ -114,7 +114,8 @@ describe('WI-002 senderPtyId provenance (source-level invariant)', () => {
   it('a2a_task_cancel names the caller pane, so the pane that created a company task can cancel it', () => {
     const handler = /server\.tool\(\s*'a2a_task_cancel'[\s\S]*?\n\);/.exec(mcpIndexSrc)?.[0] ?? '';
     expect(handler).not.toBe('');
-    expect(handler).toMatch(/const senderPtyId = getTaskSenderPtyId\(\);\s*if \(senderPtyId\) params\.senderPtyId = senderPtyId;/);
+    // As the task supervisor no pane id is sent: main reads the pane from the connection.
+    expect(handler).toMatch(/const senderPtyId = as_supervisor === true \? '' : getTaskSenderPtyId\(\);\s*if \(senderPtyId\) params\.senderPtyId = senderPtyId;/);
     expect(handler).toMatch(/callRpc\('a2a\.task\.cancel', params[,)]/);
   });
 

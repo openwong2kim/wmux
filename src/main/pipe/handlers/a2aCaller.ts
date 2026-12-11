@@ -64,3 +64,45 @@ export async function a2aCallerWorkspace(
   if (named && named !== derived) return { ok: false, error: `${method}: the calling pane is not owned by workspace ${named}` };
   return { ok: true, trusted: false, workspaceId: derived };
 }
+
+export type A2aSupervisorCaller =
+  | { ok: true; workspaceId: string; ptyId: string }
+  | { ok: false; error: string };
+
+/**
+ * The calling pane on the task supervisor path, from a verified source only:
+ * a pane claim main bound, or the pane main's own walk finds from the
+ * connection's peer pid. Advisory pty ids never decide it, and a
+ * `senderPtyId` that differs from the envelope's is refused. Every other kind
+ * of caller is refused, as is a platform where the pane cannot be verified.
+ */
+export async function a2aSupervisorCaller(
+  method: string,
+  params: Record<string, unknown>,
+  ctx: RpcContext | undefined,
+  deps: {
+    paneOfPeer(ctx: RpcContext): Promise<{ workspaceId: string; ptyId: string } | null>;
+    platform?: NodeJS.Platform;
+  },
+): Promise<A2aSupervisorCaller> {
+  const refuse = (why: string): A2aSupervisorCaller => ({ ok: false, error: `${method}: as the task supervisor, ${why}` });
+  if (!ctx || ctx.operator === true || ctx.firstParty === true || isHostedCaller(ctx) || ctx.bot || ctx.commanderWorkspace || ctx.fencedWorker) {
+    return refuse('only an agent pane may call');
+  }
+  if (ctx.workspaceClaim?.kind === 'stale') return refuse('the workspace you claimed is gone');
+  const sender = text(params.senderPtyId);
+  if (sender && sender !== text(ctx.callerPtyId)) return refuse('senderPtyId does not match the calling pane');
+  let pane: { workspaceId: string; ptyId: string } | null = null;
+  const claim = ctx.workspaceClaim;
+  if (claim?.kind === 'bound' && claim.ptyId && !claim.browserOnly) {
+    pane = { workspaceId: claim.workspaceId, ptyId: claim.ptyId };
+  } else if ((deps.platform ?? process.platform) === 'win32') {
+    return refuse('not available on Windows yet: wmux can\'t verify which pane asked');
+  } else {
+    pane = await deps.paneOfPeer(ctx).catch(() => null);
+    if (!pane) return refuse('wmux could not trace this process to a wmux pane; run it from a wmux pane terminal');
+  }
+  const named = text(params.workspaceId);
+  if (named && named !== pane.workspaceId) return refuse(`the calling pane is not owned by workspace ${named}`);
+  return { ok: true, workspaceId: pane.workspaceId, ptyId: pane.ptyId };
+}

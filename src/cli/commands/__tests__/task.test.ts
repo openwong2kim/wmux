@@ -21,6 +21,17 @@ describe('buildTaskCancelParams', () => {
   });
 });
 
+describe('buildTaskCancelParams as the task supervisor', () => {
+  it('passes --as-supervisor with the named workspaces; one task alone is a single cancel', () => {
+    expect(buildTaskCancelParams(['--as-supervisor', '--reason', 'r', '--workspace', 'ws-a', '--workspace', 'ws-b', '--state', 'submitted', '--older-than-days', '0'])).toEqual({
+      asSupervisor: true, reason: 'r', workspaceIds: ['ws-a', 'ws-b'], state: 'submitted', olderThanDays: 0,
+    });
+    expect(buildTaskCancelParams(['t1', '--as-supervisor', '--reason', 'r'])).toEqual({ asSupervisor: true, reason: 'r', taskId: 't1' });
+    expect(buildTaskCancelParams(['t1', 't2', '--as-supervisor', '--all-workspaces', '--reason', 'r'])).toEqual({ asSupervisor: true, allWorkspaces: true, reason: 'r', taskIds: ['t1', 't2'] });
+    expect(buildTaskCancelParams(['t1', '--all-workspaces'])).toHaveProperty('error');
+  });
+});
+
 describe('formatBulkResult', () => {
   it('one line per task and a count', () => {
     const out = formatBulkResult({ ok: true, dryRun: true, wouldCancel: ['t1'], refused: [{ taskId: 't2', error: 'no' }], unchanged: [] });

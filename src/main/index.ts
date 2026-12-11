@@ -270,6 +270,7 @@ import { isRendererNotificationListenerReady, markRendererNotificationListenerNo
 import { sendNotification } from './notification/sendNotification';
 import { electronSecretCrypto } from './factory/secretStore';
 import { getTaskSupervisorGrant, initTaskSupervisorGrant } from './a2a/taskSupervisorGrant';
+import { getTaskSupervisorRecords, initTaskSupervisorRecords } from './a2a/taskSupervisorRecord';
 import { A2A_SUPERVISOR_RPC, type A2aSupervisorSetResult } from '../shared/a2aTaskSupervisor';
 import { RemoteInboxBridge } from './lanlink/RemoteInboxBridge';
 import { RemoteA2aBridge, rendererReadyProbe } from './a2a/RemoteA2aBridge';
@@ -1611,6 +1612,11 @@ registerA2aRpc(rpcRouter, () => mainWindow, claudeWorker, {
   remote: daemonRemoteA2aRpcDeps(() => daemonClient),
   companyRelease: () => companyReleaseBridge,
   companySlots,
+  taskSupervisor: {
+    grant: () => getTaskSupervisorGrant()?.get() ?? null,
+    records: () => getTaskSupervisorRecords(),
+    workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
+  },
 });
 registerA2aChannelRpc(rpcRouter, () => daemonClient, () => mainWindow);
 registerEventsRpc(rpcRouter, () => mainWindow, (clientName) => getPluginTrustStore().get(clientName));
@@ -1874,6 +1880,8 @@ onAutonomyWritten(() => {
 const remoteFanoutDeps = () => remoteFanoutDepsOf(() => daemonClient);
 const reconcileRemoteTasks = remoteTaskReconciler(remoteFanoutDeps);
 let remoteTaskEventsOff: (() => void) | null = null;
+/** Stops the task supervisor commit listener of the previous daemon connection. */
+let supervisorEventsOff: (() => void) | null = null;
 const disposeDeckHandler = registerDeckHandler(() => mainWindow, {
   getDaemonClient: () => daemonClient,
   remoteFanout: { deps: remoteFanoutDeps, reconcile: reconcileRemoteTasks },
@@ -2976,6 +2984,16 @@ app.on('ready', async () => {
     }
   };
   onRendererNotificationListenerReady(showTaskSupervisorNotice);
+  // One Inbox record per supervisor call, kept here until the renderer can take it.
+  const supervisorRecords = initTaskSupervisorRecords({
+    deliver: (record) => {
+      if (!isRendererNotificationListenerReady() || !mainWindow || mainWindow.isDestroyed()) throw new Error('the window is not ready');
+      sendNotification(mainWindow, null, { title: 'Task supervisor', body: record.text, type: 'info' });
+    },
+    workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
+    log: (message) => logLine('warn', 'a2a', message),
+  });
+  onRendererNotificationListenerReady(() => { void supervisorRecords.drain(); });
   initTaskSupervisorGrant({
     dir: getWmuxDir(),
     crypto: electronSecretCrypto(),
@@ -3273,6 +3291,11 @@ app.on('ready', async () => {
       };
       client.on('event', onSentRequest);
       remoteTaskEventsOff = () => { client.off('event', onSentRequest); };
+      // Task supervisor commits, counted into one Inbox record per call.
+      supervisorEventsOff?.();
+      const onSupervisorCommit = (event: { type?: unknown; data?: unknown } | null): void => { getTaskSupervisorRecords()?.noteEvent(event); };
+      client.on('event', onSupervisorCommit);
+      supervisorEventsOff = () => { client.off('event', onSupervisorCommit); };
       void reconcileRemoteTasks();
       // Continue on another PC (this PC starts a conversation another PC handed over): worktree, files, pane.
       continueStarter?.stop();

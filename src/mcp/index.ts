@@ -323,6 +323,8 @@ const A2A_TASK_QUERY_SHAPE = {
   message_id: z.string().optional().describe('With task_id: return just this message.'),
   limit: z.number().int().min(1).max(100).optional().describe('Summaries per page (default 20).'),
   cursor: z.string().optional().describe('nextCursor from the previous page (with task_id: older messages).'),
+  as_supervisor: z.boolean().optional().describe('Task supervisor only: all workspaces\' task rows'),
+  workspace_ids: z.array(z.string()).optional().describe('With as_supervisor: only these'),
 };
 
 const A2A_TASK_UPDATE_SHAPE = {
@@ -382,7 +384,10 @@ const A2A_TASK_CANCEL_SHAPE = {
   state: z.enum(['submitted', 'working', 'input-required']).optional().describe('Or all yours in this state'),
   older_than_days: z.number().min(0).optional().describe('With state: idle this many days'),
   dry_run: z.boolean().optional().describe('List, change nothing'),
-  reason: z.string().optional().describe('Cancellation reason'),
+  reason: z.string().optional().describe('Cancellation reason (required with as_supervisor)'),
+  as_supervisor: z.boolean().optional().describe('Task supervisor only: any workspace\'s tasks'),
+  workspace_ids: z.array(z.string()).optional().describe('Bulk as_supervisor: these workspaces'),
+  all_workspaces: z.boolean().optional().describe('Bulk as_supervisor: every workspace'),
 };
 
 const A2A_BROADCAST_SHAPE = {
@@ -2365,8 +2370,17 @@ server.tool(
   'a2a_task_query',
   'Tasks assigned to you or sent by you: compact summaries, newest first, paged by nextCursor. Pass task_id for the full task.',
   A2A_TASK_QUERY_SHAPE,
-  async ({ status, role, updated_since, task_id, message_id, limit, cursor }) => {
+  async ({ status, role, updated_since, task_id, message_id, limit, cursor, as_supervisor, workspace_ids }) => {
     const wsId = await requireWorkspaceId();
+    // As the task supervisor: main identifies the pane from the connection itself.
+    if (as_supervisor === true) {
+      return callRpc('a2a.task.query', {
+        asSupervisor: true, workspaceId: wsId, status, updatedSince: updated_since, limit, cursor,
+        ...(workspace_ids !== undefined ? { workspaceIds: workspace_ids } : {}),
+        ...(task_id !== undefined ? { taskId: task_id } : {}),
+        ...(message_id !== undefined ? { messageId: message_id } : {}),
+      });
+    }
     // view: 'page' has main (and each task source) page and summarize, so a
     // list never carries full histories over any hop.
     // A received image's path is this PC's: a WSL agent is given it under
@@ -2413,9 +2427,14 @@ server.tool(
   'a2a_task_cancel',
   'Cancel tasks your workspace sent or received.',
   A2A_TASK_CANCEL_SHAPE,
-  async ({ task_id, task_ids, state, older_than_days, dry_run, reason }) => {
+  async ({ task_id, task_ids, state, older_than_days, dry_run, reason, as_supervisor, workspace_ids, all_workspaces }) => {
     const wsId = await requireWorkspaceId();
     const params: Record<string, unknown> = { workspaceId: wsId, reason };
+    if (as_supervisor === true) {
+      params.asSupervisor = true;
+      if (workspace_ids !== undefined) params.workspaceIds = workspace_ids;
+      if (all_workspaces !== undefined) params.allWorkspaces = all_workspaces;
+    }
     if (task_id !== undefined) params.taskId = task_id;
     if (task_ids !== undefined) params.taskIds = task_ids;
     if (state !== undefined) params.state = state;
@@ -2424,7 +2443,8 @@ server.tool(
     const bulk = task_ids !== undefined || state !== undefined || older_than_days !== undefined || dry_run === true;
     // The caller's pane, as for an update: a company task is canceled only
     // by the pane that created it.
-    const senderPtyId = getTaskSenderPtyId();
+    // As the task supervisor main reads the pane from the connection, never from a sent id.
+    const senderPtyId = as_supervisor === true ? '' : getTaskSenderPtyId();
     if (senderPtyId) params.senderPtyId = senderPtyId;
     return callRpc('a2a.task.cancel', params, bulk ? A2A_BULK_CANCEL_CLIENT_TIMEOUT_MS : undefined);
   },
