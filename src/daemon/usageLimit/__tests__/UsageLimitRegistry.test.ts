@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { DaemonEvent } from '../../../shared/rpc';
 import type { SessionPromptScheduleResult } from '../../../shared/sessionPromptSchedule';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS } from '../../../shared/usageLimit';
@@ -206,5 +208,17 @@ describe('UsageLimitRegistry', () => {
     await registry.update('c1', { resetsAt: RESET });
     await registry.update('c1', { resetsAt: RESET + 1 });
     expect(registry.get('c1')?.resetsAt).toBe(RESET);
+  });
+});
+
+describe("the daemon's screen-limit wiring", () => {
+  // A screen row holds a pane only while the agent it belongs to (Codex, Gemini
+  // CLI, agy) is the pane's verified agent: index.ts is read as text.
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'index.ts'), 'utf8');
+
+  it('takes each provider row only on a pane verified as that agent', () => {
+    const handler = src.slice(src.indexOf("sessionManager.on('session:usageLimit'"), src.indexOf("sessionManager.on('session:inputSubmitted'"));
+    expect(handler).toContain("provider: 'codex' | 'gemini' | 'agy'");
+    expect(handler).toContain('agentDisplayToSlug(state.agentName) !== payload.event.provider || !state.agentVerified) return;');
   });
 });

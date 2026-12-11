@@ -158,18 +158,29 @@ const CLAUDE_LIMIT_LINE_MAX = 200;
 const CODEX_LIMIT_HEAD = /^\s*■\s*You['’]ve hit your usage limit\b/i;
 /**
  * Gemini CLI's usage-limit dialog (google-gemini/gemini-cli@3b93d2ad,
- * packages/cli/src/ui/hooks/useQuotaAndFallback.ts:165 and :167, drawn by
- * packages/cli/src/ui/components/OverageMenuDialog.tsx:74 and :76 the same):
+ * packages/cli/src/ui/hooks/useQuotaAndFallback.ts:165 and :167):
  * "Usage limit reached for ${usageLimitReachedModel}." then, when the API sent
  * a retry delay, "Access resets at ${getResetTimeMessage(...)}." on the next
- * row. The model is a model id or "all Pro models" (useQuotaAndFallback.ts:108).
- * The dialog is boxed (`│ Usage limit reached for gemini-2.5-pro. │` in
- * __snapshots__/OverageMenuDialog.test.tsx.snap), so rows are unboxed first.
+ * row (a clock with a short zone name, useQuotaAndFallback.ts:377-386). The
+ * model is a model id or "all Pro models" (useQuotaAndFallback.ts:108).
+ * ProQuotaDialog draws it in a round border (ProQuotaDialog.tsx:144), so rows
+ * are unboxed first (`│ Usage limit reached for gemini-2.5-pro. │` in
+ * components/__snapshots__/OverageMenuDialog.test.tsx.snap, the same text).
  * The row must BE the notice: Gemini's own replies lead with `✦`, so a reply
  * quoting it does not match. Its capacity dialog ("We are currently
  * experiencing high demand for …") is a transient wait, not a usage limit.
  */
 const GEMINI_LIMIT_HEAD = /^Usage limit reached for (?:all Pro models|[\w.-]+)\.$/;
+/**
+ * The error row Gemini CLI keeps once that dialog is answered with Stop (or
+ * when no dialog is shown): the error drawn after `✕ `
+ * (components/messages/ErrorMessage.tsx:16) as "[API Error: <message>]"
+ * (packages/core/src/utils/errorParsing.ts:43, :54 and :72), the message of a
+ * daily cap being "You have exhausted your daily quota on this model."
+ * (packages/core/src/utils/googleQuotaErrors.ts:352). The Enter that picked
+ * Stop released the dialog's hold; this row holds the pane again.
+ */
+const GEMINI_LIMIT_ERROR = /^✕\s*\[API Error: You have exhausted your daily quota\b/;
 /**
  * agy's quota refusal, "You have exhausted your quota on this model."
  * (google-antigravity/antigravity-cli@65aa749f, CHANGELOG.md:311; agy's source
@@ -230,10 +241,10 @@ export function isCodexUsageLimitLine(line: string): boolean {
   return CODEX_LIMIT_HEAD.test(line);
 }
 
-/** True when a cleaned Gemini CLI row is its usage-limit notice (box frame allowed). */
+/** True when a cleaned Gemini CLI row is its usage-limit notice (box frame allowed) or its daily-quota error row. */
 export function isGeminiUsageLimitLine(line: string): boolean {
   const row = unboxRow(line);
-  return row.length <= LIMIT_HEAD_MAX && GEMINI_LIMIT_HEAD.test(row);
+  return row.length <= LIMIT_HEAD_MAX && (GEMINI_LIMIT_HEAD.test(row) || GEMINI_LIMIT_ERROR.test(row));
 }
 
 /** True when a cleaned agy row opens its quota refusal. Anchored at the row start. */
@@ -242,7 +253,8 @@ export function isAgyUsageLimitLine(line: string): boolean {
   return row.length <= LIMIT_HEAD_MAX && AGY_LIMIT_HEAD.test(row);
 }
 
-/** A selection row of Gemini CLI's dialogs: `●` marks the highlighted choice. */
+/** A selection row of Gemini CLI's dialogs: `●` marks the highlighted choice
+ *  (components/shared/BaseSelectionList.tsx:184). */
 const GEMINI_SELECTED_CHOICE = /^●\s*\d{1,2}\.\s+\S/;
 
 /**

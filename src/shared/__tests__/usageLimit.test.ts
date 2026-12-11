@@ -118,6 +118,17 @@ describe('Gemini CLI screen rows', () => {
     expect(isGeminiUsageLimitLine('✦ Usage limit reached for gemini-2.5-pro.')).toBe(false);
     expect(isGeminiUsageLimitLine('> Usage limit reached for gemini-2.5-pro.')).toBe(false);
     expect(isGeminiUsageLimitLine('The dialog says Usage limit reached for gemini-2.5-pro.')).toBe(false);
+    // The error row left once the dialog is answered with Stop; a plain 429 row is not a cap.
+    expect(isGeminiUsageLimitLine('✕ [API Error: You have exhausted your daily quota on this model.]')).toBe(true);
+    expect(isGeminiUsageLimitLine('✕ [API Error: Resource has been exhausted (e.g. check quota).]')).toBe(false);
+    expect(isGeminiUsageLimitLine('[API Error: You have exhausted your daily quota on this model.]')).toBe(false);
+  });
+
+  it('reads the reset clock with the short zone name Gemini prints', () => {
+    const scanner = new UsageLimitHeadScanner(isGeminiUsageLimitLine, () => NOW);
+    scanner.feed('│ Usage limit reached for all Pro models. │');
+    const at = new Date(scanner.feed('│ Access resets at 11:05 PM PST. │')?.resetsAt ?? 0);
+    expect([at.getHours(), at.getMinutes()]).toEqual([23, 5]);
   });
 
   it('reads the reset from the row under the notice, keeping the notice as the message', () => {

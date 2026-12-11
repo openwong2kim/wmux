@@ -284,6 +284,10 @@ describe('AgentDetector', () => {
       expect(cb.mock.calls[0][0]).toEqual({ provider: 'gemini', message: 'Usage limit reached for gemini-2.5-pro.' });
       expect(cb.mock.calls[1][0]).toMatchObject({ provider: 'gemini', message: 'Usage limit reached for gemini-2.5-pro.' });
       expect(new Date(cb.mock.calls[1][0].resetsAt).getHours()).toBe(14);
+      // Answered with Stop: the error row it leaves is a limit too.
+      det.feed('✕ [API Error: You have exhausted your daily quota on this model.]\n');
+      expect(cb).toHaveBeenCalledTimes(3);
+      expect(cb.mock.calls[2][0]).toMatchObject({ provider: 'gemini' });
     });
 
     it('reports agy\'s quota refusal only on an agy pane', () => {
