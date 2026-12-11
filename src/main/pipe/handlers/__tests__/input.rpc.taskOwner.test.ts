@@ -79,6 +79,10 @@ interface WireOpts {
   held?: 'ok' | 'unknown-method';
   /** The copies `a2a.held.list` answers with (with `held: 'ok'`). */
   heldList?: unknown[];
+  /** Awaited by `a2a.held.list` (a first restore still out). */
+  heldListGate?: Promise<void>;
+  /** How long a new delivery waits for the first restore. */
+  restoreGateMs?: number;
   entries?: Entry[];
   pending?: unknown[];
   ledgerThrows?: boolean;
@@ -138,6 +142,7 @@ function wire(initial: WireOpts = {}): Wiring {
       if (method.startsWith('a2a.held.') && opts.held) {
         heldCalls.push({ method, params });
         if (opts.held === 'unknown-method') throw new Error(`Unknown method: ${method}`);
+        if (method === 'a2a.held.list') await opts.heldListGate;
         return method === 'a2a.held.list' ? { ok: true, entries: opts.heldList ?? [] } : { ok: true };
       }
       if (method === 'daemon.approvals.list') return { pending: opts.pending ?? [] };
@@ -181,6 +186,7 @@ function wire(initial: WireOpts = {}): Wiring {
         return ledger;
       },
       ownerAnswers: () => opts.ownerAnswers ?? 'all',
+      ...(opts.restoreGateMs !== undefined ? { restoreGateMs: opts.restoreGateMs } : {}),
       paneAgent: async () => (opts.agent === undefined ? 'claude' : opts.agent),
       ownerLaneNotice: (ws) => notices.push(ws),
       log: (line) => logs.push(line),
@@ -1071,6 +1077,29 @@ describe('a refused local delivery, stored and typed later', () => {
     expect(pasted(w)).toHaveLength(1);
     const id = w.heldCalls[0].params['id'];
     await vi.waitFor(() => expect(w.heldCalls.map((c) => [c.method, c.params['id']])).toEqual([['a2a.held.put', id], ['a2a.held.attempt', id], ['a2a.held.remove', id]]), { timeout: 5_000 });
+  });
+
+  it('while the first restore is still out, a newer message of a task is stored behind, and the older one read back is typed first', async () => {
+    let open: () => void = () => undefined;
+    const older = {
+      id: 'h0', taskId: 't-new', ptyId: 'pty-task', text: 'older', agent: 'claude', opts: { senderTaskIds: ['t-new'] },
+      agentName: 'Claude Code', incarnationId: 'inc-1', sessionStartAt: null, storedAt: 900_000, reason: 'gate_unavailable', identity: 'same',
+    };
+    const w = wire({
+      screen: { parked: 'WORKER SCREEN' }, daemonTrust: PASSABLE, virtualClock: true, tasks: [row('t-new', 'ws-owner', 'ws-task')],
+      held: 'ok', heldList: [older], heldListGate: new Promise<void>((r) => { open = r; }), restoreGateMs: 0,
+    });
+    const restoring = w.restoreHeldDeliveries();
+    const res = await w.gatedSubmit('pty-task', 'hello', 'claude', { senderTaskIds: ['t-new'] });
+    expect(res).toMatchObject({ ok: false, stored: true });
+    expect((res as { detail: string }).detail).toContain('still being read back');
+    expect(pasted(w)).toEqual([]);
+    open();
+    await restoring;
+    await w.retryPendingDeliveries('pty-task');
+    await w.retryPendingDeliveries('pty-task');
+    const typed = w.writes.map((x) => x.data).filter((d) => d.includes('older') || d.includes('hello'));
+    expect(typed.map((d) => (d.includes('older') ? 'older' : 'hello'))).toEqual(['older', 'hello']);
   });
 
   it('a copy taken back after an app restart is typed once into a pane its task pins, and never into another', async () => {

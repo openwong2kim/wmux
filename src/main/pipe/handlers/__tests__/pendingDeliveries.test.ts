@@ -418,6 +418,10 @@ interface FakeDaemon {
   mode: 'ok' | 'unknown-method' | 'timeout' | 'refuse';
   failRemove: boolean;
   hangRemove: boolean;
+  /** The next remove never answers; later ones do. */
+  hangNextRemove: boolean;
+  /** An attempt that marks the copy but whose answer never comes back. */
+  attemptTimesOut: boolean;
   failList: number;
   failPageAfter: number | undefined;
   pageSize: number;
@@ -443,6 +447,8 @@ function fakeDaemon(): FakeDaemon {
     failRemove: false,
     /** A remove that never answers (still in flight). */
     hangRemove: false,
+    hangNextRemove: false,
+    attemptTimesOut: false,
     failList: 0,
     /** Fail the list's page with this cursor. */
     failPageAfter: undefined as number | undefined,
@@ -478,6 +484,7 @@ function fakeDaemon(): FakeDaemon {
           return { ok: false, reason: 'agent-changed' };
         }
         c.attemptedAt = 1;
+        if (d.attemptTimesOut) throw new Error('timeout');
         return { ok: true };
       },
       settle: async (id, _reason, opts) => {
@@ -492,6 +499,10 @@ function fakeDaemon(): FakeDaemon {
       remove: async (id) => {
         calls.push(`remove ${id}`);
         if (d.hangRemove) return new Promise<void>(() => undefined);
+        if (d.hangNextRemove) {
+          d.hangNextRemove = false;
+          return new Promise<void>(() => undefined);
+        }
         if (d.failRemove) throw new Error('timeout');
         copies.delete(id);
       },
@@ -752,9 +763,11 @@ describe('PendingDeliveries with the daemon\'s copy', () => {
     const h = harness({ held: d.api });
     h.queue.store(h.entry('t1'));
     await settle();
-    d.hangRemove = true;
+    d.hangNextRemove = true;
     withdrawStoredDeliveries('t1');
-    d.hangRemove = false;
+    // The withdraw's remove is out and never answers: the copy is still in the daemon.
+    await vi.waitFor(() => expect(d.calls.filter((c) => c.startsWith('remove'))).toHaveLength(1), { timeout: 5_000 });
+    expect(d.copies.size).toBe(1);
     await h.queue.restoreFromDaemon();
     await settle();
     expect(h.queue.size).toBe(0);
@@ -869,5 +882,64 @@ describe('PendingDeliveries with the daemon\'s copy', () => {
     const after = harness({ held: d.api });
     await after.queue.restoreFromDaemon();
     expect(after.queue.counts()).toEqual([{ ptyId: 'pty-1', taskId: 't1', count: 1, fromPaneId: 'pane-sender', toName: 'B.worker' }]);
+  });
+
+  it('a restore applies the caps in age order, keeping the newest messages of a task as store() does', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    for (let i = 0; i < PENDING_PER_TASK_CAP; i++) {
+      before.queue.store(before.entry('t1', 'pty-1', `old ${i}`));
+      before.advance(1_000);
+    }
+    await settle();
+    const after = harness({ held: d.api, t: 1_000_000 + 10_000 });
+    // A newer message of the task is stored before the first restore reads the older ones.
+    after.queue.store(after.entry('t1', 'pty-1', 'newest'));
+    await settle();
+    await after.queue.restoreFromDaemon();
+    await settle();
+    expect(after.queue.size).toBe(PENDING_PER_TASK_CAP);
+    for (let i = 0; i < PENDING_PER_TASK_CAP; i++) {
+      // eslint-disable-next-line no-await-in-loop -- one paste per pass, in order
+      await after.queue.retry('pty-1');
+    }
+    expect(after.typed).toEqual(['old 1', 'old 2', 'old 3', 'newest']);
+    expect([...d.copies.values()].some((c) => c.text === 'old 0')).toBe(false);
+  });
+
+  it('an attempt whose answer never came is cleared again, since nothing was pasted, and the message survives a restart', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    d.attemptTimesOut = true;
+    await before.queue.retry('pty-1');
+    await settle();
+    expect(before.typed).toEqual([]);
+    expect([...d.copies.values()][0].attemptedAt).toBeUndefined();
+    d.attemptTimesOut = false;
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    await after.queue.retry('pty-1');
+    expect(after.typed).toEqual(['text t1']);
+  });
+
+  it('while the first restore is out, a newer message of a task waits, and the older one read back is typed first', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1', 'pty-1', 'older'));
+    await settle();
+    let open: () => void = () => undefined;
+    d.listGate = new Promise<void>((r) => { open = r; });
+    const after = harness({ held: d.api, t: 1_000_000 + 1_000 });
+    const restoring = after.queue.restoreFromDaemon();
+    expect(await after.queue.restoreSettled(0)).toBe(false);
+    after.queue.store(after.entry('t1', 'pty-1', 'newer'));
+    open();
+    await restoring;
+    expect(await after.queue.restoreSettled(0)).toBe(true);
+    await after.queue.retry('pty-1');
+    await after.queue.retry('pty-1');
+    expect(after.typed).toEqual(['older', 'newer']);
   });
 });

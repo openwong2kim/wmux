@@ -88,6 +88,7 @@ export interface PendingDelivery {
   /** The task's sender pane and receiver name, from its row (the held
    *  chips); `factsRead` once the row answered. */
   fromPaneId?: string;
+  fromSurfaceId?: string;
   toName?: string;
   factsRead?: boolean;
   /** Taken back after an app restart: the panes its task pins, which it is
@@ -152,7 +153,7 @@ export interface PendingDeliveryDeps {
   onChange?: () => void;
   /** The task row's sender pane and receiver name; null while the row
    *  cannot be read (a new task's row lands after its delivery). */
-  taskFacts?: (entry: PendingDelivery) => Promise<{ fromPaneId?: string; toName?: string } | null>;
+  taskFacts?: (entry: PendingDelivery) => Promise<{ fromPaneId?: string; fromSurfaceId?: string; toName?: string } | null>;
 }
 
 /** Waits before the first daemon read after a start is tried again. */
@@ -199,6 +200,9 @@ export class PendingDeliveries {
   private readonly localIds = new Set<string>();
   /** Failed first reads so far: each is tried again, a little later, a few times. */
   private restoreFailures = 0;
+  /** The first restore was started and has not settled (read, or given up). */
+  private firstRestorePending = false;
+  private readonly restoreWaiters: Array<() => void> = [];
   /** Copies the daemon may still keep whose remove did not go through. */
   private readonly owedRemoves = new Set<string>();
 
@@ -255,6 +259,7 @@ export class PendingDeliveries {
     if (!facts || entry.factsRead || !this.entries.includes(entry)) return;
     entry.factsRead = true;
     if (facts.fromPaneId) entry.fromPaneId = facts.fromPaneId;
+    if (facts.fromSurfaceId) entry.fromSurfaceId = facts.fromSurfaceId;
     if (facts.toName) entry.toName = facts.toName;
     if (!entry.fromPaneId && !entry.toName) return;
     this.persist(entry);
@@ -396,6 +401,12 @@ export class PendingDeliveries {
       entry.persisted = 'no';
       return 'changed';
     }
+    // No answer: the daemon may have marked it. Nothing was pasted (submit
+    // never ran), so the mark is cleared again, queued before any next mark.
+    if (!res) {
+      entry.settleOwed = true;
+      this.settleCopy(entry);
+    }
     this.deps.log(`[delivery] could not mark stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)} as being typed${res ? ` (${res.reason})` : ''}; tried again later`);
     return 'skip';
   }
@@ -407,7 +418,10 @@ export class PendingDeliveries {
       const key = `${e.ptyId}\u0000${e.taskId}`;
       const c = by.get(key) ?? { ptyId: e.ptyId, taskId: e.taskId, count: 0 };
       c.count++;
-      if (!c.fromPaneId && e.fromPaneId) c.fromPaneId = e.fromPaneId;
+      if (!c.fromPaneId && e.fromPaneId) {
+        c.fromPaneId = e.fromPaneId;
+        if (e.fromSurfaceId) c.fromSurfaceId = e.fromSurfaceId;
+      }
       if (!c.toName && e.toName) c.toName = e.toName;
       by.set(key, c);
     }
@@ -424,6 +438,7 @@ export class PendingDeliveries {
    */
   restoreFromDaemon(): Promise<void> {
     if (!this.deps.held) return Promise.resolve();
+    if (!this.restored && this.restoreFailures === 0) this.firstRestorePending = true;
     if (this.restoring) {
       // A connect while one runs: its read may predate that connect.
       this.restoreAgain = true;
@@ -465,6 +480,9 @@ export class PendingDeliveries {
       if (!this.restored && this.restoreFailures < RESTORE_RETRY_MS.length) {
         const wait = RESTORE_RETRY_MS[this.restoreFailures++];
         (this.deps.setOnce ?? defaultOnce)(() => { if (!this.restored) void this.restoreFromDaemon(); }, wait);
+      } else if (!this.restored) {
+        this.deps.log('[delivery] gave up reading the daemon\'s held deliveries; new ones are typed as they come');
+        this.settleFirstRestore();
       }
       return;
     }
@@ -473,7 +491,7 @@ export class PendingDeliveries {
     const listedIds = new Set(listed.map((l) => l.id));
     for (const e of this.entries.filter((x) => x.id && known.has(x.id) && !listedIds.has(x.id))) this.drop(e, 'no longer kept by the daemon');
     const now = this.now();
-    let taken = 0;
+    const candidates: PendingDelivery[] = [];
     for (const l of listed) {
       if (this.entries.some((e) => e.id === l.id)) continue;
       const what = `held task ${JSON.stringify(l.taskId)} for pane ${JSON.stringify(l.ptyId)}`;
@@ -508,25 +526,86 @@ export class PendingDeliveries {
         persisted: 'yes',
         ...(l.pin ? { pin: { paneIds: [...l.pin.paneIds], ptyIds: [...l.pin.ptyIds] } } : {}),
         ...(l.fromPaneId ? { fromPaneId: l.fromPaneId } : {}),
+        ...(l.fromSurfaceId ? { fromSurfaceId: l.fromSurfaceId } : {}),
         ...(l.toName ? { toName: l.toName } : {}),
         ...(l.fromPaneId ? { factsRead: true } : {}),
       };
-      const giveUp = this.room(entry);
+      candidates.push(entry);
+    }
+    // Saved and live entries are reconciled oldest first under the caps, as
+    // store() would have kept them: a task gives up its own oldest.
+    const before = this.entries;
+    const merged = [...before, ...candidates].sort((a, b) => a.storedAt - b.storedAt);
+    this.entries = [];
+    for (const e of merged) {
+      const giveUp = this.room(e);
       if (!giveUp) {
-        this.removeCopy(l.id);
-        this.deps.log(`[delivery] removed ${what}: as many messages wait as are kept; not typed`);
+        if (candidates.includes(e)) {
+          this.removeCopy(e.id as string);
+          this.deps.log(`[delivery] removed held task ${JSON.stringify(e.taskId)} for pane ${JSON.stringify(e.ptyId)}: as many messages wait as are kept; not typed`);
+        } else {
+          this.letGo(e, 'cap');
+        }
         continue;
       }
-      for (const e of giveUp) this.drop(e, 'cap');
-      this.localIds.add(l.id);
-      this.entries.push(entry);
-      this.arm(entry);
-      taken++;
-      this.deps.log(`[delivery] took back ${what} after an app restart; it is typed when the pane can take it`);
+      for (const g of giveUp) {
+        this.entries = this.entries.filter((x) => x !== g);
+        if (candidates.includes(g)) {
+          this.removeCopy(g.id as string);
+          this.deps.log(`[delivery] removed held task ${JSON.stringify(g.taskId)} for pane ${JSON.stringify(g.ptyId)}: as many messages wait as are kept; not typed`);
+        } else {
+          this.letGo(g, 'cap');
+        }
+      }
+      this.entries.push(e);
     }
-    if (taken > 0) this.entries.sort((a, b) => a.storedAt - b.storedAt);
+    for (const entry of candidates.filter((c) => this.entries.includes(c))) {
+      this.localIds.add(entry.id as string);
+      this.arm(entry);
+      this.deps.log(`[delivery] took back held task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)} after an app restart; it is typed when the pane can take it`);
+    }
+    if (this.entries.length === 0 && this.timer) {
+      this.timer.cancel();
+      this.timer = null;
+    } else if (this.entries.length > 0) {
+      this.timer ??= (this.deps.setTimer ?? defaultTimer)(() => void this.sweep(), PENDING_SWEEP_MS);
+    }
+    this.settleFirstRestore();
     this.deps.onChange?.();
   }
+
+  private settleFirstRestore(): void {
+    this.firstRestorePending = false;
+    for (const w of this.restoreWaiters.splice(0)) w();
+  }
+
+  /**
+   * True once no first restore is pending (none started, it read the
+   * daemon's copies, or it gave up), waiting at most `ms` for it. While one
+   * is pending an older held message of a task may not be known yet, so a
+   * new one for that task must not be typed ahead of it.
+   */
+  get restorePending(): boolean {
+    return this.firstRestorePending;
+  }
+
+  async restoreSettled(ms: number): Promise<boolean> {
+    if (!this.firstRestorePending) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      new Promise<void>((r) => { this.restoreWaiters.push(r); }),
+      new Promise<void>((r) => { timer = setTimeout(r, ms); }),
+    ]);
+    clearTimeout(timer);
+    return !this.firstRestorePending;
+  }
+
+  /** A live entry the reconciliation left out: dropped, with its daemon copy. */
+  private letGo(entry: PendingDelivery, reason: PendingDropReason): void {
+    this.entries.push(entry);
+    this.drop(entry, reason);
+  }
+
 
   /** Is `entry` still kept (not typed, dropped or withdrawn)? */
   isKept(entry: PendingDelivery): boolean {
@@ -699,6 +778,7 @@ function recordOf(entry: PendingDelivery, id: string): HeldDeliveryRecord {
     storedAt: entry.storedAt,
     reason: entry.reason,
     ...(entry.fromPaneId ? { fromPaneId: entry.fromPaneId } : {}),
+    ...(entry.fromSurfaceId ? { fromSurfaceId: entry.fromSurfaceId } : {}),
     ...(entry.toName ? { toName: entry.toName.slice(0, HELD_NAME_MAX) } : {}),
   };
 }

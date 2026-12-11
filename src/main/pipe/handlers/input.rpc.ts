@@ -1739,7 +1739,10 @@ export interface InputRpcDeps {
   ownerLaneNotice?: (taskWorkspaceId: string) => void;
   /** Injected in tests; a stored delivery's task row facts (sender pane,
    *  receiver name). Defaults to the daemon's `a2a.task.query`. */
-  readTaskFacts?: (entry: PendingDelivery) => Promise<{ fromPaneId?: string; toName?: string } | null>;
+  readTaskFacts?: (entry: PendingDelivery) => Promise<{ fromPaneId?: string; fromSurfaceId?: string; toName?: string } | null>;
+  /** Injected in tests; how long a new local delivery waits for the first
+   *  restore of held messages before it is stored behind instead. */
+  restoreGateMs?: number;
   /** Called with the held counts each time what is stored changes (the held chips). */
   onHeldChange?: (counts: HeldDeliveryCount[]) => void;
   /** Injected in tests; defaults to the main log. */
@@ -3510,13 +3513,15 @@ export function registerInputRpc(
   // daemon that is not connected or predates the methods keeps none: the
   // entry stays in memory only. A call with no answer throws (it may have
   // been kept).
+  const OLDER_DAEMON = Symbol('older daemon');
   const heldCall = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
     const dc = getDaemonClient?.();
     if (!dc?.isConnected) return null;
     try {
       return await dc.rpc(method, params, { timeoutMs: HELD_RPC_TIMEOUT_MS });
     } catch (err) {
-      if (err instanceof Error && /Unknown method|not connected/.test(err.message)) return null;
+      if (err instanceof Error && /Unknown method/.test(err.message)) return OLDER_DAEMON;
+      if (err instanceof Error && /not connected/.test(err.message)) return null;
       throw err;
     }
   };
@@ -3531,7 +3536,10 @@ export function registerInputRpc(
       if (res?.ok !== true) throw new Error(`held deliveries: remove ${res ? `refused (${res.reason ?? 'no reason'})` : 'not answered'}`);
     },
     list: async (cursor) => {
-      const res = answered<HeldDeliveryListResult>(await heldCall(A2A_HELD_RPC.list, cursor === undefined ? {} : { cursor }));
+      const raw = await heldCall(A2A_HELD_RPC.list, cursor === undefined ? {} : { cursor });
+      // A daemon that predates the copies keeps none: nothing to take back.
+      if (raw === OLDER_DAEMON) return { ok: true, entries: [] };
+      const res = answered<HeldDeliveryListResult>(raw);
       if (!res?.ok) throw new Error('held deliveries: list not answered');
       return res;
     },
@@ -3551,7 +3559,7 @@ export function registerInputRpc(
 
   /** A stored delivery's task row: its sender pane and receiver name (the
    *  held chips), in the paged view's one-task read. */
-  const readTaskFacts = deps.readTaskFacts ?? (async (entry: PendingDelivery): Promise<{ fromPaneId?: string; toName?: string } | null> => {
+  const readTaskFacts = deps.readTaskFacts ?? (async (entry: PendingDelivery): Promise<{ fromPaneId?: string; fromSurfaceId?: string; toName?: string } | null> => {
     const workspaceId = await resolvePtyOwnerWorkspace(getWindow, entry.ptyId).catch(() => null);
     const dc = getDaemonClient?.();
     if (!workspaceId || !dc?.isConnected) return null;
@@ -3559,13 +3567,15 @@ export function registerInputRpc(
       | { ok?: unknown; tasks?: unknown }
       | null;
     if (!res || res.ok !== true || !Array.isArray(res.tasks)) return null;
-    const row = res.tasks.find((t): t is { id: string; metadata?: { from?: { paneId?: unknown }; to?: { displayName?: unknown } } } =>
+    const row = res.tasks.find((t): t is { id: string; metadata?: { from?: { paneId?: unknown; surfaceId?: unknown }; to?: { displayName?: unknown } } } =>
       typeof t === 'object' && t !== null && (t as { id?: unknown }).id === entry.taskId);
     if (!row) return null;
     const fromPaneId = row.metadata?.from?.paneId;
+    const fromSurfaceId = row.metadata?.from?.surfaceId;
     const toName = row.metadata?.to?.displayName;
     return {
       ...(typeof fromPaneId === 'string' && fromPaneId ? { fromPaneId } : {}),
+      ...(typeof fromSurfaceId === 'string' && fromSurfaceId ? { fromSurfaceId } : {}),
       ...(typeof toName === 'string' && toName ? { toName } : {}),
     };
   });
@@ -3722,6 +3732,20 @@ export function registerInputRpc(
     deliveryGate: (ptyId) => deliveryGateCheck(approvalGate, ptyId),
     gatedSubmit: async (ptyId, text, agent, opts) => {
       const taskId = storableTaskOf(text, opts);
+      // While the first read of the daemon's held messages is out, an older
+      // message of this task may not be known yet: wait a moment for it, and
+      // past that store this one, to be typed in age order after the read.
+      // (Checked without a wait first: a delivery's order on the pane lock
+      // is the order it came in.)
+      if (taskId && pending.restorePending && !(await pending.restoreSettled(deps.restoreGateMs ?? RESTORE_GATE_MS))
+        && (await storeForLater(ptyId, taskId, text, agent, opts, 'gate_unavailable'))) {
+        return {
+          ok: false,
+          reason: 'gate_unavailable',
+          detail: 'delivery: held messages from before an app restart are still being read back, so this one is stored behind them',
+          stored: true,
+        };
+      }
       // An earlier message on this task still waits for this pane: typing
       // this one now would put it first, so it waits behind, or, too long to
       // keep, is refused.
@@ -3769,6 +3793,9 @@ export function registerInputRpc(
 /** Reads of a pane's input count, and the pause between them, before an unsent paste's count is taken as settled. */
 const KEY_SETTLE_READS = 8;
 const KEY_SETTLE_MS = 50;
+
+/** How long a new local delivery waits for the first restore of held messages. */
+const RESTORE_GATE_MS = 3_000;
 
 /** Refusals that store a live local delivery to type later. */
 const STORE_ON_REFUSAL: ReadonlySet<GatedSubmitRefusal['reason']> = new Set<GatedSubmitRefusal['reason']>([
