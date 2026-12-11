@@ -436,13 +436,16 @@ fn proc_entry(pid: u32, remaining: Duration) -> Result<Option<(Vec<String>, u32)
 /// (a case-insensitive substring test, as `-notlike '*x*'`). `read` gives an
 /// ancestor's parent pid and command line: None when the process is gone, a
 /// None command line when it cannot be opened or read; either ends the walk
-/// with the lines read so far. `expired` is asked before every hop; true ends
-/// the walk and reports it as timed out.
+/// with the lines read so far, reported as timed out when the deadline passed
+/// during that read (a decisive line read late still counts). `expired` is
+/// asked before every hop; true ends the walk and reports it as timed out.
+/// `emit` gets each line as soon as it is read.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn walk_origin_chain(
     start_pid: u32,
     mut read: impl FnMut(u32) -> Option<(u32, Option<String>)>,
     mut expired: impl FnMut() -> bool,
+    mut emit: impl FnMut(&str),
 ) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
     let mut pid = start_pid;
@@ -454,11 +457,12 @@ fn walk_origin_chain(
             return (lines, true);
         }
         let Some((ppid, Some(cmdline))) = read(pid) else {
-            break;
+            return (lines, expired());
         };
         let line = cmdline.replace(['\r', '\n'], " ");
         let lower = line.to_lowercase();
         let wrapper = SELF_BASENAMES.iter().any(|name| lower.contains(name));
+        emit(&line);
         lines.push(line);
         if !wrapper {
             break;
@@ -621,15 +625,20 @@ mod win {
 /// The Windows origin walk's raw lines (see walk_origin_chain) from
 /// `start_pid`, or from this process's parent (`process.ppid`) read off the
 /// same snapshot, and whether `deadline` cut it short; None when no process
-/// snapshot could be taken.
+/// snapshot could be taken. `emit` gets each line as soon as it is read.
 #[cfg(windows)]
-fn windows_origin_lines(start_pid: Option<u32>, deadline: Option<Instant>) -> Option<(Vec<String>, bool)> {
+fn windows_origin_lines(
+    start_pid: Option<u32>,
+    deadline: Option<Instant>,
+    emit: impl FnMut(&str),
+) -> Option<(Vec<String>, bool)> {
     let parents = win::process_parents()?;
     let start_pid = start_pid.unwrap_or_else(|| parents.get(&std::process::id()).copied().unwrap_or(0));
     Some(walk_origin_chain(
         start_pid,
         |pid| parents.get(&pid).map(|&ppid| (ppid, win::command_line(pid))),
         || deadline.is_some_and(|d| Instant::now() >= d),
+        emit,
     ))
 }
 
@@ -643,7 +652,7 @@ type Chain = Vec<Vec<String>>;
 #[cfg(windows)]
 fn ancestor_chain_windows(start_pid: Option<u32>, deadline: Instant) -> Result<Chain, (RunError, Chain)> {
     let tokenize = |lines: Vec<String>| -> Chain { lines.iter().map(|l| tokenize_command_line(l)).collect() };
-    match windows_origin_lines(start_pid, Some(deadline)) {
+    match windows_origin_lines(start_pid, Some(deadline), |_| {}) {
         Some((lines, false)) => Ok(tokenize(lines)),
         Some((lines, true)) => Err((RunError::Timeout(Vec::new()), tokenize(lines))),
         None => Err((RunError::Failed, Vec::new())),
@@ -653,10 +662,13 @@ fn ancestor_chain_windows(start_pid: Option<u32>, deadline: Instant) -> Result<C
 /// `wmux-native codex --origin-chain <pid>`: the Windows origin walk from
 /// `<pid>` for the Node bridge (ancestorChainWindows), in the lines its
 /// PowerShell walk printed: one `L<command line>` line per ancestor, nearest
-/// first, line breaks flattened, UTF-8; exit 0. The caller's timeout bounds
-/// it, as it bounded PowerShell. Exit 1 when the pid is not a number or no
-/// process snapshot could be taken, and always on other systems (prints
-/// nothing there), so the caller falls back to its own walk.
+/// first, line breaks flattened, UTF-8; exit 0. Each line is written and
+/// flushed as soon as its ancestor is read, so a caller that times out keeps
+/// the complete lines printed so far, as with PowerShell. The caller's
+/// timeout bounds it, as it bounded PowerShell. Exit 1 when the pid is not a
+/// number, a line cannot be written, or no process snapshot could be taken,
+/// and always on other systems (prints nothing there), so the caller falls
+/// back to its own walk.
 pub fn run_origin_chain(pid: Option<&std::ffi::OsStr>) -> i32 {
     let Some(pid) = pid.and_then(|p| p.to_str()).and_then(|p| p.parse::<u32>().ok()) else {
         return 1;
@@ -664,19 +676,17 @@ pub fn run_origin_chain(pid: Option<&std::ffi::OsStr>) -> i32 {
     #[cfg(windows)]
     {
         use std::io::Write;
-        let Some((lines, _)) = windows_origin_lines(Some(pid), None) else {
-            return 1;
-        };
         let mut out = std::io::stdout().lock();
-        for line in lines {
-            if writeln!(out, "L{line}").is_err() {
-                return 1;
+        let mut write_failed = false;
+        let emit = |line: &str| {
+            if !write_failed && (writeln!(out, "L{line}").is_err() || out.flush().is_err()) {
+                write_failed = true;
             }
+        };
+        match windows_origin_lines(Some(pid), None, emit) {
+            Some(_) if !write_failed => 0,
+            _ => 1,
         }
-        if out.flush().is_err() {
-            return 1;
-        }
-        0
     }
     #[cfg(not(windows))]
     {
@@ -1387,7 +1397,9 @@ mod tests {
         assert_eq!(parse_handed_argv("codex\x1fexec\x1f"), argv(&["codex", "exec"]));
     }
 
-    /// walk_origin_chain over a fixed table: pid → (ppid, command line).
+    /// walk_origin_chain over a fixed table: pid → (ppid, command line);
+    /// `expire_after` deadline checks pass before the deadline counts as gone.
+    /// Every line is emitted, in order, as it is read.
     fn walk(
         table: &[(u32, u32, Option<&str>)],
         start: u32,
@@ -1395,6 +1407,7 @@ mod tests {
     ) -> (Vec<String>, bool, Vec<u32>) {
         let mut reads = Vec::new();
         let mut asked = 0;
+        let mut emitted = Vec::new();
         let (lines, timed_out) = walk_origin_chain(
             start,
             |pid| {
@@ -1408,8 +1421,37 @@ mod tests {
                 asked += 1;
                 expire_after.is_some_and(|n| asked > n)
             },
+            |line| emitted.push(line.to_string()),
         );
+        assert_eq!(emitted, lines);
         (lines, timed_out, reads)
+    }
+
+    #[test]
+    fn origin_walk_ended_by_a_read_that_outlasts_the_deadline_is_timed_out() {
+        // Two deadline checks pass (before each hop); the one after the second
+        // read finds the deadline gone.
+        let unreadable = [
+            (10, 20, Some("node wmux-codex-notify.mjs")),
+            (20, 30, None),
+            (30, 0, Some("codex")),
+        ];
+        assert_eq!(
+            walk(&unreadable, 10, Some(2)),
+            (argv(&["node wmux-codex-notify.mjs"]), true, vec![10, 20])
+        );
+        // A process gone by then ends it the same way.
+        let gone = [(10, 20, Some("node wmux-codex-notify.mjs"))];
+        assert_eq!(
+            walk(&gone, 10, Some(2)),
+            (argv(&["node wmux-codex-notify.mjs"]), true, vec![10, 20])
+        );
+        // A decisive line read late still counts, and the walk is complete.
+        let decisive = [(10, 20, Some("node wmux-codex-notify.mjs")), (20, 0, Some("codex"))];
+        assert_eq!(
+            walk(&decisive, 10, Some(2)),
+            (argv(&["node wmux-codex-notify.mjs", "codex"]), false, vec![10, 20])
+        );
     }
 
     #[test]
