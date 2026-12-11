@@ -101,6 +101,17 @@ export function itemPaneWaits(
   return out;
 }
 
+/** The capped connections' calls of an item's linked tasks (each task's
+ *  connectorCalls, in link order), or undefined for none. Pure. */
+export function itemConnectorCalls(item: WorkItemView, tasks: readonly BotTaskView[]): BotTaskView['connectorCalls'] {
+  const out: NonNullable<BotTaskView['connectorCalls']> = [];
+  for (const link of item.links) {
+    if (link.kind !== 'task' || link.gone) continue;
+    out.push(...(tasks.find((t) => t.taskId === link.id)?.connectorCalls ?? []));
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /** The group an item sits in: one its worker's pane holds reads as
  *  Waiting. Pure. */
 export function workGroupOf(item: WorkItemView, snoozed: ReadonlySet<number>, held: ReadonlyMap<number, PaneWait> = new Map()): WorkGroupKey {

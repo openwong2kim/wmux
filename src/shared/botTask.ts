@@ -74,7 +74,19 @@ export interface BotTaskView {
   /** The ended task's folder was kept because something in it is not
    *  committed (main/factory/taskFolderCleanup.ts); a clean one is removed. */
   folder?: 'kept_dirty';
+  /** Its calls to each connection with a Max calls per task (the ledger
+   *  row's connectorCalls), by connection name. */
+  connectorCalls?: BotTaskConnectorCalls[];
   updatedAt: number;
+}
+
+/** One capped connection's calls in a task (BotTaskView.connectorCalls). */
+export interface BotTaskConnectorCalls {
+  name: string;
+  calls: number;
+  limit: number;
+  /** A call past the limit was refused. */
+  reached?: true;
 }
 
 /** The space bot task folders use now (Settings › Bots;

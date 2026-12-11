@@ -26,8 +26,9 @@ import { IconChevron, IconChevronDir, IconX } from '../icons';
 import Button from '../ui/Button';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import { InlineConfirm } from './InlineConfirm';
+import { TaskConnectorCalls } from './BotsWorkerTree';
 import {
-  FOLDED_WORK_GROUPS, NO_SNOOZE_STATE, groupWorkItems, itemPaneWaits, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays,
+  FOLDED_WORK_GROUPS, NO_SNOOZE_STATE, groupWorkItems, itemConnectorCalls, itemPaneWaits, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays,
   type PaneWait,
   type WorkGroupKey, type WorkSnoozeState,
 } from './botWorkModel';
@@ -246,7 +247,7 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
             onOpenAsk={onOpenAsk}
           />
         ) : (
-          <WorkList items={work.items} held={held} failed={work.failed} snoozed={work.snooze.snoozed} name={name} t={t} readOnly={readOnly} botId={botId} workspaceId={workspaceId} work={work} onNote={setNote} onOpen={show} unfolded={unfolded} setUnfolded={setUnfolded} expanded={expanded} setExpanded={setExpanded} />
+          <WorkList items={work.items} held={held} tasks={tasks} failed={work.failed} snoozed={work.snooze.snoozed} name={name} t={t} readOnly={readOnly} botId={botId} workspaceId={workspaceId} work={work} onNote={setNote} onOpen={show} unfolded={unfolded} setUnfolded={setUnfolded} expanded={expanded} setExpanded={setExpanded} />
         )}
       </div>
     </aside>
@@ -257,9 +258,11 @@ type Work = ReturnType<typeof useWorkItems>;
 
 type GroupSet = ReadonlySet<WorkGroupKey>;
 
-function WorkList({ items, held, failed, snoozed, name, t, readOnly, botId, workspaceId, work, onNote, onOpen, unfolded, setUnfolded, expanded, setExpanded }: {
+function WorkList({ items, held, tasks, failed, snoozed, name, t, readOnly, botId, workspaceId, work, onNote, onOpen, unfolded, setUnfolded, expanded, setExpanded }: {
   items: WorkItemView[] | null;
   held: ReadonlyMap<number, PaneWait>;
+  /** The bot's tasks: an item's tasks' capped connection calls. */
+  tasks?: readonly BotTaskView[];
   failed: boolean;
   snoozed: ReadonlySet<number>;
   name: string;
@@ -363,6 +366,10 @@ function WorkList({ items, held, failed, snoozed, name, t, readOnly, botId, work
                         </span>
                       ) : item.status === 'waiting' && item.waitingOn && (
                         <span className="wmux-bots-items-meta"><span className="truncate">{item.waitingOn}</span></span>
+                      )}
+                      {tasks && itemConnectorCalls(item, tasks) && (
+                        // Its task's capped connections: a neutral record line.
+                        <span className="wmux-bots-items-meta"><TaskConnectorCalls calls={itemConnectorCalls(item, tasks)} t={t} className="truncate" /></span>
                       )}
                     </button>
                   </li>

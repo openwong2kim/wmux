@@ -1001,6 +1001,16 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
+- **Max calls per task (2026-12-11):** in the connection dialog, a remote
+  connection has one stacked field after Tools, "Max calls per task": a
+  120px number input (1–10000) whose placeholder reads "No limit" (empty
+  saves none), with one muted hint line that it counts a bot worker's calls
+  in one task while the connection is signed in.
+- **Connection calls line (2026-12-11):** a task with a capped connection
+  shows one muted 11px line per place its facts show — the worker tree's
+  row, the rail's task row (after " · ") and its work item's row: "image-gen:
+  12/20 calls", then "image-gen: limit reached (20 calls)" once a call was
+  refused. No colour: it is a record, not a warning.
 - **Look around (2026-12-07):** a bot that looks around on a schedule
   (shared/botLookAround.ts) shows it in two places, both in the existing
   grammar. On its settings page, in Work, a row group in the 140px-label
@@ -2998,6 +3008,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-09 | Hand to bot (PR-17b, orchestrator decision under the owner's delegation): a chip and card in the tab strip's flow, a hand word in the sidebar roster and Fleet, the Hand to bot… dialog and a Handed panes row in a bot's settings (Work). Drive's word is `--accent-yellow`; Watch is muted. The plan's in-pane strip is not built | The owner always sees which bot can read or type in a pane, where it already looks for a pane's state. A chip keeps the terminal's height (a strip would be a new row inside the frame). Typing is the caution state: another hand can type here, which the owner should notice without it reading as needs-you |
 | 2026-11-30 | The workspace profile dialog (sidebar row › Configure profile…) gains a **Shell** field, a native `Select` between Environment variables and Startup command, with the field's one muted hint line. Its first option is "Global default" (saves nothing); then each shell the app detects, by the name the global Default shell picker shows; after WSL, one "WSL (<distribution>)" entry per installed distribution (plain WSL follows Terminal › WSL distribution). A saved choice the app no longer detects stays selected as "<shell> (not found)", and new terminals fall back to the global default with one warning toast per workspace and choice in a run instead of failing to start; a choice the app cannot confirm (detection returned nothing) also starts the global default, without the toast. A folder inside WSL still opens in WSL, as it does over the global default. No new colour, badge or control style | The profile already set env, the startup command and the folder for new terminals; the shell was the missing one. It lives in the same profile, so it adds no new place a shell can be set from, and the not-found label keeps a removed shell visible instead of silently reverting it |
 | 2026-12-09 | Owner-approved (inbox plan D1–D3, D5, D6): the notification panel becomes the Inbox. Needs you (bot to-dos, A2A tasks waiting on input) sits above Everything else (notifications, bot news), under the pinned security notices; bare-letter row keys inside the list (J K U E X, Shift+Esc; E archives); a bot to-do is opened on demand and adds no count, rail item or badge; pick mode shows a news row's checkbox on hover or focus, with Mark read, Mark unread and Archive in the header while anything is picked. Enter jumps to the source; nothing is answered in place | What waits on the owner was spread across the Bots badge, chat cards and an A2A ticket dot with no list. The panel already floats over every page, keeps the record and says Needs you, so growing it adds no rendition. Letter keys stay inside the focused list, so no terminal sees them, and they are matched on the physical key so a Korean IME does not swallow them |
+| 2026-12-11 | A connection gains "Max calls per task" (default none: no limit). A signed-in connection's gateway counts a task's forwarded calls per connection and refuses one past the limit without forwarding it, with "<connection> reached its limit of N calls for this task. Do not retry; report back."; the task's rows and work item show the count and "limit reached" (Components › Bots). Phase 2 — a declared cost per tool and a credit ceiling — is not built | An unattended worker could loop a paid tool on the owner's account. Main only sees the calls it forwards, so the field is offered on remote connections and counted for signed-in ones; a resumed worker of the same task goes on counting |
 
 ### Desktop conversation view
 

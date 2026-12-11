@@ -152,6 +152,8 @@ export interface BotTreeRow {
   summary?: string;
   /** A reported non-code task's evidence grade (BotTaskView.verification). */
   verification?: BotTaskView['verification'];
+  /** Its task's calls to capped connections (BotTaskView.connectorCalls). */
+  connectorCalls?: BotTaskView['connectorCalls'];
 }
 
 /** A group chat the owner made (shared/botGroup.ts). */
@@ -494,6 +496,7 @@ export function botWorkerTree(
   // A reported task's evidence grade stays on its row while a resumed
   // worker runs (the rail shows it whatever the worker does).
   const verificationOf = (taskId: string | undefined) => (taskId ? tasks.find((task) => task.taskId === taskId)?.verification : undefined);
+  const callsOf = (taskId: string | undefined) => (taskId ? tasks.find((task) => task.taskId === taskId)?.connectorCalls : undefined);
   const out: BotTreeRow[] = workers.map((w) => ({
     workspaceId: w.workspaceId,
     title: w.name,
@@ -504,6 +507,7 @@ export function botWorkerTree(
     ...(w.needsInput ? { needsInput: true } : {}),
     ...(w.needsInput && w.summary ? { summary: w.summary } : {}),
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
+    ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
   const ended = tasks
@@ -524,6 +528,7 @@ export function botWorkerTree(
       ...(review && (task.worker === 'resumable' || task.worker === 'stopped') ? { workerPaused: true } : {}),
       ...(task.folder === 'kept_dirty' ? { folderKept: true } : {}),
       ...(task.verification ? { verification: task.verification } : {}),
+      ...(task.connectorCalls ? { connectorCalls: task.connectorCalls } : {}),
     });
   }
   const others: BotTreeRow[] = [];

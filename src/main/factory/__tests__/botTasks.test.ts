@@ -168,3 +168,12 @@ describe('botTaskView verification', () => {
     expect(botTaskView(row('c', 'completed', { reportedAtRev: 2, gate: PASS }), null)).not.toHaveProperty('verification');
   });
 });
+
+describe('botTaskView connector calls', () => {
+  it('carries each capped connection\'s count and its limit reached from the ledger row', () => {
+    const dispatch = { origin: { kind: 'bot' as const, botId: BOT } };
+    expect(botTaskView(row('a', 'working', { dispatch }), null)).not.toHaveProperty('connectorCalls');
+    const view = botTaskView(row('a', 'working', { dispatch, connectorCalls: { 'image-gen': { calls: 12, limit: 20 }, notion: { calls: 5, limit: 5, reached: true } } }), null);
+    expect(view?.connectorCalls).toEqual([{ name: 'image-gen', calls: 12, limit: 20 }, { name: 'notion', calls: 5, limit: 5, reached: true }]);
+  });
+});

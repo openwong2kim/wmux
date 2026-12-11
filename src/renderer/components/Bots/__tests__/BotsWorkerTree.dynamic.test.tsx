@@ -6,7 +6,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import BotsWorkerTree, { treeRowLabel } from '../BotsWorkerTree';
+import BotsWorkerTree, { connectorCallsLabel, treeRowLabel } from '../BotsWorkerTree';
 import type { BotTreeRow } from '../botsModel';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,5 +52,28 @@ describe('BotsWorkerTree evidence grade', () => {
     expect(treeRowLabel({ ...row('t1', { state: 'unverified', verified: 0, total: 2 }), folderKept: true }, t))
       .toBe('botsPage.worker.inReview · botsPage.worker.folderKept · botsPage.task.notVerified(0,2)');
     expect(treeRowLabel(row('t1', { state: 'verified', verified: 2, total: 2 }), t)).toBe('botsPage.worker.inReview');
+  });
+});
+
+describe('BotsWorkerTree connector calls', () => {
+  it('shows a capped connection\'s count, then limit reached once a call was refused', () => {
+    const el = mount([
+      { ...row('t1'), connectorCalls: [{ name: 'image-gen', calls: 12, limit: 20 }] },
+      { ...row('t2'), connectorCalls: [{ name: 'image-gen', calls: 20, limit: 20, reached: true }] },
+      row('t3'),
+    ]);
+    const line = (id: string) => el.querySelector(`[data-bots-worker="${id}"] [data-bots-task-connector-calls]`);
+    expect(line('t1')?.getAttribute('data-bots-task-connector-calls')).toBe('counting');
+    expect(line('t1')?.textContent).toBe('botsPage.task.connectorCalls(image-gen,12,20)');
+    expect(line('t2')?.getAttribute('data-bots-task-connector-calls')).toBe('reached');
+    expect(line('t2')?.textContent).toBe('botsPage.task.connectorLimitReached(image-gen,20)');
+    expect(line('t3')).toBeNull();
+  });
+
+  it('reads in English as the count and the limit reached', () => {
+    const en = (key: string, v: Record<string, string | number> = {}) => (key === 'botsPage.task.connectorCalls' ? `${v.name}: ${v.calls}/${v.limit} calls` : `${v.name}: limit reached (${v.limit} calls)`);
+    expect(connectorCallsLabel([{ name: 'image-gen', calls: 12, limit: 20 }], en)).toBe('image-gen: 12/20 calls');
+    expect(connectorCallsLabel([{ name: 'image-gen', calls: 20, limit: 20, reached: true }], en)).toBe('image-gen: limit reached (20 calls)');
+    expect(connectorCallsLabel(undefined, en)).toBeNull();
   });
 });

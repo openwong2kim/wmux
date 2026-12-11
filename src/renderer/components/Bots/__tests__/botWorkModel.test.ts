@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WORK_ITEM_LIMITS, type WorkItemStatus, type WorkItemView } from '../../../../shared/botWorkItem';
 import type { InboxRow } from '../../../../shared/inbox';
-import { groupWorkItems, itemPaneWaits, paneWaitOf, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays } from '../botWorkModel';
+import { groupWorkItems, itemConnectorCalls, itemPaneWaits, paneWaitOf, shownWorkRows, staleCancelBatch, workSnoozeState, workIdleDays } from '../botWorkModel';
 
 const item = (n: number, status: WorkItemStatus, over: Partial<WorkItemView> = {}): WorkItemView => ({
   n, title: `item ${n}`, status, revision: n + 10, links: [], createdAt: 1, updatedAt: 100 + n, events: [], stale: false, ...over,
@@ -114,5 +114,15 @@ describe('a worker held at its pane', () => {
     const tasks = [task('tP', 'working', 'wsP'), task('tL', 'working', 'wsL')];
     const held = itemPaneWaits([both], tasks, (ws) => (ws === 'wsP' ? ['pP'] : ['pL']), { pL: limit('pL') }, { pP: {} as never });
     expect(held.get(1)).toEqual({ kind: 'limit' });
+  });
+});
+
+describe("a work item's connector calls", () => {
+  it("collects its live linked tasks' capped connection counts", () => {
+    const calls = [{ name: 'image-gen', calls: 20, limit: 20, reached: true as const }];
+    const tasks = [{ taskId: 't1', connectorCalls: calls }, { taskId: 't2' }] as never;
+    expect(itemConnectorCalls({ ...item(1, 'working'), links: [{ kind: 'task', id: 't1' }] }, tasks)).toEqual(calls);
+    expect(itemConnectorCalls({ ...item(2, 'working'), links: [{ kind: 'task', id: 't2' }] }, tasks)).toBeUndefined();
+    expect(itemConnectorCalls({ ...item(3, 'working'), links: [{ kind: 'task', id: 't1', gone: true }] }, tasks)).toBeUndefined();
   });
 });

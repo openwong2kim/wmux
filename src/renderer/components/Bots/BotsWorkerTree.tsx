@@ -37,6 +37,24 @@ export function TaskVerification({ verification, t, className, prefix = '' }: { 
   return <span data-bots-task-verification={verification.state} className={className}>{`${prefix}${label}`}</span>;
 }
 
+/** A task's calls to its capped connections, one phrase each: "image-gen:
+ *  12/20 calls", or "image-gen: limit reached (20 calls)" once a call past
+ *  the limit was refused. Null for none. Pure. */
+export function connectorCallsLabel(calls: BotTaskView['connectorCalls'], t: T): string | null {
+  if (!calls || calls.length === 0) return null;
+  return calls.map((c) => (c.reached
+    ? t('botsPage.task.connectorLimitReached', { name: c.name, limit: c.limit })
+    : t('botsPage.task.connectorCalls', { name: c.name, calls: c.calls, limit: c.limit }))).join(' · ');
+}
+
+/** The capped connections' calls as one muted line (the rail's task row,
+ *  the tree's row and a work item's row). */
+export function TaskConnectorCalls({ calls, t, className, prefix = '' }: { calls: BotTaskView['connectorCalls']; t: T; className: string; prefix?: string }) {
+  const label = connectorCallsLabel(calls, t);
+  if (!label || !calls) return null;
+  return <span data-bots-task-connector-calls={calls.some((c) => c.reached) ? 'reached' : 'counting'} className={className}>{`${prefix}${label}`}</span>;
+}
+
 /** The Sidebar's status mark for a tree row's state. */
 const ROW_STATUS: Record<BotTreeRow['state'], AgentStatus> = {
   running: 'running',
@@ -103,6 +121,8 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
         )}
         {/* A reported non-code task's evidence, as the rail says it. */}
         <TaskVerification verification={row.verification} t={t} className="mt-0.5 block truncate text-[11px] text-[var(--accent-yellow)]" />
+        {/* Its capped connections' calls, a neutral record. */}
+        <TaskConnectorCalls calls={row.connectorCalls} t={t} className="mt-0.5 block truncate text-[11px] text-[var(--text-muted)]" />
         {/* A neutral note, not an error: the folder waits for its changes. */}
         {row.folderKept && (
           <span data-bots-worker-folder-kept className="mt-0.5 block truncate text-[11px] text-[var(--text-muted)]">{t('botsPage.worker.folderKept')}</span>
