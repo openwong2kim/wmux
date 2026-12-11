@@ -5139,10 +5139,13 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // take a hidden one's context. A layout effect: one workspace switch hides
   // some terminals and shows others in the same commit, and every layout
   // effect runs before any passive one, so the reveals below already see the
-  // switch's hidden terminals as hidden.
+  // switch's hidden terminals as hidden. A pane under a rail page counts as
+  // shown here (deskVisible): it keeps its context through the round trip, so
+  // a terminal on the page (Bots, the floating pane) never takes it and the
+  // return needs no renderer rebuild.
   useLayoutEffect(() => {
-    webglContextPool.setShown(webglTokenRef.current, isVisible);
-  }, [isVisible]);
+    webglContextPool.setShown(webglTokenRef.current, deskVisible);
+  }, [deskVisible]);
 
   // No cursor blink on a pane nobody sees (a background workspace or tab, or
   // one under a rail page): the blink timer re-renders the cursor row every

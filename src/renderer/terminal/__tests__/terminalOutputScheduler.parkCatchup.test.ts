@@ -52,6 +52,14 @@ describe('a parked pane catches up to the screen it would have shown', () => {
    * the reveal, the parked pane fits after its catch-up (the reveal flushes the
    * backlog, then fits a frame later). The PTY is never resized while parked,
    * so both panes receive bytes written for the original width.
+   *
+   * What this asserts is the reveal's intended order: the whole backlog parsed,
+   * then the fit. Not covered: xterm parses a write asynchronously and the
+   * reveal fits one frame later, and a backlog over REVEAL_FLUSH_MAX_CHARS
+   * drains across frames, so after a size change a fit can land mid-backlog
+   * and the rest parses at the new width. That is how a background
+   * workspace's reveal already behaves, and the fit's SIGWINCH has the program
+   * redraw at the new size.
    */
   async function run(name: string, resizeTo?: { cols: number; rows: number }) {
     const rec = loadPtyChunkFixture(name);
