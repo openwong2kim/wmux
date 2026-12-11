@@ -700,7 +700,7 @@ export function useKeyboard() {
       // The link warning dialog owns the keyboard. Nothing below may run
       // behind it: a custom keybinding or a prefix command would type into the
       // shell, and one bound to Enter would run instead of pressing Cancel.
-      // The key is left unconsumed, so Tab / Enter / Space / Escape reach it.
+      // The key is left unconsumed, so the dialog's own controls still work.
       if (store.getState().linkWarning) return;
 
       const cmdOrCtrl = isMac ? e.metaKey : e.ctrlKey;
