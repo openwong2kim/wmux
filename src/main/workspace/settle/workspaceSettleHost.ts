@@ -11,6 +11,7 @@ import { getWmuxDir } from '../../../daemon/config';
 import { atomicReadJSONSync, atomicWriteJSON } from '../../../daemon/util/atomicWrite';
 import { eventBus } from '../../events/EventBus';
 import { prStatusCache } from '../../metadata/PrStatusCache';
+import { prStatusEnabled } from '../../metadata/prStatusSetting';
 import { gitSyncStatusCache } from '../../metadata/GitSyncStatusCache';
 import { getWorkspaceMirror } from '../WorkspaceMirror';
 import { notePrCiObservation } from '../../ipc/handlers/metadata.handler';
@@ -75,15 +76,25 @@ function loadPersisted(filePath: string): unknown {
  * in parallel, through the shared caches. `feedCi` while the window is hidden:
  * the metadata poll (the CI router's usual feeder) is stopped then.
  */
-async function observePrs(svc: WorkspaceSettleService, feedCi: boolean): Promise<void> {
+export async function observePrs(svc: WorkspaceSettleService, feedCi: boolean): Promise<void> {
+  // With "Show pull request status" off no PR is looked up: the stored PR state
+  // and the CI router stay as they were (`undefined` keeps the PR key), while the
+  // local git ahead-count, which runs no gh, is still read as activity.
+  const prs = prStatusEnabled();
   const entries = getWorkspaceMirror().getEntries() ?? [];
   const present = new Set(svc.presentIds());
   await Promise.all(entries.map(async (e) => {
     const cwd = e.metadata?.cwd;
     const branch = e.metadata?.gitBranch;
     if (!present.has(e.id) || !cwd || !branch || !svc.wantsPrObservation(e.id)) return;
-    const [{ pr, failed }, sync] = await Promise.all([prStatusCache.observe(cwd, branch), gitSyncStatusCache.get(cwd)]);
-    svc.notePr(e.id, failed ? undefined : pr, sync?.hasUpstream ? sync.ahead : undefined);
+    const sync = await gitSyncStatusCache.get(cwd);
+    const ahead = sync?.hasUpstream ? sync.ahead : undefined;
+    if (!prs) {
+      svc.notePr(e.id, undefined, ahead);
+      return;
+    }
+    const { pr, failed } = await prStatusCache.observe(cwd, branch);
+    svc.notePr(e.id, failed ? undefined : pr, ahead);
     if (feedCi && !failed && e.activePtyId) notePrCiObservation(e.activePtyId, pr);
   }));
 }
