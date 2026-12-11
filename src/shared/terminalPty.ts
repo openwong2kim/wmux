@@ -137,9 +137,15 @@ class RustPty implements TerminalPty {
    *  (no write, writer wake or flush), so a refusal is retried once per interval. */
   private inputRetry: ReturnType<typeof setTimeout> | undefined;
   /** The first pump after quiet runs at once; one that follows a small read within
-   *  COALESCE_MS waits out the rest of it. A wake while a pump is pending is absorbed by it. */
+   *  COALESCE_MS waits out the rest of it, or until COALESCE_BYTES wait. Any other wake
+   *  while a pump is pending is absorbed by it. */
   private readonly wake = () => {
-    if (this.scheduled || this.ended) return;
+    if (this.ended) return;
+    if (this.scheduled) {
+      // A flood fills a batch before the delay ends: pump then, not later.
+      if (this.pumpTimer && (this.transport.queuedOutputBytes ?? 0) >= COALESCE_BYTES) this.pumpNow();
+      return;
+    }
     this.scheduled = true;
     const since = this.lastSmallReadAt === undefined || this.childExited ? COALESCE_MS : Date.now() - this.lastSmallReadAt;
     if (since >= 0 && since < COALESCE_MS) {

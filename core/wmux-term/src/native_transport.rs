@@ -711,6 +711,13 @@ impl NativeTransport {
         self.state.blocked_for().as_secs_f64() * 1000.0
     }
 
+    /// Output bytes sent but not read yet (carried ones aside): a delayed
+    /// pump runs early once enough waits. One lock, no syscall.
+    #[napi(getter, catch_unwind)]
+    pub fn queued_output_bytes(&self) -> u32 {
+        *self.state.queued.lock().unwrap_or_else(|p| p.into_inner()) as u32
+    }
+
     #[napi(catch_unwind)]
     pub fn write(&self, data: Uint8Array) -> Result<(), ErrorCode> {
         let mut input = self.state.input.lock().map_err(|e| napi_error(error(e)))?;
@@ -1723,9 +1730,11 @@ mod tests {
         let mut t = transport(rx, state.clone());
         assert!(state.send(&tx, b"one".to_vec()));
         assert!(state.send(&tx, b"two".to_vec()));
+        assert_eq!(t.queued_output_bytes(), 6);
         let read = t.drain(None);
         assert_eq!(read.data, b"onetwo");
         assert!(!read.more, "everything sent was taken");
+        assert_eq!(t.queued_output_bytes(), 0);
         // Past the batch cap: the rest waits for the next read.
         for _ in 0..QUEUE_BYTES / 300 {
             assert!(state.send(&tx, vec![b'x'; 300]));

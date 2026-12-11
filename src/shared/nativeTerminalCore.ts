@@ -107,6 +107,8 @@ export interface NativeTransport {
   release?(reason: string): boolean;
   readonly held?: boolean;
   readonly readerBlockedMs?: number;
+  /** Output bytes sent but not read yet (absent on cores before it). */
+  readonly queuedOutputBytes?: number;
   resize(cols: number, rows: number): void;
   kill(signal?: number): void;
   close(): void;

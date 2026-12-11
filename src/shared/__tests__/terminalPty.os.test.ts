@@ -661,7 +661,8 @@ describe('RustPty output coalescing (pumps while output streams)', () => {
     });
     vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
       constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
-        wake = callback; return { ...transport, readChunk };
+        wake = callback;
+        return Object.defineProperty({ ...transport, readChunk }, 'queuedOutputBytes', { get: () => pending.reduce((n, b) => n + b.length, 0) });
       }
     } } as unknown as NativeTerminalCore);
     /** A read arriving on the native side: queued, then the core's wake. */
@@ -713,6 +714,17 @@ describe('RustPty output coalescing (pumps while output streams)', () => {
     // Four reads on immediates alone: no fake time passes, so no delayed pump runs.
     await step();
     expect(got.map(text => text.length)).toEqual([100, 100, 100, 50]);
+  });
+
+  it('a delayed pump runs early once a batch worth of output waits (a flood)', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await step(10);
+    native.arrive('a'); await step();
+    native.arrive('b'); await step();
+    expect(got).toEqual(['a']);
+    native.arrive(Buffer.alloc(4096, 120)); await step();
+    expect(got.map(text => text.length)).toEqual([1, 4097]);
   });
 
   it('an input write runs a pending delayed pump at once, so the echo is not delayed', async () => {
