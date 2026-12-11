@@ -211,10 +211,12 @@ import { A2aTaskService, statusMessageFromWire } from './a2a/A2aTaskService';
 import { A2A_TASK_RETENTION_FILE, A2A_TASK_RETENTION_SWEEP_MS, parseRetentionFile, retentionMs } from '../shared/a2aTaskCleanup';
 import { parsePublicCreateTask } from './a2a/publicCreateParams';
 import { registerCompanyHoldRpc } from './a2a/companyHoldRpc';
+import { registerHeldDeliveryRpc } from './a2a/heldDeliveryRpc';
+import { HeldDeliveryStore, type HeldAgentStamp, type HeldTaskPins } from './a2a/heldDeliveryStore';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
 import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
-import { isTaskState, type AgentStatus, type Message, type Task } from '../shared/types';
+import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
 import { SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence } from '../shared/deliveryPresence';
@@ -602,6 +604,12 @@ const agentLaunchFacts = new Map<string, AgentLaunchFact>();
 // conversation (no resume grammar, so its line is never read above), for its
 // launch time when the shell reports no command start; cleared on its death edge.
 const agentProcessStart = new Map<string, AgentProcessStart>();
+// The agent process each pane's held deliveries were stamped with
+// (a2a/heldDeliveryStore.ts): taken once per process, so the same process
+// reads the same each time; cleared on its death or relaunch edge.
+const heldAgentStamps = new Map<string, HeldAgentStamp>();
+// This daemon run, for the held deliveries' stamp: a copy from another run is never typed.
+const heldDeliveryRunId = randomUUID();
 // N4 — the agent pid each pane's sign-in was last checked for (once per agent process).
 const loginCheckedProcess = new Map<string, number>();
 // #1163 — registerRpcHandlers' canonical agent-state reader (readDaemonAgentState),
@@ -8376,6 +8384,67 @@ function registerRpcHandlers(
   // Company mode: tasks held on their blockers (main's delivery RPCs).
   registerCompanyHoldRpc(pipeServer, a2aTaskService);
 
+  // Deliveries main held for a busy pane, kept here so an app restart does
+  // not lose them (shared/heldDelivery.ts). The stamp is the pane's live
+  // agent process: its pid and start, as read when it was launched.
+  {
+    const liveSession = (ptyId: string): { incarnationId: string | null } | undefined => {
+      const s = sessionManager.getSession(ptyId);
+      return s && (s.meta.state === 'attached' || s.meta.state === 'detached') ? { incarnationId: s.meta.incarnationId ?? null } : undefined;
+    };
+    const currentStamp = (ptyId: string): HeldAgentStamp | undefined => {
+      const pid = agentProcessTracker.pidFor(ptyId);
+      const stamp = heldAgentStamps.get(ptyId);
+      return pid !== undefined && agentProcessTracker.identityFor(ptyId)?.alive && stamp?.pid === pid ? stamp : undefined;
+    };
+    let heldStore: HeldDeliveryStore | null = null;
+    try {
+      heldStore = new HeldDeliveryStore({
+        dir: path.join(wmuxDir, 'a2a'),
+        runId: heldDeliveryRunId,
+        taskState: (taskId) => {
+          if (!a2aTaskService) return null;
+          const task = a2aTaskService.getTask(taskId);
+          if (!task) return 'missing';
+          return (TERMINAL_STATES as readonly string[]).includes(task.status.state) ? 'ended' : 'open';
+        },
+        taskPins: (taskId): HeldTaskPins | undefined => {
+          const meta = a2aTaskService?.getTask(taskId)?.metadata;
+          if (!meta) return undefined;
+          const sides = [meta.to, meta.from];
+          // A side pinned to its workspace only takes any of its panes: no pin then.
+          if (sides.some((side) => !side?.paneId && !side?.ptyId)) return undefined;
+          return {
+            paneIds: sides.map((side) => side?.paneId).filter((v): v is string => typeof v === 'string' && v.length > 0),
+            ptyIds: sides.map((side) => side?.ptyId).filter((v): v is string => typeof v === 'string' && v.length > 0),
+          };
+        },
+        session: liveSession,
+        currentStamp,
+        agentStamp: (ptyId) => {
+          const known = currentStamp(ptyId);
+          if (known) return known;
+          const pid = agentProcessTracker.pidFor(ptyId);
+          if (pid === undefined || !agentProcessTracker.identityFor(ptyId)?.alive) return undefined;
+          // The start read at the agent's launch: its command-line read, or the
+          // launch-time read of an agent whose line names no conversation.
+          const fact = [agentLaunchFacts.get(ptyId), agentProcessStart.get(ptyId)].find((f) => f?.pid === pid && typeof f.startedAt === 'number');
+          if (!fact || fact.startedAt === undefined) return undefined;
+          const stamp = { pid, startedAt: fact.startedAt };
+          heldAgentStamps.set(ptyId, stamp);
+          return stamp;
+        },
+        log: (level, msg) => log(level, msg),
+      });
+      const store = heldStore;
+      store.sweep();
+      setInterval(() => { store.sweep(); }, 5 * 60 * 1000).unref();
+    } catch (err) {
+      log('warn', 'held deliveries: store unavailable:', err);
+    }
+    registerHeldDeliveryRpc(pipeServer, heldStore);
+  }
+
   // ── WorkTask 미션 채널 (J0 §3) ──────────────────────────────────────
   // start/close/list. 신원은 a2a.channel.* 변이와 동일 규율(stampCaller로
   // senderPtyId→verifiedWorkspaceId 서버 해석, 해석 불가 fail-closed). owner는
@@ -11606,6 +11675,7 @@ async function main(): Promise<void> {
       }
     }
     if (!state.alive) { agentCommandLineRead.delete(sessionId); agentLaunchFacts.delete(sessionId); agentProcessStart.delete(sessionId); }
+    if (!state.alive || state.replacedLive) heldAgentStamps.delete(sessionId);
     // N4 — an agent that starts in a pane whose account is signed out gets
     // the notice now, not after its first turn fails. It still runs: the pane
     // is the user's own. Once per agent process (the tracker re-emits alive);

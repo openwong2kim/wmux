@@ -1,0 +1,190 @@
+// The daemon's copy of the deliveries main held for a busy pane: kept across
+// an app restart within one daemon run, never across a daemon restart, never
+// read back from an older generation of the file.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+import { AppendOnlyLog } from '../../eventlog/AppendOnlyLog';
+import { A2aTaskService } from '../A2aTaskService';
+import { HELD_DELIVERIES_FILE, HeldDeliveryStore, type HeldAgentStamp, type HeldTaskState } from '../heldDeliveryStore';
+import { PENDING_DELIVERY_TTL_MS, PENDING_PER_TASK_CAP, type HeldDeliveryRecord } from '../../../shared/heldDelivery';
+import { TERMINAL_STATES, type CompletionEvidence } from '../../../shared/types';
+
+const DONE: CompletionEvidence = { summary: 'done', items: [{ kind: 'inspection', status: 'verified', summary: 'checked' }] };
+
+let dir: string;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-held-store-'));
+});
+afterEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function world(svc?: A2aTaskService) {
+  const w = {
+    t: 1_000_000,
+    sessions: new Map<string, string>([['pty-1', 'inc-1'], ['pty-2', 'inc-2']]),
+    stamps: new Map<string, HeldAgentStamp>([['pty-1', { pid: 100, startedAt: 5 }], ['pty-2', { pid: 200, startedAt: 6 }]]),
+    tasks: new Map<string, HeldTaskState>(),
+  };
+  const taskState = (taskId: string): HeldTaskState => {
+    if (svc) {
+      const task = svc.getTask(taskId);
+      if (!task) return 'missing';
+      return (TERMINAL_STATES as readonly string[]).includes(task.status.state) ? 'ended' : 'open';
+    }
+    return w.tasks.get(taskId) ?? 'open';
+  };
+  const make = (runId = 'run-1') => new HeldDeliveryStore({
+    dir,
+    runId,
+    taskState,
+    session: (ptyId) => (w.sessions.has(ptyId) ? { incarnationId: w.sessions.get(ptyId) ?? null } : undefined),
+    agentStamp: (ptyId) => w.stamps.get(ptyId),
+    now: () => w.t,
+  });
+  const rec = (id: string, over: Partial<HeldDeliveryRecord> = {}): HeldDeliveryRecord => ({
+    id, taskId: 't1', ptyId: 'pty-1', text: `text ${id}`, agent: 'claude', opts: { senderTaskIds: ['t1'] },
+    agentName: 'Claude Code', incarnationId: 'inc-1', sessionStartAt: null, storedAt: w.t, reason: 'gate_unavailable', ...over,
+  });
+  return { w, make, rec };
+}
+
+describe('HeldDeliveryStore', () => {
+  it('keeps its copies for the same daemon run, with the identity read now', () => {
+    const { w, make, rec } = world();
+    const a = make();
+    expect(a.put(rec('h1'))).toEqual({ ok: true });
+    expect(a.attempt('h1')).toEqual({ ok: true });
+    const b = make();
+    const [entry] = b.list().entries;
+    expect(entry).toMatchObject({ id: 'h1', text: 'text h1', identity: 'same', attemptedAt: w.t });
+    expect(entry).not.toHaveProperty('runId');
+    // The agent started again on the same pid, or the pane session is another one.
+    w.stamps.set('pty-1', { pid: 100, startedAt: 9 });
+    expect(b.list().entries[0].identity).toBe('changed');
+    w.sessions.set('pty-1', 'inc-9');
+    expect(b.list().entries[0].identity).toBe('changed');
+    w.sessions.delete('pty-1');
+    expect(b.list().entries[0].identity).toBe('gone');
+  });
+
+  it('drops every copy from an earlier daemon run when it reads the file, and rewrites it at once', () => {
+    const { make, rec } = world();
+    make('run-1').put(rec('h1'));
+    const next = make('run-2');
+    expect(next.size).toBe(0);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(dir, HELD_DELIVERIES_FILE), 'utf-8')) as { entries: unknown[] };
+    expect(onDisk.entries).toEqual([]);
+  });
+
+  it('drops a copy past its age when it reads the file and on a sweep', () => {
+    const { w, make, rec } = world();
+    const a = make();
+    a.put(rec('h1'));
+    w.t += PENDING_DELIVERY_TTL_MS;
+    expect(make().size).toBe(0);
+    const b = make();
+    b.put(rec('h2'));
+    w.t += PENDING_DELIVERY_TTL_MS;
+    expect(b.sweep()).toBe(1);
+    expect(b.size).toBe(0);
+  });
+
+  it('refuses a copy it cannot stamp: no known agent process, or another pane session', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    w.stamps.delete('pty-1');
+    expect(s.put(rec('h1'))).toEqual({ ok: false, reason: 'identity-unknown' });
+    w.stamps.set('pty-1', { pid: 100, startedAt: 5 });
+    expect(s.put(rec('h1', { incarnationId: 'inc-old' }))).toEqual({ ok: false, reason: 'identity-unknown' });
+    expect(s.size).toBe(0);
+  });
+
+  it('keeps the caps: a task gives up its own oldest, never another sender\'s', () => {
+    const { make, rec } = world();
+    const s = make();
+    for (let i = 0; i < PENDING_PER_TASK_CAP; i++) expect(s.put(rec(`h${i}`))).toEqual({ ok: true });
+    expect(s.put(rec('h-next'))).toEqual({ ok: true });
+    expect(s.list().entries.map((e) => e.id)).toEqual(['h1', 'h2', 'h3', 'h-next']);
+    for (let i = 0; i < 4; i++) expect(s.put(rec(`o${i}`, { taskId: 'other' }))).toEqual({ ok: true });
+    // The pane is full and the third task has nothing of its own there.
+    expect(s.put(rec('x', { taskId: 'third' }))).toEqual({ ok: false, reason: 'cap' });
+  });
+
+  it('a put again by id keeps the age and the paste mark and takes the new stamp', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    s.put(rec('h1'));
+    s.attempt('h1');
+    const storedAt = w.t;
+    w.t += 1_000;
+    w.stamps.set('pty-1', { pid: 101, startedAt: 7 });
+    expect(s.put(rec('h1', { storedAt: w.t }))).toEqual({ ok: true });
+    expect(s.list().entries).toMatchObject([{ id: 'h1', storedAt, attemptedAt: storedAt, identity: 'same' }]);
+    expect(s.settle('h1', 'user_typing', { taskId: 't1' })).toEqual({ ok: true });
+    expect(s.list().entries[0]).not.toHaveProperty('attemptedAt');
+    expect(s.list().entries[0]).toMatchObject({ reason: 'user_typing', opts: { taskId: 't1' } });
+    expect(s.attempt('nope')).toEqual({ ok: false, reason: 'unknown-id' });
+  });
+
+  it('a sweep drops the copies of a task that ended, with a real task log', async () => {
+    const log = new AppendOnlyLog({ dir: path.join(dir, 'events'), fsync: () => undefined });
+    log.open();
+    const svc = new A2aTaskService({ log, origin: { machineId: 'm1', daemonEpoch: 1 } });
+    await svc.createTask({ id: 'T', title: 'T', from: { workspaceId: 'ws-a', name: 'A' }, to: { workspaceId: 'ws-b', name: 'B' } });
+    const { make, rec } = world(svc);
+    const s = make();
+    expect(s.put(rec('h1', { taskId: 'T' }))).toEqual({ ok: true });
+    expect(s.sweep()).toBe(0);
+    await svc.transition({ taskId: 'T', to: 'working', callerWorkspaceId: 'ws-b' });
+    await svc.transition({ taskId: 'T', to: 'completed', callerWorkspaceId: 'ws-b', trustedLane: true, evidence: DONE });
+    expect(svc.getTask('T')?.status.state).toBe('completed');
+    expect(s.put(rec('h2', { taskId: 'T' }))).toEqual({ ok: false, reason: 'task-ended' });
+    expect(s.sweep()).toBe(1);
+    expect(s.size).toBe(0);
+  });
+
+  it('a sweep drops the copies of a pane session that is gone', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    s.put(rec('h1'));
+    s.put(rec('h2', { ptyId: 'pty-2', incarnationId: 'inc-2' }));
+    w.sessions.delete('pty-1');
+    expect(s.sweep()).toBe(1);
+    expect(s.list().entries.map((e) => e.id)).toEqual(['h2']);
+  });
+
+  it('sets a corrupt file aside and starts empty, never reading the .bak', () => {
+    const { make, rec } = world();
+    make().put(rec('h1'));
+    make().put(rec('h2'));
+    const file = path.join(dir, HELD_DELIVERIES_FILE);
+    expect(fs.existsSync(`${file}.bak`)).toBe(true);
+    fs.writeFileSync(file, '{not json');
+    const s = make();
+    expect(s.size).toBe(0);
+    expect(fs.readdirSync(dir).some((f) => f.startsWith(`${HELD_DELIVERIES_FILE}.corrupt-`))).toBe(true);
+    expect(s.put(rec('h3'))).toEqual({ ok: true });
+  });
+
+  it.skipIf(process.platform === 'win32')('writes the file owner-only', () => {
+    const { make, rec } = world();
+    make().put(rec('h1'));
+    expect(fs.statSync(path.join(dir, HELD_DELIVERIES_FILE)).mode & 0o777).toBe(0o600);
+  });
+
+  it('removes one copy by id or every copy of a task', () => {
+    const { make, rec } = world();
+    const s = make();
+    s.put(rec('h1'));
+    s.put(rec('h2'));
+    s.put(rec('h3', { taskId: 't2' }));
+    expect(s.remove({ id: 'h1' })).toBe(1);
+    expect(s.remove({ taskId: 't2' })).toBe(1);
+    expect(s.list().entries.map((e) => e.id)).toEqual(['h2']);
+  });
+});
