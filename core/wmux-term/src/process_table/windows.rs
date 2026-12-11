@@ -218,8 +218,14 @@ pub fn snapshot(with_details: bool) -> Result<Vec<ProcessRow>, CallError> {
         }
         let mut rows = fallible::try_with_capacity(512, ROWS)?;
         // One kernel list for both modes: the working sets need no handle,
-        // so the liveness table takes them too.
-        let listed = listed_processes()?;
+        // so the liveness table takes them too. The detailed table fails on
+        // a refused list, as it always has (its creation times); the table
+        // without details reads it best-effort (`best_effort`).
+        let listed = if with_details {
+            listed_processes()?
+        } else {
+            best_effort(listed_processes())
+        };
         loop {
             let len = entry
                 .sz_exe_file
@@ -312,6 +318,17 @@ fn read_details(row: &mut ProcessRow, created: f64) -> Result<bool, AllocFailed>
         None => {}
     }
     Ok(true)
+}
+
+/// The kernel list for the table without details, whose rows take only
+/// working sets from it: any failure (a refused buffer, an out-of-memory or
+/// other status, a table that outgrew every buffer) leaves every row without
+/// one, the Toolhelp table as it was before the list was read here. That
+/// table serves the liveness sweep, which no memory read may fail.
+fn best_effort(
+    listed: Result<Option<HashMap<u32, Listed>>, CallError>,
+) -> Option<HashMap<u32, Listed>> {
+    listed.ok().flatten()
 }
 
 /// The kernel list's creation time for a walked row, when both reads saw the
@@ -1078,6 +1095,47 @@ mod tests {
             rows.len()
         );
         assert!(rows.iter().all(|r| r.created.is_none()));
+    }
+
+    #[test]
+    fn a_failed_kernel_list_leaves_the_table_without_details_as_toolhelp_reads_it() {
+        // Every way the list can fail is no list, never an error.
+        let refused = CallError::Alloc(AllocFailed {
+            what: KERNEL_LIST,
+            bytes: 524_288,
+        });
+        assert!(best_effort(Err(refused)).is_none());
+        assert!(best_effort(Err(os_failure(
+            "NtQuerySystemInformation",
+            OsCode::Nt(STATUS_NO_MEMORY)
+        )))
+        .is_none());
+        assert!(best_effort(Ok(None)).is_none());
+        assert_eq!(
+            best_effort(Ok(Some(HashMap::new()))).map(|m| m.len()),
+            Some(0)
+        );
+        // A refused list buffer: the rows are all there, without working sets.
+        {
+            let _fail = fallible::fail_what(KERNEL_LIST);
+            let rows = snapshot(false).expect("the table without details");
+            assert!(rows.iter().any(|r| r.pid == std::process::id()));
+            assert!(rows.iter().all(|r| r.working_set.is_none()));
+            // The detailed table keeps failing on it.
+            assert!(matches!(
+                snapshot(true),
+                Err(CallError::Alloc(AllocFailed {
+                    what: KERNEL_LIST,
+                    ..
+                }))
+            ));
+        }
+        // A refused map of the list, the same.
+        {
+            let _fail = fallible::fail_what(LISTED);
+            let rows = snapshot(false).expect("the table without details");
+            assert!(rows.iter().all(|r| r.working_set.is_none()));
+        }
     }
 
     #[test]

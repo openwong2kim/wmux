@@ -11,8 +11,12 @@
 // critical (every CRITICAL_INTERVAL_MS): one native process table (the walk
 // PortWatcher already takes every 10 s), then each tree pid's footprint on
 // macOS (in process, about a microsecond each) or the table's resident bytes
-// on Linux. Without the native table, one `ps`. A healthy machine reads no
-// table at all. Windows is not sampled (no cheap per-process memory read yet).
+// on Linux, or its working sets on Windows. Without the native table, one
+// `ps` (none on Windows: there the native table with `process-table-tree-v1`
+// is required, paneTreeHealthSupported). A healthy machine reads no table at
+// all. Windows rows carry no terminal, uid or start, so a Windows tree is the
+// shell's descendants only, unverified (never auto-paused), and a ppid that
+// names a reused pid is not caught there.
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,7 +27,7 @@ import {
   type PaneTreeMetric,
   type PaneTreeUsageSnapshot,
 } from '../../shared/paneTreeUsage';
-import { readTreeProcessTable } from '../nativeProcessTable';
+import { readTreeProcessTable, treeTableUsable } from '../nativeProcessTable';
 import { footprintAvailable, processFootprint } from './processFootprint';
 import {
   attributePaneTrees,
@@ -62,6 +66,17 @@ export interface PaneTreeHealthDeps {
   /** Each tick's sample with its trees (none while pressure is not raised), before it is broadcast. */
   onTrees?: (snapshot: PaneTreeUsageSnapshot, trees: PaneTree[]) => void;
   now?: () => number;
+}
+
+/** Whether pane trees are sampled here: macOS and Linux always (`ps` stands
+ *  in for the native table), Windows only with the native tree table, whose
+ *  rows carry the working set. */
+export function paneTreeHealthSupported(
+  platform: NodeJS.Platform = process.platform,
+  treeUsable: () => boolean = treeTableUsable,
+): boolean {
+  if (platform === 'darwin' || platform === 'linux') return true;
+  return platform === 'win32' && treeUsable();
 }
 
 const raised = (p: MemoryPressureLevel): boolean => p === 'warning' || p === 'critical';

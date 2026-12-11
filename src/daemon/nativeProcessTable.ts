@@ -242,6 +242,11 @@ export async function readTreeProcessTable(): Promise<NativeProcessRow[] | undef
   return treeTable.call((read) => read(false), LINUX_TABLE_TIMEOUT_MS);
 }
 
+/** Whether the tree table is usable here (not off, missing, without `process-table-tree-v1` or latched off). */
+export function treeTableUsable(): boolean {
+  return treeTable.get() !== undefined;
+}
+
 /** Whether the native read with args is usable here (not off, missing or latched off). */
 export function linuxArgsTableUsable(): boolean {
   return linuxArgsTable.get() !== undefined;

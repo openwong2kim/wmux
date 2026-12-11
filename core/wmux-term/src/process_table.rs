@@ -7,8 +7,7 @@
 //!   own, so a failed detail read can never read as a death. On macOS it is
 //!   the walk alone; on Windows the walk plus each process's working set from
 //!   the kernel's process list, which only ever adds memory to a row (a
-//!   failed list leaves every row without it; a refused buffer fails the
-//!   read); on Linux it also takes state, groups and start time from the same
+//!   failed or refused list leaves every row without it); on Linux it also takes state, groups and start time from the same
 //!   stat line, so a line that does not parse that far, or a refused
 //!   /proc/stat buffer, fails the read (an error, not a shorter table);
 //! - a walk cut short is an error, never a shorter table;
