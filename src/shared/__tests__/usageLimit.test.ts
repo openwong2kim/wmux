@@ -4,12 +4,16 @@ import {
   CodexUsageLimitLineScanner,
   exhaustedWindowResetAt,
   formatResetDuration,
+  geminiUsageLimitDialogOnScreen,
+  isAgyUsageLimitLine,
   isCodexUsageLimitLine,
+  isGeminiUsageLimitLine,
   parseUsageLimitReset,
   usageLimitHolds,
   usageLimitResumeDue,
   USAGE_LIMIT_RESUME_GRACE_MS,
   USAGE_LIMIT_UNKNOWN_HOLD_MS,
+  UsageLimitHeadScanner,
 } from '../usageLimit';
 
 // 2026-10-03T10:00:00Z = 19:00 in Asia/Seoul (UTC+9, no DST).
@@ -88,6 +92,70 @@ describe('Codex screen rows', () => {
     const update = scanner.feed('try again in 45 minutes.');
     expect(update?.resetsAt).toBe(NOW + 45 * 60_000);
     expect(scanner.feed('try again in 10 minutes.')).toBeNull();
+  });
+});
+
+// Gemini CLI's dialog as its OverageMenuDialog snapshot draws it (google-gemini/gemini-cli@3b93d2ad).
+const GEMINI_DIALOG = [
+  '╭──────────────────────────────────────────────────╮',
+  '│                                                  │',
+  '│ Usage limit reached for gemini-2.5-pro.          │',
+  '│ Access resets at 2:00 PM.                        │',
+  '│ /stats model for usage details                   │',
+  '│ /model to switch models.                         │',
+  '│                                                  │',
+  '│ ● 1. Switch to gemini-2.5-flash                  │',
+  '│   2. Stop                                        │',
+  '╰──────────────────────────────────────────────────╯',
+];
+
+describe('Gemini CLI screen rows', () => {
+  it('matches its notice row, boxed or not, and nothing that only mentions it', () => {
+    expect(isGeminiUsageLimitLine(GEMINI_DIALOG[2])).toBe(true);
+    expect(isGeminiUsageLimitLine('Usage limit reached for all Pro models.')).toBe(true);
+    // Its capacity dialog is a transient wait, and a reply (`✦`) or a quote is not the notice.
+    expect(isGeminiUsageLimitLine('│ We are currently experiencing high demand for gemini-2.5-pro. │')).toBe(false);
+    expect(isGeminiUsageLimitLine('✦ Usage limit reached for gemini-2.5-pro.')).toBe(false);
+    expect(isGeminiUsageLimitLine('> Usage limit reached for gemini-2.5-pro.')).toBe(false);
+    expect(isGeminiUsageLimitLine('The dialog says Usage limit reached for gemini-2.5-pro.')).toBe(false);
+  });
+
+  it('reads the reset from the row under the notice, keeping the notice as the message', () => {
+    const scanner = new UsageLimitHeadScanner(isGeminiUsageLimitLine, () => NOW);
+    expect(scanner.feed(GEMINI_DIALOG[2])).toEqual({ message: 'Usage limit reached for gemini-2.5-pro.' });
+    const update = scanner.feed(GEMINI_DIALOG[3]);
+    // "2:00 PM" in the local zone, the next one after now.
+    const at = new Date(update?.resetsAt ?? 0);
+    expect([at.getHours(), at.getMinutes()]).toEqual([14, 0]);
+    expect(update?.resetsAt).toBeGreaterThan(NOW);
+    expect(update?.resetsAt).toBeLessThanOrEqual(NOW + 86_400_000);
+    expect(update?.message).toBe('Usage limit reached for gemini-2.5-pro.');
+    expect(scanner.feed(GEMINI_DIALOG[3])).toBeNull();
+  });
+
+  it('knows its dialog is the live screen only with a highlighted choice under the notice', () => {
+    expect(geminiUsageLimitDialogOnScreen(GEMINI_DIALOG)).toBe(true);
+    expect(geminiUsageLimitDialogOnScreen(GEMINI_DIALOG.slice(0, 6))).toBe(false);
+    expect(geminiUsageLimitDialogOnScreen(['│ ● 1. Switch to gemini-2.5-flash │'])).toBe(false);
+  });
+});
+
+describe('agy screen rows', () => {
+  it('matches its quota refusal and not a mention or a quote of it', () => {
+    expect(isAgyUsageLimitLine('You have exhausted your quota on this model.')).toBe(true);
+    expect(isAgyUsageLimitLine('✕ You have exhausted your quota on this model.')).toBe(true);
+    expect(isAgyUsageLimitLine('> You have exhausted your quota on this model.')).toBe(false);
+    expect(isAgyUsageLimitLine('It said You have exhausted your quota on this model.')).toBe(false);
+    // The model picker's label in normal use, and capacity, are not a refusal.
+    expect(isAgyUsageLimitLine('Quota exhausted')).toBe(false);
+    expect(isAgyUsageLimitLine('You have exhausted your capacity on this model.')).toBe(false);
+  });
+
+  it('reads "Your quota will reset after 19h14m47s." on the same row', () => {
+    const scanner = new UsageLimitHeadScanner(isAgyUsageLimitLine, () => NOW);
+    const row = 'You have exhausted your quota on this model. Your quota will reset after 19h14m47s.';
+    expect(scanner.feed(row)).toEqual({ resetsAt: NOW + ((19 * 60 + 14) * 60 + 47) * 1000, message: row });
+    expect(parseUsageLimitReset('Your quota will reset after 0s.', NOW)).toBeNull();
   });
 });
 

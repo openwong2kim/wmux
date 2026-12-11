@@ -4,7 +4,7 @@
 // gated delivery (a2a, channel mentions, turn-end reminders)
 // refuses a held pane without a daemon round-trip, and it fills a reset time
 // the hook text did not carry from the statusline's live `rate_limits` for the
-// same pane.
+// same pane (for agy, from its quota sensor's exhausted buckets).
 //
 // It also keeps each pane's 5-hour window for the renderer, so a pane close
 // to its limit can offer a handoff before work stops. The statusline sends a
@@ -59,8 +59,34 @@ function sampleResetAt(ptyId: string): number | null {
     w ? { pct: w.pct, resetsAt: w.resetEpochSec * 1000 } : null));
 }
 
+/** When agy's exhausted quota reopens, as its statusLine quota sensor last recorded it. */
+let agyResetReader: (() => Promise<number | null>) | null = null;
+
+export function setAgyQuotaResetReader(fn: (() => Promise<number | null>) | null): void {
+  agyResetReader = fn;
+}
+
+/**
+ * An agy limit row that named no reset: the quota sensor's exhausted buckets
+ * (agy keeps one machine-wide sign-in, so its record is this pane's account).
+ * Filled only while the same hold still lacks a reset.
+ */
+function fillAgyReset(ptyId: string, limit: PaneUsageLimit): void {
+  const read = agyResetReader;
+  if (!read) return;
+  void read().then((resetsAt) => {
+    const current = limits.get(ptyId);
+    if (!current || current.detectedAt !== limit.detectedAt || current.resetsAt != null) return;
+    if (resetsAt != null && resetsAt > Date.now()) fillReset?.(ptyId, resetsAt);
+  }, () => undefined);
+}
+
 function maybeFill(ptyId: string): void {
   const limit = limits.get(ptyId);
+  if (limit?.provider === 'agy' && limit.resetsAt == null) {
+    fillAgyReset(ptyId, limit);
+    return;
+  }
   if (!limit || limit.provider !== 'claude' || limit.resetsAt != null) return;
   const resetsAt = sampleResetAt(ptyId);
   if (resetsAt != null && resetsAt > Date.now()) fillReset?.(ptyId, resetsAt);
@@ -131,5 +157,6 @@ export function resetPaneUsageLimitsForTest(): void {
   paneConfig.clear();
   configWindow.clear();
   fillReset = null;
+  agyResetReader = null;
   onWindows = null;
 }

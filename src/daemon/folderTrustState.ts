@@ -1,5 +1,6 @@
 import { readFolderTrustScreen } from './approvals/approvalKeystrokes';
 import { approvalOnScreen } from './approvals/approvalOnScreen';
+import { geminiUsageLimitDialogOnScreen } from '../shared/usageLimit';
 import { AWAITING_RENDER_WINDOW_BYTES, liveGeometry, renderPaneScreen, type AwaitingFrame, type RenderablePane } from './AwaitingScreenVerifier';
 import { createSnapshotLane, generateTextSnapshotUnqueued, runSmallSnapshotJob } from './HeadlessSnapshot';
 import { UNKNOWN_CELL } from './sessionTextReplay';
@@ -287,7 +288,9 @@ function verdictOf(frame: AwaitingFrame): FolderTrustReading {
   const onScreen = readFolderTrustScreen(lines.slice(-60));
   if (onScreen === 'trust') return { state: 'trust' };
   if (onScreen === 'unreadable') return { state: 'unknown', reason: 'cut-choices' };
-  const dialog = approvalOnScreen(lines.slice(-60).join('\n'));
+  // Gemini CLI's usage-limit dialog marks its choice with `●`, which the
+  // general reading does not take for a cursor: an Enter there switches models.
+  const dialog = approvalOnScreen(lines.slice(-60).join('\n')) || geminiUsageLimitDialogOnScreen(lines);
   if (frame.unknown && unknownWhereADialogWouldBe(frame.unknown)) {
     return dialog ? { state: 'unknown', reason: 'unseen-cells', dialog: true } : { state: 'unknown', reason: 'unseen-cells' };
   }

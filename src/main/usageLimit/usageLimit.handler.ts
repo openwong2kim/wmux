@@ -6,11 +6,13 @@ import { ipcMain, type BrowserWindow } from 'electron';
 import { IPC } from '../../shared/constants';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../../shared/usageLimit';
 import type { DaemonClient } from '../DaemonClient';
+import { readAgyExhaustedResetAt } from '../quota/agyAdapter';
 import {
   forgetPaneUsage,
   notePaneUsageLimit,
   paneUsageWindows,
   replacePaneUsageLimits,
+  setAgyQuotaResetReader,
   setPaneUsageWindowsListener,
   setUsageLimitResetFiller,
 } from './paneUsageLimits';
@@ -66,6 +68,7 @@ export function registerUsageLimitHandlers(
     daemonClient.on('session:died', onGone);
     daemonClient.on('session:destroyed', onGone);
     setUsageLimitResetFiller((ptyId, resetsAt) => { void daemonClient.updateUsageLimit(ptyId, { resetsAt }); });
+    setAgyQuotaResetReader(() => readAgyExhaustedResetAt());
     // A reconnect (or a main restart over a living daemon) starts from the daemon's truth.
     void daemonClient.listUsageLimits().then(replacePaneUsageLimits);
   }
@@ -75,6 +78,7 @@ export function registerUsageLimitHandlers(
     ipcMain.removeHandler(IPC.USAGE_LIMIT_WINDOWS_LIST);
     ipcMain.removeHandler(IPC.USAGE_LIMIT_UPDATE);
     setUsageLimitResetFiller(null);
+    setAgyQuotaResetReader(null);
     setPaneUsageWindowsListener(null);
     if (daemonClient) {
       daemonClient.removeListener('usageLimit:changed', onChanged);

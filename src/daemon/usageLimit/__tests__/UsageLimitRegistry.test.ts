@@ -152,6 +152,32 @@ describe('UsageLimitRegistry', () => {
     expect(registry.holds('c1')).toBe(true);
   });
 
+  it.each([
+    ['gemini', 'Usage limit reached for gemini-2.5-pro.'],
+    ['agy', 'You have exhausted your quota on this model.'],
+  ] as const)('holds a %s pane from its screen row, fills the reset from the next row, and lifts on dismiss or at the reset', async (provider, row) => {
+    const { registry, advance } = setup('sent', { slug: provider, incarnationId: 'inc-1' });
+    // A head row with no reset, then the row under it that names one.
+    registry.noteScreenLimit('g1', provider, { message: row });
+    registry.noteScreenLimit('g1', provider, { resetsAt: NOW + 3_600_000, message: row });
+    expect(registry.get('g1')).toMatchObject({ provider, source: 'screen', resetsAt: NOW + 3_600_000 });
+    expect(registry.holds('g1')).toBe(true);
+    // The dialog redrawn after a dismiss is not a new limit.
+    await registry.update('g1', { dismiss: true });
+    registry.noteScreenLimit('g1', provider, { message: row });
+    expect(registry.get('g1')).toBeUndefined();
+
+    registry.noteSubmitted('g1');
+    registry.noteScreenLimit('g1', provider, { resetsAt: NOW + 3_600_000, message: row });
+    expect(registry.holds('g1')).toBe(true);
+    advance(3_600_000 + USAGE_LIMIT_RESUME_GRACE_MS);
+    expect(registry.holds('g1')).toBe(false);
+    // A row of the other provider on this pane is not its limit.
+    const other = setup('sent', { slug: provider, incarnationId: 'inc-1' });
+    other.registry.noteScreenLimit('g2', provider === 'gemini' ? 'agy' : 'gemini', { message: row });
+    expect(other.registry.get('g2')).toBeUndefined();
+  });
+
   it('holds again with a fresh sighting once a capped hold expired', () => {
     const { registry, advance } = setup('sent', { slug: 'codex', incarnationId: 'inc-1' });
     registry.noteScreenLimit('c1', 'codex', { message: 'a' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readAgyQuota } from '../agyAdapter';
+import { readAgyExhaustedResetAt, readAgyQuota } from '../agyAdapter';
 
 const CAPTURED = Date.parse('2026-10-01T12:00:00Z');
 
@@ -29,5 +29,27 @@ describe('readAgyQuota reset_in_seconds', () => {
     const bare = { quota: record.quota };
     const q = await readAgyQuota({ homeDir: '/h', now: () => CAPTURED, readAgyFile: readerFor(bare) });
     expect(q.windows[0].resetAtMs).toBeNull();
+  });
+});
+
+describe('readAgyExhaustedResetAt', () => {
+  const deps = (record: unknown) => ({ homeDir: '/h', now: () => CAPTURED, readAgyFile: readerFor(record), readAgySettings: async () => null });
+
+  it('is the latest reset among the used-up buckets only', async () => {
+    const record = {
+      quotaCapturedAtMs: CAPTURED,
+      quota: {
+        'gemini-5h': { remaining_fraction: 0, reset_time: '2026-10-01T15:00:00Z' },
+        'gemini-weekly': { remaining_fraction: 0, reset_time: '2026-10-02T00:00:00Z' },
+        '3p-5h': { remaining_fraction: 0.4, reset_time: '2026-10-05T00:00:00Z' },
+      },
+    };
+    expect(await readAgyExhaustedResetAt(deps(record))).toBe(Date.parse('2026-10-02T00:00:00Z'));
+  });
+
+  it('is null with no bucket used up, or no sensor record', async () => {
+    const record = { quota: { 'gemini-5h': { remaining_fraction: 0.2, reset_time: '2026-10-01T15:00:00Z' } } };
+    expect(await readAgyExhaustedResetAt(deps(record))).toBeNull();
+    expect(await readAgyExhaustedResetAt({ ...deps(null), readAgyFile: async () => null })).toBeNull();
   });
 });
