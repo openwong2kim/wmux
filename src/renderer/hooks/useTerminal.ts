@@ -598,6 +598,10 @@ function hiddenRetentionActive(): boolean {
  *  frames and the raster becomes perceptible. */
 const REVEAL_FLUSH_MAX_CHARS = 256 * 1024;
 
+/** The cursor blink a shown pane gets (there is no setting for it). A pane
+ *  nobody sees gets none; see the blink effect in useTerminal. */
+const CURSOR_BLINK = true;
+
 /** One-shot diagnostic latch: logged at the first data event that arrives for
  *  a HIDDEN pane (the earliest moment the retention decision matters), with
  *  every gate input — the dogfood answer to "why is retention (not) engaging
@@ -1008,6 +1012,12 @@ interface UseTerminalOptions {
   /** Combined visibility flag: true only when the terminal's workspace AND surface tab are both active.
    *  When false the terminal DOM container may be hidden (display:none / zero-size). */
   isVisible?: boolean;
+  /** What the daemon's viewer report (#766) says: `isVisible`, except that a
+   *  rail page over the Workspaces page does not count as hiding the pane. The
+   *  page is a short trip away from a desk that keeps the pane's size, so a
+   *  phone is not handed the PTY geometry (and the desk does not take it back,
+   *  a SIGWINCH each way) on every Fleet visit. Defaults to `isVisible`. */
+  deskVisible?: boolean;
   /** If set, load scrollback content from this file (surfaceId) before connecting PTY data */
   scrollbackFile?: string;
   /** Called once when the first chunk of PTY data is received (useful for hiding restore overlays) */
@@ -1090,6 +1100,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // painted by the visibility effect on the pane's first reveal.
   const coldFrameRevealRef = useRef<{ arm: () => void; paint: () => void } | null>(null);
   const { ptyId, isVisible = true, scrollbackFile, onFirstData, onContextMenu, ownsComposeShortcut = false } = options;
+  const deskVisible = options.deskVisible ?? isVisible;
   const ptyIdRef = useRef(ptyId);
   ptyIdRef.current = ptyId;
   const fixedGeometryRef = useRef<FixedGeometry | null>(options.fixedGeometry ?? null);
@@ -1912,7 +1923,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // later is not repaired by any resize. An engine swap builds at the old
       // terminal's size, so the pty sees no resize.
       ...(fixedGeometryRef.current ? { cols: fixedGeometryRef.current.cols, rows: fixedGeometryRef.current.rows } : carry && carry.cols > 0 ? { cols: carry.cols, rows: carry.rows } : {}),
-      cursorBlink: true,
+      cursorBlink: CURSOR_BLINK && isVisibleRef.current,
       cursorStyle: terminalCursorStyle,
       fontSize: terminalFontSize,
       scrollback: scrollbackLines,
@@ -5133,6 +5144,19 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     webglContextPool.setShown(webglTokenRef.current, isVisible);
   }, [isVisible]);
 
+  // No cursor blink on a pane nobody sees (a background workspace or tab, or
+  // one under a rail page): the blink timer re-renders the cursor row every
+  // 600 ms, a frame and a GPU swap each, for nothing. Written on the edge
+  // only (and on a new terminal), since any option write makes the renderer
+  // re-read its options. An adopted or swapped terminal comes in with the
+  // value its last owner left, so this also puts it right.
+  useEffect(() => {
+    const term = terminalInstance;
+    if (!term) return;
+    const blink = CURSOR_BLINK && isVisible;
+    if (term.options.cursorBlink !== blink) term.options.cursorBlink = blink;
+  }, [terminalInstance, isVisible]);
+
   // Manage WebGL lifecycle based on visibility.
   // Request a WebGL context when visible (GPU-accelerated rendering); a hidden
   // terminal keeps it until the pool evicts it. Also re-fit so a terminal
@@ -5404,7 +5428,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   const prevWindowVisibleRef = useRef(docVisible && windowDisplayed);
   useEffect(() => {
     const { viewerVisible, windowVisible, refit } = decideViewerVisibility({
-      paneVisible: isVisible,
+      paneVisible: deskVisible,
       docVisible,
       windowDisplayed,
       prevWindowVisible: prevWindowVisibleRef.current,
@@ -5422,7 +5446,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // drops the SIGWINCH when the geometry is already ours, so this is free
     // when nothing changed.
     if (refit) fit();
-  }, [ptyId, isVisible, docVisible, windowDisplayed, fit]);
+  }, [ptyId, deskVisible, docVisible, windowDisplayed, fit]);
 
   const getSearchDecorations = useCallback(() => {
     const y = getComputedStyle(document.documentElement).getPropertyValue('--accent-yellow').trim();

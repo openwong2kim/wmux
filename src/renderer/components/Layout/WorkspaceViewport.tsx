@@ -23,6 +23,7 @@ import { workspaceColorHex } from '../../../shared/workspaceColors';
 import { selectWorkerPanelHost } from '../../stores/slices/roomSlice';
 import { isTerminalOnlyWorkspace } from '../../stores/slices/workspaceSlice';
 import { TerminalsParkedContext } from '../Pane/terminalsParked';
+import { RailCoveredContext } from '../Pane/railCovered';
 import type { Workspace } from '../../../shared/types';
 
 /** One single-view workspace pane subtree. Inactive → display:none (kept mounted).
@@ -60,7 +61,9 @@ export const WorkspaceSlot = memo(function WorkspaceSlot({
     >
       {parked && isTerminalOnlyWorkspace(workspace) ? null : (
         <TerminalsParkedContext.Provider value={parked === true}>
-          <PaneContainer pane={workspace.rootPane} workspace={workspace} isWorkspaceVisible={isActive} corners={isActive ? ALL_PANE_CORNERS : undefined} />
+          <RailCoveredContext.Provider value={railCovered === true}>
+            <PaneContainer pane={workspace.rootPane} workspace={workspace} isWorkspaceVisible={isActive} corners={isActive ? ALL_PANE_CORNERS : undefined} />
+          </RailCoveredContext.Provider>
         </TerminalsParkedContext.Provider>
       )}
     </div>
@@ -167,7 +170,11 @@ export const MultiviewWorkspaceSlot = memo(function MultiviewWorkspaceSlot({
       </div>
       <div className="flex-1 min-h-0 relative">
         <div style={{ position: 'absolute', inset: 0, display: railCovered ? 'none' : 'flex', flexDirection: 'column' }}>
-          {hostedElsewhere ? null : <PaneContainer pane={workspace.rootPane} workspace={workspace} isWorkspaceVisible={true} />}
+          {hostedElsewhere ? null : (
+            <RailCoveredContext.Provider value={railCovered === true}>
+              <PaneContainer pane={workspace.rootPane} workspace={workspace} isWorkspaceVisible={true} />
+            </RailCoveredContext.Provider>
+          )}
         </div>
       </div>
     </div>
@@ -179,9 +186,11 @@ export const MultiviewWorkspaceSlot = memo(function MultiviewWorkspaceSlot({
  *  intersect the viewport, so xterm's own IntersectionObserver never pauses
  *  them: they painted every frame of output (and the GPU composited it) for a
  *  screen nobody sees. display:none on the covered slot lets xterm pause its
- *  renderer, while `isWorkspaceVisible` stays true, so output keeps parsing on
- *  the live path (no hidden retention, no resync on return) and xterm repaints
- *  the current buffer on the first frame the slot is shown again. Settings in
+ *  renderer and keeps every fit (and so every PTY resize) off while covered.
+ *  The slot's terminals also read it (RailCoveredContext) and take the hidden
+ *  workspace path: output is held, not parsed, and the reveal on return runs
+ *  the same catch-up a workspace switch does. `isWorkspaceVisible` stays true,
+ *  so dialogs and the rest of the pane chrome are unaffected. Settings in
  *  inspect mode shrinks to a floating bar over live panes, so it does not count. */
 export const selectRailCovered = (s: { appRoute: string; inspectModeActive: boolean }): boolean =>
   s.appRoute !== 'workspaces' && !s.inspectModeActive;

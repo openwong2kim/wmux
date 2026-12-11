@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useEffect, useState, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useRef, useEffect, useState, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useTerminal, copySelectionWithFeedback, getPaneSyncUi, subscribePaneSyncUi, type ContextMenuEvent, type PaneSyncUiState } from '../../hooks/useTerminal';
 import { handoffTargetForPty, isOurHandoffDrag, takeHandoffDrop } from '../Git/handoffDrag';
 import { useStore } from '../../stores';
@@ -14,6 +14,7 @@ import { findLeafBySurfaceId } from '../../../shared/paneUtils';
 import { ptyLifecycle, TERMINAL_INSTANCE_KEY_PREFIX } from '../../hooks/ptyLifecycle';
 import { surfaceCreate, surfaceHoldsPty } from '../../hooks/surfacePtyCreate';
 import { isSurfaceShown, resumesOnStart } from '../../stores/selectors/surfaceShown';
+import { RailCoveredContext } from '../Pane/railCovered';
 import type { DeadPaneRecovery } from '../../../shared/ptyRecovery';
 import ViCopyMode from './ViCopyMode';
 import SearchBar from './SearchBar';
@@ -256,7 +257,13 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
   // terminal must still render AND fit (else xterm stays blank). Falls back to
   // `isActive` for the stacked/tab case (one tab visible at a time).
   const shown = visible ?? isActive;
-  const isVisible = isWorkspaceVisible && shown;
+  // On screen but for a rail page over the Workspaces page. A covered pane is
+  // parked like a background workspace's (isVisible false): its output waits
+  // for the reveal's catch-up instead of being parsed and drawn unseen. The
+  // daemon's viewer report keeps the uncovered value (deskVisible).
+  const railCovered = useContext(RailCoveredContext);
+  const deskVisible = isWorkspaceVisible && shown;
+  const isVisible = deskVisible && !railCovered;
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   // #1305 — the failure Retry cannot clear: the pane's WSL directory is gone,
   // so every attempt reopens the same missing directory. Tracked separately
@@ -299,7 +306,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     } catch (error) { setRecoveryError(String(error)); }
     finally { setRetryingRecovery(false); }
   };
-  const { terminal: terminalRef, terminalInstance, findNext, findPrevious, clearSearch, retryConnection } = useTerminal(containerRef, { onRecoveryError: handleRecoveryError, ptyId, isVisible, scrollbackFile, onFirstData: scrollbackFile ? handleFirstData : undefined, onContextMenu: handleContextMenu,
+  const { terminal: terminalRef, terminalInstance, findNext, findPrevious, clearSearch, retryConnection } = useTerminal(containerRef, { onRecoveryError: handleRecoveryError, ptyId, isVisible, deskVisible, scrollbackFile, onFirstData: scrollbackFile ? handleFirstData : undefined, onContextMenu: handleContextMenu,
     // Only the pane-surface terminal owns ⌘G / Ctrl+G: useComposeShortcut
     // acts on the active leaf's pty, which is what this component renders.
     // FloatingPane and Deck's BrainTerminalEmbed deliberately do NOT opt in —

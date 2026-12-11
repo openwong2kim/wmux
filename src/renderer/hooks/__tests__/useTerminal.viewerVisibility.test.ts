@@ -27,7 +27,9 @@ describe('#882 — the viewer-visibility report is fed by the window-displayed b
     const start = hookSrc.indexOf('const { viewerVisible, windowVisible, refit } = decideViewerVisibility({');
     expect(start).toBeGreaterThan(-1);
     const block = hookSrc.slice(start, hookSrc.indexOf('});', start));
-    expect(block).toMatch(/paneVisible: isVisible/);
+    // deskVisible: isVisible, except that a rail page over the pane does not
+    // count (Terminal.tsx; useTerminal.parkUnseen.test.tsx).
+    expect(block).toMatch(/paneVisible: deskVisible/);
     expect(block).toMatch(/docVisible,/);
     expect(block).toMatch(/windowDisplayed,/);
     expect(block).toMatch(/prevWindowVisible: prevWindowVisibleRef\.current/);
@@ -39,7 +41,7 @@ describe('#882 — the viewer-visibility report is fed by the window-displayed b
     // original bug, one layer up.
     const start = hookSrc.indexOf('const { viewerVisible, windowVisible, refit } = decideViewerVisibility({');
     const deps = hookSrc.slice(start, hookSrc.indexOf('\n  }, [', start) + 200);
-    expect(deps).toMatch(/\}, \[ptyId, isVisible, docVisible, windowDisplayed, fit\]\);/);
+    expect(deps).toMatch(/\}, \[ptyId, deskVisible, docVisible, windowDisplayed, fit\]\);/);
   });
 });
 
