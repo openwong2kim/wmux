@@ -285,6 +285,33 @@ export class SessionManager {
     }
   }
 
+  /** The persisted Settings › Show pull request status choice, read at
+   *  boot so a saved "off" holds before the renderer restores; null when
+   *  none is saved. */
+  readPrStatusEnabled(): boolean | null {
+    try {
+      const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
+        validate: SessionManager.isSessionData,
+      });
+      return typeof loaded?.prStatusEnabled === 'boolean' ? loaded.prStatusEnabled : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The persisted Settings › Spell check choice, read before the first
+   *  window like readAutoUpdateEnabled; null when none is saved. */
+  readSpellcheckEnabled(): boolean | null {
+    try {
+      const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
+        validate: SessionManager.isSessionData,
+      });
+      return typeof loaded?.spellcheckEnabled === 'boolean' ? loaded.spellcheckEnabled : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * The persisted window glass level, as a targeted read. The window is built
    * before the renderer loads the session, and on Windows the glass level

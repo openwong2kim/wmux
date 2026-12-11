@@ -1068,6 +1068,14 @@ export interface UISlice {
   /** On by default; main holds the live value (main/git/secretGuardSetting.ts). */
   secretGuardEnabled: boolean;
   setSecretGuardEnabled: (enabled: boolean) => void;
+  /** Settings › Git safety "Show pull request status"; on by default. Off:
+   *  main runs no `gh pr view` (main/metadata/prStatusSetting.ts). */
+  prStatusEnabled: boolean;
+  setPrStatusEnabled: (enabled: boolean) => void;
+  /** Settings › Language and updates "Spell check"; on by default
+   *  (main/spellcheckSetting.ts). */
+  spellcheckEnabled: boolean;
+  setSpellcheckEnabled: (enabled: boolean) => void;
 
   // ─── Git: sibling worktrees that touch the same file ─────────────────
   /** Settings › General; on by default. Main runs the checks (main/git/siblingCollision.ts). */
@@ -2593,6 +2601,15 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   // ─── Git: secret guard ─────────────────────────────────────────────────
   secretGuardEnabled: true,
+
+  prStatusEnabled: true,
+  setPrStatusEnabled: (enabled) => set((state) => {
+    state.prStatusEnabled = enabled;
+  }),
+  spellcheckEnabled: true,
+  setSpellcheckEnabled: (enabled) => set((state) => {
+    state.spellcheckEnabled = enabled;
+  }),
 
   setSecretGuardEnabled: (enabled) => set((state) => {
     state.secretGuardEnabled = enabled;

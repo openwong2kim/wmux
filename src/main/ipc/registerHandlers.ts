@@ -93,6 +93,8 @@ import { setMutedNotificationCategories } from '../notification/mutedCategories'
 import { setDefaultWslDistro, enumerateWslDistros } from '../pty/defaultWslDistro';
 import { setDefaultShellMirror } from '../pty/defaultShellMirror';
 import { setSecretGuardEnabled } from '../git/secretGuardSetting';
+import { setPrStatusEnabled } from '../metadata/prStatusSetting';
+import { setSpellcheckEnabled } from '../spellcheckSetting';
 import { updateUnreadBadge } from '../tray';
 import { updateTaskbarState } from '../taskbarStatus';
 import { eventBus } from '../events/EventBus';
@@ -379,6 +381,10 @@ export function registerAllHandlers(
   // Mirror the secret guard switch; anything but an explicit false keeps it on.
   ipcMain.removeAllListeners(IPC.SECRET_GUARD_ENABLED);
   ipcMain.on(IPC.SECRET_GUARD_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setSecretGuardEnabled(enabled !== false));
+  ipcMain.removeAllListeners(IPC.PR_STATUS_ENABLED);
+  ipcMain.on(IPC.PR_STATUS_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setPrStatusEnabled(enabled !== false));
+  ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
+  ipcMain.on(IPC.SPELLCHECK_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setSpellcheckEnabled(enabled !== false));
 
   // #516 — mirror the renderer's per-category mute so the no-renderer toast
   // fallback in dispatchNotification can honor it.
@@ -724,6 +730,8 @@ export function registerAllHandlers(
     ipcMain.removeAllListeners(IPC.SETTINGS_DEFAULT_WSL_DISTRO);
     ipcMain.removeAllListeners(IPC.SETTINGS_DEFAULT_SHELL);
     ipcMain.removeAllListeners(IPC.SECRET_GUARD_ENABLED);
+    ipcMain.removeAllListeners(IPC.PR_STATUS_ENABLED);
+    ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
     ipcMain.removeAllListeners(IPC.WINDOW_HIDE);
     ipcMain.removeAllListeners(IPC.WINDOW_FLASH_FRAME);
     ipcMain.removeAllListeners(IPC.NOTIFICATION_OS_TOAST);

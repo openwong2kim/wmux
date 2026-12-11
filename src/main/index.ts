@@ -157,6 +157,8 @@ import { PluginHostLoader } from './plugins/PluginHostLoader';
 import { registerPluginProtocolHandler } from './plugins/pluginProtocol';
 import { registerPrivilegedSchemes } from './privilegedSchemes';
 import { denyMediaOutsideMainWindow } from './browser-session/mediaPermission';
+import { installSpellcheckSetting } from './spellcheckSetting';
+import { setPrStatusEnabled } from './metadata/prStatusSetting';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
 import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
@@ -2340,6 +2342,12 @@ registerElementShotHandler(() => mainWindow);
 // clear waits for the closed tabs' guests to be destroyed (tracked here).
 trackPrivateBrowserContents();
 denyMediaOutsideMainWindow();
+// Settings › Spell check, from session.json before the first window: off
+// means no session's spellchecker starts (no dictionary download).
+installSpellcheckSetting(sessionManager.readSpellcheckEnabled());
+// Settings › Show pull request status: a saved "off" holds from boot, before
+// the renderer restores and mirrors it.
+if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
 ipcMain.handle('browser:clear-private-session', async () => {
   await clearPrivateBrowserSession();
   return { ok: true };
