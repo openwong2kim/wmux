@@ -35,7 +35,6 @@ export const ms = {
   'roster.unstashAction': 'Bawa kembali ke susun atur',
   'roster.recoverAction': 'Kembalikan dan pulihkan',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Batal',
   'common.undo': 'Buat asal',
 
   // Pane
@@ -634,15 +633,6 @@ export const ms = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd panel keluar dari sempadan worktree tugas: {cwd}',
   'workspace.departed': 'keluar',
-  'settings.linkWarning': "Beri amaran sebelum membuka pautan",
-  'settings.linkWarningDesc': "Tanya sebelum membuka pautan terminal yang teksnya boleh menyembunyikan alamatnya. Termasuk ssh dalam terminal setempat.",
-  'settings.remoteLinkWarning': "Beri amaran sebelum membuka pautan daripada mesin jauh",
-  'settings.remoteLinkWarningDesc': "Hanya untuk anak tetingkap mesin jauh wmux. ssh dalam terminal setempat dikira setempat.",
-  'linkWarning.title': "Buka pautan ini?",
-  'linkWarning.body': "Pautan ini mungkin berbahaya.",
-  'linkWarning.dontShowAgainLocal': "Jangan tunjukkan lagi untuk terminal setempat",
-  'linkWarning.dontShowAgainRemote': "Jangan tunjukkan lagi untuk anak tetingkap mesin jauh",
-  'linkWarning.open': "Buka",
   'settings.plainDragSelect': "Pilih teks dengan menyeret, walaupun aplikasi menggunakan tetikus",
   'settings.plainDragSelectDesc': "Seretan biasa memilih teks walaupun dalam aplikasi yang menggunakan tetikus, seperti Codex; klik tetap dihantar ke aplikasi. Tahan Shift (macOS) atau Alt (Windows, Linux) semasa menyeret untuk menghantar seretan ke aplikasi.",
   'pcRail.notChecked': "Belum disemak",

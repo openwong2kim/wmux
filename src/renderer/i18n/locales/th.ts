@@ -35,7 +35,6 @@ export const th = {
   'roster.unstashAction': 'นำกลับเข้าเลย์เอาต์',
   'roster.recoverAction': 'นำกลับมาและกู้คืน',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'ยกเลิก',
   'common.undo': 'เลิกทำ',
 
   // Pane
@@ -628,15 +627,6 @@ export const th = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd ของพาเนลออกนอกขอบเขต worktree ของงาน: {cwd}',
   'workspace.departed': 'ออกไปแล้ว',
-  'settings.linkWarning': "เตือนก่อนเปิดลิงก์",
-  'settings.linkWarningDesc': "ถามก่อนเปิดลิงก์ในเทอร์มินัลที่ข้อความอาจซ่อนที่อยู่จริง รวมถึง ssh ภายในเทอร์มินัลในเครื่อง",
-  'settings.remoteLinkWarning': "เตือนก่อนเปิดลิงก์จากเครื่องระยะไกล",
-  'settings.remoteLinkWarningDesc': "ใช้กับแพนของเครื่องระยะไกลใน wmux เท่านั้น ssh ภายในเทอร์มินัลในเครื่องนับเป็นในเครื่อง",
-  'linkWarning.title': "เปิดลิงก์นี้หรือไม่",
-  'linkWarning.body': "ลิงก์นี้อาจเป็นอันตราย",
-  'linkWarning.dontShowAgainLocal': "ไม่ต้องแสดงอีกสำหรับเทอร์มินัลในเครื่อง",
-  'linkWarning.dontShowAgainRemote': "ไม่ต้องแสดงอีกสำหรับแพนของเครื่องระยะไกล",
-  'linkWarning.open': "เปิด",
   'settings.plainDragSelect': "ลากเพื่อเลือกข้อความ แม้แอปจะใช้เมาส์อยู่",
   'settings.plainDragSelectDesc': "การลากตามปกติจะเลือกข้อความได้แม้ในแอปที่ใช้เมาส์ เช่น Codex ส่วนการคลิกยังส่งไปที่แอปเหมือนเดิม กด Shift (macOS) หรือ Alt (Windows, Linux) ค้างไว้ขณะลากเพื่อส่งการลากไปที่แอป",
   'pcRail.notChecked': "ยังไม่ได้ตรวจ",

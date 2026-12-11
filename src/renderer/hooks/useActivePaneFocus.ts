@@ -243,12 +243,10 @@ export function useActivePaneFocus(): void {
 
   useEffect(() => {
     if (!onWorkspaces) return;
-    // An overlay above the page (palette, notifications, link warning) keeps
-    // the keyboard; when it closes, focus goes back to the pane. The link
-    // warning needs this because it opens on mouseup, before the click that
-    // makes its pane active.
+    // An overlay above the page (palette, notifications) keeps the keyboard;
+    // when it closes, the self-heal below hands focus back to the pane.
     const now = useStore.getState();
-    if (now.commandPaletteVisible || now.notificationPanelVisible || now.linkWarning) return;
+    if (now.commandPaletteVisible || now.notificationPanelVisible) return;
     const ptyId = resolveActivePanePtyId(now);
     if (!ptyId) return;
     return driveFocusToTerminal(ptyId, {

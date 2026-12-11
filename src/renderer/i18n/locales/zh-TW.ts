@@ -35,7 +35,6 @@ export const zhTW = {
   'roster.unstashAction': '取回到版面中',
   'roster.recoverAction': '取回並恢復',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': '取消',
   'common.undo': '復原',
 
   // Pane
@@ -671,15 +670,6 @@ export const zhTW = {
   // ─── 工作區項目: 任務 worktree 邊界警告 ───
   'workspace.cwdDeparted': '面板 cwd 已越出任務 worktree 邊界：{cwd}',
   'workspace.departed': '已越界',
-  'settings.linkWarning': "開啟連結前警告",
-  'settings.linkWarningDesc': "開啟文字可能隱藏實際網址的終端機連結前先詢問。包括本機終端機中的 ssh。",
-  'settings.remoteLinkWarning': "開啟遠端電腦的連結前警告",
-  'settings.remoteLinkWarningDesc': "僅適用於 wmux 的遠端電腦窗格。本機終端機中的 ssh 視為本機。",
-  'linkWarning.title': "開啟此連結？",
-  'linkWarning.body': "此連結可能有危險。",
-  'linkWarning.dontShowAgainLocal': "本機終端機不再顯示",
-  'linkWarning.dontShowAgainRemote': "遠端電腦窗格不再顯示",
-  'linkWarning.open': "開啟",
   'settings.plainDragSelect': "應用程式使用滑鼠時也可拖曳選取文字",
   'settings.plainDragSelectDesc': "即使在 Codex 等使用滑鼠的應用程式中，直接拖曳也會選取文字；點擊仍會傳給應用程式。按住 Shift（macOS）或 Alt（Windows、Linux）拖曳，即可將拖曳傳給應用程式。",
   'pcRail.notChecked': "尚未檢查",

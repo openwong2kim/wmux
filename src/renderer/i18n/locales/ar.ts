@@ -35,7 +35,6 @@ export const ar = {
   'roster.unstashAction': 'إعادته إلى التخطيط',
   'roster.recoverAction': 'الإرجاع والاستعادة',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'إلغاء',
   'common.undo': 'تراجع',
 
   // Pane
@@ -630,15 +629,6 @@ export const ar = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'خرج cwd الخاص بالجزء عن حدود worktree للمهمة: {cwd}',
   'workspace.departed': 'خرج',
-  'settings.linkWarning': "التحذير قبل فتح الروابط",
-  'settings.linkWarningDesc': "السؤال قبل فتح رابط في الطرفية قد يُخفي نصُّه عنوانَه. يشمل ذلك ssh داخل طرفية محلية.",
-  'settings.remoteLinkWarning': "التحذير قبل فتح الروابط من الأجهزة البعيدة",
-  'settings.remoteLinkWarningDesc': "ينطبق على لوحات الأجهزة البعيدة في wmux فقط. يُعدّ ssh داخل طرفية محلية محليًا.",
-  'linkWarning.title': "هل تريد فتح هذا الرابط؟",
-  'linkWarning.body': "قد يكون هذا الرابط خطيرًا.",
-  'linkWarning.dontShowAgainLocal': "عدم الإظهار مرة أخرى للطرفيات المحلية",
-  'linkWarning.dontShowAgainRemote': "عدم الإظهار مرة أخرى للوحات الأجهزة البعيدة",
-  'linkWarning.open': "فتح",
   'settings.plainDragSelect': "تحديد النص بالسحب حتى عندما يستخدم التطبيق الماوس",
   'settings.plainDragSelectDesc': "السحب العادي يحدد النص حتى في التطبيقات التي تستخدم الماوس مثل Codex، بينما تظل النقرة تصل إلى التطبيق. اضغط مع الاستمرار على Shift (macOS) أو Alt (Windows وLinux) أثناء السحب لإرسال السحب إلى التطبيق.",
   'pcRail.notChecked': "لم يُفحص بعد",

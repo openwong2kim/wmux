@@ -1068,10 +1068,6 @@ export interface SessionData {
   coldParkEnabled?: boolean;
   /** #1641: draw sixel / iTerm2 inline images (default true). */
   inlineImagesEnabled?: boolean;
-  /** Ask before opening an OSC 8 link from a local terminal (default true). */
-  linkWarningEnabled?: boolean;
-  /** The same for a link printed by a remote terminal (default true). */
-  remoteLinkWarningEnabled?: boolean;
   /** #1947: plain left-drag selects text under app mouse tracking (default true). */
   plainDragSelectEnabled?: boolean;
   /**
