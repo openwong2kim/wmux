@@ -2163,6 +2163,7 @@ export const pl = {
   'paneTree.stopShort': "Zatrzymaj…",
   'paneTree.goToPane': "Przejdź do panelu",
   'held.label': "Czeka: {count}",
+  'held.labelBoth': "Czeka: {count} · wysłane: {sent}",
   'held.titleHere': "Wiadomości czekające na wpisanie tutaj: {count}. wmux wpisze je, gdy agent będzie mógł je przyjąć.",
   'held.titleHereOne': "1 wiadomość czeka na wpisanie tutaj. wmux wpisze ją, gdy agent będzie mógł ją przyjąć.",
   'held.titleSent': "Czeka na {name}",

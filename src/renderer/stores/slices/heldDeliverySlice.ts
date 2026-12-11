@@ -31,6 +31,7 @@ export const createHeldDeliverySlice: StateCreator<
       taskId: c.taskId,
       count: c.count,
       ...(typeof c.fromPaneId === 'string' && c.fromPaneId ? { fromPaneId: c.fromPaneId } : {}),
+      ...(typeof c.fromSurfaceId === 'string' && c.fromSurfaceId ? { fromSurfaceId: c.fromSurfaceId } : {}),
       ...(typeof c.toName === 'string' && c.toName ? { toName: c.toName } : {}),
     }));
   }),

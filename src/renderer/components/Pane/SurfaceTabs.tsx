@@ -1483,7 +1483,7 @@ export default function SurfaceTabs({
       <SiblingCollisionChip workspace={workspace} paneId={paneId} readOnly={readOnly} />
       <PaneFenceChip surface={surfaces.find((sf) => sf.id === activeSurfaceId)} />
       <HandChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} readOnly={readOnly} />
-      <HeldDeliveryChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} paneId={paneId} />
+      <HeldDeliveryChip ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId} paneId={paneId} surfaceId={activeSurfaceId ?? undefined} />
       {supervision && (
         <span
           data-pane-supervision={supervision.status}

@@ -63,4 +63,23 @@ describe('HeldDeliveryChip', () => {
     act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't3', count: 1, fromPaneId: 'pane-sender' }]));
     expect(chip()?.title).toBe('Waiting for the other pane');
   });
+
+  it('shows the sender side only on the tab that sent the task', () => {
+    act(() => root.render(<HeldDeliveryChip ptyId="pty-sender" paneId="pane-sender" surfaceId="s-other" />));
+    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't1', count: 1, fromPaneId: 'pane-sender', fromSurfaceId: 's-pty-sender', toName: 'B.worker' }]));
+    expect(chip()).toBeNull();
+    act(() => root.render(<HeldDeliveryChip ptyId="pty-sender" paneId="pane-sender" surfaceId="s-pty-sender" />));
+    expect(chip()?.title).toBe('Waiting for B.worker');
+  });
+
+  it('a tab with messages held for it and messages it sent shows both waits', () => {
+    act(() => root.render(<HeldDeliveryChip ptyId="pty-sender" paneId="pane-sender" surfaceId="s-pty-sender" />));
+    act(() => useStore.getState().setHeldDeliveries([
+      { ptyId: 'pty-sender', taskId: 't9', count: 2 },
+      { ptyId: 'pty-target', taskId: 't1', count: 1, fromPaneId: 'pane-sender', toName: 'B.worker' },
+    ]));
+    expect(chip()?.textContent).toBe('2 held · 1 sent');
+    expect(chip()?.dataset.heldSide).toBe('both');
+    expect(chip()?.title).toBe('2 messages wait to be typed here; wmux types them when the agent can take them. Waiting for B.worker');
+  });
 });

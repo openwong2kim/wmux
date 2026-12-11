@@ -1206,6 +1206,7 @@ export const zh = {
   'paneTree.stopShort': "停止…",
   'paneTree.goToPane': "转到窗格",
   'held.label': "{count} 条待输入",
+  'held.labelBoth': "{count} 条待输入 · {sent} 条已发",
   'held.titleHere': "{count} 条消息等待在此输入；代理可以接收时 wmux 会输入。",
   'held.titleHereOne': "1 条消息等待在此输入；代理可以接收时 wmux 会输入。",
   'held.titleSent': "等待 {name}",

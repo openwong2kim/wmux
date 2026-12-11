@@ -2216,6 +2216,7 @@ export const en = {
   'paneTree.stopShort': "Stop…",
   'paneTree.goToPane': "Go to pane",
   'held.label': "{count} held",
+  'held.labelBoth': "{count} held · {sent} sent",
   'held.titleHere': "{count} messages wait to be typed here; wmux types them when the agent can take them.",
   'held.titleHereOne': "1 message waits to be typed here; wmux types it when the agent can take it.",
   'held.titleSent': "Waiting for {name}",

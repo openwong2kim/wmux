@@ -5693,6 +5693,7 @@ export const ko = {
   'paneTree.stopShort': "중지…",
   'paneTree.goToPane': "창으로 이동",
   'held.label': "{count}개 대기",
+  'held.labelBoth': "{count}개 대기 · {sent}개 보냄",
   'held.titleHere': "메시지 {count}개가 여기 입력되기를 기다립니다. 에이전트가 받을 수 있을 때 wmux가 입력합니다.",
   'held.titleHereOne': "메시지 1개가 여기 입력되기를 기다립니다. 에이전트가 받을 수 있을 때 wmux가 입력합니다.",
   'held.titleSent': "{name} 대기 중",
