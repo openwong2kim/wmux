@@ -151,8 +151,9 @@ export default function UsageLimitCard({ ptyId, workspaceId, paneId, cwd, now, n
   const view = limit ? usageLimitView(limit, now, getLocale()) : null;
   const fromAgent = agentRow(vendor)?.display ?? vendor;
   // Switch-by-quota is the held vendor's setting: only with a limit, and only
-  // Claude and Codex have one (Gemini CLI and agy holds offer no switch here).
-  const provider = limit?.provider === 'claude' || limit?.provider === 'codex' ? limit.provider : undefined;
+  // for a vendor account rotation keeps a setting for (not Gemini CLI or agy).
+  const settings = rotation.state?.settings;
+  const provider = limit && settings && limit.provider in settings ? (limit.provider as keyof typeof settings) : undefined;
   const rotationOn = !!provider && rotation.state?.settings[provider] === true;
   const outUntil = limit ? everyAccountOutUntil(rotation.state?.rows ?? [], vendor, now) : undefined;
   const title = near && !limit ? t('usageLimit.nearTitle') : t('usageLimit.cardTitle');

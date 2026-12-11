@@ -2474,9 +2474,10 @@ export class AgentDetector {
     }
     // Gemini CLI's and agy's limit rows: the same gate, each on its own pane.
     if (!this.shellPromptSinceOwner && this.usageLimitCallbacks.length > 0) {
-      const provider = this.ownsPane('Gemini CLI') ? 'gemini' : this.ownsPane('Antigravity CLI') ? 'agy' : null;
-      const hit = provider === 'gemini' ? this.geminiLimitScanner.feed(clean) : provider === 'agy' ? this.agyLimitScanner.feed(clean) : null;
-      if (provider && hit) for (const cb of this.usageLimitCallbacks) cb({ provider, ...hit });
+      const head = this.ownsPane('Gemini CLI') ? { provider: 'gemini' as const, scanner: this.geminiLimitScanner }
+        : this.ownsPane('Antigravity CLI') ? { provider: 'agy' as const, scanner: this.agyLimitScanner } : null;
+      const hit = head?.scanner.feed(clean);
+      if (head && hit) for (const cb of this.usageLimitCallbacks) cb({ provider: head.provider, ...hit });
     }
     // Codex's own retry row ("Reconnecting... 2/5", "at capacity"): same gate.
     if (!this.shellPromptSinceOwner && this.providerWaitCallbacks.length > 0 &&

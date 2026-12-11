@@ -5,7 +5,7 @@ import {
   notePaneUsageSample,
   paneUsageWindows,
   resetPaneUsageLimitsForTest,
-  setAgyQuotaResetReader,
+  setQuotaResetReader,
   setPaneUsageWindowsListener,
   setUsageLimitResetFiller,
   usageLimitHoldDetail,
@@ -36,7 +36,7 @@ describe('paneUsageLimits', () => {
     setUsageLimitResetFiller(fill);
     const resetsAt = Date.now() + 7_200_000;
     const read = vi.fn(async () => resetsAt);
-    setAgyQuotaResetReader(read);
+    setQuotaResetReader('agy', read);
     notePaneUsageLimit('a1', { ptyId: 'a1', provider: 'agy', detectedAt: Date.now(), source: 'screen' });
     await vi.waitFor(() => expect(fill).toHaveBeenCalledWith('a1', resetsAt), { timeout: 5_000 });
     notePaneUsageLimit('a2', { ptyId: 'a2', provider: 'agy', detectedAt: Date.now(), resetsAt: Date.now() + 60_000, source: 'screen' });

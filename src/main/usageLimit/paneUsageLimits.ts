@@ -19,6 +19,7 @@ import {
   usageLimitHolds,
   type PaneUsageLimit,
   type PaneUsageWindow,
+  type UsageLimitProvider,
 } from '../../shared/usageLimit';
 
 const limits = new Map<string, PaneUsageLimit>();
@@ -59,21 +60,21 @@ function sampleResetAt(ptyId: string): number | null {
     w ? { pct: w.pct, resetsAt: w.resetEpochSec * 1000 } : null));
 }
 
-/** When agy's exhausted quota reopens, as its statusLine quota sensor last recorded it. */
-let agyResetReader: (() => Promise<number | null>) | null = null;
+/** Per provider, when its exhausted quota reopens as a quota sensor last
+ *  recorded it (agy's statusLine sensor). */
+const quotaResetReaders = new Map<UsageLimitProvider, () => Promise<number | null>>();
 
-export function setAgyQuotaResetReader(fn: (() => Promise<number | null>) | null): void {
-  agyResetReader = fn;
+export function setQuotaResetReader(provider: UsageLimitProvider, fn: (() => Promise<number | null>) | null): void {
+  if (fn) quotaResetReaders.set(provider, fn);
+  else quotaResetReaders.delete(provider);
 }
 
 /**
- * An agy limit row that named no reset: the quota sensor's exhausted buckets
- * (agy keeps one machine-wide sign-in, so its record is this pane's account).
+ * A limit row that named no reset, from its provider's quota sensor (agy
+ * keeps one machine-wide sign-in, so its record is this pane's account).
  * Filled only while the same hold still lacks a reset.
  */
-function fillAgyReset(ptyId: string, limit: PaneUsageLimit): void {
-  const read = agyResetReader;
-  if (!read) return;
+function fillFromQuotaSensor(ptyId: string, limit: PaneUsageLimit, read: () => Promise<number | null>): void {
   void read().then((resetsAt) => {
     const current = limits.get(ptyId);
     if (!current || current.detectedAt !== limit.detectedAt || current.resetsAt != null) return;
@@ -83,8 +84,9 @@ function fillAgyReset(ptyId: string, limit: PaneUsageLimit): void {
 
 function maybeFill(ptyId: string): void {
   const limit = limits.get(ptyId);
-  if (limit?.provider === 'agy' && limit.resetsAt == null) {
-    fillAgyReset(ptyId, limit);
+  const sensor = limit && limit.resetsAt == null ? quotaResetReaders.get(limit.provider) : undefined;
+  if (limit && sensor) {
+    fillFromQuotaSensor(ptyId, limit, sensor);
     return;
   }
   if (!limit || limit.provider !== 'claude' || limit.resetsAt != null) return;
@@ -157,6 +159,6 @@ export function resetPaneUsageLimitsForTest(): void {
   paneConfig.clear();
   configWindow.clear();
   fillReset = null;
-  agyResetReader = null;
+  quotaResetReaders.clear();
   onWindows = null;
 }
