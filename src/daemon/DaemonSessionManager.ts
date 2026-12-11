@@ -99,6 +99,20 @@ export function withSecretEnv(env: Record<string, string>, secretEnv: Record<str
   return out;
 }
 
+/** `lastActivity` is stamped on every output pump: kept as a number and formatted once when
+ *  read. It stays an enumerable string property, so spreads, JSON and the state file see the
+ *  same ISO string as before. Returns the stamp. */
+export function trackLastActivity(meta: DaemonSession): () => void {
+  let at = 0;
+  let iso: string | undefined = meta.lastActivity;
+  Object.defineProperty(meta, 'lastActivity', {
+    enumerable: true, configurable: true,
+    get: () => (iso ??= new Date(at).toISOString()),
+    set: (value: string) => { iso = value; },
+  });
+  return () => { at = Date.now(); iso = undefined; };
+}
+
 function stripReservedSuppliedEnv(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
@@ -1189,6 +1203,7 @@ export class DaemonSessionManager extends EventEmitter {
       }
       write(data);
     };
+    const markActivity = trackLastActivity(meta);
     const managed: ManagedSession = {
       meta,
       ptyProcess,
@@ -1205,7 +1220,7 @@ export class DaemonSessionManager extends EventEmitter {
 
     // Forward bridge events to manager-level events
     bridge.on('idle', (payload) => {
-      meta.lastActivity = new Date().toISOString();
+      markActivity();
       this.emit('session:idle', payload);
     });
 
@@ -1307,9 +1322,7 @@ export class DaemonSessionManager extends EventEmitter {
       this.emit('session:title', payload);
     });
 
-    bridge.on('outputActivity', () => {
-      meta.lastActivity = new Date().toISOString();
-    });
+    bridge.on('outputActivity', markActivity);
 
     // The agent's mid-turn state, kept on meta so it is persisted: a daemon
     // that dies mid-turn leaves it set, and the next daemon's recovery reads

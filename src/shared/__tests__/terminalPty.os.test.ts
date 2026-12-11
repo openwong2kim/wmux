@@ -16,7 +16,8 @@ beforeEach(() => {
     constructor(_command: string, _args: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) { wake = callback; return transport; }
   } } as unknown as NativeTerminalCore);
 });
-afterEach(() => vi.unstubAllEnvs());
+// A pump delayed after a small read (COALESCE_MS) runs before the next test resets the mocks.
+afterEach(async () => { vi.unstubAllEnvs(); await new Promise(resolve => setTimeout(resolve, 10)); });
 describe('terminal backend selection and transport contract', () => {
   it('resolves bundled ConPTY outside Electron ASAR', () => {
     expect(bundledConptyPath(path.join('/resources', 'app.asar', 'node_modules', 'node-pty', 'package.json'), 'x64'))
@@ -638,5 +639,129 @@ describe('RustPty output holds on a core that keeps them (transport-holds-v1)', 
     pty.dispose?.();
     pty.hold?.('viewer:a');
     expect(core().hold).not.toHaveBeenCalled();
+  });
+});
+
+describe('RustPty output coalescing (pumps while output streams)', () => {
+  /** A native side that joins every read pending since the last pump, as the core does. */
+  function streamTransport() {
+    const pending: Buffer[] = [];
+    const state = { exited: false };
+    const readChunk = vi.fn((paused: boolean) => {
+      const ended = () => state.exited && !pending.length ? { eof: true, exitCode: 0 } : {};
+      if (paused || !pending.length) return { ...idle, bytesRead: 0, childExited: state.exited, ...ended() };
+      const data = Buffer.concat(pending.splice(0));
+      const chunk = { text: data.toString('latin1'), byteLength: data.length, readBytes: () => data, dispose: vi.fn() };
+      return { ...idle, chunk, bytesRead: data.length, childExited: state.exited, ...ended() };
+    });
+    vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
+      constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
+        wake = callback; return { ...transport, readChunk };
+      }
+    } } as unknown as NativeTerminalCore);
+    /** A read arriving on the native side: queued, then the core's wake. */
+    const arrive = (data: Buffer | string) => { pending.push(Buffer.from(data)); wake(); };
+    const exit = () => { state.exited = true; wake(); };
+    return { readChunk, arrive, exit };
+  }
+  const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+  it('runs the first pump after quiet at once, and a pump that follows a small read on the timer', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await sleep(10); native.readChunk.mockClear();
+    native.arrive('a'); await tick();
+    expect(got).toEqual(['a']);
+    // Within COALESCE_MS of that small read, a new read waits for the timer.
+    native.arrive('b'); native.arrive('c'); await tick(); await tick();
+    expect(got).toEqual(['a']);
+    await sleep(10);
+    expect(got).toEqual(['a', 'bc']);
+    // Quiet again (an empty pump ended the run): the keystroke echo is not delayed.
+    await sleep(10); native.readChunk.mockClear();
+    native.arrive('d'); await tick();
+    expect(got).toEqual(['a', 'bc', 'd']); expect(native.readChunk).toHaveBeenCalledOnce();
+  });
+
+  it('re-pumps at once after a large read', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await sleep(10); native.readChunk.mockClear();
+    native.arrive(Buffer.alloc(8192, 120)); await tick();
+    expect(native.readChunk).toHaveBeenCalledOnce();
+    native.arrive('tail'); await tick();
+    expect(got.at(-1)).toBe('tail');
+  });
+
+  it('keeps every byte, in order, across random read sizes and timings', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    const exited = new Promise<void>(resolve => pty.onExit(() => resolve()));
+    let seed = 7; const random = (n: number) => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed % n; };
+    const sent: string[] = [];
+    for (let n = 0; n < 300; n++) {
+      const size = random(4) === 0 ? 1 + random(9000) : 1 + random(200);
+      const piece = Array.from({ length: size }, (_, i) => String.fromCharCode(33 + ((n * 31 + i) % 90))).join('');
+      sent.push(piece); native.arrive(piece);
+      const pause = random(5);
+      if (pause === 0) await tick(); else if (pause === 1) await sleep(random(6));
+    }
+    native.exit();
+    await exited;
+    expect(got.join('')).toBe(sent.join(''));
+    expect(got.length).toBeLessThan(sent.length);
+  });
+
+  it('an exit behind a delayed pump: every pending byte, then the exit, and no pump after the end', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const events: string[] = [];
+    pty.onData(text => events.push(text)); pty.onExit(() => events.push('exit'));
+    await sleep(10);
+    native.arrive('a'); await tick();
+    // A delayed pump is pending; the core reports the exit while more output waits.
+    // The wake carries no reason, so that pump (at most COALESCE_MS away) reads both.
+    native.arrive('b');
+    native.exit(); await sleep(10);
+    expect(events).toEqual(['a', 'b', 'exit']);
+    const reads = native.readChunk.mock.calls.length;
+    await sleep(10);
+    expect(native.readChunk.mock.calls.length).toBe(reads);
+  });
+
+  it('kill runs a pending delayed pump at once', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await sleep(10);
+    native.arrive('a'); await tick();
+    native.arrive('b'); await tick();
+    expect(got).toEqual(['a']);
+    pty.kill(); await tick();
+    expect(got).toEqual(['a', 'b']); expect(transport.kill).toHaveBeenCalledOnce();
+  });
+
+  it('dispose cancels a pending delayed pump: nothing is read after it', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty; pty.onData(() => undefined);
+    await sleep(10);
+    native.arrive('a'); await tick();
+    native.arrive('b');
+    const reads = native.readChunk.mock.calls.length;
+    pty.dispose?.(); await sleep(10);
+    expect(native.readChunk.mock.calls.length).toBe(reads);
+  });
+
+  it('a delayed pump pending when a hold starts reads nothing and schedules nothing; the release reads at once', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty; const got: string[] = []; pty.onData(text => got.push(text));
+    await sleep(10);
+    native.arrive('a'); await tick();
+    native.arrive('b'); pty.hold?.('viewer:a');
+    await sleep(10);
+    expect(got).toEqual(['a']); expect(native.readChunk.mock.calls.at(-1)).toEqual([true]);
+    const reads = native.readChunk.mock.calls.length;
+    await sleep(10);
+    expect(native.readChunk.mock.calls.length).toBe(reads);
+    pty.release?.('viewer:a'); await tick();
+    expect(got).toEqual(['a', 'b']);
   });
 });
