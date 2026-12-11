@@ -144,6 +144,8 @@ describe('A2A delivery approval gate', () => {
     expect(hint).toMatch(/keeps it and types it once the pane can take it/);
     expect(hint).toMatch(/usage limit waits for the limit to reset/);
     expect(hint).toMatch(/dropped, with no word back, after 24 hours/);
+    expect(hint).toMatch(/It survives an app restart, but not a restart of wmux's background service/);
+    expect(hint).not.toMatch(/nor does it survive an app restart/);
     expect(hint).toMatch(/check the task with a2a_task_query first/);
   });
 
