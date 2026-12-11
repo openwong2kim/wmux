@@ -21,6 +21,7 @@ import { enqueueSnapshotJob, generateSnapshotUnqueued } from '../HeadlessSnapsho
 import type { RingBuffer } from '../RingBuffer';
 import { readRingWithModesAndGeometry } from '../sessionTextReplay';
 import type { OutputModeTracker } from '../util/outputModeTracker';
+import type { XtermWindowsPty } from '../../shared/conptyWindows';
 
 /**
  * Wall-clock budget for the parse, and for the wait for the queue slot. A full
@@ -40,6 +41,8 @@ export interface StreamScreenPane {
   outputModes: Pick<OutputModeTracker, 'preamble'> | null;
   cols: number;
   rows: number;
+  /** The session's ConPTY mode (ManagedSession.windowsPty). */
+  windowsPty?: XtermWindowsPty;
 }
 
 export type StreamScreen =
@@ -73,6 +76,7 @@ export function renderStreamScreen(pane: StreamScreenPane, gone: () => boolean):
       rows,
       initial: replay,
       geometry,
+      windowsPty: pane.windowsPty,
       scrollback: STREAM_SCREEN_SCROLLBACK,
       budgetMs: STREAM_SCREEN_BUDGET_MS,
     });

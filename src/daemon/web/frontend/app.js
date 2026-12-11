@@ -217,6 +217,16 @@
     }).catch(function () { /* the next snapshot asks again */ }).then(function () { inlineImagesCheck = null; });
   }
   /** Apply the switch a snapshot `meta` carries; true when it carried one. */
+  /**
+   * The session's ConPTY mode from a stream meta: set on the viewer before it
+   * resizes, so a taller pane adds blank rows as ConPTY does and as the
+   * daemon's snapshot of the pane does.
+   */
+  function applyWindowsPty(t, m) {
+    if (!t || !m || !m.windowsPty || typeof m.windowsPty !== 'object') return;
+    t.options.windowsPty = m.windowsPty;
+  }
+
   function inlineImagesFromMeta(m) {
     if (!m || typeof m.inlineImages !== 'boolean') return false;
     inlineImagesEnabled = m.inlineImages;
@@ -1589,7 +1599,9 @@
       meta: function (m) {
         if (!m.resize) snapMeta = m;
         var carried = !m.resize && inlineImagesFromMeta(m);
+        applyWindowsPty(term, m);
         ensureTerm(m.cols, m.rows);
+        applyWindowsPty(term, m);
         if (carried) applyInlineImages(inlineImagesEnabled);
       },
       snapshot: function (bytes) {
@@ -1765,6 +1777,7 @@
       meta: function (m) {
         if (!m.resize) snapMeta = m;
         if (!m.resize && inlineImagesFromMeta(m)) applyInlineImages(inlineImagesEnabled);
+        applyWindowsPty(tile.term, m);
         if (tile.term && m.cols && m.rows) tile.term.resize(m.cols, m.rows);
         rescale();
       },

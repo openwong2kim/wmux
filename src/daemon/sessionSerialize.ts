@@ -1,6 +1,7 @@
 import { generateSnapshot } from './HeadlessSnapshot';
 import type { RingBuffer } from './RingBuffer';
 import type { OutputModeTracker } from './util/outputModeTracker';
+import type { XtermWindowsPty } from '../shared/conptyWindows';
 import { readRingWithModesAndGeometry } from './sessionTextReplay';
 
 const MAX_RPC_PAYLOAD_BYTES = 512 * 1024; // base64 ×1.37 + JSON stays < 1 MB
@@ -22,13 +23,14 @@ export async function serializeSession(
     outputModes: Pick<OutputModeTracker, 'preamble'> | null;
     cols: number;
     rows: number;
+    windowsPty?: XtermWindowsPty;
   },
   requestedScrollback: number | undefined,
   log: (line: string) => void,
 ): Promise<SerializeSessionResult> {
   const scrollback = Math.min(typeof requestedScrollback === 'number' ? requestedScrollback : 2000, 10_000);
   const { replay: initial, geometry } = readRingWithModesAndGeometry(session.ringBuffer, session.outputModes);
-  const base = { cols: session.cols, rows: session.rows, initial, geometry };
+  const base = { cols: session.cols, rows: session.rows, initial, geometry, windowsPty: session.windowsPty };
   let outcome = await generateSnapshot({ ...base, scrollback });
   if (outcome.ok && outcome.payload.length > MAX_RPC_PAYLOAD_BYTES) {
     outcome = await generateSnapshot({ ...base, scrollback: 0 });

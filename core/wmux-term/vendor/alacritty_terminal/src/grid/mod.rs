@@ -141,6 +141,11 @@ pub struct Grid<T> {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub narrowing_clipped: bool,
 
+    /// wmux: ConPTY's resize rules (xterm's `windowsPty`): a taller screen
+    /// adds blank rows below and never pulls history down (`grow_lines`).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub conpty_rows: bool,
+
     /// Lines in the grid. Each row holds a list of cells corresponding to the
     /// columns in that row.
     raw: Storage<T>,
@@ -172,6 +177,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             cursor_saved: false,
             narrowing_added: 0,
             narrowing_clipped: false,
+            conpty_rows: false,
             cursor: Cursor::default(),
             lines,
             columns,

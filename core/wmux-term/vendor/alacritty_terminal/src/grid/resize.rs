@@ -103,8 +103,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // (Buffer.ts resize, rows grow). Growing the window takes rows from the
         // top of history and leaves blank rows at its far end; rotating by the
         // rows added brings those blank rows to the bottom instead, so no
-        // history row is lost even at the scrollback cap.
-        if self.cursor.point.line.0 + 1 < self.lines as i32 {
+        // history row is lost even at the scrollback cap. Under ConPTY's rules
+        // xterm never pulls history down (`windowsPty` set), wherever the cursor is.
+        if self.conpty_rows || self.cursor.point.line.0 + 1 < self.lines as i32 {
             self.raw.grow_visible_lines(target);
             self.lines = target;
             self.raw.rotate(-(lines_added as isize));

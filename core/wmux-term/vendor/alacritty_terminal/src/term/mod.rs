@@ -666,6 +666,15 @@ impl<T> Term<T> {
         &self.inactive_grid
     }
 
+    /// wmux: ConPTY's resize rules on the main screen (`Grid::conpty_rows`).
+    pub fn set_conpty_rows(&mut self, on: bool) {
+        if self.mode.contains(TermMode::ALT_SCREEN) {
+            self.inactive_grid.conpty_rows = on;
+        } else {
+            self.grid.conpty_rows = on;
+        }
+    }
+
     /// wmux snapshot access: the scrolling region, end exclusive.
     pub fn scroll_region(&self) -> &Range<Line> {
         &self.scroll_region

@@ -62,6 +62,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         "line-scan-v2".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
+        // `terminal.setConptyRows(on)`: a taller screen resizes by ConPTY's
+        // rules (xterm's `windowsPty`), never pulling history down.
+        "conpty-rows-v1".into(),
         "console-owner-v1".into(),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         "process-table-v1".into(),
@@ -2552,6 +2555,12 @@ impl NativeTerminal {
         Ok(self.resize_grid(cols, rows)?)
     }
 
+    /// See `set_conpty_resize`.
+    #[napi(catch_unwind)]
+    pub fn set_conpty_rows(&mut self, on: bool) -> Result<(), ErrorCode> {
+        Ok(self.set_conpty_resize(on)?)
+    }
+
     #[napi(catch_unwind)]
     pub fn text_snapshot(&mut self, undimmed: bool) -> Result<NativeTextSnapshot, ErrorCode> {
         Ok(self.text_snapshot_rows(undimmed)?)
@@ -2743,6 +2752,18 @@ impl NativeTerminal {
             Ok(())
         });
         self.settle(result)
+    }
+
+    /// The session's PTY is ConPTY: later resizes follow xterm's `windowsPty`
+    /// rules, where a taller main screen adds blank rows instead of pulling
+    /// history down (vendor `Grid::conpty_rows`).
+    pub(crate) fn set_conpty_resize(&mut self, on: bool) -> CallResult<()> {
+        self.usable()?;
+        self.term
+            .as_mut()
+            .ok_or_else(|| CallError::reason("Terminal disposed"))?
+            .set_conpty_rows(on);
+        Ok(())
     }
 
     pub(crate) fn resize_grid(&mut self, cols: u32, rows: u32) -> CallResult<()> {
@@ -5204,6 +5225,23 @@ mod alloc_failure_tests {
     fn text(terminal: &mut NativeTerminal) -> Vec<String> {
         let snapshot = terminal.text_snapshot_rows(false).ok().unwrap();
         snapshot.rows.into_iter().map(|row| row.text).collect()
+    }
+
+    #[test]
+    fn a_taller_screen_under_conpty_rules_keeps_history_and_adds_blank_rows() {
+        // 7 rows on a 4-row screen, cursor on the bottom row: 3 in history.
+        let grown = |conpty: bool| {
+            let mut t = terminal();
+            t.set_conpty_resize(conpty).unwrap();
+            t.feed_xterm_bytes(b"0\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6", 100).unwrap();
+            t.resize_grid(20, 6).unwrap();
+            let grid = t.term.as_ref().unwrap().grid();
+            (grid.history_size(), grid.cursor.point.line.0)
+        };
+        // xterm's default rule: two history rows pulled down, cursor moves down.
+        assert_eq!(grown(false), (1, 5));
+        // windowsPty: history stays, two blank rows below the cursor.
+        assert_eq!(grown(true), (3, 3));
     }
 
     #[test]

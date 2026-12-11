@@ -11208,6 +11208,17 @@ describe('WebTerminalServer', () => {
       expect(metas(text)[0].inlineImages).toBe(false);
     });
 
+    it('stamps the snapshot meta with the session\'s ConPTY mode, so the web viewer resizes under the same rule', async () => {
+      expect((await firstSnapshotMeta()).windowsPty).toBeUndefined();
+      await server.stop();
+      (managed as { windowsPty?: unknown }).windowsPty = { backend: 'conpty', buildNumber: 22621 };
+      try {
+        expect((await firstSnapshotMeta()).windowsPty).toEqual({ backend: 'conpty', buildNumber: 22621 });
+      } finally {
+        delete (managed as { windowsPty?: unknown }).windowsPty;
+      }
+    });
+
     it('omits commandRunning from the snapshot meta when the shell reports no prompt state', async () => {
       primeRing('\x1b[?1003h\x1b[?1006h');
       resumeStates = { s1: {} };
