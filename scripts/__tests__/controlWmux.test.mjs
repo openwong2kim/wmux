@@ -37,6 +37,7 @@ import {
   samePath,
   sameProcess,
   scrubEnv,
+  filterAgentPath,
   signalProcess,
   stopRecordedApp,
   suffixRefusal,
@@ -85,6 +86,44 @@ describe('scrubEnv', () => {
   it('drops the parent pane identity and Claude session, then sets our suffix', () => {
     const env = scrubEnv({ PATH: '/bin', WMUX_PTY_ID: 'p', WMUX_DATA_SUFFIX: '', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' }, '-verify-a');
     expect(env).toEqual({ PATH: '/bin', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+  });
+});
+
+describe('scrubEnv: the owner\'s agent homes', () => {
+  const none = () => false;
+  it('drops HERMES_HOME, HERMES_GIT_BASH_PATH and OPENCLAW_STATE_DIR, whatever their case', () => {
+    const env = scrubEnv({ PATH: '/bin', HERMES_HOME: '/h', HERMES_GIT_BASH_PATH: 'C:\\git\\bash.exe', Openclaw_State_Dir: '/o' }, '-verify-a', { platform: 'linux', exists: none });
+    expect(env).toEqual({ PATH: '/bin', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+  });
+  it('pins CODEX_HOME inside the instance\'s own data dir under its home, never the owner\'s', () => {
+    expect(scrubEnv({ HOME: '/tmp/wq.1', CODEX_HOME: '/Users/me/.codex' }, '-verify-a', { platform: 'darwin', exists: none }).CODEX_HOME)
+      .toBe('/tmp/wq.1/.wmux-verify-a/codex-home');
+    expect(scrubEnv({ USERPROFILE: 'C:\\Users\\t', CODEX_HOME: 'C:\\Users\\me\\.codex' }, '-verify-a', { platform: 'win32', exists: none }).CODEX_HOME)
+      .toBe('C:\\Users\\t\\.wmux-verify-a\\codex-home');
+    // No home to put it under: never the owner's value either.
+    expect(scrubEnv({ CODEX_HOME: '/Users/me/.codex' }, '-verify-a', { platform: 'darwin', exists: none })).not.toHaveProperty('CODEX_HOME');
+  });
+  it('a sandboxed HOME from --env-file moves CODEX_HOME with it', () => {
+    const { env } = launchEnv({ HOME: '/Users/me', CODEX_HOME: '/Users/me/.codex' }, '-verify-a', { HOME: '/tmp/wq.2' });
+    expect(env.CODEX_HOME).toBe(path.posix.join('/tmp/wq.2', '.wmux-verify-a', 'codex-home'));
+  });
+});
+
+describe('filterAgentPath', () => {
+  it('drops POSIX PATH entries holding hermes, openclaw, claude or codex', () => {
+    const bins = new Set(['/Users/me/.local/bin/claude', '/opt/homebrew/bin/codex', '/Users/me/.hermes/bin/hermes', '/usr/local/bin/openclaw']);
+    const exists = (f) => bins.has(f);
+    expect(filterAgentPath('/Users/me/.local/bin:/usr/bin:/opt/homebrew/bin:/Users/me/.hermes/bin:/usr/local/bin:/bin', 'darwin', exists)).toBe('/usr/bin:/bin');
+  });
+  it('drops Windows PATH entries holding an agent as .exe, .cmd or .ps1, and keeps the rest', () => {
+    const bins = new Set(['C:\\Users\\me\\AppData\\Roaming\\npm\\codex.cmd', 'C:\\Users\\me\\.local\\bin\\claude.exe', 'C:\\hermes\\hermes.ps1']);
+    const exists = (f) => bins.has(f);
+    expect(filterAgentPath('C:\\Windows\\system32;C:\\Users\\me\\AppData\\Roaming\\npm;C:\\Users\\me\\.local\\bin;C:\\hermes;C:\\Program Files\\Git\\cmd', 'win32', exists))
+      .toBe('C:\\Windows\\system32;C:\\Program Files\\Git\\cmd');
+  });
+  it('scrubEnv filters PATH under any spelling of its name', () => {
+    const exists = (f) => f === 'C:\\npm\\claude.cmd';
+    expect(scrubEnv({ Path: 'C:\\npm;C:\\Windows' }, '-verify-a', { platform: 'win32', exists }).Path).toBe('C:\\Windows');
   });
 });
 

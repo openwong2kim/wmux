@@ -163,18 +163,56 @@ export function releaseRecordedClaim(dir, { port, pid }, deps) {
   return holder === pid ? `cdp claim ${port}: rewritten meanwhile, left in place` : `cdp claim ${port}: names pid ${holder}, not ${pid}, left in place`;
 }
 
+/** Agent homes the owner's env may point at; an isolated instance must not
+ *  read them (an import from Settings would open the owner's real home). */
+const AGENT_HOME_VARS = new Set(['HERMES_HOME', 'HERMES_GIT_BASH_PATH', 'OPENCLAW_STATE_DIR']);
+/** Agents whose own executable on PATH would run against the owner's real
+ *  profile from inside the instance. */
+const AGENT_EXECUTABLES = ['hermes', 'openclaw', 'claude', 'codex'];
+
+/** Does `dir` hold one of the agents' executables? */
+export function holdsAgentExecutable(dir, platform = process.platform, exists = fs.existsSync) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1', ''] : [''];
+  return AGENT_EXECUTABLES.some((name) => exts.some((ext) => {
+    try { return exists(p.join(dir, name + ext)); } catch { return false; }
+  }));
+}
+
+/** PATH without the directories that hold an agent's executable. */
+export function filterAgentPath(value, platform = process.platform, exists = fs.existsSync) {
+  const sep = platform === 'win32' ? ';' : ':';
+  return value.split(sep).filter((dir) => !dir || !holdsAgentExecutable(dir, platform, exists)).join(sep);
+}
+
+/** CODEX_HOME for an instance: inside its own suffixed data dir under the
+ *  home it runs with, so `stop --purge` takes it away with the rest. Unset,
+ *  a real codex would fall back to the owner's ~/.codex. */
+export function instanceCodexHome(env, suffix, platform = process.platform) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const homeKey = Object.keys(env).find((k) => k.toUpperCase() === (platform === 'win32' ? 'USERPROFILE' : 'HOME'));
+  const home = homeKey ? env[homeKey] : undefined;
+  return home ? p.join(home, `.wmux${suffix}`, 'codex-home') : null;
+}
+
 /**
  * Environment for the launched instance. An agent usually runs INSIDE the
  * owner's wmux, so its env carries that instance's pane identity (WMUX_*) and
  * the parent Claude Code session (CLAUDE*). Inheriting either would make the
  * isolated instance, or agents inside it, talk to / impersonate the real one.
+ * The owner's agent homes go too (Hermes, OpenClaw; Codex is pinned inside
+ * the instance), and PATH loses the directories holding an agent's
+ * executable, so nothing inside runs against the owner's real profiles.
  */
-export function scrubEnv(env, suffix) {
+export function scrubEnv(env, suffix, { platform = process.platform, exists = fs.existsSync } = {}) {
   const out = {};
   for (const [k, v] of Object.entries(env)) {
-    if (/^WMUX_/.test(k) || /^CLAUDE/.test(k)) continue;
-    out[k] = v;
+    const upper = k.toUpperCase();
+    if (/^WMUX_/.test(k) || /^CLAUDE/.test(k) || AGENT_HOME_VARS.has(upper) || upper === 'CODEX_HOME') continue;
+    out[k] = upper === 'PATH' && typeof v === 'string' ? filterAgentPath(v, platform, exists) : v;
   }
+  const codexHome = instanceCodexHome(out, suffix, platform);
+  if (codexHome) out.CODEX_HOME = codexHome;
   out.WMUX_DATA_SUFFIX = suffix;
   // The test harness opt-in (src/main/browser-session/cdpTestOptIn.ts).
   out.WMUX_TEST_CDP_PORT = '1';
@@ -209,6 +247,12 @@ export function launchEnv(baseEnv, suffix, extra = {}) {
       if (existing.toUpperCase() === key.toUpperCase()) delete env[existing];
     }
     env[key] = value;
+  }
+  // A sandboxed HOME from --env-file moves the instance's home: CODEX_HOME
+  // follows it, unless the file names CODEX_HOME itself.
+  if (!Object.keys(extra).some((k) => k.toUpperCase() === 'CODEX_HOME')) {
+    const codexHome = instanceCodexHome(env, suffix);
+    if (codexHome) env.CODEX_HOME = codexHome;
   }
   return { env };
 }
