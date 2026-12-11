@@ -8037,7 +8037,14 @@ export class WebTerminalServer {
     managed: ManagedSession,
     extra: Record<string, unknown> = {},
   ): Record<string, unknown> {
-    return { cols: managed.meta.cols, rows: managed.meta.rows, ...extra };
+    // The session's ConPTY mode rides every meta, so the viewer resizes under
+    // the same rule as the daemon's snapshot of this pane.
+    return {
+      cols: managed.meta.cols,
+      rows: managed.meta.rows,
+      ...(managed.windowsPty ? { windowsPty: managed.windowsPty } : {}),
+      ...extra,
+    };
   }
 
   /**

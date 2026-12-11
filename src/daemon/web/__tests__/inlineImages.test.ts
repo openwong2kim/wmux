@@ -81,6 +81,8 @@ describe('web client inline images', () => {
     // /api/config is asked only when a meta predates it, never on open.
     expect(app).toContain('if (!m.resize && inlineImagesFromMeta(m)) applyInlineImages(inlineImagesEnabled);');
     expect(app).toContain('var carried = !m.resize && inlineImagesFromMeta(m);');
+    // The session's ConPTY mode is set on each viewer before a meta resizes it.
+    expect(app.match(/applyWindowsPty\((term|tile\.term), m\);/g)?.length).toBe(3);
     expect(app).toContain('if (carried) applyInlineImages(inlineImagesEnabled);');
     expect(app.match(/if \(!snapMeta \|\| typeof snapMeta\.inlineImages !== 'boolean'\) refreshInlineImages\(\);/g)?.length).toBe(2);
     expect(app).not.toMatch(/open: function \(\) \{[^}]*refreshInlineImages/);
