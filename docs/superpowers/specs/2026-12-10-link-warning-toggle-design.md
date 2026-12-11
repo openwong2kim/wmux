@@ -12,6 +12,9 @@ stop seeing it, from the popup itself or from Settings.
 - Settings has two toggles, both on by default:
   - **Warn before opening links** (local terminals)
   - **Warn before opening links from remote machines** (remote mirror terminals)
+- "Remote" means wmux's remote machine panes only. Output from ssh, WSL or
+  docker inside a local terminal is indistinguishable from local output, so it
+  counts as local, and the setting descriptions say so.
 - "Don't show again" turns off only the toggle for the kind of link clicked.
   Dismissing a local popup never silences remote warnings.
 
@@ -26,6 +29,9 @@ stop seeing it, from the popup itself or from Settings.
   toggles: left click only, `normalizeOsc8Uri` (http/https only, no
   credentials, invisible characters stripped), and the loopback refusal for
   remote links. The toggles skip the question, nothing else.
+- The loopback refusal matches names and IP literals, including trailing-dot
+  names and IPv4-mapped or IPv4-compatible IPv6 forms. A DNS name that resolves
+  to 127.0.0.1 is not caught.
 - The dialog shows the same normalized string that gets opened.
 - Follows `DESIGN.md`.
 
@@ -44,13 +50,20 @@ stop seeing it, from the popup itself or from Settings.
 
   ```
   Open this link?
-  https://example.com/path
   This link could be dangerous.
+
+  example.com
+  https://example.com/path
 
   [ ] Don't show again
                        [Cancel]  [Open]
   ```
 
+- The host sits on its own emphasized line and wraps in full, so a long
+  address cannot hide the real domain.
+- **Open** ignores clicks for 400 ms after the dialog appears, without looking
+  disabled, so the second click of a double-click cannot confirm. Cancel,
+  Escape and the backdrop work at once.
 - "Don't show again" takes effect only when the user chooses **Open**.
   Cancel, Escape, or closing the dialog changes no setting.
 - Two boolean settings in `uiSlice`, persisted the same way as
