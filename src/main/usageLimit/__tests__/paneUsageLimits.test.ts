@@ -5,6 +5,7 @@ import {
   notePaneUsageSample,
   paneUsageWindows,
   resetPaneUsageLimitsForTest,
+  setQuotaResetReader,
   setPaneUsageWindowsListener,
   setUsageLimitResetFiller,
   usageLimitHoldDetail,
@@ -20,6 +21,28 @@ describe('paneUsageLimits', () => {
     expect(usageLimitHoldDetail('p1', now)).toMatch(/usage limit; held until it resets at .* \(in 1h\)/);
     expect(usageLimitHoldDetail('p1', now + 3_600_000 + 60_000)).toBeNull();
     expect(usageLimitHoldDetail('other', now)).toBeNull();
+  });
+
+  it.each(['gemini', 'agy'] as const)('holds a %s pane for the delivery gate until a dismiss clears it', (provider) => {
+    const now = Date.now();
+    notePaneUsageLimit('p1', { ptyId: 'p1', provider, detectedAt: now, resetsAt: now + 3_600_000, source: 'screen' });
+    expect(usageLimitHoldDetail('p1', now)).toMatch(new RegExp(`hit its ${provider} usage limit; held until`));
+    notePaneUsageLimit('p1', null); // the daemon's dismiss
+    expect(usageLimitHoldDetail('p1', now)).toBeNull();
+  });
+
+  it("fills an agy pane's unknown reset from its quota sensor, and leaves a known one", async () => {
+    const fill = vi.fn();
+    setUsageLimitResetFiller(fill);
+    const resetsAt = Date.now() + 7_200_000;
+    const read = vi.fn(async () => resetsAt);
+    setQuotaResetReader('agy', read);
+    notePaneUsageLimit('a1', { ptyId: 'a1', provider: 'agy', detectedAt: Date.now(), source: 'screen' });
+    await vi.waitFor(() => expect(fill).toHaveBeenCalledWith('a1', resetsAt), { timeout: 5_000 });
+    notePaneUsageLimit('a2', { ptyId: 'a2', provider: 'agy', detectedAt: Date.now(), resetsAt: Date.now() + 60_000, source: 'screen' });
+    notePaneUsageLimit('g1', { ptyId: 'g1', provider: 'gemini', detectedAt: Date.now(), source: 'screen' });
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("fills a Claude pane's unknown reset from its own exhausted statusline window", () => {

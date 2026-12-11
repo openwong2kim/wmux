@@ -268,6 +268,50 @@ describe('AgentDetector', () => {
       expect(cb.mock.calls[0][0]).toMatchObject({ provider: 'codex' });
       expect(cb.mock.calls[1][0].resetsAt).toBeGreaterThan(Date.now() + 7_000_000);
     });
+
+    it('reports Gemini CLI\'s limit dialog with the reset from the row under it, and only on a Gemini pane', () => {
+      const det = new AgentDetector();
+      const cb = vi.fn();
+      det.onUsageLimit(cb);
+      det.feed('│ Usage limit reached for gemini-2.5-pro.          │\n│ Access resets at 2:00 PM.                        │\n');
+      expect(cb).not.toHaveBeenCalled(); // no Gemini gate yet: someone else's text
+
+      det.feed('│ >   Type your message or @path/to/file                        │\n');
+      det.feed('│ We are currently experiencing high demand for gemini-2.5-pro. │\n');
+      expect(cb).not.toHaveBeenCalled(); // capacity, not a usage limit
+      det.feed('│ Usage limit reached for gemini-2.5-pro.          │\n│ Access resets at 2:00 PM.                        │\n');
+      expect(cb).toHaveBeenCalledTimes(2);
+      expect(cb.mock.calls[0][0]).toEqual({ provider: 'gemini', message: 'Usage limit reached for gemini-2.5-pro.' });
+      expect(cb.mock.calls[1][0]).toMatchObject({ provider: 'gemini', message: 'Usage limit reached for gemini-2.5-pro.' });
+      expect(new Date(cb.mock.calls[1][0].resetsAt).getHours()).toBe(14);
+      // Answered with Stop: the error row it leaves is a limit too.
+      det.feed('✕ [API Error: You have exhausted your daily quota on this model.]\n');
+      expect(cb).toHaveBeenCalledTimes(3);
+      expect(cb.mock.calls[2][0]).toMatchObject({ provider: 'gemini' });
+    });
+
+    it('reports agy\'s quota refusal only on an agy pane', () => {
+      const det = new AgentDetector();
+      const cb = vi.fn();
+      det.onUsageLimit(cb);
+      det.feed('You have exhausted your quota on this model. Your quota will reset after 2h.\n');
+      expect(cb).not.toHaveBeenCalled(); // no agy gate yet
+
+      det.feed('  ▄▀▀▄        Antigravity CLI 1.2.13\n');
+      det.feed('You have exhausted your quota on this model. Your quota will reset after 2h.\n');
+      expect(cb).toHaveBeenCalledTimes(1);
+      expect(cb.mock.calls[0][0]).toMatchObject({ provider: 'agy' });
+      expect(cb.mock.calls[0][0].resetsAt).toBeGreaterThan(Date.now() + 7_000_000);
+    });
+
+    it('does not report a Gemini row on an agy pane', () => {
+      const det = new AgentDetector();
+      const cb = vi.fn();
+      det.onUsageLimit(cb);
+      det.feed('  ▄▀▀▄        Antigravity CLI 1.2.13\n');
+      det.feed('Usage limit reached for gemini-2.5-pro.\n');
+      expect(cb).not.toHaveBeenCalled();
+    });
   });
 
   describe('provider-wait rows', () => {

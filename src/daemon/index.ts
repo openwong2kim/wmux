@@ -7223,12 +7223,12 @@ function registerRpcHandlers(
     return leases.release({ name: params['name'], ptyId, rev: params['rev'], force: params['force'] });
   });
   pipeServer.onRpc(LEASE_RPC.list, async (params) => leases.list(params['name']));
-  sessionManager.on('session:usageLimit', (payload: { sessionId: string; event: { provider: 'codex'; resetsAt?: number; message?: string } }) => {
-    // Only while Codex itself is the pane's verified agent: the detector's gate
-    // outlives the process, and a shell printing the same row (cat, a paste)
-    // after Codex exited is not a limit.
+  sessionManager.on('session:usageLimit', (payload: { sessionId: string; event: { provider: 'codex' | 'gemini' | 'agy'; resetsAt?: number; message?: string } }) => {
+    // Only while that agent itself (Codex, Gemini CLI, agy) is the pane's
+    // verified agent: the detector's gate outlives the process, and a shell
+    // printing the same row (cat, a paste) after it exited is not a limit.
     const state = readDaemonAgentState(payload.sessionId);
-    if (state.agentName !== 'Codex CLI' || !state.agentVerified) return;
+    if (!state.agentName || agentDisplayToSlug(state.agentName) !== payload.event.provider || !state.agentVerified) return;
     usageLimits?.noteScreenLimit(payload.sessionId, payload.event.provider, payload.event);
   });
   sessionManager.on('session:inputSubmitted', (payload: { sessionId: string }) => usageLimits?.noteSubmitted(payload.sessionId));

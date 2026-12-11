@@ -9,7 +9,7 @@
 // normal shell output. False positives are worse than missed detections.
 
 import { CRITICAL_PATTERNS, matchesCriticalPattern } from '../../shared/criticalPatterns';
-import { CodexUsageLimitLineScanner } from '../../shared/usageLimit';
+import { CodexUsageLimitLineScanner, UsageLimitHeadScanner, isAgyUsageLimitLine, isGeminiUsageLimitLine } from '../../shared/usageLimit';
 import { CodexProviderWaitScanner, type ProviderWait } from '../../shared/providerWait';
 import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
@@ -105,7 +105,7 @@ type CriticalEventCallback = (event: CriticalEvent) => void;
 /** A usage-limit row on screen (shared/usageLimit). An update repeats the
  *  detection with the reset time a wrapped following row supplied. */
 export interface UsageLimitLineEvent {
-  provider: 'codex';
+  provider: 'codex' | 'gemini' | 'agy';
   resetsAt?: number;
   message?: string;
 }
@@ -1440,6 +1440,8 @@ export class AgentDetector {
   // drawn since: the next seed drops it unless its profile has approvalReady.
   private approvalEvidenceRetired = false;
   private codexLimitScanner = new CodexUsageLimitLineScanner();
+  private geminiLimitScanner = new UsageLimitHeadScanner(isGeminiUsageLimitLine);
+  private agyLimitScanner = new UsageLimitHeadScanner(isAgyUsageLimitLine);
   private lineBuffer = '';
   /** Incomplete OSC 133 boundary, bounded to a short shell payload. */
   private shellBoundaryBuffer = '';
@@ -1858,6 +1860,8 @@ export class AgentDetector {
     this.approvalEmittedInFeed = false;
     this.frameTail = null;
     this.codexLimitScanner = new CodexUsageLimitLineScanner();
+    this.geminiLimitScanner = new UsageLimitHeadScanner(isGeminiUsageLimitLine);
+    this.agyLimitScanner = new UsageLimitHeadScanner(isAgyUsageLimitLine);
     this.endProviderWait();
   }
 
@@ -2083,7 +2087,15 @@ export class AgentDetector {
     const codexLimit = !this.shellPromptSinceOwner
       && (this.usageLimitCallbacks.length > 0 || this.providerWaitCallbacks.length > 0)
       && (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')));
-    return codexLimit || this.gateOpensWithoutText();
+    // So are Gemini CLI's and agy's limit rows (the reset can sit on a row no hint names).
+    const otherLimit = !this.shellPromptSinceOwner && this.usageLimitCallbacks.length > 0
+      && (this.ownsPane('Gemini CLI') || this.ownsPane('Antigravity CLI'));
+    return codexLimit || otherLimit || this.gateOpensWithoutText();
+  }
+
+  /** The pane's owner is `agent`: the last one seen, or the only gate open before any. */
+  private ownsPane(agent: string): boolean {
+    return this.lastAgent === agent || (this.lastAgent === null && this.activeAgents.has(agent));
   }
 
   /**
@@ -2459,6 +2471,13 @@ export class AgentDetector {
       (this.lastAgent === 'Codex CLI' || (this.lastAgent === null && this.activeAgents.has('Codex CLI')))) {
       const hit = this.codexLimitScanner.feed(clean);
       if (hit) for (const cb of this.usageLimitCallbacks) cb({ provider: 'codex', ...hit });
+    }
+    // Gemini CLI's and agy's limit rows: the same gate, each on its own pane.
+    if (!this.shellPromptSinceOwner && this.usageLimitCallbacks.length > 0) {
+      const head = this.ownsPane('Gemini CLI') ? { provider: 'gemini' as const, scanner: this.geminiLimitScanner }
+        : this.ownsPane('Antigravity CLI') ? { provider: 'agy' as const, scanner: this.agyLimitScanner } : null;
+      const hit = head?.scanner.feed(clean);
+      if (head && hit) for (const cb of this.usageLimitCallbacks) cb({ provider: head.provider, ...hit });
     }
     // Codex's own retry row ("Reconnecting... 2/5", "at capacity"): same gate.
     if (!this.shellPromptSinceOwner && this.providerWaitCallbacks.length > 0 &&

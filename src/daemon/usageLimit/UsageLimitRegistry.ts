@@ -4,10 +4,10 @@
 // usage-limit resume scheduler), MIT License, Copyright (c) 2026 Nick
 //
 // A pane enters the registry when its agent hits a provider usage limit (the
-// Claude Code StopFailure hook, or a Codex limit row on screen). While the hold
-// lasts (shared/usageLimit `usageLimitHolds`), every automatic writer — the
-// session prompt scheduler, the channel wake worker, main's gated delivery —
-// leaves the pane alone. Once the reset passes, a pane explicitly armed with
+// Claude Code StopFailure hook, or a Codex, Gemini CLI or agy limit row on
+// screen). While the hold lasts (shared/usageLimit `usageLimitHolds`), every
+// automatic writer — the session prompt scheduler, the channel wake worker,
+// main's gated delivery — leaves the pane alone. Once the reset passes, a pane explicitly armed with
 // `autoResume: true` gets one continue message; nothing is ever sent otherwise.
 
 import type { AgentSlug } from '../../shared/agentIdentity';

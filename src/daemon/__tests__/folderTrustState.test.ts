@@ -635,6 +635,27 @@ describe('folderTrustRefusal', () => {
       '[folder-trust] refused wake nudge on pane pty-2: folder-trust unknown (muted)',
     ]);
   });
+
+  it("refuses a writer that presses Enter at Gemini CLI's usage-limit dialog, and not once it is answered", async () => {
+    // As its OverageMenuDialog snapshot draws it (google-gemini/gemini-cli@3b93d2ad): an Enter picks the `●` choice.
+    const dialog = [
+      '╭──────────────────────────────────────────────────╮',
+      '│ Usage limit reached for gemini-2.5-pro.          │',
+      '│ Access resets at 2:00 PM.                        │',
+      '│ /model to switch models.                         │',
+      '│                                                  │',
+      '│ ● 1. Switch to gemini-2.5-flash                  │',
+      '│   2. Stop                                        │',
+      '╰──────────────────────────────────────────────────╯',
+    ];
+    const log = (): void => undefined;
+    const held = (s: FolderTrustSession) => ({ getSession: () => s });
+    const up = held(session(frame(dialog), 120, 40));
+    expect(await folderTrustRefusal(up, 'pty-1', 'usage-limit continue', { refuseUnknown: true, refuseDialog: true, log })).toBe('dialog');
+    const answered = [...dialog.slice(0, 4), '', '│ >   Type your message or @path/to/file │'];
+    const gone = held(session(frame(answered), 120, 40));
+    expect(await folderTrustRefusal(gone, 'pty-1', 'usage-limit continue', { refuseUnknown: true, refuseDialog: true, log })).toBeNull();
+  });
 });
 
 describe("the daemon's writers and their folder-trust policy", () => {

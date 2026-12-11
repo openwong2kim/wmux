@@ -6,6 +6,7 @@ import type {
   ProviderQuota,
   QuotaWindow,
 } from '../../shared/tokenUsage/quotaTypes';
+import { exhaustedWindowResetAt } from '../../shared/usageLimit';
 import {
   classifyAgyStatusLine,
   installAgyQuotaSensor,
@@ -263,7 +264,9 @@ export async function readAgyQuota(deps: AgyAdapterDeps = {}): Promise<ProviderQ
     const remaining = bucket.remaining_fraction;
     const usedPct =
       typeof remaining === 'number' && Number.isFinite(remaining)
-        ? Math.max(0, Math.min(100, Math.round((1 - remaining) * 100)))
+        // 100 only for a bucket that is used up: one with any quota left
+        // reads at most 99, so it never counts as exhausted (a pane's reset).
+        ? Math.max(0, Math.min(remaining > 0 ? 99 : 100, Math.round((1 - remaining) * 100)))
         : null;
 
     let resetAtMs: number | null = null;
@@ -311,4 +314,15 @@ export async function readAgyQuota(deps: AgyAdapterDeps = {}): Promise<ProviderQ
       : null,
     message: null,
   };
+}
+
+/**
+ * When agy can work again by its statusLine sensor: the latest reset among the
+ * buckets it recorded as used up, or null (no sensor data, none used up, or no
+ * reset recorded). A pane held at an agy limit row that named no reset reads it.
+ */
+export async function readAgyExhaustedResetAt(deps: AgyAdapterDeps = {}): Promise<number | null> {
+  const quota = await readAgyQuota(deps);
+  if (quota.status !== 'ok') return null;
+  return exhaustedWindowResetAt(quota.windows.map((w) => (w.usedPct == null ? null : { pct: w.usedPct, resetsAt: w.resetAtMs })));
 }

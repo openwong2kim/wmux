@@ -11,7 +11,7 @@
 // gate and the renderer for display. Sending a continue message after the reset
 // is opt-in only — `autoResume` is never true unless someone set it.
 
-export type UsageLimitProvider = 'claude' | 'codex';
+export type UsageLimitProvider = 'claude' | 'codex' | 'gemini' | 'agy';
 
 /** One held pane. Plain data: crosses daemon → main → renderer unchanged. */
 export interface PaneUsageLimit {
@@ -156,6 +156,48 @@ const CLAUDE_LIMIT_LINE_MAX = 200;
  * rows and `>` a quote, so an agent quoting the text must not hold its pane.
  */
 const CODEX_LIMIT_HEAD = /^\s*■\s*You['’]ve hit your usage limit\b/i;
+/**
+ * Gemini CLI's usage-limit dialog (google-gemini/gemini-cli@3b93d2ad,
+ * packages/cli/src/ui/hooks/useQuotaAndFallback.ts:165 and :167):
+ * "Usage limit reached for ${usageLimitReachedModel}." then, when the API sent
+ * a retry delay, "Access resets at ${getResetTimeMessage(...)}." on the next
+ * row (a clock with a short zone name, useQuotaAndFallback.ts:377-386). The
+ * model is a model id or "all Pro models" (useQuotaAndFallback.ts:108).
+ * ProQuotaDialog draws it in a round border (ProQuotaDialog.tsx:144), so rows
+ * are unboxed first (`│ Usage limit reached for gemini-2.5-pro. │` in
+ * components/__snapshots__/OverageMenuDialog.test.tsx.snap, the same text).
+ * The row must BE the notice: Gemini's own replies lead with `✦`, so a reply
+ * quoting it does not match. Its capacity dialog ("We are currently
+ * experiencing high demand for …") is a transient wait, not a usage limit.
+ */
+const GEMINI_LIMIT_HEAD = /^Usage limit reached for (?:all Pro models|[\w.-]+)\.$/;
+/**
+ * The error row Gemini CLI keeps once that dialog is answered with Stop (or
+ * when no dialog is shown): the error drawn after `✕ `
+ * (components/messages/ErrorMessage.tsx:16) as "[API Error: <message>]"
+ * (packages/core/src/utils/errorParsing.ts:43, :54 and :72), the message of a
+ * daily cap being "You have exhausted your daily quota on this model."
+ * (packages/core/src/utils/googleQuotaErrors.ts:352). The Enter that picked
+ * Stop released the dialog's hold; this row holds the pane again.
+ */
+const GEMINI_LIMIT_ERROR = /^✕\s*\[API Error: You have exhausted your daily quota\b/;
+/**
+ * agy's quota refusal, "You have exhausted your quota on this model."
+ * (google-antigravity/antigravity-cli@65aa749f, CHANGELOG.md:311; agy's source
+ * is not public, so this release note is the only wording on record). The
+ * Google API's own text can follow it with "Your quota will reset after
+ * 19h14m47s." (google-gemini/gemini-cli@3b93d2ad,
+ * packages/core/src/utils/googleErrors.test.ts:373). An error glyph or an
+ * "Error:" may lead the row; a `>` quote may not.
+ */
+const AGY_LIMIT_HEAD = /^(?:[^\w\s>]\s*)?(?:Error:\s*)?You have exhausted your quota on this model\b/i;
+/** A head row is a short notice, never a paragraph that mentions one. */
+const LIMIT_HEAD_MAX = 200;
+
+/** A row without its box frame (`│ … │`), trimmed. */
+function unboxRow(line: string): string {
+  return line.trim().replace(/^[│┃║]\s?/, '').replace(/\s?[│┃║]$/, '').trim();
+}
 
 /** Strip control characters, collapse whitespace, clip. */
 export function clipLimitMessage(value: unknown): string | undefined {
@@ -197,6 +239,33 @@ export function isClaudeUsageLimitText(text: string): boolean {
 /** True when a cleaned Codex output line opens its usage-limit message. Anchored at the row start. */
 export function isCodexUsageLimitLine(line: string): boolean {
   return CODEX_LIMIT_HEAD.test(line);
+}
+
+/** True when a cleaned Gemini CLI row is its usage-limit notice (box frame allowed) or its daily-quota error row. */
+export function isGeminiUsageLimitLine(line: string): boolean {
+  const row = unboxRow(line);
+  return row.length <= LIMIT_HEAD_MAX && (GEMINI_LIMIT_HEAD.test(row) || GEMINI_LIMIT_ERROR.test(row));
+}
+
+/** True when a cleaned agy row opens its quota refusal. Anchored at the row start. */
+export function isAgyUsageLimitLine(line: string): boolean {
+  const row = unboxRow(line);
+  return row.length <= LIMIT_HEAD_MAX && AGY_LIMIT_HEAD.test(row);
+}
+
+/** A selection row of Gemini CLI's dialogs: `●` marks the highlighted choice
+ *  (components/shared/BaseSelectionList.tsx:184). */
+const GEMINI_SELECTED_CHOICE = /^●\s*\d{1,2}\.\s+\S/;
+
+/**
+ * Gemini CLI's usage-limit dialog is the live screen: its notice row with a
+ * highlighted choice under it. An Enter pressed there picks that choice (the
+ * first is "Switch to <fallback model>"), so an automated writer must wait.
+ */
+export function geminiUsageLimitDialogOnScreen(rows: readonly string[]): boolean {
+  const tail = rows.slice(-60).map(unboxRow);
+  const head = tail.findIndex((row) => GEMINI_LIMIT_HEAD.test(row));
+  return head >= 0 && tail.slice(head + 1).some((row) => GEMINI_SELECTED_CHOICE.test(row));
 }
 
 const MONTHS: Record<string, number> = {
@@ -261,13 +330,22 @@ function epochOfWallClock(w: WallClock, timeZone: string | null, now: number): n
  * The reset instant a provider's limit text names, or null. Understands
  * "resets 3pm (Asia/Seoul)", "resets Oct 7, 9:30am", "reset at 3pm",
  * "try again at 3:05 PM", "try again at Oct 5th, 2026 3:05 PM",
- * "try again in 2 hours 13 minutes", and the old "|<epoch seconds>" suffix.
+ * "try again in 2 hours 13 minutes", "reset after 19h14m47s", and the old
+ * "|<epoch seconds>" suffix.
  * A time with no date is the next such time after `now` in the named zone
  * (the viewer's local zone when none is named or the name is unknown).
  */
 export function parseUsageLimitReset(text: string, now: number): number | null {
   const epoch = /\|\s*(\d{10})\b/.exec(text);
   if (epoch) return Number(epoch[1]) * 1000;
+
+  // The Google API's "Your quota will reset after 19h14m47s." (agy).
+  const after = /\breset\s+after\s+(?=\d)(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i.exec(text);
+  if (after) {
+    const [, d, h, m, sec] = after;
+    const ms = Math.round((Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(m ?? 0) * 60 + Number(sec ?? 0)) * 1000);
+    if (ms > 0) return now + ms;
+  }
 
   const rel = /\b(?:try again|resets?)\s+in\s+(\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m)\b(?:\s*(?:,|and)?\s*\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m)\b)*)/i.exec(text);
   if (rel) {
@@ -339,6 +417,38 @@ export function claudeUsageLimitFromStopFailure(
   const resetsAt = parseUsageLimitReset(notice, now);
   const message = clipLimitMessage(notice);
   return { ...(resetsAt != null ? { resetsAt } : {}), ...(message ? { message } : {}) };
+}
+
+/**
+ * Gemini CLI and agy screen rows: a head row (`isHead`), and the reset a
+ * following row may carry (Gemini prints "Access resets at …" on the row
+ * after its notice). The message is the head row alone, so a redraw of the
+ * dialog reads the same text and a cleared hold is not taken up again.
+ */
+export class UsageLimitHeadScanner {
+  private pending: { text: string; message?: string; rowsLeft: number } | null = null;
+
+  constructor(private readonly isHead: (line: string) => boolean, private readonly now: () => number = Date.now) {}
+
+  feed(line: string): { resetsAt?: number; message?: string } | null {
+    const row = unboxRow(line);
+    if (this.isHead(line)) {
+      const resetsAt = parseUsageLimitReset(row, this.now());
+      const message = clipLimitMessage(row);
+      this.pending = resetsAt == null ? { text: row, ...(message ? { message } : {}), rowsLeft: 3 } : null;
+      return { ...(resetsAt != null ? { resetsAt } : {}), ...(message ? { message } : {}) };
+    }
+    if (!this.pending) return null;
+    const text = `${this.pending.text} ${row}`;
+    const resetsAt = parseUsageLimitReset(text, this.now());
+    if (resetsAt != null) {
+      const { message } = this.pending;
+      this.pending = null;
+      return { resetsAt, ...(message ? { message } : {}) };
+    }
+    this.pending = --this.pending.rowsLeft > 0 ? { ...this.pending, text } : null;
+    return null;
+  }
 }
 
 /**
