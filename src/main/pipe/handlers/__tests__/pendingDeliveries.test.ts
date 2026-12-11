@@ -13,12 +13,14 @@ import {
   PendingDeliveries,
   withdrawStoredDeliveries,
   type PendingDelivery,
+  type PendingDeliveryDaemon,
   type PendingTaskState,
 } from '../pendingDeliveries';
+import type { HeldDeliveryIdentity, HeldDeliveryListEntry, HeldDeliveryListResult, HeldDeliveryRecord } from '../../../../shared/heldDelivery';
 import { deliberateSleep } from '../../../../test-utils/waitFor';
 
-function harness(opts: { result?: GatedSubmitResult; state?: PendingTaskState; submit?: (entry: PendingDelivery) => Promise<GatedSubmitResult> } = {}) {
-  let t = 1_000_000;
+function harness(opts: { result?: GatedSubmitResult; state?: PendingTaskState; submit?: (entry: PendingDelivery) => Promise<GatedSubmitResult>; held?: PendingDeliveryDaemon; t?: number } = {}) {
+  let t = opts.t ?? 1_000_000;
   const typed: string[] = [];
   const logs: string[] = [];
   let timers = 0;
@@ -42,6 +44,7 @@ function harness(opts: { result?: GatedSubmitResult; state?: PendingTaskState; s
       return { cancel: () => { timers--; } };
     },
     setOnce: (fn, ms) => { once.push({ fn, ms }); },
+    ...(opts.held ? { held: opts.held } : {}),
   });
   const entry = (taskId: string, ptyId = 'pty-1', text = `text ${taskId}`): PendingDelivery => ({
     taskId, ptyId, text, agent: 'claude', opts: { senderTaskIds: [taskId] }, agentName: 'Claude Code', incarnationId: 'inc-1', sessionStartAt: null, storedAt: t, reason: 'gate_unavailable',
@@ -402,5 +405,242 @@ describe('PendingDeliveries', () => {
     await h.queue.sweep();
     await h.queue.sweep();
     expect(h.timers()).toBe(0);
+  });
+});
+
+/** The daemon's copy, in memory: what survives an app restart (a new queue). */
+function fakeDaemon() {
+  const copies = new Map<string, HeldDeliveryRecord & { attemptedAt?: number }>();
+  const calls: string[] = [];
+  const d = {
+    copies,
+    calls,
+    identity: 'same' as HeldDeliveryIdentity,
+    /** `unknown-method`: an older daemon; `timeout`: a put that never answers in time (but was kept). */
+    mode: 'ok' as 'ok' | 'unknown-method' | 'timeout' | 'refuse',
+    failRemove: false,
+    failList: 0,
+    api: {
+      put: async (rec) => {
+        calls.push(`put ${rec.id}`);
+        if (d.mode === 'unknown-method') return { ok: false, reason: 'unavailable' };
+        if (d.mode === 'refuse') return { ok: false, reason: 'identity-unknown' };
+        copies.set(rec.id, { ...rec, ...(copies.get(rec.id)?.attemptedAt !== undefined ? { attemptedAt: copies.get(rec.id)?.attemptedAt } : {}) });
+        if (d.mode === 'timeout') throw new Error('timeout');
+        return { ok: true };
+      },
+      attempt: async (id) => {
+        calls.push(`attempt ${id}`);
+        const c = copies.get(id);
+        if (!c) return { ok: false, reason: 'unknown-id' };
+        c.attemptedAt = 1;
+        return { ok: true };
+      },
+      settle: async (id) => {
+        calls.push(`settle ${id}`);
+        const c = copies.get(id);
+        if (!c) return { ok: false, reason: 'unknown-id' };
+        delete c.attemptedAt;
+        return { ok: true };
+      },
+      remove: async (id) => {
+        calls.push(`remove ${id}`);
+        if (d.failRemove) throw new Error('timeout');
+        copies.delete(id);
+      },
+      list: async (): Promise<HeldDeliveryListResult> => {
+        if (d.failList > 0) {
+          d.failList--;
+          throw new Error('timeout');
+        }
+        return d.listNow();
+      },
+    } satisfies PendingDeliveryDaemon,
+    listNow: (): HeldDeliveryListResult => ({ ok: true as const, entries: [...copies.values()].map((c): HeldDeliveryListEntry => ({ ...c, identity: d.identity })) }),
+  };
+  return d;
+}
+
+/** Let the daemon calls a store or a typed entry starts settle. */
+const settle = () => deliberateSleep(0, 'the daemon calls run after the awaited step, as fire-and-forget promises');
+
+describe('PendingDeliveries with the daemon\'s copy', () => {
+  it('a delivery held before an app restart is taken back and typed exactly once', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    expect(d.copies.size).toBe(1);
+    // The app restarts: a new queue, the same daemon.
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    expect(after.queue.size).toBe(1);
+    expect(after.once.map((o) => o.ms)).toEqual([PENDING_FIRST_RETRY_MS]);
+    await after.queue.retry('pty-1');
+    await after.queue.retry('pty-1');
+    await settle();
+    expect(after.typed).toEqual(['text t1']);
+    expect(d.copies.size).toBe(0);
+    const id = [...d.calls][0].split(' ')[1];
+    expect(d.calls).toEqual([`put ${id}`, `attempt ${id}`, `remove ${id}`]);
+  });
+
+  it('a delivery whose paste had started when the app stopped is never typed again', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api, submit: () => new Promise<GatedSubmitResult>(() => undefined) });
+    before.queue.store(before.entry('t1'));
+    void before.queue.retry('pty-1');
+    await vi.waitFor(() => expect([...d.copies.values()][0]?.attemptedAt).toBeDefined(), { timeout: 5_000 });
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    await settle();
+    expect(after.queue.size).toBe(0);
+    expect(d.copies.size).toBe(0);
+    expect(after.logs.at(-1)).toContain('it was being typed when the app stopped and was never confirmed; not typed');
+  });
+
+  it('a refusal that wrote nothing clears the paste mark, so the delivery comes back after a restart', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api, result: { ok: false, reason: 'user_typing', detail: 'typing' } });
+    before.queue.store(before.entry('t1'));
+    await before.queue.retry('pty-1');
+    await settle();
+    expect([...d.copies.values()][0].attemptedAt).toBeUndefined();
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    expect(after.queue.size).toBe(1);
+  });
+
+  it('drops what expired while the app was closed', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    const after = harness({ held: d.api, t: 1_000_000 + PENDING_DELIVERY_TTL_MS });
+    await after.queue.restoreFromDaemon();
+    await settle();
+    expect(after.queue.size).toBe(0);
+    expect(d.copies.size).toBe(0);
+  });
+
+  it.each(['changed', 'gone', 'unknown'] as const)('drops a copy whose pane agent reads %s, never typing it', async (identity) => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    d.identity = identity;
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    await after.queue.sweep();
+    await settle();
+    expect(after.typed).toEqual([]);
+    expect(d.copies.size).toBe(0);
+    expect(after.logs.at(-1)).toContain(`(${identity}); not typed`);
+  });
+
+  it('a taken-back delivery whose pane stays gone past the grace, or whose task ended, is dropped with its copy', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    before.queue.store(before.entry('t2', 'pty-2'));
+    await settle();
+    const after = harness({ held: d.api, state: 'pane gone' });
+    await after.queue.restoreFromDaemon();
+    await after.queue.retry('pty-1');
+    after.advance(PENDING_TASK_ROW_GRACE_MS);
+    await after.queue.retry('pty-1');
+    after.live.state = 'ended';
+    await after.queue.retry('pty-2');
+    await settle();
+    expect(after.typed).toEqual([]);
+    expect(after.queue.size).toBe(0);
+    expect(d.copies.size).toBe(0);
+  });
+
+  it('a copy given up past the cap leaves the daemon too', async () => {
+    const d = fakeDaemon();
+    const h = harness({ held: d.api });
+    for (let i = 0; i <= PENDING_PER_TASK_CAP; i++) h.queue.store(h.entry('t1', 'pty-1', `text ${i}`));
+    await settle();
+    expect(h.queue.size).toBe(PENDING_PER_TASK_CAP);
+    expect(d.copies.size).toBe(PENDING_PER_TASK_CAP);
+  });
+
+  it('with a daemon that predates the copies, a delivery is kept in memory only, typed with no mark', async () => {
+    const d = fakeDaemon();
+    d.mode = 'unknown-method';
+    const h = harness({ held: d.api });
+    h.queue.store(h.entry('t1'));
+    await settle();
+    expect(h.logs.at(-1)).toContain('in memory only (unavailable): an app restart loses it');
+    await h.queue.retry('pty-1');
+    await settle();
+    expect(h.typed).toEqual(['text t1']);
+    expect(d.calls.filter((c) => !c.startsWith('put'))).toEqual([]);
+  });
+
+  it('a put with no answer still marks each paste first', async () => {
+    const d = fakeDaemon();
+    d.mode = 'timeout';
+    const h = harness({ held: d.api });
+    h.queue.store(h.entry('t1'));
+    await h.queue.retry('pty-1');
+    await settle();
+    expect(h.typed).toEqual(['text t1']);
+    expect(d.calls.map((c) => c.split(' ')[0])).toEqual(['put', 'attempt', 'remove']);
+  });
+
+  it('a reconnect takes nothing back: copies this app no longer keeps are removed, entries the daemon lost are dropped', async () => {
+    const d = fakeDaemon();
+    const h = harness({ held: d.api });
+    await h.queue.restoreFromDaemon();
+    h.queue.store(h.entry('t1'));
+    await settle();
+    // A copy this app never kept (its remove was lost).
+    d.copies.set('stray', { ...h.entry('t9'), id: 'stray' } as HeldDeliveryRecord);
+    await h.queue.restoreFromDaemon();
+    await settle();
+    expect(d.copies.has('stray')).toBe(false);
+    expect(h.queue.size).toBe(1);
+    // The daemon was started again: its copies are gone.
+    d.copies.clear();
+    await h.queue.restoreFromDaemon();
+    expect(h.queue.size).toBe(0);
+    expect(h.logs.at(-1)).toContain('no longer kept by the daemon');
+  });
+
+  it('a copy the daemon refused to take again, whose remove was lost, is still marked before its paste and never typed after a restart', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    d.mode = 'refuse';
+    d.failRemove = true;
+    before.queue.store(before.entry('t1'));
+    await settle();
+    await before.queue.retry('pty-1');
+    await settle();
+    expect(before.typed).toEqual(['text t1']);
+    expect(d.calls.map((c) => c.split(' ')[0])).toEqual(['put', 'put', 'remove', 'attempt', 'remove']);
+    d.failRemove = false;
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    await after.queue.sweep();
+    expect(after.typed).toEqual([]);
+    expect(after.queue.size).toBe(0);
+  });
+
+  it('a first read that fails is tried again until one answers', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    d.failList = 1;
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    expect(after.queue.size).toBe(0);
+    expect(after.once).toHaveLength(1);
+    after.once[0].fn();
+    await vi.waitFor(() => expect(after.queue.size).toBe(1), { timeout: 5_000 });
   });
 });

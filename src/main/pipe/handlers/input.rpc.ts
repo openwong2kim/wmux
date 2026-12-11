@@ -77,12 +77,13 @@ import {
   type TaskOwnerLane,
 } from '../../workspace/ptyOwnership';
 import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
-import { findWorkspaceIdForPty } from './hooks.rpc';
+import { findWorkspaceIdForPty, STALE_TRUST_MS } from './hooks.rpc';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { reclaimedWorkerOfPane, reclaimedWorkerWorkspaces } from '../../factory/workerReclaim';
 import { paneLaunchedSandboxed } from '../../factory/workerSlots';
 import { deliverySendSender } from './deliverySenders';
-import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, type PendingDelivery, type PendingTaskState } from './pendingDeliveries';
+import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, type PendingDelivery, type PendingDeliveryDaemon, type PendingTaskState } from './pendingDeliveries';
+import { A2A_HELD_RPC, HELD_RPC_TIMEOUT_MS, type HeldDeliveryCount, type HeldDeliveryListResult, type HeldDeliveryMarkResult, type HeldDeliveryPutResult } from '../../../shared/heldDelivery';
 import { eventBus } from '../../events/EventBus';
 import { isRemoteTaskId } from '../../../shared/a2aRemote';
 import { taskSignedIn } from '../../factory/wakeTaint';
@@ -1736,6 +1737,8 @@ export interface InputRpcDeps {
   paneAgent?: (ptyId: string) => Promise<string | null>;
   /** Injected in tests; defaults to a notification in the task workspace. */
   ownerLaneNotice?: (taskWorkspaceId: string) => void;
+  /** Called with the held counts each time what is stored changes (the held chips). */
+  onHeldChange?: (counts: HeldDeliveryCount[]) => void;
   /** Injected in tests; defaults to the main log. */
   log?: (line: string) => void;
   /** Injected in tests; defaults to the pane's usage-limit hold. */
@@ -1782,6 +1785,11 @@ export function registerInputRpc(
   retryPendingDeliveries: (ptyId: string) => Promise<void>;
   /** The pane's agent process ended: its stored deliveries are dropped. */
   agentEnded: (ptyId: string) => void;
+  /** Read the daemon's held copies (on each daemon connect): the first read
+   *  takes back what an app restart would have lost. */
+  restoreHeldDeliveries: () => Promise<void>;
+  /** How many deliveries wait, per pane and task. */
+  heldCounts: () => HeldDeliveryCount[];
 } {
   const ledgerOf = deps.getLedger ?? getTaskLedger;
   const reclaimedOf = deps.reclaimedWorkerWorkspaces ?? ((botId: string, owner: string): string[] => reclaimedWorkerWorkspaces(botId, owner));
@@ -3495,6 +3503,48 @@ export function registerInputRpc(
     }
   };
 
+  // The daemon's copy of each stored delivery (shared/heldDelivery.ts). A
+  // daemon that is not connected or predates the methods keeps none: the
+  // entry stays in memory only. A call with no answer throws (it may have
+  // been kept).
+  const heldCall = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
+    const dc = getDaemonClient?.();
+    if (!dc?.isConnected) return null;
+    try {
+      return await dc.rpc(method, params, { timeoutMs: HELD_RPC_TIMEOUT_MS });
+    } catch (err) {
+      if (err instanceof Error && /Unknown method|not connected/.test(err.message)) return null;
+      throw err;
+    }
+  };
+  const answered = <T extends { ok: boolean }>(res: unknown): T | null =>
+    res && typeof res === 'object' && typeof (res as { ok?: unknown }).ok === 'boolean' ? (res as T) : null;
+  const held: PendingDeliveryDaemon | undefined = getDaemonClient ? {
+    put: async (rec) => answered<HeldDeliveryPutResult>(await heldCall(A2A_HELD_RPC.put, { ...rec })) ?? { ok: false, reason: 'unavailable' },
+    attempt: async (id) => answered<HeldDeliveryMarkResult>(await heldCall(A2A_HELD_RPC.attempt, { id })) ?? { ok: false, reason: 'unavailable' },
+    settle: async (id, reason, opts) => answered<HeldDeliveryMarkResult>(await heldCall(A2A_HELD_RPC.settle, { id, reason, opts: { ...opts } })) ?? { ok: false, reason: 'unavailable' },
+    remove: async (id) => {
+      if (!answered(await heldCall(A2A_HELD_RPC.remove, { id }))) throw new Error('held deliveries: remove not answered');
+    },
+    list: async (cursor) => {
+      const res = answered<HeldDeliveryListResult>(await heldCall(A2A_HELD_RPC.list, cursor === undefined ? {} : { cursor }));
+      if (!res?.ok) throw new Error('held deliveries: list not answered');
+      return res;
+    },
+  } : undefined;
+  /** A delivery taken back after an app restart goes only into a pane its
+   *  task pins. `no` only when a fresh copy of the window names another pane;
+   *  a stale copy or a miss (a pane not pushed yet) is `unknown`. */
+  const pinnedPane = (entry: PendingDelivery): 'yes' | 'no' | 'unknown' => {
+    const pin = entry.pin;
+    if (!pin || pin.ptyIds.includes(entry.ptyId)) return 'yes';
+    if (pin.paneIds.length === 0) return 'no';
+    const seen = getWorkspaceMirror().peekPaneForPty(entry.ptyId);
+    if (!seen?.paneId) return 'unknown';
+    if (pin.paneIds.includes(seen.paneId)) return 'yes';
+    return seen.ageMs < STALE_TRUST_MS ? 'no' : 'unknown';
+  };
+
   let pendingCheckSeq = 0;
   const pending = new PendingDeliveries({
     // At retry: the sender check names the task only when the send had a
@@ -3510,6 +3560,9 @@ export function registerInputRpc(
         detail: 'delivery: the agent the stored text was meant for is no longer the one in the pane',
       };
       if (agentRestarted(entry)) return agentChanged;
+      const pinned = pinnedPane(entry);
+      if (pinned === 'no') return agentChanged;
+      if (pinned === 'unknown') return { ok: false, reason: 'gate_unavailable', detail: 'delivery: the pane the task pins could not be confirmed yet; nothing was written' };
       const guardKey = `pending-delivery:${++pendingCheckSeq}`;
       // The retry's own deadline: it holds the pane's delivery lock, so a
       // task read that never answers ends there (as unreadable) and lets the
@@ -3569,6 +3622,8 @@ export function registerInputRpc(
     log: logLine,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.pendingSetOnce ? { setOnce: deps.pendingSetOnce } : {}),
+    ...(held ? { held } : {}),
+    onChange: () => deps.onHeldChange?.(pending.counts()),
   });
   (deps.subscribeAgentStops ?? subscribeAgentStops)((ptyId) => void pending.retry(ptyId, 'stop'));
   // An agent just started has no turn end yet: a delivery stored while it
@@ -3680,6 +3735,8 @@ export function registerInputRpc(
       unsentPaste.delete(ptyId);
       pending.dropPane(ptyId, 'agent changed');
     },
+    restoreHeldDeliveries: () => pending.restoreFromDaemon(),
+    heldCounts: () => pending.counts(),
   };
 }
 

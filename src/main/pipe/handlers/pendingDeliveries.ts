@@ -9,8 +9,11 @@
 // gate each time. Everything a send checks is checked again then: the owner
 // lane, read fresh from the daemon's task rows; a person typing; an approval.
 // The task itself is stored in the daemon from the start, so the receiver can
-// read it at any time with a2a_task_query. The queue lives in main's memory
-// only: an app restart loses it.
+// read it at any time with a2a_task_query. The queue lives in main's memory;
+// with `deps.held` the daemon keeps a copy of each entry too
+// (shared/heldDelivery.ts), so an app restart takes back the ones whose pane
+// still runs the same agent process. Without the daemon (or with one that
+// cannot stamp the pane's agent) an entry is kept in memory only.
 //
 // Bounds, after the remote held units (a2aRemote/held.ts): at most
 // PER_TASK_CAP entries per task and pane, PER_PANE_CAP per pane and TOTAL_CAP
@@ -18,30 +21,34 @@
 // none of its own there, the new one is not stored (never another sender's).
 // Each entry is dropped PENDING_DELIVERY_TTL_MS after it was stored.
 
+import { randomUUID } from 'node:crypto';
 import type { GatedSubmitOptions, GatedSubmitRefusal, GatedSubmitResult } from '../../../shared/ptyMessageDelivery';
-import { A2A_REMOTE_BODY_MAX } from '../../../shared/a2aRemote';
+import {
+  PENDING_DELIVERY_TTL_MS,
+  PENDING_FIRST_RETRY_MS,
+  PENDING_PER_PANE_CAP,
+  PENDING_PER_TASK_CAP,
+  PENDING_SWEEP_MS,
+  PENDING_TASK_ROW_GRACE_MS,
+  PENDING_TOTAL_CAP,
+  type HeldDeliveryCount,
+  type HeldDeliveryListEntry,
+  type HeldDeliveryListResult,
+  type HeldDeliveryMarkResult,
+  type HeldDeliveryPutResult,
+  type HeldDeliveryRecord,
+} from '../../../shared/heldDelivery';
 
-/** How long a stored delivery waits before it is dropped. */
-export const PENDING_DELIVERY_TTL_MS = 24 * 60 * 60 * 1000;
-/** Stored deliveries per task and pane. */
-export const PENDING_PER_TASK_CAP = 4;
-/** Stored deliveries per pane. */
-export const PENDING_PER_PANE_CAP = 8;
-/** Stored deliveries in all. */
-export const PENDING_TOTAL_CAP = 64;
-/** The longest text kept, in UTF-16 units: the remote A2A body cap. A local
- *  delivery is usually a one-line nudge; anything longer is not kept. */
-export const PENDING_TEXT_MAX = A2A_REMOTE_BODY_MAX;
-/** How often stored deliveries are retried while any are kept. */
-export const PENDING_SWEEP_MS = 60_000;
-/** One early try per stored delivery, this long after it was stored: by then
- *  the send that stored it has returned (a new task's row exists) and an
- *  agent still being attributed has usually been named. */
-export const PENDING_FIRST_RETRY_MS = 5_000;
-/** A task the daemon does not list yet may still be being written (a new
- *  task's row lands after its delivery), and a pane may read as ownerless
- *  while the window reloads: either counts only after this long. */
-export const PENDING_TASK_ROW_GRACE_MS = 60_000;
+export {
+  PENDING_DELIVERY_TTL_MS,
+  PENDING_FIRST_RETRY_MS,
+  PENDING_PER_PANE_CAP,
+  PENDING_PER_TASK_CAP,
+  PENDING_SWEEP_MS,
+  PENDING_TASK_ROW_GRACE_MS,
+  PENDING_TEXT_MAX,
+  PENDING_TOTAL_CAP,
+} from '../../../shared/heldDelivery';
 
 export interface PendingDelivery {
   /** The daemon task the text belongs to. */
@@ -63,12 +70,34 @@ export interface PendingDelivery {
   reason: GatedSubmitRefusal['reason'];
   /** When the pane first read as gone, while that lasts. */
   goneSince?: number;
+  /** Its id in the daemon's copy; set when it is stored. */
+  id?: string;
+  /** Whether the daemon keeps a copy: `unknown` after a put that did not
+   *  answer (it may have one). Absent while the first put runs. */
+  persisted?: 'yes' | 'no' | 'unknown';
+  /** The daemon put running for it, if any. */
+  persisting?: Promise<void>;
+  /** Taken back after an app restart: the panes its task pins, which it is
+   *  typed into only. */
+  pin?: { paneIds: string[]; ptyIds: string[] };
+}
+
+/** The daemon's copy of the stored deliveries (input.rpc wires it). `put`
+ *  resolves `{ ok: false }` when the daemon cannot keep it (not connected, an
+ *  older daemon, no stamp for the pane's agent) and throws when the answer is
+ *  unknown (a timeout). */
+export interface PendingDeliveryDaemon {
+  put: (rec: HeldDeliveryRecord) => Promise<HeldDeliveryPutResult>;
+  attempt: (id: string) => Promise<HeldDeliveryMarkResult>;
+  settle: (id: string, reason: string, opts: GatedSubmitOptions) => Promise<HeldDeliveryMarkResult>;
+  remove: (id: string) => Promise<void>;
+  list: (cursor?: number) => Promise<HeldDeliveryListResult>;
 }
 
 /** What started a retry, named in the log line of a delivery it typed. */
 export type PendingRetryTrigger = 'naming' | '+5s' | 'stop' | 'sweep' | 'queued' | 'call';
 
-export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn';
+export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'no longer kept by the daemon';
 
 /**
  * A stored delivery's task now: `ended` = listed in an ended state;
@@ -104,7 +133,14 @@ export interface PendingDeliveryDeps {
   setTimer?: (fn: () => void, ms: number) => { cancel: () => void };
   /** Runs `fn` once after `ms` (the early try). */
   setOnce?: (fn: () => void, ms: number) => void;
+  /** The daemon's copy; without it the queue is memory-only. */
+  held?: PendingDeliveryDaemon;
+  /** Called after what is stored changed (the held chips). */
+  onChange?: () => void;
 }
+
+/** Waits before the first daemon read after a start is tried again. */
+const RESTORE_RETRY_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000];
 
 const defaultOnce = (fn: () => void, ms: number): void => {
   setTimeout(fn, ms).unref?.();
@@ -136,6 +172,14 @@ export class PendingDeliveries {
   private readonly earlyWaiting = new Set<string>();
   private timer: { cancel: () => void } | null = null;
   private readonly now: () => number;
+  /** A daemon list has been read since this app started (restoreFromDaemon). */
+  private restored = false;
+  /** The restore running now, shared by a call made meanwhile. */
+  private restoring: Promise<void> | null = null;
+  /** Failed first reads so far: each is tried again, a little later, a few times. */
+  private restoreFailures = 0;
+  /** Copies the daemon may still keep whose remove did not go through. */
+  private readonly owedRemoves = new Set<string>();
 
   constructor(private readonly deps: PendingDeliveryDeps) {
     this.now = deps.now ?? Date.now;
@@ -162,6 +206,7 @@ export class PendingDeliveries {
         delete rest.keepContext;
         prior.opts = rest;
       }
+      this.persist(prior);
       return true;
     }
     const own = this.entries.filter((e) => e.taskId === entry.taskId);
@@ -185,13 +230,184 @@ export class PendingDeliveries {
       return false;
     }
     for (const e of giveUp) this.drop(e, 'cap');
+    entry.id ??= randomUUID();
     this.entries.push(entry);
     this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)}; it is typed when the pane can take it`);
+    this.arm(entry);
+    this.persist(entry);
+    this.deps.onChange?.();
+    return true;
+  }
+
+  /** The sweep timer and the entry's early try. */
+  private arm(entry: PendingDelivery): void {
     this.timer ??= (this.deps.setTimer ?? defaultTimer)(() => void this.sweep(), PENDING_SWEEP_MS);
     (this.deps.setOnce ?? defaultOnce)(() => {
       if (this.entries.includes(entry)) void this.retry(entry.ptyId, '+5s');
     }, PENDING_FIRST_RETRY_MS);
-    return true;
+  }
+
+  /** Ask the daemon to keep (or re-stamp) a copy of `entry`, after any put
+   *  already running for it. */
+  private persist(entry: PendingDelivery): void {
+    const held = this.deps.held;
+    if (!held || !entry.id) return;
+    const id = entry.id;
+    const again = entry.persisted !== undefined || entry.persisting !== undefined;
+    entry.persisting = (entry.persisting ?? Promise.resolve()).then(async () => {
+      if (!this.entries.includes(entry)) return;
+      let res: HeldDeliveryPutResult;
+      try {
+        res = await held.put(recordOf(entry, id));
+      } catch (err) {
+        // No answer: the daemon may keep it, so every paste is marked first.
+        entry.persisted = 'unknown';
+        this.deps.log(`[delivery] could not confirm the daemon keeps stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)} (${err instanceof Error ? err.message : String(err)}); it is marked before each try`);
+        return;
+      }
+      if (res.ok) {
+        entry.persisted = 'yes';
+      } else if (again && entry.persisted !== 'no') {
+        // Its earlier copy goes; until the daemon says it has none, each
+        // paste is still marked first (the remove may not land).
+        this.removeCopy(id);
+        entry.persisted = 'unknown';
+        this.deps.log(`[delivery] the daemon did not take stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)} again (${res.reason}); its copy is removed`);
+      } else {
+        entry.persisted = 'no';
+        this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)} in memory only (${res.reason}): an app restart loses it`);
+      }
+      // Typed or dropped while the put ran: its copy goes too.
+      if (!this.entries.includes(entry) && entry.persisted !== 'no') this.removeCopy(id);
+    });
+  }
+
+  private removeCopy(id: string): void {
+    const held = this.deps.held;
+    if (!held) return;
+    held.remove(id).then(() => { this.owedRemoves.delete(id); }, () => { this.owedRemoves.add(id); });
+  }
+
+  /** Mark a paste of `entry` as starting, in the daemon's copy. False when
+   *  that could not be marked: the pass is skipped, so an app that stops
+   *  mid-paste never types it again. */
+  private async markAttempt(entry: PendingDelivery): Promise<boolean> {
+    const held = this.deps.held;
+    if (!held || !entry.id) return true;
+    await entry.persisting;
+    if (entry.persisted === 'no') return true;
+    const res = await held.attempt(entry.id).catch(() => null);
+    if (res?.ok) return true;
+    if (res?.reason === 'unknown-id') {
+      // The daemon holds no copy: nothing can type it after a restart.
+      entry.persisted = 'no';
+      return true;
+    }
+    this.deps.log(`[delivery] could not mark stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)} as being typed${res ? ` (${res.reason})` : ''}; tried again later`);
+    return false;
+  }
+
+  /** How many deliveries wait, per pane and task. */
+  counts(): HeldDeliveryCount[] {
+    const by = new Map<string, HeldDeliveryCount>();
+    for (const e of this.entries) {
+      const key = `${e.ptyId}\u0000${e.taskId}`;
+      const c = by.get(key);
+      if (c) c.count++;
+      else by.set(key, { ptyId: e.ptyId, taskId: e.taskId, count: 1 });
+    }
+    return [...by.values()];
+  }
+
+  /**
+   * Read the daemon's copies (on each daemon connect). The first read since
+   * this app started takes back each copy whose pane still runs the same
+   * agent process and that no paste had started on; every other copy is
+   * removed, never typed. A later read (a reconnect) takes nothing back: a
+   * copy this app no longer keeps is removed, and an entry the daemon no
+   * longer keeps (it was started again) is dropped.
+   */
+  restoreFromDaemon(): Promise<void> {
+    if (!this.deps.held) return Promise.resolve();
+    this.restoring ??= this.restoreOnce().finally(() => { this.restoring = null; });
+    return this.restoring;
+  }
+
+  private async restoreOnce(): Promise<void> {
+    const held = this.deps.held;
+    if (!held) return;
+    for (const id of [...this.owedRemoves]) {
+      // eslint-disable-next-line no-await-in-loop -- one at a time, before the list
+      await held.remove(id).then(() => { this.owedRemoves.delete(id); }, () => undefined);
+    }
+    const known = new Set(this.entries.filter((e) => e.persisted === 'yes' && e.id).map((e) => e.id));
+    const listed: HeldDeliveryListEntry[] = [];
+    try {
+      let cursor: number | undefined;
+      do {
+        // eslint-disable-next-line no-await-in-loop -- pages in order
+        const page = await held.list(cursor);
+        if (!page || page.ok !== true || !Array.isArray(page.entries)) return;
+        listed.push(...page.entries);
+        cursor = typeof page.next === 'number' && page.next > (cursor ?? 0) ? page.next : undefined;
+      } while (cursor !== undefined);
+    } catch (err) {
+      this.deps.log(`[delivery] could not read the daemon's held deliveries (${err instanceof Error ? err.message : String(err)})`);
+      // The first read after a start is what brings held deliveries back: it
+      // is tried again a few times rather than waiting for a reconnect.
+      if (!this.restored && this.restoreFailures < RESTORE_RETRY_MS.length) {
+        const wait = RESTORE_RETRY_MS[this.restoreFailures++];
+        (this.deps.setOnce ?? defaultOnce)(() => { if (!this.restored) void this.restoreFromDaemon(); }, wait);
+      }
+      return;
+    }
+    const first = !this.restored;
+    this.restored = true;
+    const listedIds = new Set(listed.map((l) => l.id));
+    for (const e of this.entries.filter((x) => x.id && known.has(x.id) && !listedIds.has(x.id))) this.drop(e, 'no longer kept by the daemon');
+    const now = this.now();
+    let taken = 0;
+    for (const l of listed) {
+      if (this.entries.some((e) => e.id === l.id)) continue;
+      const what = `held task ${JSON.stringify(l.taskId)} for pane ${JSON.stringify(l.ptyId)}`;
+      const why = !first
+        ? 'this app no longer keeps it'
+        : this.entries.some((e) => e.taskId === l.taskId && e.ptyId === l.ptyId && e.text === l.text)
+          ? 'the same text is already stored again'
+        : l.attemptedAt !== undefined
+          ? 'it was being typed when the app stopped and was never confirmed'
+          : l.identity !== 'same'
+            ? `the pane's agent is not the one it was held for (${l.identity})`
+            : now - l.storedAt >= PENDING_DELIVERY_TTL_MS
+              ? 'expired'
+              : null;
+      if (why) {
+        this.removeCopy(l.id);
+        this.deps.log(`[delivery] removed ${what}: ${why}; not typed`);
+        continue;
+      }
+      const entry: PendingDelivery = {
+        taskId: l.taskId,
+        ptyId: l.ptyId,
+        text: l.text,
+        agent: l.agent,
+        opts: { ...l.opts },
+        agentName: l.agentName,
+        incarnationId: l.incarnationId,
+        sessionStartAt: l.sessionStartAt,
+        storedAt: l.storedAt,
+        reason: l.reason as GatedSubmitRefusal['reason'],
+        id: l.id,
+        persisted: 'yes',
+        ...(l.pin ? { pin: { paneIds: [...l.pin.paneIds], ptyIds: [...l.pin.ptyIds] } } : {}),
+      };
+      this.entries.push(entry);
+      this.arm(entry);
+      taken++;
+      this.deps.log(`[delivery] took back ${what} after an app restart; it is typed when the pane can take it`);
+    }
+    if (taken > 0) this.entries.sort((a, b) => a.storedAt - b.storedAt);
+    this.deps.onChange?.();
   }
 
   /** Is `entry` still kept (not typed, dropped or withdrawn)? */
@@ -242,6 +458,7 @@ export class PendingDeliveries {
         return;
       }
       if (state !== 'open') return;
+      if (this.deps.held && (!(await this.markAttempt(entry)) || !this.entries.includes(entry))) return;
       const result = await this.deps.submit(entry).catch((err: unknown): GatedSubmitResult => ({
         ok: false,
         reason: 'write_failed',
@@ -276,6 +493,11 @@ export class PendingDeliveries {
           delete rest.keepContext;
           entry.opts = rest;
         }
+        // Nothing was pasted: the daemon's copy may be tried again.
+        if (this.deps.held && entry.id && entry.persisted !== 'no') {
+          const id = entry.id;
+          void this.deps.held.settle(id, entry.reason, entry.opts).catch(() => undefined);
+        }
       }
     } finally {
       this.busy.delete(ptyId);
@@ -304,10 +526,42 @@ export class PendingDeliveries {
   }
 
   private remove(entry: PendingDelivery): void {
+    if (!this.entries.includes(entry)) return;
     this.entries = this.entries.filter((e) => e !== entry);
+    // Its daemon copy goes too, once any put for it has answered.
+    if (this.deps.held && entry.id) {
+      const id = entry.id;
+      void (entry.persisting ?? Promise.resolve()).then(() => {
+        if (entry.persisted !== undefined && entry.persisted !== 'no') this.removeCopy(id);
+      });
+    }
+    this.deps.onChange?.();
     if (this.entries.length === 0 && this.timer) {
       this.timer.cancel();
       this.timer = null;
     }
   }
+}
+
+/** The daemon's record of `entry`. */
+function recordOf(entry: PendingDelivery, id: string): HeldDeliveryRecord {
+  return {
+    id,
+    taskId: entry.taskId,
+    ptyId: entry.ptyId,
+    text: entry.text,
+    agent: entry.agent,
+    opts: {
+      ...(entry.opts.newTask ? { newTask: true } : {}),
+      ...(entry.opts.keepContext ? { keepContext: entry.opts.keepContext } : {}),
+      ...(entry.opts.taskId ? { taskId: entry.opts.taskId } : {}),
+      ...(entry.opts.pane ? { pane: entry.opts.pane } : {}),
+      ...(entry.opts.senderTaskIds ? { senderTaskIds: entry.opts.senderTaskIds } : {}),
+    },
+    agentName: entry.agentName,
+    incarnationId: entry.incarnationId,
+    sessionStartAt: entry.sessionStartAt,
+    storedAt: entry.storedAt,
+    reason: entry.reason,
+  };
 }
