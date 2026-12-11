@@ -35,7 +35,6 @@ export const ja = {
   'roster.unstashAction': 'レイアウトに戻す',
   'roster.recoverAction': '戻して復旧',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'キャンセル',
   'common.undo': '元に戻す',
 
   // Pane
@@ -686,15 +685,6 @@ export const ja = {
   'plugin.staleGate.message': 'Claude Code プラグインが古く、すべてのツール呼び出しで権限確認を強制しています。wmux を更新してもプラグインは更新されません。プラグインを更新してください。',
   'plugin.staleGate.copy': 'コマンドをコピー',
   'plugin.staleGate.copied': 'コマンドをコピーしました。ターミナルで実行し、Claude セッションを再起動してください。',
-  'settings.linkWarning': "リンクを開く前に警告する",
-  'settings.linkWarningDesc': "表示テキストでアドレスが隠れる可能性のあるターミナルリンクを開く前に確認します。ローカルターミナル内の ssh も含みます。",
-  'settings.remoteLinkWarning': "リモートマシンのリンクを開く前に警告する",
-  'settings.remoteLinkWarningDesc': "wmux のリモートマシンのペインだけが対象です。ローカルターミナル内の ssh はローカル扱いです。",
-  'linkWarning.title': "このリンクを開きますか？",
-  'linkWarning.body': "このリンクは危険な可能性があります。",
-  'linkWarning.dontShowAgainLocal': "ローカルターミナルでは今後表示しない",
-  'linkWarning.dontShowAgainRemote': "リモートマシンのペインでは今後表示しない",
-  'linkWarning.open': "開く",
   'settings.plainDragSelect': "アプリがマウスを使っていてもドラッグでテキストを選択",
   'settings.plainDragSelectDesc': "Codex のようにマウスを使うアプリでも、そのままドラッグするとテキストを選択します。クリックはこれまでどおりアプリに届きます。ドラッグをアプリに送るには、Shift（macOS）または Alt（Windows、Linux）を押しながらドラッグします。",
   'pcRail.notChecked': "未確認",

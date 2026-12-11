@@ -35,7 +35,6 @@ export const vi = {
   'roster.unstashAction': 'Đưa trở lại bố cục',
   'roster.recoverAction': 'Đưa về và khôi phục',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Hủy',
   'common.undo': 'Hoàn tác',
 
   // Pane
@@ -628,15 +627,6 @@ export const vi = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd của khung đã rời khỏi ranh giới worktree của tác vụ: {cwd}',
   'workspace.departed': 'đã rời',
-  'settings.linkWarning': "Cảnh báo trước khi mở liên kết",
-  'settings.linkWarningDesc': "Hỏi trước khi mở liên kết trong terminal mà phần chữ có thể che địa chỉ thật. Bao gồm cả ssh trong terminal cục bộ.",
-  'settings.remoteLinkWarning': "Cảnh báo trước khi mở liên kết từ máy từ xa",
-  'settings.remoteLinkWarningDesc': "Chỉ áp dụng cho các khung máy từ xa của wmux. ssh trong terminal cục bộ được tính là cục bộ.",
-  'linkWarning.title': "Mở liên kết này?",
-  'linkWarning.body': "Liên kết này có thể nguy hiểm.",
-  'linkWarning.dontShowAgainLocal': "Không hiển thị lại cho terminal cục bộ",
-  'linkWarning.dontShowAgainRemote': "Không hiển thị lại cho khung máy từ xa",
-  'linkWarning.open': "Mở",
   'settings.plainDragSelect': "Kéo để chọn văn bản, kể cả khi ứng dụng dùng chuột",
   'settings.plainDragSelectDesc': "Kéo thông thường sẽ chọn văn bản ngay cả trong ứng dụng dùng chuột như Codex; cú nhấp vẫn được gửi tới ứng dụng. Giữ Shift (macOS) hoặc Alt (Windows, Linux) khi kéo để gửi thao tác kéo tới ứng dụng.",
   'pcRail.notChecked': "Chưa kiểm tra",

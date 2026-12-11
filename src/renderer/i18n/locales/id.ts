@@ -35,7 +35,6 @@ export const id = {
   'roster.unstashAction': 'Kembalikan ke tata letak',
   'roster.recoverAction': 'Kembalikan dan pulihkan',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Batal',
   'common.undo': 'Urungkan',
 
   // Pane
@@ -633,15 +632,6 @@ export const id = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd panel keluar dari batas worktree tugas: {cwd}',
   'workspace.departed': 'keluar',
-  'settings.linkWarning': "Peringatkan sebelum membuka tautan",
-  'settings.linkWarningDesc': "Tanyakan sebelum membuka tautan terminal yang teksnya dapat menyembunyikan alamatnya. Termasuk ssh di dalam terminal lokal.",
-  'settings.remoteLinkWarning': "Peringatkan sebelum membuka tautan dari mesin jarak jauh",
-  'settings.remoteLinkWarningDesc': "Hanya berlaku untuk panel mesin jarak jauh wmux. ssh di dalam terminal lokal dianggap lokal.",
-  'linkWarning.title': "Buka tautan ini?",
-  'linkWarning.body': "Tautan ini mungkin berbahaya.",
-  'linkWarning.dontShowAgainLocal': "Jangan tampilkan lagi untuk terminal lokal",
-  'linkWarning.dontShowAgainRemote': "Jangan tampilkan lagi untuk panel mesin jarak jauh",
-  'linkWarning.open': "Buka",
   'settings.plainDragSelect': "Pilih teks dengan menyeret, meski aplikasi memakai mouse",
   'settings.plainDragSelectDesc': "Seret biasa memilih teks bahkan di aplikasi yang memakai mouse, seperti Codex; klik tetap diteruskan ke aplikasi. Tahan Shift (macOS) atau Alt (Windows, Linux) saat menyeret untuk mengirim seretan ke aplikasi.",
   'pcRail.notChecked': "Belum diperiksa",

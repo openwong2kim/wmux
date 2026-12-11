@@ -35,7 +35,6 @@ export const de = {
   'roster.unstashAction': 'Zurück ins Layout holen',
   'roster.recoverAction': 'Zurückholen und wiederherstellen',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Abbrechen',
   'common.undo': 'Rückgängig',
 
   // Pane
@@ -630,15 +629,6 @@ export const de = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'Bereichs-cwd hat die worktree-Grenze der Task verlassen: {cwd}',
   'workspace.departed': 'verlassen',
-  'settings.linkWarning': "Vor dem Öffnen von Links warnen",
-  'settings.linkWarningDesc': "Nachfragen, bevor ein Terminal-Link geöffnet wird, dessen Text die Adresse verbergen kann. Gilt auch für ssh in einem lokalen Terminal.",
-  'settings.remoteLinkWarning': "Vor dem Öffnen von Links entfernter Rechner warnen",
-  'settings.remoteLinkWarningDesc': "Gilt nur für die wmux-Bereiche entfernter Rechner. ssh in einem lokalen Terminal zählt als lokal.",
-  'linkWarning.title': "Diesen Link öffnen?",
-  'linkWarning.body': "Dieser Link könnte gefährlich sein.",
-  'linkWarning.dontShowAgainLocal': "Für lokale Terminals nicht mehr anzeigen",
-  'linkWarning.dontShowAgainRemote': "Für Bereiche entfernter Rechner nicht mehr anzeigen",
-  'linkWarning.open': "Öffnen",
   'settings.plainDragSelect': "Text per Ziehen markieren, auch wenn die App die Maus nutzt",
   'settings.plainDragSelectDesc': "Einfaches Ziehen markiert Text auch in Apps, die die Maus verwenden, etwa Codex; ein Klick geht weiterhin an die App. Halte beim Ziehen Shift (macOS) oder Alt (Windows, Linux) gedrückt, um das Ziehen an die App zu senden.",
   'pcRail.notChecked': "Noch nicht geprüft",

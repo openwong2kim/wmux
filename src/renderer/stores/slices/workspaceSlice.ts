@@ -1305,11 +1305,6 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
         state.promptCacheTtlMinutes = ttl;
       }
 
-      // Link warnings, ahead of the empty-workspace return for the same reason.
-      // Default ON; only an explicit persisted false opts out.
-      if (typeof data.linkWarningEnabled === 'boolean') state.linkWarningEnabled = data.linkWarningEnabled;
-      if (typeof data.remoteLinkWarningEnabled === 'boolean') state.remoteLinkWarningEnabled = data.remoteLinkWarningEnabled;
-
       if (!data.workspaces || data.workspaces.length === 0) return;
 
       // Cold-park is renderer-only and non-persisted. loadSession replaces the

@@ -35,7 +35,6 @@ export const nb = {
   'roster.unstashAction': 'Hent tilbake i oppsettet',
   'roster.recoverAction': 'Hent tilbake og gjenopprett',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Avbryt',
   'common.undo': 'Angre',
 
   // Pane
@@ -633,15 +632,6 @@ export const nb = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'Panelets cwd forlot oppgavens worktree-grense: {cwd}',
   'workspace.departed': 'forlatt',
-  'settings.linkWarning': "Advar før lenker åpnes",
-  'settings.linkWarningDesc': "Spør før en terminallenke der teksten kan skjule adressen, åpnes. Gjelder også ssh i en lokal terminal.",
-  'settings.remoteLinkWarning': "Advar før lenker fra eksterne maskiner åpnes",
-  'settings.remoteLinkWarningDesc': "Gjelder bare wmux-rutene for eksterne maskiner. ssh i en lokal terminal regnes som lokal.",
-  'linkWarning.title': "Åpne denne lenken?",
-  'linkWarning.body': "Denne lenken kan være farlig.",
-  'linkWarning.dontShowAgainLocal': "Ikke vis igjen for lokale terminaler",
-  'linkWarning.dontShowAgainRemote': "Ikke vis igjen for ruter for eksterne maskiner",
-  'linkWarning.open': "Åpne",
   'settings.plainDragSelect': "Merk tekst ved å dra, også når appen bruker musen",
   'settings.plainDragSelectDesc': "Et vanlig dra merker tekst også i apper som bruker musen, som Codex; et klikk går fortsatt til appen. Hold Shift (macOS) eller Alt (Windows, Linux) mens du drar for å sende dra-bevegelsen til appen.",
   'pcRail.notChecked': "Ikke sjekket ennå",

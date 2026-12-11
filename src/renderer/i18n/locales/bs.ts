@@ -35,7 +35,6 @@ export const bs = {
   'roster.unstashAction': 'Vrati u izgled',
   'roster.recoverAction': 'Vrati i oporavi',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Otkaži',
   'common.undo': 'Poništi',
 
   // Pane
@@ -633,15 +632,6 @@ export const bs = {
   // ─── Stavka radnog prostora: upozorenje o granici worktree-a zadatka ───
   'workspace.cwdDeparted': 'Panel cwd napustio granicu worktree-a zadatka: {cwd}',
   'workspace.departed': 'napustio',
-  'settings.linkWarning': "Upozori prije otvaranja linkova",
-  'settings.linkWarningDesc': "Pitaj prije otvaranja linka u terminalu čiji tekst može sakriti adresu. Uključuje ssh unutar lokalnog terminala.",
-  'settings.remoteLinkWarning': "Upozori prije otvaranja linkova s udaljenih računara",
-  'settings.remoteLinkWarningDesc': "Važi samo za wmux panele udaljenih računara. ssh unutar lokalnog terminala računa se kao lokalni.",
-  'linkWarning.title': "Otvoriti ovaj link?",
-  'linkWarning.body': "Ovaj link može biti opasan.",
-  'linkWarning.dontShowAgainLocal': "Ne prikazuj ponovo za lokalne terminale",
-  'linkWarning.dontShowAgainRemote': "Ne prikazuj ponovo za panele udaljenih računara",
-  'linkWarning.open': "Otvori",
   'settings.plainDragSelect': "Označi tekst prevlačenjem, čak i kad aplikacija koristi miš",
   'settings.plainDragSelectDesc': "Obično prevlačenje označava tekst čak i u aplikacijama koje koriste miš, poput Codexa; klik i dalje ide aplikaciji. Držite Shift (macOS) ili Alt (Windows, Linux) dok prevlačite da biste prevlačenje poslali aplikaciji.",
   'pcRail.notChecked': "Još nije provjereno",

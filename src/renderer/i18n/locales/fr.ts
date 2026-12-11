@@ -35,7 +35,6 @@ export const fr = {
   'roster.unstashAction': 'Ramener dans la disposition',
   'roster.recoverAction': 'Ramener et restaurer',
   // The stash undo toast's button — the safety net the whole gesture leans on.
-  'common.cancel': 'Annuler',
   'common.undo': 'Annuler',
 
   // Pane
@@ -633,15 +632,6 @@ export const fr = {
   // ─── Élément d'espace de travail : avertissement de limite du worktree de tâche ───
   'workspace.cwdDeparted': 'Le cwd du panneau est sorti de la limite du worktree de la tâche : {cwd}',
   'workspace.departed': 'sorti',
-  'settings.linkWarning': "Avertir avant d’ouvrir des liens",
-  'settings.linkWarningDesc': "Demander avant d’ouvrir un lien du terminal dont le texte peut masquer l’adresse. Inclut ssh dans un terminal local.",
-  'settings.remoteLinkWarning': "Avertir avant d’ouvrir des liens de machines distantes",
-  'settings.remoteLinkWarningDesc': "Concerne uniquement les panneaux de machines distantes de wmux. ssh dans un terminal local compte comme local.",
-  'linkWarning.title': "Ouvrir ce lien ?",
-  'linkWarning.body': "Ce lien pourrait être dangereux.",
-  'linkWarning.dontShowAgainLocal': "Ne plus afficher pour les terminaux locaux",
-  'linkWarning.dontShowAgainRemote': "Ne plus afficher pour les panneaux de machines distantes",
-  'linkWarning.open': "Ouvrir",
   'settings.plainDragSelect': "Sélectionner le texte en faisant glisser, même si l'app utilise la souris",
   'settings.plainDragSelectDesc': "Un simple glisser sélectionne le texte même dans les apps qui utilisent la souris, comme Codex ; un clic reste transmis à l'app. Maintenez Maj (macOS) ou Alt (Windows, Linux) pendant le glisser pour l'envoyer à l'app.",
   'pcRail.notChecked': "Pas encore vérifié",

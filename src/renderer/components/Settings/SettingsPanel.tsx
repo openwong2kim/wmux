@@ -1840,10 +1840,6 @@ function TabTerminal() {
   const coldParkEnabled = useStore((s) => s.coldParkEnabled);
   const setColdParkEnabled = useStore((s) => s.setColdParkEnabled);
   const inlineImagesEnabled = useStore((s) => s.inlineImagesEnabled);
-  const linkWarningEnabled = useStore((s) => s.linkWarningEnabled);
-  const setLinkWarningEnabled = useStore((s) => s.setLinkWarningEnabled);
-  const remoteLinkWarningEnabled = useStore((s) => s.remoteLinkWarningEnabled);
-  const setRemoteLinkWarningEnabled = useStore((s) => s.setRemoteLinkWarningEnabled);
   const setInlineImagesEnabled = useStore((s) => s.setInlineImagesEnabled);
   const startupDirectory = useStore((s) => s.startupDirectory);
   const setStartupDirectory = useStore((s) => s.setStartupDirectory);
@@ -1976,20 +1972,6 @@ function TabTerminal() {
               { value: 'wmux', label: t('settings.openFileLinksInWmux') },
               { value: 'os', label: t('settings.openFileLinksInOs') },
             ]}
-          />
-        </SettingRow>
-        <SettingRow id="linkwarning" label={t('settings.linkWarning')} description={t('settings.linkWarningDesc')}>
-          <Toggle
-            checked={linkWarningEnabled}
-            onChange={setLinkWarningEnabled}
-            label={t('settings.linkWarning')}
-          />
-        </SettingRow>
-        <SettingRow id="remotelinkwarning" label={t('settings.remoteLinkWarning')} description={t('settings.remoteLinkWarningDesc')}>
-          <Toggle
-            checked={remoteLinkWarningEnabled}
-            onChange={setRemoteLinkWarningEnabled}
-            label={t('settings.remoteLinkWarning')}
           />
         </SettingRow>
         <SettingRow id="closeonexit" label={t('settings.closeTabOnShellExit')} description={t('settings.closeTabOnShellExitDesc')}>

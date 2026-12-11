@@ -192,16 +192,6 @@ export type FleetTab = 'fleet' | 'approvals' | 'remote';
  */
 export type AppRoute = 'workspaces' | 'bots' | 'fleet' | 'schedules' | 'remote' | 'git' | 'plugins' | 'connectors' | 'settings' | `plugin:${string}`;
 
-/** Which switch governs a link: this machine's terminals, or a remote one's. */
-export type LinkWarningKind = 'local' | 'remote';
-
-export interface LinkWarningRequest {
-  /** The normalized URL, shown to the user and opened as is. */
-  href: string;
-  kind: LinkWarningKind;
-  open: () => void;
-}
-
 export interface UISlice {
   // ─── Startup gate (Fix 0) ─────────────────────────────────────────────
   // Lifecycle marker promoted from local AppLayout state so RPC handlers
@@ -551,11 +541,6 @@ export interface UISlice {
 
   // #1839: the tab waiting on the close-tab confirm (tab × or the shortcut).
   closeTabConfirm: CloseTabTarget | null;
-  /** The OSC 8 link waiting for the user's answer. Never persisted. */
-  linkWarning: LinkWarningRequest | null;
-  /** Ignored while one is pending, so the URL on screen never changes. */
-  showLinkWarning: (request: LinkWarningRequest) => void;
-  dismissLinkWarning: () => void;
   requestCloseTab: (target: CloseTabTarget) => void;
   dismissCloseTab: () => void;
 
@@ -585,14 +570,6 @@ export interface UISlice {
   // disposes the image addon on every terminal.
   inlineImagesEnabled: boolean;
   setInlineImagesEnabled: (enabled: boolean) => void;
-
-  // Ask before opening an OSC 8 link, whose label can hide its address
-  // (default ON). Local and remote terminals have separate switches, so
-  // dismissing a local warning never silences links another machine prints.
-  linkWarningEnabled: boolean;
-  setLinkWarningEnabled: (enabled: boolean) => void;
-  remoteLinkWarningEnabled: boolean;
-  setRemoteLinkWarningEnabled: (enabled: boolean) => void;
 
   // #1947: a plain left-drag selects text even while the foreground app
   // tracks the mouse (default ON). Read at every mousedown, so a toggle
@@ -1857,16 +1834,6 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
     state.closeTabOnShellExit = enabled;
   }),
 
-  linkWarning: null,
-
-  showLinkWarning: (request) => set((state) => {
-    if (!state.linkWarning) state.linkWarning = request;
-  }),
-
-  dismissLinkWarning: () => set((state) => {
-    state.linkWarning = null;
-  }),
-
   closeTabConfirm: null,
 
   // A confirm already on screen keeps its tab: a second request must not
@@ -1898,18 +1865,6 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   setColdParkEnabled: (enabled) => set((state) => {
     state.coldParkEnabled = enabled;
-  }),
-
-  linkWarningEnabled: true,
-
-  setLinkWarningEnabled: (enabled) => set((state) => {
-    state.linkWarningEnabled = enabled;
-  }),
-
-  remoteLinkWarningEnabled: true,
-
-  setRemoteLinkWarningEnabled: (enabled) => set((state) => {
-    state.remoteLinkWarningEnabled = enabled;
   }),
 
   inlineImagesEnabled: true,
