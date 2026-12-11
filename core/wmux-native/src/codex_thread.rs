@@ -1399,19 +1399,20 @@ mod tests {
 
     /// walk_origin_chain over a fixed table: pid → (ppid, command line);
     /// `expire_after` deadline checks pass before the deadline counts as gone.
-    /// Every line is emitted, in order, as it is read.
+    /// Every line is emitted, in order, as soon as it is read: before the
+    /// next ancestor is read.
     fn walk(
         table: &[(u32, u32, Option<&str>)],
         start: u32,
         expire_after: Option<usize>,
     ) -> (Vec<String>, bool, Vec<u32>) {
-        let mut reads = Vec::new();
+        // Reads as Ok(pid), emits as Err(line), in the order they happened.
+        let events = std::cell::RefCell::new(Vec::<Result<u32, String>>::new());
         let mut asked = 0;
-        let mut emitted = Vec::new();
         let (lines, timed_out) = walk_origin_chain(
             start,
             |pid| {
-                reads.push(pid);
+                events.borrow_mut().push(Ok(pid));
                 table
                     .iter()
                     .find(|(p, _, _)| *p == pid)
@@ -1421,8 +1422,20 @@ mod tests {
                 asked += 1;
                 expire_after.is_some_and(|n| asked > n)
             },
-            |line| emitted.push(line.to_string()),
+            |line| events.borrow_mut().push(Err(line.to_string())),
         );
+        let events = events.into_inner();
+        let mut reads = Vec::new();
+        let mut emitted = Vec::new();
+        for (i, event) in events.iter().enumerate() {
+            match event {
+                Ok(pid) => reads.push(*pid),
+                Err(line) => {
+                    assert!(matches!(events.get(i.wrapping_sub(1)), Some(Ok(_))), "{events:?}");
+                    emitted.push(line.clone());
+                }
+            }
+        }
         assert_eq!(emitted, lines);
         (lines, timed_out, reads)
     }
