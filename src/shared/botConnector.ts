@@ -60,6 +60,11 @@ export interface Connector {
   scope: ConnectorScope;
   /** Absent on legacy records: ordinary terminal access is off until reviewed. */
   terminalAccess?: ConnectorTerminalAccess;
+  /** The most calls a bot's worker makes to it in one task (a positive
+   *  integer up to CONNECTOR_LIMITS.CALLS_PER_TASK). Absent: no limit.
+   *  Counted where main forwards the calls (the signed-in gateway,
+   *  main/connectors/workerGateway.ts). */
+  maxCallsPerTask?: number;
   /** Bots an every-bot connection is switched off for. */
   offFor: string[];
   /** Library-wide on/off. */
@@ -88,7 +93,18 @@ export const CONNECTOR_LIMITS = {
   TOOLS: 64,
   COMMAND: 1024,
   BOTS: 64,
+  /** The highest Max calls per task. */
+  CALLS_PER_TASK: 10000,
 } as const;
+
+/** A Max calls per task as it may be stored: a positive integer up to
+ *  CONNECTOR_LIMITS.CALLS_PER_TASK, or undefined (no limit) for an absent,
+ *  null or empty value. Null for anything else. Pure. */
+export function maxCallsPerTaskOf(raw: unknown): number | undefined | null {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > CONNECTOR_LIMITS.CALLS_PER_TASK) return null;
+  return raw;
+}
 
 /** Main-window IPC (the owner only). */
 export const CONNECTOR_IPC = {
@@ -329,6 +345,8 @@ export function parseConnectorShape(
   if (hasDottedToolPolicy(tools) && (transport !== 'http' || scope.kind !== 'bots' || scope.botIds.length !== 0)) {
     return refuse('tools', 'Dotted tool names require an HTTP connection with no bots selected; use the terminal gateway.');
   }
+  const maxCallsPerTask = maxCallsPerTaskOf(raw.maxCallsPerTask);
+  if (maxCallsPerTask === null) return refuse('maxCallsPerTask', `Max calls per task is a whole number from 1 to ${CONNECTOR_LIMITS.CALLS_PER_TASK}, or empty for no limit.`);
   const offFor = raw.offFor === undefined ? [] : stringList(raw.offFor, CONNECTOR_LIMITS.BOTS, (s) => BOT_ID_RE.test(s));
   if (!offFor) return refuse('scope', 'The bots it is off for are malformed.');
   if (typeof raw.enabled !== 'boolean') return refuse('enabled', 'On or off is missing.');
@@ -346,6 +364,7 @@ export function parseConnectorShape(
       tools,
       scope,
       ...(terminalAccess ? { terminalAccess } : {}),
+      ...(maxCallsPerTask !== undefined ? { maxCallsPerTask } : {}),
       // Off-for applies to an every-bot connection only.
       offFor: scope.kind === 'all' ? [...new Set(offFor)] : [],
       enabled: raw.enabled,

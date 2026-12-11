@@ -52,6 +52,8 @@ interface Form {
   keys: KeyRow[];
   toolMode: 'listed' | 'all';
   tools: string;
+  /** Max calls per task as typed; empty = no limit. */
+  maxCalls: string;
   scope: 'all' | 'bots' | 'none';
   botIds: string[];
   terminalAccess: ConnectorTerminalAccess;
@@ -73,6 +75,7 @@ function formOf(d: ConnectorDraft, presetId: string): Form {
     keys: d.secrets.map((s) => ({ secret: s.secret, header: s.as === 'header' ? s.header : 'Authorization', scheme: s.as === 'header' ? s.scheme : 'bearer', value: '', replacing: false })),
     toolMode: d.tools.mode,
     tools: (d.tools.mode === 'all' ? d.tools.blocked : d.tools.allowed).join('\n'),
+    maxCalls: d.maxCallsPerTask !== undefined ? String(d.maxCallsPerTask) : '',
     scope: d.scope.kind === 'bots' && d.scope.botIds.length === 0 ? 'none' : d.scope.kind,
     botIds: d.scope.kind === 'bots' ? [...d.scope.botIds] : [],
     terminalAccess: d.terminalAccess ?? noTerminalAccess(),
@@ -97,6 +100,9 @@ export function draftOf(f: Form, id?: string): ConnectorDraft {
     return out;
   };
   const toolNames = [...new Set(f.tools.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
+  // Empty is no limit; anything else goes as a number, and main refuses one
+  // that is not a whole number in range.
+  const maxCalls = f.kind === 'remote' && f.maxCalls.trim() ? Number(f.maxCalls.trim()) : undefined;
   return {
     ...(id ? { id } : {}),
     name: f.name.trim(),
@@ -108,6 +114,7 @@ export function draftOf(f: Form, id?: string): ConnectorDraft {
       : { remote: { url: f.url.trim(), headers: pairs(f.headers, ':') } }),
     secrets,
     tools: f.toolMode === 'all' ? { mode: 'all', blocked: toolNames } : { mode: 'listed', allowed: toolNames },
+    ...(maxCalls !== undefined ? { maxCallsPerTask: maxCalls } : {}),
     scope: f.scope === 'all' ? { kind: 'all' } : { kind: 'bots', botIds: f.scope === 'none' ? [] : [...f.botIds] },
     terminalAccess: f.terminalAccess,
     enabled: f.enabled,
@@ -395,6 +402,24 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
               <textarea data-testid="connection-tools" aria-label={t('settings.factory.connections.tools')} rows={3} value={form.tools} spellCheck={false} onChange={(e) => set('tools', e.target.value)} onKeyDown={(e) => e.stopPropagation()} className={area} />
             </div>
           </Field>
+          {form.kind === 'remote' && (
+            <Field label={t('settings.factory.connections.maxCalls')} description={t('settings.factory.connections.maxCallsHint')} layout="stacked">
+              <div className="w-[120px]">
+                <Input
+                  data-testid="connection-max-calls"
+                  type="number"
+                  min={1}
+                  max={CONNECTOR_LIMITS.CALLS_PER_TASK}
+                  step={1}
+                  inputMode="numeric"
+                  placeholder={t('settings.factory.connections.maxCallsNone')}
+                  value={form.maxCalls}
+                  onChange={(e) => set('maxCalls', e.target.value)}
+                  className="w-full text-[13px]"
+                />
+              </div>
+            </Field>
+          )}
           {editing && !editing.terminalAccess && <p className="text-[11px] text-[var(--text-sub)]">{t('connectors.access.legacy')}</p>}
           <ConnectorAccess value={form.terminalAccess} onChange={(value) => set('terminalAccess', value)} />
           <Field label={t('settings.factory.connections.scope')} layout="stacked">

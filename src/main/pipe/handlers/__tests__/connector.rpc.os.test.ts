@@ -141,6 +141,37 @@ describe('connector store', () => {
   });
 });
 
+describe('Max calls per task', () => {
+  it('round-trips through the stored connection, and clears to no limit', async () => {
+    const saved = await saveConnector({ connector: draft({ maxCallsPerTask: 20 }) }, deps);
+    expect(saved).toMatchObject({ ok: true, connector: { maxCallsPerTask: 20 } });
+    await store.flush();
+    const file = path.join(dir, 'factory', 'connectors.json');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).connectors[0].maxCallsPerTask).toBe(20);
+    expect(newStore().list()[0].maxCallsPerTask).toBe(20);
+    const id = saved.ok ? saved.connector.id : '';
+    const cleared = await saveConnector({ connector: draft({ id }) }, deps);
+    expect(cleared.ok && 'maxCallsPerTask' in cleared.connector).toBe(false);
+    // A connection with none set is stored without the field.
+    await store.flush();
+    expect('maxCallsPerTask' in JSON.parse(fs.readFileSync(file, 'utf8')).connectors[0]).toBe(false);
+  });
+
+  it('refuses 0, a negative, a fraction or one past the most on save, and reads a stored one as no limit', async () => {
+    for (const bad of [0, -3, 2.5, 10001, Number.NaN, '20' as unknown as number]) {
+      expect(await saveConnector({ connector: draft({ maxCallsPerTask: bad }) }, deps)).toMatchObject({ ok: false, field: 'maxCallsPerTask' });
+    }
+    expect(await saveConnector({ connector: draft({ maxCallsPerTask: 10000 }) }, deps)).toMatchObject({ ok: true });
+    const raw = { ...draft(), id: 'con-12345678', createdAt: 1, updatedAt: 1, offFor: [] };
+    for (const bad of [0, -1, 1.5, 'x']) {
+      const c = parseStoredConnector({ ...raw, maxCallsPerTask: bad });
+      expect(c?.name).toBe('gh');
+      expect(c && 'maxCallsPerTask' in c).toBe(false);
+    }
+    expect(parseStoredConnector({ ...raw, maxCallsPerTask: 7 })?.maxCallsPerTask).toBe(7);
+  });
+});
+
 describe('saving a connection', () => {
   it('stores the connection, then its typed key marked as the connection\'s; the answer never carries the value', async () => {
     const r = await saveConnector({ connector: draft(), keyValues: { GH_MCP_TOKEN: TOKEN } }, deps);
