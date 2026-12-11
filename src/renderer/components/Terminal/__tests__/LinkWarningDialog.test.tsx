@@ -41,6 +41,11 @@ describe('LinkWarningDialog', () => {
     expect(byId('link-warning')!.textContent).toContain(HREF);
   });
 
+  it('sits above the floating pane, which is at z-index 200', () => {
+    show('local');
+    expect(byId('link-warning')!.parentElement!.className).toContain('z-[var(--z-modal-top)]');
+  });
+
   it('gives Cancel the initial focus, so Enter opens nothing', () => {
     show('local');
     expect(document.activeElement).toBe(byId('link-warning-cancel'));

@@ -30,6 +30,8 @@ function LinkWarning({ request }: { request: LinkWarningRequest }) {
       width={440}
       initialFocusRef={cancelRef}
       closeOnBackdrop
+      // Links in the floating pane (z-index 200) ask too, so sit above it.
+      zIndexClassName="z-[var(--z-modal-top)]"
       role="alertdialog"
       data-testid="link-warning"
     >
