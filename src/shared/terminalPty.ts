@@ -117,6 +117,8 @@ class RustPty implements TerminalPty {
   private pumpTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the last small read was delivered; undefined after a large or empty one. */
   private lastSmallReadAt: number | undefined;
+  /** When input was last written: its echo is read at once for COALESCE_MS after. */
+  private inputAt: number | undefined;
   /** Set once the child exited: its tail and exit are read without delay. */
   private childExited = false;
   /** The reasons output is not read (see TerminalPty.hold); empty: reading. */
@@ -137,18 +139,20 @@ class RustPty implements TerminalPty {
    *  (no write, writer wake or flush), so a refusal is retried once per interval. */
   private inputRetry: ReturnType<typeof setTimeout> | undefined;
   /** The first pump after quiet runs at once; one that follows a small read within
-   *  COALESCE_MS waits out the rest of it, or until COALESCE_BYTES wait. Any other wake
-   *  while a pump is pending is absorbed by it. */
+   *  COALESCE_MS waits out the rest of it, unless COALESCE_BYTES wait or input was just
+   *  written (its echo). Any other wake while a pump is pending is absorbed by it. */
   private readonly wake = () => {
     if (this.ended) return;
     if (this.scheduled) {
       // A flood fills a batch before the delay ends: pump then, not later.
-      if (this.pumpTimer && (this.transport.queuedOutputBytes ?? 0) >= COALESCE_BYTES) this.pumpNow();
+      if (this.pumpTimer && this.backlogged()) this.pumpNow();
       return;
     }
     this.scheduled = true;
-    const since = this.lastSmallReadAt === undefined || this.childExited ? COALESCE_MS : Date.now() - this.lastSmallReadAt;
-    if (since >= 0 && since < COALESCE_MS) {
+    const now = Date.now();
+    const since = this.lastSmallReadAt === undefined || this.childExited ? COALESCE_MS : now - this.lastSmallReadAt;
+    const echo = this.inputAt !== undefined && now - this.inputAt >= 0 && now - this.inputAt < COALESCE_MS;
+    if (since >= 0 && since < COALESCE_MS && !echo && !this.backlogged()) {
       this.pumpTimer = setTimeout(() => { this.pumpTimer = undefined; this.scheduled = false; this.pump(); }, COALESCE_MS - since);
     } else setImmediate(() => { this.scheduled = false; this.pump(); });
   };
@@ -188,6 +192,7 @@ class RustPty implements TerminalPty {
   write(data: string | Buffer): void {
     if (this.ended) return;
     // Input usually brings an echo: it is read at once, not behind a delayed pump.
+    this.inputAt = Date.now(); this.lastSmallReadAt = undefined;
     this.pumpNow();
     if (this.handleFlowControl && data === (this.options.flowControlPause ?? '\x13')) { this.pause(); return; }
     if (this.handleFlowControl && data === (this.options.flowControlResume ?? '\x11')) { this.resume(); return; }
@@ -277,6 +282,7 @@ class RustPty implements TerminalPty {
     // A delayed pump runs now: the tail and the exit are not held back.
     this.pumpNow();
   }
+  private backlogged(): boolean { return (this.transport.queuedOutputBytes ?? 0) >= COALESCE_BYTES; }
   private pumpNow(): void {
     if (this.pumpTimer) { this.clearPumpTimer(); this.lastSmallReadAt = undefined; this.wake(); }
   }
@@ -326,7 +332,7 @@ class RustPty implements TerminalPty {
         // at once. A small read with nothing behind it lets the next wake wait out COALESCE_MS.
         // A core without `more` gets the follow-up pump as before (an empty read ends it).
         // (A held read takes nothing while output waits: no wake then, the release wakes.)
-        this.lastSmallReadAt = bytesRead && bytesRead < COALESCE_BYTES && !result.more ? Date.now() : undefined;
+        this.lastSmallReadAt = bytesRead && bytesRead < COALESCE_BYTES && result.more === false ? Date.now() : undefined;
         if (bytesRead && (result.more ?? true)) this.wake();
       } else if (result.data?.length) {
         const text = this.decoder.write(result.data);

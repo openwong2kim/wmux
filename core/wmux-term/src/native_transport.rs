@@ -301,6 +301,9 @@ pub struct NativeTransport {
     /// At most two (take_output empties it before receiving more), so its
     /// fixed capacity of 2 is never outgrown.
     carry: VecDeque<Vec<u8>>,
+    /// The last take stopped at the batch cap with the channel still open:
+    /// reads (or the reader's end) may wait behind it, unseen by `queued`.
+    capped: bool,
 }
 
 /// The reader's buffer: one read copies at most this many bytes.
@@ -394,6 +397,7 @@ impl NativeTransport {
             eof: false,
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
+            capped: false,
         };
         let reader_state = state.clone();
         let reader_wake = wake.clone();
@@ -930,6 +934,7 @@ impl NativeTransport {
     /// alone. No byte is ever dropped, and none is reordered.
     fn take_output(&mut self, paused: Option<bool>) -> Vec<u8> {
         let mut bytes = Vec::new();
+        self.capped = false;
         if paused.unwrap_or(false) || self.state.output_held() {
             return bytes;
         }
@@ -965,6 +970,9 @@ impl NativeTransport {
                 Err(TryRecvError::Empty) => break,
             }
         }
+        // Stopped by the cap, not by an empty or ended channel: a finished
+        // reader's end is only seen by the next take.
+        self.capped = !self.eof && self.carry.is_empty() && bytes.len() + READ_BYTES > BATCH_BYTES;
         self.state.taken(received);
         bytes
     }
@@ -1036,7 +1044,8 @@ impl NativeTransport {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .bytes as u32,
-            more: !self.carry.is_empty()
+            more: self.capped
+                || !self.carry.is_empty()
                 || *self.state.queued.lock().unwrap_or_else(|p| p.into_inner()) > 0,
         }
     }
@@ -1537,6 +1546,7 @@ mod tests {
             eof: false,
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
+            capped: false,
         }
     }
 
@@ -1752,6 +1762,31 @@ mod tests {
         assert_eq!(read.data.len(), BATCH_BYTES);
         assert!(read.more, "the carried read waits");
         assert_eq!(t.drain(None).data, b"carried");
+    }
+
+    #[test]
+    fn a_take_stopped_at_the_cap_reports_more_so_the_readers_end_is_seen() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        // Exactly one batch: the take stops at the cap before it sees the end.
+        for _ in 0..BATCH_BYTES / READ_BYTES {
+            assert!(state.send(&tx, vec![b'z'; READ_BYTES]));
+        }
+        drop(tx);
+        let first = t.drain(None);
+        assert_eq!(first.data.len(), BATCH_BYTES);
+        assert!(!first.eof);
+        assert_eq!(
+            *state.queued.lock().unwrap(),
+            0,
+            "nothing unread is counted"
+        );
+        assert!(first.more, "the end waits behind the cap");
+        let last = t.drain(None);
+        assert!(last.data.is_empty());
+        assert!(last.eof);
+        assert!(!last.more);
     }
 
     #[test]

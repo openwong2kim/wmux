@@ -645,24 +645,27 @@ describe('RustPty output holds on a core that keeps them (transport-holds-v1)', 
 
 describe('RustPty output coalescing (pumps while output streams)', () => {
   /** A native side that joins every read pending since the last pump, as the core does. */
-  function streamTransport() {
+  /** `older`: a core from before `more` and `queuedOutputBytes`. */
+  function streamTransport({ older = false } = {}) {
     const pending: Buffer[] = [];
+    const more = () => older ? {} : { more: pending.length > 0 };
     const state = { exited: false };
     /** Up to this many bytes per read; the rest waits (`more`). */
     let cap = Infinity;
     const readChunk = vi.fn((paused: boolean) => {
       const ended = () => state.exited && !pending.length ? { eof: true, exitCode: 0 } : {};
-      if (paused || !pending.length) return { ...idle, bytesRead: 0, childExited: state.exited, more: pending.length > 0, ...ended() };
+      if (paused || !pending.length) return { ...idle, bytesRead: 0, childExited: state.exited, ...more(), ...ended() };
       const all = Buffer.concat(pending.splice(0));
       const data = all.subarray(0, cap);
       if (data.length < all.length) pending.push(all.subarray(cap));
       const chunk = { text: data.toString('latin1'), byteLength: data.length, readBytes: () => data, dispose: vi.fn() };
-      return { ...idle, chunk, bytesRead: data.length, childExited: state.exited, more: pending.length > 0, ...ended() };
+      return { ...idle, chunk, bytesRead: data.length, childExited: state.exited, ...more(), ...ended() };
     });
     vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
       constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
         wake = callback;
-        return Object.defineProperty({ ...transport, readChunk }, 'queuedOutputBytes', { get: () => pending.reduce((n, b) => n + b.length, 0) });
+        const core = { ...transport, readChunk };
+        return older ? core : Object.defineProperty(core, 'queuedOutputBytes', { get: () => pending.reduce((n, b) => n + b.length, 0) });
       }
     } } as unknown as NativeTerminalCore);
     /** A read arriving on the native side: queued, then the core's wake. */
@@ -725,6 +728,43 @@ describe('RustPty output coalescing (pumps while output streams)', () => {
     expect(got).toEqual(['a']);
     native.arrive(Buffer.alloc(4096, 120)); await step();
     expect(got.map(text => text.length)).toEqual([1, 4097]);
+  });
+
+  it('a core without `more` keeps the immediate follow-up pump: no read is delayed', async () => {
+    const native = streamTransport({ older: true });
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await step(10);
+    native.arrive('a'); await step();
+    native.arrive('b'); await step();
+    expect(got).toEqual(['a', 'b']);
+  });
+
+  it('a large read arriving right after a small one is not delayed', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await step(10);
+    native.arrive('a'); await step();
+    native.arrive(Buffer.alloc(5000, 120)); await step();
+    expect(got.map(text => text.length)).toEqual([1, 5000]);
+  });
+
+  it('an echo arriving shortly after input is read at once, even while small reads stream', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await step(10);
+    native.arrive('a'); await step();
+    native.arrive('b'); await step();
+    pty.write('k'); await step();
+    // The pump the write ran read a small chunk; the echo comes 2 ms later.
+    expect(got).toEqual(['a', 'b']);
+    await step(2);
+    native.arrive('k'); await step();
+    expect(got).toEqual(['a', 'b', 'k']);
+    // Past COALESCE_MS from the input, a small read delays again.
+    await step(10);
+    native.arrive('c'); await step();
+    native.arrive('d'); await step();
+    expect(got).toEqual(['a', 'b', 'k', 'c']);
   });
 
   it('an input write runs a pending delayed pump at once, so the echo is not delayed', async () => {
