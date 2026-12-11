@@ -67,6 +67,23 @@ export const WORKER_GATEWAY_LIMITS = {
   RETIRED_MAX: 64,
 } as const;
 
+/** The tool error a worker gets for a call past its connection's Max calls
+ *  per task. Pure. */
+export function workerCallLimitMessage(connectorName: string, limit: number): string {
+  return `${connectorName} reached its limit of ${limit} calls for this task. Do not retry; report back.`;
+}
+
+/** A capped connection's count in one task, as main reports it. */
+export interface WorkerCallCount {
+  taskId: string;
+  connectorName: string;
+  /** Calls forwarded to the connection. */
+  calls: number;
+  limit: number;
+  /** A call past the limit was refused. */
+  reached: boolean;
+}
+
 /** The env name a lease bearer travels under: credential-shaped
  *  (isBotSecretName), so every env strip that removes credentials removes it.
  *  Pure. */
@@ -188,6 +205,12 @@ export interface WorkerGatewayDeps {
   taskOpen: (taskId: string) => boolean;
   /** The bot is enabled, not parked, and the bots are on. */
   botMayRun: (botId: string) => boolean;
+  /** The calls a task already made to a capped connection (its ledger row),
+   *  read when the task's count for it starts in this process. */
+  priorCalls?: (taskId: string, connectorName: string) => number;
+  /** A capped connection's count changed: a call was forwarded, or the
+   *  first call past the limit was refused. */
+  onCalls?: (count: WorkerCallCount) => void;
   /** Tell the task's bot its worker lost a connection. */
   notice?: (n: { botId: string; taskId: string; connectorName: string; reason: GatewayCloseReason }) => void;
   platform?: NodeJS.Platform;
@@ -231,6 +254,11 @@ export interface WorkerGatewayOpen {
 
 export class WorkerGatewayRegistry {
   private leases = new Map<number, Lease>();
+  /** Per task and capped connection (`<taskId> <connectorId>`): the calls
+   *  forwarded, the admitted ones not yet sent, and whether one was refused.
+   *  Kept across the task's leases (a resumed worker goes on counting);
+   *  dropped when the task ends. */
+  private calls = new Map<string, { calls: number; inflight: number; reached: boolean }>();
   private retired: Array<{ name: string; value: string; at: number }> = [];
   private nextId = 1;
   private pending = 0;
@@ -350,6 +378,7 @@ export class WorkerGatewayRegistry {
         this.clear(lease.firstList);
         lease.firstList = undefined;
       },
+      ...(c.maxCallsPerTask !== undefined ? { admitCall: this.callCap(lease, c.maxCallsPerTask) } : {}),
     });
     lease.token = gateway.token;
     lease.closeGateway = gateway.close;
@@ -357,6 +386,59 @@ export class WorkerGatewayRegistry {
     lease.firstList = this.timer(() => this.closeLease(lease, 'unused'), WORKER_GATEWAY_LIMITS.FIRST_LIST_MS);
     lease.ttl = this.timer(() => this.closeLease(lease, 'expired'), WORKER_GATEWAY_LIMITS.LEASE_TTL_MS);
     return { lease, url: gateway.url };
+  }
+
+  /** A lease's admission for a connection with a Max calls per task: a call
+   *  is admitted while the forwarded ones and those in flight stay under
+   *  the limit, and counted once it is forwarded. */
+  private callCap(lease: Lease, limit: number): () => { refusal: string } | { forwarded: () => void; release: () => void } {
+    return () => {
+      const key = `${lease.taskId} ${lease.connectorId}`;
+      let s = this.calls.get(key);
+      if (!s) {
+        let prior = 0;
+        try { prior = this.deps.priorCalls?.(lease.taskId, lease.connectorName) ?? 0; } catch { prior = 0; }
+        s = { calls: Number.isInteger(prior) && prior > 0 ? prior : 0, inflight: 0, reached: false };
+        this.calls.set(key, s);
+      }
+      const state = s;
+      const report = () => {
+        try {
+          this.deps.onCalls?.({ taskId: lease.taskId, connectorName: lease.connectorName, calls: state.calls, limit, reached: state.reached });
+        } catch (err) {
+          this.log(`[connectors] worker call count not recorded: ${String(err)}`);
+        }
+      };
+      if (state.calls + state.inflight >= limit) {
+        if (!state.reached) {
+          state.reached = true;
+          report();
+        }
+        return { refusal: workerCallLimitMessage(lease.connectorName, limit) };
+      }
+      state.inflight += 1;
+      let settled = false;
+      return {
+        forwarded: () => {
+          if (settled) return;
+          settled = true;
+          state.inflight -= 1;
+          state.calls += 1;
+          report();
+        },
+        release: () => {
+          if (settled) return;
+          settled = true;
+          state.inflight -= 1;
+        },
+      };
+    };
+  }
+
+  /** A capped connection's count in a task, or null when none started. */
+  callCount(taskId: string, connectorId: string): { calls: number; reached: boolean } | null {
+    const s = this.calls.get(`${taskId} ${connectorId}`);
+    return s ? { calls: s.calls, reached: s.reached } : null;
   }
 
   private closeLease(lease: Lease, reason: GatewayCloseReason): void {
@@ -395,6 +477,7 @@ export class WorkerGatewayRegistry {
   }
 
   closeTask(taskId: string): number {
+    for (const key of [...this.calls.keys()]) if (key.startsWith(`${taskId} `)) this.calls.delete(key);
     return this.closeWhere((l) => l.taskId === taskId, 'task');
   }
 
@@ -418,6 +501,7 @@ export class WorkerGatewayRegistry {
 
   dispose(): void {
     this.closeAll('disposed');
+    this.calls.clear();
     this.offRevision?.();
     this.offRevision = null;
   }

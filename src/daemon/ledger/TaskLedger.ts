@@ -62,6 +62,7 @@ import {
   isResearchDispatch,
   type LedgerActor,
   type LedgerCompletion,
+  type LedgerConnectorCalls,
   type LedgerDispatch,
   type LedgerEntry,
   type LedgerGateResult,
@@ -384,6 +385,41 @@ function withCheckedRemote(e: LedgerEntry): LedgerEntry {
   const remote = copyRemote(e.remote);
   if (remote) return { ...e, remote };
   const { remote: _dropped, ...rest } = e;
+  return rest;
+}
+
+/** Connections one task carries at most (CONNECTOR_LIMITS.PER_FANOUT). */
+const CONNECTOR_CALLS_MAX = 8;
+
+/** One capped connection's call count as it may be stored, or null. */
+function copyConnectorCallsOne(v: unknown): LedgerConnectorCalls | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 1_000_000;
+  if (!count(o.calls) || !count(o.limit) || o.limit < 1) return null;
+  return { calls: o.calls, limit: o.limit, ...(o.reached === true ? { reached: true as const } : {}) };
+}
+
+/** A task's capped connection call counts as they may be stored (by
+ *  connection name), or null when none is readable. */
+export function copyConnectorCalls(v: unknown): Record<string, LedgerConnectorCalls> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: Record<string, LedgerConnectorCalls> = {};
+  for (const [name, raw] of Object.entries(v as Record<string, unknown>).slice(0, CONNECTOR_CALLS_MAX)) {
+    if (!/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(name)) continue;
+    const one = copyConnectorCallsOne(raw);
+    if (one) out[name] = one;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** A loaded row with its `connectorCalls` checked: an unreadable one is
+ *  dropped, the row kept. */
+function withCheckedCalls(e: LedgerEntry): LedgerEntry {
+  if (e.connectorCalls === undefined) return e;
+  const connectorCalls = copyConnectorCalls(e.connectorCalls);
+  if (connectorCalls) return { ...e, connectorCalls };
+  const { connectorCalls: _dropped, ...rest } = e;
   return rest;
 }
 
@@ -904,6 +940,23 @@ export class TaskLedger {
     });
   }
 
+  /** A capped connection's call count for a bot task, counted by main's
+   *  signed-in gateway (main/connectors/workerGateway.ts), set in place. No
+   *  status change, no rev bump, no transition event. Resolves with the
+   *  row afterwards, or null for an unknown row or a record that is not one. */
+  recordConnectorCalls(id: string, name: string, record: LedgerConnectorCalls): Promise<LedgerEntry | null> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry) return null;
+      const connectorCalls = copyConnectorCalls({ ...(entry.connectorCalls ?? {}), [name]: record });
+      if (!connectorCalls?.[name]) return null;
+      const updated: LedgerEntry = { ...entry, connectorCalls };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return updated;
+    });
+  }
+
   /** WorkTask closed or detached: force-terminate the entry (`cancelled`)
    *  unless it already reached `completed`. Returns the resulting entry, or
    *  null for an unknown id; the previous entry when the write failed. */
@@ -1111,14 +1164,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedRemote(e));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedCalls(withCheckedRemote(e)));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedRemote(e));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedCalls(withCheckedRemote(e)));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         return;

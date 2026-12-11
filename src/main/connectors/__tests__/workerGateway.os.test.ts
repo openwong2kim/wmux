@@ -15,7 +15,9 @@ import {
   isSignInService,
   workerGatewayEnvName,
   workerGatewaySandbox,
+  workerCallLimitMessage,
   type GatewayOAuth,
+  type WorkerGatewayDeps,
 } from '../workerGateway';
 import { isBotSecretName, sanitizeSecretEnv } from '../../../shared/botSecret';
 import type { Connector } from '../../../shared/botConnector';
@@ -74,9 +76,9 @@ function fakeOAuth(token: string | null = VENDOR_TOKEN) {
   return oauth;
 }
 
-async function rig(opts: { platform?: NodeJS.Platform; token?: string | null } = {}) {
+async function rig(opts: { platform?: NodeJS.Platform; token?: string | null; extra?: Partial<Connector>; deps?: Partial<WorkerGatewayDeps> } = {}) {
   const up = await upstream();
-  let connector: Connector | null = connectorAt(up.url);
+  let connector: Connector | null = connectorAt(up.url, opts.extra);
   const oauth = fakeOAuth(opts.token === undefined ? VENDOR_TOKEN : opts.token);
   const notice = vi.fn();
   const redact = vi.fn();
@@ -89,6 +91,7 @@ async function rig(opts: { platform?: NodeJS.Platform; token?: string | null } =
     notice,
     redact,
     platform: opts.platform ?? 'darwin',
+    ...opts.deps,
   });
   cleanups.push(() => registry.dispose());
   return { up, oauth, notice, redact, registry, setConnector: (c: Connector | null) => { connector = c; }, connector: () => connector };
@@ -110,6 +113,89 @@ describe('the bearer env name', () => {
     expect(name).toBe('CONNECTOR_1A2B3C4D_TOKEN');
     expect(isBotSecretName(name)).toBe(true);
     expect(sanitizeSecretEnv({ [name]: 'x'.repeat(43) })).toEqual({ [name]: 'x'.repeat(43) });
+  });
+});
+
+describe('Max calls per task', () => {
+  async function capped(limit: number | undefined, deps: Partial<WorkerGatewayDeps> = {}) {
+    const onCalls = vi.fn();
+    const r = await rig({ extra: limit === undefined ? {} : { maxCallsPerTask: limit }, deps: { onCalls, ...deps } });
+    const worker = async (taskId: string) => {
+      const open = await r.registry.open({ botId: 'bot-00000001', taskId, connectors: [r.connector()!] });
+      open.bind(`daemon-${taskId}`);
+      return clientFor(open.routes.notion.url, open.env[open.routes.notion.envName]);
+    };
+    return { ...r, onCalls, worker };
+  }
+  const textOf = (res: unknown) => ((res as { content: Array<{ text: string }> }).content[0]?.text);
+
+  it('counts only forwarded calls, and refuses call N+1 with its message without forwarding it', async () => {
+    const r = await capped(2);
+    const client = await r.worker('wtask-1');
+    // A tool the owner did not pick is refused before the count.
+    expect((await client.callTool({ name: 'delete_page', arguments: {} })).isError).toBe(true);
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toBeNull();
+    expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 1, reached: false });
+    expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    const third = await client.callTool({ name: 'read_page', arguments: {} });
+    expect(third.isError).toBe(true);
+    expect(textOf(third)).toBe('notion reached its limit of 2 calls for this task. Do not retry; report back.');
+    expect(textOf(third)).toBe(workerCallLimitMessage('notion', 2));
+    expect(r.up.calls).toEqual(['read_page', 'read_page']);
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 2, reached: true });
+    expect(r.onCalls.mock.calls.map(([c]) => c)).toEqual([
+      { taskId: 'wtask-1', connectorName: 'notion', calls: 1, limit: 2, reached: false },
+      { taskId: 'wtask-1', connectorName: 'notion', calls: 2, limit: 2, reached: false },
+      { taskId: 'wtask-1', connectorName: 'notion', calls: 2, limit: 2, reached: true },
+    ]);
+  });
+
+  it('does not count a call the gateway never forwarded', async () => {
+    let open = true;
+    const r = await capped(1, { taskOpen: () => open });
+    const client = await r.worker('wtask-1');
+    open = false;
+    expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBe(true);
+    expect(r.up.calls).toEqual([]);
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 0, reached: false });
+    open = true;
+    expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect(r.up.calls).toEqual(['read_page']);
+  });
+
+  it('starts a new task at 0, and goes on counting for the same task in a new lease', async () => {
+    const r = await capped(1);
+    const first = await r.worker('wtask-1');
+    expect((await first.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect((await first.callTool({ name: 'read_page', arguments: {} })).isError).toBe(true);
+    const next = await r.worker('wtask-2');
+    expect((await next.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect(r.registry.callCount('wtask-2', 'con-1a2b3c4d')).toEqual({ calls: 1, reached: false });
+    // A resumed worker of wtask-1 (a new lease) is still at its limit.
+    const resumed = await r.worker('wtask-1');
+    expect((await resumed.callTool({ name: 'read_page', arguments: {} })).isError).toBe(true);
+    expect(r.up.calls).toEqual(['read_page', 'read_page']);
+    // An ended task's count is dropped.
+    r.registry.closeTask('wtask-1');
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toBeNull();
+  });
+
+  it('seeds a task\'s count from its ledger row', async () => {
+    const r = await capped(3, { priorCalls: (taskId, name) => (taskId === 'wtask-1' && name === 'notion' ? 3 : 0) });
+    const client = await r.worker('wtask-1');
+    const res = await client.callTool({ name: 'read_page', arguments: {} });
+    expect(textOf(res)).toBe(workerCallLimitMessage('notion', 3));
+    expect(r.up.calls).toEqual([]);
+  });
+
+  it('forwards every call and counts nothing with no limit set', async () => {
+    const r = await capped(undefined);
+    const client = await r.worker('wtask-1');
+    for (let i = 0; i < 25; i++) expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect(r.up.calls).toHaveLength(25);
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toBeNull();
+    expect(r.onCalls).not.toHaveBeenCalled();
   });
 });
 

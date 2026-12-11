@@ -411,6 +411,23 @@ describe('TaskLedger — transition matrix', () => {
     expect(await a.recordOriginPin('wtask-missing', 'git@github.com:acme/app')).toBeNull();
   });
 
+  it('records a capped connection\'s call count in place, without a rev bump, across a reload', async () => {
+    const a = open();
+    await a.register({ id: 'wtask-1', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane', dispatch: { origin: { kind: 'bot', botId: 'b1' } } });
+    const rev = a.get('wtask-1')?.rev;
+    const seen = vi.fn();
+    a.onTransition(seen);
+    expect((await a.recordConnectorCalls('wtask-1', 'image-gen', { calls: 12, limit: 20 }))?.connectorCalls).toEqual({ 'image-gen': { calls: 12, limit: 20 } });
+    await a.recordConnectorCalls('wtask-1', 'image-gen', { calls: 20, limit: 20, reached: true });
+    expect(await a.recordConnectorCalls('wtask-1', 'Bad Name', { calls: 1, limit: 2 })).toBeNull();
+    expect(await a.recordConnectorCalls('wtask-1', 'notion', { calls: 1, limit: 0 })).toBeNull();
+    expect(await a.recordConnectorCalls('wtask-missing', 'notion', { calls: 1, limit: 2 })).toBeNull();
+    const reloaded = open().get('wtask-1');
+    expect(reloaded?.connectorCalls).toEqual({ 'image-gen': { calls: 20, limit: 20, reached: true } });
+    expect(reloaded?.rev).toBe(rev);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
   it('a dispatch keeps the base commit main created the branch from, a full commit id only, across a reload', async () => {
     const a = open();
     const base = 'b'.repeat(40);

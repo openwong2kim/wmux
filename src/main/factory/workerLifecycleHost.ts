@@ -6,7 +6,7 @@
 // module's imports stay free of the event bus and the pane status handler.
 
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
-import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
+import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, installWorkerGateway, isTaskEnded, workerGatewayOAuth, type WorkerCallCount } from '../connectors/workerGateway';
 import { checkConnector } from '../connectors/checkConnector';
 import { probeBotExecSupport } from './botExecSandbox';
 import { resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
@@ -168,11 +168,31 @@ let restartCutsTold = false;
  *  checked against the library, the task's row and the bot on every call,
  *  and closed when the task ends or the library changes. The open tasks a
  *  restart of main cut off are told once. */
-function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>): () => void {
+function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>, changed: () => void): () => void {
   const tell = (n: BotNoticeInput | null): void => {
     if (n) noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n);
   };
+  // A capped connection's counts reach the task's row at most once a
+  // second, the latest of each written.
+  const pendingCalls = new Map<string, WorkerCallCount>();
+  let callsTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushCalls = (): void => {
+    callsTimer = null;
+    const batch = [...pendingCalls.values()];
+    pendingCalls.clear();
+    void Promise.all(batch.map((c) => ledger.recordConnectorCalls(c.taskId, c.connectorName, { calls: c.calls, limit: c.limit, ...(c.reached ? { reached: true as const } : {}) })
+      .catch((err: unknown) => { console.warn(`[connectors] call count of ${c.taskId} not recorded: ${String(err)}`); })))
+      .then(changed);
+  };
   const off = installWorkerGateway({
+    priorCalls: (taskId, name) => ledger.get(taskId)?.connectorCalls?.[name]?.calls ?? 0,
+    onCalls: (count) => {
+      pendingCalls.set(`${count.taskId} ${count.connectorName}`, count);
+      if (!callsTimer) {
+        callsTimer = setTimeout(flushCalls, 1000);
+        callsTimer.unref?.();
+      }
+    },
     connector: (id) => getConnectorStore()?.get(id) ?? null,
     forBot: (botId) => getConnectorStore()?.forBot(botId) ?? [],
     taskOpen: (taskId) => !isTaskEnded(ledger.get(taskId)?.status),
@@ -200,6 +220,10 @@ function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>): () => voi
     offLibrary();
     offTransition();
     off();
+    if (callsTimer) {
+      clearTimeout(callsTimer);
+      flushCalls();
+    }
   };
 }
 
@@ -208,7 +232,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => void {
   const ledger = getTaskLedger();
   // A task's signed-in connections (its ledger row).
   const gatewayNames = (taskId: string): string[] => ledger.get(taskId)?.dispatch?.gatewayConnectors ?? [];
-  offs.push(startWorkerGateway(ledger));
+  offs.push(startWorkerGateway(ledger, () => changed()));
   /** The reclaim record, once loaded below (the slot count reads it). */
   let reclaimedStore: ReclaimedWorkers | null = null;
   const daemon = (): DaemonClient | null => deps.getDaemonClient?.() ?? null;
