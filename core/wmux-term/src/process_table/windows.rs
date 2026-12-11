@@ -1,7 +1,8 @@
-//! Windows backend: one Toolhelp snapshot (pid, ppid, image), plus creation
-//! time and command line per row on request. Creation times come from one
+//! Windows backend: one Toolhelp snapshot (pid, ppid, image) and each
+//! process's working set, plus creation time and command line per row on
+//! request. Working sets and creation times come from one
 //! NtQuerySystemInformation pass, which covers processes this user cannot
-//! open (services, other sessions), as CIM did. Replaces the tasklist.exe
+//! open (services, other sessions), as CIM did, with no handle per process. Replaces the tasklist.exe
 //! liveness sweep and the PowerShell CIM enumeration, which each spawned a
 //! process (and woke WMI) for what is a few ms of syscalls.
 //!
@@ -197,7 +198,9 @@ impl Drop for OwnedHandle {
 /// error (a refusal, code ALLOC_FAILED, also when the OS reports it is out
 /// of memory: `os_failure`); a row whose
 /// details cannot be read, or cannot be shown to belong to the walked
-/// process, keeps pid/ppid/name with `created`/`cmdline` unset. With details,
+/// process, keeps pid/ppid/name with `created`/`cmdline` unset. Either way a
+/// row carries its working set when the kernel list shows the same process
+/// (`listed_entry`), and none otherwise. With details,
 /// a row is left out only when its handle proves the pid now belongs to a
 /// process created at another time.
 pub fn snapshot(with_details: bool) -> Result<Vec<ProcessRow>, CallError> {
@@ -214,10 +217,14 @@ pub fn snapshot(with_details: bool) -> Result<Vec<ProcessRow>, CallError> {
             return Err(os_failure("Process32FirstW", last_error()));
         }
         let mut rows = fallible::try_with_capacity(512, ROWS)?;
+        // One kernel list for both modes: the working sets need no handle,
+        // so the liveness table takes them too. The detailed table fails on
+        // a refused list, as it always has (its creation times); the table
+        // without details reads it best-effort (`best_effort`).
         let listed = if with_details {
             listed_processes()?
         } else {
-            None
+            best_effort(listed_processes())
         };
         loop {
             let len = entry
@@ -239,7 +246,13 @@ pub fn snapshot(with_details: bool) -> Result<Vec<ProcessRow>, CallError> {
                 cmdline: None,
                 linux: None,
                 darwin: None,
+                working_set: None,
             };
+            // Memory only adds to a row: a join miss leaves it without one.
+            row.working_set = listed
+                .as_ref()
+                .and_then(|list| listed_entry(&row, list))
+                .and_then(|l| l.working_set);
             // Only the detailed table joins the two reads and may drop a row.
             // The liveness table (no details) keeps every Toolhelp row, so a
             // lost join can never read as a death.
@@ -307,13 +320,28 @@ fn read_details(row: &mut ProcessRow, created: f64) -> Result<bool, AllocFailed>
     Ok(true)
 }
 
+/// The kernel list for the table without details, whose rows take only
+/// working sets from it: any failure (a refused buffer, an out-of-memory or
+/// other status, a table that outgrew every buffer) leaves every row without
+/// one, the Toolhelp table as it was before the list was read here. That
+/// table serves the liveness sweep, which no memory read may fail.
+fn best_effort(
+    listed: Result<Option<HashMap<u32, Listed>>, CallError>,
+) -> Option<HashMap<u32, Listed>> {
+    listed.ok().flatten()
+}
+
 /// The kernel list's creation time for a walked row, when both reads saw the
 /// same process (same pid, parent and image). None when the process exited
 /// after the walk or its pid now names another process.
 fn listed_creation(row: &ProcessRow, list: &HashMap<u32, Listed>) -> Option<Option<f64>> {
+    listed_entry(row, list).map(|l| l.created)
+}
+
+/// The kernel list's record of a walked row's process: same pid, parent and image.
+fn listed_entry<'a>(row: &ProcessRow, list: &'a HashMap<u32, Listed>) -> Option<&'a Listed> {
     list.get(&row.pid)
         .filter(|l| l.ppid == row.ppid && l.name == row.name)
-        .map(|l| l.created)
 }
 
 /// One process as SystemProcessInformation lists it.
@@ -321,6 +349,8 @@ struct Listed {
     ppid: u32,
     name: String,
     created: Option<f64>,
+    /// WorkingSetSize: the bytes CIM's Win32_Process.WorkingSetSize reports.
+    working_set: Option<u64>,
 }
 
 /// Every process by pid, from one SystemProcessInformation read: creation
@@ -384,7 +414,9 @@ fn listed_processes() -> Result<Option<HashMap<u32, Listed>>, CallError> {
 
 /// Walk SYSTEM_PROCESS_INFORMATION records. x64 offsets: NextEntryOffset 0,
 /// CreateTime 32, ImageName 56 (UNICODE_STRING: Length 56, Buffer 64),
-/// UniqueProcessId 80, InheritedFromUniqueProcessId 88.
+/// UniqueProcessId 80, InheritedFromUniqueProcessId 88, WorkingSetSize 144
+/// (not WorkingSetPrivateSize at 8: CIM reports the whole working set).
+/// `SystemProcessRecord` in the tests pins these against the layout.
 /// The map is reserved once, for the records counted first.
 #[cfg(target_pointer_width = "64")]
 fn parse_process_information(
@@ -419,8 +451,9 @@ fn parse_process_information(
         .collect()
     };
     // NextEntryOffset, CreateTime, ImageName (Length, Buffer),
-    // UniqueProcessId and InheritedFromUniqueProcessId of the record at `at`.
-    let record = |at: usize| -> Option<[u64; 6]> {
+    // UniqueProcessId, InheritedFromUniqueProcessId and WorkingSetSize of
+    // the record at `at`.
+    let record = |at: usize| -> Option<[u64; 7]> {
         Some([
             read_u64(at)?,
             read_u64(at + 32)?,
@@ -428,6 +461,7 @@ fn parse_process_information(
             read_u64(at + 64)?,
             read_u64(at + 80)?,
             read_u64(at + 88)?,
+            read_u64(at + 144)?,
         ])
     };
     let next = |head: u64| (head & 0xffff_ffff) as usize;
@@ -443,7 +477,7 @@ fn parse_process_information(
     let mut out = HashMap::new();
     fallible::try_reserve_map(&mut out, count, LISTED)?;
     let mut at = 0usize;
-    while let Some([head, created, length, pointer, pid, ppid]) = record(at) {
+    while let Some([head, created, length, pointer, pid, ppid, working_set]) = record(at) {
         out.insert(
             pid as u32,
             Listed {
@@ -453,6 +487,7 @@ fn parse_process_information(
                     low: created as u32,
                     high: (created >> 32) as u32,
                 }),
+                working_set: Some(working_set),
             },
         );
         if next(head) == 0 {
@@ -740,6 +775,7 @@ mod tests {
             cmdline: None,
             linux: None,
             darwin: None,
+            working_set: None,
         };
         // A differing handle time would read as a reused pid (false).
         assert!(read_details(&mut row, own.created.expect("listed time")).unwrap());
@@ -755,6 +791,7 @@ mod tests {
             cmdline: None,
             linux: None,
             darwin: None,
+            working_set: None,
         }
     }
 
@@ -768,6 +805,7 @@ mod tests {
                 ppid: 0,
                 name: "another.exe".into(),
                 created: Some(5.0),
+                working_set: Some(4096),
             },
         )]);
         let mut row = own_row("walked.exe");
@@ -879,11 +917,13 @@ mod tests {
             cmdline: None,
             linux: None,
             darwin: None,
+            working_set: None,
         };
         let listed = |ppid: u32, name: &str| Listed {
             ppid,
             name: name.into(),
             created: Some(5.0),
+            working_set: Some(4096),
         };
         let one = |l: Listed| HashMap::from([(10, l)]);
         assert_eq!(
@@ -921,6 +961,199 @@ mod tests {
             .iter()
             .all(|r| r.created.is_none() && r.cmdline.is_none()));
         assert!(rows.iter().any(|r| r.pid == std::process::id()));
+    }
+
+    /// SYSTEM_PROCESS_INFORMATION's head as the Windows SDK and phnt declare
+    /// it, up to WorkingSetSize: the compiler lays it out, so the offsets
+    /// `parse_process_information` reads are checked against the
+    /// declaration, not against hand arithmetic.
+    #[cfg(target_pointer_width = "64")]
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct SystemProcessRecord {
+        next_entry_offset: u32,
+        number_of_threads: u32,
+        working_set_private_size: i64,
+        hard_fault_count: u32,
+        number_of_threads_high_watermark: u32,
+        cycle_time: u64,
+        create_time: i64,
+        user_time: i64,
+        kernel_time: i64,
+        image_name: UnicodeString,
+        base_priority: i32,
+        unique_process_id: usize,
+        inherited_from_unique_process_id: usize,
+        handle_count: u32,
+        session_id: u32,
+        unique_process_key: usize,
+        peak_virtual_size: usize,
+        virtual_size: usize,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_record_offsets_match_the_declared_layout() {
+        use std::mem::offset_of;
+        assert_eq!(offset_of!(SystemProcessRecord, create_time), 32);
+        assert_eq!(offset_of!(SystemProcessRecord, image_name), 56);
+        assert_eq!(offset_of!(SystemProcessRecord, unique_process_id), 80);
+        assert_eq!(
+            offset_of!(SystemProcessRecord, inherited_from_unique_process_id),
+            88
+        );
+        assert_eq!(offset_of!(SystemProcessRecord, working_set_size), 144);
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> Handle;
+        fn K32GetProcessMemoryInfo(
+            process: Handle,
+            counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    /// This process's working set as GetProcessMemoryInfo reads it.
+    fn own_working_set() -> u64 {
+        let mut counters = ProcessMemoryCounters {
+            cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the pseudo handle needs no close; the out-pointer is a
+        // local of the declared layout and size.
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        assert_ne!(ok, 0, "K32GetProcessMemoryInfo");
+        counters.working_set_size as u64
+    }
+
+    /// The working set the kernel list gives this process is the one
+    /// GetProcessMemoryInfo reads, in both modes. A wrong offset would read a
+    /// neighbouring field (a virtual size, a pool usage), which is non-zero
+    /// too: hence a comparison, not a `> 0` check. The two reads are moments
+    /// apart, and the test's own allocations move the working set by a few
+    /// pages; a quarter (or 8 MiB) leaves room for that, and none for a
+    /// virtual size gigabytes away. The peak working set, next to it, can be
+    /// as close as the current one: `the_record_offsets_match_the_declared_layout`
+    /// tells those two apart.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_own_working_set_agrees_with_get_process_memory_info() {
+        for details in [false, true] {
+            let rows = snapshot(details).expect("snapshot");
+            let me = std::process::id();
+            let read = rows
+                .iter()
+                .find(|r| r.pid == me)
+                .and_then(|r| r.working_set)
+                .expect("own working set");
+            let expected = own_working_set();
+            let slack = (expected / 4).max(8 << 20);
+            assert!(
+                read.abs_diff(expected) <= slack,
+                "details {details}: listed {read}, GetProcessMemoryInfo {expected}"
+            );
+        }
+    }
+
+    /// The liveness table carries memory as the tree table needs it: every
+    /// row kept, the parent present, and most rows (all but the few whose
+    /// image Toolhelp and the kernel name differently, or that came or went
+    /// between the two reads) with a working set; never a creation time.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_liveness_table_carries_working_sets() {
+        let rows = snapshot(false).expect("snapshot");
+        let me = std::process::id();
+        let own = rows.iter().find(|r| r.pid == me).expect("own row");
+        assert!(own.working_set.is_some_and(|b| b > 0));
+        assert!(rows.iter().any(|r| r.pid == own.ppid), "parent row present");
+        let with_memory = rows.iter().filter(|r| r.working_set.is_some()).count();
+        assert!(
+            with_memory > rows.len() / 2,
+            "{with_memory} of {}",
+            rows.len()
+        );
+        assert!(rows.iter().all(|r| r.created.is_none()));
+    }
+
+    #[test]
+    fn a_failed_kernel_list_leaves_the_table_without_details_as_toolhelp_reads_it() {
+        // Every way the list can fail is no list, never an error.
+        let refused = CallError::Alloc(AllocFailed {
+            what: KERNEL_LIST,
+            bytes: 524_288,
+        });
+        assert!(best_effort(Err(refused)).is_none());
+        assert!(best_effort(Err(os_failure(
+            "NtQuerySystemInformation",
+            OsCode::Nt(STATUS_NO_MEMORY)
+        )))
+        .is_none());
+        assert!(best_effort(Ok(None)).is_none());
+        assert_eq!(
+            best_effort(Ok(Some(HashMap::new()))).map(|m| m.len()),
+            Some(0)
+        );
+        // A refused list buffer: the rows are all there, without working sets.
+        {
+            let _fail = fallible::fail_what(KERNEL_LIST);
+            let rows = snapshot(false).expect("the table without details");
+            assert!(rows.iter().any(|r| r.pid == std::process::id()));
+            assert!(rows.iter().all(|r| r.working_set.is_none()));
+            // The detailed table keeps failing on it.
+            assert!(matches!(
+                snapshot(true),
+                Err(CallError::Alloc(AllocFailed {
+                    what: KERNEL_LIST,
+                    ..
+                }))
+            ));
+        }
+        // A refused map of the list, the same.
+        {
+            let _fail = fallible::fail_what(LISTED);
+            let rows = snapshot(false).expect("the table without details");
+            assert!(rows.iter().all(|r| r.working_set.is_none()));
+        }
+    }
+
+    #[test]
+    fn a_join_miss_leaves_the_row_without_a_working_set() {
+        let listed = |ppid: u32, name: &str| Listed {
+            ppid,
+            name: name.into(),
+            created: None,
+            working_set: Some(4096),
+        };
+        let row = own_row("walked.exe");
+        let one = |l: Listed| HashMap::from([(row.pid, l)]);
+        assert_eq!(
+            listed_entry(&row, &one(listed(0, "walked.exe"))).and_then(|l| l.working_set),
+            Some(4096)
+        );
+        assert!(listed_entry(&row, &one(listed(0, "other.exe"))).is_none());
+        assert!(listed_entry(&row, &one(listed(7, "walked.exe"))).is_none());
     }
 
     #[test]

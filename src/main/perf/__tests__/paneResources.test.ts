@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   aggregatePaneResources,
   parseCimCsv,
+  snapshotFromNativeRows,
   type ProcSnapshot,
 } from '../paneResources';
 
@@ -137,5 +138,22 @@ describe('parseCimCsv', () => {
     const m = parseCimCsv(csv);
     expect(m.size).toBe(1);
     expect(m.has(300)).toBe(true);
+  });
+});
+
+describe('snapshotFromNativeRows', () => {
+  it('keeps a row without a working set at 0 bytes, so its descendants stay in the walk', () => {
+    const snapshot = snapshotFromNativeRows([
+      { pid: 100, ppid: 1, name: 'pwsh.exe', rssBytes: 4 * MB },
+      { pid: 200, ppid: 100, name: 'gone-from-kernel-list.exe', rssBytes: null },
+      { pid: 300, ppid: 200, name: 'node.exe', rssBytes: 6 * MB },
+    ])!;
+    expect(snapshot.get(200)).toEqual({ ppid: 100, rss: 0, name: 'gone-from-kernel-list.exe' });
+    const out = aggregatePaneResources(snapshot, new Map([['pty-a', 100]]));
+    expect(out['pty-a']).toEqual({ rss: 10 * MB, image: 'node.exe' });
+  });
+
+  it('is undefined when no row carries a working set', () => {
+    expect(snapshotFromNativeRows([{ pid: 1, ppid: 0, name: 'x.exe' }])).toBeUndefined();
   });
 });

@@ -68,8 +68,15 @@ pub fn native_core_capabilities() -> Vec<String> {
         // Rows carry state, pgid, tpgid and created; cmdline with command lines.
         #[cfg(target_os = "linux")]
         "process-table-linux-v1".into(),
-        // Rows carry tty and stopped (macOS and Linux), uid (macOS) and rssBytes (Linux).
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        // Rows carry tty and stopped (macOS and Linux), uid (macOS) and
+        // rssBytes (Linux: resident size; Windows: the working set, read from
+        // the kernel's process list, whose offsets are 64-bit only). Windows
+        // rows have no tty, stopped or uid.
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "linux",
+            all(windows, target_pointer_width = "64")
+        ))]
         "process-table-tree-v1".into(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "listen-sockets-v1".into(),
@@ -105,7 +112,8 @@ pub struct NativeProcessRow {
     pub stopped: Option<bool>,
     /// macOS: the effective uid.
     pub uid: Option<u32>,
-    /// Linux: resident set size in bytes.
+    /// Linux: resident set size in bytes. Windows (64-bit): the working set
+    /// in bytes, as CIM's Win32_Process.WorkingSetSize.
     pub rss_bytes: Option<f64>,
 }
 
@@ -123,7 +131,7 @@ fn native_rows(
             Some(d) => (d.tty, Some(d.stopped), Some(d.uid)),
             None => (None, None, None),
         };
-        let mut rss_bytes = None;
+        let mut rss_bytes = r.working_set.map(|b| b as f64);
         let (state, pgid, tpgid) = match r.linux {
             Some(d) => {
                 tty = u32::try_from(d.tty_nr).ok().filter(|&t| t != 0);

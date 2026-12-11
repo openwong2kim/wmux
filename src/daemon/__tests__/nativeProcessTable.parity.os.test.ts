@@ -60,7 +60,9 @@ describe.runIf(core && process.platform === 'win32')('native process table parit
     }, { timeout: 10_000 });
     const cim = cimTable().get(pid);
     expect(cim?.cmdline).toContain('wmux parity|arg');
-    expect(native).toEqual(cim);
+    // The working set (`process-table-tree-v1`) is not in this CIM projection;
+    // paneResources.parity.os.test.ts compares it.
+    expect({ ...native, rssBytes: undefined }).toEqual(cim);
   }, 90_000);
 
   it('agrees on every row both sides read', async () => {

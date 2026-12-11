@@ -11,7 +11,7 @@ import { collectPaneResources, type PaneResources } from '../../perf/paneResourc
  * list of ptyIds currently shown as cards. This handler:
  *   1. asks the daemon for the live session list (ptyId === session id → pid),
  *   2. maps each requested ptyId to its shell PID,
- *   3. takes ONE Win32_Process snapshot and walks each pane's descendant tree
+ *   3. takes ONE process-table snapshot (native, else Win32_Process) and walks each pane's descendant tree
  *      (see perf/paneResources.ts), summing RAM and picking the heaviest child
  *      image as the chip label.
  *

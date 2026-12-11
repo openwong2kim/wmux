@@ -60,7 +60,7 @@ export interface NativeTerminalCore {
   processTable?(withCommandLines: boolean): Promise<Array<{
     pid: number; ppid: number; name: string; created?: number | null; cmdline?: string | null;
     state?: string | null; pgid?: number | null; tpgid?: number | null;
-    /** `process-table-tree-v1`: tty and stopped (macOS, Linux), uid (macOS), rssBytes (Linux). */
+    /** `process-table-tree-v1`: tty and stopped (macOS, Linux), uid (macOS), rssBytes (Linux; Windows: the working set). */
     tty?: number | null; stopped?: boolean | null; uid?: number | null; rssBytes?: number | null;
   }>>;
   /** macOS and Linux (`listen-sockets-v1`): the process walk and every listening TCP socket this user can read

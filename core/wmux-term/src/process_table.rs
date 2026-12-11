@@ -4,11 +4,12 @@
 //!
 //! The same rules hold on every OS:
 //! - the liveness table (no details) reads no detail that can fail on its
-//!   own, so a failed detail read can never read as a death. On Windows and
-//!   macOS it is the walk alone; on Linux it also takes state, groups and
-//!   start time from the same stat line, so a line that does not parse that
-//!   far, or a refused /proc/stat buffer, fails the read (an error, not a
-//!   shorter table);
+//!   own, so a failed detail read can never read as a death. On macOS it is
+//!   the walk alone; on Windows the walk plus each process's working set from
+//!   the kernel's process list, which only ever adds memory to a row (a
+//!   failed or refused list leaves every row without it); on Linux it also takes state, groups and start time from the same
+//!   stat line, so a line that does not parse that far, or a refused
+//!   /proc/stat buffer, fails the read (an error, not a shorter table);
 //! - a walk cut short is an error, never a shorter table;
 //! - a row is never dropped because its details could not be read. Windows
 //!   attaches them only when they provably belong to the walked process;
@@ -104,6 +105,9 @@ pub struct ProcessRow {
     pub linux: Option<LinuxDetails>,
     /// macOS rows, from the same kinfo record; None elsewhere.
     pub darwin: Option<DarwinDetails>,
+    /// Windows (64-bit): the working set in bytes, from the kernel's process
+    /// list. None elsewhere, or when that list does not show this process.
+    pub working_set: Option<u64>,
 }
 
 /// What a macOS row adds from its `kinfo_proc`, at no extra read.

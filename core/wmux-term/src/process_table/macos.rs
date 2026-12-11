@@ -47,6 +47,7 @@ pub(super) fn parse_kinfo(buf: &[u8]) -> Result<Vec<(ProcessRow, u32)>, AllocFai
                 tty: (tdev != -1).then_some(tdev as u32),
                 stopped: r[KINFO_STAT] == SSTOP,
             }),
+            working_set: None,
         };
         (row, uid)
     }));

@@ -422,3 +422,25 @@ describe('macOS process names on the native process table', () => {
     expect(await off.readDarwinProcessNames()).toBeUndefined();
   });
 });
+
+describe('the tree table on Windows (Fleet pane memory)', () => {
+  it('reads the working-set rows when the core has process-table-tree-v1', async () => {
+    native.processTable.mockResolvedValue([{ pid: 10, ppid: 1, name: 'pwsh.exe', rssBytes: 4096 }]);
+    vi.resetModules();
+    const table = await import('../nativeProcessTable');
+    expect(await table.readTreeProcessTable()).toEqual([{ pid: 10, ppid: 1, name: 'pwsh.exe', rssBytes: 4096 }]);
+    expect(native.load).toHaveBeenCalledWith('process-table-tree-v1');
+    expect(native.processTable).toHaveBeenCalledWith(false);
+  });
+
+  it('answers undefined for a core without process-table-tree-v1', async () => {
+    native.load.mockImplementation((capability: string) => {
+      if (capability === 'process-table-tree-v1') throw new Error('Native terminal core lacks process-table-tree-v1');
+      return { processTable: native.processTable };
+    });
+    vi.resetModules();
+    const table = await import('../nativeProcessTable');
+    expect(await table.readTreeProcessTable()).toBeUndefined();
+    expect(native.processTable).not.toHaveBeenCalled();
+  });
+});

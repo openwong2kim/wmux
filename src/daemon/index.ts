@@ -271,7 +271,7 @@ import { loadMachineHealthAutoPause } from '../main/health/spawnGate';
 import { formatMemoryBytes } from '../shared/machineHealth';
 import { AUTO_PAUSE_MIN_BYTES, INITIAL_AUTO_PAUSE_STATE, confirmCandidate, evaluateAutoPause, markPaused } from './health/autoPausePolicy';
 import { memoryPressureLevel } from '../shared/daemon/daemonProgress';
-import { compareWithMachine, fakePressure, PaneTreeHealth, procUid, readTreeTable } from './health/paneTreeHealth';
+import { compareWithMachine, fakePressure, PaneTreeHealth, paneTreeHealthSupported, procUid, readTreeTable } from './health/paneTreeHealth';
 import { fileStore as pausedTreeFileStore, PaneTreePauses, type PaneTreeActionResult } from './health/paneTreePauses';
 import { processState } from './health/processState';
 import { PANE_TREE_RPC, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
@@ -9743,11 +9743,12 @@ function createCommitOriginCapture(
  * warning or worse, each pane's process tree with its memory, broadcast as
  * `health.paneTrees` (sessionId '') and answered by the `health.paneTrees`
  * RPC, read-only, for Fleet's Details and `wmux doctor`. macOS and Linux;
- * Windows is not sampled. Exec runs and WSL panes are not attributed.
+ * Windows with the native tree table (paneTreeHealthSupported). Exec runs and
+ * WSL panes are not attributed.
  * Returns the stop, consumed by shutdown().
  */
 function wirePaneTreeHealth(sessionManager: DaemonSessionManager, pipeServer: DaemonPipeServer): () => void {
-  const supported = process.platform === 'darwin' || process.platform === 'linux';
+  const supported = paneTreeHealthSupported();
   const fake = fakeReadingPath(process.env);
   const health = new PaneTreeHealth({
     pressure: async () => fakePressure(fake) ?? memoryPressureLevel(),

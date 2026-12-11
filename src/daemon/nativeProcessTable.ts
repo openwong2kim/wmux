@@ -36,7 +36,8 @@ export interface NativeProcessRow {
   stopped?: boolean | null;
   /** macOS (`process-table-tree-v1`): the effective uid. */
   uid?: number | null;
-  /** Linux (`process-table-tree-v1`): resident set size in bytes. */
+  /** `process-table-tree-v1`: resident set size in bytes on Linux; on Windows
+   *  the working set (CIM's WorkingSetSize). Absent on macOS. */
   rssBytes?: number | null;
 }
 
@@ -230,13 +231,20 @@ export async function readDarwinProcessNames(): Promise<string[] | undefined> {
 }
 
 // Pane tree usage (health/paneTreeHealth.ts): rows with terminal, uid and
-// stopped state, and Linux resident bytes. Its own latch, so an older core
-// without the fields keeps the `ps` path for this read only.
-const treeTable = nativeRead<ProcessTable>({ platforms: ['darwin', 'linux'], capability: 'process-table-tree-v1', component: 'process-table-tree', pick: pickTable });
+// stopped state, and Linux resident bytes. Fleet's pane chips on Windows
+// (main/perf/paneResources.ts): rows with the working set, and no terminal,
+// uid or stopped state. Its own latch, so an older core without the fields
+// keeps the `ps` (or CIM) path for this read only.
+const treeTable = nativeRead<ProcessTable>({ platforms: ['darwin', 'linux', 'win32'], capability: 'process-table-tree-v1', component: 'process-table-tree', pick: pickTable });
 
 /** One table with the tree fields, or undefined when the native path is unavailable or this read failed. */
 export async function readTreeProcessTable(): Promise<NativeProcessRow[] | undefined> {
   return treeTable.call((read) => read(false), LINUX_TABLE_TIMEOUT_MS);
+}
+
+/** Whether the tree table is usable here (not off, missing, without `process-table-tree-v1` or latched off). */
+export function treeTableUsable(): boolean {
+  return treeTable.get() !== undefined;
 }
 
 /** Whether the native read with args is usable here (not off, missing or latched off). */
