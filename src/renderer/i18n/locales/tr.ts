@@ -35,6 +35,7 @@ export const tr = {
   'roster.unstashAction': 'Düzene geri getir',
   'roster.recoverAction': 'Geri getir ve kurtar',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'İptal',
   'common.undo': 'Geri al',
 
   // Pane
@@ -633,6 +634,15 @@ export const tr = {
   // ─── Çalışma alanı ögesi: görev worktree sınırı uyarısı ───
   'workspace.cwdDeparted': "Bölme cwd'si görev worktree sınırının dışına çıktı: {cwd}",
   'workspace.departed': 'ayrıldı',
+  'settings.linkWarning': "Bağlantıları açmadan önce uyar",
+  'settings.linkWarningDesc': "Metni adresini gizleyebilecek bir terminal bağlantısını açmadan önce sor. Yerel terminaldeki ssh de buna dahildir.",
+  'settings.remoteLinkWarning': "Uzak makinelerden gelen bağlantıları açmadan önce uyar",
+  'settings.remoteLinkWarningDesc': "Yalnızca wmux’un uzak makine bölmeleri için geçerlidir. Yerel terminaldeki ssh yerel sayılır.",
+  'linkWarning.title': "Bu bağlantı açılsın mı?",
+  'linkWarning.body': "Bu bağlantı tehlikeli olabilir.",
+  'linkWarning.dontShowAgainLocal': "Yerel terminaller için bir daha gösterme",
+  'linkWarning.dontShowAgainRemote': "Uzak makine bölmeleri için bir daha gösterme",
+  'linkWarning.open': "Aç",
   'settings.plainDragSelect': "Uygulama fareyi kullansa bile sürükleyerek metin seç",
   'settings.plainDragSelectDesc': "Düz sürükleme, Codex gibi fareyi kullanan uygulamalarda bile metni seçer; tıklama yine uygulamaya gider. Sürüklemeyi uygulamaya göndermek için sürüklerken Shift (macOS) veya Alt (Windows, Linux) tuşunu basılı tutun.",
   'pcRail.notChecked': "Henüz denetlenmedi",

@@ -2045,8 +2045,10 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // Rebind adopted terminals too, so the callback uses the current pane ref.
     terminal.options.linkHandler = createOsc8LinkHandler(
       activateTerminalUrl,
+      'local',
       undefined,
       (_event, uri) => openTerminalPath(uri, undefined, true),
+      () => terminal.clearSelection(),
     );
     // wongtty takes only its built-in WebLinksAddon (the same addon, ported).
     const webLinksAddon = wongttyModule ? (new wongttyModule.WebLinksAddon(activateTerminalUrl) as unknown as WebLinksAddon) : new WebLinksAddon(activateTerminalUrl);

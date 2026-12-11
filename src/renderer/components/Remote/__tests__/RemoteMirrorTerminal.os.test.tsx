@@ -270,7 +270,8 @@ describe('RemoteMirrorTerminal', () => {
     beforeEach(() => {
       openExternal = vi.fn(() => Promise.resolve());
       (window as unknown as { electronAPI: { shell: unknown } }).electronAPI.shell = { openExternal };
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      // Off for local links: a mirror must still follow the remote switch.
+      useStore.setState({ linkWarning: null, linkWarningEnabled: false, remoteLinkWarningEnabled: true });
       vi.spyOn(window, 'open').mockReturnValue(null);
       // Builtin is the mode where a local pane WOULD embed localhost, so it is
       // the one that proves the mirror never does.
@@ -278,7 +279,7 @@ describe('RemoteMirrorTerminal', () => {
       useStore.setState({ browserBackend: 'builtin' });
     });
     afterEach(() => {
-      useStore.setState({ browserBackend: prevBackend });
+      useStore.setState({ browserBackend: prevBackend, linkWarning: null, linkWarningEnabled: true });
       vi.restoreAllMocks();
     });
 
@@ -292,7 +293,9 @@ describe('RemoteMirrorTerminal', () => {
       const panesBefore = browserSurfaceCount();
       expect(handler.allowNonHttpProtocols).toBe(false);
       handler.activate(new MouseEvent('click'), 'https://example.com/report', {});
-      expect(window.confirm).toHaveBeenCalledOnce();
+      expect(useStore.getState().linkWarning?.kind).toBe('remote');
+      expect(openExternal).not.toHaveBeenCalled();
+      useStore.getState().linkWarning?.open();
       expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/report');
       expect(window.open).not.toHaveBeenCalled();
       expect(browserSurfaceCount()).toBe(panesBefore);
@@ -308,7 +311,7 @@ describe('RemoteMirrorTerminal', () => {
       const { handler, unmount } = mountHandler();
       const panesBefore = browserSurfaceCount();
       handler.activate(new MouseEvent('click', { ctrlKey: true }), url, {});
-      expect(window.confirm).not.toHaveBeenCalled();
+      expect(useStore.getState().linkWarning).toBeNull();
       expect(openExternal).not.toHaveBeenCalled();
       expect(window.open).not.toHaveBeenCalled();
       expect(browserSurfaceCount()).toBe(panesBefore);

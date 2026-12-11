@@ -697,6 +697,11 @@ export function useKeyboard() {
       // keybindings, prefix key): the chord belongs to the recorder, which
       // listens on the same capture phase but registered after this hook.
       if (store.getState().keyCaptureActive) return;
+      // The link warning dialog owns the keyboard. Nothing below may run
+      // behind it: a custom keybinding or a prefix command would type into the
+      // shell, and one bound to Enter would run instead of pressing Cancel.
+      // The key is left unconsumed, so the dialog's own controls still work.
+      if (store.getState().linkWarning) return;
 
       const cmdOrCtrl = isMac ? e.metaKey : e.ctrlKey;
       const literalCtrl = e.ctrlKey;
