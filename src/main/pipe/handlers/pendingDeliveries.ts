@@ -24,6 +24,7 @@
 import { randomUUID } from 'node:crypto';
 import type { GatedSubmitOptions, GatedSubmitRefusal, GatedSubmitResult } from '../../../shared/ptyMessageDelivery';
 import {
+  HELD_NAME_MAX,
   PENDING_DELIVERY_TTL_MS,
   PENDING_FIRST_RETRY_MS,
   PENDING_PER_PANE_CAP,
@@ -84,6 +85,11 @@ export interface PendingDelivery {
   pasting?: number;
   /** A settle that did not land: sent again on the next daemon connect. */
   settleOwed?: boolean;
+  /** The task's sender pane and receiver name, from its row (the held
+   *  chips); `factsRead` once the row answered. */
+  fromPaneId?: string;
+  toName?: string;
+  factsRead?: boolean;
   /** Taken back after an app restart: the panes its task pins, which it is
    *  typed into only. */
   pin?: { paneIds: string[]; ptyIds: string[] };
@@ -144,6 +150,9 @@ export interface PendingDeliveryDeps {
   held?: PendingDeliveryDaemon;
   /** Called after what is stored changed (the held chips). */
   onChange?: () => void;
+  /** The task row's sender pane and receiver name; null while the row
+   *  cannot be read (a new task's row lands after its delivery). */
+  taskFacts?: (entry: PendingDelivery) => Promise<{ fromPaneId?: string; toName?: string } | null>;
 }
 
 /** Waits before the first daemon read after a start is tried again. */
@@ -233,8 +242,23 @@ export class PendingDeliveries {
     this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)}; it is typed when the pane can take it`);
     this.arm(entry);
     this.persist(entry);
+    void this.fillFacts(entry);
     this.deps.onChange?.();
     return true;
+  }
+
+  /** Read the task row's sender pane and receiver name once, keep them with
+   *  the daemon's copy and show them on the held chips. */
+  private async fillFacts(entry: PendingDelivery): Promise<void> {
+    if (entry.factsRead || !this.deps.taskFacts) return;
+    const facts = await this.deps.taskFacts(entry).catch(() => null);
+    if (!facts || entry.factsRead || !this.entries.includes(entry)) return;
+    entry.factsRead = true;
+    if (facts.fromPaneId) entry.fromPaneId = facts.fromPaneId;
+    if (facts.toName) entry.toName = facts.toName;
+    if (!entry.fromPaneId && !entry.toName) return;
+    this.persist(entry);
+    this.deps.onChange?.();
   }
 
   /** The entries `entry` takes the place of under the caps, or null when it
@@ -381,9 +405,11 @@ export class PendingDeliveries {
     const by = new Map<string, HeldDeliveryCount>();
     for (const e of this.entries) {
       const key = `${e.ptyId}\u0000${e.taskId}`;
-      const c = by.get(key);
-      if (c) c.count++;
-      else by.set(key, { ptyId: e.ptyId, taskId: e.taskId, count: 1 });
+      const c = by.get(key) ?? { ptyId: e.ptyId, taskId: e.taskId, count: 0 };
+      c.count++;
+      if (!c.fromPaneId && e.fromPaneId) c.fromPaneId = e.fromPaneId;
+      if (!c.toName && e.toName) c.toName = e.toName;
+      by.set(key, c);
     }
     return [...by.values()];
   }
@@ -481,6 +507,9 @@ export class PendingDeliveries {
         id: l.id,
         persisted: 'yes',
         ...(l.pin ? { pin: { paneIds: [...l.pin.paneIds], ptyIds: [...l.pin.ptyIds] } } : {}),
+        ...(l.fromPaneId ? { fromPaneId: l.fromPaneId } : {}),
+        ...(l.toName ? { toName: l.toName } : {}),
+        ...(l.fromPaneId ? { factsRead: true } : {}),
       };
       const giveUp = this.room(entry);
       if (!giveUp) {
@@ -547,6 +576,8 @@ export class PendingDeliveries {
         return;
       }
       if (state !== 'open') return;
+      // The task row is there now: its sender pane, for the held chips.
+      if (!entry.factsRead) void this.fillFacts(entry);
       if (this.deps.held) {
         const marked = await this.markAttempt(entry);
         if (marked === 'changed') {
@@ -667,5 +698,7 @@ function recordOf(entry: PendingDelivery, id: string): HeldDeliveryRecord {
     sessionStartAt: entry.sessionStartAt,
     storedAt: entry.storedAt,
     reason: entry.reason,
+    ...(entry.fromPaneId ? { fromPaneId: entry.fromPaneId } : {}),
+    ...(entry.toName ? { toName: entry.toName.slice(0, HELD_NAME_MAX) } : {}),
   };
 }

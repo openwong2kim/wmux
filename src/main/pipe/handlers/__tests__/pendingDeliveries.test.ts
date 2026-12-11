@@ -14,12 +14,13 @@ import {
   withdrawStoredDeliveries,
   type PendingDelivery,
   type PendingDeliveryDaemon,
+  type PendingDeliveryDeps,
   type PendingTaskState,
 } from '../pendingDeliveries';
 import type { HeldDeliveryIdentity, HeldDeliveryListEntry, HeldDeliveryListResult, HeldDeliveryRecord } from '../../../../shared/heldDelivery';
 import { deliberateSleep } from '../../../../test-utils/waitFor';
 
-function harness(opts: { result?: GatedSubmitResult; state?: PendingTaskState; submit?: (entry: PendingDelivery) => Promise<GatedSubmitResult>; held?: PendingDeliveryDaemon; t?: number } = {}) {
+function harness(opts: { result?: GatedSubmitResult; state?: PendingTaskState; submit?: (entry: PendingDelivery) => Promise<GatedSubmitResult>; held?: PendingDeliveryDaemon; t?: number; taskFacts?: PendingDeliveryDeps['taskFacts'] } = {}) {
   let t = opts.t ?? 1_000_000;
   const typed: string[] = [];
   const logs: string[] = [];
@@ -45,6 +46,7 @@ function harness(opts: { result?: GatedSubmitResult; state?: PendingTaskState; s
     },
     setOnce: (fn, ms) => { once.push({ fn, ms }); },
     ...(opts.held ? { held: opts.held } : {}),
+    ...(opts.taskFacts ? { taskFacts: opts.taskFacts } : {}),
   });
   const entry = (taskId: string, ptyId = 'pty-1', text = `text ${taskId}`): PendingDelivery => ({
     taskId, ptyId, text, agent: 'claude', opts: { senderTaskIds: [taskId] }, agentName: 'Claude Code', incarnationId: 'inc-1', sessionStartAt: null, storedAt: t, reason: 'gate_unavailable',
@@ -856,5 +858,16 @@ describe('PendingDeliveries with the daemon\'s copy', () => {
     expect(h.logs.some((l) => l.includes('gave up its copy'))).toBe(true);
     await h.queue.restoreFromDaemon();
     expect(h.queue.size).toBe(2);
+  });
+
+  it('keeps the sender pane and receiver name read from the task row across an app restart, for the held chips', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api, taskFacts: async () => ({ fromPaneId: 'pane-sender', toName: 'B.worker' }) });
+    before.queue.store(before.entry('t1'));
+    await settle();
+    expect(before.queue.counts()).toEqual([{ ptyId: 'pty-1', taskId: 't1', count: 1, fromPaneId: 'pane-sender', toName: 'B.worker' }]);
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    expect(after.queue.counts()).toEqual([{ ptyId: 'pty-1', taskId: 't1', count: 1, fromPaneId: 'pane-sender', toName: 'B.worker' }]);
   });
 });

@@ -14,26 +14,24 @@ export default function HeldDeliveryChip({ ptyId, paneId }: {
 }) {
   const t = useT();
   const here = useStore((s) => (ptyId ? s.heldDeliveries.reduce((n, c) => (c.ptyId === ptyId ? n + c.count : n), 0) : 0));
-  // Held for the task's other side on a task this pane sent (its task pins
-  // this pane as the sender, and the held entry is for the receiving pane).
+  // Held for the task's other side on a task this pane sent: main's held
+  // list names each task's sender pane (from the task row, kept across an
+  // app restart). A held entry on this pane itself is not the other side.
   const sent = useStore((s) => {
     let count = 0;
     let unnamed = false;
     const names: string[] = [];
     for (const c of s.heldDeliveries) {
-      const meta = s.a2aTasks[c.taskId]?.metadata;
-      if (!meta || meta.from?.paneId !== paneId) continue;
+      if (c.fromPaneId !== paneId) continue;
       let heldPane: string | undefined;
       for (const ws of s.workspaces) {
         heldPane = findSurfaceByPtyId(ws.rootPane, c.ptyId)?.paneId;
         if (heldPane) break;
       }
-      const toOther = meta.to?.ptyId ? c.ptyId === meta.to.ptyId : meta.to?.paneId ? heldPane === meta.to.paneId : heldPane !== undefined && heldPane !== paneId;
-      if (!toOther) continue;
+      if (heldPane === paneId || c.ptyId === ptyId) continue;
       count += c.count;
-      const name = meta.to?.displayName;
-      if (!name) unnamed = true;
-      else if (!names.includes(name)) names.push(name);
+      if (!c.toName) unnamed = true;
+      else if (!names.includes(c.toName)) names.push(c.toName);
     }
     return count > 0 ? `${count}\u0000${unnamed ? '' : names.join(', ')}` : '';
   });

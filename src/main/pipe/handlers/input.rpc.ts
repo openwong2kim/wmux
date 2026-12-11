@@ -1737,6 +1737,9 @@ export interface InputRpcDeps {
   paneAgent?: (ptyId: string) => Promise<string | null>;
   /** Injected in tests; defaults to a notification in the task workspace. */
   ownerLaneNotice?: (taskWorkspaceId: string) => void;
+  /** Injected in tests; a stored delivery's task row facts (sender pane,
+   *  receiver name). Defaults to the daemon's `a2a.task.query`. */
+  readTaskFacts?: (entry: PendingDelivery) => Promise<{ fromPaneId?: string; toName?: string } | null>;
   /** Called with the held counts each time what is stored changes (the held chips). */
   onHeldChange?: (counts: HeldDeliveryCount[]) => void;
   /** Injected in tests; defaults to the main log. */
@@ -3546,6 +3549,27 @@ export function registerInputRpc(
     return seen.ageMs < STALE_TRUST_MS ? 'no' : 'unknown';
   };
 
+  /** A stored delivery's task row: its sender pane and receiver name (the
+   *  held chips), in the paged view's one-task read. */
+  const readTaskFacts = deps.readTaskFacts ?? (async (entry: PendingDelivery): Promise<{ fromPaneId?: string; toName?: string } | null> => {
+    const workspaceId = await resolvePtyOwnerWorkspace(getWindow, entry.ptyId).catch(() => null);
+    const dc = getDaemonClient?.();
+    if (!workspaceId || !dc?.isConnected) return null;
+    const res = (await dc.rpc('a2a.task.query', { workspaceId, view: 'page', taskId: entry.taskId }, { timeoutMs: 2_000 }).catch(() => null)) as
+      | { ok?: unknown; tasks?: unknown }
+      | null;
+    if (!res || res.ok !== true || !Array.isArray(res.tasks)) return null;
+    const row = res.tasks.find((t): t is { id: string; metadata?: { from?: { paneId?: unknown }; to?: { displayName?: unknown } } } =>
+      typeof t === 'object' && t !== null && (t as { id?: unknown }).id === entry.taskId);
+    if (!row) return null;
+    const fromPaneId = row.metadata?.from?.paneId;
+    const toName = row.metadata?.to?.displayName;
+    return {
+      ...(typeof fromPaneId === 'string' && fromPaneId ? { fromPaneId } : {}),
+      ...(typeof toName === 'string' && toName ? { toName } : {}),
+    };
+  });
+
   let pendingCheckSeq = 0;
   const pending = new PendingDeliveries({
     // At retry: the sender check names the task only when the send had a
@@ -3624,6 +3648,7 @@ export function registerInputRpc(
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.pendingSetOnce ? { setOnce: deps.pendingSetOnce } : {}),
     ...(held ? { held } : {}),
+    taskFacts: readTaskFacts,
     onChange: () => deps.onHeldChange?.(pending.counts()),
   });
   (deps.subscribeAgentStops ?? subscribeAgentStops)((ptyId) => void pending.retry(ptyId, 'stop'));

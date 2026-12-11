@@ -26,6 +26,12 @@ export const createHeldDeliverySlice: StateCreator<
   setHeldDeliveries: (counts) => set((draft: StoreState) => {
     draft.heldDeliveries = counts.filter((c) =>
       c && typeof c.ptyId === 'string' && typeof c.taskId === 'string' && typeof c.count === 'number' && c.count > 0,
-    ).map((c) => ({ ptyId: c.ptyId, taskId: c.taskId, count: c.count }));
+    ).map((c) => ({
+      ptyId: c.ptyId,
+      taskId: c.taskId,
+      count: c.count,
+      ...(typeof c.fromPaneId === 'string' && c.fromPaneId ? { fromPaneId: c.fromPaneId } : {}),
+      ...(typeof c.toName === 'string' && c.toName ? { toName: c.toName } : {}),
+    }));
   }),
 });

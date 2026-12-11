@@ -16,24 +16,13 @@ let root: Root;
 const leaf = (id: string, ptyId: string) => ({ type: 'leaf', id, activeSurfaceId: `s-${ptyId}`, surfaces: [{ id: `s-${ptyId}`, ptyId, title: '', shell: '', cwd: '' }] });
 const workspace = { id: 'ws-a', name: 'A', rootPane: { type: 'branch', id: 'root', direction: 'horizontal', sizes: [50, 50], children: [leaf('pane-sender', 'pty-sender'), leaf('pane-target', 'pty-target')] } };
 
-const task = (id: string, fromPaneId?: string, displayName: string | undefined = 'B.worker') => ({
-  id,
-  status: { state: 'submitted' },
-  history: [],
-  metadata: {
-    title: id,
-    from: { workspaceId: 'ws-a', name: 'A', ...(fromPaneId ? { paneId: fromPaneId } : {}) },
-    to: { workspaceId: 'ws-b', name: 'B', ...(displayName ? { displayName } : {}) },
-    createdAt: '2026-12-11T00:00:00Z',
-    updatedAt: '2026-12-11T00:00:00Z',
-  },
-});
 
 beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  useStore.setState({ heldDeliveries: [], workspaces: [workspace], a2aTasks: { t1: task('t1', 'pane-sender'), t2: task('t2'), t3: task('t3', 'pane-sender', '') } } as never);
+  // After an app restart the renderer has no task rows: the chip reads main's held list alone.
+  useStore.setState({ heldDeliveries: [], workspaces: [workspace], a2aTasks: {} } as never);
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -56,9 +45,9 @@ describe('HeldDeliveryChip', () => {
     expect(chip()).toBeNull();
   });
 
-  it('shows on the pane that sent the task whom it waits for; a task with no sender pane shows nothing', () => {
+  it('shows on the pane that sent the task whom it waits for from main\'s held list alone, with no task rows; no sender pane shows nothing', () => {
     act(() => root.render(<HeldDeliveryChip ptyId="pty-sender" paneId="pane-sender" />));
-    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't1', count: 1 }, { ptyId: 'pty-target', taskId: 't2', count: 4 }]));
+    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't1', count: 1, fromPaneId: 'pane-sender', toName: 'B.worker' }, { ptyId: 'pty-target', taskId: 't2', count: 4 }]));
     expect(chip()?.textContent).toBe('1 held');
     expect(chip()?.dataset.heldSide).toBe('sender');
     expect(chip()?.title).toBe('Waiting for B.worker');
@@ -69,9 +58,9 @@ describe('HeldDeliveryChip', () => {
   it('counts as sent only what waits for the other side, never a held entry on the sender pane itself, and names no one it does not know', () => {
     act(() => root.render(<HeldDeliveryChip ptyId="pty-other" paneId="pane-sender" />));
     // Held on the sender's own pane: that is not the task's other side.
-    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-sender', taskId: 't1', count: 2 }]));
+    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-sender', taskId: 't1', count: 2, fromPaneId: 'pane-sender', toName: 'B.worker' }]));
     expect(chip()).toBeNull();
-    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't3', count: 1 }]));
+    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't3', count: 1, fromPaneId: 'pane-sender' }]));
     expect(chip()?.title).toBe('Waiting for the other pane');
   });
 });
