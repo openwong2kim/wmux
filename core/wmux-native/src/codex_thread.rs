@@ -343,14 +343,14 @@ fn origin_lookup_budget_ms() -> u64 {
 }
 
 enum RunError {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[allow(dead_code)]
     Timeout(Vec<u8>),
     Failed,
 }
 
 /// execFileSync with a timeout: stdout on exit 0, the bytes read so far on a
 /// timeout (the child is killed), Failed otherwise.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
 fn run_with_timeout(mut cmd: std::process::Command, timeout: Duration) -> Result<Vec<u8>, RunError> {
     use std::io::Read;
     use std::process::Stdio;
@@ -429,59 +429,58 @@ fn proc_entry(pid: u32, remaining: Duration) -> Result<Option<(Vec<String>, u32)
     Ok(parse_ps_entry(&String::from_utf8_lossy(&out)))
 }
 
-#[cfg(windows)]
-fn parse_windows_chain(out: &str) -> Vec<Vec<String>> {
-    out.split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .filter_map(|l| l.strip_prefix('L'))
-        .map(tokenize_command_line)
-        .collect()
-}
-
-#[cfg(windows)]
-type Chain = Vec<Vec<String>>;
-
-#[cfg(windows)]
-fn ancestor_chain_windows(start_pid: u32, timeout: Duration) -> Result<Chain, (RunError, Chain)> {
-    let root = paths::env("SystemRoot")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "C:\\Windows".into());
-    let powershell = paths::join(&[&root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"]);
-    let script = [
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;".to_string(),
-        format!("$p={start_pid};"),
-        format!("for ($i=0; $i -lt {MAX_ORIGIN_HOPS} -and $p -gt 0; $i++) {{"),
-        "try { $w=[wmi]('Win32_Process.Handle=' + [char]34 + $p + [char]34) } catch { break };".into(),
-        "$c=[string]$w.CommandLine -replace '[\\r\\n]',' ';".into(),
-        "'L' + $c;".into(),
-        format!(
-            "if ($c -notlike '*{}*' -and $c -notlike '*{}*') {{ break }};",
-            SELF_BASENAMES[0], SELF_BASENAMES[1]
-        ),
-        "$p=[int]$w.ParentProcessId };".into(),
-        "exit 0".into(),
-    ]
-    .join(" ");
-    let mut cmd = std::process::Command::new(powershell);
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    match run_with_timeout(cmd, timeout) {
-        Ok(out) => Ok(parse_windows_chain(&String::from_utf8_lossy(&out))),
-        Err(RunError::Timeout(partial)) => {
-            let chain = parse_windows_chain(&String::from_utf8_lossy(&partial));
-            Err((RunError::Timeout(Vec::new()), chain))
+/// The origin walk's stop rules over any process table, as the PowerShell
+/// walk applied them: from `start_pid`, at most MAX_ORIGIN_HOPS ancestors,
+/// never pid 0, each one's command line with line breaks flattened, up to and
+/// including the first whose line names neither of this program's wrappers
+/// (a case-insensitive substring test, as `-notlike '*x*'`). `read` gives an
+/// ancestor's parent pid and command line: None when the process is gone, a
+/// None command line when it cannot be opened or read; either ends the walk
+/// with the lines read so far, reported as timed out when the deadline passed
+/// during that read (a decisive line read late still counts). `expired` is
+/// asked before every hop; true ends the walk and reports it as timed out.
+/// `emit` gets each line as soon as it is read.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn walk_origin_chain(
+    start_pid: u32,
+    mut read: impl FnMut(u32) -> Option<(u32, Option<String>)>,
+    mut expired: impl FnMut() -> bool,
+    mut emit: impl FnMut(&str),
+) -> (Vec<String>, bool) {
+    let mut lines = Vec::new();
+    let mut pid = start_pid;
+    for _ in 0..MAX_ORIGIN_HOPS {
+        if pid == 0 {
+            break;
         }
-        Err(e) => Err((e, Vec::new())),
+        if expired() {
+            return (lines, true);
+        }
+        let Some((ppid, Some(cmdline))) = read(pid) else {
+            return (lines, expired());
+        };
+        let line = cmdline.replace(['\r', '\n'], " ");
+        let lower = line.to_lowercase();
+        let wrapper = SELF_BASENAMES.iter().any(|name| lower.contains(name));
+        emit(&line);
+        lines.push(line);
+        if !wrapper {
+            break;
+        }
+        pid = ppid;
     }
+    (lines, false)
 }
 
-/// `process.ppid`.
-#[cfg(unix)]
-fn parent_pid() -> u32 {
-    std::os::unix::process::parent_id()
-}
-
+/// The Win32 calls behind the Windows origin walk: one Toolhelp32 snapshot
+/// for the parent pids, and each ancestor's command line from its PEB.
 #[cfg(windows)]
-fn parent_pid() -> u32 {
+mod win {
+    use core::ffi::c_void;
+    use std::collections::HashMap;
+
+    type Handle = *mut c_void;
+
     #[repr(C)]
     struct ProcessEntry32W {
         size: u32,
@@ -495,34 +494,211 @@ fn parent_pid() -> u32 {
         flags: u32,
         exe: [u16; 260],
     }
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *const u16,
+    }
+
+    #[link(name = "kernel32")]
     extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut core::ffi::c_void;
-        fn Process32FirstW(snap: *mut core::ffi::c_void, entry: *mut ProcessEntry32W) -> i32;
-        fn Process32NextW(snap: *mut core::ffi::c_void, entry: *mut ProcessEntry32W) -> i32;
-        fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        fn Process32FirstW(snap: Handle, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snap: Handle, entry: *mut ProcessEntry32W) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn CloseHandle(h: Handle) -> i32;
     }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            process: Handle,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
     const TH32CS_SNAPPROCESS: u32 = 2;
-    let me = std::process::id();
-    // SAFETY: the entry is a valid, sized buffer; the handle is closed below.
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap as isize == -1 {
-            return 0;
-        }
-        let mut e: ProcessEntry32W = std::mem::zeroed();
-        e.size = std::mem::size_of::<ProcessEntry32W>() as u32;
-        let mut found = 0;
-        let mut ok = Process32FirstW(snap, &mut e);
-        while ok != 0 {
-            if e.pid == me {
-                found = e.ppid;
-                break;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+    const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
+    const STATUS_BUFFER_OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+
+    /// pid → parent pid of every process, from one snapshot; None when no
+    /// snapshot could be taken.
+    pub fn process_parents() -> Option<HashMap<u32, u32>> {
+        // SAFETY: the entry is a valid, sized buffer; the snapshot handle is
+        // closed once, below, on every path past its creation.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap as isize == -1 {
+                return None;
             }
-            ok = Process32NextW(snap, &mut e);
+            let mut parents = HashMap::new();
+            let mut e: ProcessEntry32W = std::mem::zeroed();
+            e.size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            let mut ok = Process32FirstW(snap, &mut e);
+            while ok != 0 {
+                parents.insert(e.pid, e.ppid);
+                ok = Process32NextW(snap, &mut e);
+            }
+            CloseHandle(snap);
+            Some(parents)
         }
-        CloseHandle(snap);
-        found
     }
+
+    /// The command line of `pid`, or None when the process cannot be opened
+    /// or read.
+    pub fn command_line(pid: u32) -> Option<String> {
+        // SAFETY: a plain open; a non-null handle is closed once, below.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return None;
+        }
+        let line = query_command_line(process);
+        // SAFETY: the handle opened above, closed once.
+        unsafe { CloseHandle(process) };
+        line
+    }
+
+    /// NtQueryInformationProcess(ProcessCommandLineInformation): a
+    /// UNICODE_STRING at the start of the buffer, its text after it. The
+    /// buffer grows once or twice to the length the call asks for.
+    fn query_command_line(process: Handle) -> Option<String> {
+        let word = std::mem::size_of::<usize>();
+        let mut want: u32 = 1024;
+        for _ in 0..3 {
+            // Pointer-aligned, for the UNICODE_STRING at its start.
+            let mut buf = vec![0usize; (want as usize).div_ceil(word)];
+            let cap = (buf.len() * word) as u32;
+            let mut returned = 0u32;
+            // SAFETY: `buf` holds `cap` writable bytes.
+            let status = unsafe {
+                NtQueryInformationProcess(
+                    process,
+                    PROCESS_COMMAND_LINE_INFORMATION,
+                    buf.as_mut_ptr().cast(),
+                    cap,
+                    &mut returned,
+                )
+            };
+            match status {
+                0 => return decode(&buf),
+                STATUS_INFO_LENGTH_MISMATCH | STATUS_BUFFER_TOO_SMALL | STATUS_BUFFER_OVERFLOW if returned > cap => {
+                    want = returned
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The text of the UNICODE_STRING at the start of `buf`, read only when it
+    /// lies inside `buf`.
+    fn decode(buf: &[usize]) -> Option<String> {
+        if std::mem::size_of_val(buf) < std::mem::size_of::<UnicodeString>() {
+            return None;
+        }
+        // SAFETY: `buf` is at least one UNICODE_STRING long and aligned for it.
+        let us = unsafe { &*buf.as_ptr().cast::<UnicodeString>() };
+        let bytes = us.length as usize;
+        if bytes == 0 {
+            return Some(String::new());
+        }
+        let base = buf.as_ptr() as usize;
+        let end = base + std::mem::size_of_val(buf);
+        let start = us.buffer as usize;
+        if start < base || !start.is_multiple_of(2) || !bytes.is_multiple_of(2) || start.checked_add(bytes)? > end {
+            return None;
+        }
+        // SAFETY: the range was checked to lie inside `buf`, u16-aligned.
+        let units = unsafe { std::slice::from_raw_parts(us.buffer, bytes / 2) };
+        Some(String::from_utf16_lossy(units))
+    }
+}
+
+/// The Windows origin walk's raw lines (see walk_origin_chain) from
+/// `start_pid`, or from this process's parent (`process.ppid`) read off the
+/// same snapshot, and whether `deadline` cut it short; None when no process
+/// snapshot could be taken. `emit` gets each line as soon as it is read.
+#[cfg(windows)]
+fn windows_origin_lines(
+    start_pid: Option<u32>,
+    deadline: Option<Instant>,
+    emit: impl FnMut(&str),
+) -> Option<(Vec<String>, bool)> {
+    let parents = win::process_parents()?;
+    let start_pid = start_pid.unwrap_or_else(|| parents.get(&std::process::id()).copied().unwrap_or(0));
+    Some(walk_origin_chain(
+        start_pid,
+        |pid| parents.get(&pid).map(|&ppid| (ppid, win::command_line(pid))),
+        || deadline.is_some_and(|d| Instant::now() >= d),
+        emit,
+    ))
+}
+
+#[cfg(windows)]
+type Chain = Vec<Vec<String>>;
+
+/// The Windows origin walk, tokenized: Ok with what was read (an ancestor
+/// that is gone or cannot be read ends it, as the PowerShell walk's
+/// `catch { break }` did), Timeout with the partial chain past `deadline`,
+/// Failed when no process snapshot could be taken.
+#[cfg(windows)]
+fn ancestor_chain_windows(start_pid: Option<u32>, deadline: Instant) -> Result<Chain, (RunError, Chain)> {
+    let tokenize = |lines: Vec<String>| -> Chain { lines.iter().map(|l| tokenize_command_line(l)).collect() };
+    match windows_origin_lines(start_pid, Some(deadline), |_| {}) {
+        Some((lines, false)) => Ok(tokenize(lines)),
+        Some((lines, true)) => Err((RunError::Timeout(Vec::new()), tokenize(lines))),
+        None => Err((RunError::Failed, Vec::new())),
+    }
+}
+
+/// `wmux-native codex --origin-chain <pid>`: the Windows origin walk from
+/// `<pid>` for the Node bridge (ancestorChainWindows), in the lines its
+/// PowerShell walk printed: one `L<command line>` line per ancestor, nearest
+/// first, line breaks flattened, UTF-8; exit 0. Each line is written and
+/// flushed as soon as its ancestor is read, so a caller that times out keeps
+/// the complete lines printed so far, as with PowerShell. The caller's
+/// timeout bounds it, as it bounded PowerShell. Exit 1 when the pid is not a
+/// number, a line cannot be written, or no process snapshot could be taken,
+/// and always on other systems (prints nothing there), so the caller falls
+/// back to its own walk.
+pub fn run_origin_chain(pid: Option<&std::ffi::OsStr>) -> i32 {
+    let Some(pid) = pid.and_then(|p| p.to_str()).and_then(|p| p.parse::<u32>().ok()) else {
+        return 1;
+    };
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let mut write_failed = false;
+        let emit = |line: &str| {
+            if !write_failed && (writeln!(out, "L{line}").is_err() || out.flush().is_err()) {
+                write_failed = true;
+            }
+        };
+        match windows_origin_lines(Some(pid), None, emit) {
+            Some(_) if !write_failed => 0,
+            _ => 1,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        1
+    }
+}
+
+/// `process.ppid`.
+#[cfg(unix)]
+fn parent_pid() -> u32 {
+    std::os::unix::process::parent_id()
 }
 
 /// readAncestorLookup(process.ppid).
@@ -541,7 +717,7 @@ pub fn read_ancestor_lookup() -> Lookup {
     let mut chain = Vec::new();
     let mut stop = Stop::Complete;
     #[cfg(windows)]
-    match ancestor_chain_windows(parent_pid(), Duration::from_millis(budget_ms)) {
+    match ancestor_chain_windows(None, deadline) {
         Ok(c) => chain = c,
         Err((RunError::Timeout(_), c)) => {
             stop = Stop::Timeout;
@@ -1219,6 +1395,191 @@ mod tests {
         );
         assert_eq!(parse_ps_entry("x 1"), None);
         assert_eq!(parse_handed_argv("codex\x1fexec\x1f"), argv(&["codex", "exec"]));
+    }
+
+    /// walk_origin_chain over a fixed table: pid → (ppid, command line);
+    /// `expire_after` deadline checks pass before the deadline counts as gone.
+    /// Every line is emitted, in order, as soon as it is read: before the
+    /// next ancestor is read.
+    fn walk(
+        table: &[(u32, u32, Option<&str>)],
+        start: u32,
+        expire_after: Option<usize>,
+    ) -> (Vec<String>, bool, Vec<u32>) {
+        // Reads as Ok(pid), emits as Err(line), in the order they happened.
+        let events = std::cell::RefCell::new(Vec::<Result<u32, String>>::new());
+        let mut asked = 0;
+        let (lines, timed_out) = walk_origin_chain(
+            start,
+            |pid| {
+                events.borrow_mut().push(Ok(pid));
+                table
+                    .iter()
+                    .find(|(p, _, _)| *p == pid)
+                    .map(|(_, ppid, line)| (*ppid, line.map(String::from)))
+            },
+            || {
+                asked += 1;
+                expire_after.is_some_and(|n| asked > n)
+            },
+            |line| events.borrow_mut().push(Err(line.to_string())),
+        );
+        let events = events.into_inner();
+        let mut reads = Vec::new();
+        let mut emitted = Vec::new();
+        for (i, event) in events.iter().enumerate() {
+            match event {
+                Ok(pid) => reads.push(*pid),
+                Err(line) => {
+                    assert!(matches!(events.get(i.wrapping_sub(1)), Some(Ok(_))), "{events:?}");
+                    emitted.push(line.clone());
+                }
+            }
+        }
+        assert_eq!(emitted, lines);
+        (lines, timed_out, reads)
+    }
+
+    #[test]
+    fn origin_walk_ended_by_a_read_that_outlasts_the_deadline_is_timed_out() {
+        // Two deadline checks pass (before each hop); the one after the second
+        // read finds the deadline gone.
+        let unreadable = [
+            (10, 20, Some("node wmux-codex-notify.mjs")),
+            (20, 30, None),
+            (30, 0, Some("codex")),
+        ];
+        assert_eq!(
+            walk(&unreadable, 10, Some(2)),
+            (argv(&["node wmux-codex-notify.mjs"]), true, vec![10, 20])
+        );
+        // A process gone by then ends it the same way.
+        let gone = [(10, 20, Some("node wmux-codex-notify.mjs"))];
+        assert_eq!(
+            walk(&gone, 10, Some(2)),
+            (argv(&["node wmux-codex-notify.mjs"]), true, vec![10, 20])
+        );
+        // A decisive line read late still counts, and the walk is complete.
+        let decisive = [(10, 20, Some("node wmux-codex-notify.mjs")), (20, 0, Some("codex"))];
+        assert_eq!(
+            walk(&decisive, 10, Some(2)),
+            (argv(&["node wmux-codex-notify.mjs", "codex"]), false, vec![10, 20])
+        );
+    }
+
+    #[test]
+    fn origin_walk_stops_at_the_first_ancestor_that_is_not_a_wrapper() {
+        let table = [
+            (100, 90, Some(r#"node "C:\h\wmux-codex-notify.mjs" {}"#)),
+            (90, 80, Some(r#""C:\codex.exe" app-server"#)),
+            (80, 70, Some("explorer.exe")),
+        ];
+        let (lines, timed_out, reads) = walk(&table, 100, None);
+        assert_eq!(
+            lines,
+            [
+                r#"node "C:\h\wmux-codex-notify.mjs" {}"#,
+                r#""C:\codex.exe" app-server"#
+            ]
+        );
+        assert!(!timed_out);
+        assert_eq!(reads, [100, 90]);
+        // The first ancestor alone when it is no wrapper.
+        assert_eq!(walk(&table, 90, None).0, [r#""C:\codex.exe" app-server"#]);
+    }
+
+    #[test]
+    fn origin_walk_continues_through_wrappers_case_insensitively() {
+        let table = [
+            (100, 90, Some("node C:\\h\\WMUX-CODEX-HOOKS-BRIDGE.MJS")),
+            (
+                90,
+                80,
+                Some("volta-shim node C:\\h\\wmux-codex-hooks-bridge.mjs\r\nSessionStart"),
+            ),
+            (80, 70, Some("codex")),
+        ];
+        let (lines, _, _) = walk(&table, 100, None);
+        assert_eq!(
+            lines,
+            [
+                "node C:\\h\\WMUX-CODEX-HOOKS-BRIDGE.MJS",
+                "volta-shim node C:\\h\\wmux-codex-hooks-bridge.mjs  SessionStart",
+                "codex"
+            ]
+        );
+    }
+
+    #[test]
+    fn origin_walk_bounds() {
+        // At most MAX_ORIGIN_HOPS ancestors, all wrappers.
+        let table: Vec<(u32, u32, Option<&str>)> = (1..=10)
+            .map(|p| (p * 10, p * 10 + 10, Some("node wmux-codex-notify.mjs")))
+            .collect();
+        let (lines, timed_out, reads) = walk(&table, 10, None);
+        assert_eq!(lines.len(), MAX_ORIGIN_HOPS);
+        assert_eq!(reads, [10, 20, 30, 40]);
+        assert!(!timed_out);
+        // Pid 0 is never read, as a start or as a parent.
+        assert_eq!(walk(&table, 0, None), (vec![], false, vec![]));
+        let to_zero = [(10, 0, Some("node wmux-codex-notify.mjs"))];
+        assert_eq!(walk(&to_zero, 10, None).2, [10]);
+        // A process that is gone ends the walk with what was read.
+        let gone = [(10, 20, Some("node wmux-codex-notify.mjs"))];
+        assert_eq!(
+            walk(&gone, 10, None),
+            (argv(&["node wmux-codex-notify.mjs"]), false, vec![10, 20])
+        );
+        assert_eq!(walk(&gone, 99, None), (vec![], false, vec![99]));
+        // One that cannot be opened or read ends it the same way.
+        let unreadable = [
+            (10, 20, Some("node wmux-codex-notify.mjs")),
+            (20, 30, None),
+            (30, 0, Some("codex")),
+        ];
+        assert_eq!(
+            walk(&unreadable, 10, None),
+            (argv(&["node wmux-codex-notify.mjs"]), false, vec![10, 20])
+        );
+        // The deadline is checked before every hop.
+        assert_eq!(walk(&table, 10, Some(0)), (vec![], true, vec![]));
+        let (lines, timed_out, reads) = walk(&table, 10, Some(2));
+        assert_eq!((lines.len(), timed_out, reads), (2, true, vec![10, 20]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_origin_walk_reads_this_process() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCommandLineW() -> *const u16;
+        }
+        // SAFETY: GetCommandLineW returns this process's NUL-terminated command line.
+        let own = unsafe {
+            let p = GetCommandLineW();
+            let mut n = 0;
+            while *p.add(n) != 0 {
+                n += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let Ok(chain) = ancestor_chain_windows(Some(std::process::id()), deadline) else {
+            panic!("the native walk failed");
+        };
+        assert!(!chain.is_empty());
+        assert_eq!(chain[0], tokenize_command_line(&own.replace(['\r', '\n'], " ")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_origin_walk_of_a_missing_pid_is_empty() {
+        // Windows pids are multiples of 4, so this one never exists.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let Ok(chain) = ancestor_chain_windows(Some(0xFFFF_FFF1), deadline) else {
+            panic!("the native walk failed");
+        };
+        assert!(chain.is_empty());
     }
 
     #[test]

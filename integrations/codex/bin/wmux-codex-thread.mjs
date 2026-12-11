@@ -3,7 +3,8 @@
 import { readFileSync, existsSync, readdirSync, openSync, readSync, closeSync, fstatSync,
   mkdirSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -218,13 +219,64 @@ function procEntryPs(pid, timeout) {
     { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] }));
 }
 
-// Windows: one Windows PowerShell for the whole walk, stopping at the first
+// Windows: the native helper installed beside this script
+// (`wmux-codex-native.exe codex --origin-chain <pid>`, codexNativeBasename in
+// src/shared/lifecycleIntegrations.ts) reads the process table in a few ms and
+// prints the same lines as the PowerShell walk below. It runs only when it
+// carries wmux's ownership marker, as the installer checks (ownedByWmux in
+// src/shared/lifecycleIntegrations.ts); a foreign file there is not run. When
+// it is missing, foreign, fails, or prints no ancestor (a copy older than the
+// subcommand prints only its usage, on stderr, and exits 0), the PowerShell
+// walk runs on what is left of the budget; with none left, it is not started
+// and the walk times out. A run that times out keeps the complete lines it
+// printed. The native runs' kill switch (WMUX_HOOK_RUNTIME=node, or a
+// `native-disabled` file beside it) skips it here too. Exported for tests;
+// `run`, `exists` and `read` stand in for execFileSync, existsSync and
+// readFileSync there.
+const CODEX_NATIVE_BASENAME = 'wmux-codex-native.exe';
+// NATIVE_HOOKS_MARKER in src/shared/hooks/hookFlavours.ts, which this module
+// may not import.
+const NATIVE_HOOKS_MARKER = 'wmux-managed: native-hooks';
+export function ancestorChainWindows(startPid, timeout, run = execFileSync, exists = existsSync, read = readFileSync) {
+  const deadline = performance.now() + timeout;
+  const remaining = () => Math.floor(deadline - performance.now());
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const native = join(dir, CODEX_NATIVE_BASENAME);
+  const nativeOff = process.env.WMUX_HOOK_RUNTIME === 'node' || exists(join(dir, 'native-disabled'));
+  const useNative = !nativeOff && ownedByWmux(native, read);
+  let left = remaining();
+  if (useNative && left > 0) {
+    try {
+      const chain = parseWindowsChain(run(native, ['codex', '--origin-chain', String(Number(startPid))],
+        { encoding: 'utf8', timeout: left, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
+      if (chain.length > 0) return chain;
+    } catch (error) {
+      if (error?.code === 'ETIMEDOUT') {
+        if (typeof error.stdout === 'string') error.chain = parseWindowsChain(error.stdout, true);
+        throw error;
+      }
+    }
+  }
+  left = remaining();
+  if (left <= 0) throw Object.assign(new Error('origin walk budget spent'), { code: 'ETIMEDOUT', chain: [] });
+  return ancestorChainPowerShell(startPid, left, run);
+}
+
+function ownedByWmux(file, read) {
+  try {
+    return read(file).toString('latin1').includes(NATIVE_HOOKS_MARKER);
+  } catch {
+    return false;
+  }
+}
+
+// One Windows PowerShell for the whole walk, stopping at the first
 // ancestor that is not a wrapper of this script, like readAncestorChain.
 // `[wmi]` rather than Get-CimInstance: loading CimCmdlets alone added ~500 ms.
 // One `L`-prefixed line per ancestor, line breaks inside a command line
 // flattened. UTF-8 output: in a legacy code page a trail byte can read back as
 // a backslash, and backslashes decide quoting in tokenizeCommandLine.
-function ancestorChainWindows(startPid, timeout) {
+function ancestorChainPowerShell(startPid, timeout, run) {
   const powershell = join(process.env.SystemRoot || 'C:\\Windows',
     'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = [
@@ -239,17 +291,18 @@ function ancestorChainWindows(startPid, timeout) {
     'exit 0',
   ].join(' ');
   try {
-    return parseWindowsChain(execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+    return parseWindowsChain(run(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
       { encoding: 'utf8', timeout, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
   } catch (error) {
     // What PowerShell printed before the deadline still counts, as on POSIX.
-    if (error?.code === 'ETIMEDOUT' && typeof error.stdout === 'string') error.chain = parseWindowsChain(error.stdout);
+    if (error?.code === 'ETIMEDOUT' && typeof error.stdout === 'string') error.chain = parseWindowsChain(error.stdout, true);
     throw error;
   }
 }
 
-function parseWindowsChain(out) {
-  return out.split(/\r?\n/)
+// A run cut short (`timedOut`) may end mid-line: only the lines it finished count.
+function parseWindowsChain(out, timedOut = false) {
+  return (timedOut ? out.slice(0, out.lastIndexOf('\n') + 1) : out).split(/\r?\n/)
     .filter((line) => line.startsWith('L'))
     .map((line) => tokenizeCommandLine(line.slice(1)));
 }

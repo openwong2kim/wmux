@@ -268,8 +268,9 @@ function notifyFixtures(): Fixture[] {
     { name: 'official, sub-agent', bridge: 'notify', args: [official(SUB)] },
     { name: 'official, nested sub-agent', bridge: 'notify', args: [official(NESTED)] },
     // The rollout check runs only off the WSL hand-over, so the origin is the runner's (unknown).
-    { name: 'official, rollout missing (rechecked)', bridge: 'notify', args: [official(MISSING)], env: { WMUX_CODEX_NOTIFIER_ARGV: '' } },
-    { name: 'official, top-level, real origin walk', bridge: 'notify', args: [official(TOP)], env: { WMUX_CODEX_NOTIFIER_ARGV: '' } },
+    // A real origin walk gets a long budget: these compare results, and the Node run from bin/ has no native copy beside it, so it walks with PowerShell, which can outrun 900 ms on a CI runner.
+    { name: 'official, rollout missing (rechecked)', bridge: 'notify', args: [official(MISSING)], env: { WMUX_CODEX_NOTIFIER_ARGV: '', WMUX_CODEX_ORIGIN_LOOKUP_BUDGET_MS: '30000' } },
+    { name: 'official, top-level, real origin walk', bridge: 'notify', args: [official(TOP)], env: { WMUX_CODEX_NOTIFIER_ARGV: '', WMUX_CODEX_ORIGIN_LOOKUP_BUDGET_MS: '30000' } },
     { name: 'legacy with transcript', bridge: 'notify', args: [JSON.stringify({ session_id: 'legacy-1', transcript_path: '/t.jsonl', hook_event_name: 'Stop' })] },
     { name: 'other official type', bridge: 'notify', args: [JSON.stringify({ type: 'approval-requested', 'thread-id': TOP })] },
     { name: 'null type is official', bridge: 'notify', args: [JSON.stringify({ type: null, session_id: TOP })] },

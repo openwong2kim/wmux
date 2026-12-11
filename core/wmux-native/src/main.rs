@@ -9,6 +9,9 @@
 //!   wmux-native <…/wmux-codex-hooks-bridge.mjs>   the Codex hooks bridge
 //!   wmux-native <…/wmux-codex-notify.mjs> <payload>   the Codex notify bridge
 //!   wmux-native codex --self-test   the Codex bridges' protocol and pins
+//!   wmux-native codex --origin-chain <pid>   the Node Codex bridge's origin
+//!       walk on Windows, in its PowerShell walk's `L<command line>` lines
+//!       (exit 1, nothing printed, on other systems)
 //!   wmux-native --self-test   the Claude hook's protocol and pin
 //!   wmux-native --version | --help
 //!
@@ -90,9 +93,11 @@ fn main() {
             hook::run_hook_process(flavour, event);
         }
         Some("claude-hook") => claude_hook::run_process(args.collect(), None),
-        Some("codex") if args.next().as_deref() == Some(std::ffi::OsStr::new("--self-test")) => {
-            println!("{}", codex::self_test_line());
-        }
+        Some("codex") => match args.next().as_deref().and_then(|a| a.to_str()) {
+            Some("--self-test") => println!("{}", codex::self_test_line()),
+            Some("--origin-chain") => std::process::exit(codex_thread::run_origin_chain(args.next().as_deref())),
+            _ => eprint!("{USAGE}"),
+        },
         Some("statusline") if args.next().as_deref() == Some(std::ffi::OsStr::new("--self-test")) => {
             println!("{}", statusline::self_test_line());
         }
