@@ -9,6 +9,7 @@ vi.mock('electron', () => ({ app: { getVersion: () => '0.0.0' }, autoUpdater: {}
 
 import { ChromeLauncher } from '../ChromeLauncher';
 import type { ChromeTransport } from '../ChromeTransport';
+import { CHROME_START_CEILING_MS, CHROME_START_RPC_TIMEOUT_MS } from '../../../shared/chromeStart';
 
 const later = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 
@@ -88,5 +89,18 @@ describe('verifyProxyRoute: the probe tab and the probe', () => {
   it('a fast tab and probe are proven at once', async () => {
     const verify = rig(10, 400);
     expect(await outcome(verify(Date.now() + 10_000), 1_000)).toBeNull();
+  });
+
+  it('a tab that opens only after its deadline is refused at the deadline, not waited on', async () => {
+    const verify = rig(15_000, 100);
+    const result = outcome(verify(Date.now() + 10_000), 10_001);
+    expect(await result).toBe('route-check: proxy route not proven (no-tab)');
+  });
+
+  // The caller's RPC that starts Chrome waits for the start (ready by the
+  // ceiling), the restored-tab pass (a few seconds once Chrome is up), the
+  // probe tab (at least 10 s from the check) and the probe (10 s after it).
+  it('the start RPC allowance covers a protected start that uses every bound', () => {
+    expect(CHROME_START_RPC_TIMEOUT_MS).toBeGreaterThanOrEqual(CHROME_START_CEILING_MS + 5_000 + 10_000 + 10_000);
   });
 });

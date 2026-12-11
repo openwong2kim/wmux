@@ -2653,11 +2653,20 @@ export class ChromeLauncher implements ChromeBackendClient {
       }),
     ];
     let why: ProbeOutcome = 'no-answer';
+    // `tabBy` is a deadline for discovery and the tab together, not a per-request
+    // bound. A tab that opens after it is not waited on: the refusal stops this
+    // Chrome, and the tab with it.
+    let tabTimer: ReturnType<typeof setTimeout> | undefined;
+    const tabLate = new Promise<null>((resolve) => { tabTimer = setTimeout(() => resolve(null), Math.max(0, tabBy - Date.now())); });
     try {
-      await socket.send('Target.setDiscoverTargets', { discover: true });
-      const created = (await socket.send('Target.createTarget', { url: probe.url, background: true })) as {
-        targetId?: unknown;
-      } | null;
+      const created = await Promise.race([
+        (async () => {
+          await socket.send('Target.setDiscoverTargets', { discover: true });
+          return (await socket.send('Target.createTarget', { url: probe.url, background: true })) as { targetId?: unknown } | null;
+        })(),
+        tabLate,
+      ]);
+      clearTimeout(tabTimer);
       targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
       if (!targetId) why = 'no-tab';
       else {
@@ -2670,6 +2679,7 @@ export class ChromeLauncher implements ChromeBackendClient {
     } catch {
       why = 'cdp-error';
     } finally {
+      clearTimeout(tabTimer);
       for (const off of unsubscribe) off();
       probe.dispose();
       if (targetId) await socket.send('Target.closeTarget', { targetId }).catch(() => undefined);
