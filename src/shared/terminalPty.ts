@@ -91,6 +91,11 @@ const INPUT_QUEUE_LIMIT = 8 * 1024 * 1024;
  *  only once refusals have lasted READ_REFUSED_GIVE_UP_MS without a successful read. */
 const READ_REFUSED_RETRY_MS = 100;
 const READ_REFUSED_GIVE_UP_MS = 30_000;
+/** While output streams in small reads, a pump waits up to this long so reads pile up into
+ *  one batch: each pump costs a ring write, an analysis and a pipe write downstream. */
+const COALESCE_MS = 4;
+/** A read below this many bytes is a small one: the next pump waits (COALESCE_MS). */
+const COALESCE_BYTES = 4 * 1024;
 
 class RustPty implements TerminalPty {
   readonly backend = 'rust';
@@ -108,6 +113,14 @@ class RustPty implements TerminalPty {
   private readonly exit = new Set<(event: { exitCode: number; signal?: number }) => void>();
   private readonly drain = new Set<() => void>();
   private scheduled = false;
+  /** The pending delayed pump (see COALESCE_MS). */
+  private pumpTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the last small read was delivered; undefined after a large or empty one. */
+  private lastSmallReadAt: number | undefined;
+  /** When input was last written: its echo is read at once for COALESCE_MS after. */
+  private inputAt: number | undefined;
+  /** Set once the child exited: its tail and exit are read without delay. */
+  private childExited = false;
   /** The reasons output is not read (see TerminalPty.hold); empty: reading. */
   private readonly holds = new Set<string>();
   private ended = false;
@@ -125,10 +138,23 @@ class RustPty implements TerminalPty {
   /** Pending after a refused input copy: until it fires, nothing retries the queue head
    *  (no write, writer wake or flush), so a refusal is retried once per interval. */
   private inputRetry: ReturnType<typeof setTimeout> | undefined;
+  /** The first pump after quiet runs at once; one that follows a small read within
+   *  COALESCE_MS waits out the rest of it, unless COALESCE_BYTES wait or input was just
+   *  written (its echo). Any other wake while a pump is pending is absorbed by it. */
   private readonly wake = () => {
-    if (this.scheduled || this.ended) return;
+    if (this.ended) return;
+    if (this.scheduled) {
+      // A flood fills a batch before the delay ends: pump then, not later.
+      if (this.pumpTimer && this.backlogged()) this.pumpNow();
+      return;
+    }
     this.scheduled = true;
-    setImmediate(() => { this.scheduled = false; this.pump(); });
+    const now = Date.now();
+    const since = this.lastSmallReadAt === undefined || this.childExited ? COALESCE_MS : now - this.lastSmallReadAt;
+    const echo = this.inputAt !== undefined && now - this.inputAt >= 0 && now - this.inputAt < COALESCE_MS;
+    if (since >= 0 && since < COALESCE_MS && !echo && !this.backlogged()) {
+      this.pumpTimer = setTimeout(() => { this.pumpTimer = undefined; this.scheduled = false; this.pump(); }, COALESCE_MS - since);
+    } else setImmediate(() => { this.scheduled = false; this.pump(); });
   };
   readonly onData = (listener: (data: string) => void) => {
     this.data.add(listener); this.wake(); return { dispose: () => { this.data.delete(listener); } };
@@ -165,6 +191,9 @@ class RustPty implements TerminalPty {
    *  the native queue refuses waits here, in order, until the writer thread drains it. */
   write(data: string | Buffer): void {
     if (this.ended) return;
+    // Input usually brings an echo: it is read at once, not behind a delayed pump.
+    this.inputAt = Date.now(); this.lastSmallReadAt = undefined;
+    this.pumpNow();
     if (this.handleFlowControl && data === (this.options.flowControlPause ?? '\x13')) { this.pause(); return; }
     if (this.handleFlowControl && data === (this.options.flowControlResume ?? '\x11')) { this.resume(); return; }
     const bytes = typeof data === 'string' ? Buffer.from(data) : data;
@@ -250,6 +279,12 @@ class RustPty implements TerminalPty {
     const number = signal === undefined ? undefined : os.constants.signals[signal as keyof typeof os.constants.signals];
     if (signal !== undefined && number === undefined) throw new Error(`Unknown signal: ${signal}`);
     this.transport.kill(number);
+    // A delayed pump runs now: the tail and the exit are not held back.
+    this.pumpNow();
+  }
+  private backlogged(): boolean { return (this.transport.queuedOutputBytes ?? 0) >= COALESCE_BYTES; }
+  private pumpNow(): void {
+    if (this.pumpTimer) { this.clearPumpTimer(); this.lastSmallReadAt = undefined; this.wake(); }
   }
   dispose(): void {
     this.ended = true; this.releaseInput(); this.clearReadRetry(); this.transport.close();
@@ -293,8 +328,12 @@ class RustPty implements TerminalPty {
           for (const listener of this.nativeData) listener(chunk, keep);
           if (this.data.size) { const text = chunk.text; for (const listener of this.data) listener(text); }
         }
-        // An incomplete UTF-8 read still consumed a queue entry; keep draining.
-        if (bytesRead) this.wake();
+        // Output still waiting (past the batch cap, or carried) raises no new wake: pump again
+        // at once. A small read with nothing behind it lets the next wake wait out COALESCE_MS.
+        // A core without `more` gets the follow-up pump as before (an empty read ends it).
+        // (A held read takes nothing while output waits: no wake then, the release wakes.)
+        this.lastSmallReadAt = bytesRead && bytesRead < COALESCE_BYTES && result.more === false ? Date.now() : undefined;
+        if (bytesRead && (result.more ?? true)) this.wake();
       } else if (result.data?.length) {
         const text = this.decoder.write(result.data);
         if (text) for (const listener of this.data) listener(text);
@@ -315,6 +354,10 @@ class RustPty implements TerminalPty {
       catch { this.fail(); return; }
     }
     // The child is gone: no reason may keep its last output (and the exit behind it) unread.
+    if (result.childExited && !this.childExited) {
+      this.childExited = true;
+      if (this.pumpTimer) { this.clearPumpTimer(); this.wake(); }
+    }
     if (result.childExited && this.holds.size) { this.holds.clear(); this.wake(); }
     if (result.exitCode != null) {
       const tail = this.decoder.end();
@@ -327,7 +370,11 @@ class RustPty implements TerminalPty {
       this.data.clear(); this.nativeData.clear(); this.exit.clear(); this.drain.clear();
     }
   }
+  private clearPumpTimer(): void {
+    if (this.pumpTimer) { clearTimeout(this.pumpTimer); this.pumpTimer = undefined; this.scheduled = false; }
+  }
   private clearReadRetry(): void {
+    this.clearPumpTimer();
     if (this.readRetry) { clearTimeout(this.readRetry); this.readRetry = undefined; }
     if (this.inputRetry) { clearTimeout(this.inputRetry); this.inputRetry = undefined; }
   }

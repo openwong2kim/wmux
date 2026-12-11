@@ -123,6 +123,10 @@ struct State {
     /// its program waits in write(): under a lasting hold the two match, but
     /// a short wait that buffer absorbs never reaches the program.
     blocked: Mutex<Blocked>,
+    /// Bytes sent but not taken by a read yet: the reader waits on `room`
+    /// past QUEUE_BYTES, so a deep channel of large reads stays bounded.
+    queued: Mutex<usize>,
+    room: Condvar,
 }
 #[derive(Default)]
 struct Blocked {
@@ -147,6 +151,8 @@ impl State {
             reader_done: AtomicBool::new(false),
             holds: Mutex::new(Vec::new()),
             blocked: Mutex::new(Blocked::default()),
+            queued: Mutex::new(0),
+            room: Condvar::new(),
         };
         // A std mutex on macOS allocates its pthread mutex at its first lock,
         // and that allocation cannot fail softly. Taking `error` once here,
@@ -156,6 +162,7 @@ impl State {
         drop(state.error.lock());
         // The same for the reader's wait accounting (`send`).
         drop(state.blocked.lock());
+        drop(state.queued.lock());
         state
     }
     /// The error the next read reports.
@@ -181,20 +188,51 @@ impl State {
         }
         !holds.is_empty()
     }
-    /// Sends a read, counting the time a full channel keeps the reader waiting.
+    /// Sends a read, counting the time a full channel (or QUEUE_BYTES unread)
+    /// keeps the reader waiting. A read always goes once nothing is unread.
     fn send(&self, tx: &SyncSender<Vec<u8>>, chunk: Vec<u8>) -> bool {
+        let len = chunk.len();
+        let over = |queued: usize| {
+            queued > 0 && queued + len > QUEUE_BYTES && !self.closed.load(Ordering::Acquire)
+        };
+        let mut queued = self.queued.lock().unwrap_or_else(|p| p.into_inner());
+        if over(*queued) {
+            self.wait_starts();
+            while over(*queued) {
+                queued = self.room.wait(queued).unwrap_or_else(|p| p.into_inner());
+            }
+            self.wait_ends();
+        }
+        *queued += len;
+        drop(queued);
         let chunk = match tx.try_send(chunk) {
             Ok(()) => return true,
             Err(TrySendError::Disconnected(_)) => return false,
             Err(TrySendError::Full(chunk)) => chunk,
         };
-        self.blocked.lock().unwrap_or_else(|p| p.into_inner()).since = Some(Instant::now());
+        self.wait_starts();
         let sent = tx.send(chunk).is_ok();
+        self.wait_ends();
+        sent
+    }
+    fn wait_starts(&self) {
+        self.blocked.lock().unwrap_or_else(|p| p.into_inner()).since = Some(Instant::now());
+    }
+    fn wait_ends(&self) {
         let mut blocked = self.blocked.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(since) = blocked.since.take() {
             blocked.total += since.elapsed();
         }
-        sent
+    }
+    /// A read took `bytes` off the channel: room for the reader.
+    fn taken(&self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        let mut queued = self.queued.lock().unwrap_or_else(|p| p.into_inner());
+        *queued = queued.saturating_sub(bytes);
+        drop(queued);
+        self.room.notify_one();
     }
     /// The reader's waiting time so far, a wait still under way included.
     fn blocked_for(&self) -> Duration {
@@ -215,6 +253,9 @@ pub struct TransportRead {
     pub error: Option<String>,
     pub pending_input_bytes: u32,
     pub child_exited: bool,
+    /// Output is still waiting after this read (sent but not taken, or
+    /// carried): the next read should run at once, not after a delay.
+    pub more: bool,
 }
 
 struct RawTransportRead {
@@ -225,6 +266,9 @@ struct RawTransportRead {
     pub error: Option<String>,
     pub pending_input_bytes: u32,
     pub child_exited: bool,
+    /// Output is still waiting after this read (sent but not taken, or
+    /// carried): the next read should run at once, not after a delay.
+    pub more: bool,
 }
 
 #[napi(object, object_from_js = false)]
@@ -237,6 +281,9 @@ pub struct TransportChunkRead {
     pub error: Option<String>,
     pub pending_input_bytes: u32,
     pub child_exited: bool,
+    /// Output is still waiting after this read (sent but not taken, or
+    /// carried): the next read should run at once, not after a delay.
+    pub more: bool,
 }
 
 #[napi]
@@ -254,14 +301,21 @@ pub struct NativeTransport {
     /// At most two (take_output empties it before receiving more), so its
     /// fixed capacity of 2 is never outgrown.
     carry: VecDeque<Vec<u8>>,
+    /// The last take stopped at the batch cap with the channel still open:
+    /// reads (or the reader's end) may wait behind it, unseen by `queued`.
+    capped: bool,
 }
 
 /// The reader's buffer: one read copies at most this many bytes.
 const READ_BYTES: usize = 16 * 1024;
-/// The most reads one drain joins: a batch is at most 16 x READ_BYTES (256 KiB).
-const DRAIN_READS: usize = 16;
-/// The most bytes one batch holds, carried ones included.
-const BATCH_BYTES: usize = DRAIN_READS * READ_BYTES;
+/// The most bytes one batch holds, carried ones included. A drain joins reads
+/// by bytes, not by count: a delayed pump of small reads takes them all.
+const BATCH_BYTES: usize = 256 * 1024;
+/// The channel's depth in reads: deep enough that small reads (ConPTY's are
+/// ~100 B) pile up between pumps instead of blocking the reader.
+const CHANNEL_READS: usize = 1024;
+/// The most bytes the channel holds unread (see `State::queued`).
+const QUEUE_BYTES: usize = BATCH_BYTES;
 
 #[napi]
 impl NativeTransport {
@@ -332,7 +386,7 @@ impl NativeTransport {
             state.cancel = Mutex::new(Some(cancel));
         }
         let state = Arc::new(state);
-        let (tx, rx) = sync_channel::<Vec<u8>>(DRAIN_READS);
+        let (tx, rx) = sync_channel::<Vec<u8>>(CHANNEL_READS);
         let mut result = Self {
             master: Some(pair.master),
             #[cfg(windows)]
@@ -343,6 +397,7 @@ impl NativeTransport {
             eof: false,
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
+            capped: false,
         };
         let reader_state = state.clone();
         let reader_wake = wake.clone();
@@ -589,6 +644,7 @@ impl NativeTransport {
             signal: result.signal,
             error: result.error,
             pending_input_bytes: result.pending_input_bytes,
+            more: result.more,
         }
     }
 
@@ -657,6 +713,13 @@ impl NativeTransport {
     #[napi(getter, catch_unwind)]
     pub fn reader_blocked_ms(&self) -> f64 {
         self.state.blocked_for().as_secs_f64() * 1000.0
+    }
+
+    /// Output bytes sent but not read yet (carried ones aside): a delayed
+    /// pump runs early once enough waits. One lock, no syscall.
+    #[napi(getter, catch_unwind)]
+    pub fn queued_output_bytes(&self) -> u32 {
+        *self.state.queued.lock().unwrap_or_else(|p| p.into_inner()) as u32
     }
 
     #[napi(catch_unwind)]
@@ -779,6 +842,9 @@ impl NativeTransport {
         let killer = self.killer.take();
         let master = self.master.take();
         self.receiver.take();
+        // A reader waiting for room sees `closed` (set above) under this lock.
+        drop(self.state.queued.lock().unwrap_or_else(|p| p.into_inner()));
+        self.state.room.notify_all();
         let mut input = self.state.input.lock().unwrap_or_else(|p| p.into_inner());
         input.closed = true;
         input.queue.clear();
@@ -845,6 +911,7 @@ impl NativeTransport {
             signal: result.signal,
             error: result.error,
             pending_input_bytes: result.pending_input_bytes,
+            more: result.more,
         })
     }
 
@@ -860,24 +927,22 @@ impl NativeTransport {
         self.report(data, exit)
     }
 
-    /// Up to DRAIN_READS reads joined into one batch of at most BATCH_BYTES,
-    /// carried ones first. The first is moved, not copied, so a read always
+    /// Reads joined into one batch of at most BATCH_BYTES, carried ones first. The first is moved, not copied, so a read always
     /// makes progress without allocating; a read that cannot be joined (a
     /// refused allocation) is carried to the next call. A carried batch (a
     /// refused decode's) counts its bytes, not one read: a full one goes
     /// alone. No byte is ever dropped, and none is reordered.
     fn take_output(&mut self, paused: Option<bool>) -> Vec<u8> {
         let mut bytes = Vec::new();
+        self.capped = false;
         if paused.unwrap_or(false) || self.state.output_held() {
             return bytes;
         }
-        let mut taken = 0;
         while let Some(chunk) = self.carry.pop_front() {
             if !bytes.is_empty() && bytes.len() + chunk.len() > BATCH_BYTES {
                 self.carry.push_front(chunk);
                 return bytes;
             }
-            taken += 1;
             if let Err(chunk) = join(&mut bytes, chunk) {
                 self.carry.push_front(chunk);
                 return bytes;
@@ -886,10 +951,12 @@ impl NativeTransport {
         let Some(rx) = &self.receiver else {
             return bytes;
         };
-        while taken < DRAIN_READS && bytes.len() + READ_BYTES <= BATCH_BYTES {
+        // Received bytes free room for the reader, carried or joined alike.
+        let mut received = 0;
+        while bytes.len() + READ_BYTES <= BATCH_BYTES {
             match rx.try_recv() {
                 Ok(data) => {
-                    taken += 1;
+                    received += data.len();
                     if let Err(data) = join(&mut bytes, data) {
                         // The carry was emptied above: this one is its only entry.
                         self.carry.push_front(data);
@@ -903,6 +970,10 @@ impl NativeTransport {
                 Err(TryRecvError::Empty) => break,
             }
         }
+        // Stopped by the cap, not by an empty or ended channel: a finished
+        // reader's end is only seen by the next take.
+        self.capped = !self.eof && self.carry.is_empty() && bytes.len() + READ_BYTES > BATCH_BYTES;
+        self.state.taken(received);
         bytes
     }
 
@@ -973,6 +1044,9 @@ impl NativeTransport {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .bytes as u32,
+            more: self.capped
+                || !self.carry.is_empty()
+                || *self.state.queued.lock().unwrap_or_else(|p| p.into_inner()) > 0,
         }
     }
 }
@@ -992,7 +1066,7 @@ fn join(bytes: &mut Vec<u8>, chunk: Vec<u8>) -> std::result::Result<(), Vec<u8>>
         *bytes = chunk;
         return Ok(());
     }
-    // Bounded by DRAIN_READS x READ_BYTES (256 KiB) per batch.
+    // Bounded by BATCH_BYTES (256 KiB) per batch.
     fallible::try_extend(bytes, &chunk, "a batch of PTY reads").map_err(|_| chunk)
 }
 
@@ -1472,6 +1546,7 @@ mod tests {
             eof: false,
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
+            capped: false,
         }
     }
 
@@ -1534,7 +1609,7 @@ mod tests {
 
     #[test]
     fn a_hold_takes_nothing_until_its_last_reason_is_released() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let mut t = transport(rx, Arc::new(State::new()));
         tx.send(b"out".to_vec()).unwrap();
         assert!(t.hold("flow".into()));
@@ -1553,7 +1628,7 @@ mod tests {
 
     #[test]
     fn the_childs_exit_clears_every_hold_and_takes_no_new_one() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let mut t = transport(rx, state.clone());
         assert!(t.hold("flow".into()));
@@ -1571,7 +1646,7 @@ mod tests {
 
     #[test]
     fn a_closed_transport_takes_no_hold() {
-        let (_tx, rx) = sync_channel(DRAIN_READS);
+        let (_tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let t = transport(rx, state.clone());
         state.closed.store(true, Ordering::Release);
@@ -1608,7 +1683,7 @@ mod tests {
 
     #[test]
     fn a_drain_joins_its_reads_into_one_batch() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let mut t = transport(rx, Arc::new(State::new()));
         for piece in ["one", "two", "three"] {
             tx.send(piece.as_bytes().to_vec()).unwrap();
@@ -1617,8 +1692,149 @@ mod tests {
     }
 
     #[test]
+    fn a_drain_joins_small_reads_by_bytes_up_to_the_batch_cap_in_order() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        // More small reads than the old 16-read cap, and more bytes than one
+        // batch. They come from their own thread, as the reader does: past
+        // QUEUE_BYTES unread it waits for this drain to take some.
+        let reads: Vec<Vec<u8>> = (0..CHANNEL_READS)
+            .map(|n| (0..300).map(|i| ((n * 7 + i) % 251) as u8).collect())
+            .collect();
+        let sent: Vec<u8> = reads.concat();
+        let reader = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                for read in reads {
+                    assert!(state.send(&tx, read));
+                }
+            })
+        };
+        // Wait until a full batch is unread, so the first drain can fill one.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while *state.queued.lock().unwrap() < BATCH_BYTES - 300 {
+            assert!(Instant::now() < deadline, "the reader never queued a batch");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let first = t.drain(None).data;
+        assert!(first.len() <= BATCH_BYTES, "{}", first.len());
+        assert!(first.len() > BATCH_BYTES - READ_BYTES, "{}", first.len());
+        let mut got = first;
+        loop {
+            let read = t.drain(None);
+            got.extend_from_slice(&read.data);
+            if read.eof {
+                break;
+            }
+        }
+        reader.join().unwrap();
+        assert_eq!(got, sent, "every byte, in order");
+        assert_eq!(*state.queued.lock().unwrap(), 0, "all taken");
+    }
+
+    #[test]
+    fn a_read_says_whether_more_output_waits_behind_it() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        assert!(state.send(&tx, b"one".to_vec()));
+        assert!(state.send(&tx, b"two".to_vec()));
+        assert_eq!(t.queued_output_bytes(), 6);
+        let read = t.drain(None);
+        assert_eq!(read.data, b"onetwo");
+        assert!(!read.more, "everything sent was taken");
+        assert_eq!(t.queued_output_bytes(), 0);
+        // Past the batch cap: the rest waits for the next read.
+        for _ in 0..QUEUE_BYTES / 300 {
+            assert!(state.send(&tx, vec![b'x'; 300]));
+        }
+        let read = t.drain(None);
+        assert!(read.data.len() <= BATCH_BYTES);
+        assert!(read.more, "reads past the cap wait");
+        let read = t.drain(None);
+        assert!(!read.data.is_empty());
+        assert!(!read.more);
+        // A carried read waits too.
+        t.carry.push_back(b"carried".to_vec());
+        t.carry.push_front(vec![b'y'; BATCH_BYTES]);
+        let read = t.drain(None);
+        assert_eq!(read.data.len(), BATCH_BYTES);
+        assert!(read.more, "the carried read waits");
+        assert_eq!(t.drain(None).data, b"carried");
+    }
+
+    #[test]
+    fn a_take_stopped_at_the_cap_reports_more_so_the_readers_end_is_seen() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        // Exactly one batch: the take stops at the cap before it sees the end.
+        for _ in 0..BATCH_BYTES / READ_BYTES {
+            assert!(state.send(&tx, vec![b'z'; READ_BYTES]));
+        }
+        drop(tx);
+        let first = t.drain(None);
+        assert_eq!(first.data.len(), BATCH_BYTES);
+        assert!(!first.eof);
+        assert_eq!(
+            *state.queued.lock().unwrap(),
+            0,
+            "nothing unread is counted"
+        );
+        assert!(first.more, "the end waits behind the cap");
+        let last = t.drain(None);
+        assert!(last.data.is_empty());
+        assert!(last.eof);
+        assert!(!last.more);
+    }
+
+    #[test]
+    fn the_reader_waits_once_queue_bytes_are_unread_and_goes_on_when_a_read_takes_them() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        for _ in 0..QUEUE_BYTES / READ_BYTES {
+            assert!(state.send(&tx, vec![b'a'; READ_BYTES]));
+        }
+        assert_eq!(state.blocked_for(), Duration::ZERO, "the cap itself fits");
+        let reader = {
+            let state = state.clone();
+            std::thread::spawn(move || state.send(&tx, b"over".to_vec()))
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.blocked.lock().unwrap().since.is_none() {
+            assert!(Instant::now() < deadline, "the reader never waited");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(t.drain(None).data.len(), QUEUE_BYTES);
+        assert!(reader.join().unwrap());
+        assert!(state.blocked_for() > Duration::ZERO);
+        assert_eq!(t.drain(None).data, b"over");
+    }
+
+    #[test]
+    fn close_releases_a_reader_waiting_for_room() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        assert!(state.send(&tx, vec![b'a'; QUEUE_BYTES]));
+        let reader = {
+            let state = state.clone();
+            std::thread::spawn(move || state.send(&tx, b"over".to_vec()))
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.blocked.lock().unwrap().since.is_none() {
+            assert!(Instant::now() < deadline, "the reader never waited");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        t.close();
+        assert!(!reader.join().unwrap(), "the channel is gone");
+    }
+
+    #[test]
     fn a_refused_join_carries_the_read_to_the_next_drain_without_losing_a_byte() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let mut t = transport(rx, Arc::new(State::new()));
         for piece in ["one", "two", "three"] {
             tx.send(piece.as_bytes().to_vec()).unwrap();
@@ -1643,11 +1859,12 @@ mod tests {
 
     #[test]
     fn a_carried_batch_counts_its_bytes_toward_the_batch_limit() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let mut t = transport(rx, Arc::new(State::new()));
-        for n in 0..DRAIN_READS {
+        let reads = BATCH_BYTES / READ_BYTES;
+        for n in 0..reads {
             let mut read = vec![b'a' + n as u8; READ_BYTES];
-            if n == DRAIN_READS - 1 {
+            if n == reads - 1 {
                 // An invalid byte: the decode needs its replacement copy.
                 read[READ_BYTES - 1] = 0xff;
             }
@@ -1678,7 +1895,7 @@ mod tests {
 
     #[test]
     fn a_refused_decode_keeps_its_bytes_and_the_read_error_for_the_next_read() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let mut t = transport(rx, state.clone());
         state.record("earlier error".into());
@@ -1704,7 +1921,7 @@ mod tests {
 
     #[test]
     fn a_decode_refused_after_the_output_ended_keeps_the_end_for_its_bytes() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let mut t = transport(rx, state.clone());
         *state.exited.lock().unwrap() = Some(Exit {
@@ -1732,7 +1949,7 @@ mod tests {
 
     #[test]
     fn a_refused_reader_copy_is_tried_again_and_no_byte_is_lost() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         // Each wait moves the clock 9 s: three refusals take it to 27 s,
         // short of the 30 s give-up, and no real time passes.
@@ -1753,7 +1970,7 @@ mod tests {
 
     #[test]
     fn a_reader_copy_refused_past_the_deadline_gives_up() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         // The second refusal comes 31 s after the first.
         let clock = FakeClock::new(Duration::from_secs(31));
@@ -1775,7 +1992,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn after_the_shell_exits_a_refused_read_copy_is_retried_for_the_exit_grace_only() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         state.stop_reading.store(true, Ordering::Release);
         let clock = FakeClock::new(Duration::from_millis(50));
@@ -1791,7 +2008,7 @@ mod tests {
             Some("ALLOC_FAILED: could not allocate 4 bytes for a PTY read")
         );
         // Within the grace, a copy that succeeds is delivered.
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         state.stop_reading.store(true, Ordering::Release);
         fail_next("a PTY read", 2);
@@ -1809,7 +2026,7 @@ mod tests {
 
     #[test]
     fn a_give_up_whose_message_cannot_be_built_still_reports_an_error() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let clock = FakeClock::new(READ_RETRY_FOR);
         let failed = crate::fallible::AllocFailed {
@@ -1841,7 +2058,7 @@ mod tests {
 
     #[test]
     fn a_reader_copy_refused_past_the_retries_ends_only_this_sessions_output_with_the_seam_error() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let mut reader = pieces(&[b"kept", &[b'x'; 64], b"never"]);
         {
@@ -1864,7 +2081,7 @@ mod tests {
 
     #[test]
     fn a_reader_panic_is_the_sessions_read_error() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let notified = std::cell::Cell::new(0);
         run_reader(
@@ -1886,7 +2103,7 @@ mod tests {
 
     #[test]
     fn a_reader_reaching_eof_ends_the_output_without_an_error() {
-        let (tx, rx) = sync_channel(DRAIN_READS);
+        let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         read_all(
             &mut pieces(&[b"a", b"b"]),

@@ -322,6 +322,43 @@ describe.skipIf(!native)('the native row scan against the TS split', () => {
       }
     }
   });
+
+  // A delayed pump (terminalPty COALESCE_MS) hands the detector several reads
+  // joined into one: the fixtures fed in fine reads and in random joins of
+  // them must emit the same events and leave the same state.
+  it('reads the recorded PTY fixtures the same when reads are joined into larger batches', async () => {
+    const { AgentDetector } = await import('../AgentDetector');
+    const dir = path.join(__dirname, '../../../daemon/__fixtures__/pty-chunks');
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl.gz'))) {
+      const text = gunzipSync(fs.readFileSync(path.join(dir, file))).toString('utf8').trim().split('\n').slice(1)
+        .map((line) => JSON.parse(line) as { b64?: string }).filter((r) => r.b64)
+        .map((r) => Buffer.from(r.b64 ?? '', 'base64').toString('utf8')).join('');
+      const next = rng(file.length * 17);
+      const fine = pieces(text, next);
+      // Runs of 1 to 40 consecutive reads joined, as one delayed pump takes them.
+      const joined: string[] = [];
+      for (let at = 0; at < fine.length;) {
+        const run = 1 + Math.floor(next() * 40);
+        joined.push(fine.slice(at, at + run).join(''));
+        at += run;
+      }
+      expect(joined.join('')).toBe(text);
+      const run = (reads: string[]) => {
+        const d = new AgentDetector({ launchBoundaries: true });
+        const log = record(d);
+        d.onUsageLimit((e) => log.push(usage(e)));
+        d.onInterrupted(vi.fn());
+        d.feed('\u001b]0;✳ Claude Code\u0007 ▐▛███▜▌   Claude Code v2.1.323\r\n');
+        for (const read of reads) { d.feed(read); d.takeApprovalRecheckRequest(); }
+        return { log: log.join('\n'), state: state(d) };
+      };
+      // One clock for both runs: the state holds times (approvalHintAt).
+      const [a, b] = atOneTime(() => [run(fine), run(joined)]);
+      expect(a.log, `${file}: the fixture emits something`).not.toBe('');
+      expect(b.log, `${file}: joined reads emitted otherwise`).toBe(a.log);
+      expect(b.state, `${file}: joined reads hold other state`).toBe(a.state);
+    }
+  });
 });
 
 describe.skipIf(!native)('the parity checks', () => {
