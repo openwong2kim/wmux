@@ -82,30 +82,47 @@ describe('CDP port discovery', () => {
   });
 });
 
+// Host-independent: every call names its platform and homes.
+const POSIX = { platform: 'linux', exists: () => false, home: '/home/me', ownerHome: '/home/me' };
+
 describe('scrubEnv', () => {
   it('drops the parent pane identity and Claude session, then sets our suffix', () => {
-    const env = scrubEnv({ PATH: '/bin', WMUX_PTY_ID: 'p', WMUX_DATA_SUFFIX: '', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' }, '-verify-a');
-    expect(env).toEqual({ PATH: '/bin', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+    const env = scrubEnv({ PATH: '/bin', WMUX_PTY_ID: 'p', WMUX_DATA_SUFFIX: '', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' }, '-verify-a', POSIX);
+    expect(env).toEqual({ PATH: '/bin', CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
   });
 });
 
 describe('scrubEnv: the owner\'s agent homes', () => {
-  const none = () => false;
   it('drops HERMES_HOME, HERMES_GIT_BASH_PATH and OPENCLAW_STATE_DIR, whatever their case', () => {
-    const env = scrubEnv({ PATH: '/bin', HERMES_HOME: '/h', HERMES_GIT_BASH_PATH: 'C:\\git\\bash.exe', Openclaw_State_Dir: '/o' }, '-verify-a', { platform: 'linux', exists: none });
-    expect(env).toEqual({ PATH: '/bin', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+    const env = scrubEnv({ PATH: '/bin', HERMES_HOME: '/h', HERMES_GIT_BASH_PATH: 'C:\\git\\bash.exe', Openclaw_State_Dir: '/o' }, '-verify-a', POSIX);
+    expect(env).not.toHaveProperty('HERMES_HOME');
+    expect(env).not.toHaveProperty('HERMES_GIT_BASH_PATH');
+    expect(env).not.toHaveProperty('Openclaw_State_Dir');
   });
-  it('pins CODEX_HOME inside the instance\'s own data dir under its home, never the owner\'s', () => {
-    expect(scrubEnv({ HOME: '/tmp/wq.1', CODEX_HOME: '/Users/me/.codex' }, '-verify-a', { platform: 'darwin', exists: none }).CODEX_HOME)
-      .toBe('/tmp/wq.1/.wmux-verify-a/codex-home');
-    expect(scrubEnv({ USERPROFILE: 'C:\\Users\\t', CODEX_HOME: 'C:\\Users\\me\\.codex' }, '-verify-a', { platform: 'win32', exists: none }).CODEX_HOME)
-      .toBe('C:\\Users\\t\\.wmux-verify-a\\codex-home');
-    // No home to put it under: never the owner's value either.
-    expect(scrubEnv({ CODEX_HOME: '/Users/me/.codex' }, '-verify-a', { platform: 'darwin', exists: none })).not.toHaveProperty('CODEX_HOME');
+  it('pins CODEX_HOME inside the driver\'s own suffixed data dir (what stop --purge removes), never the owner\'s', () => {
+    expect(scrubEnv({ CODEX_HOME: '/home/me/.codex' }, '-verify-a', POSIX).CODEX_HOME).toBe('/home/me/.wmux-verify-a/codex-home');
+    expect(scrubEnv({ CODEX_HOME: 'C:\\Users\\me\\.codex' }, '-verify-a', { platform: 'win32', exists: () => false, home: 'C:\\Users\\me', ownerHome: 'C:\\Users\\me' }).CODEX_HOME)
+      .toBe('C:\\Users\\me\\.wmux-verify-a\\codex-home');
   });
-  it('a sandboxed HOME from --env-file moves CODEX_HOME with it', () => {
-    const { env } = launchEnv({ HOME: '/Users/me', CODEX_HOME: '/Users/me/.codex' }, '-verify-a', { HOME: '/tmp/wq.2' });
-    expect(env.CODEX_HOME).toBe(path.posix.join('/tmp/wq.2', '.wmux-verify-a', 'codex-home'));
+  it('under a sandbox home, keeps a CODEX_HOME and agent shims inside the sandbox (a harness\'s fakes), not the owner\'s', () => {
+    const exists = (f) => f === '/tmp/sb/fake-bin/claude' || f === '/home/me/.local/bin/claude';
+    const opts = { platform: 'linux', exists, home: '/tmp/sb', ownerHome: '/home/me' };
+    const env = scrubEnv({ PATH: '/tmp/sb/fake-bin:/home/me/.local/bin:/usr/bin', CODEX_HOME: '/tmp/sb/.codex' }, '-verify-a', opts);
+    expect(env.PATH).toBe('/tmp/sb/fake-bin:/usr/bin');
+    expect(env.CODEX_HOME).toBe('/tmp/sb/.codex');
+    // A sandbox under the account's own profile (a Windows temp dir) counts too.
+    const tmpExists = (f) => f === 'C:\\Users\\me\\AppData\\Local\\Temp\\sb\\fake-bin\\claude.cmd' || f === 'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd';
+    const winSb = { platform: 'win32', exists: tmpExists, home: 'C:\\Users\\me\\AppData\\Local\\Temp\\sb', ownerHome: 'C:\\Users\\me' };
+    expect(scrubEnv({ Path: 'C:\\Users\\me\\AppData\\Local\\Temp\\sb\\fake-bin;C:\\Users\\me\\AppData\\Roaming\\npm;C:\\Windows' }, '-verify-a', winSb).Path)
+      .toBe('C:\\Users\\me\\AppData\\Local\\Temp\\sb\\fake-bin;C:\\Windows');
+    // A CODEX_HOME outside the sandbox is the owner's: pinned instead.
+    expect(scrubEnv({ CODEX_HOME: '/home/me/.codex' }, '-verify-a', opts).CODEX_HOME).toBe('/tmp/sb/.wmux-verify-a/codex-home');
+  });
+  it('on Windows, turns off the app\'s PATH refresh from the registry (it would bring the owner\'s PATH back); --env-file can turn it on', () => {
+    const win = { platform: 'win32', exists: () => false, home: 'C:\\Users\\me', ownerHome: 'C:\\Users\\me' };
+    expect(scrubEnv({}, '-verify-a', win).WMUX_NO_PATH_REFRESH).toBe('1');
+    expect(scrubEnv({}, '-verify-a', POSIX)).not.toHaveProperty('WMUX_NO_PATH_REFRESH');
+    expect(launchEnv({}, '-verify-a', { WMUX_NO_PATH_REFRESH: '0' }, win).env.WMUX_NO_PATH_REFRESH).toBe('0');
   });
 });
 
@@ -123,7 +140,7 @@ describe('filterAgentPath', () => {
   });
   it('scrubEnv filters PATH under any spelling of its name', () => {
     const exists = (f) => f === 'C:\\npm\\claude.cmd';
-    expect(scrubEnv({ Path: 'C:\\npm;C:\\Windows' }, '-verify-a', { platform: 'win32', exists }).Path).toBe('C:\\Windows');
+    expect(scrubEnv({ Path: 'C:\\npm;C:\\Windows' }, '-verify-a', { platform: 'win32', exists, home: 'C:\\Users\\me', ownerHome: 'C:\\Users\\me' }).Path).toBe('C:\\Windows');
   });
 });
 
@@ -133,8 +150,9 @@ describe('launchEnv', () => {
       { Path: 'C:\\Windows', WMUX_NO_PATH_REFRESH: '0', CLAUDECODE: '1' },
       '-verify-a',
       { PATH: 'C:\\fake;C:\\Windows', WMUX_NO_PATH_REFRESH: '1' },
+      POSIX,
     );
-    expect(env).toEqual({ PATH: 'C:\\fake;C:\\Windows', WMUX_NO_PATH_REFRESH: '1', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+    expect(env).toEqual({ PATH: 'C:\\fake;C:\\Windows', WMUX_NO_PATH_REFRESH: '1', CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
   });
 
   it('never lets the file pick the suffix, and wants string values', () => {
@@ -147,7 +165,7 @@ describe('launchEnv', () => {
     expect(launchEnv({}, '-verify-a', { WMUX_MCP_REGISTER_EXTERNAL: '1' }).refusal).toMatch(/WMUX_MCP_REGISTER_EXTERNAL/);
     expect(launchEnv({}, '-verify-a', { wmux_mcp_register_external: '0' }).refusal).toMatch(/WMUX_MCP_REGISTER_EXTERNAL/);
     // Inherited, it never reaches the instance either: the scrub drops WMUX_*.
-    expect(launchEnv({ WMUX_MCP_REGISTER_EXTERNAL: '1' }, '-verify-a', {}).env).toEqual({ WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
+    expect(launchEnv({ WMUX_MCP_REGISTER_EXTERNAL: '1' }, '-verify-a', {}, POSIX).env).toEqual({ CODEX_HOME: '/home/me/.wmux-verify-a/codex-home', WMUX_DATA_SUFFIX: '-verify-a', WMUX_TEST_CDP_PORT: '1' });
   });
 });
 

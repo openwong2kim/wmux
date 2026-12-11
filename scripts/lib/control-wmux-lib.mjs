@@ -4,6 +4,7 @@
 // real wmux (suffix validation, CDP port ownership, env scrubbing) can be unit
 // tested without launching anything. See scripts/__tests__/controlWmux.test.mjs.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseCimDate } from '../perf-process-tree.mjs';
 
@@ -179,20 +180,22 @@ export function holdsAgentExecutable(dir, platform = process.platform, exists = 
   }));
 }
 
-/** PATH without the directories that hold an agent's executable. */
-export function filterAgentPath(value, platform = process.platform, exists = fs.existsSync) {
-  const sep = platform === 'win32' ? ';' : ':';
-  return value.split(sep).filter((dir) => !dir || !holdsAgentExecutable(dir, platform, exists)).join(sep);
+/** Is `child` `dir` itself or inside it? */
+function within(child, dir, platform) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const rel = p.relative(dir, child);
+  return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
 }
 
-/** CODEX_HOME for an instance: inside its own suffixed data dir under the
- *  home it runs with, so `stop --purge` takes it away with the rest. Unset,
- *  a real codex would fall back to the owner's ~/.codex. */
-export function instanceCodexHome(env, suffix, platform = process.platform) {
-  const p = platform === 'win32' ? path.win32 : path.posix;
-  const homeKey = Object.keys(env).find((k) => k.toUpperCase() === (platform === 'win32' ? 'USERPROFILE' : 'HOME'));
-  const home = homeKey ? env[homeKey] : undefined;
-  return home ? p.join(home, `.wmux${suffix}`, 'codex-home') : null;
+/**
+ * PATH without the directories that hold an agent's executable. `keepUnder`:
+ * a sandbox home whose own directories stay (a harness's fake agents).
+ */
+export function filterAgentPath(value, platform = process.platform, exists = fs.existsSync, keepUnder = null) {
+  const sep = platform === 'win32' ? ';' : ':';
+  return value.split(sep)
+    .filter((dir) => !dir || (keepUnder && within(dir, keepUnder, platform)) || !holdsAgentExecutable(dir, platform, exists))
+    .join(sep);
 }
 
 /**
@@ -200,23 +203,50 @@ export function instanceCodexHome(env, suffix, platform = process.platform) {
  * owner's wmux, so its env carries that instance's pane identity (WMUX_*) and
  * the parent Claude Code session (CLAUDE*). Inheriting either would make the
  * isolated instance, or agents inside it, talk to / impersonate the real one.
- * The owner's agent homes go too (Hermes, OpenClaw; Codex is pinned inside
- * the instance), and PATH loses the directories holding an agent's
- * executable, so nothing inside runs against the owner's real profiles.
+ *
+ * The owner's agent homes go too: HERMES_HOME, HERMES_GIT_BASH_PATH and
+ * OPENCLAW_STATE_DIR are dropped, and CODEX_HOME is pinned to
+ * `<home>/.wmux<suffix>/codex-home` (`home` is the driver's own home, so
+ * `stop --purge` takes it with the rest; unset, a real codex would fall back
+ * to the owner's ~/.codex). PATH loses the directories holding an agent's
+ * executable. When the driver runs under a sandbox home (not the account's
+ * own), that sandbox's directories and a CODEX_HOME inside it are its own
+ * fakes and stay. On Windows the app's PATH refresh from the registry (which
+ * would bring the owner's PATH back) is off, unless --env-file turns it on.
  */
-export function scrubEnv(env, suffix, { platform = process.platform, exists = fs.existsSync } = {}) {
+export function scrubEnv(env, suffix, {
+  platform = process.platform,
+  exists = fs.existsSync,
+  home = os.homedir(),
+  ownerHome = safeOwnerHome(),
+} = {}) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  // Any home other than the account's own is a sandbox, a temp dir under the
+  // account's profile included (a harness's sandbox on Windows often is).
+  const sandbox = home && ownerHome && !(within(home, ownerHome, platform) && within(ownerHome, home, platform)) ? home : null;
   const out = {};
+  let keptCodexHome = null;
   for (const [k, v] of Object.entries(env)) {
     const upper = k.toUpperCase();
-    if (/^WMUX_/.test(k) || /^CLAUDE/.test(k) || AGENT_HOME_VARS.has(upper) || upper === 'CODEX_HOME') continue;
-    out[k] = upper === 'PATH' && typeof v === 'string' ? filterAgentPath(v, platform, exists) : v;
+    if (/^WMUX_/.test(k) || /^CLAUDE/.test(k) || AGENT_HOME_VARS.has(upper)) continue;
+    if (upper === 'CODEX_HOME') {
+      if (sandbox && typeof v === 'string' && v && within(v, sandbox, platform)) keptCodexHome = v;
+      continue;
+    }
+    out[k] = upper === 'PATH' && typeof v === 'string' ? filterAgentPath(v, platform, exists, sandbox) : v;
   }
-  const codexHome = instanceCodexHome(out, suffix, platform);
-  if (codexHome) out.CODEX_HOME = codexHome;
+  if (keptCodexHome) out.CODEX_HOME = keptCodexHome;
+  else if (home) out.CODEX_HOME = p.join(home, `.wmux${suffix}`, 'codex-home');
+  if (platform === 'win32') out.WMUX_NO_PATH_REFRESH = '1';
   out.WMUX_DATA_SUFFIX = suffix;
   // The test harness opt-in (src/main/browser-session/cdpTestOptIn.ts).
   out.WMUX_TEST_CDP_PORT = '1';
   return out;
+}
+
+/** The account's own home, whatever HOME/USERPROFILE say; null if unknown. */
+function safeOwnerHome() {
+  try { return os.userInfo().homedir || null; } catch { return null; }
 }
 
 /**
@@ -225,11 +255,11 @@ export function scrubEnv(env, suffix, { platform = process.platform, exists = fs
  * WMUX_* knob survives it. The suffix is only ever the one `--suffix` chose.
  * Returns { env } or { refusal }.
  */
-export function launchEnv(baseEnv, suffix, extra = {}) {
+export function launchEnv(baseEnv, suffix, extra = {}, scrubOpts = {}) {
   if (extra === null || typeof extra !== 'object' || Array.isArray(extra)) {
     return { refusal: '--env-file must hold a JSON object of string values' };
   }
-  const env = scrubEnv(baseEnv, suffix);
+  const env = scrubEnv(baseEnv, suffix, scrubOpts);
   for (const [key, value] of Object.entries(extra)) {
     if (key.toUpperCase() === 'WMUX_DATA_SUFFIX') {
       return { refusal: '--env-file may not set WMUX_DATA_SUFFIX; pass --suffix' };
@@ -247,12 +277,6 @@ export function launchEnv(baseEnv, suffix, extra = {}) {
       if (existing.toUpperCase() === key.toUpperCase()) delete env[existing];
     }
     env[key] = value;
-  }
-  // A sandboxed HOME from --env-file moves the instance's home: CODEX_HOME
-  // follows it, unless the file names CODEX_HOME itself.
-  if (!Object.keys(extra).some((k) => k.toUpperCase() === 'CODEX_HOME')) {
-    const codexHome = instanceCodexHome(env, suffix);
-    if (codexHome) env.CODEX_HOME = codexHome;
   }
   return { env };
 }
