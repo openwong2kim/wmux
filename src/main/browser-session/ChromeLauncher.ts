@@ -2218,20 +2218,31 @@ export class ChromeLauncher implements ChromeBackendClient {
    * Restore can finish after the endpoint first answers, so the list is read
    * until it holds still. Null when nothing is left open; otherwise which step
    * failed, with the pages it saw, for the protected start's refusal.
+   *
+   * Until the list first shows a page, Chrome may still be opening its first
+   * window, and on a cold start a list asked for then is answered only once
+   * that window is up: such a request may wait until `startBy`, the launch's
+   * own start ceiling. A page listed late gets the full settle window after it.
    */
-  private async closeRestoredTabs(): Promise<string | null> {
+  private async closeRestoredTabs(startBy = Date.now() + RESTORE_SETTLE_MS): Promise<string | null> {
     const transport = this.reach();
-    const deadline = Date.now() + RESTORE_SETTLE_MS;
+    let deadline = Date.now() + RESTORE_SETTLE_MS;
+    let settling = false;
     let pages: Array<{ id: string; url: string }> = [];
     let previous = '';
     for (;;) {
       try {
-        const list = await transport.listTargets(AbortSignal.timeout(RESTORE_SETTLE_MS));
+        const bound = settling ? RESTORE_SETTLE_MS : Math.max(RESTORE_SETTLE_MS, startBy - Date.now());
+        const list = await transport.listTargets(AbortSignal.timeout(bound));
         if (!Array.isArray(list)) return 'the page list was not a list';
         pages = (list as Array<{ id: string; url: string; type: string }>).filter((t) => t.type === 'page');
       } catch (err) {
         // No list: what is open is unknown.
         return `the page list went unanswered (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (!settling && pages.length > 0) {
+        settling = true;
+        deadline = Math.max(deadline, Date.now() + RESTORE_SETTLE_MS);
       }
       const ids = pages.map((p) => p.id).sort().join(',');
       if ((pages.length > 0 && ids === previous) || Date.now() > deadline) break;
@@ -2959,7 +2970,7 @@ export class ChromeLauncher implements ChromeBackendClient {
           this.byTargetId.clear();
           this.byTabTargetId.clear();
           void this.surfaceStore?.dropProfile(this.profileName).catch(() => undefined);
-          if (!plan) await this.closeRestoredTabs();
+          if (!plan) await this.closeRestoredTabs(startedAt + READY_STARTING_MS);
           if (relay) {
             try {
               await relay.ready;
@@ -2979,7 +2990,7 @@ export class ChromeLauncher implements ChromeBackendClient {
             try {
               await this.armDownloadGuard();
               // Traffic opens only once no restored page is left to use it.
-              const restored = await this.closeRestoredTabs();
+              const restored = await this.closeRestoredTabs(startedAt + READY_STARTING_MS);
               if (restored) throw notReadyAt(this.profileName, 'restored-tabs', `a restored tab could not be closed: ${restored}`);
               this.enforcementReady = true;
               // Its own bound from now: a slow start must not eat the probe's turn.
