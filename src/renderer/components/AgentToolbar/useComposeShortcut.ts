@@ -49,6 +49,9 @@ export function useComposeShortcut(): void {
       // the same early-out to every global shortcut. The pane gate checks it
       // too, so the key is not merely swallowed here.
       if (useStore.getState().inspectModeActive) return;
+      // Nor may it open behind the link warning: Rich Input takes the focus
+      // from the dialog and sends what is typed to the shell.
+      if (useStore.getState().linkWarning) return;
       // Rich Input belongs to the active pane, which is on the Workspaces
       // page. Behind Fleet, Schedules, Remote or Settings that pane is inert
       // and covered, so the chord does nothing there (useKeyboard gates its

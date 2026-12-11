@@ -35,6 +35,7 @@ export const ptBR = {
   'roster.unstashAction': 'Trazer de volta ao layout',
   'roster.recoverAction': 'Trazer de volta e recuperar',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Cancelar',
   'common.undo': 'Desfazer',
 
   // Pane
@@ -633,6 +634,15 @@ export const ptBR = {
   // ─── Item de espaço de trabalho: aviso de limite do worktree da tarefa ───
   'workspace.cwdDeparted': 'O cwd do painel saiu do limite do worktree da tarefa: {cwd}',
   'workspace.departed': 'fora',
+  'settings.linkWarning': "Avisar antes de abrir links",
+  'settings.linkWarningDesc': "Perguntar antes de abrir um link do terminal cujo texto pode esconder o endereço. Inclui ssh dentro de um terminal local.",
+  'settings.remoteLinkWarning': "Avisar antes de abrir links de máquinas remotas",
+  'settings.remoteLinkWarningDesc': "Vale apenas para os painéis de máquinas remotas do wmux. ssh dentro de um terminal local conta como local.",
+  'linkWarning.title': "Abrir este link?",
+  'linkWarning.body': "Este link pode ser perigoso.",
+  'linkWarning.dontShowAgainLocal': "Não mostrar novamente em terminais locais",
+  'linkWarning.dontShowAgainRemote': "Não mostrar novamente em painéis de máquinas remotas",
+  'linkWarning.open': "Abrir",
   'settings.plainDragSelect': "Selecionar texto ao arrastar, mesmo quando o app usa o mouse",
   'settings.plainDragSelectDesc': "Arrastar normalmente seleciona texto mesmo em apps que usam o mouse, como o Codex; um clique continua indo para o app. Segure Shift (macOS) ou Alt (Windows, Linux) ao arrastar para enviar o arraste ao app.",
   'pcRail.notChecked': "Ainda não verificado",

@@ -35,6 +35,7 @@ export const uk = {
   'roster.unstashAction': 'Повернути в макет',
   'roster.recoverAction': 'Повернути й відновити',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Скасувати',
   'common.undo': 'Повернути',
 
   // Pane
@@ -633,6 +634,15 @@ export const uk = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'cwd панелі вийшов за межу worktree задачі: {cwd}',
   'workspace.departed': 'поза межами',
+  'settings.linkWarning': "Попереджати перед відкриттям посилань",
+  'settings.linkWarningDesc': "Запитувати перед відкриттям посилання в терміналі, текст якого може приховувати адресу. Зокрема для ssh у локальному терміналі.",
+  'settings.remoteLinkWarning': "Попереджати перед відкриттям посилань із віддалених комп’ютерів",
+  'settings.remoteLinkWarningDesc': "Лише для панелей віддалених комп’ютерів у wmux. ssh у локальному терміналі вважається локальним.",
+  'linkWarning.title': "Відкрити це посилання?",
+  'linkWarning.body': "Це посилання може бути небезпечним.",
+  'linkWarning.dontShowAgainLocal': "Більше не показувати для локальних терміналів",
+  'linkWarning.dontShowAgainRemote': "Більше не показувати для панелей віддалених комп’ютерів",
+  'linkWarning.open': "Відкрити",
   'settings.plainDragSelect': "Виділяти текст перетягуванням, навіть якщо застосунок використовує мишу",
   'settings.plainDragSelectDesc': "Звичайне перетягування виділяє текст навіть у застосунках, що використовують мишу, як-от Codex; клацання й надалі передається застосунку. Утримуйте Shift (macOS) або Alt (Windows, Linux) під час перетягування, щоб передати його застосунку.",
   'pcRail.notChecked': "Ще не перевірено",

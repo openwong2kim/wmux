@@ -35,6 +35,7 @@ export const hi = {
   'roster.unstashAction': 'लेआउट में वापस लाएँ',
   'roster.recoverAction': 'वापस लाकर पुनर्प्राप्त करें',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'रद्द करें',
   'common.undo': 'पूर्ववत करें',
 
   // Pane
@@ -628,6 +629,15 @@ export const hi = {
   // ─── Workspace item: task worktree boundary warning ───
   'workspace.cwdDeparted': 'पैनल cwd टास्क worktree सीमा के बाहर चला गया: {cwd}',
   'workspace.departed': 'बाहर चला गया',
+  'settings.linkWarning': "लिंक खोलने से पहले चेतावनी दें",
+  'settings.linkWarningDesc': "ऐसा टर्मिनल लिंक खोलने से पहले पूछें जिसका टेक्स्ट उसका पता छिपा सकता है। इसमें लोकल टर्मिनल के अंदर का ssh भी शामिल है।",
+  'settings.remoteLinkWarning': "रिमोट मशीनों के लिंक खोलने से पहले चेतावनी दें",
+  'settings.remoteLinkWarningDesc': "यह सिर्फ़ wmux के रिमोट मशीन पेन पर लागू होता है। लोकल टर्मिनल के अंदर का ssh लोकल माना जाता है।",
+  'linkWarning.title': "यह लिंक खोलें?",
+  'linkWarning.body': "यह लिंक खतरनाक हो सकता है।",
+  'linkWarning.dontShowAgainLocal': "लोकल टर्मिनल के लिए दोबारा न दिखाएँ",
+  'linkWarning.dontShowAgainRemote': "रिमोट मशीन पेन के लिए दोबारा न दिखाएँ",
+  'linkWarning.open': "खोलें",
   'settings.plainDragSelect': "ऐप माउस इस्तेमाल करे तब भी खींचकर टेक्स्ट चुनें",
   'settings.plainDragSelectDesc': "Codex जैसे माउस इस्तेमाल करने वाले ऐप में भी सामान्य रूप से खींचने पर टेक्स्ट चुना जाता है; क्लिक अब भी ऐप तक जाता है। खींचने को ऐप तक भेजने के लिए खींचते समय Shift (macOS) या Alt (Windows, Linux) दबाए रखें।",
   'pcRail.notChecked': "अभी जाँचा नहीं गया",
