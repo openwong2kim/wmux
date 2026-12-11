@@ -35,6 +35,7 @@ export const nb = {
   'roster.unstashAction': 'Hent tilbake i oppsettet',
   'roster.recoverAction': 'Hent tilbake og gjenopprett',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Avbryt',
   'common.undo': 'Angre',
 
   // Pane

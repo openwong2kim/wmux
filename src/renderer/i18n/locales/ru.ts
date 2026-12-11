@@ -35,6 +35,7 @@ export const ru = {
   'roster.unstashAction': 'Вернуть в макет',
   'roster.recoverAction': 'Вернуть и восстановить',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Отмена',
   'common.undo': 'Отменить',
 
   // Pane

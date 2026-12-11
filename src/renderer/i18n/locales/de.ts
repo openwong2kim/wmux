@@ -35,6 +35,7 @@ export const de = {
   'roster.unstashAction': 'Zurück ins Layout holen',
   'roster.recoverAction': 'Zurückholen und wiederherstellen',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Abbrechen',
   'common.undo': 'Rückgängig',
 
   // Pane

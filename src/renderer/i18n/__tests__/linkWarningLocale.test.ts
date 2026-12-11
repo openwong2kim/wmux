@@ -33,6 +33,8 @@ const KEYS = [
   'linkWarning.body',
   'linkWarning.dontShowAgain',
   'linkWarning.open',
+  // The dialog's other button.
+  'common.cancel',
 ] as const;
 
 type LinkWarningTranslationKey = (typeof KEYS)[number];

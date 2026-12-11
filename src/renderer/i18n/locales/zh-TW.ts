@@ -35,6 +35,7 @@ export const zhTW = {
   'roster.unstashAction': '取回到版面中',
   'roster.recoverAction': '取回並恢復',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': '取消',
   'common.undo': '復原',
 
   // Pane

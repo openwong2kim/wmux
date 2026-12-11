@@ -35,6 +35,7 @@ export const th = {
   'roster.unstashAction': 'นำกลับเข้าเลย์เอาต์',
   'roster.recoverAction': 'นำกลับมาและกู้คืน',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'ยกเลิก',
   'common.undo': 'เลิกทำ',
 
   // Pane

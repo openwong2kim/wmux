@@ -35,6 +35,7 @@ export const es = {
   'roster.unstashAction': 'Devolver al diseño',
   'roster.recoverAction': 'Devolver y recuperar',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Cancelar',
   'common.undo': 'Deshacer',
 
   // Pane

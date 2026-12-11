@@ -35,6 +35,7 @@ export const ja = {
   'roster.unstashAction': 'レイアウトに戻す',
   'roster.recoverAction': '戻して復旧',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'キャンセル',
   'common.undo': '元に戻す',
 
   // Pane

@@ -35,6 +35,7 @@ export const tr = {
   'roster.unstashAction': 'Düzene geri getir',
   'roster.recoverAction': 'Geri getir ve kurtar',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'İptal',
   'common.undo': 'Geri al',
 
   // Pane

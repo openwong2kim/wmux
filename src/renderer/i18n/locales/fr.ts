@@ -35,6 +35,7 @@ export const fr = {
   'roster.unstashAction': 'Ramener dans la disposition',
   'roster.recoverAction': 'Ramener et restaurer',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Annuler',
   'common.undo': 'Annuler',
 
   // Pane

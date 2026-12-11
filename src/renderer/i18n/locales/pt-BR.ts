@@ -35,6 +35,7 @@ export const ptBR = {
   'roster.unstashAction': 'Trazer de volta ao layout',
   'roster.recoverAction': 'Trazer de volta e recuperar',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Cancelar',
   'common.undo': 'Desfazer',
 
   // Pane

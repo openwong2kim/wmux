@@ -35,6 +35,7 @@ export const vi = {
   'roster.unstashAction': 'Đưa trở lại bố cục',
   'roster.recoverAction': 'Đưa về và khôi phục',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Hủy',
   'common.undo': 'Hoàn tác',
 
   // Pane

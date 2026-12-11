@@ -35,6 +35,7 @@ export const da = {
   'roster.unstashAction': 'Hent tilbage i layoutet',
   'roster.recoverAction': 'Bring tilbage og gendan',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Annuller',
   'common.undo': 'Fortryd',
 
   // Pane

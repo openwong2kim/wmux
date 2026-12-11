@@ -35,6 +35,7 @@ export const bs = {
   'roster.unstashAction': 'Vrati u izgled',
   'roster.recoverAction': 'Vrati i oporavi',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Otkaži',
   'common.undo': 'Poništi',
 
   // Pane

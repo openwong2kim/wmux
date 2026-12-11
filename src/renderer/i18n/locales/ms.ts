@@ -35,6 +35,7 @@ export const ms = {
   'roster.unstashAction': 'Bawa kembali ke susun atur',
   'roster.recoverAction': 'Kembalikan dan pulihkan',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'Batal',
   'common.undo': 'Buat asal',
 
   // Pane

@@ -35,6 +35,7 @@ export const hi = {
   'roster.unstashAction': 'लेआउट में वापस लाएँ',
   'roster.recoverAction': 'वापस लाकर पुनर्प्राप्त करें',
   // The stash undo toast's button — the safety net the whole gesture leans on.
+  'common.cancel': 'रद्द करें',
   'common.undo': 'पूर्ववत करें',
 
   // Pane
