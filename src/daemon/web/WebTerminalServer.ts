@@ -8021,6 +8021,7 @@ export class WebTerminalServer {
         outputModes: managed.bridge.outputModes ?? null,
         cols: managed.meta.cols,
         rows: managed.meta.rows,
+        windowsPty: managed.windowsPty,
       },
       gone,
     );

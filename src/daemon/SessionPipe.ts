@@ -6,6 +6,7 @@ import { getSessionSocketPath } from '../shared/constants';
 import { ATTACH_SNAPSHOT_MIN_BYTES } from '../shared/terminal/attachSnapshot';
 import type { RingBuffer, ReplayGeometry } from './RingBuffer';
 import type { OutputModeTracker } from './util/outputModeTracker';
+import type { XtermWindowsPty } from '../shared/conptyWindows';
 import { readRingTailWithModesAndGeometry, readRingWithModesAndGeometry } from './sessionTextReplay';
 import { enqueueSnapshotJob, generateSnapshotUnqueued, runSmallSnapshotJob, MAX_SCROLLBACK } from './HeadlessSnapshot';
 import { createNativeAllocReporter, isNativeAllocFailure } from '../shared/nativeTerminalCore';
@@ -231,6 +232,8 @@ export class SessionPipe {
      * is the lossless ceiling, MAX_SCROLLBACK.
      */
     attachScrollback?: number,
+    /** The session's ConPTY mode (ManagedSession.windowsPty): the snapshots replay resizes under it. */
+    private readonly windowsPty?: XtermWindowsPty,
   ) {
     this.markers = createSessionPipeMarkers(authToken);
     this.attachScrollback = typeof attachScrollback === 'number' && Number.isFinite(attachScrollback) && attachScrollback > 0
@@ -647,6 +650,7 @@ export class SessionPipe {
         // shifted past the preamble by readRingWithModesAndGeometry.
         initial: replay,
         geometry,
+        windowsPty: this.windowsPty,
         // As many rows as the renderer keeps (main passes its setting on
         // attach), else the lossless ceiling. A snapshot shorter than the
         // renderer's scrollback would truncate history the raw replay kept.
@@ -686,6 +690,7 @@ export class SessionPipe {
             rows: dims.rows,
             initial: tail.replay,
             geometry: tail.geometry,
+            windowsPty: this.windowsPty,
             scrollback: this.attachScrollback,
             budgetMs: ATTACH_TAIL_SNAPSHOT_BUDGET_MS,
           });
@@ -963,6 +968,7 @@ export class SessionPipe {
       scrollback?: number;
       initial: Buffer;
       geometry?: ReplayGeometry;
+      windowsPty?: XtermWindowsPty;
       drainQueue: () => Buffer[];
     }) => Promise<
       | { ok: true; payload: Buffer; bytesIn: number; durationMs: number }
@@ -1012,6 +1018,7 @@ export class SessionPipe {
       scrollback?: number;
       initial: Buffer;
       geometry?: ReplayGeometry;
+      windowsPty?: XtermWindowsPty;
       drainQueue: () => Buffer[];
     }) => Promise<
       | { ok: true; payload: Buffer; bytesIn: number; durationMs: number }
@@ -1066,6 +1073,7 @@ export class SessionPipe {
           scrollback: opts.scrollback ?? this.attachScrollback,
           initial,
           geometry,
+          windowsPty: this.windowsPty,
           drainQueue,
         });
       } catch (err) {

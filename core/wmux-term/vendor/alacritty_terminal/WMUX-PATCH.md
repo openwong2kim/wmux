@@ -27,7 +27,9 @@ Local changes:
   grow branch, lines 196-221 in 6.1.0-beta.336). Otherwise blank rows are added
   below the cursor and history and both cursors stay put. Upstream always pulled
   `min(history, added)` rows. The window is rotated rather than scrolled, so no
-  history row is dropped at the scrollback cap.
+  history row is dropped at the scrollback cap. With `Grid::conpty_rows` set
+  (`Term::set_conpty_rows`, xterm's `windowsPty` mode) history is never pulled
+  down: xterm then always adds blank rows (`Buffer.ts` `resize`).
 - `src/grid/resize.rs` `shrink_columns`: after the reflow, the cursor row
   follows xterm's rule rather than its content (`Buffer.ts` `_reflowSmaller`,
   the viewport adjustment at lines 466-486 in 6.1.0-beta.336). With no history,

@@ -94,6 +94,23 @@ export function xtermWindowsBuildNumber(platform: string, buildNumber: number | 
   return shouldUseBundledConpty(platform, buildNumber) ? 22621 : buildNumber;
 }
 
+/** xterm's `windowsPty` option for a ConPTY session. */
+export interface XtermWindowsPty {
+  backend: 'conpty';
+  buildNumber?: number;
+}
+
+/**
+ * The `windowsPty` option a terminal modelling a PTY on `platform` takes:
+ * the renderer's viewer and the daemon's restore snapshot both use this, so
+ * they resize by the same rules. Undefined off Windows.
+ */
+export function xtermWindowsPty(platform: string, buildNumber: number | null): XtermWindowsPty | undefined {
+  if (platform !== 'win32') return undefined;
+  const build = xtermWindowsBuildNumber(platform, buildNumber);
+  return { backend: 'conpty', ...(build != null ? { buildNumber: build } : {}) };
+}
+
 /**
  * Fragments that mean the BUNDLED conpty.dll itself could not be loaded —
  * missing or corrupt in this install (node-pty src/win/conpty.cc: the

@@ -38,6 +38,8 @@ import {
   type ConptyBackend,
   parseConptyBackendOverride,
   shouldUseBundledConpty,
+  type XtermWindowsPty,
+  xtermWindowsPty,
 } from '../shared/conptyWindows';
 import { getWindowsDefaultShell, resolveBareShellName, resolveLaunchableWindowsExe } from '../shared/shellResolution';
 import { ENV_KEYS } from '../shared/constants';
@@ -216,6 +218,12 @@ export interface ManagedSession {
    * output for about 3 s at startup until its DA1 query is answered.
    */
   conptyBackend: ConptyBackend;
+  /**
+   * xterm's `windowsPty` option for this session's PTY (ConPTY on Windows),
+   * the same value the renderer gives its viewer. The restore snapshot
+   * replays resizes under it. Undefined off Windows.
+   */
+  windowsPty?: XtermWindowsPty;
   /**
    * #766 — whether a desk renderer is actually SHOWING this pane (workspace +
    * tab active and the window itself visible), as last reported by the
@@ -1214,6 +1222,7 @@ export class DaemonSessionManager extends EventEmitter {
       recoveredAgentUnconfirmed: deferred,
       firstGeometryPending: deferred,
       conptyBackend,
+      windowsPty: xtermWindowsPty(process.platform, parseWindowsBuildNumber(os.release())),
       viewerVisible: true,
     };
     this.sessions.set(params.id, managed);

@@ -19,6 +19,9 @@ interface NativeTerminal {
   refusalFamilies?(): string[];
   feedFrozen(source: NativeFrozenRing, start: number, end: number): void;
   resize(cols: number, rows: number): void;
+  /** ConPTY's resize rules (xterm's `windowsPty`). Absent from a module built
+   *  before it (capability `conpty-rows-v1`). */
+  setConptyRows?(on: boolean): void;
   textSnapshot(undimmed: boolean): Omit<Extract<TextSnapshotOutcome, { ok: true }>, 'ok' | 'bytesIn' | 'durationMs'>;
   /** Payload with modes, cursor visibility and pending input tail; throws
    * `margins`, `partial-tail-overflow` or an `unsupported-*` refusal. */
@@ -96,8 +99,14 @@ export async function generateRustSnapshot(req: SnapshotRequest, kind: 'ansi' | 
     if (kind === 'ansi' && !native.nativeCoreCapabilities?.().includes('ansi-v3')) {
       throw new Error('Native ANSI capability missing; rebuild the native-core module');
     }
+    // xterm turns reflow off below build 21376; the grid always reflows. An
+    // older module lacks the ConPTY row rule. Both refuse, and xterm replays.
+    if (req.windowsPty && (!native.nativeCoreCapabilities?.().includes('conpty-rows-v1') || (req.windowsPty.buildNumber ?? 21376) < 21376)) {
+      return { ok: false, reason: 'error', detail: 'unsupported-conpty: ConPTY resize rules this module does not model' };
+    }
     const nativeTerminal = new native.NativeTerminal(cols, rows, scrollback);
     term = nativeTerminal;
+    if (req.windowsPty) nativeTerminal.setConptyRows?.(true);
     let carry = Buffer.alloc(0);
     const yieldToLoop = parseYielder();
     let bytesIn = 0;
