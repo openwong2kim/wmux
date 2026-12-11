@@ -1977,7 +1977,7 @@ leaves the page.
   group's header (which takes `--hover-fill` as the drop mark; a folded group
   stays folded) or at the line between its rows is filed there, and a grouped
   row dropped on the ungrouped rows below the groups (that area tinted
-  `--hover-fill`, kept a row high while empty) leaves its group; a drop that
+  `--hover-fill`, a row high while empty and a row is dragged) leaves its group; a drop that
   would change nothing is not offered.
 - **Rows:** a 500-weight title over a 13px meta line. The selected workspace
   is one 10px-radius `--selection` pill inset 8px from the edges; its agent

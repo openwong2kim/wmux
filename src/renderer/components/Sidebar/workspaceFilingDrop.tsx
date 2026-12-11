@@ -86,15 +86,17 @@ export function useWorkspaceFilingDrop(groupId: string | undefined) {
 }
 
 /**
- * The rows in no group, below the groups. While there are groups it keeps a
- * row's height when empty, so a grouped row always has somewhere to go.
+ * The rows in no group, below the groups. While a row is dragged and there are
+ * groups, it keeps a row's height when empty, so a grouped row always has
+ * somewhere to go; at rest it takes no room of its own.
  */
 export function WorkspaceUngroupedArea({ hasGroups, children }: { hasGroups: boolean; children: React.ReactNode }) {
   const { over, handlers } = useWorkspaceFilingDrop(undefined);
+  const dragging = useStore((s) => s.draggedWorkspaceId !== null);
   return (
     <div
       data-workspace-ungrouped
-      className={`wmux-ws-ungrouped space-y-0.5 ${hasGroups ? 'min-h-[24px]' : ''} ${over ? 'is-drop' : ''}`}
+      className={`wmux-ws-ungrouped space-y-0.5 ${hasGroups && dragging ? 'min-h-[24px]' : ''} ${over ? 'is-drop' : ''}`}
       {...(hasGroups ? handlers : {})}
     >
       {children}

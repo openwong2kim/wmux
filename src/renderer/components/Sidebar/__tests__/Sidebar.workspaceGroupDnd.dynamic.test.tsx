@@ -129,8 +129,10 @@ describe('Sidebar workspace groups — drag to file (#3273)', () => {
     seed({ groups: [{ id: 'g1', name: 'Client A' }], members: { a: 'g1', b: 'g1', c: 'g1', d: 'g1' } });
     act(() => root.render(<Sidebar />));
     expect(rowsIn(ungrouped())).toEqual([]);
-    expect(ungrouped().className).toContain('min-h-[24px]');
+    // At rest the empty area takes no room; a drag gives it a row's height.
+    expect(ungrouped().className).not.toContain('min-h-[24px]');
     fireDrag(row('b'), 'dragstart');
+    expect(ungrouped().className).toContain('min-h-[24px]');
     const over = fireDrag(ungrouped(), 'dragover');
     expect(ungrouped().className).toContain('is-drop');
     expect(over.dataTransfer.dropEffect).toBe('move');
