@@ -6,6 +6,8 @@
 // the daemon accepts from the app's own connection only and holds in memory
 // only. The grant is never read from disk after main has booted.
 
+import { validateMessage, type Task } from './types';
+
 /** The grant in force, or null (the default: no supervisor). */
 export type TaskSupervisorGrant = { workspaceId: string; epoch: number } | null;
 
@@ -41,7 +43,10 @@ export interface A2aSupervisorCommittedEvent {
   /** Minted by main once per RPC; ties every commit of one call together. */
   rpcId: string;
   taskId: string;
+  /** The receiving workspace of the task. */
   workspaceId: string;
+  /** The task as committed, for main's caches (sent to the app's connection only). */
+  task: Task;
 }
 
 /** What Settings' SET resolves to. `persisted: false`: in force until the app quits. */
@@ -49,10 +54,27 @@ export type TaskSupervisorSetResult =
   | { ok: true; grant: TaskSupervisorGrant; persisted: boolean }
   | { ok: false; grant: null; error: string };
 
+/** The daemon's refusal once the stamped grant is no longer the one it holds; a bulk cancel stops on it. */
+export const TASK_SUPERVISOR_REVOKED = 'the task supervisor permission was removed';
+
 export const TASK_SUPERVISOR_WORKSPACE_ID_MAX = 256;
 export const TASK_SUPERVISOR_REASON_MAX = 500;
 
 /** A workspace id the grant may name: a non-empty string with no control characters. */
+/** A supervisor's cancel reason: trimmed, 1..TASK_SUPERVISOR_REASON_MAX characters, no control characters but newlines and tabs. */
+export function parseTaskSupervisorReason(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  let reason: string;
+  try {
+    reason = validateMessage(value, TASK_SUPERVISOR_REASON_MAX);
+  } catch {
+    return undefined;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(reason)) return undefined;
+  return reason;
+}
+
 export function isTaskSupervisorWorkspaceId(value: unknown): value is string {
   return typeof value === 'string'
     && value.length > 0

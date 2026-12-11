@@ -72,9 +72,11 @@ import type {
   A2aTaskMessagePayload,
   A2aTaskTransitionPayload,
 } from '../../shared/a2aEventlog';
-import type { A2aRemoteErrorCode, A2aRemoteReceipt, A2aRemoteTaskMarkerV1 } from '../../shared/a2aRemote';
+import { isRemoteTaskId, type A2aRemoteErrorCode, type A2aRemoteReceipt, type A2aRemoteTaskMarkerV1 } from '../../shared/a2aRemote';
 import { A2A_REMOTE_APPROVAL_NOTES_MAX, isRemoteWorkspaceId, localSideOf, readHeldReason, type A2aRemoteApprovalNote, type A2aRemoteHeldReason, type A2aRemoteInboxItem, type A2aRemoteTaskState } from '../../shared/a2aRemoteDelivery';
 import { parseGatedSubmitProof, sameGatedSubmitProof, type GatedSubmitProof } from '../../shared/ptyMessageDelivery';
+import { TASK_SUPERVISOR_REVOKED, type TaskSupervisorGrant } from '../../shared/a2aTaskSupervisor';
+import { supervisorWireRow, type A2aSupervisorWireRow } from '../../shared/a2aSupervisorRow';
 
 /** a2aSlice 현행 값 준수(캐시와 동일 시멘틱). */
 const GC_MAX_AGE_MS = 30 * 60 * 1000; // 30분
@@ -143,6 +145,20 @@ export interface A2aTaskServiceOptions {
   origin: { machineId: string; daemonEpoch: number };
   /** GC/타임스탬프 주입(테스트). 기본 Date.now. */
   now?: () => number;
+  /** The task supervisor grant main last sent (daemon/a2a/supervisorGrant.ts); none when absent. */
+  supervisorGrant?: () => TaskSupervisorGrant;
+}
+
+/**
+ * A cancel made as the task supervisor. Main verified the calling pane and
+ * stamped the epoch of its own grant; the cancel is refused unless the grant
+ * this daemon holds names the same workspace with the same epoch.
+ */
+export interface SupervisorCancel {
+  reason: string;
+  grantEpoch: number;
+  /** Called once the cancel is appended (never on a dry run, a replay or an ended task). */
+  onCommitted?: (task: Task) => void;
 }
 
 /** 한 페인 좌표(선택적 pane-granular authz). */
@@ -160,6 +176,8 @@ export interface CreateTaskInput {
   artifacts?: Artifact[];
   /** Cross-host A2A: stored as `metadata.remote` (and replayed with the task). */
   remote?: A2aRemoteTaskMarkerV1;
+  /** The sender named the title (it is not taken from the message). Set by main only. */
+  titleExplicit?: true;
   /**
    * Company mode, set by main only: the sender held this task back for its
    * blockers, so it always gets a hold marker, released at create when every
@@ -241,6 +259,8 @@ export interface CancelTaskInput {
   dryRun?: boolean;
   /** In-process only (the retention sweep): checked under the task lock; false leaves the task alone. */
   stillEligible?: (task: Task) => boolean;
+  /** As the task supervisor (`callerWorkspaceId` and `callerPaneId` are the supervisor's verified pane). */
+  supervisor?: SupervisorCancel;
 }
 
 export type OpErr = { ok: false; error: string };
@@ -265,6 +285,15 @@ export interface QueryFilters {
   updatedSince?: string;
 }
 
+export interface SupervisorQuery {
+  callerWorkspaceId: string;
+  grantEpoch: number;
+  status?: TaskState;
+  updatedSince?: string;
+  /** Only tasks either of whose sides is one of these; every local task when absent. */
+  workspaceIds?: readonly string[];
+}
+
 /**
  * Who asks a query, as main resolved it: the caller's pane, or the human's
  * lane (`trusted`). A held company task not given to its seat yet is left
@@ -282,6 +311,7 @@ export class A2aTaskService {
   private readonly log: A2aLogLike;
   private readonly origin: { machineId: string; daemonEpoch: number };
   private readonly now: () => number;
+  private readonly supervisorGrant: () => TaskSupervisorGrant;
 
   /** projection: taskId → Task(정본 상태의 인메모리 뷰, 로그에서 재파생 가능). */
   private readonly tasks = new Map<string, Task>();
@@ -296,6 +326,22 @@ export class A2aTaskService {
     this.log = opts.log;
     this.origin = opts.origin;
     this.now = opts.now ?? Date.now;
+    this.supervisorGrant = opts.supervisorGrant ?? (() => null);
+  }
+
+  /** Whether the grant this daemon holds is the one main stamped (the same workspace and epoch). */
+  private supervisorHolds(workspaceId: string, grantEpoch: number): boolean {
+    const grant = this.supervisorGrant();
+    return grant !== null && grant.workspaceId === workspaceId && grant.epoch === grantEpoch;
+  }
+
+  /** The supervisor's refusal for `task`: a task another PC holds a side of, or a company task. */
+  private supervisorTaskRefusal(task: Task): string | null {
+    if (sharedWithAnotherPc(task)) {
+      return 'a task shared with another PC is not canceled by the task supervisor';
+    }
+    if (isCompanyTask(task.history)) return 'a company task is not canceled by the task supervisor';
+    return null;
   }
 
   // ── 부트 복원 (cross-restart projection) ────────────────────────────
@@ -434,7 +480,11 @@ export class A2aTaskService {
       const c = payload as A2aTaskCancelPayload;
       const task = this.tasks.get(c.taskId);
       if (!task) return;
-      task.status = { state: 'canceled', timestamp: c.timestamp };
+      task.status = {
+        state: 'canceled',
+        timestamp: c.timestamp,
+        ...(c.supervisor ? { actedBy: { workspaceId: c.supervisor.workspaceId, reason: c.supervisor.reason } } : {}),
+      };
       task.metadata.updatedAt = c.timestamp;
       const cm = remoteMarkerOf(task);
       if (cm) delete cm.followUpsOpen;
@@ -588,6 +638,7 @@ export class A2aTaskService {
       const hold = blockerHold ?? (local && input.holdForSlot && brief ? { blockedBy: [], waitingOn: [], releasedAt: nowIso } : null);
       const metadata: WmuxTaskMetadata = {
         title: input.title,
+        ...(input.titleExplicit ? { titleExplicit: true as const } : {}),
         from: input.from,
         to: input.to,
         createdAt: nowIso,
@@ -792,20 +843,31 @@ export class A2aTaskService {
    */
   async cancelTask(input: CancelTaskInput): Promise<CancelOk | OpErr> {
     const res = await this.withTaskLock<CancelOk | OpErr>(input.taskId, async () => {
+      const supervisor = input.supervisor;
+      // The grant first, so a revoked one is said even for a task that is gone (a bulk cancel stops on it).
+      if (supervisor && (!input.callerPaneId || !this.supervisorHolds(input.callerWorkspaceId, supervisor.grantEpoch))) {
+        return { ok: false, error: `a2a.task.cancel: ${TASK_SUPERVISOR_REVOKED}` };
+      }
       const task = this.tasks.get(input.taskId);
       if (!task) return { ok: false, error: `a2a.task.cancel: task not found: ${input.taskId}` };
 
       const isSender = task.metadata.from.workspaceId === input.callerWorkspaceId;
       const isReceiver = task.metadata.to.workspaceId === input.callerWorkspaceId;
-      if (!isSender && !isReceiver) {
-        return { ok: false, error: `a2a.task.cancel: caller ${input.callerWorkspaceId} is not sender or receiver` };
+      if (supervisor) {
+        // In place of the sender/receiver check: the tasks it never reaches.
+        const refusal = this.supervisorTaskRefusal(task);
+        if (refusal) return { ok: false, error: `a2a.task.cancel: ${refusal}` };
+      } else {
+        if (!isSender && !isReceiver) {
+          return { ok: false, error: `a2a.task.cancel: caller ${input.callerWorkspaceId} is not sender or receiver` };
+        }
+        const companyRefusal = companyCancelRefusal(task, {
+          workspaceId: input.callerWorkspaceId,
+          paneId: input.callerPaneId,
+          trusted: input.trustedLane === true,
+        });
+        if (companyRefusal) return { ok: false, error: `a2a.task.cancel: ${companyRefusal}` };
       }
-      const companyRefusal = companyCancelRefusal(task, {
-        workspaceId: input.callerWorkspaceId,
-        paneId: input.callerPaneId,
-        trusted: input.trustedLane === true,
-      });
-      if (companyRefusal) return { ok: false, error: `a2a.task.cancel: ${companyRefusal}` };
       if (input.stillEligible && !input.stillEligible(task)) {
         return { ok: false, error: 'a2a.task.cancel: no longer eligible' };
       }
@@ -836,17 +898,25 @@ export class A2aTaskService {
         kind: 'task.cancel',
         taskId: input.taskId,
         timestamp: this.isoNow(),
+        // Written here from the verified caller, never taken from the wire.
+        ...(supervisor && input.callerPaneId ? {
+          supervisor: { workspaceId: input.callerWorkspaceId, paneId: input.callerPaneId, reason: supervisor.reason, grantEpoch: supervisor.grantEpoch },
+        } : {}),
       };
       // cancel의 행위자 = sender 또는 receiver — 위에서 판정한 역할로 pane을 선택한다
       // (self-address task에선 sender 우선 — 취소는 통상 발신자 행위). principalId를 그
       // 측 pane 좌표에서 서버 유도.
+      const principalId = supervisor && input.callerPaneId
+        ? panePrincipalId(input.callerWorkspaceId, input.callerPaneId)
+        : this.derivePrincipalId(task, isSender ? 'from' : 'to', input.callerWorkspaceId);
       const committed = await this.log.append(
-        this.envelope(payload, input.callerWorkspaceId, this.derivePrincipalId(task, isSender ? 'from' : 'to', input.callerWorkspaceId), input.idempotencyKey),
+        this.envelope(payload, input.callerWorkspaceId, principalId, input.idempotencyKey),
       );
       if (!committed) {
         return { ok: false, error: 'a2a.task.cancel: daemon log append failed (uncommitted)' };
       }
       this.applyPayload(payload);
+      supervisor?.onCommitted?.(task);
       const result: CancelOk = { ok: true, task };
       this.idempotencyRecord(input.taskId, input.idempotencyKey, 'cancel', result);
       return result;
@@ -1742,6 +1812,29 @@ export class A2aTaskService {
   }
 
   /**
+   * Every local task's row for the task supervisor (shared/a2aSupervisorRow.ts),
+   * or a refusal unless the grant held here is the one main stamped.
+   */
+  querySupervisorTasks(q: SupervisorQuery): { ok: true; rows: A2aSupervisorWireRow[] } | OpErr {
+    if (!this.supervisorHolds(q.callerWorkspaceId, q.grantEpoch)) {
+      return { ok: false, error: `a2a.task.query: ${TASK_SUPERVISOR_REVOKED}` };
+    }
+    const named = q.workspaceIds ? new Set(q.workspaceIds) : null;
+    const rows: A2aSupervisorWireRow[] = [];
+    for (const task of this.tasks.values()) {
+      if (named && !named.has(task.metadata.from.workspaceId) && !named.has(task.metadata.to.workspaceId)) continue;
+      if (q.status && task.status.state !== q.status) continue;
+      if (q.updatedSince && !(task.metadata.updatedAt > q.updatedSince)) continue;
+            rows.push(supervisorWireRow(task, {
+        ...(sharedWithAnotherPc(task) ? { remote: true as const } : {}),
+        ...(isCompanyTask(task.history) ? { company: true as const } : {}),
+        ...(companyHoldOf(task) ? { held: true as const } : {}),
+      }));
+    }
+    return { ok: true, rows };
+  }
+
+  /**
    * Ids of the tasks a query from `caller` in `workspaceId` leaves out (any
    * filter aside): main drops its own cached copies of them.
    */
@@ -1989,6 +2082,11 @@ export function endedThere(task: Task): boolean {
  */
 export function followsAgain(task: Task, peerReopens: boolean): boolean {
   return peerReopens && endedThere(task) && !isCompanyTask(task.history);
+}
+
+/** A task another PC holds a side of. */
+function sharedWithAnotherPc(task: Task): boolean {
+  return isRemoteTaskId(task.id) || isRemoteWorkspaceId(task.metadata.from.workspaceId) || isRemoteWorkspaceId(task.metadata.to.workspaceId);
 }
 
 /** The cross-host marker on a task, or undefined (only a well-formed v1 marker counts). */

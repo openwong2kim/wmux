@@ -215,6 +215,7 @@ import { registerHeldDeliveryRpc } from './a2a/heldDeliveryRpc';
 import { HELD_NAME_MAX } from '../shared/heldDelivery';
 import { HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskPins } from './a2a/heldDeliveryStore';
 import { DaemonSupervisorGrant, registerSupervisorGrantRpc } from './a2a/supervisorGrant';
+import { isSupervisorCall, supervisorCancel, supervisorQuery } from './a2a/supervisorTaskRpc';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
 import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
@@ -8330,6 +8331,14 @@ function registerRpcHandlers(
     const taskId = typeof p.taskId === 'string' ? p.taskId : '';
     const workspaceId = typeof p.workspaceId === 'string' ? p.workspaceId : '';
     if (!taskId || !workspaceId) return { ok: false, error: 'a2a.task.cancel: taskId and workspaceId are required' };
+    // As the task supervisor: main's verified pane and grant stamp (supervisorTaskRpc.ts).
+    if (isSupervisorCall(p)) {
+      return supervisorCancel(p, {
+        service: a2aTaskService,
+        firstParty: pipeServer.isFirstParty(ctx.clientId),
+        sendToCaller: (event) => { pipeServer.sendTo(ctx.clientId, event); },
+      });
+    }
     const canceled = await a2aTaskService.cancelTask({
       taskId,
       callerWorkspaceId: workspaceId,
@@ -8364,6 +8373,7 @@ function registerRpcHandlers(
     const p = rawParams as Record<string, unknown>;
     const workspaceId = typeof p.workspaceId === 'string' ? p.workspaceId : '';
     if (!workspaceId) return { ok: false, error: 'a2a.task.query: workspaceId is required' };
+    if (isSupervisorCall(p)) return supervisorQuery(p, { service: a2aTaskService, firstParty: pipeServer.isFirstParty(ctx.clientId) });
     // Main's read of the caller's pane, or its own lane (as on a2a.task.update).
     // A company task not yet given to its seat (waiting on a blocker, or
     // released and not started to it) is left out for its receiving side;
@@ -11238,6 +11248,7 @@ async function main(): Promise<void> {
       const svc = new A2aTaskService({
         log: channelEventLogDeps.log,
         origin: { machineId: channelEventLogDeps.machineId, daemonEpoch: CHANNELS_EPOCH },
+        supervisorGrant: () => a2aSupervisorGrant.get(),
       });
       svc.restoreFromLog(); // 크로스-재시작: 태스크 projection 복원(비내구→내구 전환의 핵심 가치)
       a2aTaskService = svc;

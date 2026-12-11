@@ -54,7 +54,10 @@ import { recordSentTask, recordTaskState, reopenedState, stateOfTask, workLinkFr
 import { getHandOutStore, type HandOutStore } from '../../handOut/handOutStore';
 import { isHandOutId } from '../../../shared/handOut';
 import { noteTrackReply } from '../../deck/trackRecordFeed';
-import { checkClaim, claimHeldRefusal, claimStartTime, claimStillHeld, setPaneOfPeer, type ClaimVerdict } from './peerPidShadow';
+import { checkClaim, claimHeldRefusal, claimStartTime, claimStillHeld, paneOfPeer, setPaneOfPeer, type ClaimVerdict } from './peerPidShadow';
+import { createSupervisorTaskHandlers } from './a2aSupervisorTasks';
+import type { TaskSupervisorGrant } from '../../../shared/a2aTaskSupervisor';
+import type { TaskSupervisorRecords } from '../../a2a/taskSupervisorRecord';
 import type { ClaimRefusal } from '../../../shared/identityClaims';
 import { A2A_BRAIN_ALIAS, A2A_REMOTE_BODY_MAX, A2A_REMOTE_IMAGE_LIMITS, isRemoteTaskId } from '../../../shared/a2aRemote';
 import { withdrawStoredDeliveries } from './pendingDeliveries';
@@ -502,8 +505,16 @@ export function registerA2aRpc(
     companySlots?: CompanySlotGate;
     /** The To hand out list a send's handOutId picks from; tests inject one. */
     handOuts?: Pick<HandOutStore, 'get' | 'reserve' | 'release'>;
+    /** The task supervisor (#3068): main's grant, its Inbox records, workspace names. */
+    taskSupervisor?: {
+      grant(): TaskSupervisorGrant;
+      records(): TaskSupervisorRecords | null;
+      workspaceName(workspaceId: string): string | undefined;
+      /** The platform the supervisor path decides for; tests pin one. */
+      platform?: NodeJS.Platform;
+    };
   } = {},
-): void {
+): { onSupervisorEvent(event: { type?: unknown; data?: unknown } | null | undefined): void } {
   const getDaemonClient = opts.getDaemonClient;
   const remote = opts.remote;
   const prReview = opts.prReview ?? ghPrReviewService;
@@ -1477,6 +1488,38 @@ export function registerA2aRpc(
   // 더 최신이면 status/updatedAt만 데몬 값으로 덮고, 렌더러 전용 증분(history·
   // artifacts)은 보존한다(§6.F — 증분 히스토리는 아직 데몬 비내구). 데몬-only
   // id(재시작 생존분)는 추가. 데몬 미가용이면 현행 렌더러-only와 동일.
+  const supervisorTasks = createSupervisorTaskHandlers({
+    getDaemonClient,
+    grant: () => opts.taskSupervisor?.grant() ?? null,
+    records: () => opts.taskSupervisor?.records() ?? null,
+    workspaceName: (id) => opts.taskSupervisor?.workspaceName(id),
+    paneOfPeer,
+    ...(opts.taskSupervisor?.platform !== undefined && { platform: opts.taskSupervisor.platform }),
+    // The peer's class, read for the process the connection came from: should
+    // its pid pass to a later process meanwhile, the answer is not used.
+    peerClass: async (ctx) => {
+      const cls = await classifyCodexCaller(ctx.peerPid);
+      if (ctx.peerStartedAt !== undefined && String(claimStartTime(ctx.peerPid)) !== String(ctx.peerStartedAt)) return 'unknown';
+      return cls;
+    },
+    paneIdOf: async (workspaceId, ptyId) => {
+      const pane = await resolveCallerPane(getWindow, workspaceId, ptyId);
+      return pane.kind === 'resolved' ? pane.paneId : null;
+    },
+    afterCanceled: async (taskId, committedTask, supervisorWorkspaceId) => {
+      claudeWorker.cancel(taskId);
+      void recordTaskState(taskId, 'canceled');
+      opts.companyRelease?.()?.pullNow();
+      // The renderer's cache takes the committed task as it is; it never judges this cancel.
+      await sendToRenderer(getWindow, 'a2a.task.cancel', {
+        taskId,
+        workspaceId: supervisorWorkspaceId,
+        daemonCommitted: true,
+        committedTask,
+      });
+    },
+  });
+
   /** A method whose caller's workspace is taken from the server side (a2aCaller.ts). */
   function registerAsCaller(
     method: 'a2a.task.query' | 'a2a.task.update' | 'a2a.task.send' | 'a2a.task.cancel' | 'a2a.broadcast',
@@ -1484,6 +1527,16 @@ export function registerA2aRpc(
     handler: (params: Record<string, unknown>, ctx: RpcContext | undefined, verifiedWorkspaceId?: string) => Promise<unknown>,
   ): void {
     router.register(method, async (params, ctx) => {
+      // The task supervisor path decides its caller on its own (a2aSupervisorCaller).
+      if (params.asSupervisor === true) {
+        if (method === 'a2a.task.query') return supervisorTasks.query(params, ctx);
+        if (method === 'a2a.task.cancel') return supervisorTasks.cancel(params, ctx);
+        return { error: `${method}: as the task supervisor, only a2a.task.query and a2a.task.cancel are taken` };
+      }
+      // A supervisor scope without as_supervisor is refused rather than read as the caller's own workspace.
+      if (params.workspaceIds !== undefined || params.allWorkspaces !== undefined) {
+        return { error: `${method}: workspaceIds and allWorkspaces go with asSupervisor` };
+      }
       const caller = await a2aCallerWorkspace(getWindow, method, params, ctx);
       if (!caller.ok) return { error: caller.error };
       return caller.trusted ? handler(params, ctx) : handler({ ...params, workspaceId: caller.workspaceId }, ctx, caller.workspaceId);
@@ -2292,6 +2345,8 @@ export function registerA2aRpc(
         mirror = await daemonTaskRpc(getDaemonClient, 'a2a.task.create', {
           id: t.id,
           title: t.metadata.title,
+          // The renderer takes the message's start when no title was given.
+          ...(typeof params.title === 'string' && params.title ? { titleExplicit: true } : {}),
           from: t.metadata.from,
           to: t.metadata.to,
           ...(Array.isArray(t.history) ? { history: t.history } : {}),
@@ -2476,4 +2531,7 @@ export function registerA2aRpc(
       ...(plan.more > 0 ? { more: plan.more } : {}),
     };
   }
+
+  // Supervisor commits from main's daemon connection (main/index.ts).
+  return { onSupervisorEvent: (event) => supervisorTasks.onDaemonEvent(event) };
 }

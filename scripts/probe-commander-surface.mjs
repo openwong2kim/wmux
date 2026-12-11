@@ -84,6 +84,13 @@ const packageJson = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8'));
 //   action enum instead of claim / release / list tools, which would have
 //   cost about twice that. lease is how parallel agents hold a simulator,
 //   a port or a test DB without hand-rolled flock files. Commander stays.
+//   full: 84000 -> 85000 and core: 53000 -> 54000 (task supervisor fields
+//   on a2a_task_query / a2a_task_cancel, #3068). Full measured about 83,910
+//   bytes before them (90 of headroom) and 84,444 with them; core about
+//   52,750 and 53,287: +534 bytes, some 135 tokens per full or core client,
+//   with each description cut to a few words. as_supervisor, workspace_ids
+//   and all_workspaces are how the one workspace a person picks in Settings
+//   lists and cancels other workspaces' tasks. Commander stays.
 //   core: 49000 -> 50000 (fanout_bring_back, #3368). Core measured about
 //   48,790 bytes before it and 49,311 with it (the shortened tool, ~520
 //   bytes). fanout_start's remote shape and remote_spawn are already in core,

@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "profiles": {
     "full": {
-      "maxListBytes": 84000,
-      "wireResultSha256": "a0ff364d6577039a67f80a56b37f2ac9c32ae4c9c8e611fbfbc768ea9dd05394",
+      "maxListBytes": 85000,
+      "wireResultSha256": "cd46e07fca6aa5e4e72fdcd5b7c9b66bc76b5d84343ec4ae86ee21bac474e8dd",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -97,8 +97,8 @@
       ]
     },
     "core": {
-      "maxListBytes": 53000,
-      "wireResultSha256": "148e541892a03b7a8e3ff92ad91a58a4405f289b265cf4906ca5dd935ebf20c4",
+      "maxListBytes": 54000,
+      "wireResultSha256": "38f573e3f01a530d5d9c808d807b02617d47100f462d369b81f25b6889d90feb",
       "instructionSha256": "4a87aa8208502b84c23fd41c6c2594b91c7e368ad187f14d4905164448548f4a",
       "toolNames": [
         "terminal_read",
@@ -161,7 +161,7 @@
     },
     "commander": {
       "maxListBytes": 60000,
-      "wireResultSha256": "0e54a13289885aa5bf9cb9935d6dface53228f26ffe2b8138e1c78644a4a74e0",
+      "wireResultSha256": "49ba74548db02d28409b4646e6977fcf7d9814768345b37d29ec544fb297c21d",
       "instructionSha256": "a6ca1e79b13dc33fb5d4ce6478ed5019a111254511cb3fe38c43ad7c4f9715f2",
       "toolNames": [
         "terminal_read",
