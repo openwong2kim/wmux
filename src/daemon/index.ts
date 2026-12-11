@@ -5295,8 +5295,12 @@ function registerRpcHandlers(
   // the same tick.
   pipeServer.onClientClose((clientId) => paneLocks.releaseClient(clientId));
   sessionManager.on('session:died', (payload: { id: string }) => paneLocks.dropSession(payload.id));
-  sessionManager.on('session:destroyed', (payload: { id: string }) => paneLocks.dropSession(payload.id));
-  sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
+  // One subscriber for both: the pane lock and the held-delivery stamps.
+  sessionManager.on('session:destroyed', (payload: { id: string }) => {
+    paneLocks.dropSession(payload.id);
+    heldAgentStamps.delete(payload.id);
+    heldSessionStarts.delete(payload.id);
+  });
   unsentPasteHolds = new UnsentPasteHolds({
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
