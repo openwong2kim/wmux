@@ -48,7 +48,7 @@ export const HELD_LIST_PAGE_MAX_CHARS = 512 * 1024;
 export const HELD_RPC_TIMEOUT_MS = 1_000;
 
 export const A2A_HELD_RPC = Object.freeze({
-  /** `HeldDeliveryRecord` → `HeldDeliveryPutResult`: keep a copy (an upsert by `id`, re-stamped each time). */
+  /** `HeldDeliveryRecord & { attemptedAt? }` → `HeldDeliveryPutResult`: keep a copy (an upsert by `id`, re-stamped each time; a paste mark is never cleared by it). */
   put: 'a2a.held.put',
   /** `{ id }` → `HeldDeliveryMarkResult`: a paste of it starts now. */
   attempt: 'a2a.held.attempt',
@@ -56,7 +56,7 @@ export const A2A_HELD_RPC = Object.freeze({
   settle: 'a2a.held.settle',
   /** `{ id } | { taskId }` → `{ ok: true, removed }`. */
   remove: 'a2a.held.remove',
-  /** `{ cursor? }` → `HeldDeliveryListResult`, paged under HELD_LIST_PAGE_MAX_CHARS. */
+  /** `{ cursor? }` → `HeldDeliveryListResult`, paged under HELD_LIST_PAGE_MAX_CHARS; `next` is the last listed copy's seq. */
   list: 'a2a.held.list',
 } as const);
 
@@ -83,7 +83,9 @@ export interface HeldDeliveryRecord {
 }
 
 export type HeldDeliveryPutResult =
-  | { ok: true }
+  /** `evicted`: the ids of copies the daemon gave up for this one's room
+   *  (the cap rule); main keeps those in memory only. */
+  | { ok: true; evicted?: string[] }
   | {
       ok: false;
       /** `identity-unknown`: the daemon cannot stamp the pane's agent (no
@@ -95,7 +97,9 @@ export type HeldDeliveryPutResult =
 
 export type HeldDeliveryMarkResult =
   | { ok: true }
-  | { ok: false; reason: 'unknown-id' | 'unavailable' | 'bad-request' | 'not-allowed'; error?: string };
+  /** `agent-changed` (attempt only): the pane no longer runs the stamped
+   *  agent; the copy was removed and nothing may be pasted. */
+  | { ok: false; reason: 'unknown-id' | 'agent-changed' | 'unavailable' | 'bad-request' | 'not-allowed'; error?: string };
 
 /**
  * A listed copy's pane agent now, against its stamp: `same` only when the pane

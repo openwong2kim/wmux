@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteJSONSync } from '../util/atomicWrite';
 import { isPlainObject, loadStore, type StoreLog } from '../a2aRemote/storeFile';
@@ -40,10 +41,21 @@ export interface HeldAgentStamp {
   startedAt: number;
 }
 
+/** The pane's last conversation start (a session-start hook) the daemon saw:
+ *  `seq` counts them per pane, `at` is when the last one came. */
+export interface HeldSessionStart {
+  seq: number;
+  at: number;
+}
+
 interface StoredHeld extends HeldDeliveryRecord {
+  /** Monotonic within the file: the list's cursor. */
+  seq: number;
   runId: string;
   agentPid: number;
   agentStartedAt: number;
+  /** The pane's session-start count when stamped (0: none seen yet). */
+  sessionSeq: number;
   attemptedAt?: number;
 }
 
@@ -76,6 +88,9 @@ export interface HeldDeliveryStoreOptions {
   agentStamp: (ptyId: string) => HeldAgentStamp | undefined;
   /** The stamp already taken for the pane's live agent, without taking one. */
   currentStamp?: (ptyId: string) => HeldAgentStamp | undefined;
+  /** The pane's last conversation start (`/clear`, `/resume`, a start); a
+   *  newer one than the stamp's reads `changed`. */
+  sessionStart?: (ptyId: string) => HeldSessionStart | undefined;
   now?: () => number;
   log?: StoreLog;
   /** Test seam; defaults to `atomicWriteJSONSync` (owner-only, 0o600). */
@@ -88,6 +103,7 @@ const ID_MAX = 256;
 export class HeldDeliveryStore {
   readonly filePath: string;
   private entries: StoredHeld[] = [];
+  private nextSeq = 1;
   private writable = true;
   private readonly now: () => number;
   private readonly log: StoreLog;
@@ -105,8 +121,10 @@ export class HeldDeliveryStore {
     return this.entries.length;
   }
 
-  /** Keep a copy of `rec`, stamped with the pane's agent now. */
-  put(rec: HeldDeliveryRecord): HeldDeliveryPutResult {
+  /** Keep a copy of `rec`, stamped with the pane's agent now. An
+   *  `attemptedAt` (a paste of it is running) is kept, and so is one the copy
+   *  already has: a put never clears a paste mark. */
+  put(rec: HeldDeliveryRecord, attemptedAt?: number): HeldDeliveryPutResult {
     if (!this.writable) return { ok: false, reason: 'unavailable' };
     if (rec.text.length > PENDING_TEXT_MAX) return { ok: false, reason: 'too-large' };
     if (this.opts.taskState(rec.taskId) === 'ended') return { ok: false, reason: 'task-ended' };
@@ -114,12 +132,21 @@ export class HeldDeliveryStore {
     if (!session?.incarnationId || session.incarnationId !== rec.incarnationId) return { ok: false, reason: 'identity-unknown' };
     const stamp = this.opts.agentStamp(rec.ptyId);
     if (!stamp) return { ok: false, reason: 'identity-unknown' };
-    const next: StoredHeld = { ...copyRecord(rec), runId: this.opts.runId, agentPid: stamp.pid, agentStartedAt: stamp.startedAt };
     const prior = this.entries.find((e) => e.id === rec.id);
+    const mark = prior?.attemptedAt ?? attemptedAt;
+    const next: StoredHeld = {
+      ...copyRecord(rec),
+      seq: prior?.seq ?? this.nextSeq,
+      runId: this.opts.runId,
+      agentPid: stamp.pid,
+      agentStartedAt: stamp.startedAt,
+      sessionSeq: this.opts.sessionStart?.(rec.ptyId)?.seq ?? 0,
+      ...(mark !== undefined ? { attemptedAt: mark } : {}),
+    };
     if (prior) {
       // Stored again: it keeps its place, its age and any paste mark.
       return this.mutate(() => {
-        this.entries = this.entries.map((e) => (e === prior ? { ...next, storedAt: prior.storedAt, ...(prior.attemptedAt !== undefined ? { attemptedAt: prior.attemptedAt } : {}) } : e));
+        this.entries = this.entries.map((e) => (e === prior ? { ...next, storedAt: prior.storedAt } : e));
       }) ? { ok: true } : { ok: false, reason: 'unavailable' };
     }
     // At each cap the storing task gives up its own oldest copy there (the
@@ -142,14 +169,24 @@ export class HeldDeliveryStore {
     ) {
       return { ok: false, reason: 'cap' };
     }
-    return this.mutate(() => {
+    if (!this.mutate(() => {
       this.entries = [...this.entries.filter((e) => !giveUp.has(e)), next];
-    }) ? { ok: true } : { ok: false, reason: 'unavailable' };
+      this.nextSeq = next.seq + 1;
+    })) return { ok: false, reason: 'unavailable' };
+    // The copies given up for this one: main keeps those in memory only.
+    return giveUp.size > 0 ? { ok: true, evicted: [...giveUp].map((e) => e.id) } : { ok: true };
   }
 
-  /** A paste of `id` starts now. */
+  /** A paste of `id` starts now, while its pane still runs the agent it
+   *  was stamped with; otherwise the copy is removed and the paste refused. */
   attempt(id: string): HeldDeliveryMarkResult {
-    return this.mark(id, (e) => ({ ...e, attemptedAt: this.now() }));
+    const e = this.entries.find((x) => x.id === id);
+    if (e && this.writable && this.identityOf(e) !== 'same') {
+      return this.mutate(() => { this.entries = this.entries.filter((x) => x !== e); })
+        ? { ok: false, reason: 'agent-changed' }
+        : { ok: false, reason: 'unavailable' };
+    }
+    return this.mark(id, (x) => ({ ...x, attemptedAt: this.now() }));
   }
 
   /** `id` was refused with nothing pasted: it may be tried again. */
@@ -161,27 +198,33 @@ export class HeldDeliveryStore {
     });
   }
 
-  /** Drop the copy `id`, or every copy of `taskId`. Returns how many went. */
-  remove(by: { id: string } | { taskId: string }): number {
+  /** Drop the copy `id`, or every copy of `taskId`. Returns how many went,
+   *  or null when that could not be written (nothing went). */
+  remove(by: { id: string } | { taskId: string }): number | null {
     const gone = this.entries.filter((e) => ('id' in by ? e.id === by.id : e.taskId === by.taskId));
-    if (gone.length === 0 || !this.writable) return 0;
+    if (gone.length === 0) return 0;
+    if (!this.writable) return null;
     return this.mutate(() => {
       this.entries = this.entries.filter((e) => !gone.includes(e));
-    }) ? gone.length : 0;
+    }) ? gone.length : null;
   }
 
-  /** One page of copies, oldest first, from `cursor`, each with its identity now. */
+  /** One page of copies, oldest first, after the copy `cursor` names (its
+   *  `seq`: copies added or removed meanwhile never shift it), each with its
+   *  identity now. */
   list(cursor = 0, maxChars = HELD_LIST_PAGE_MAX_CHARS): { entries: HeldDeliveryListEntry[]; next?: number } {
     const out: HeldDeliveryListEntry[] = [];
     let chars = 0;
-    for (let i = Math.max(0, cursor); i < this.entries.length; i++) {
-      const e = this.entries[i];
+    let last = cursor;
+    for (const e of this.entries) {
+      if (e.seq <= cursor) continue;
       const pin = this.opts.taskPins?.(e.taskId);
       const shown: HeldDeliveryListEntry = { ...copyRecord(e), ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}), identity: this.identityOf(e), ...(pin && (pin.paneIds.length > 0 || pin.ptyIds.length > 0) ? { pin } : {}) };
       const size = JSON.stringify(shown).length + 1;
-      if (out.length > 0 && chars + size > maxChars) return { entries: out, next: i };
+      if (out.length > 0 && chars + size > maxChars) return { entries: out, next: last };
       out.push(shown);
       chars += size;
+      last = e.seq;
     }
     return { entries: out };
   }
@@ -207,6 +250,12 @@ export class HeldDeliveryStore {
     const session = this.opts.session(e.ptyId);
     if (!session) return 'gone';
     if (session.incarnationId !== e.incarnationId || e.runId !== this.opts.runId) return 'changed';
+    // The conversation was started again (`/clear`, `/resume`) since the
+    // stamp. One that had none yet takes its first start within the grace as
+    // that same agent's (it was held before its hook came).
+    const start = this.opts.sessionStart?.(e.ptyId);
+    const firstOwnStart = e.sessionSeq === 0 && start?.seq === 1 && start.at - e.storedAt < PENDING_TASK_ROW_GRACE_MS;
+    if (start && start.seq !== e.sessionSeq && !firstOwnStart) return 'changed';
     const now = (this.opts.currentStamp ?? this.opts.agentStamp)(e.ptyId);
     if (!now) return 'unknown';
     return now.pid === e.agentPid && now.startedAt === e.agentStartedAt ? 'same' : 'changed';
@@ -238,6 +287,25 @@ export class HeldDeliveryStore {
   private persist(): void {
     const file: HeldFileV1 = { v: 1, entries: this.entries };
     this.write(this.filePath, file);
+    // No older generation stays on disk: a removed or typed text leaves it.
+    this.unlinkQuietly(`${this.filePath}.bak`);
+    for (const name of this.corruptCopies()) this.unlinkQuietly(path.join(this.opts.dir, name));
+  }
+
+  private corruptCopies(): string[] {
+    try {
+      return fs.readdirSync(this.opts.dir).filter((n) => n.startsWith(`${HELD_DELIVERIES_FILE}.corrupt-`));
+    } catch {
+      return [];
+    }
+  }
+
+  private unlinkQuietly(file: string): void {
+    try {
+      fs.unlinkSync(file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.log('warn', `[a2a-held] could not remove ${file}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private load(): void {
@@ -252,14 +320,22 @@ export class HeldDeliveryStore {
     });
     this.writable = writable;
     if (!value) return;
-    this.entries = value.entries;
+    this.nextSeq = value.entries.reduce((m, e) => Math.max(m, e.seq), 0) + 1;
     // Copies from an earlier run (a daemon restart) and past their age go now,
-    // so their text leaves the disk.
+    // so their text leaves the disk. They are gone from memory even when that
+    // write fails (the next write drops them from the file): they never count
+    // against the caps or come back.
     const now = this.now();
-    const kept = this.entries.filter((e) => e.runId === this.opts.runId && now - e.storedAt < PENDING_DELIVERY_TTL_MS);
-    if (kept.length !== this.entries.length) {
-      const dropped = this.entries.length - kept.length;
-      if (this.mutate(() => { this.entries = kept; })) this.log('info', `[a2a-held] dropped ${dropped} held deliveries from an earlier run or past their age`);
+    const kept = value.entries.filter((e) => e.runId === this.opts.runId && now - e.storedAt < PENDING_DELIVERY_TTL_MS);
+    this.entries = kept;
+    if (kept.length !== value.entries.length) {
+      const dropped = value.entries.length - kept.length;
+      try {
+        this.persist();
+        this.log('info', `[a2a-held] dropped ${dropped} held deliveries from an earlier run or past their age`);
+      } catch (err) {
+        this.log('warn', `[a2a-held] dropped ${dropped} held deliveries from an earlier run or past their age, but could not rewrite ${HELD_DELIVERIES_FILE}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
 }
@@ -326,8 +402,9 @@ function coerceFile(raw: unknown): HeldFileV1 | null {
   for (const e of raw.entries) {
     const rec = parseHeldRecord(e);
     if (!rec || !isPlainObject(e) || !isId(e.runId) || !isTime(e.agentPid) || !isTime(e.agentStartedAt)) return null;
+    if (!isTime(e.seq) || !isTime(e.sessionSeq)) return null;
     if (e.attemptedAt !== undefined && !isTime(e.attemptedAt)) return null;
-    out.push({ ...rec, runId: e.runId, agentPid: e.agentPid, agentStartedAt: e.agentStartedAt, ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}) });
+    out.push({ ...rec, seq: e.seq, runId: e.runId, agentPid: e.agentPid, agentStartedAt: e.agentStartedAt, sessionSeq: e.sessionSeq, ...(e.attemptedAt !== undefined ? { attemptedAt: e.attemptedAt } : {}) });
   }
   return { v: 1, entries: out };
 }

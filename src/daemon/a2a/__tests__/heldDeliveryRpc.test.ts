@@ -20,14 +20,16 @@ afterEach(() => {
 
 type Handler = (params: Record<string, unknown>, ctx: { clientId: string }) => Promise<unknown>;
 
-function setup() {
+function setup(opts: { failWrite?: () => boolean } = {}) {
   const store = new HeldDeliveryStore({
     dir,
     runId: 'run-1',
     taskState: () => 'open',
     session: (ptyId) => ({ incarnationId: `inc-${ptyId}` }),
     agentStamp: () => ({ pid: 10, startedAt: 1 }),
-    write: () => undefined,
+    write: () => {
+      if (opts.failWrite?.()) throw new Error('disk full');
+    },
   });
   const handlers = new Map<string, Handler>();
   registerHeldDeliveryRpc({ onRpc: (method, handler) => handlers.set(method, handler), isFirstParty: (id) => id === 'main' }, store);
@@ -94,5 +96,14 @@ describe('held delivery RPCs', () => {
     }
     expect(pages).toBeGreaterThan(1);
     expect(seen).toEqual(['h0', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7']);
+  });
+
+  it('a remove that could not be written answers unavailable, never ok', async () => {
+    let fail = false;
+    const { call, rec } = setup({ failWrite: () => fail });
+    expect(await call(A2A_HELD_RPC.put, { ...rec('h1'), attemptedAt: 5 })).toEqual({ ok: true });
+    fail = true;
+    expect(await call(A2A_HELD_RPC.remove, { id: 'h1' })).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(await call(A2A_HELD_RPC.put, { ...rec('h2'), attemptedAt: 'soon' })).toMatchObject({ ok: false, reason: 'bad-request' });
   });
 });

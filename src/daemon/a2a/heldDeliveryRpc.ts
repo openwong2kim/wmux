@@ -25,8 +25,10 @@ export function registerHeldDeliveryRpc(pipe: HeldDeliveryRpcPipe, store: HeldDe
     if (!pipe.isFirstParty(ctx.clientId)) return refused(A2A_HELD_RPC.put);
     const rec = parseHeldRecord(p);
     if (!rec) return bad('a held delivery needs id, taskId, ptyId, text, agent, opts, agentName, incarnationId, sessionStartAt, storedAt and reason');
+    const attemptedAt = p.attemptedAt;
+    if (attemptedAt !== undefined && (typeof attemptedAt !== 'number' || !Number.isFinite(attemptedAt) || attemptedAt < 0)) return bad('attemptedAt must be a time');
     if (!store) return unavailable;
-    return store.put(rec);
+    return store.put(rec, attemptedAt);
   });
 
   pipe.onRpc(A2A_HELD_RPC.attempt, async (p, ctx) => {
@@ -54,7 +56,8 @@ export function registerHeldDeliveryRpc(pipe: HeldDeliveryRpcPipe, store: HeldDe
     const taskId = typeof p.taskId === 'string' && p.taskId.length <= 256 ? p.taskId : '';
     if (!id === !taskId) return bad('give exactly one of id, taskId');
     if (!store) return unavailable;
-    return { ok: true, removed: store.remove(id ? { id } : { taskId }) };
+    const removed = store.remove(id ? { id } : { taskId });
+    return removed === null ? unavailable : { ok: true, removed };
   });
 
   pipe.onRpc(A2A_HELD_RPC.list, async (p, ctx) => {

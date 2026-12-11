@@ -212,7 +212,7 @@ import { A2A_TASK_RETENTION_FILE, A2A_TASK_RETENTION_SWEEP_MS, parseRetentionFil
 import { parsePublicCreateTask } from './a2a/publicCreateParams';
 import { registerCompanyHoldRpc } from './a2a/companyHoldRpc';
 import { registerHeldDeliveryRpc } from './a2a/heldDeliveryRpc';
-import { HeldDeliveryStore, type HeldAgentStamp, type HeldTaskPins } from './a2a/heldDeliveryStore';
+import { HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskPins } from './a2a/heldDeliveryStore';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
 import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
@@ -608,6 +608,10 @@ const agentProcessStart = new Map<string, AgentProcessStart>();
 // (a2a/heldDeliveryStore.ts): taken once per process, so the same process
 // reads the same each time; cleared on its death or relaunch edge.
 const heldAgentStamps = new Map<string, HeldAgentStamp>();
+// Each pane's conversation starts (session-start hooks, a compaction aside),
+// counted, for the held deliveries' stamp: a copy stamped before a `/clear` or
+// `/resume` is not typed after an app restart. Cleared with the pane.
+const heldSessionStarts = new Map<string, HeldSessionStart>();
 // This daemon run, for the held deliveries' stamp: a copy from another run is never typed.
 const heldDeliveryRunId = randomUUID();
 // N4 — the agent pid each pane's sign-in was last checked for (once per agent process).
@@ -5249,6 +5253,7 @@ function registerRpcHandlers(
       const live = sessionManager.getSession(id);
       if (!live) return;
       for (const known of agentCommandLineRead.keys()) if (!sessionManager.getSession(known)) { agentCommandLineRead.delete(known); agentLaunchFacts.delete(known); }
+      for (const known of heldAgentStamps.keys()) if (!sessionManager.getSession(known)) heldAgentStamps.delete(known);
       agentCommandLineRead.set(id, processKey);
       // Where the start time cannot be read (Windows), the moment this line was
       // read stands in: it is after the real start, so a binding has to be
@@ -5291,6 +5296,7 @@ function registerRpcHandlers(
   pipeServer.onClientClose((clientId) => paneLocks.releaseClient(clientId));
   sessionManager.on('session:died', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => paneLocks.dropSession(payload.id));
+  sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
   unsentPasteHolds = new UnsentPasteHolds({
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
@@ -6124,6 +6130,11 @@ function registerRpcHandlers(
       // --add` takes effect on the next tool call without a daemon restart.
       gateConfig: () => coerceGate(loadConfig().gate),
       onResolvedSignal: (sessionId, signal) => {
+        // A conversation started in the pane (a compaction keeps it): a held
+        // delivery stamped before it is not taken back after an app restart.
+        if (signal.kind === 'agent.session_start' && signal.ptyId === sessionId && signal.payload?.['source'] !== 'compact') {
+          heldSessionStarts.set(sessionId, { seq: (heldSessionStarts.get(sessionId)?.seq ?? 0) + 1, at: Date.now() });
+        }
         // The conversation reports from a pane now, so it is not external.
         if (signal.agentSessionId) externalSessions?.forget(signal.agent, signal.agentSessionId);
         // Exact pane identity only: a cwd-resolved guess could hold (or later
@@ -8421,6 +8432,7 @@ function registerRpcHandlers(
         },
         session: liveSession,
         currentStamp,
+        sessionStart: (ptyId) => heldSessionStarts.get(ptyId),
         agentStamp: (ptyId) => {
           const known = currentStamp(ptyId);
           if (known) return known;

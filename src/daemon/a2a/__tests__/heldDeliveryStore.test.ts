@@ -8,8 +8,8 @@ import os from 'node:os';
 
 import { AppendOnlyLog } from '../../eventlog/AppendOnlyLog';
 import { A2aTaskService } from '../A2aTaskService';
-import { HELD_DELIVERIES_FILE, HeldDeliveryStore, type HeldAgentStamp, type HeldTaskState } from '../heldDeliveryStore';
-import { PENDING_DELIVERY_TTL_MS, PENDING_PER_TASK_CAP, type HeldDeliveryRecord } from '../../../shared/heldDelivery';
+import { HELD_DELIVERIES_FILE, HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskState } from '../heldDeliveryStore';
+import { PENDING_DELIVERY_TTL_MS, PENDING_PER_TASK_CAP, PENDING_TASK_ROW_GRACE_MS, type HeldDeliveryRecord } from '../../../shared/heldDelivery';
 import { TERMINAL_STATES, type CompletionEvidence } from '../../../shared/types';
 
 const DONE: CompletionEvidence = { summary: 'done', items: [{ kind: 'inspection', status: 'verified', summary: 'checked' }] };
@@ -29,6 +29,8 @@ function world(svc?: A2aTaskService) {
     sessions: new Map<string, string>([['pty-1', 'inc-1'], ['pty-2', 'inc-2']]),
     stamps: new Map<string, HeldAgentStamp>([['pty-1', { pid: 100, startedAt: 5 }], ['pty-2', { pid: 200, startedAt: 6 }]]),
     tasks: new Map<string, HeldTaskState>(),
+    starts: new Map<string, HeldSessionStart>(),
+    failWrite: false,
   };
   const taskState = (taskId: string): HeldTaskState => {
     if (svc) {
@@ -38,10 +40,12 @@ function world(svc?: A2aTaskService) {
     }
     return w.tasks.get(taskId) ?? 'open';
   };
-  const make = (runId = 'run-1') => new HeldDeliveryStore({
+  const make = (runId = 'run-1', write?: (file: string, data: unknown) => void) => new HeldDeliveryStore({
     dir,
     runId,
     taskState,
+    sessionStart: (ptyId) => w.starts.get(ptyId),
+    ...(write ? { write } : {}),
     session: (ptyId) => (w.sessions.has(ptyId) ? { incarnationId: w.sessions.get(ptyId) ?? null } : undefined),
     agentStamp: (ptyId) => w.stamps.get(ptyId),
     now: () => w.t,
@@ -108,7 +112,7 @@ describe('HeldDeliveryStore', () => {
     const { make, rec } = world();
     const s = make();
     for (let i = 0; i < PENDING_PER_TASK_CAP; i++) expect(s.put(rec(`h${i}`))).toEqual({ ok: true });
-    expect(s.put(rec('h-next'))).toEqual({ ok: true });
+    expect(s.put(rec('h-next'))).toEqual({ ok: true, evicted: ['h0'] });
     expect(s.list().entries.map((e) => e.id)).toEqual(['h1', 'h2', 'h3', 'h-next']);
     for (let i = 0; i < 4; i++) expect(s.put(rec(`o${i}`, { taskId: 'other' }))).toEqual({ ok: true });
     // The pane is full and the third task has nothing of its own there.
@@ -158,17 +162,86 @@ describe('HeldDeliveryStore', () => {
     expect(s.list().entries.map((e) => e.id)).toEqual(['h2']);
   });
 
-  it('sets a corrupt file aside and starts empty, never reading the .bak', () => {
+  it('sets a corrupt file aside and starts empty, and leaves no older generation or corrupt copy once it writes again', () => {
     const { make, rec } = world();
     make().put(rec('h1'));
     make().put(rec('h2'));
     const file = path.join(dir, HELD_DELIVERIES_FILE);
-    expect(fs.existsSync(`${file}.bak`)).toBe(true);
+    // A removed or typed text never stays in a backup generation.
+    expect(fs.existsSync(`${file}.bak`)).toBe(false);
+    fs.writeFileSync(`${file}.bak`, JSON.stringify({ v: 1, entries: [] }));
     fs.writeFileSync(file, '{not json');
     const s = make();
     expect(s.size).toBe(0);
     expect(fs.readdirSync(dir).some((f) => f.startsWith(`${HELD_DELIVERIES_FILE}.corrupt-`))).toBe(true);
     expect(s.put(rec('h3'))).toEqual({ ok: true });
+    expect(fs.readdirSync(dir).filter((f) => f !== HELD_DELIVERIES_FILE)).toEqual([]);
+  });
+
+  it('a paste mark given with a put, or already on the copy, is kept by every later put', () => {
+    const { make, rec } = world();
+    const s = make();
+    expect(s.put(rec('h1'), 42)).toEqual({ ok: true });
+    expect(s.list().entries[0].attemptedAt).toBe(42);
+    expect(s.put(rec('h1'))).toEqual({ ok: true });
+    expect(s.list().entries[0].attemptedAt).toBe(42);
+  });
+
+  it('attempt refuses and removes a copy whose pane no longer runs the stamped agent', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    s.put(rec('h1'));
+    w.stamps.set('pty-1', { pid: 101, startedAt: 5 });
+    expect(s.attempt('h1')).toEqual({ ok: false, reason: 'agent-changed' });
+    expect(s.size).toBe(0);
+  });
+
+  it('a conversation started again in the same agent (/clear, /resume) reads changed; the agent\'s first start within the grace does not', () => {
+    const { w, make, rec } = world();
+    const s = make();
+    s.put(rec('h1'));
+    w.starts.set('pty-1', { seq: 1, at: w.t + 1_000 });
+    expect(s.list().entries[0].identity).toBe('same');
+    w.starts.set('pty-1', { seq: 2, at: w.t + 2_000 });
+    expect(s.list().entries[0].identity).toBe('changed');
+    s.put(rec('h2', { ptyId: 'pty-2', incarnationId: 'inc-2' }));
+    w.starts.set('pty-2', { seq: 1, at: w.t + PENDING_TASK_ROW_GRACE_MS });
+    expect(s.list().entries.find((e) => e.id === 'h2')?.identity).toBe('changed');
+  });
+
+  it('pages by the last listed copy, so a copy removed between pages does not skip another', () => {
+    const { make, rec } = world();
+    const s = make();
+    for (const id of ['a', 'b', 'c']) s.put(rec(id));
+    const first = s.list(0, 1);
+    expect(first.entries.map((e) => e.id)).toEqual(['a']);
+    s.remove({ id: 'a' });
+    const second = s.list(first.next, 1);
+    expect(second.entries.map((e) => e.id)).toEqual(['b']);
+    expect(s.list(second.next, 1).entries.map((e) => e.id)).toEqual(['c']);
+  });
+
+  it('a write that fails leaves remove and settle refused, and nothing changed', () => {
+    const { w, make, rec } = world();
+    const s = make('run-1', (file, data) => {
+      if (w.failWrite) throw new Error('disk full');
+      fs.writeFileSync(file, JSON.stringify(data));
+    });
+    s.put(rec('h1'));
+    s.attempt('h1');
+    w.failWrite = true;
+    expect(s.remove({ id: 'h1' })).toBeNull();
+    expect(s.settle('h1', 'user_typing')).toEqual({ ok: false, reason: 'unavailable' });
+    expect(s.list().entries).toMatchObject([{ id: 'h1', attemptedAt: w.t }]);
+  });
+
+  it('copies from an earlier run are gone from memory even when the rewrite fails, and never count against the caps', () => {
+    const { make, rec } = world();
+    const old = make('run-0');
+    for (let i = 0; i < PENDING_PER_TASK_CAP; i++) old.put(rec(`o${i}`));
+    const s = make('run-1', () => { throw new Error('disk full'); });
+    expect(s.size).toBe(0);
+    expect(s.list().entries).toEqual([]);
   });
 
   it.skipIf(process.platform === 'win32')('writes the file owner-only', () => {
