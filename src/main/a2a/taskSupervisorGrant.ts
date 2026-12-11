@@ -139,10 +139,14 @@ export class TaskSupervisorGrantStore {
     return next;
   }
 
-  /** Store `grant` with its sealed copy; true when both were written. Without sealing it is kept in memory only. */
+  /**
+   * Store `grant` (none included, so the epoch keeps counting) with its sealed
+   * copy; true when both were written. Without sealing nothing is stored and a
+   * grant is kept in memory only.
+   */
   private persist(grant: TaskSupervisorGrant): boolean {
     try {
-      if (grant === null || this.deps.crypto.state() !== 'ok') {
+      if (this.deps.crypto.state() !== 'ok') {
         removeIfPresent(this.plainPath);
         removeIfPresent(this.sealedPath);
         return grant === null;

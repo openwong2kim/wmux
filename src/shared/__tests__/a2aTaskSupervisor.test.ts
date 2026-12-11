@@ -79,7 +79,8 @@ describe('who can set the task supervisor', () => {
       expect(profile.toolNames.filter((n) => /supervisor/i.test(n))).toEqual([]);
     }
     const reachable = ['mcp', 'cli', path.join('main', 'pipe'), path.join('main', 'mcp')];
-    const needles = [A2A_SUPERVISOR_RPC.set, 'A2A_SUPERVISOR_RPC', 'A2A_TASK_SUPERVISOR_SET', 'taskSupervisorGrant'];
+    // The set path only; reading the grant is not refused here.
+    const needles = [A2A_SUPERVISOR_RPC.set, 'A2A_SUPERVISOR_RPC.set', 'A2A_TASK_SUPERVISOR_SET', 'clearIfWorkspace', 'initTaskSupervisorGrant'];
     const hits: string[] = [];
     const walk = (dir: string): void => {
       if (!fs.existsSync(dir)) return;
@@ -92,6 +93,10 @@ describe('who can set the task supervisor', () => {
       }
     };
     for (const dir of reachable) walk(path.join(SRC, dir));
+    // The router method lists and the agent tool surfaces.
+    for (const file of ['rpc.ts', 'commanderSurface.ts', 'coreSurface.ts']) {
+      if (fs.readFileSync(path.join(SRC, 'shared', file), 'utf8').includes('a2a.supervisor')) hits.push(`shared/${file}`);
+    }
     expect(hits).toEqual([]);
   });
 });

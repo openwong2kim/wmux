@@ -3127,6 +3127,8 @@ app.on('ready', async () => {
           browserHelpFeed.publishNow();
         })
         .catch(() => {
+          // The supervisor RPC identifies again on its own if this one bounced.
+          void getTaskSupervisorGrant()?.resend();
           // Old daemon: no identify, therefore no presence, therefore pushes.
         });
       // A fresh daemon has an EMPTY press-scope table (it is per-connection —

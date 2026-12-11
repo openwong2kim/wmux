@@ -76,7 +76,7 @@ describe('TaskSupervisorGrantStore: Settings SET', () => {
     const result = await store.set('ws-b');
     expect(result.ok).toBe(false);
     expect(store.get()).toBeNull();
-    expect(fs.existsSync(plainPath())).toBe(false);
+    expect(JSON.parse(fs.readFileSync(plainPath(), 'utf8')).grant).toBeNull();
   });
 
   it('refuses a value that is not a workspace id', async () => {
@@ -158,6 +158,17 @@ describe('TaskSupervisorGrantStore: the stored copy', () => {
     expect(notices).toEqual([TASK_SUPERVISOR_BOOT_NOTICE]);
   });
 
+  it('keeps counting the epoch across a revoke and a restart', async () => {
+    const first = makeStore();
+    await first.store.set('ws-a');
+    await first.store.set(null);
+    const next = makeStore();
+    next.store.loadAtBoot();
+    expect(next.store.get()).toBeNull();
+    expect(next.notices).toEqual([]);
+    expect((await next.store.set('ws-b')).grant).toEqual({ workspaceId: 'ws-b', epoch: 3 });
+  });
+
   it('without safeStorage a SET is in force but not stored', async () => {
     const { store } = makeStore({ crypto: fakeCrypto('basic_text') });
     const result = await store.set('ws-a');
@@ -184,7 +195,7 @@ describe('TaskSupervisorGrantStore: daemon and workspaces', () => {
     await store.clearIfWorkspace('ws-a');
     expect(store.get()).toBeNull();
     expect(sent.at(-1)).toBeNull();
-    expect(fs.existsSync(plainPath())).toBe(false);
+    expect(JSON.parse(fs.readFileSync(plainPath(), 'utf8')).grant).toBeNull();
   });
 
   it('runs sends one after another, so the daemon ends with the latest value', async () => {
