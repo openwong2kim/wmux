@@ -35,10 +35,21 @@ let bot: BotProfile;
 let factoryOn: boolean;
 let open: Map<string, boolean | null>;
 
+/**
+ * The store's file written plainly. The durable default (fsync, backup
+ * rotation, Windows rename retries) is covered by botWorkItems.os.test.ts and
+ * the atomicWrite suites; these tests are about the check-back gates, and a
+ * few dozen durable writes outran the timeout on a loaded Windows runner.
+ */
+async function plainWrite(file: string, value: unknown): Promise<void> {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value));
+}
+
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-checkback-'));
   clock = T0;
-  store = new BotWorkItemStore(dir, () => clock);
+  store = new BotWorkItemStore(dir, () => clock, plainWrite);
   queued = [];
   bot = { id: BOT, workspaceId: WS, enabled: true } as BotProfile;
   factoryOn = true;
@@ -256,8 +267,7 @@ describe('check-back gates and caps', () => {
         await new Promise<void>((resolve) => { release = resolve; });
         throw new Error('disk full');
       }
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(value));
+      await plainWrite(file, value);
     });
     const n = await waiting('Ship it');
     clock += 3 * DAY;
