@@ -211,6 +211,7 @@ import { A2aTaskService, statusMessageFromWire } from './a2a/A2aTaskService';
 import { A2A_TASK_RETENTION_FILE, A2A_TASK_RETENTION_SWEEP_MS, parseRetentionFile, retentionMs } from '../shared/a2aTaskCleanup';
 import { parsePublicCreateTask } from './a2a/publicCreateParams';
 import { registerCompanyHoldRpc } from './a2a/companyHoldRpc';
+import { DaemonSupervisorGrant, registerSupervisorGrantRpc } from './a2a/supervisorGrant';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
 import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
@@ -2948,6 +2949,9 @@ async function restartSupervisedSession(
  * meanwhile is provisional (setReplayPendingProbe).
  */
 const attachesInFlight = new Set<string>();
+
+/** The task supervisor grant, as main last sent it; none until it does. */
+const a2aSupervisorGrant = new DaemonSupervisorGrant();
 
 function registerRpcHandlers(
   pipeServer: DaemonPipeServer,
@@ -8375,6 +8379,9 @@ function registerRpcHandlers(
 
   // Company mode: tasks held on their blockers (main's delivery RPCs).
   registerCompanyHoldRpc(pipeServer, a2aTaskService);
+
+  // The task supervisor grant: set by main only, held in memory only.
+  registerSupervisorGrantRpc(pipeServer, a2aSupervisorGrant, (message) => log('warn', `[a2a] ${message}`));
 
   // ── WorkTask 미션 채널 (J0 §3) ──────────────────────────────────────
   // start/close/list. 신원은 a2a.channel.* 변이와 동일 규율(stampCaller로

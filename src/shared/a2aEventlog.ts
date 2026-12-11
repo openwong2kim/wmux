@@ -18,6 +18,7 @@ import type { A2aRemoteErrorCode, A2aRemoteReceipt, A2aRemoteTaskMarkerV1 } from
 import type { CompanyBlockerEnd, CompanyHoldReason } from './companyHold';
 import type { GatedSubmitProof } from './ptyMessageDelivery';
 import type { A2aRemoteApprovalNote } from './a2aRemoteDelivery';
+import type { A2aTaskSupervisorMarker } from './a2aTaskSupervisor';
 
 /**
  * A2A 로그 payload 판별 union. kind가 닫힌 enum이라 projection이 미지 kind를
@@ -120,6 +121,8 @@ export interface A2aTaskCancelPayload {
   timestamp: string;
   /** Cross-host A2A: the peer's messageId when the cancel came from the other host. */
   remoteMessageId?: string;
+  /** A cancel by the task supervisor; written by the daemon only. */
+  supervisor?: A2aTaskSupervisorMarker;
 }
 
 /**

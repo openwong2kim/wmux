@@ -43,6 +43,7 @@ import { getWorkspaceRepoStore } from '../../factory/workspaceRepos';
 import { renderStrandedDeckWorkBlock } from '../../deck/deckWorkStore';
 import { recordTaskState } from '../../workLink/a2aProducer';
 import { getWorkLinkStore } from '../../workLink/workLinkStore';
+import { getTaskSupervisorGrant } from '../../a2a/taskSupervisorGrant';
 import { getMissionTaskId } from '../../deck/taskLedgerHost';
 import { noteTrackOwnerMessage } from '../../deck/trackRecordFeed';
 
@@ -164,6 +165,14 @@ export function registerChannelLocalHandlers(getDaemonClient: () => DaemonClient
         p.workspaceId.trim().length > 0 &&
         p.memberId === undefined &&
         p.principalId === undefined;
+      // A task supervisor grant naming a removed workspace ends here, whether or not the daemon answers.
+      if (isWholeWorkspacePurge) {
+        try {
+          getTaskSupervisorGrant()?.clearIfWorkspace((p.workspaceId as string).trim());
+        } catch {
+          // Never fails the removal.
+        }
+      }
       const dc = getDaemonClient();
       if (!dc) throw new Error('Daemon not connected');
       const result = await dc.rpc(method as RpcMethod, p);
