@@ -7,15 +7,20 @@
  * "Claude: 370 MB".
  *
  * Binding decisions (execution plan D5, 2026-07-23):
- *   - Data source: ONE `Get-CimInstance Win32_Process` snapshot per tick — the
- *     whole process table (ProcessId, ParentProcessId, WorkingSetSize, Name) in
- *     a single call. `tasklist` is forbidden (no PPID, no machine-readable RSS).
+ *   - Data source: ONE process-table snapshot per tick. The native core's table
+ *     (`process-table-tree-v1`: pid, ppid, image and working set from one
+ *     kernel read, a few ms) when it is usable; otherwise one
+ *     `Get-CimInstance Win32_Process` call (ProcessId, ParentProcessId,
+ *     WorkingSetSize, Name), which spawns PowerShell and takes about 650 ms.
+ *     `tasklist` is forbidden (no PPID, no machine-readable RSS).
  *   - Polling is Fleet-View-gated in the renderer; this module is only invoked
  *     while the cockpit is visible. It does no polling of its own.
  *   - RAM only. `Win32_Process` exposes cumulative CPU time, not a percentage
  *     (% needs two samples) — CPU is a later pass.
  *   - Non-Windows: fail soft (empty snapshot → no chips), never throw.
  */
+
+import { readTreeProcessTable, type NativeProcessRow } from '../../daemon/nativeProcessTable';
 
 /** One row of the process-table snapshot. */
 export interface ProcSnapshotEntry {
@@ -187,12 +192,67 @@ export function __resetSnapshotCountForTest(): void {
 }
 
 /**
+ * Native rows as a {@link ProcSnapshot}, or undefined when no row carries a
+ * working set (the kernel list could not be read, or a core that fills none):
+ * every pane would read 0 bytes, so the caller takes CIM instead. Every row is
+ * kept, a row without a working set at 0 bytes: dropping it would cut its
+ * descendants out of the walk, and paneForegroundProbe reads an empty walk as
+ * "the foreground process is gone".
+ */
+export function snapshotFromNativeRows(rows: readonly NativeProcessRow[]): ProcSnapshot | undefined {
+  if (!rows.some((r) => typeof r.rssBytes === 'number')) return undefined;
+  const snapshot: ProcSnapshot = new Map();
+  for (const r of rows) {
+    snapshot.set(r.pid, { ppid: r.ppid, rss: typeof r.rssBytes === 'number' ? r.rssBytes : 0, name: r.name });
+  }
+  return snapshot;
+}
+
+// The native read keeps one call in flight (nativeRead): a second caller
+// arriving meanwhile (the Fleet poll overlapping a prompt probe) would be
+// turned away and spawn PowerShell. Reads here run one after another instead,
+// each started after its caller asked, which the probe needs (its snapshot
+// must postdate the prompt mark).
+let nativeQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * One snapshot from the native process table, or undefined when it is not
+ * usable here: native core missing or without `process-table-tree-v1`,
+ * `WMUX_NATIVE_PROCESS_TABLE=off`, the read latched off, this read failing or
+ * timing out, or no row carrying a working set.
+ */
+export async function snapshotProcessesNative(): Promise<ProcSnapshot | undefined> {
+  const read = nativeQueue.then(() => readTreeProcessTable());
+  nativeQueue = read.catch(() => undefined);
+  const rows = await read.catch(() => undefined);
+  return rows ? snapshotFromNativeRows(rows) : undefined;
+}
+
+/**
+ * Take ONE process-table snapshot of the whole machine: the native table when
+ * it is usable ({@link snapshotProcessesNative}), else the CIM query
+ * ({@link snapshotProcessesCim}). Returns an empty snapshot on non-Windows or
+ * when both fail — the caller then renders no chips (fail-soft).
+ */
+export async function snapshotProcesses(): Promise<ProcSnapshot> {
+  if (process.platform !== 'win32') return new Map();
+  const native = await snapshotProcessesNative();
+  if (native) {
+    snapshotCount++;
+    // eslint-disable-next-line no-console
+    console.debug(`[perf] pane-resources native snapshot #${snapshotCount} taken`);
+    return native;
+  }
+  return snapshotProcessesCim();
+}
+
+/**
  * Take ONE `Win32_Process` snapshot of the whole machine via async execFile of
  * powershell.exe (mirrors getParentPid's style: -NoProfile, windowsHide,
  * timeout, async not sync). Returns an empty snapshot on non-Windows or on any
- * failure — the caller then renders no chips (fail-soft).
+ * failure.
  */
-export async function snapshotProcesses(): Promise<ProcSnapshot> {
+export async function snapshotProcessesCim(): Promise<ProcSnapshot> {
   if (process.platform !== 'win32') return new Map();
   try {
     const { execFile } = await import('child_process');

@@ -197,6 +197,7 @@ fn walk_with(
             cmdline: None,
             linux: None,
             darwin: None,
+            working_set: None,
         };
         if !detail(pid, &stat, &mut row)? {
             continue;
