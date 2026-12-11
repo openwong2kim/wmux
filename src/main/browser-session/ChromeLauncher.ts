@@ -2623,16 +2623,18 @@ export class ChromeLauncher implements ChromeBackendClient {
    * or lost the tab (not routed). A fixed few-second wait used to decide "not
    * routed" while a cold Chrome (a fresh profile on a busy Windows runner) had
    * not even issued the request yet, refusing a correctly routed browser.
-   * `deadlineMs` (the launch's own deadline) only bounds a Chrome that never
-   * reports anything.
+   * `tabBy` bounds opening the probe tab (a cold Chrome can take seconds to
+   * make its first one); the probe's own bound, which only stops a Chrome that
+   * never reports anything, runs from when the tab exists.
    */
-  private async verifyProxyRoute(deadlineMs: number): Promise<void> {
+  private async verifyProxyRoute(tabBy: number): Promise<void> {
     const proxy = this.proxy;
     if (!proxy?.isRunning()) throw notReadyAt(this.profileName, 'route-check', 'the proxy is not running');
     const probe = proxy.armProbe();
     const transport = this.reach();
     const url = await this.browserWsUrl(transport);
-    const socket = transport.connect(() => url, { label: 'ChromeLauncher proxy probe', timeoutMs: Math.max(1, deadlineMs - Date.now()) });
+    const probeMs = this.proxyProbeTimeoutMs ?? READY_TIMEOUT_MS;
+    const socket = transport.connect(() => url, { label: 'ChromeLauncher proxy probe', timeoutMs: Math.max(1, tabBy - Date.now()) + probeMs });
     let targetId: string | undefined;
     let settle: ((why: ProbeOutcome) => void) | null = null;
     const outcome = new Promise<ProbeOutcome>((resolve) => { settle = resolve; });
@@ -2659,9 +2661,8 @@ export class ChromeLauncher implements ChromeBackendClient {
       targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
       if (!targetId) why = 'no-tab';
       else {
-        // An explicit override wins (tests); otherwise wait for Chrome to say.
-        const budget = this.proxyProbeTimeoutMs ?? Math.max(0, deadlineMs - Date.now());
-        why = await Promise.race([probe.seen(budget).then((seen) => (seen ? 'routed' : 'no-answer') as ProbeOutcome), outcome]);
+        // From the tab on, wait for Chrome to say (an explicit override wins in tests).
+        why = await Promise.race([probe.seen(probeMs).then((seen) => (seen ? 'routed' : 'no-answer') as ProbeOutcome), outcome]);
         // A failed navigation can be reported a beat before the proxy's own
         // accounting; a probe the proxy did see is still routed.
         if (why !== 'routed' && (await probe.seen(0))) why = 'routed';
@@ -2993,8 +2994,9 @@ export class ChromeLauncher implements ChromeBackendClient {
               const restored = await this.closeRestoredTabs(startedAt + READY_STARTING_MS);
               if (restored) throw notReadyAt(this.profileName, 'restored-tabs', `a restored tab could not be closed: ${restored}`);
               this.enforcementReady = true;
-              // Its own bound from now: a slow start must not eat the probe's turn.
-              await this.verifyProxyRoute(Date.now() + READY_TIMEOUT_MS);
+              // Its own bound: a slow start must not eat the probe's turn, and
+              // the probe tab may take as long as the start itself.
+              await this.verifyProxyRoute(Math.max(Date.now() + READY_TIMEOUT_MS, startedAt + READY_STARTING_MS));
             } catch (err) {
               try {
                 child.kill();
