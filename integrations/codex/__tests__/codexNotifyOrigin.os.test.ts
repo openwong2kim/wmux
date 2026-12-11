@@ -47,14 +47,13 @@ describe('ancestorChainWindows: native helper first, PowerShell after', () => {
 
   it('starts PowerShell when the helper is missing, fails, or prints no ancestor', () => {
     const answers: Array<(file: string) => string> = [
-      () => { throw fail('ENOENT'); },
       (file) => { if (file === NATIVE) throw Object.assign(new Error('exit 1'), { status: 1 }); return LINES; },
       (file) => (file === NATIVE ? '' : LINES),
     ];
     const missing = runner(() => LINES);
     expect(ancestorChainWindows(1234, 900, missing.run, () => false)).toEqual(CHAIN);
     expect(missing.calls.map(c => path.basename(c.file))).toEqual(['powershell.exe']);
-    for (const answer of answers.slice(1)) {
+    for (const answer of answers) {
       const { calls, run } = runner(answer);
       expect(ancestorChainWindows(1234, 900, run, () => true)).toEqual(CHAIN);
       expect(calls.map(c => path.basename(c.file))).toEqual(['wmux-codex-native.exe', 'powershell.exe']);

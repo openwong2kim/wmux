@@ -434,10 +434,10 @@ fn proc_entry(pid: u32, remaining: Duration) -> Result<Option<(Vec<String>, u32)
 /// never pid 0, each one's command line with line breaks flattened, up to and
 /// including the first whose line names neither of this program's wrappers
 /// (a case-insensitive substring test, as `-notlike '*x*'`). `read` gives an
-/// ancestor's parent pid and command line: None when the process is gone
-/// (the walk ends), a None command line when it cannot be read (an empty line,
-/// as WMI's null CommandLine read, and the walk ends). `expired` is asked
-/// before every hop; true ends the walk and reports it as timed out.
+/// ancestor's parent pid and command line: None when the process is gone, a
+/// None command line when it cannot be opened or read; either ends the walk
+/// with the lines read so far. `expired` is asked before every hop; true ends
+/// the walk and reports it as timed out.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn walk_origin_chain(
     start_pid: u32,
@@ -453,10 +453,10 @@ fn walk_origin_chain(
         if expired() {
             return (lines, true);
         }
-        let Some((ppid, cmdline)) = read(pid) else {
+        let Some((ppid, Some(cmdline))) = read(pid) else {
             break;
         };
-        let line = cmdline.unwrap_or_default().replace(['\r', '\n'], " ");
+        let line = cmdline.replace(['\r', '\n'], " ");
         let lower = line.to_lowercase();
         let wrapper = SELF_BASENAMES.iter().any(|name| lower.contains(name));
         lines.push(line);
@@ -618,11 +618,14 @@ mod win {
     }
 }
 
-/// The Windows origin walk's raw lines (see walk_origin_chain) and whether
-/// `deadline` cut it short; None when no process snapshot could be taken.
+/// The Windows origin walk's raw lines (see walk_origin_chain) from
+/// `start_pid`, or from this process's parent (`process.ppid`) read off the
+/// same snapshot, and whether `deadline` cut it short; None when no process
+/// snapshot could be taken.
 #[cfg(windows)]
-fn windows_origin_lines(start_pid: u32, deadline: Option<Instant>) -> Option<(Vec<String>, bool)> {
+fn windows_origin_lines(start_pid: Option<u32>, deadline: Option<Instant>) -> Option<(Vec<String>, bool)> {
     let parents = win::process_parents()?;
+    let start_pid = start_pid.unwrap_or_else(|| parents.get(&std::process::id()).copied().unwrap_or(0));
     Some(walk_origin_chain(
         start_pid,
         |pid| parents.get(&pid).map(|&ppid| (ppid, win::command_line(pid))),
@@ -638,7 +641,7 @@ type Chain = Vec<Vec<String>>;
 /// `catch { break }` did), Timeout with the partial chain past `deadline`,
 /// Failed when no process snapshot could be taken.
 #[cfg(windows)]
-fn ancestor_chain_windows(start_pid: u32, deadline: Instant) -> Result<Chain, (RunError, Chain)> {
+fn ancestor_chain_windows(start_pid: Option<u32>, deadline: Instant) -> Result<Chain, (RunError, Chain)> {
     let tokenize = |lines: Vec<String>| -> Chain { lines.iter().map(|l| tokenize_command_line(l)).collect() };
     match windows_origin_lines(start_pid, Some(deadline)) {
         Some((lines, false)) => Ok(tokenize(lines)),
@@ -661,7 +664,7 @@ pub fn run_origin_chain(pid: Option<&std::ffi::OsStr>) -> i32 {
     #[cfg(windows)]
     {
         use std::io::Write;
-        let Some((lines, _)) = windows_origin_lines(pid, None) else {
+        let Some((lines, _)) = windows_origin_lines(Some(pid), None) else {
             return 1;
         };
         let mut out = std::io::stdout().lock();
@@ -688,14 +691,6 @@ fn parent_pid() -> u32 {
     std::os::unix::process::parent_id()
 }
 
-#[cfg(windows)]
-fn parent_pid() -> u32 {
-    let me = std::process::id();
-    win::process_parents()
-        .and_then(|parents| parents.get(&me).copied())
-        .unwrap_or(0)
-}
-
 /// readAncestorLookup(process.ppid).
 pub fn read_ancestor_lookup() -> Lookup {
     let budget_ms = origin_lookup_budget_ms();
@@ -712,7 +707,7 @@ pub fn read_ancestor_lookup() -> Lookup {
     let mut chain = Vec::new();
     let mut stop = Stop::Complete;
     #[cfg(windows)]
-    match ancestor_chain_windows(parent_pid(), deadline) {
+    match ancestor_chain_windows(None, deadline) {
         Ok(c) => chain = c,
         Err((RunError::Timeout(_), c)) => {
             stop = Stop::Timeout;
@@ -1481,13 +1476,16 @@ mod tests {
             (argv(&["node wmux-codex-notify.mjs"]), false, vec![10, 20])
         );
         assert_eq!(walk(&gone, 99, None), (vec![], false, vec![99]));
-        // One that cannot be read is an empty line, and the walk ends there.
+        // One that cannot be opened or read ends it the same way.
         let unreadable = [
             (10, 20, Some("node wmux-codex-notify.mjs")),
             (20, 30, None),
             (30, 0, Some("codex")),
         ];
-        assert_eq!(walk(&unreadable, 10, None).0, argv(&["node wmux-codex-notify.mjs", ""]));
+        assert_eq!(
+            walk(&unreadable, 10, None),
+            (argv(&["node wmux-codex-notify.mjs"]), false, vec![10, 20])
+        );
         // The deadline is checked before every hop.
         assert_eq!(walk(&table, 10, Some(0)), (vec![], true, vec![]));
         let (lines, timed_out, reads) = walk(&table, 10, Some(2));
@@ -1511,7 +1509,7 @@ mod tests {
             String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
         };
         let deadline = Instant::now() + Duration::from_secs(30);
-        let Ok(chain) = ancestor_chain_windows(std::process::id(), deadline) else {
+        let Ok(chain) = ancestor_chain_windows(Some(std::process::id()), deadline) else {
             panic!("the native walk failed");
         };
         assert!(!chain.is_empty());
@@ -1523,7 +1521,7 @@ mod tests {
     fn native_origin_walk_of_a_missing_pid_is_empty() {
         // Windows pids are multiples of 4, so this one never exists.
         let deadline = Instant::now() + Duration::from_secs(30);
-        let Ok(chain) = ancestor_chain_windows(0xFFFF_FFF1, deadline) else {
+        let Ok(chain) = ancestor_chain_windows(Some(0xFFFF_FFF1), deadline) else {
             panic!("the native walk failed");
         };
         assert!(chain.is_empty());
