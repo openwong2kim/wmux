@@ -81,5 +81,13 @@ describe('link warning locale contract', () => {
         expect(copy).not.toMatch(/\{[a-zA-Z]+\}/);
       }
     });
+
+    it(`${locale}: says ssh in a local terminal is not a remote pane`, () => {
+      const translations = LOCALE_TRANSLATIONS[locale];
+
+      expect(translations['settings.linkWarningDesc']).toContain('ssh');
+      expect(translations['settings.remoteLinkWarningDesc']).toContain('ssh');
+      expect(translations['settings.remoteLinkWarningDesc']).toContain('wmux');
+    });
   }
 });

@@ -137,7 +137,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'startdir', tab: 'terminal', labelKey: 'settings.startupDirectory', descKey: 'settings.startupDirectoryDesc', synonyms: 'cwd home folder path' },
   { id: 'splitcwd', tab: 'terminal', labelKey: 'settings.splitInheritsCwd', descKey: 'settings.splitInheritsCwdDesc', synonyms: 'cwd split inherit' },
   { id: 'openfilelinksin', tab: 'terminal', labelKey: 'settings.openFileLinksIn', descKey: 'settings.openFileLinksInDesc', synonyms: 'file path link click editor tab os opener system default app 파일 링크 편집기 열기' },
-  { id: 'linkwarning', tab: 'terminal', labelKey: 'settings.linkWarning', descKey: 'settings.linkWarningDesc', synonyms: 'link url hyperlink popup confirm warning open 링크 경고 リンク 警告' },
+  { id: 'linkwarning', tab: 'terminal', labelKey: 'settings.linkWarning', descKey: 'settings.linkWarningDesc', synonyms: 'link url hyperlink popup confirm warning open local ssh 링크 경고 リンク 警告' },
   { id: 'remotelinkwarning', tab: 'terminal', labelKey: 'settings.remoteLinkWarning', descKey: 'settings.remoteLinkWarningDesc', synonyms: 'link url hyperlink popup confirm warning open remote ssh 원격 링크 경고 リモート 警告' },
   { id: 'closeonexit', tab: 'terminal', labelKey: 'settings.closeTabOnShellExit', descKey: 'settings.closeTabOnShellExitDesc', synonyms: 'exit close tab shell ctrl+d' },
   { id: 'a2a-terminal-names', tab: 'terminal', labelKey: 'settings.a2aTerminalNames', descKey: 'settings.a2aTerminalNamesDesc', synonyms: 'a2a name terminal title osc agent rename sender' },
