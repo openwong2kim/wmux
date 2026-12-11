@@ -176,6 +176,16 @@ describe('isLoopbackHref', () => {
     'http://[::1]:5000/',
     'http://[::]/',
     'http://[::ffff:127.0.0.1]/',
+    // A trailing dot names the same host.
+    'http://localhost./',
+    'http://foo.localhost./',
+    'http://localhost../',
+    'http://%6c%6fcalhost%2e/',
+    // IPv4-mapped unspecified address, serialized as [::ffff:0:0].
+    'http://[::ffff:0.0.0.0]/',
+    // IPv4-compatible loopback, serialized as [::7f00:1] and [::7fff:fffe].
+    'http://[::127.0.0.1]/',
+    'http://[::127.255.255.254]/',
   ])('treats %s as loopback', (raw) => {
     const href = normalizeOsc8Uri(raw);
     expect(href).not.toBeNull();
@@ -188,6 +198,13 @@ describe('isLoopbackHref', () => {
     'http://128.0.0.1/',
     'http://10.0.0.5/',
     'http://[::2]/',
+    'https://example.com./',
+    'http://localhost.example.com./',
+    'http://notlocalhost./',
+    'http://[::ffff:8.8.8.8]/',
+    'http://[::128.0.0.1]/',
+    'http://[::7f]/',
+    'http://[2001:db8::7f00:1]/',
   ])('treats %s as non-loopback', (href) => {
     expect(isLoopbackHref(href)).toBe(false);
   });

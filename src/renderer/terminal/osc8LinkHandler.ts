@@ -32,12 +32,16 @@ export function normalizeOsc8Uri(uri: string): string | null {
 /**
  * True when a normalized href targets this machine's loopback interface.
  * The WHATWG parser has already canonicalized the host (e.g. `2130706433`
- * becomes `127.0.0.1`, `::ffff:127.0.0.1` becomes `[::ffff:7f00:1]`).
+ * becomes `127.0.0.1`, `::ffff:127.0.0.1` becomes `[::ffff:7f00:1]`,
+ * `::127.0.0.1` becomes `[::7f00:1]`), but it keeps a trailing dot on a name.
+ *
+ * This checks names and literals only: a public DNS name that resolves to
+ * 127.0.0.1 (localtest.me, nip.io) is not caught.
  */
 export function isLoopbackHref(href: string): boolean {
   let host: string;
   try {
-    host = new URL(href).hostname;
+    host = new URL(href).hostname.replace(/\.+$/, '');
   } catch {
     return false;
   }
@@ -47,7 +51,10 @@ export function isLoopbackHref(href: string): boolean {
     || /^127\.\d+\.\d+\.\d+$/.test(host)
     || host === '[::1]'
     || host === '[::]'
-    || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
+    // IPv4-mapped 0.0.0.0.
+    || host === '[::ffff:0:0]'
+    // 127.0.0.0/8 as IPv4-mapped (::ffff:7fxx:xxxx) or IPv4-compatible (::7fxx:xxxx).
+    || /^\[::(ffff:)?7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
 }
 
 /**
