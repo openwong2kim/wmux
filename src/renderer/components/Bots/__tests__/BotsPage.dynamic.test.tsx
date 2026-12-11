@@ -2965,6 +2965,9 @@ describe('Bots page folders', () => {
     expect(inFolder(FLD)).toEqual([`bot:${LEAD}`]);
     expect(rowIds()[0]).toBe(`bot:${LEAD}`);
     expect(rowIds()).toContain(`bot:${MOA}`);
+    // The folder's rows sit one step in on the guide; the unfiled rows do not.
+    expect(q(`#bots-folder-${FLD}`)!.classList.contains('wmux-bots-folder-rows')).toBe(true);
+    expect(q(`[data-bots-unfiled] [data-bots-entry="bot:${MOA}"]`)!.closest('.wmux-bots-folder-rows')).toBeNull();
   });
 
   it('collapses and expands, kept through the port', async () => {

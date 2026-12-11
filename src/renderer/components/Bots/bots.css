@@ -168,6 +168,15 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   transition: transform 120ms;
 }
 .wmux-bots-folder-head.is-drop { background: var(--hover-fill); color: var(--text-main); }
+/* A folder's rows sit one step in, on the --border-soft guide the Sidebar's
+   workspace groups use (9px from the list edge, the rows 4px past it), so
+   the unfiled rows below, at the list's own depth, never read as members. */
+.wmux-bots-folder-rows {
+  margin-left: 9px;
+  margin-top: 2px;
+  border-left: 1px solid var(--border-soft);
+}
+.wmux-bots-folder-rows > .wmux-bots-entry { margin-left: 4px; }
 /* The unfiled rows: a drop here takes a dragged bot out of its folder. The
    tint is the same --hover-fill a folder header takes. */
 .wmux-bots-unfiled { min-height: 24px; border-radius: 10px; }
