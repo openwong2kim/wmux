@@ -512,7 +512,7 @@ export function registerA2aRpc(
       workspaceName(workspaceId: string): string | undefined;
     };
   } = {},
-): void {
+): { onSupervisorEvent(event: { type?: unknown; data?: unknown } | null | undefined): void } {
   const getDaemonClient = opts.getDaemonClient;
   const remote = opts.remote;
   const prReview = opts.prReview ?? ghPrReviewService;
@@ -1523,6 +1523,10 @@ export function registerA2aRpc(
         if (method === 'a2a.task.cancel') return supervisorTasks.cancel(params, ctx);
         return { error: `${method}: as the task supervisor, only a2a.task.query and a2a.task.cancel are taken` };
       }
+      // A supervisor scope without as_supervisor is refused rather than read as the caller's own workspace.
+      if (params.workspaceIds !== undefined || params.allWorkspaces !== undefined) {
+        return { error: `${method}: workspaceIds and allWorkspaces go with asSupervisor` };
+      }
       const caller = await a2aCallerWorkspace(getWindow, method, params, ctx);
       if (!caller.ok) return { error: caller.error };
       return caller.trusted ? handler(params, ctx) : handler({ ...params, workspaceId: caller.workspaceId }, ctx, caller.workspaceId);
@@ -2331,6 +2335,8 @@ export function registerA2aRpc(
         mirror = await daemonTaskRpc(getDaemonClient, 'a2a.task.create', {
           id: t.id,
           title: t.metadata.title,
+          // The renderer takes the message's start when no title was given.
+          ...(typeof params.title === 'string' && params.title ? { titleExplicit: true } : {}),
           from: t.metadata.from,
           to: t.metadata.to,
           ...(Array.isArray(t.history) ? { history: t.history } : {}),
@@ -2515,4 +2521,7 @@ export function registerA2aRpc(
       ...(plan.more > 0 ? { more: plan.more } : {}),
     };
   }
+
+  // Supervisor commits from main's daemon connection (main/index.ts).
+  return { onSupervisorEvent: (event) => supervisorTasks.onDaemonEvent(event) };
 }

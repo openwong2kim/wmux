@@ -54,7 +54,8 @@ export function supervisorWireRow(task: Task, flags: A2aSupervisorRow['flags']):
   return {
     id: task.id,
     state: task.status.state,
-    title: (task.metadata.title ?? '').slice(0, TITLE_MAX_CHARS),
+    // A title taken from the message is message text: left out.
+    title: task.metadata.titleExplicit === true ? (task.metadata.title ?? '').slice(0, TITLE_MAX_CHARS) : '',
     createdAt: task.metadata.createdAt,
     updatedAt: task.metadata.updatedAt,
     from: side(task.metadata.from),

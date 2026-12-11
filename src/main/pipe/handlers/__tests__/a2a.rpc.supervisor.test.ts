@@ -18,7 +18,7 @@ import { AppendOnlyLog } from '../../../../daemon/eventlog/AppendOnlyLog';
 import { A2aTaskService } from '../../../../daemon/a2a/A2aTaskService';
 import { DaemonSupervisorGrant, registerSupervisorGrantRpc } from '../../../../daemon/a2a/supervisorGrant';
 import { supervisorCancel, supervisorQuery } from '../../../../daemon/a2a/supervisorTaskRpc';
-import { TaskSupervisorRecords, type TaskSupervisorRecord } from '../../../a2a/taskSupervisorRecord';
+import { TASK_SUPERVISOR_RECORD_QUEUE_MAX, TaskSupervisorRecords, type TaskSupervisorRecord } from '../../../a2a/taskSupervisorRecord';
 import { COMPANY_BRIEF_KIND } from '../../../../shared/company';
 import { remoteWorkspaceId } from '../../../../shared/a2aRemoteDelivery';
 import { A2A_SUPERVISOR_RPC, TASK_SUPERVISOR_REVOKED, type TaskSupervisorGrant } from '../../../../shared/a2aTaskSupervisor';
@@ -45,13 +45,22 @@ let delivered: TaskSupervisorRecord[];
 let daemonUp: boolean;
 let daemonCalls: Array<{ method: string; params: Record<string, unknown> }>;
 let onWorkerCancel: (taskId: string) => void;
+/** Runs before the daemon answers a supervisor cancel. */
+let beforeSupervisorCancel: (taskId: string) => Promise<void>;
+/** A supervisor cancel the daemon commits but whose answer never reaches main (a timeout). */
+let answerLost: (taskId: string) => boolean;
 
 const daemon = {
   rpc: vi.fn(async (method: string, params: Record<string, unknown>) => {
     daemonCalls.push({ method, params });
     if (params.asSupervisor === true) {
       if (method === 'a2a.task.query') return supervisorQuery(params, { service: svc, firstParty: true });
-      if (method === 'a2a.task.cancel') return supervisorCancel(params, { service: svc, firstParty: true, sendToCaller: (e) => records.noteEvent(e) });
+      if (method === 'a2a.task.cancel') {
+        await beforeSupervisorCancel(params.taskId as string);
+        const res = await supervisorCancel(params, { service: svc, firstParty: true, sendToCaller: daemonEvent });
+        if (answerLost(params.taskId as string)) throw new Error('timed out');
+        return res;
+      }
     }
     const ws = params.workspaceId as string;
     if (method === 'a2a.task.query') return { ok: true, workspaceId: ws, tasks: svc.queryTasks(ws) };
@@ -65,7 +74,12 @@ const daemon = {
 const worker = { execute: vi.fn(), cancel: vi.fn((id: string) => onWorkerCancel(id)), isFull: false, stop: vi.fn() };
 type Handler = (params: Record<string, unknown>, ctx?: RpcContext) => Promise<unknown>;
 const handlers = new Map<string, Handler>();
-registerA2aRpc(
+/** main/index.ts: each daemon event goes to the records and to the a2a handlers. */
+const daemonEvent = (e: { type: string; sessionId: string; data: unknown }): void => {
+  records.noteEvent(e);
+  a2aRpc.onSupervisorEvent(e);
+};
+const a2aRpc = registerA2aRpc(
   { register: (method: string, fn: Handler) => handlers.set(method, fn) } as unknown as RpcRouter,
   win,
   worker as unknown as ClaudeWorker,
@@ -98,6 +112,8 @@ beforeEach(async () => {
   daemonUp = true;
   daemonCalls = [];
   onWorkerCancel = () => undefined;
+  beforeSupervisorCancel = async () => undefined;
+  answerLost = () => false;
   worker.cancel.mockClear();
   sendToRendererMock.mockReset();
   sendToRendererMock.mockImplementation(async (_win: unknown, method: string, params: Record<string, unknown>) => {
@@ -323,5 +339,102 @@ describe('the Inbox record queue', () => {
     // A commit after its call ended is not counted.
     q.noteEvent({ type: 'a2a.supervisor.committed', data: { rpcId: 'rpc-1', taskId: 't2', workspaceId: 'ws-b' } });
     expect(q.end('rpc-1')).toBeNull();
+  });
+});
+
+describe('review fixes', () => {
+  it('a single cancel holds to the workspaces it names', async () => {
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', workspaceIds: ['ws-d'], reason: 'r' })).toEqual({ error: 'a2a.task.cancel: task t-ab is not in the named workspaces' });
+    expect(svc.getTask('t-ab')?.status.state).toBe('submitted');
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', workspaceIds: ['ws-a'], reason: 'r' })).toMatchObject({ ok: true });
+  });
+
+  it('a supervisor scope without as_supervisor is refused, not read as the caller\'s own workspace', async () => {
+    const own: RpcContext = { origin: 'local' };
+    expect(await cancel({ workspaceId: 'ws-sup', senderPtyId: 'pty-ws-sup', taskId: 't-sup', workspaceIds: ['ws-a'] }, own)).toMatchObject({ error: expect.stringMatching(/go with asSupervisor/) });
+    expect(await cancel({ workspaceId: 'ws-sup', senderPtyId: 'pty-ws-sup', taskIds: ['t-sup'], allWorkspaces: true }, own)).toMatchObject({ error: expect.stringMatching(/go with asSupervisor/) });
+    expect(svc.getTask('t-sup')?.status.state).toBe('submitted');
+    const mcpSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'mcp', 'index.ts'), 'utf8');
+    expect(mcpSrc).toMatch(/if \(\(workspace_ids !== undefined \|\| all_workspaces !== undefined\) && as_supervisor !== true\)/);
+    expect(mcpSrc).toMatch(/if \(workspace_ids !== undefined && as_supervisor !== true\)/);
+  });
+
+  it('a browser-only claim is refused even when the peer walk finds a pane', async () => {
+    const peer = vi.fn(async () => ({ workspaceId: 'ws-sup', ptyId: 'pty-ws-sup' }));
+    const ctx: RpcContext = { origin: 'local', workspaceClaim: { kind: 'bound', workspaceId: 'ws-sup', browserOnly: true } };
+    expect(await a2aSupervisorCaller('m', {}, ctx, { paneOfPeer: peer, platform: 'darwin' })).toEqual({ ok: false, error: 'm: as the task supervisor, a browser-only claim may not call' });
+    expect(peer).not.toHaveBeenCalled();
+  });
+
+  it('a grant revoked while main reads the pane tree is not sent to the daemon', async () => {
+    sendToRendererMock.mockImplementation(async (_win: unknown, method: string, params: Record<string, unknown>) => {
+      if (method === 'pane.list') {
+        mainGrant = null;
+        return [{ id: `${String(params.workspaceId)}-p`, surfacePtyIds: [`pty-${String(params.workspaceId)}`] }];
+      }
+      return { ok: true };
+    });
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' })).toEqual({ error: REVOKED });
+    mainGrant = { workspaceId: 'ws-sup', epoch: 7 };
+    expect(await query({ asSupervisor: true })).toEqual({ error: `a2a.task.query: ${TASK_SUPERVISOR_REVOKED}` });
+    expect(daemonCalls.filter((c) => c.params.asSupervisor === true)).toHaveLength(0);
+    expect(svc.getTask('t-ab')?.status.state).toBe('submitted');
+  });
+
+  it('a task that ended before its turn in a bulk cancel is reported unchanged, not canceled', async () => {
+    beforeSupervisorCancel = async (taskId) => {
+      if (taskId !== 't-ca') return;
+      await svc.transition({ taskId, to: 'working', callerWorkspaceId: 'ws-a' });
+      await svc.transition({ taskId, to: 'failed', callerWorkspaceId: 'ws-a', evidence: { summary: 'gave up' } });
+    };
+    const res = await cancel({ asSupervisor: true, taskIds: ['t-ab', 't-ca'], allWorkspaces: true, reason: 'r' });
+    expect(res).toMatchObject({ canceled: ['t-ab'], unchanged: [{ taskId: 't-ca', state: 'failed' }], refused: [] });
+    expect(delivered[0].count).toBe(1);
+  });
+
+  it('a commit whose answer is lost still stops the worker, updates the cache and makes a record', async () => {
+    answerLost = (taskId) => taskId === 't-ab';
+    expect(await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'r' })).toMatchObject({ error: expect.stringMatching(/did not answer/) });
+    await vi.waitFor(() => expect(rendererCancels()).toHaveLength(1), { timeout: 5_000 });
+    expect(worker.cancel).toHaveBeenCalledWith('t-ab');
+    expect(rendererCancels()[0][2]).toMatchObject({ taskId: 't-ab', daemonCommitted: true, workspaceId: 'ws-sup' });
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('a commit that arrives after its call ended makes a record of its own', () => {
+    const q = new TaskSupervisorRecords({ deliver: (r) => { delivered.push(r); } });
+    q.begin('rpc-late', { supervisorWorkspaceId: 'ws-sup', reason: 'r' });
+    expect(q.end('rpc-late')).toBeNull();
+    q.noteEvent({ type: 'a2a.supervisor.committed', data: { rpcId: 'rpc-late', taskId: 't9', workspaceId: 'ws-b' } });
+    expect(delivered.map((r) => r.text)).toEqual(['ws-sup canceled 1 task (ws-b 1): "r"']);
+  });
+
+  it('a full queue dropping its oldest record during a delivery loses no other record', async () => {
+    const got: string[] = [];
+    let release: () => void = () => undefined;
+    let first = true;
+    const q = new TaskSupervisorRecords({
+      deliver: async (r) => {
+        if (first) { first = false; await new Promise<void>((resolve) => { release = resolve; }); }
+        got.push(r.rpcId);
+      },
+    });
+    const one = (id: string) => {
+      q.begin(id, { supervisorWorkspaceId: 'ws-sup', reason: 'r' });
+      q.noteEvent({ type: 'a2a.supervisor.committed', data: { rpcId: id, taskId: `t-${id}`, workspaceId: 'ws-b' } });
+      q.end(id);
+    };
+    one('r0');
+    for (let i = 1; i <= TASK_SUPERVISOR_RECORD_QUEUE_MAX; i++) one(`r${i}`);
+    release();
+    await vi.waitFor(() => expect(q.pending()).toHaveLength(0), { timeout: 5_000 });
+    expect(got).toContain('r1');
+    expect(got).toHaveLength(TASK_SUPERVISOR_RECORD_QUEUE_MAX + 1);
+  });
+
+  it('an untitled task\'s message text never reaches supervisor rows', async () => {
+    await create('t-untitled', 'ws-a', 'ws-b', { title: 'private reply text', history: [{ kind: 'message', messageId: 'm2', role: 'user', parts: [{ kind: 'text', text: 'private reply text' }] }] });
+    const res = await query({ asSupervisor: true });
+    expect(JSON.stringify(res)).not.toContain('private reply text');
   });
 });

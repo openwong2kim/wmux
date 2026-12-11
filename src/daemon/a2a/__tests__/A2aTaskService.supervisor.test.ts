@@ -10,6 +10,7 @@ import { AppendOnlyLog } from '../../eventlog/AppendOnlyLog';
 import { A2aTaskService } from '../A2aTaskService';
 import { DaemonSupervisorGrant, registerSupervisorGrantRpc } from '../supervisorGrant';
 import { supervisorCancel, supervisorQuery } from '../supervisorTaskRpc';
+import { parsePublicCreateTask } from '../publicCreateParams';
 import { COMPANY_BRIEF_KIND } from '../../../shared/company';
 import { remoteWorkspaceId } from '../../../shared/a2aRemoteDelivery';
 import { A2A_SUPERVISOR_RPC, TASK_SUPERVISOR_REVOKED, type TaskSupervisorGrant } from '../../../shared/a2aTaskSupervisor';
@@ -166,10 +167,11 @@ describe('supervisorTaskRpc (the daemon pipe side)', () => {
     expect(await supervisorCancel(wire('t1', { reason: '  ' }), deps(true))).toMatchObject({ ok: false, error: expect.stringMatching(/reason/) });
     expect(svc.getTask('t1')?.status.state).toBe('submitted');
     expect(await supervisorCancel(wire('t1'), deps(true))).toMatchObject({ ok: true });
-    expect(sent).toEqual([{ type: 'a2a.supervisor.committed', sessionId: '', data: { rpcId: 'rpc-1', taskId: 't1', workspaceId: 'ws-b' } }]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: 'a2a.supervisor.committed', sessionId: '', data: { rpcId: 'rpc-1', taskId: 't1', workspaceId: 'ws-b', task: { id: 't1', status: { state: 'canceled' } } } });
   });
 
-  it('a client that sets the daemon copy directly still cannot cancel without the stamp main holds', async () => {
+  it('a stale or revoked stamp from main is refused, even after another client set the daemon copy', async () => {
     const { svc, holder } = setup(null);
     await create(svc, 't1', 'ws-a', 'ws-b');
     // A client that identified as the app: the set itself is accepted.
@@ -181,5 +183,39 @@ describe('supervisorTaskRpc (the daemon pipe side)', () => {
     expect(await supervisorCancel(wire('t1'), deps)).toEqual({ ok: false, error: REVOKED });
     expect(await supervisorCancel(wire('t1', { grantEpoch: undefined }), deps)).toMatchObject({ ok: false });
     expect(svc.getTask('t1')?.status.state).toBe('submitted');
+  });
+
+  it('the daemon check only refuses stale stamps: a client classified as the app that sets the copy and sends the same epoch passes it', async () => {
+    // A known limit: authority is decided in main; at the daemon the token is the boundary.
+    const { svc, holder } = setup(null);
+    await create(svc, 't1', 'ws-a', 'ws-b');
+    holder.set({ workspaceId: 'ws-sup', epoch: 99 });
+    expect(await supervisorCancel(wire('t1', { grantEpoch: 99 }), { service: svc, firstParty: true, sendToCaller: () => undefined })).toMatchObject({ ok: true });
+  });
+});
+
+describe('review fixes', () => {
+  it('a revoked grant is reported before a missing task, so a bulk cancel stops on it', async () => {
+    const { svc } = setup({ workspaceId: 'ws-sup', epoch: 8 });
+    expect(await svc.cancelTask(asSupervisor('t-none', 7))).toEqual({ ok: false, error: REVOKED });
+  });
+
+  it('a title taken from the message is left out of supervisor rows; a title the sender named is kept', async () => {
+    const { svc } = setup();
+    const said = { kind: 'message' as const, messageId: 'm1', role: 'user' as const, parts: [{ kind: 'text' as const, text: 'private message start' }] };
+    await create(svc, 't-derived', 'ws-a', 'ws-b', { title: 'private message start', history: [said] });
+    await create(svc, 't-named', 'ws-a', 'ws-b', { title: 'Release notes', titleExplicit: true });
+    const res = svc.querySupervisorTasks({ callerWorkspaceId: 'ws-sup', grantEpoch: 7 });
+    if (!res.ok) throw new Error(res.error);
+    expect(JSON.stringify(res.rows)).not.toContain('private message start');
+    expect(res.rows.find((r) => r.id === 't-named')?.title).toBe('Release notes');
+    expect(res.rows.find((r) => r.id === 't-derived')?.title).toBe('');
+  });
+
+  it('titleExplicit is taken from the app\'s connection only', () => {
+    const base = { title: 't', from: { workspaceId: 'a' }, to: { workspaceId: 'b' }, titleExplicit: true };
+    expect(parsePublicCreateTask(base, { firstParty: true })).toMatchObject({ ok: true, input: { titleExplicit: true } });
+    const other = parsePublicCreateTask(base, { firstParty: false });
+    expect(other.ok && 'titleExplicit' in other.input).toBe(false);
   });
 });

@@ -1432,6 +1432,11 @@ export interface Artifact {
 
 export interface WmuxTaskMetadata {
   title: string;
+  /**
+   * The sender named the title. Without it the title was taken from the
+   * message (its start or first line), so the task supervisor's rows leave it out.
+   */
+  titleExplicit?: true;
   // Pane-level addressing: `paneId`/`surfaceId` pin the task to a specific
   // pane/surface inside a workspace so delivery lands on the intended agent when
   // a workspace hosts more than one. `to` is the receiver pin (Part A, #235);

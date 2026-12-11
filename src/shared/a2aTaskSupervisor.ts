@@ -6,7 +6,7 @@
 // the daemon accepts from the app's own connection only and holds in memory
 // only. The grant is never read from disk after main has booted.
 
-import { validateMessage } from './types';
+import { validateMessage, type Task } from './types';
 
 /** The grant in force, or null (the default: no supervisor). */
 export type TaskSupervisorGrant = { workspaceId: string; epoch: number } | null;
@@ -43,7 +43,10 @@ export interface A2aSupervisorCommittedEvent {
   /** Minted by main once per RPC; ties every commit of one call together. */
   rpcId: string;
   taskId: string;
+  /** The receiving workspace of the task. */
   workspaceId: string;
+  /** The task as committed, for main's caches (sent to the app's connection only). */
+  task: Task;
 }
 
 /** What Settings' SET resolves to. `persisted: false`: in force until the app quits. */

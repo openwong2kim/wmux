@@ -2371,6 +2371,9 @@ server.tool(
   'Tasks assigned to you or sent by you: compact summaries, newest first, paged by nextCursor. Pass task_id for the full task.',
   A2A_TASK_QUERY_SHAPE,
   async ({ status, role, updated_since, task_id, message_id, limit, cursor, as_supervisor, workspace_ids }) => {
+    if (workspace_ids !== undefined && as_supervisor !== true) {
+      return { content: [{ type: 'text' as const, text: 'a2a_task_query: workspace_ids goes with as_supervisor' }], isError: true };
+    }
     const wsId = await requireWorkspaceId();
     // As the task supervisor: main identifies the pane from the connection itself.
     if (as_supervisor === true) {
@@ -2428,6 +2431,10 @@ server.tool(
   'Cancel tasks your workspace sent or received.',
   A2A_TASK_CANCEL_SHAPE,
   async ({ task_id, task_ids, state, older_than_days, dry_run, reason, as_supervisor, workspace_ids, all_workspaces }) => {
+    // Never dropped silently: without as_supervisor the call would act in the caller's own workspace.
+    if ((workspace_ids !== undefined || all_workspaces !== undefined) && as_supervisor !== true) {
+      return { content: [{ type: 'text' as const, text: 'a2a_task_cancel: workspace_ids and all_workspaces go with as_supervisor' }], isError: true };
+    }
     const wsId = await requireWorkspaceId();
     const params: Record<string, unknown> = { workspaceId: wsId, reason };
     if (as_supervisor === true) {

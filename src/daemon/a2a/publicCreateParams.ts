@@ -33,6 +33,7 @@ export function parsePublicCreateTask(
       ...(Array.isArray(p.history) ? { history: p.history as Message[] } : {}),
       ...(opts.firstParty === true && p.holdForBlockers === true ? { holdForBlockers: true as const } : {}),
       ...(opts.firstParty === true && p.holdForSlot === true ? { holdForSlot: true as const } : {}),
+      ...(opts.firstParty === true && p.titleExplicit === true ? { titleExplicit: true as const } : {}),
     },
   };
 }

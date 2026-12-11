@@ -92,11 +92,13 @@ export async function a2aSupervisorCaller(
     return refuse('only an agent pane may call');
   }
   if (ctx.workspaceClaim?.kind === 'stale') return refuse('the workspace you claimed is gone');
+  // A browser-only claim speaks for a browser grant, not for an agent pane.
+  if (ctx.workspaceClaim?.kind === 'bound' && ctx.workspaceClaim.browserOnly) return refuse('a browser-only claim may not call');
   const sender = text(params.senderPtyId);
   if (sender && sender !== text(ctx.callerPtyId)) return refuse('senderPtyId does not match the calling pane');
   let pane: { workspaceId: string; ptyId: string } | null = null;
   const claim = ctx.workspaceClaim;
-  if (claim?.kind === 'bound' && claim.ptyId && !claim.browserOnly) {
+  if (claim?.kind === 'bound' && claim.ptyId) {
     pane = { workspaceId: claim.workspaceId, ptyId: claim.ptyId };
   } else {
     pane = await deps.paneOfPeer(ctx).catch(() => null);

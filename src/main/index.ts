@@ -1606,7 +1606,7 @@ browserHelpRequests.onChange(() => browserHelpFeed.schedule());
 
 /** Set once the ApprovalQueue exists (below). Read lazily by browser.rpc. */
 let liveBorrowRequester: BorrowApprovalRequester | null = null;
-registerA2aRpc(rpcRouter, () => mainWindow, claudeWorker, {
+const a2aRpc = registerA2aRpc(rpcRouter, () => mainWindow, claudeWorker, {
   getDaemonClient: () => daemonClient,
   // Cross-host A2A: a remote pane's alias and rt- tasks go through the daemon's outbox.
   remote: daemonRemoteA2aRpcDeps(() => daemonClient),
@@ -3293,7 +3293,10 @@ app.on('ready', async () => {
       remoteTaskEventsOff = () => { client.off('event', onSentRequest); };
       // Task supervisor commits, counted into one Inbox record per call.
       supervisorEventsOff?.();
-      const onSupervisorCommit = (event: { type?: unknown; data?: unknown } | null): void => { getTaskSupervisorRecords()?.noteEvent(event); };
+      const onSupervisorCommit = (event: { type?: unknown; data?: unknown } | null): void => {
+        getTaskSupervisorRecords()?.noteEvent(event);
+        a2aRpc.onSupervisorEvent(event);
+      };
       client.on('event', onSupervisorCommit);
       supervisorEventsOff = () => { client.off('event', onSupervisorCommit); };
       void reconcileRemoteTasks();

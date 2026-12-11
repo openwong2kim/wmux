@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import type { RpcContext } from '../../../shared/rpc';
 import type { DaemonClient } from '../../DaemonClient';
 import {
+  A2A_SUPERVISOR_EVENT,
   isTaskSupervisorWorkspaceId,
   parseTaskSupervisorReason,
   TASK_SUPERVISOR_REASON_MAX,
@@ -21,6 +22,7 @@ import {
 } from '../../../shared/a2aTaskSupervisor';
 import { nameSupervisorRow, type A2aSupervisorRow } from '../../../shared/a2aSupervisorRow';
 import { shapeTaskQueryResult } from '../../../shared/a2aTaskQueryView';
+import { TERMINAL_STATES } from '../../../shared/types';
 import { A2A_BULK_CANCEL_MAX, parseBulkCancel, planBulkCancel, type BulkCancelRequest, type CleanupRow } from '../../../shared/a2aTaskCleanup';
 import { a2aSupervisorCaller } from './a2aCaller';
 import type { TaskSupervisorRecords } from '../../a2a/taskSupervisorRecord';
@@ -35,7 +37,7 @@ export interface SupervisorTaskDeps {
   paneOfPeer(ctx: RpcContext): Promise<{ workspaceId: string; ptyId: string } | null>;
   /** The pane of `ptyId` in `workspaceId`, from main's pane tree read; null when there is none. */
   paneIdOf(workspaceId: string, ptyId: string): Promise<string | null>;
-  /** A cancel the daemon committed: stop its worker, update the caches. Never throws to the caller. */
+  /** A cancel the daemon committed (from its commit event): stop its worker, update the caches. */
   afterCanceled(taskId: string, committedTask: Record<string, unknown>, supervisorWorkspaceId: string): Promise<void>;
   newRpcId?(): string;
   platform?: NodeJS.Platform;
@@ -50,11 +52,14 @@ interface Stamp {
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
+const TERMINAL: ReadonlySet<string> = new Set(TERMINAL_STATES);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
   query(params: Record<string, unknown>, ctx: RpcContext | undefined): Promise<unknown>;
   cancel(params: Record<string, unknown>, ctx: RpcContext | undefined): Promise<unknown>;
+  /** A daemon event: a supervisor commit stops its worker and updates the caches, whether or not its call is still waiting. */
+  onDaemonEvent(event: { type?: unknown; data?: unknown } | null | undefined): void;
 } {
   /** One daemon call with no soft fallback: every failure is final, and its text passes through. */
   async function daemon(method: string, params: Record<string, unknown>): Promise<Result<Record<string, unknown>>> {
@@ -88,6 +93,12 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
     return grant !== null && grant.workspaceId === stamp.workspaceId && grant.epoch === stamp.grantEpoch;
   };
 
+  /** A daemon call made with `stamp`, sent only while main's grant is still the stamped one (checked after every await). */
+  async function stamped(method: string, stamp: Stamp, params: Record<string, unknown>): Promise<Result<Record<string, unknown>>> {
+    if (!stillGranted(stamp)) return { ok: false, error: `${method}: ${TASK_SUPERVISOR_REVOKED}` };
+    return daemon(method, { ...stampParams(stamp), ...params });
+  }
+
   const stampParams = (stamp: Stamp): Record<string, unknown> => ({
     asSupervisor: true,
     workspaceId: stamp.workspaceId,
@@ -101,8 +112,7 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
 
   /** Rows of the daemon's supervisor query, named here; `workspaceIds` absent = every local workspace. */
   async function rows(stamp: Stamp, filter: { workspaceIds?: string[]; status?: string; updatedSince?: string }): Promise<Result<A2aSupervisorRow[]>> {
-    const res = await daemon('a2a.task.query', {
-      ...stampParams(stamp),
+    const res = await stamped('a2a.task.query', stamp, {
       ...(filter.workspaceIds ? { workspaceIds: filter.workspaceIds } : {}),
       ...(filter.status ? { status: filter.status } : {}),
       ...(filter.updatedSince ? { updatedSince: filter.updatedSince } : {}),
@@ -138,18 +148,28 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
     });
   }
 
-  /** One supervisor cancel at the daemon. Counting for the Inbox record is the caller's (`rpcId`). */
+  /**
+   * One supervisor cancel at the daemon. Counting for the Inbox record is the
+   * caller's (`rpcId`); stopping the worker and the caches follow the daemon's
+   * commit event (onDaemonEvent), so a commit is acted on even after its call timed out.
+   */
   async function cancelOne(taskId: string, stamp: Stamp, reason: string, rpcId: string, dryRun: boolean): Promise<Result<{ state?: string; to?: string }>> {
-    const res = await daemon('a2a.task.cancel', { ...stampParams(stamp), taskId, reason, rpcId, ...(dryRun ? { dryRun: true } : {}) });
+    const res = await stamped('a2a.task.cancel', stamp, { taskId, reason, rpcId, ...(dryRun ? { dryRun: true } : {}) });
     if (!res.ok) return res;
     const task = isRecord(res.value.task) ? res.value.task : undefined;
     const state = task && isRecord(task.status) && typeof task.status.state === 'string' ? task.status.state : undefined;
     const to = task && isRecord(task.metadata) && isRecord(task.metadata.to) && typeof task.metadata.to.workspaceId === 'string'
       ? task.metadata.to.workspaceId : undefined;
-    if (!dryRun && task && state === 'canceled') {
-      await deps.afterCanceled(taskId, task, stamp.workspaceId).catch(() => undefined);
-    }
     return { ok: true, value: { ...(state ? { state } : {}), ...(to ? { to } : {}) } };
+  }
+
+  function onDaemonEvent(event: { type?: unknown; data?: unknown } | null | undefined): void {
+    if (event?.type !== A2A_SUPERVISOR_EVENT.committed || !isRecord(event.data)) return;
+    const { taskId, task } = event.data;
+    if (typeof taskId !== 'string' || !isRecord(task) || task.id !== taskId) return;
+    const actedBy = isRecord(task.status) && isRecord(task.status.actedBy) ? task.status.actedBy : undefined;
+    if (!actedBy || typeof actedBy.workspaceId !== 'string') return;
+    void deps.afterCanceled(taskId, task, actedBy.workspaceId).catch(() => undefined);
   }
 
   async function cancel(params: Record<string, unknown>, ctx: RpcContext | undefined): Promise<unknown> {
@@ -166,6 +186,14 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
     records?.begin(rpcId, { supervisorWorkspaceId: stamp.value.workspaceId, reason });
     try {
       if (!bulk) {
+        // A scope named on a single cancel holds as it does on a bulk one.
+        const scope = workspaceScope(params, false);
+        if ('error' in scope) return { error: `a2a.task.cancel: ${scope.error}` };
+        if (scope.workspaceIds) {
+          const view = await rows(stamp.value, { workspaceIds: scope.workspaceIds });
+          if (!view.ok) return { error: view.error.replace(/^a2a\.task\.query:/, 'a2a.task.cancel:') };
+          if (!view.value.some((r) => r.id === taskId)) return { error: `a2a.task.cancel: task ${taskId} is not in the named workspaces` };
+        }
         const res = await cancelOne(taskId, stamp.value, reason, rpcId, false);
         return res.ok ? { ok: true, taskId, ...(res.value.state ? { state: res.value.state } : {}) } : { error: res.error };
       }
@@ -189,6 +217,7 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
     const byId = new Map(view.value.map((r) => [r.id, r]));
     const cleanup: CleanupRow[] = view.value.map((r) => ({ id: r.id, state: r.state as CleanupRow['state'], updatedAt: r.updatedAt }));
     const plan = planBulkCancel(bulk.selection, cleanup, Date.now());
+    const unchanged = [...plan.unchanged];
     const refused: Array<{ taskId: string; error: string }> = [];
     const done: string[] = [];
     const byWorkspace = new Map<string, number>();
@@ -215,6 +244,12 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
         if (res.error.includes(TASK_SUPERVISOR_REVOKED)) stopped = res.error;
         continue;
       }
+      // A task that ended meanwhile is answered ok with its own state: not canceled by this call.
+      const ended = res.value.state !== undefined && TERMINAL.has(res.value.state);
+      if (bulk.dryRun ? ended : res.value.state !== 'canceled') {
+        unchanged.push({ taskId: id, state: (res.value.state ?? 'unknown') as CleanupRow['state'] });
+        continue;
+      }
       done.push(id);
       const ws = res.value.to ?? byId.get(id)?.to.workspaceId;
       if (ws) byWorkspace.set(ws, (byWorkspace.get(ws) ?? 0) + 1);
@@ -224,13 +259,13 @@ export function createSupervisorTaskHandlers(deps: SupervisorTaskDeps): {
       dryRun: bulk.dryRun,
       ...(bulk.dryRun ? { wouldCancel: done } : { canceled: done }),
       refused,
-      unchanged: plan.unchanged,
+      unchanged,
       ...(plan.more > 0 ? { more: plan.more } : {}),
       byWorkspace: [...byWorkspace].map(([workspaceId, count]) => ({ workspaceId, workspaceName: names.workspaceName(workspaceId), count })),
     };
   }
 
-  return { query, cancel };
+  return { query, cancel, onDaemonEvent };
 }
 
 /** The named workspaces of a supervisor call; `required`: one of workspaceIds or allWorkspaces must be given. */

@@ -1,9 +1,12 @@
 // The task supervisor's side of a2a.task.query and a2a.task.cancel
 // (`asSupervisor: true`, shared/a2aTaskSupervisor.ts). Main verifies the
-// calling pane and stamps its grant's epoch; these take the call from the
-// app's own connection only, and the task service refuses it unless the
-// grant this daemon holds has the same workspace and epoch. Being the app's
-// connection is never enough by itself.
+// calling pane, checks its own grant and stamps that grant's epoch; that is
+// where the authority is decided. These take the call from the app's own
+// connection only, and the task service refuses it unless the grant this
+// daemon holds has the same workspace and epoch: a stale or revoked stamp is
+// refused. The check only refuses. A client classified as the app that holds
+// the daemon token can set the daemon's copy and send a matching stamp; the
+// token is the boundary there.
 
 import { isTaskState, type Task } from '../../shared/types';
 import {
@@ -67,7 +70,7 @@ export async function supervisorCancel(p: Record<string, unknown>, deps: Supervi
       reason,
       grantEpoch: caller.grantEpoch,
       onCommitted: (task: Task) => {
-        const data: A2aSupervisorCommittedEvent = { rpcId, taskId: task.id, workspaceId: task.metadata.to.workspaceId };
+        const data: A2aSupervisorCommittedEvent = { rpcId, taskId: task.id, workspaceId: task.metadata.to.workspaceId, task };
         deps.sendToCaller({ type: A2A_SUPERVISOR_EVENT.committed, sessionId: '', data });
       },
     },

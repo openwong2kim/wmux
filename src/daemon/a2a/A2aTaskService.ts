@@ -176,6 +176,8 @@ export interface CreateTaskInput {
   artifacts?: Artifact[];
   /** Cross-host A2A: stored as `metadata.remote` (and replayed with the task). */
   remote?: A2aRemoteTaskMarkerV1;
+  /** The sender named the title (it is not taken from the message). Set by main only. */
+  titleExplicit?: true;
   /**
    * Company mode, set by main only: the sender held this task back for its
    * blockers, so it always gets a hold marker, released at create when every
@@ -636,6 +638,7 @@ export class A2aTaskService {
       const hold = blockerHold ?? (local && input.holdForSlot && brief ? { blockedBy: [], waitingOn: [], releasedAt: nowIso } : null);
       const metadata: WmuxTaskMetadata = {
         title: input.title,
+        ...(input.titleExplicit ? { titleExplicit: true as const } : {}),
         from: input.from,
         to: input.to,
         createdAt: nowIso,
@@ -840,17 +843,18 @@ export class A2aTaskService {
    */
   async cancelTask(input: CancelTaskInput): Promise<CancelOk | OpErr> {
     const res = await this.withTaskLock<CancelOk | OpErr>(input.taskId, async () => {
+      const supervisor = input.supervisor;
+      // The grant first, so a revoked one is said even for a task that is gone (a bulk cancel stops on it).
+      if (supervisor && (!input.callerPaneId || !this.supervisorHolds(input.callerWorkspaceId, supervisor.grantEpoch))) {
+        return { ok: false, error: `a2a.task.cancel: ${TASK_SUPERVISOR_REVOKED}` };
+      }
       const task = this.tasks.get(input.taskId);
       if (!task) return { ok: false, error: `a2a.task.cancel: task not found: ${input.taskId}` };
 
       const isSender = task.metadata.from.workspaceId === input.callerWorkspaceId;
       const isReceiver = task.metadata.to.workspaceId === input.callerWorkspaceId;
-      const supervisor = input.supervisor;
       if (supervisor) {
-        // In place of the sender/receiver check: the grant held here, then the tasks it never reaches.
-        if (!input.callerPaneId || !this.supervisorHolds(input.callerWorkspaceId, supervisor.grantEpoch)) {
-          return { ok: false, error: `a2a.task.cancel: ${TASK_SUPERVISOR_REVOKED}` };
-        }
+        // In place of the sender/receiver check: the tasks it never reaches.
         const refusal = this.supervisorTaskRefusal(task);
         if (refusal) return { ok: false, error: `a2a.task.cancel: ${refusal}` };
       } else {
