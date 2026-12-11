@@ -1,3 +1,4 @@
+import { prStatusEnabled } from '../../metadata/prStatusSetting';
 import { ipcMain, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import { IPC } from '../../../shared/constants';
@@ -340,8 +341,12 @@ export async function runMetadataPollTick(
     // AO-style CI + review feedback: fire-and-forget — both routers are
     // edge/watermark-triggered and never throw, so they must not gate the
     // metadata broadcast below.
-    void prCiRouter?.note(ptyId, payload.pr ?? null);
-    if (payload.cwd) void prReviewRouter?.note(ptyId, payload.cwd, payload.pr ?? null);
+    // With "Show pull request status" off no PR was looked up: a null here is
+    // not "the PR is gone", so the routers keep what they last knew.
+    if (prStatusEnabled()) {
+      void prCiRouter?.note(ptyId, payload.pr ?? null);
+      if (payload.cwd) void prReviewRouter?.note(ptyId, payload.cwd, payload.pr ?? null);
+    }
     const serialized = JSON.stringify(payload);
     // First payload for a pane always sends (no cache entry); a value that
     // reverts after a change also sends (cache holds the last SENT payload).

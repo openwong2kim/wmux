@@ -1,3 +1,4 @@
+import { spellcheckEnabled } from '../spellcheckSetting';
 import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
@@ -285,6 +286,8 @@ export function createWindow(
       },
     }),
     webPreferences: {
+      // Settings › Spell check (main/spellcheckSetting.ts).
+      spellcheck: spellcheckEnabled(),
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -381,6 +384,8 @@ export function createWindow(
     webPreferences.sandbox = true;
     // Ensure web security (same-origin policy) is not accidentally disabled
     (webPreferences as Record<string, unknown>)['webSecurity'] = true;
+    // Settings › Spell check, for the built-in browser's pages too.
+    webPreferences.spellcheck = spellcheckEnabled();
     // A previewed HTML page (main/preview/previewHtml.ts) is untrusted: it may
     // not spam alert()/confirm() modals over the app.
     if (typeof params.partition === 'string' && params.partition.startsWith('preview-html')) {

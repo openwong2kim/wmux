@@ -529,6 +529,8 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     shortcutOverrides: state.shortcutOverrides,
     autoUpdateEnabled: state.autoUpdateEnabled,
     secretGuardEnabled: state.secretGuardEnabled,
+    prStatusEnabled: state.prStatusEnabled,
+    spellcheckEnabled: state.spellcheckEnabled,
     siblingCollisionWatch: state.siblingCollisionWatch,
     siblingCollisionIntervalMin: state.siblingCollisionIntervalMin,
     sleepPreventionMode: state.sleepPreventionMode,
