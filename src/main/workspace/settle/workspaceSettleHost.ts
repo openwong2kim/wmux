@@ -11,6 +11,7 @@ import { getWmuxDir } from '../../../daemon/config';
 import { atomicReadJSONSync, atomicWriteJSON } from '../../../daemon/util/atomicWrite';
 import { eventBus } from '../../events/EventBus';
 import { prStatusCache } from '../../metadata/PrStatusCache';
+import { prStatusEnabled } from '../../metadata/prStatusSetting';
 import { gitSyncStatusCache } from '../../metadata/GitSyncStatusCache';
 import { getWorkspaceMirror } from '../WorkspaceMirror';
 import { notePrCiObservation } from '../../ipc/handlers/metadata.handler';
@@ -75,7 +76,10 @@ function loadPersisted(filePath: string): unknown {
  * in parallel, through the shared caches. `feedCi` while the window is hidden:
  * the metadata poll (the CI router's usual feeder) is stopped then.
  */
-async function observePrs(svc: WorkspaceSettleService, feedCi: boolean): Promise<void> {
+export async function observePrs(svc: WorkspaceSettleService, feedCi: boolean): Promise<void> {
+  // With "Show pull request status" off no PR is looked up: the cache's null is
+  // not "the PR is gone", so the stored PR state and the CI router stay as they were.
+  if (!prStatusEnabled()) return;
   const entries = getWorkspaceMirror().getEntries() ?? [];
   const present = new Set(svc.presentIds());
   await Promise.all(entries.map(async (e) => {
