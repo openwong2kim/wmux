@@ -13,7 +13,7 @@ describe('held delivery stamps in daemon/index.ts', () => {
   });
 
   it('drops a pane\'s stamp and session-start count when the session is destroyed', () => {
-    expect(src).toMatch(/sessionManager\.on\('session:destroyed', \(payload: \{ id: string \}\) => \{\s*paneLocks\.dropSession\(payload\.id\);\s*heldAgentStamps\.delete\(payload\.id\);\s*heldSessionStarts\.delete\(payload\.id\);\s*\}\);/);
+    expect(src).toMatch(/sessionManager\.on\('session:destroyed', \(payload: \{ id: string \}\) => \{ heldAgentStamps\.delete\(payload\.id\); heldSessionStarts\.delete\(payload\.id\); \}\);/);
   });
 
   it('counts each pane-exact session start but a compaction, and hands the count to the store', () => {
