@@ -60,6 +60,22 @@ describe('link warning settings', () => {
     expect(store.getState().remoteLinkWarningEnabled).toBe(false);
   });
 
+  // The save that follows would write the defaults over a skipped restore.
+  it('a saved opt-out is restored from a session with no workspaces', () => {
+    const store = createTestStore();
+    store.getState().loadSession(session({ workspaces: [], linkWarningEnabled: false, remoteLinkWarningEnabled: false }));
+    expect(store.getState().linkWarningEnabled).toBe(false);
+    expect(store.getState().remoteLinkWarningEnabled).toBe(false);
+  });
+
+  it('ignores a saved value that is not a boolean', () => {
+    const store = createTestStore();
+    const bad = { linkWarningEnabled: 'false', remoteLinkWarningEnabled: 0 } as unknown as Partial<SessionData>;
+    store.getState().loadSession(session({ workspaces: [], ...bad }));
+    expect(store.getState().linkWarningEnabled).toBe(true);
+    expect(store.getState().remoteLinkWarningEnabled).toBe(true);
+  });
+
   it('is written by the session save', () => {
     const source = readSourceText(path.resolve(__dirname, '../../../components/Layout/AppLayout.tsx'));
     expect(source).toContain('linkWarningEnabled: state.linkWarningEnabled');
