@@ -49,9 +49,9 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (req.url === '/frame') {
-    // Logs as it loads, before the iframe's own session can be open, and again later.
+    // Logs once as it loads; the test logs the later line itself.
     res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-    res.end("<!doctype html><script>console.log('early', { a: 1 }); setTimeout(() => console.log('late', { b: 2 }), 500)</script>");
+    res.end("<!doctype html><script>console.log('early', { a: 1 })</script>");
     return;
   }
   if (req.url === '/missing.json') {
@@ -162,18 +162,39 @@ describe(`console capture against real Chrome (${mode.name})`, () => {
     crossSiteBase = h.crossSiteOrigin();
     const page = (await h.browser().newPage()) as Page;
     const reference: string[] = [];
-    page.on('console', (msg) => reference.push(msg.text()));
+    let earlyLogged!: () => void;
+    const early = new Promise<void>((resolve) => { earlyLogged = resolve; });
+    page.on('console', (msg) => {
+      reference.push(msg.text());
+      if (msg.text().startsWith('early')) earlyLogged();
+    });
+    // The iframe's session opens only once the iframe has logged its early
+    // line. Left to itself, that session raced the iframe's script: whichever
+    // won decided whether the line came live or as the replay this test is
+    // about, and the test failed whenever it came live (#3680).
+    const browserContext = page.context();
+    const newCDPSession = browserContext.newCDPSession.bind(browserContext);
+    browserContext.newCDPSession = async (target) => {
+      if (target !== page) await early;
+      return newCDPSession(target);
+    };
     try {
       attachPageCapture(page);
       expect(await networkTapReady(page, 2_000)).toBe(true);
       await page.goto(`${h.origin()}framed`, { waitUntil: 'load' });
       const texts = () => ensurePageCapture(page).console.map((e) => e.text);
+      // The replay is the sign the iframe's own session is open: a line logged
+      // after it arrives live.
+      await vi.waitFor(() => expect(texts()).toContain('early Object'), { timeout: 5_000 });
+      const frame = page.frames().find((f) => f.url().endsWith('/frame'));
+      expect(frame).toBeDefined();
+      await frame!.evaluate(() => console.log('late', { b: 2 }));
       await vi.waitFor(() => expect(texts().some((t) => t.startsWith('late'))).toBe(true), { timeout: 5_000 });
       console.log(`[pageCapture.console] iframe: ours ${JSON.stringify(texts())}, Playwright ${JSON.stringify(reference)}`);
-      // The early line arrives as a replay once the iframe's session opens, and
       // Chrome replays a stored message without object previews: the object
-      // reads by its description. Lines logged after the session opened match.
-      expect(texts()).toEqual(['early Object', reference[1]]);
+      // reads by its description. A line logged after the session opened
+      // matches Playwright's, and the early line is replayed once, not twice.
+      expect(texts()).toEqual(['early Object', 'late {b: 2}']);
       expect(reference).toEqual(['early {a: 1}', 'late {b: 2}']);
     } finally {
       await page.close();
