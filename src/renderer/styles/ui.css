@@ -1239,6 +1239,12 @@ button.wmux-ws-group-head:hover { background: var(--hover-fill); color: var(--te
 /* Folded over the open workspace: the header wears that row's selection, so the
    selection never just disappears into a closed group. */
 .wmux-sidebar button.wmux-ws-group-head[data-holds-active] { background: var(--selection); color: var(--text-main); box-shadow: var(--select-ring); }
+/* #3273 — a workspace dragged over a group (header or rows) files there: the
+   header takes --hover-fill as the drop mark, and the ungrouped area below the
+   groups is tinted the same way while a grouped row is over it (Bots › Folders). */
+.wmux-sidebar button.wmux-ws-group-head.is-drop { background: var(--hover-fill); color: var(--text-main); }
+.wmux-ws-ungrouped { border-radius: 10px; }
+.wmux-ws-ungrouped.is-drop { background: var(--hover-fill); }
 .wmux-ws-group-chevron { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 12px; height: 12px; transition: transform 120ms; }
 .wmux-ws-group-count { font-weight: 400; color: var(--text-muted); }
 .wmux-ws-group-input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; font-size: 12px; color: var(--text-main); }

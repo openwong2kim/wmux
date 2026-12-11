@@ -1973,6 +1973,12 @@ leaves the page.
   reads as a second step. Ungrouped rows keep the list's depth, so the last
   grouped row and the first ungrouped one below never look alike. Bots-page
   folders use the same recipe (Bots › Folders).
+  **Drag to file (#3273):** in Manual order a row dropped on a
+  group's header (which takes `--hover-fill` as the drop mark; a folded group
+  stays folded) or at the line between its rows is filed there, and a grouped
+  row dropped on the ungrouped rows below the groups (that area tinted
+  `--hover-fill`, a row high while empty and a row is dragged) leaves its group; a drop that
+  would change nothing is not offered.
 - **Rows:** a 500-weight title over a 13px meta line. The selected workspace
   is one 10px-radius `--selection` pill inset 8px from the edges; its agent
   rows are indented text with no inner box or guide line. Hover is
