@@ -73,14 +73,21 @@ export function workerCallLimitMessage(connectorName: string, limit: number): st
   return `${connectorName} reached its limit of ${limit} calls for this task. Do not retry; report back.`;
 }
 
+/** The tool error a worker gets for a capped connection's call once its
+ *  lease or its task closed (nothing counted). */
+export const WORKER_CALL_CLOSED_MESSAGE = 'This connection is closed for this task.';
+
 /** A capped connection's count in one task, as main reports it. */
 export interface WorkerCallCount {
   taskId: string;
+  connectorId: string;
+  /** Its name now (what the Bots page shows). */
   connectorName: string;
   /** Calls forwarded to the connection. */
   calls: number;
   limit: number;
-  /** A call past the limit was refused. */
+  /** A call was refused with the limit used up (forwarded calls at the
+   *  limit). Cleared when a later lease has a higher limit. */
   reached: boolean;
 }
 
@@ -207,9 +214,9 @@ export interface WorkerGatewayDeps {
   botMayRun: (botId: string) => boolean;
   /** The calls a task already made to a capped connection (its ledger row),
    *  read when the task's count for it starts in this process. */
-  priorCalls?: (taskId: string, connectorName: string) => number;
-  /** A capped connection's count changed: a call was forwarded, or the
-   *  first call past the limit was refused. */
+  priorCalls?: (taskId: string, connectorId: string) => number;
+  /** A capped connection's count changed: a call was forwarded, the first
+   *  call past the limit was refused, or a raised limit cleared that. */
   onCalls?: (count: WorkerCallCount) => void;
   /** Tell the task's bot its worker lost a connection. */
   notice?: (n: { botId: string; taskId: string; connectorName: string; reason: GatewayCloseReason }) => void;
@@ -390,27 +397,36 @@ export class WorkerGatewayRegistry {
 
   /** A lease's admission for a connection with a Max calls per task: a call
    *  is admitted while the forwarded ones and those in flight stay under
-   *  the limit, and counted once it is forwarded. */
+   *  the limit, and counted once it is forwarded. A closed lease or an ended
+   *  task is refused before any count starts. */
   private callCap(lease: Lease, limit: number): () => { refusal: string } | { forwarded: () => void; release: () => void } {
     return () => {
+      if (lease.closed || !this.deps.taskOpen(lease.taskId)) return { refusal: WORKER_CALL_CLOSED_MESSAGE };
       const key = `${lease.taskId} ${lease.connectorId}`;
       let s = this.calls.get(key);
       if (!s) {
         let prior = 0;
-        try { prior = this.deps.priorCalls?.(lease.taskId, lease.connectorName) ?? 0; } catch { prior = 0; }
+        try { prior = this.deps.priorCalls?.(lease.taskId, lease.connectorId) ?? 0; } catch { prior = 0; }
         s = { calls: Number.isInteger(prior) && prior > 0 ? prior : 0, inflight: 0, reached: false };
         this.calls.set(key, s);
       }
       const state = s;
       const report = () => {
         try {
-          this.deps.onCalls?.({ taskId: lease.taskId, connectorName: lease.connectorName, calls: state.calls, limit, reached: state.reached });
+          this.deps.onCalls?.({ taskId: lease.taskId, connectorId: lease.connectorId, connectorName: lease.connectorName, calls: state.calls, limit, reached: state.reached });
         } catch (err) {
           this.log(`[connectors] worker call count not recorded: ${String(err)}`);
         }
       };
+      // A later lease with a raised limit: the refusal no longer holds.
+      if (state.reached && state.calls < limit) {
+        state.reached = false;
+        report();
+      }
       if (state.calls + state.inflight >= limit) {
-        if (!state.reached) {
+        // Refused; marked reached only once the forwarded calls used the
+        // limit up (calls still in flight may yet be released).
+        if (!state.reached && state.calls >= limit) {
           state.reached = true;
           report();
         }
@@ -525,6 +541,108 @@ export function workerGatewaySandbox(input: { cwd: string; tmpDir?: string; wmux
   // memory) is never written by the worker's commands.
   const denyWrite = WORKER_FOLDER_CONFIG_NAMES.map((n) => path.join(dirs[0], n));
   return { ...base, filesystem: { ...(base.filesystem as Record<string, unknown>), allowWrite: dirs, allowRead: dirs, denyWrite } };
+}
+
+// ── Writing the call counts ────────────────────────────────────────────────
+
+/** How long a capped connection's ordinary count waits before it reaches
+ *  the task's row; a count at its limit, a refusal, a task's end and a stop
+ *  are written at once. */
+export const WORKER_CALL_WRITE_MS = 5_000;
+
+/** The capped connections' counts on their way to the task rows. */
+export interface WorkerCallWriter {
+  /** A count the gateway reported (WorkerGatewayDeps.onCalls). */
+  report(count: WorkerCallCount): void;
+  /** The highest count not yet on the row (waiting or being written), or 0. */
+  unwritten(taskId: string, connectorId: string): number;
+  /** Write a task's waiting counts now (its task ended). */
+  flushTask(taskId: string): Promise<void>;
+  /** Write every waiting count now and settle the writes under way. */
+  stop(): Promise<void>;
+}
+
+/** The latest count of each task and connection, written after
+ *  `debounceMs`, at once at the limit; a failed write is put back unless a
+ *  newer count replaced it. `record` resolves null when the row took none. */
+export function createWorkerCallWriter(deps: {
+  record: (count: WorkerCallCount) => Promise<unknown>;
+  changed: () => void;
+  log: (message: string) => void;
+  debounceMs?: number;
+}): WorkerCallWriter {
+  const keyOf = (c: { taskId: string; connectorId: string }): string => `${c.taskId} ${c.connectorId}`;
+  const pending = new Map<string, WorkerCallCount>();
+  const writing = new Map<string, WorkerCallCount>();
+  const underway = new Set<Promise<void>>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  const arm = (): void => {
+    if (timer || stopped || pending.size === 0) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void write(take(() => true));
+    }, deps.debounceMs ?? WORKER_CALL_WRITE_MS);
+    timer.unref?.();
+  };
+  const take = (pick: (c: WorkerCallCount) => boolean): WorkerCallCount[] => {
+    const out: WorkerCallCount[] = [];
+    for (const [k, c] of pending) {
+      if (!pick(c)) continue;
+      out.push(c);
+      pending.delete(k);
+    }
+    return out;
+  };
+  const writeOne = async (c: WorkerCallCount): Promise<void> => {
+    const k = keyOf(c);
+    const before = writing.get(k);
+    if (!before || c.calls >= before.calls) writing.set(k, c);
+    try {
+      const row = await deps.record(c);
+      if (row === null) deps.log(`[connectors] call count of ${c.taskId} (${c.connectorName}) not recorded: no such row, or not a count`);
+    } catch (err) {
+      deps.log(`[connectors] call count of ${c.taskId} (${c.connectorName}) not written, kept to retry: ${String(err)}`);
+      const newer = writing.get(k);
+      if (!pending.has(k) && (!newer || newer === c)) {
+        pending.set(k, c);
+        arm();
+      }
+    } finally {
+      if (writing.get(k) === c) writing.delete(k);
+    }
+  };
+  const write = (batch: WorkerCallCount[]): Promise<void> => {
+    if (batch.length === 0) return Promise.resolve();
+    const p = Promise.all(batch.map(writeOne)).then(() => {
+      try { deps.changed(); } catch { /* best effort */ }
+    });
+    underway.add(p);
+    void p.finally(() => underway.delete(p));
+    return p;
+  };
+  return {
+    report(count) {
+      const k = keyOf(count);
+      pending.set(k, count);
+      if (count.reached || count.calls >= count.limit) void write(take((c) => keyOf(c) === k));
+      else arm();
+    },
+    unwritten(taskId, connectorId) {
+      const k = keyOf({ taskId, connectorId });
+      return Math.max(pending.get(k)?.calls ?? 0, writing.get(k)?.calls ?? 0);
+    },
+    flushTask(taskId) {
+      return write(take((c) => c.taskId === taskId));
+    },
+    async stop() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      void write(take(() => true));
+      await Promise.all([...underway]);
+    },
+  };
 }
 
 // ── Telling the bot ────────────────────────────────────────────────────────

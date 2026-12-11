@@ -19,7 +19,11 @@ import {
   workerGatewayEnvName,
   workerGatewaySandbox,
   workerCallLimitMessage,
+  WORKER_CALL_CLOSED_MESSAGE,
+  WORKER_CALL_WRITE_MS,
+  createWorkerCallWriter,
   type GatewayOAuth,
+  type WorkerCallCount,
   type WorkerGatewayDeps,
 } from '../workerGateway';
 import { isBotSecretName, sanitizeSecretEnv } from '../../../shared/botSecret';
@@ -148,23 +152,48 @@ describe('Max calls per task', () => {
     expect(r.up.calls).toEqual(['read_page', 'read_page']);
     expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 2, reached: true });
     expect(r.onCalls.mock.calls.map(([c]) => c)).toEqual([
-      { taskId: 'wtask-1', connectorName: 'notion', calls: 1, limit: 2, reached: false },
-      { taskId: 'wtask-1', connectorName: 'notion', calls: 2, limit: 2, reached: false },
-      { taskId: 'wtask-1', connectorName: 'notion', calls: 2, limit: 2, reached: true },
+      { taskId: 'wtask-1', connectorId: 'con-1a2b3c4d', connectorName: 'notion', calls: 1, limit: 2, reached: false },
+      { taskId: 'wtask-1', connectorId: 'con-1a2b3c4d', connectorName: 'notion', calls: 2, limit: 2, reached: false },
+      { taskId: 'wtask-1', connectorId: 'con-1a2b3c4d', connectorName: 'notion', calls: 2, limit: 2, reached: true },
     ]);
   });
 
   it('does not count a call the gateway never forwarded', async () => {
-    let open = true;
-    const r = await capped(1, { taskOpen: () => open });
+    let runs = true;
+    const r = await capped(1, { botMayRun: () => runs });
     const client = await r.worker('wtask-1');
-    open = false;
+    runs = false;
     expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBe(true);
     expect(r.up.calls).toEqual([]);
     expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 0, reached: false });
-    open = true;
+    runs = true;
     expect((await client.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
     expect(r.up.calls).toEqual(['read_page']);
+  });
+
+  it('starts no count for an ended task', async () => {
+    let open = true;
+    const r = await capped(2, { taskOpen: () => open });
+    const client = await r.worker('wtask-1');
+    open = false;
+    const res = await client.callTool({ name: 'read_page', arguments: {} });
+    expect(textOf(res)).toBe(WORKER_CALL_CLOSED_MESSAGE);
+    expect(r.up.calls).toEqual([]);
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toBeNull();
+    expect(r.onCalls).not.toHaveBeenCalled();
+  });
+
+  it('clears limit reached for a later lease of the task with a raised limit', async () => {
+    const r = await capped(1);
+    const first = await r.worker('wtask-1');
+    expect((await first.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect((await first.callTool({ name: 'read_page', arguments: {} })).isError).toBe(true);
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 1, reached: true });
+    r.setConnector({ ...r.connector()!, maxCallsPerTask: 3 });
+    const resumed = await r.worker('wtask-1');
+    expect((await resumed.callTool({ name: 'read_page', arguments: {} })).isError).toBeFalsy();
+    expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toEqual({ calls: 2, reached: false });
+    expect(r.onCalls.mock.calls.map(([c]) => [c.calls, c.limit, c.reached])).toEqual([[1, 1, false], [1, 1, true], [1, 3, false], [2, 3, false]]);
   });
 
   it('starts a new task at 0, and goes on counting for the same task in a new lease', async () => {
@@ -185,7 +214,7 @@ describe('Max calls per task', () => {
   });
 
   it('seeds a task\'s count from its ledger row', async () => {
-    const r = await capped(3, { priorCalls: (taskId, name) => (taskId === 'wtask-1' && name === 'notion' ? 3 : 0) });
+    const r = await capped(3, { priorCalls: (taskId, connectorId) => (taskId === 'wtask-1' && connectorId === 'con-1a2b3c4d' ? 3 : 0) });
     const client = await r.worker('wtask-1');
     const res = await client.callTool({ name: 'read_page', arguments: {} });
     expect(textOf(res)).toBe(workerCallLimitMessage('notion', 3));
@@ -199,6 +228,73 @@ describe('Max calls per task', () => {
     expect(r.up.calls).toHaveLength(25);
     expect(r.registry.callCount('wtask-1', 'con-1a2b3c4d')).toBeNull();
     expect(r.onCalls).not.toHaveBeenCalled();
+  });
+});
+
+describe('the call count writer', () => {
+  const count = (calls: number, over: Partial<WorkerCallCount> = {}): WorkerCallCount =>
+    ({ taskId: 'wtask-1', connectorId: 'con-1a2b3c4d', connectorName: 'notion', calls, limit: 5, reached: false, ...over });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('writes an ordinary count after the wait, the latest only, and a count at its limit or a refusal at once', async () => {
+    vi.useFakeTimers();
+    const record = vi.fn(async (_c: WorkerCallCount) => ({}));
+    const w = createWorkerCallWriter({ record, changed: vi.fn(), log: vi.fn() });
+    w.report(count(1));
+    w.report(count(2));
+    expect(w.unwritten('wtask-1', 'con-1a2b3c4d')).toBe(2);
+    await vi.advanceTimersByTimeAsync(WORKER_CALL_WRITE_MS - 1);
+    expect(record).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(record.mock.calls.map(([c]) => c.calls)).toEqual([2]);
+    w.report(count(5));
+    w.report(count(5, { reached: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(record.mock.calls.map(([c]) => [c.calls, c.reached])).toEqual([[2, false], [5, false], [5, true]]);
+    expect(w.unwritten('wtask-1', 'con-1a2b3c4d')).toBe(0);
+  });
+
+  it('puts a failed write back and retries it, unless a newer count replaced it', async () => {
+    vi.useFakeTimers();
+    let fail = true;
+    const record = vi.fn(async (_c: WorkerCallCount) => { if (fail) throw new Error('disk full'); return {}; });
+    const w = createWorkerCallWriter({ record, changed: vi.fn(), log: vi.fn() });
+    w.report(count(5));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.unwritten('wtask-1', 'con-1a2b3c4d')).toBe(5);
+    fail = false;
+    await vi.advanceTimersByTimeAsync(WORKER_CALL_WRITE_MS);
+    expect(record.mock.calls.map(([c]) => c.calls)).toEqual([5, 5]);
+    expect(w.unwritten('wtask-1', 'con-1a2b3c4d')).toBe(0);
+    // A failed write whose count was replaced meanwhile is not put back.
+    fail = true;
+    w.report(count(5, { taskId: 'wtask-2' }));
+    w.report(count(1, { taskId: 'wtask-2', connectorId: 'con-00000000' }));
+    w.report(count(5, { taskId: 'wtask-2', reached: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    fail = false;
+    await vi.advanceTimersByTimeAsync(WORKER_CALL_WRITE_MS);
+    const last = record.mock.calls.slice(-2).map(([c]) => [c.connectorId, c.reached]);
+    expect(last).toEqual(expect.arrayContaining([['con-1a2b3c4d', true], ['con-00000000', false]]));
+  });
+
+  it('writes a task\'s counts when it ends, and every count on stop, settling the writes', async () => {
+    let finish: () => void = () => undefined;
+    const record = vi.fn((_c: WorkerCallCount) => new Promise<unknown>((resolve) => { finish = () => resolve({}); }));
+    const w = createWorkerCallWriter({ record, changed: vi.fn(), log: vi.fn(), debounceMs: 60_000 });
+    w.report(count(1));
+    w.report(count(2, { taskId: 'wtask-2' }));
+    void w.flushTask('wtask-1');
+    expect(record.mock.calls.map(([c]) => c.taskId)).toEqual(['wtask-1']);
+    finish();
+    let stopped = false;
+    const stop = w.stop().then(() => { stopped = true; });
+    expect(record.mock.calls.map(([c]) => c.taskId)).toEqual(['wtask-1', 'wtask-2']);
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    finish();
+    await stop;
+    expect(stopped).toBe(true);
   });
 });
 

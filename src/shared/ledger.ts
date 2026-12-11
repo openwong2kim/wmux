@@ -132,14 +132,16 @@ export interface LedgerEntry {
    *  local row and on rows from before it existed. */
   remote?: LedgerRemote;
   /** A bot task's calls to each of its connections that has a Max calls per
-   *  task, by connection name: counted by main where it forwards them (the
-   *  signed-in gateway, main/connectors/workerGateway.ts). Written by main
-   *  only; absent while no capped connection was called. */
+   *  task, by connection id (a rename keeps the count): counted by main where
+   *  it forwards them (the signed-in gateway, main/connectors/workerGateway.ts).
+   *  Written by main only; absent while no capped connection was called. */
   connectorCalls?: Record<string, LedgerConnectorCalls>;
 }
 
 /** One capped connection's calls in a task (LedgerEntry.connectorCalls). */
 export interface LedgerConnectorCalls {
+  /** The connection's name when last counted (what the Bots page shows). */
+  name: string;
   /** Calls forwarded to the connection. */
   calls: number;
   /** Its Max calls per task when last counted. */

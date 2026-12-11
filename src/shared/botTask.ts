@@ -75,7 +75,7 @@ export interface BotTaskView {
    *  committed (main/factory/taskFolderCleanup.ts); a clean one is removed. */
   folder?: 'kept_dirty';
   /** Its calls to each connection with a Max calls per task (the ledger
-   *  row's connectorCalls), by connection name. */
+   *  row's connectorCalls), each with its connection's name. */
   connectorCalls?: BotTaskConnectorCalls[];
   updatedAt: number;
 }

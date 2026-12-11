@@ -84,8 +84,8 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
         total,
       }
     : undefined;
-  const connectorCalls = Object.entries(row.connectorCalls ?? {})
-    .map(([name, c]) => ({ name, calls: c.calls, limit: c.limit, ...(c.reached ? { reached: true as const } : {}) }));
+  const connectorCalls = Object.values(row.connectorCalls ?? {})
+    .map((c) => ({ name: c.name, calls: c.calls, limit: c.limit, ...(c.reached ? { reached: true as const } : {}) }));
   return {
     taskId: row.id,
     taskWorkspaceId: row.taskWorkspaceId,

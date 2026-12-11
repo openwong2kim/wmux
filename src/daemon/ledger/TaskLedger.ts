@@ -388,29 +388,46 @@ function withCheckedRemote(e: LedgerEntry): LedgerEntry {
   return rest;
 }
 
-/** Connections one task carries at most (CONNECTOR_LIMITS.PER_FANOUT). */
-const CONNECTOR_CALLS_MAX = 8;
+/** Capped connections one row keeps a count for. A task carries at most
+ *  CONNECTOR_LIMITS.PER_FANOUT per dispatch, but a resumed one may call others
+ *  and a recreated connection has a new id, so this is a sanity bound only:
+ *  a write past it is refused, never one already kept dropped. */
+const CONNECTOR_CALLS_MAX = 64;
+const CONNECTOR_CALLS_ID_RE = /^con-[0-9a-f]{8}$/;
+const CONNECTOR_CALLS_NAME_RE = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/;
 
 /** One capped connection's call count as it may be stored, or null. */
 function copyConnectorCallsOne(v: unknown): LedgerConnectorCalls | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   const count = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 1_000_000;
+  if (typeof o.name !== 'string' || !CONNECTOR_CALLS_NAME_RE.test(o.name)) return null;
   if (!count(o.calls) || !count(o.limit) || o.limit < 1) return null;
-  return { calls: o.calls, limit: o.limit, ...(o.reached === true ? { reached: true as const } : {}) };
+  return { name: o.name, calls: o.calls, limit: o.limit, ...(o.reached === true ? { reached: true as const } : {}) };
 }
 
 /** A task's capped connection call counts as they may be stored (by
- *  connection name), or null when none is readable. */
+ *  connection id), or null when none is readable. A count keyed by name
+ *  (written only by an unreleased build) is not one and is left out. */
 export function copyConnectorCalls(v: unknown): Record<string, LedgerConnectorCalls> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const out: Record<string, LedgerConnectorCalls> = {};
-  for (const [name, raw] of Object.entries(v as Record<string, unknown>).slice(0, CONNECTOR_CALLS_MAX)) {
-    if (!/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(name)) continue;
+  for (const [id, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (Object.keys(out).length >= CONNECTOR_CALLS_MAX) break;
+    if (!CONNECTOR_CALLS_ID_RE.test(id)) continue;
     const one = copyConnectorCallsOne(raw);
-    if (one) out[name] = one;
+    if (one) out[id] = one;
   }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/** A capped connection's stored count merged with a newer report: the count
+ *  never goes down, and a refusal stays marked unless the new limit is above
+ *  the calls stored before it (the owner raised it). Pure. */
+export function mergeConnectorCalls(stored: LedgerConnectorCalls | undefined, next: LedgerConnectorCalls): LedgerConnectorCalls {
+  const calls = Math.max(stored?.calls ?? 0, next.calls);
+  const reached = next.reached === true || (stored?.reached === true && !(next.limit > (stored?.calls ?? 0)));
+  return { name: next.name, calls, limit: next.limit, ...(reached ? { reached: true as const } : {}) };
 }
 
 /** A loaded row with its `connectorCalls` checked: an unreadable one is
@@ -941,15 +958,20 @@ export class TaskLedger {
   }
 
   /** A capped connection's call count for a bot task, counted by main's
-   *  signed-in gateway (main/connectors/workerGateway.ts), set in place. No
-   *  status change, no rev bump, no transition event. Resolves with the
-   *  row afterwards, or null for an unknown row or a record that is not one. */
-  recordConnectorCalls(id: string, name: string, record: LedgerConnectorCalls): Promise<LedgerEntry | null> {
+   *  signed-in gateway (main/connectors/workerGateway.ts), merged in place
+   *  (mergeConnectorCalls: never lowered). No status change, no rev bump, no
+   *  transition event. Resolves with the row afterwards, or null for an
+   *  unknown row, a record that is not one, or a row already holding
+   *  CONNECTOR_CALLS_MAX other connections. */
+  recordConnectorCalls(id: string, connectorId: string, record: LedgerConnectorCalls): Promise<LedgerEntry | null> {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
-      if (!entry) return null;
-      const connectorCalls = copyConnectorCalls({ ...(entry.connectorCalls ?? {}), [name]: record });
-      if (!connectorCalls?.[name]) return null;
+      if (!entry || !CONNECTOR_CALLS_ID_RE.test(connectorId)) return null;
+      const next = copyConnectorCallsOne(record);
+      if (!next) return null;
+      const kept = entry.connectorCalls ?? {};
+      if (!kept[connectorId] && Object.keys(kept).length >= CONNECTOR_CALLS_MAX) return null;
+      const connectorCalls = { ...kept, [connectorId]: mergeConnectorCalls(kept[connectorId], next) };
       const updated: LedgerEntry = { ...entry, connectorCalls };
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);

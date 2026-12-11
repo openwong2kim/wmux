@@ -129,6 +129,7 @@ export async function createTerminalGateway(options: Options): Promise<{ url: st
         try {
           return await upstream((client, signal) => {
             sent = true;
+            // Counted once sent: a call whose forward then fails stays counted (accepted over-count).
             admitted?.forwarded();
             return client.callTool(request.params, undefined, { signal, timeout: 60_000 });
           });
