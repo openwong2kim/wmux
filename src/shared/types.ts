@@ -14,6 +14,7 @@ import type { StarPromptState } from './starPrompt';
 import type { AgentSignalKind, TurnStopper } from './hooks/signal-types';
 import type { DeadPaneRecovery } from './ptyRecovery';
 import type { ShellPromptSignal } from './shellPrompt';
+import type { A2aTaskActedBy } from './a2aTaskSupervisor';
 import type { ChatV2Agent } from './chatv2/ipc';
 import type { WorkspaceCompany } from './company';
 
@@ -1350,6 +1351,8 @@ export interface TaskStatus {
   message?: Message;
   timestamp: string; // ISO 8601
   evidence?: CompletionEvidence; // additive — completed/failed 전이의 구조화 증거(§6.M P1)
+  /** A cancel made by the task supervisor (shared/a2aTaskSupervisor.ts): who, and why. */
+  actedBy?: A2aTaskActedBy;
 }
 
 /** Valid state transitions for A2A tasks */

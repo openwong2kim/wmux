@@ -1487,7 +1487,7 @@ describe('FanOutService is constructed exactly once in main', () => {
     // Both registrars receive the SAME binding.
     expect(src).toMatch(/const fanOutService = createFanOutService\(/);
     expect(src).toMatch(/registerFanOutRpc\(rpcRouter, fanOutService,/);
-    expect(src).toMatch(/registerFanOutHandler\(fanOutService\)/);
+    expect(src).toMatch(/registerFanOutHandler\(fanOutService[,)]/);
   });
 });
 

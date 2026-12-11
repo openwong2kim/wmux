@@ -214,6 +214,7 @@ import { registerCompanyHoldRpc } from './a2a/companyHoldRpc';
 import { registerHeldDeliveryRpc } from './a2a/heldDeliveryRpc';
 import { HELD_NAME_MAX } from '../shared/heldDelivery';
 import { HeldDeliveryStore, type HeldAgentStamp, type HeldSessionStart, type HeldTaskPins } from './a2a/heldDeliveryStore';
+import { DaemonSupervisorGrant, registerSupervisorGrantRpc } from './a2a/supervisorGrant';
 import { WorkTaskService } from './worktask/WorkTaskService';
 import { listMissionsBatch } from './worktask/missionListBatch';
 import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
@@ -2961,6 +2962,9 @@ async function restartSupervisedSession(
  * meanwhile is provisional (setReplayPendingProbe).
  */
 const attachesInFlight = new Set<string>();
+
+/** The task supervisor grant, as main last sent it; none until it does. */
+const a2aSupervisorGrant = new DaemonSupervisorGrant();
 
 function registerRpcHandlers(
   pipeServer: DaemonPipeServer,
@@ -8469,6 +8473,8 @@ function registerRpcHandlers(
     }
     registerHeldDeliveryRpc(pipeServer, heldStore);
   }
+  // The task supervisor grant: set by main only, held in memory only.
+  registerSupervisorGrantRpc(pipeServer, a2aSupervisorGrant, (message) => log('warn', `[a2a] ${message}`));
 
   // ── WorkTask 미션 채널 (J0 §3) ──────────────────────────────────────
   // start/close/list. 신원은 a2a.channel.* 변이와 동일 규율(stampCaller로

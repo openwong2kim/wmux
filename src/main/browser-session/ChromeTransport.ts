@@ -1,5 +1,6 @@
 import { CdpSocket, type CdpConnection, type CdpSocketOptions } from './CdpSocket';
-import type { CdpPipeMux } from './CdpPipeMux';
+import { CDP_PIPE_COMMAND_TIMEOUT_MS, type CdpPipeMux } from './CdpPipeMux';
+import { CHROME_START_CEILING_MS } from '../../shared/chromeStart';
 
 /**
  * How ChromeLauncher reaches a Chrome it launched or adopted.
@@ -117,17 +118,26 @@ export const PIPE_ENDPOINT = 'pipe:';
  * connection of its own; `connect` gives each caller another.
  */
 export function pipeTransport(mux: CdpPipeMux): ChromeTransport {
-  const own = mux.connect({ label: 'ChromeLauncher' });
+  // A request with a signal is bounded by it, up to the start ceiling (a cold
+  // Chrome answers its first page list only once its first window is up), so
+  // the connection's own timeout must not cut it short; one without a signal
+  // keeps the pipe's usual command timeout.
+  const own = mux.connect({ label: 'ChromeLauncher', timeoutMs: CHROME_START_CEILING_MS });
   const call = (method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
     if (signal?.aborted) return Promise.reject(new Error(`ChromeLauncher: ${method} aborted`));
     const sent = own.send(method, params);
-    if (!signal) return sent;
     return new Promise((resolve, reject) => {
       const onAbort = () => reject(new Error(`ChromeLauncher: ${method} aborted`));
-      signal.addEventListener('abort', onAbort, { once: true });
+      const timer = signal ? null : setTimeout(() => reject(new Error(`ChromeLauncher: ${method} timed out`)), CDP_PIPE_COMMAND_TIMEOUT_MS);
+      (timer as { unref?: () => void } | null)?.unref?.();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const done = () => {
+        signal?.removeEventListener('abort', onAbort);
+        if (timer) clearTimeout(timer);
+      };
       sent.then(
-        (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
-        (err: unknown) => { signal.removeEventListener('abort', onAbort); reject(err); },
+        (value) => { done(); resolve(value); },
+        (err: unknown) => { done(); reject(err); },
       );
     });
   };

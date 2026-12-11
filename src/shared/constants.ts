@@ -174,6 +174,9 @@ export const IPC = {
   // A2A task retention (#3068): days, or null for off.
   A2A_TASK_RETENTION_GET: 'a2a:taskRetention:get',
   A2A_TASK_RETENTION_SET: 'a2a:taskRetention:set',
+  // The task supervisor workspace (#3068): Settings only.
+  A2A_TASK_SUPERVISOR_GET: 'a2a:taskSupervisor:get',
+  A2A_TASK_SUPERVISOR_SET: 'a2a:taskSupervisor:set',
   FANOUT_TASKS_PER_CALL_GET: 'fanout:tasksPerCall:get',
   FANOUT_TASKS_PER_CALL_SET: 'fanout:tasksPerCall:set',
   FANOUT_DEPTH_GET: 'fanout:depth:get',

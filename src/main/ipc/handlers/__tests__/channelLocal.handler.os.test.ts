@@ -54,6 +54,10 @@ import { registerChannelLocalHandlers } from '../channelLocal.handler';
 import { setWorkspaceRepoStore, type WorkspaceRepoStore } from '../../../factory/workspaceRepos';
 import { IPC } from '../../../../shared/constants';
 import type { DaemonClient } from '../../../DaemonClient';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { initTaskSupervisorGrant, TASK_SUPERVISOR_FILE } from '../../../a2a/taskSupervisorGrant';
 
 const handlers = (electron as unknown as { __handlers: Map<string, (...a: unknown[]) => unknown> }).__handlers;
 
@@ -286,5 +290,50 @@ describe('channelLocal.handler — CHANNEL_MUTATE_LOCAL', () => {
       expect(teardownMock).toHaveBeenCalledTimes(1);
       expect(res).toMatchObject({ ok: true });
     });
+  });
+});
+
+describe('channelLocal.handler — removing a workspace ends its task supervisor grant', () => {
+  const sealing = {
+    state: () => 'ok' as const,
+    encrypt: (plain: string) => Buffer.from(`S:${plain}`),
+    decrypt: (cipher: Buffer) => cipher.toString().slice(2),
+  };
+  let dir: string;
+
+  async function grantFor(workspaceId: string) {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-supervisor-ch-'));
+    const store = initTaskSupervisorGrant({
+      dir,
+      crypto: sealing,
+      send: async () => undefined,
+      notify: () => undefined,
+      wait: () => new Promise<void>(() => undefined),
+    });
+    expect((await store.set(workspaceId)).ok).toBe(true);
+    return store;
+  }
+
+  const storedGrant = () => JSON.parse(fs.readFileSync(path.join(dir, TASK_SUPERVISOR_FILE), 'utf8')).grant;
+
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it('ends the grant in memory and on disk with no daemon', async () => {
+    const store = await grantFor('ws-remove-me');
+    installHandler(false);
+    const handler = getHandler(IPC.CHANNEL_MUTATE_LOCAL);
+    await expect(handler(fakeEvent, 'a2a.channel.purgeMembership', { verifiedWorkspaceId: 'ws-ceo', workspaceId: 'ws-remove-me' })).rejects.toThrow();
+    expect(store.get()).toBeNull();
+    expect(storedGrant()).toBeNull();
+  });
+
+  it('ends the grant in memory and on disk when the purge call fails', async () => {
+    const store = await grantFor('ws-remove-me');
+    installHandler();
+    rpc.mockRejectedValueOnce(new Error('purge failed'));
+    const handler = getHandler(IPC.CHANNEL_MUTATE_LOCAL);
+    await expect(handler(fakeEvent, 'a2a.channel.purgeMembership', { verifiedWorkspaceId: 'ws-ceo', workspaceId: 'ws-remove-me' })).rejects.toThrow();
+    expect(store.get()).toBeNull();
+    expect(storedGrant()).toBeNull();
   });
 });

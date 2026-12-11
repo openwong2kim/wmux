@@ -78,6 +78,7 @@ export const HUMAN_ONLY_SETTINGS: ReadonlyArray<{ id: string; section: string }>
   // Approvals, fan-out and the worker fence.
   { id: 'approvals.', section: 'Roles & fan-out' },
   { id: 'a2a.autoApproveExecute', section: 'Roles & fan-out' },
+  { id: 'a2a.taskSupervisor', section: 'Roles & fan-out' },
   { id: 'fanout.', section: 'Roles & fan-out' },
   { id: 'workerFence', section: 'Roles & fan-out' },
   { id: 'roles.', section: 'Roles & fan-out' },

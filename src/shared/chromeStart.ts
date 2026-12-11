@@ -9,7 +9,9 @@ export const CHROME_START_CEILING_MS = 30_000;
 /**
  * The transport deadline for an RPC that may start that Chrome (the first
  * `browser.cdp.info`, `browser.tabs` `new`): the start, then the restored-tab
- * settle and the tab itself. Past the 10 s default a cold start used to fail
- * at the caller while main went on, so a retry could open a second tab.
+ * settle, a protected start's route check (its probe tab, by at least 10 s
+ * from the check, then 10 s for the probe) and the tab itself. Past the 10 s
+ * default a cold start used to fail at the caller while main went on, so a
+ * retry could open a second tab.
  */
-export const CHROME_START_RPC_TIMEOUT_MS = CHROME_START_CEILING_MS + 15_000;
+export const CHROME_START_RPC_TIMEOUT_MS = CHROME_START_CEILING_MS + 30_000;

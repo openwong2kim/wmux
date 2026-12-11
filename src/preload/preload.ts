@@ -933,6 +933,11 @@ const electronAPI = {
     // A2A task retention in days; null: off.
     getTaskRetentionDays: () => ipcRenderer.invoke(IPC.A2A_TASK_RETENTION_GET) as Promise<number | null>,
     setTaskRetentionDays: (value: number | null) => ipcRenderer.invoke(IPC.A2A_TASK_RETENTION_SET, value) as Promise<number | null>,
+    // The task supervisor workspace; null: none. SET resolves once the daemon has it.
+    getTaskSupervisor: () =>
+      ipcRenderer.invoke(IPC.A2A_TASK_SUPERVISOR_GET) as Promise<import('../shared/a2aTaskSupervisor').TaskSupervisorGrant>,
+    setTaskSupervisor: (workspaceId: string | null) =>
+      ipcRenderer.invoke(IPC.A2A_TASK_SUPERVISOR_SET, workspaceId) as Promise<import('../shared/a2aTaskSupervisor').TaskSupervisorSetResult>,
     getTasksPerCall: () => ipcRenderer.invoke(IPC.FANOUT_TASKS_PER_CALL_GET) as Promise<number>,
     setTasksPerCall: (value: number) => ipcRenderer.invoke(IPC.FANOUT_TASKS_PER_CALL_SET, value) as Promise<number>,
     getDepth: () => ipcRenderer.invoke(IPC.FANOUT_DEPTH_GET) as Promise<number>,

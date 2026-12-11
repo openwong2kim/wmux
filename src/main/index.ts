@@ -266,7 +266,11 @@ import { raceDaemonShutdown } from './daemonShutdownRace';
 import { migrateScrollbackOnce } from './scrollback/legacyMigration';
 import { DaemonNotificationRouter } from './notification/DaemonNotificationRouter';
 import { resyncAfterResubscribe, serialResync, type DaemonSessionRow } from './notification/resubscribeResync';
-import { markRendererNotificationListenerNotReady, onRendererNotificationListenerReady } from './notification/rendererNotificationReadiness';
+import { isRendererNotificationListenerReady, markRendererNotificationListenerNotReady, onRendererNotificationListenerReady } from './notification/rendererNotificationReadiness';
+import { sendNotification } from './notification/sendNotification';
+import { electronSecretCrypto } from './factory/secretStore';
+import { getTaskSupervisorGrant, initTaskSupervisorGrant } from './a2a/taskSupervisorGrant';
+import { A2A_SUPERVISOR_RPC, type A2aSupervisorSetResult } from '../shared/a2aTaskSupervisor';
 import { RemoteInboxBridge } from './lanlink/RemoteInboxBridge';
 import { RemoteA2aBridge, rendererReadyProbe } from './a2a/RemoteA2aBridge';
 import { CompanyReleaseBridge, CompanySlotGate, readCompanyWorkingSeats, type CompanyReleaseMark } from './a2a/CompanyReleaseBridge';
@@ -1666,7 +1670,7 @@ getWorkerTempDirSweeper().setLiveTempDirs(async () => {
   return Array.isArray(sessions) ? liveTempDirsFromSessions(sessions) : null;
 });
 let quickLaunch: ReturnType<typeof initQuickLaunch> | null = null;
-registerFanOutHandler(fanOutService);
+registerFanOutHandler(fanOutService, () => mainWindow);
 // The Git page's hand-off (issue / PR → agent pane or new worktree): the
 // operator RPC lane for the A2A send (so the task joins its work link) and
 // the fan-out service for a new worktree.
@@ -2966,6 +2970,30 @@ app.on('ready', async () => {
   // daemon-hang cases the socket-close path misses, and renderer
   // signaling via `daemon:reconnecting` / `daemon:reconnected` /
   // `daemon:respawn-exhausted` so UX can show a toast/badge.
+  //
+  // The task supervisor grant: read from disk once, here, before any daemon
+  // connection, so the first identify sends what boot decided.
+  const taskSupervisorNotices: string[] = [];
+  const showTaskSupervisorNotice = (): void => {
+    if (!isRendererNotificationListenerReady()) return;
+    for (const body of taskSupervisorNotices.splice(0)) {
+      sendNotification(mainWindow, null, { title: 'Task supervisor', body, type: 'info' });
+    }
+  };
+  onRendererNotificationListenerReady(showTaskSupervisorNotice);
+  initTaskSupervisorGrant({
+    dir: getWmuxDir(),
+    crypto: electronSecretCrypto(),
+    send: async (grant) => {
+      const client = daemonClient;
+      if (!client) throw new Error('Daemon not connected');
+      const result = (await client.rpc(A2A_SUPERVISOR_RPC.set, { grant })) as A2aSupervisorSetResult | null;
+      if (result?.ok !== true) throw new Error(result?.error ?? 'the daemon refused the task supervisor setting');
+    },
+    notify: (text) => { taskSupervisorNotices.push(text); showTaskSupervisorNotice(); },
+    workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
+    log: (message) => logLine('warn', 'a2a', message),
+  });
   daemonRespawnController = new DaemonRespawnController({
     ensureDaemon,
     // A daemon that stops answering but still uses CPU is slow (a system short
@@ -3009,6 +3037,8 @@ app.on('ready', async () => {
       void client
         .rpc('daemon.client.identify', { role: 'main' })
         .then(() => {
+          // A daemon that starts holds no task supervisor, and one that outlived the app may hold an old one.
+          void getTaskSupervisorGrant()?.resend();
           reportDesktopPresence(() => client, focusedPrimaryWindow() !== null);
           // After identify: the daemon takes the host window from the app only.
           reportHostWindow(() => client, mainWindow);
@@ -3106,6 +3136,8 @@ app.on('ready', async () => {
           browserHelpFeed.publishNow();
         })
         .catch(() => {
+          // The supervisor RPC identifies again on its own if this one bounced.
+          void getTaskSupervisorGrant()?.resend();
           // Old daemon: no identify, therefore no presence, therefore pushes.
         });
       // A fresh daemon has an EMPTY press-scope table (it is per-connection —

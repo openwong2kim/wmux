@@ -2218,20 +2218,31 @@ export class ChromeLauncher implements ChromeBackendClient {
    * Restore can finish after the endpoint first answers, so the list is read
    * until it holds still. Null when nothing is left open; otherwise which step
    * failed, with the pages it saw, for the protected start's refusal.
+   *
+   * Until the list first shows a page, Chrome may still be opening its first
+   * window, and on a cold start a list asked for then is answered only once
+   * that window is up: such a request may wait until `startBy`, the launch's
+   * own start ceiling. A page listed late gets the full settle window after it.
    */
-  private async closeRestoredTabs(): Promise<string | null> {
+  private async closeRestoredTabs(startBy = Date.now() + RESTORE_SETTLE_MS): Promise<string | null> {
     const transport = this.reach();
-    const deadline = Date.now() + RESTORE_SETTLE_MS;
+    let deadline = Date.now() + RESTORE_SETTLE_MS;
+    let settling = false;
     let pages: Array<{ id: string; url: string }> = [];
     let previous = '';
     for (;;) {
       try {
-        const list = await transport.listTargets(AbortSignal.timeout(RESTORE_SETTLE_MS));
+        const bound = settling ? RESTORE_SETTLE_MS : Math.max(RESTORE_SETTLE_MS, startBy - Date.now());
+        const list = await transport.listTargets(AbortSignal.timeout(bound));
         if (!Array.isArray(list)) return 'the page list was not a list';
         pages = (list as Array<{ id: string; url: string; type: string }>).filter((t) => t.type === 'page');
       } catch (err) {
         // No list: what is open is unknown.
         return `the page list went unanswered (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (!settling && pages.length > 0) {
+        settling = true;
+        deadline = Math.max(deadline, Date.now() + RESTORE_SETTLE_MS);
       }
       const ids = pages.map((p) => p.id).sort().join(',');
       if ((pages.length > 0 && ids === previous) || Date.now() > deadline) break;
@@ -2612,16 +2623,18 @@ export class ChromeLauncher implements ChromeBackendClient {
    * or lost the tab (not routed). A fixed few-second wait used to decide "not
    * routed" while a cold Chrome (a fresh profile on a busy Windows runner) had
    * not even issued the request yet, refusing a correctly routed browser.
-   * `deadlineMs` (the launch's own deadline) only bounds a Chrome that never
-   * reports anything.
+   * `tabBy` bounds opening the probe tab (a cold Chrome can take seconds to
+   * make its first one); the probe's own bound, which only stops a Chrome that
+   * never reports anything, runs from when the tab exists.
    */
-  private async verifyProxyRoute(deadlineMs: number): Promise<void> {
+  private async verifyProxyRoute(tabBy: number): Promise<void> {
     const proxy = this.proxy;
     if (!proxy?.isRunning()) throw notReadyAt(this.profileName, 'route-check', 'the proxy is not running');
     const probe = proxy.armProbe();
     const transport = this.reach();
     const url = await this.browserWsUrl(transport);
-    const socket = transport.connect(() => url, { label: 'ChromeLauncher proxy probe', timeoutMs: Math.max(1, deadlineMs - Date.now()) });
+    const probeMs = this.proxyProbeTimeoutMs ?? READY_TIMEOUT_MS;
+    const socket = transport.connect(() => url, { label: 'ChromeLauncher proxy probe', timeoutMs: Math.max(1, tabBy - Date.now()) + probeMs });
     let targetId: string | undefined;
     let settle: ((why: ProbeOutcome) => void) | null = null;
     const outcome = new Promise<ProbeOutcome>((resolve) => { settle = resolve; });
@@ -2640,17 +2653,25 @@ export class ChromeLauncher implements ChromeBackendClient {
       }),
     ];
     let why: ProbeOutcome = 'no-answer';
+    // `tabBy` is a deadline for discovery and the tab together, not a per-request
+    // bound. A tab that opens after it is not waited on: the refusal stops this
+    // Chrome, and the tab with it.
+    let tabTimer: ReturnType<typeof setTimeout> | undefined;
+    const tabLate = new Promise<null>((resolve) => { tabTimer = setTimeout(() => resolve(null), Math.max(0, tabBy - Date.now())); });
     try {
-      await socket.send('Target.setDiscoverTargets', { discover: true });
-      const created = (await socket.send('Target.createTarget', { url: probe.url, background: true })) as {
-        targetId?: unknown;
-      } | null;
+      const created = await Promise.race([
+        (async () => {
+          await socket.send('Target.setDiscoverTargets', { discover: true });
+          return (await socket.send('Target.createTarget', { url: probe.url, background: true })) as { targetId?: unknown } | null;
+        })(),
+        tabLate,
+      ]);
+      clearTimeout(tabTimer);
       targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
       if (!targetId) why = 'no-tab';
       else {
-        // An explicit override wins (tests); otherwise wait for Chrome to say.
-        const budget = this.proxyProbeTimeoutMs ?? Math.max(0, deadlineMs - Date.now());
-        why = await Promise.race([probe.seen(budget).then((seen) => (seen ? 'routed' : 'no-answer') as ProbeOutcome), outcome]);
+        // From the tab on, wait for Chrome to say (an explicit override wins in tests).
+        why = await Promise.race([probe.seen(probeMs).then((seen) => (seen ? 'routed' : 'no-answer') as ProbeOutcome), outcome]);
         // A failed navigation can be reported a beat before the proxy's own
         // accounting; a probe the proxy did see is still routed.
         if (why !== 'routed' && (await probe.seen(0))) why = 'routed';
@@ -2658,6 +2679,7 @@ export class ChromeLauncher implements ChromeBackendClient {
     } catch {
       why = 'cdp-error';
     } finally {
+      clearTimeout(tabTimer);
       for (const off of unsubscribe) off();
       probe.dispose();
       if (targetId) await socket.send('Target.closeTarget', { targetId }).catch(() => undefined);
@@ -2959,7 +2981,7 @@ export class ChromeLauncher implements ChromeBackendClient {
           this.byTargetId.clear();
           this.byTabTargetId.clear();
           void this.surfaceStore?.dropProfile(this.profileName).catch(() => undefined);
-          if (!plan) await this.closeRestoredTabs();
+          if (!plan) await this.closeRestoredTabs(startedAt + READY_STARTING_MS);
           if (relay) {
             try {
               await relay.ready;
@@ -2979,11 +3001,12 @@ export class ChromeLauncher implements ChromeBackendClient {
             try {
               await this.armDownloadGuard();
               // Traffic opens only once no restored page is left to use it.
-              const restored = await this.closeRestoredTabs();
+              const restored = await this.closeRestoredTabs(startedAt + READY_STARTING_MS);
               if (restored) throw notReadyAt(this.profileName, 'restored-tabs', `a restored tab could not be closed: ${restored}`);
               this.enforcementReady = true;
-              // Its own bound from now: a slow start must not eat the probe's turn.
-              await this.verifyProxyRoute(Date.now() + READY_TIMEOUT_MS);
+              // Its own bound: a slow start must not eat the probe's turn, and
+              // the probe tab may take as long as the start itself.
+              await this.verifyProxyRoute(Math.max(Date.now() + READY_TIMEOUT_MS, startedAt + READY_STARTING_MS));
             } catch (err) {
               try {
                 child.kill();
