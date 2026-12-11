@@ -62,7 +62,7 @@ function LinkWarning({ request }: { request: LinkWarningRequest }) {
         </div>
         <label className="mt-3 flex items-center gap-2 text-[13px] text-[var(--text-sub)]">
           <Checkbox checked={dontShowAgain} onCheckedChange={setDontShowAgain} data-testid="link-warning-dont-show" />
-          {t('linkWarning.dontShowAgain')}
+          {t(request.kind === 'remote' ? 'linkWarning.dontShowAgainRemote' : 'linkWarning.dontShowAgainLocal')}
         </label>
       </DialogBody>
       <DialogFooter>

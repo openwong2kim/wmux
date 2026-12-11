@@ -31,7 +31,8 @@ const KEYS = [
   'settings.remoteLinkWarningDesc',
   'linkWarning.title',
   'linkWarning.body',
-  'linkWarning.dontShowAgain',
+  'linkWarning.dontShowAgainLocal',
+  'linkWarning.dontShowAgainRemote',
   'linkWarning.open',
   // The dialog's other button.
   'common.cancel',
@@ -82,6 +83,13 @@ describe('link warning locale contract', () => {
         expect(copy).not.toBe(key);
         expect(copy).not.toMatch(/\{[a-zA-Z]+\}/);
       }
+    });
+
+    it(`${locale}: says which links "Don't show again" turns off`, () => {
+      const translations = LOCALE_TRANSLATIONS[locale];
+
+      expect(translations['linkWarning.dontShowAgainLocal'])
+        .not.toBe(translations['linkWarning.dontShowAgainRemote']);
     });
 
     it(`${locale}: says ssh in a local terminal is not a remote pane`, () => {

@@ -55,7 +55,7 @@ stop seeing it, from the popup itself or from Settings.
   example.com
   https://example.com/path
 
-  [ ] Don't show again
+  [ ] Don't show again for local terminals
                        [Cancel]  [Open]
   ```
 
@@ -64,6 +64,8 @@ stop seeing it, from the popup itself or from Settings.
 - **Open** ignores clicks for 400 ms after the dialog appears, without looking
   disabled, so the second click of a double-click cannot confirm. Cancel,
   Escape and the backdrop work at once.
+- The checkbox label names its scope: "local terminals" or "remote machine
+  panes", matching the link that was clicked.
 - "Don't show again" takes effect only when the user chooses **Open**.
   Cancel, Escape, or closing the dialog changes no setting.
 - Two boolean settings in `uiSlice`, persisted the same way as

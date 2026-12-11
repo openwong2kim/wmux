@@ -64,6 +64,14 @@ describe('LinkWarningDialog', () => {
   });
 
   it.each([
+    ['local', "Don't show again for local terminals"],
+    ['remote', "Don't show again for remote machine panes"],
+  ] as const)('the checkbox on a %s link says what it turns off', (kind, label) => {
+    show(kind);
+    expect(byId('link-warning-dont-show')!.closest('label')!.textContent).toBe(label);
+  });
+
+  it.each([
     ['local', [false, true]],
     ['remote', [true, false]],
   ] as const)('"Don\'t show again" on a %s link turns off only that warning', (kind, expected) => {
