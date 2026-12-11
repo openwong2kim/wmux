@@ -181,6 +181,8 @@ class RustPty implements TerminalPty {
    *  the native queue refuses waits here, in order, until the writer thread drains it. */
   write(data: string | Buffer): void {
     if (this.ended) return;
+    // Input usually brings an echo: it is read at once, not behind a delayed pump.
+    this.pumpNow();
     if (this.handleFlowControl && data === (this.options.flowControlPause ?? '\x13')) { this.pause(); return; }
     if (this.handleFlowControl && data === (this.options.flowControlResume ?? '\x11')) { this.resume(); return; }
     const bytes = typeof data === 'string' ? Buffer.from(data) : data;
@@ -267,6 +269,9 @@ class RustPty implements TerminalPty {
     if (signal !== undefined && number === undefined) throw new Error(`Unknown signal: ${signal}`);
     this.transport.kill(number);
     // A delayed pump runs now: the tail and the exit are not held back.
+    this.pumpNow();
+  }
+  private pumpNow(): void {
     if (this.pumpTimer) { this.clearPumpTimer(); this.lastSmallReadAt = undefined; this.wake(); }
   }
   dispose(): void {
@@ -311,10 +316,12 @@ class RustPty implements TerminalPty {
           for (const listener of this.nativeData) listener(chunk, keep);
           if (this.data.size) { const text = chunk.text; for (const listener of this.data) listener(text); }
         }
-        // Pump again until a read is empty: reads past the batch cap, a carried read and an
-        // incomplete UTF-8 read raise no new wake. After a small read the next pump waits.
-        this.lastSmallReadAt = bytesRead && bytesRead < COALESCE_BYTES ? Date.now() : undefined;
-        if (bytesRead) this.wake();
+        // Output still waiting (past the batch cap, or carried) raises no new wake: pump again
+        // at once. A small read with nothing behind it lets the next wake wait out COALESCE_MS.
+        // A core without `more` gets the follow-up pump as before (an empty read ends it).
+        // (A held read takes nothing while output waits: no wake then, the release wakes.)
+        this.lastSmallReadAt = bytesRead && bytesRead < COALESCE_BYTES && !result.more ? Date.now() : undefined;
+        if (bytesRead && (result.more ?? true)) this.wake();
       } else if (result.data?.length) {
         const text = this.decoder.write(result.data);
         if (text) for (const listener of this.data) listener(text);

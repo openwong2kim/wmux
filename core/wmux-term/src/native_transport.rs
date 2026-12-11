@@ -253,6 +253,9 @@ pub struct TransportRead {
     pub error: Option<String>,
     pub pending_input_bytes: u32,
     pub child_exited: bool,
+    /// Output is still waiting after this read (sent but not taken, or
+    /// carried): the next read should run at once, not after a delay.
+    pub more: bool,
 }
 
 struct RawTransportRead {
@@ -263,6 +266,9 @@ struct RawTransportRead {
     pub error: Option<String>,
     pub pending_input_bytes: u32,
     pub child_exited: bool,
+    /// Output is still waiting after this read (sent but not taken, or
+    /// carried): the next read should run at once, not after a delay.
+    pub more: bool,
 }
 
 #[napi(object, object_from_js = false)]
@@ -275,6 +281,9 @@ pub struct TransportChunkRead {
     pub error: Option<String>,
     pub pending_input_bytes: u32,
     pub child_exited: bool,
+    /// Output is still waiting after this read (sent but not taken, or
+    /// carried): the next read should run at once, not after a delay.
+    pub more: bool,
 }
 
 #[napi]
@@ -631,6 +640,7 @@ impl NativeTransport {
             signal: result.signal,
             error: result.error,
             pending_input_bytes: result.pending_input_bytes,
+            more: result.more,
         }
     }
 
@@ -890,6 +900,7 @@ impl NativeTransport {
             signal: result.signal,
             error: result.error,
             pending_input_bytes: result.pending_input_bytes,
+            more: result.more,
         })
     }
 
@@ -1018,6 +1029,8 @@ impl NativeTransport {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .bytes as u32,
+            more: !self.carry.is_empty()
+                || *self.state.queued.lock().unwrap_or_else(|p| p.into_inner()) > 0,
         }
     }
 }
@@ -1701,6 +1714,35 @@ mod tests {
         reader.join().unwrap();
         assert_eq!(got, sent, "every byte, in order");
         assert_eq!(*state.queued.lock().unwrap(), 0, "all taken");
+    }
+
+    #[test]
+    fn a_read_says_whether_more_output_waits_behind_it() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        assert!(state.send(&tx, b"one".to_vec()));
+        assert!(state.send(&tx, b"two".to_vec()));
+        let read = t.drain(None);
+        assert_eq!(read.data, b"onetwo");
+        assert!(!read.more, "everything sent was taken");
+        // Past the batch cap: the rest waits for the next read.
+        for _ in 0..QUEUE_BYTES / 300 {
+            assert!(state.send(&tx, vec![b'x'; 300]));
+        }
+        let read = t.drain(None);
+        assert!(read.data.len() <= BATCH_BYTES);
+        assert!(read.more, "reads past the cap wait");
+        let read = t.drain(None);
+        assert!(!read.data.is_empty());
+        assert!(!read.more);
+        // A carried read waits too.
+        t.carry.push_back(b"carried".to_vec());
+        t.carry.push_front(vec![b'y'; BATCH_BYTES]);
+        let read = t.drain(None);
+        assert_eq!(read.data.len(), BATCH_BYTES);
+        assert!(read.more, "the carried read waits");
+        assert_eq!(t.drain(None).data, b"carried");
     }
 
     #[test]

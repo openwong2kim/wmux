@@ -93,7 +93,8 @@ export interface NativeOutputInterpreter {
 export interface NativeTransport {
   readonly pid: number;
   readonly pendingInputBytes: number;
-  read(paused?: boolean): { data: Buffer; eof: boolean; childExited: boolean; exitCode?: number | null; signal?: number | null; error?: string | null; pendingInputBytes: number };
+  /** `more`: output still waits after this read (absent on cores before it). */
+  read(paused?: boolean): { data: Buffer; eof: boolean; childExited: boolean; exitCode?: number | null; signal?: number | null; error?: string | null; pendingInputBytes: number; more?: boolean };
   readChunk?(paused?: boolean): Omit<ReturnType<NativeTransport['read']>, 'data'> & { chunk: NativeOutputChunk; bytesRead: number };
   write(data: Uint8Array): void;
   clear(): void;
