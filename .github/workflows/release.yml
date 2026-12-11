@@ -56,6 +56,21 @@ jobs:
       #      SIGNPATH_ARTIFACT_CONFIGURATION_SLUG (from the SignPath project UI)
       # See docs.signpath.io/trusted-build-systems/github.
       SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      # SIGNPATH_SIGNING_POLICY_SLUG picks the certificate: `test-signing` (a
+      # self-signed test certificate) or `release-signing` (the SignPath
+      # Foundation release certificate). Under release-signing every signed exe
+      # must be Valid and signed by the certificate whose SHA-1 thumbprint is in
+      # repo VARIABLE SIGNPATH_RELEASE_SIGNER_THUMBPRINT, and SignPath holds each
+      # request until a SignPath approver approves it by hand (the Foundation
+      # terms require it for every release), so a release run waits on that
+      # approval. Rehearse a policy change with a workflow_dispatch run first:
+      # it signs exactly like a tag run and publishes nothing.
+      #
+      # How long each signing step waits for its request to complete, approval
+      # included. The action's own default (600 s) is shorter than a person
+      # takes to notice and approve a request; the job's 360-minute limit still
+      # bounds the whole run.
+      SIGNPATH_WAIT_SECONDS: '7200'
       # The computer-use helper is a separate SignPath artifact (an inner exe,
       # signed before forge packages it), so it needs its own artifact
       # configuration: repo VARIABLE SIGNPATH_HELPER_ARTIFACT_CONFIGURATION_SLUG.
@@ -143,6 +158,7 @@ jobs:
           artifact-configuration-slug: ${{ vars.SIGNPATH_HELPER_ARTIFACT_CONFIGURATION_SLUG }}
           github-artifact-id: ${{ steps.upload-helper-unsigned.outputs.artifact-id }}
           wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ env.SIGNPATH_WAIT_SECONDS }}
           output-artifact-directory: out/signed-helper
 
       # Only a release-signing policy with a Valid chain marks the helper
@@ -214,6 +230,7 @@ jobs:
           artifact-configuration-slug: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG }}
           github-artifact-id: ${{ steps.upload-native-unsigned.outputs.artifact-id }}
           wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ env.SIGNPATH_WAIT_SECONDS }}
           output-artifact-directory: out/signed-native
 
       - name: Replace the unsigned native hook bridge with the signed one
@@ -341,6 +358,7 @@ jobs:
           artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
           wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ env.SIGNPATH_WAIT_SECONDS }}
           output-artifact-directory: out/signed
 
       - name: Replace unsigned Setup.exe with the signed one
@@ -348,6 +366,9 @@ jobs:
         shell: pwsh
         env:
           SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          # Same pin as the helper and the native hook bridge: under the
+          # release policy only our release certificate may sign the installer.
+          EXPECTED_THUMBPRINT: ${{ vars.SIGNPATH_RELEASE_SIGNER_THUMBPRINT }}
         run: |
           $signed = Get-ChildItem "out/signed" -Recurse -Filter "*.Setup.exe" | Select-Object -First 1
           if (-not $signed) { Write-Error "SignPath returned no signed Setup.exe"; exit 1 }
@@ -361,10 +382,13 @@ jobs:
           # (release-signing), so a test-signed release still publishes.
           $sig = Get-AuthenticodeSignature $dest.FullName
           if (-not $sig.SignerCertificate) { Write-Error "Signed exe carries no signature: $($sig.Status)"; exit 1 }
-          if ($env:SIGNING_POLICY_SLUG -eq 'release-signing' -and $sig.Status -ne 'Valid') {
-            Write-Error "Production signature is not Valid: $($sig.Status)"; exit 1
+          if ($env:SIGNING_POLICY_SLUG -eq 'release-signing') {
+            if ($sig.Status -ne 'Valid') { Write-Error "Production signature is not Valid: $($sig.Status)"; exit 1 }
+            if (-not $env:EXPECTED_THUMBPRINT -or $sig.SignerCertificate.Thumbprint -ne $env:EXPECTED_THUMBPRINT.ToUpper()) {
+              Write-Error "Setup.exe signer $($sig.SignerCertificate.Thumbprint) is not the expected release certificate"; exit 1
+            }
           }
-          Write-Host "Signed Setup.exe in place (status=$($sig.Status), publisher: $($sig.SignerCertificate.Subject))"
+          Write-Host "Signed Setup.exe in place (status=$($sig.Status), thumbprint: $($sig.SignerCertificate.Thumbprint), publisher: $($sig.SignerCertificate.Subject))"
 
       # is_prerelease decides whether this run ships to existing users. A tag
       # like v4.0.0-beta.1 becomes a GitHub prerelease that is never "latest",
