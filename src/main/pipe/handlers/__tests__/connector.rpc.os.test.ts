@@ -20,7 +20,7 @@ import { SecretStore, type SecretCrypto } from '../../../factory/secretStore';
 import { __resetRedactedSecretsForTesting } from '../../../factory/secretRedaction';
 import { listConnectors, registerConnectorIpc, removeConnector, saveConnector, setConnectorOffForBot, type ConnectorIpcDeps } from '../connector.rpc';
 import { handleSecretList, ownerSetSecret } from '../botSecret.rpc';
-import { CONNECTOR_IPC, type ConnectorDraft } from '../../../../shared/botConnector';
+import { CONNECTOR_IPC, parseConnectorShape, type ConnectorDraft } from '../../../../shared/botConnector';
 import type { RpcContext } from '../../../../shared/rpc';
 import { BotStore } from '../../../factory/botStore';
 
@@ -138,6 +138,51 @@ describe('connector store', () => {
     expect(malformed?.terminalAccess?.mode).toBe('none');
     expect(malformed?.scope).toEqual(raw.scope);
     expect(malformed?.offFor).toEqual([B]);
+  });
+});
+
+describe('Max calls per task', () => {
+  // A signed-in connection (no key): its calls go through wmux's gateway.
+  const signedIn = (over: Partial<ConnectorDraft> = {}) => draft({ secrets: [], ...over });
+
+  it('round-trips through the stored connection, and clears to no limit', async () => {
+    const saved = await saveConnector({ connector: signedIn({ maxCallsPerTask: 20 }) }, deps);
+    expect(saved).toMatchObject({ ok: true, connector: { maxCallsPerTask: 20 } });
+    await store.flush();
+    const file = path.join(dir, 'factory', 'connectors.json');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).connectors[0].maxCallsPerTask).toBe(20);
+    expect(newStore().list()[0].maxCallsPerTask).toBe(20);
+    const id = saved.ok ? saved.connector.id : '';
+    const cleared = await saveConnector({ connector: signedIn({ id }) }, deps);
+    expect(cleared.ok && 'maxCallsPerTask' in cleared.connector).toBe(false);
+    // A connection with none set is stored without the field.
+    await store.flush();
+    expect('maxCallsPerTask' in JSON.parse(fs.readFileSync(file, 'utf8')).connectors[0]).toBe(false);
+  });
+
+  it('refuses 0, a negative, a fraction or one past the most on save, and reads a stored one as no limit', async () => {
+    for (const bad of [0, -3, 2.5, 10001, Number.NaN, '20' as unknown as number]) {
+      expect(await saveConnector({ connector: signedIn({ maxCallsPerTask: bad }) }, deps)).toMatchObject({ ok: false, field: 'maxCallsPerTask' });
+    }
+    expect(await saveConnector({ connector: signedIn({ maxCallsPerTask: 10000 }) }, deps)).toMatchObject({ ok: true });
+    const raw = { ...signedIn(), id: 'con-12345678', createdAt: 1, updatedAt: 1, offFor: [] };
+    for (const bad of [0, -1, 1.5, 'x']) {
+      const c = parseStoredConnector({ ...raw, maxCallsPerTask: bad });
+      expect(c?.name).toBe('gh');
+      expect(c && 'maxCallsPerTask' in c).toBe(false);
+    }
+    expect(parseStoredConnector({ ...raw, maxCallsPerTask: 7 })?.maxCallsPerTask).toBe(7);
+  });
+
+  it('leaves out the limit of a direct connection (a key or a local command), keeping the connection', async () => {
+    const keyed = await saveConnector({ connector: draft({ maxCallsPerTask: 20 }), keyValues: { GH_MCP_TOKEN: TOKEN } }, deps);
+    expect(keyed.ok && 'maxCallsPerTask' in keyed.connector).toBe(false);
+    const raw = { ...draft(), id: 'con-12345678', createdAt: 1, updatedAt: 1, offFor: [] };
+    const stored = parseStoredConnector({ ...raw, maxCallsPerTask: 7 });
+    expect(stored?.name).toBe('gh');
+    expect(stored && 'maxCallsPerTask' in stored).toBe(false);
+    const local = parseConnectorShape({ ...draft(), transport: 'stdio', remote: undefined, secrets: [], stdio: { command: '/usr/bin/true', args: [], env: {} }, maxCallsPerTask: 7 }, 'darwin');
+    expect(local.ok && 'maxCallsPerTask' in local.connector).toBe(false);
   });
 });
 

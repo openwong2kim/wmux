@@ -946,7 +946,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
   });
 
   let offVerdicts: (() => void) | null = null;
-  const offTasks: Array<() => void> = [];
+  const offTasks: Array<() => void | Promise<void>> = [];
   const daemon = (): Daemon | null => deps.getDaemonClient?.() ?? null;
 
   /** The Bots page re-reads its bots (and their tasks) on any BOT_EVENT. */
@@ -1146,12 +1146,15 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       loginTimer = setInterval(() => void refreshLogin(), OWNER_LOGIN_REFRESH_MS);
       loginTimer.unref?.();
     },
-    dispose() {
+    async dispose() {
       disposed = true;
       setWorkerStopsConfirmed(false);
+      // The worker lifecycle's stop settles once its last call counts are written.
+      const writes: Array<Promise<void>> = [];
       for (const off of offTasks.splice(0)) {
         try {
-          off();
+          const done = off();
+          if (done instanceof Promise) writes.push(done.catch(() => undefined));
         } catch {
           /* best effort */
         }
@@ -1171,6 +1174,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       setRoomAttachmentStore(null);
       setRoomFileStore(null);
       cursor.flush();
+      await Promise.all(writes);
     },
   };
   // A start that failed before the lifecycle host was on its way leaves no

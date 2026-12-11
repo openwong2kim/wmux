@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   TaskLedger,
+  copyConnectorCalls,
   getTaskLedgerPath,
   truncateTail,
   truncateHead,
@@ -409,6 +410,48 @@ describe('TaskLedger — transition matrix', () => {
     await a.register({ id: 'wtask-none', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane' });
     expect(await a.recordOriginPin('wtask-none', 'git@github.com:acme/app')).toBeNull();
     expect(await a.recordOriginPin('wtask-missing', 'git@github.com:acme/app')).toBeNull();
+  });
+
+  it('records a capped connection\'s call count in place by connection id, without a rev bump, across a reload', async () => {
+    const a = open();
+    await a.register({ id: 'wtask-1', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane', dispatch: { origin: { kind: 'bot', botId: 'b1' } } });
+    const rev = a.get('wtask-1')?.rev;
+    const seen = vi.fn();
+    a.onTransition(seen);
+    expect((await a.recordConnectorCalls('wtask-1', 'con-0000000a', { name: 'image-gen', calls: 12, limit: 20 }))?.connectorCalls).toEqual({ 'con-0000000a': { name: 'image-gen', calls: 12, limit: 20 } });
+    // A rename keeps the count on the same row entry.
+    await a.recordConnectorCalls('wtask-1', 'con-0000000a', { name: 'images', calls: 20, limit: 20, reached: true });
+    expect(await a.recordConnectorCalls('wtask-1', 'image-gen', { name: 'image-gen', calls: 1, limit: 2 })).toBeNull();
+    expect(await a.recordConnectorCalls('wtask-1', 'con-0000000b', { name: 'Bad Name', calls: 1, limit: 2 })).toBeNull();
+    expect(await a.recordConnectorCalls('wtask-1', 'con-0000000b', { name: 'notion', calls: 1, limit: 0 })).toBeNull();
+    expect(await a.recordConnectorCalls('wtask-missing', 'con-0000000b', { name: 'notion', calls: 1, limit: 2 })).toBeNull();
+    const reloaded = open().get('wtask-1');
+    expect(reloaded?.connectorCalls).toEqual({ 'con-0000000a': { name: 'images', calls: 20, limit: 20, reached: true } });
+    expect(reloaded?.rev).toBe(rev);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('never lowers a stored call count, keeps a refusal until the limit is raised past it, and keeps every connection', async () => {
+    const a = open();
+    await a.register({ id: 'wtask-1', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane', dispatch: { origin: { kind: 'bot', botId: 'b1' } } });
+    const one = async (calls: number, limit: number, reached?: true) =>
+      (await a.recordConnectorCalls('wtask-1', 'con-0000000a', { name: 'notion', calls, limit, ...(reached ? { reached } : {}) }))?.connectorCalls?.['con-0000000a'];
+    expect(await one(5, 5, true)).toEqual({ name: 'notion', calls: 5, limit: 5, reached: true });
+    // A late, lower write (an older process's count) neither lowers it nor clears the refusal.
+    expect(await one(3, 5)).toEqual({ name: 'notion', calls: 5, limit: 5, reached: true });
+    // The owner raised the limit and the worker made one more call.
+    expect(await one(6, 8)).toEqual({ name: 'notion', calls: 6, limit: 8 });
+    // Ten connections in one task: none dropped.
+    for (let i = 0; i < 10; i++) {
+      expect(await a.recordConnectorCalls('wtask-1', `con-1000000${i}`, { name: `c-${i}x`, calls: 1, limit: 2 })).not.toBeNull();
+    }
+    expect(Object.keys(open().get('wtask-1')?.connectorCalls ?? {})).toHaveLength(11);
+  });
+
+  it('leaves out a call count stored by connection name (an unreleased shape) or without a name', () => {
+    expect(copyConnectorCalls({ notion: { calls: 2, limit: 5 } })).toBeNull();
+    expect(copyConnectorCalls({ 'con-0000000a': { calls: 2, limit: 5 } })).toBeNull();
+    expect(copyConnectorCalls({ notion: { calls: 2, limit: 5 }, 'con-0000000a': { name: 'notion', calls: 2, limit: 5 } })).toEqual({ 'con-0000000a': { name: 'notion', calls: 2, limit: 5 } });
   });
 
   it('a dispatch keeps the base commit main created the branch from, a full commit id only, across a reload', async () => {

@@ -18,6 +18,7 @@ import {
   connectorSecretNames,
   connectorTexts,
   connectorsForBot,
+  maxCallsPerTaskOf,
   libraryRefusal,
   parseConnectorShape,
   type Connector,
@@ -63,8 +64,11 @@ export function parseStoredConnector(raw: unknown, holds: (text: string) => bool
   // bot grants. Owner-submitted malformed policies are still refused on save.
   const invalidTerminalAccess = r.terminalAccess !== undefined && !parseTerminalAccess(r.terminalAccess);
   if (invalidTerminalAccess) console.warn('[factory] connectors: invalid terminal access disabled; bot grants retained');
-  const shape = parseConnectorShape(invalidTerminalAccess
-    ? { ...r, terminalAccess: noTerminalAccess() } : raw);
+  // A malformed Max calls per task is read as none (no limit), the record kept.
+  const invalidMaxCalls = maxCallsPerTaskOf(r.maxCallsPerTask) === null;
+  if (invalidMaxCalls) console.warn('[factory] connectors: invalid max calls per task read as no limit');
+  const shape = parseConnectorShape(invalidTerminalAccess || invalidMaxCalls
+    ? { ...r, ...(invalidTerminalAccess ? { terminalAccess: noTerminalAccess() } : {}), ...(invalidMaxCalls ? { maxCallsPerTask: undefined } : {}) } : raw);
   if (!shape.ok) return null;
   const c = shape.connector;
   if (c.stdio && !path.isAbsolute(c.stdio.command)) return null;

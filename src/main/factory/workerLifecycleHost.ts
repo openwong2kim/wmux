@@ -6,7 +6,7 @@
 // module's imports stay free of the event bus and the pane status handler.
 
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
-import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
+import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, createWorkerCallWriter, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
 import { checkConnector } from '../connectors/checkConnector';
 import { probeBotExecSupport } from './botExecSandbox';
 import { resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
@@ -168,11 +168,19 @@ let restartCutsTold = false;
  *  checked against the library, the task's row and the bot on every call,
  *  and closed when the task ends or the library changes. The open tasks a
  *  restart of main cut off are told once. */
-function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>): () => void {
+function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>, changed: () => void): () => Promise<void> {
   const tell = (n: BotNoticeInput | null): void => {
     if (n) noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n);
   };
+  // A capped connection's counts reach the task's row (createWorkerCallWriter).
+  const callWriter = createWorkerCallWriter({
+    record: (c) => ledger.recordConnectorCalls(c.taskId, c.connectorId, { name: c.connectorName, calls: c.calls, limit: c.limit, ...(c.reached ? { reached: true as const } : {}) }),
+    changed,
+    log: (message) => console.warn(message),
+  });
   const off = installWorkerGateway({
+    priorCalls: (taskId, connectorId) => Math.max(ledger.get(taskId)?.connectorCalls?.[connectorId]?.calls ?? 0, callWriter.unwritten(taskId, connectorId)),
+    onCalls: (count) => callWriter.report(count),
     connector: (id) => getConnectorStore()?.get(id) ?? null,
     forBot: (botId) => getConnectorStore()?.forBot(botId) ?? [],
     taskOpen: (taskId) => !isTaskEnded(ledger.get(taskId)?.status),
@@ -186,7 +194,9 @@ function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>): () => voi
     },
   });
   const offTransition = ledger.onTransition((t) => {
-    if (isTaskEnded(t.to)) getWorkerGateways()?.closeTask(t.entry.id);
+    if (!isTaskEnded(t.to)) return;
+    void callWriter.flushTask(t.entry.id);
+    getWorkerGateways()?.closeTask(t.entry.id);
   });
   const offLibrary = onConnectorLibraryChanged(() => { getWorkerGateways()?.libraryChanged(); });
   if (!restartCutsTold) {
@@ -200,15 +210,16 @@ function startWorkerGateway(ledger: ReturnType<typeof getTaskLedger>): () => voi
     offLibrary();
     offTransition();
     off();
+    return callWriter.stop();
   };
 }
 
-export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => void {
-  const offs: Array<() => void> = [];
+export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<void> {
+  const offs: Array<() => void | Promise<void>> = [];
   const ledger = getTaskLedger();
   // A task's signed-in connections (its ledger row).
   const gatewayNames = (taskId: string): string[] => ledger.get(taskId)?.dispatch?.gatewayConnectors ?? [];
-  offs.push(startWorkerGateway(ledger));
+  offs.push(startWorkerGateway(ledger, () => changed()));
   /** The reclaim record, once loaded below (the slot count reads it). */
   let reclaimedStore: ReclaimedWorkers | null = null;
   const daemon = (): DaemonClient | null => deps.getDaemonClient?.() ?? null;
@@ -987,13 +998,17 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => void {
   }));
   offs.push(() => nudger.dispose());
 
-  return () => {
+  // Settles once the last call counts are written.
+  return async () => {
+    const writes: Array<Promise<void>> = [];
     for (const off of offs.splice(0).reverse()) {
       try {
-        off();
+        const done = off();
+        if (done instanceof Promise) writes.push(done.catch(() => undefined));
       } catch {
         /* best effort */
       }
     }
+    await Promise.all(writes);
   };
 }

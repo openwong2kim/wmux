@@ -21,6 +21,11 @@ interface Options {
   /** Told once a tools/list reached the gateway (a bot worker's lease
    *  clock, main/connectors/workerGateway.ts). */
   onListTools?: () => void;
+  /** Asked before each tools/call goes upstream (a bot worker's Max calls
+   *  per task, main/connectors/workerGateway.ts): a refusal text, or the two
+   *  ends of an admitted call — `forwarded` once the call is sent, `release`
+   *  when it never was. Absent: every permitted call goes. */
+  admitCall?: () => { refusal: string } | { forwarded: () => void; release: () => void };
 }
 /** One explicitly selected HTTP connection. Credentials never enter CLI configuration. */
 export async function createTerminalGateway(options: Options): Promise<{ url: string; token: string; close: () => void }> {
@@ -118,8 +123,19 @@ export async function createTerminalGateway(options: Options): Promise<{ url: st
       });
       server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (!permits(request.params.name)) return { isError: true, content: [{ type: 'text', text: 'This tool is not permitted for this connection.' }] };
-        try { return await upstream((client, signal) => client.callTool(request.params, undefined, { signal, timeout: 60_000 })); }
+        const admitted = options.admitCall?.();
+        if (admitted && 'refusal' in admitted) return { isError: true, content: [{ type: 'text', text: admitted.refusal }] };
+        let sent = false;
+        try {
+          return await upstream((client, signal) => {
+            sent = true;
+            // Counted once sent: a call whose forward then fails stays counted (accepted over-count).
+            admitted?.forwarded();
+            return client.callTool(request.params, undefined, { signal, timeout: 60_000 });
+          });
+        }
         catch { return { isError: true, content: [{ type: 'text', text: 'Connector request failed. Check wmux before retrying; the operation may already have reached the service.' }] }; }
+        finally { if (!sent) admitted?.release(); }
       });
       await server.connect(transport);
       await transport.handleRequest(req, res, request);

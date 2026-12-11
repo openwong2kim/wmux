@@ -86,7 +86,7 @@ import { templateJob } from '../Settings/FactoryTab';
 import BotAvatar, { botHueIndex, botIdentityColor, noteRemovedBotHues } from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import { awaitsApproval, conversationCards, groupViewCards, livePlanIds, taskBubbles, conversationTurns, type BotTreeRow, type BotWorker, type Conversation, type RoomEntry } from './botsModel';
-import BotsWorkerTree, { TaskVerification, treeRowLabel } from './BotsWorkerTree';
+import BotsWorkerTree, { TaskConnectorCalls, TaskVerification, connectorCallsLabel, treeRowLabel } from './BotsWorkerTree';
 import { loadWholeThread } from './useBots';
 import { loadRoomActors } from '../../hooks/useRoomSync';
 import { useShallow } from 'zustand/react/shallow';
@@ -884,11 +884,12 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
   return (
     <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? 'waiting_slot' : resumable ? 'resumable' : 'done'}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full border-[1.5px] border-[var(--text-muted)]" />
-      <span className="min-w-0 flex-1 truncate text-[12px]">
+      <span className="min-w-0 flex-1 truncate text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
         <span className="text-[var(--text-main)]">{task.title}</span>
         <span className="text-[var(--text-muted)]">{` · ${error ?? taskRailState(task, t)}`}</span>
         {!waiting && <TaskVerification verification={task.verification} t={t} className="text-[var(--accent-yellow)]" prefix=" · " />}
         {!waiting && task.folder === 'kept_dirty' && <span data-bots-task-folder-kept className="text-[var(--text-muted)]">{` · ${t('botsPage.worker.folderKept')}`}</span>}
+        {!waiting && <TaskConnectorCalls calls={task.connectorCalls} t={t} className="text-[var(--text-muted)]" prefix=" · " />}
       </span>
       {!waiting && paneOpen && (
         <Button
