@@ -3336,7 +3336,7 @@ export const pl = {
   'settings.factory.connections.toolsListedHint': "Workery mogą wywoływać tylko wymienione narzędzia (po jednym w linii).",
   'settings.factory.connections.toolsBlockedHint': "Workery mogą wywoływać wszystkie narzędzia oprócz wymienionych (po jednym w linii).",
   'settings.factory.connections.maxCalls': "Maks. wywołań na zadanie",
-  'settings.factory.connections.maxCallsHint': "Wywołania tego połączenia przez workera bota w jednym zadaniu, liczone, gdy jest zalogowane. Zostaw puste, aby nie ograniczać.",
+  'settings.factory.connections.maxCallsHint': "Liczy wywołania przez to zalogowane połączenie, na zadanie. Zostaw puste, aby nie ograniczać.",
   'settings.factory.connections.maxCallsNone': "Bez limitu",
   'settings.factory.connections.scope': "Boty",
   'settings.factory.connections.scopeAll': "Wszystkie boty",

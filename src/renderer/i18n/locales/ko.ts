@@ -2785,7 +2785,7 @@ export const ko = {
   'settings.factory.connections.toolsListedHint': "워커는 적은 도구만 호출할 수 있습니다(한 줄에 하나).",
   'settings.factory.connections.toolsBlockedHint': "워커는 적은 도구를 뺀 모든 도구를 호출할 수 있습니다(한 줄에 하나).",
   'settings.factory.connections.maxCalls': "작업당 최대 호출 수",
-  'settings.factory.connections.maxCallsHint': "봇 워커가 작업 하나에서 이 연결을 호출하는 횟수입니다. 로그인된 연결에서 셉니다. 비워 두면 제한이 없습니다.",
+  'settings.factory.connections.maxCallsHint': "로그인된 이 연결을 거치는 호출을 작업마다 셉니다. 비워 두면 제한이 없습니다.",
   'settings.factory.connections.maxCallsNone': "제한 없음",
   'settings.factory.connections.scope': "봇",
   'settings.factory.connections.scopeAll': "모든 봇",

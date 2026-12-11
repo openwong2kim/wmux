@@ -3391,7 +3391,7 @@ export const en = {
   'settings.factory.connections.toolsListedHint': "Workers may call only the tools listed (one per line).",
   'settings.factory.connections.toolsBlockedHint': "Workers may call every tool except the ones listed (one per line).",
   'settings.factory.connections.maxCalls': "Max calls per task",
-  'settings.factory.connections.maxCallsHint': "A bot worker's calls to it in one task, counted while it is signed in. Leave empty for no limit.",
+  'settings.factory.connections.maxCallsHint': "Counts calls through this signed-in connection, per task. Leave empty for no limit.",
   'settings.factory.connections.maxCallsNone': "No limit",
   'settings.factory.connections.scope': "Bots",
   'settings.factory.connections.scopeAll': "All bots",

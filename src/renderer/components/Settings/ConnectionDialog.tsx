@@ -85,6 +85,14 @@ function formOf(d: ConnectorDraft, presetId: string): Form {
 
 const lines = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter(Boolean);
 
+/** A remote connection that sends no key: one that runs on a sign-in, so a
+ *  bot worker's calls go through wmux, which can count them. A key or an
+ *  Authorization or Cookie header means the worker calls the service
+ *  directly. Pure. */
+export function countsCalls(f: Pick<Form, 'kind' | 'keys' | 'headers'>): boolean {
+  return f.kind === 'remote' && !f.keys.some((k) => k.secret.trim()) && !lines(f.headers).some((l) => /^(authorization|cookie)\s*:/i.test(l));
+}
+
 /** The form as a draft for main (main validates it again). Pure. */
 export function draftOf(f: Form, id?: string): ConnectorDraft {
   const secrets: ConnectorSecret[] = f.keys.filter((k) => k.secret.trim()).map((k) => (f.kind === 'stdio'
@@ -102,7 +110,7 @@ export function draftOf(f: Form, id?: string): ConnectorDraft {
   const toolNames = [...new Set(f.tools.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
   // Empty is no limit; anything else goes as a number, and main refuses one
   // that is not a whole number in range.
-  const maxCalls = f.kind === 'remote' && f.maxCalls.trim() ? Number(f.maxCalls.trim()) : undefined;
+  const maxCalls = countsCalls(f) && f.maxCalls.trim() ? Number(f.maxCalls.trim()) : undefined;
   return {
     ...(id ? { id } : {}),
     name: f.name.trim(),
@@ -402,7 +410,7 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
               <textarea data-testid="connection-tools" aria-label={t('settings.factory.connections.tools')} rows={3} value={form.tools} spellCheck={false} onChange={(e) => set('tools', e.target.value)} onKeyDown={(e) => e.stopPropagation()} className={area} />
             </div>
           </Field>
-          {form.kind === 'remote' && (
+          {countsCalls(form) && (
             <Field label={t('settings.factory.connections.maxCalls')} description={t('settings.factory.connections.maxCallsHint')} layout="stacked">
               <div className="w-[120px]">
                 <Input

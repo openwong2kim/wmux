@@ -3508,7 +3508,7 @@ export const zh = {
   'settings.factory.connections.toolsListedHint': "worker 只能调用列出的工具（每行一个）。",
   'settings.factory.connections.toolsBlockedHint': "worker 可以调用除列出工具以外的所有工具（每行一个）。",
   'settings.factory.connections.maxCalls': "每个任务的最大调用次数",
-  'settings.factory.connections.maxCallsHint': "bot worker 在一个任务中调用此连接的次数，在已登录时计数。留空表示不限制。",
+  'settings.factory.connections.maxCallsHint': "按任务统计经由此已登录连接的调用次数。留空表示不限制。",
   'settings.factory.connections.maxCallsNone': "不限制",
   'settings.factory.connections.scope': "机器人",
   'settings.factory.connections.scopeAll': "所有机器人",
