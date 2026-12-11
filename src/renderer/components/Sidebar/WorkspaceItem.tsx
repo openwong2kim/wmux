@@ -54,7 +54,7 @@ import { WORKSPACE_COLOR_IDS, WORKSPACE_COLOR_HEX, workspaceColorHex, workspaceC
 import { WORKSPACE_SNOOZE_PRESETS, workspaceSnoozeUntil } from '../../../shared/workspaceSettle';
 import WorkspaceGroupSubmenu from './WorkspaceGroupSubmenu';
 import { claimRowDrop, workspaceDropMovesRow, workspaceListPart, workspacePartGroupId } from './workspaceGroupRows';
-import { endWorkspaceDrag } from './workspaceFilingDrop';
+import { drawnInSettleGroup, endWorkspaceDrag } from './workspaceFilingDrop';
 import { fileable } from '../../stores/slices/workspaceGroupSlice';
 import { sendWorkspaceSettleCommand } from '../../hooks/useWorkspaceSettleBridge';
 import { isOurHandoffDrag, takeHandoffDrop } from '../Git/handoffDrag';
@@ -1038,7 +1038,7 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
     const toPart = workspaceListPart(workspaceId, opts);
     if (!workspaceDropMovesRow(fromPart, toPart)) return null;
     const file = fromPart !== toPart && fromPart !== 'pinned' && toPart !== 'pinned';
-    if (file && !fileable(st, fromId)) return null;
+    if (file && (!fileable(st, fromId) || drawnInSettleGroup(st, fromId) || drawnInSettleGroup(st, workspaceId))) return null;
     return { fromId, file, groupId: workspacePartGroupId(toPart) };
   };
 

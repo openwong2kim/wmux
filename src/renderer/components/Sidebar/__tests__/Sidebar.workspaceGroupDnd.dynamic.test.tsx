@@ -11,6 +11,7 @@ import { EMPTY_FILTER } from '../workspaceFilter';
 import { useStore } from '../../../stores';
 import type { Pane, Workspace } from '../../../../shared/types';
 import type { WorkspaceGroup } from '../../../../shared/workspaceGroups';
+import type { WorkspaceSettleMap } from '../../../../shared/workspaceSettle';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,7 +25,7 @@ function ws(id: string, groupId?: string): Workspace {
 // Every filing call, on top of the real action.
 let filed: [string, string | undefined][] = [];
 const realMove = useStore.getState().moveWorkspaceToGroup;
-function seed(opts: { groups: WorkspaceGroup[]; members?: Record<string, string>; pinned?: string[] }) {
+function seed(opts: { groups: WorkspaceGroup[]; members?: Record<string, string>; pinned?: string[]; settle?: WorkspaceSettleMap }) {
   filed = [];
   act(() => useStore.setState({
     workspaces: ['a', 'b', 'c', 'd'].map((id) => ws(id, opts.members?.[id])),
@@ -41,7 +42,7 @@ function seed(opts: { groups: WorkspaceGroup[]; members?: Record<string, string>
     missionByPaneGroup: {},
     fanoutLineage: {},
     fanoutSpawnOwner: {},
-    workspaceSettle: { states: {}, idleDays: 3, hqWorkspaceId: null },
+    workspaceSettle: { states: opts.settle ?? {}, idleDays: 3, hqWorkspaceId: null },
     workspaceSettleGroupsOpen: {},
     draggedWorkspaceIndex: null,
     draggedWorkspaceId: null,
@@ -192,8 +193,7 @@ describe('Sidebar workspace groups — drag to file (#3273)', () => {
     fireDrag(row('c'), 'dragstart');
     fireDrag(head('g1'), 'dragover');
     expect(head('g1').className).toContain('is-drop');
-    fireDrag(row('b'), 'dragstart');
-    fireDrag(row('b'), 'dragend');
+    fireDrag(row('c'), 'dragend');
     expect(head('g1').className).not.toContain('is-drop');
     expect(useStore.getState().draggedWorkspaceId).toBeNull();
     expect(filed).toEqual([]);
@@ -229,6 +229,28 @@ describe('Sidebar workspace groups — drag to file (#3273)', () => {
     expect(filed).toEqual([]);
     expect(JSON.stringify(useStore.getState().workspaces)).toBe(before);
     expect(useStore.getState().sidebarPinnedIds).toEqual(['d']);
+  });
+
+  it('never files to or from a settled row, which is drawn away from its group', () => {
+    seed({ groups: [{ id: 'g1', name: 'Client A' }], members: { b: 'g1' }, settle: { b: { settled: { at: 1, reason: 'manual' } } } });
+    act(() => useStore.setState({ workspaceSettleGroupsOpen: { settled: true } } as never));
+    act(() => root.render(<Sidebar />));
+    expect(row('b').closest('[data-workspace-settle-group]')).not.toBeNull();
+    // An ungrouped row onto the settled row: no line, no filing.
+    fireDrag(row('a'), 'dragstart');
+    fireDrag(row('b'), 'dragover');
+    expect(lineShown()).toBe(false);
+    fireDrag(row('b'), 'drop');
+    fireDrag(row('a'), 'dragend');
+    expect(groupOf('a')).toBeUndefined();
+    // The settled row onto the ungrouped area: not offered.
+    fireDrag(row('b'), 'dragstart');
+    fireDrag(ungrouped(), 'dragover');
+    expect(ungrouped().className).not.toContain('is-drop');
+    fireDrag(ungrouped(), 'drop');
+    fireDrag(row('b'), 'dragend');
+    expect(groupOf('b')).toBe('g1');
+    expect(filed).toEqual([]);
   });
 
   it('Manual reorder inside a group still works and keeps the row in its group', () => {

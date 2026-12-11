@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
 import { useStore } from '../../stores';
 import { fileable } from '../../stores/slices/workspaceGroupSlice';
 import { rowClaimedDrop, workspaceFilingDrop, workspaceListPart } from './workspaceGroupRows';
+import { workspaceSettleGroupOf } from './workspaceSettleGroups';
+import type { StoreState } from '../../stores';
 
 /**
  * End the list's drag after a drop that files the row. Filing moves the row
@@ -18,6 +20,14 @@ export function endWorkspaceDrag(): void {
   const st = useStore.getState();
   st.setDraggedWorkspaceIndex(null);
   st.setTerminalTextDropDragActive(false);
+}
+
+/**
+ * A snoozed or settled row is drawn in its Snoozed / Settled group, away from
+ * any group it is filed in: filing it, or beside it, would show no move.
+ */
+export function drawnInSettleGroup(st: StoreState, id: string): boolean {
+  return workspaceSettleGroupOf(st.workspaceSettle.states[id], Date.now()) !== null;
 }
 
 /** Drop handlers filing the dragged row into `groupId`, or out of any group (undefined). */
@@ -39,7 +49,7 @@ export function useWorkspaceFilingDrop(groupId: string | undefined) {
   const source = (): string | null => {
     const st = useStore.getState();
     const id = st.draggedWorkspaceId;
-    if (id === null || !fileable(st, id)) return null;
+    if (id === null || !fileable(st, id) || drawnInSettleGroup(st, id)) return null;
     const part = workspaceListPart(id, {
       pinned: st.sidebarPinnedIds,
       groupOf: (wid) => st.workspaces.find((w) => w.id === wid)?.groupId,
