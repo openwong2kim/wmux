@@ -69,10 +69,10 @@ describe('ancestorChainWindows: native helper first, PowerShell after', () => {
 
   it('keeps what a timed-out helper printed and does not start PowerShell', () => {
     const { calls, run } = runner(() => { throw fail('ETIMEDOUT', 'Lnode wmux-codex-notify.mjs\r\n'); });
-    let thrown: any;
-    try { ancestorChainWindows(1234, 900, run, () => true); } catch (error) { thrown = error; }
+    let thrown: { code?: string; chain?: unknown } | undefined;
+    try { ancestorChainWindows(1234, 900, run, () => true); } catch (error) { thrown = error as typeof thrown; }
     expect(thrown?.code).toBe('ETIMEDOUT');
-    expect(thrown.chain).toEqual([['node', 'wmux-codex-notify.mjs']]);
+    expect(thrown?.chain).toEqual([['node', 'wmux-codex-notify.mjs']]);
     expect(calls).toHaveLength(1);
   });
 });
