@@ -1,6 +1,6 @@
 // The pipe transport answers the launcher's requests with the CDP command
 // each /json route stands for, in the shape the launcher reads from the port.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CdpPipeMux } from '../CdpPipeMux';
 import { PIPE_ENDPOINT, pipeTransport } from '../ChromeTransport';
 import { FakeBrowser } from './fakePipeBrowser';
@@ -65,5 +65,49 @@ describe('pipeTransport', () => {
     stop.abort();
     await expect(transport.listTargets(stop.signal)).rejects.toThrow('ChromeLauncher: Target.getTargets aborted');
     mux.close();
+  });
+
+  describe('the pipe connection\'s own timeout', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    /** AbortSignal.timeout on the fake clock, like the connection's own timer. */
+    const fakeClock = () => {
+      vi.useFakeTimers();
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        const c = new AbortController();
+        setTimeout(() => c.abort(), ms);
+        return c.signal;
+      });
+    };
+
+    // A cold Chrome answers its first page list only once its first window is
+    // up: the caller's longer bound is the one that holds, not a 10 s cap.
+    it('a request answered after 10 s is still answered when its signal allows it', async () => {
+      fakeClock();
+      const { browser, mux, transport } = setup();
+      browser.holdReplies.add('Target.getTargets');
+      const listed = transport.listTargets(AbortSignal.timeout(25_000));
+      let failed: unknown = null;
+      listed.catch((err: unknown) => { failed = err; });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(failed).toBeNull();
+      browser.releaseHeld();
+      await expect(listed).resolves.toBeInstanceOf(Array);
+      mux.close();
+    });
+
+    it('a request with no signal still times out at the pipe\'s usual bound', async () => {
+      fakeClock();
+      const { browser, mux, transport } = setup();
+      browser.holdReplies.add('Target.getTargets');
+      const listed = transport.listTargets();
+      const settled = expect(listed).rejects.toThrow('ChromeLauncher: Target.getTargets timed out');
+      await vi.advanceTimersByTimeAsync(10_001);
+      await settled;
+      mux.close();
+    });
   });
 });
