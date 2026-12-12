@@ -245,6 +245,16 @@ export function loadFanoutDepth(dir?: string): number {
   return loadPolicy(dir).fanoutDepth;
 }
 
+/**
+ * The depth a fan-out task on this PC is held to: 1 for now, whatever the
+ * setting says, until its tasks can fan out end to end (#3021: lineage, reply
+ * routing, the parent's branch). Only the fan-out check reads it; remote
+ * starts and Settings keep reading the setting itself (loadFanoutDepth).
+ */
+export function effectiveFanoutDepth(): number {
+  return 1;
+}
+
 /** Persist the depth, clamped to its bounds. Only a finite number writes;
  *  returns the value now in force. */
 export async function setFanoutDepth(value: unknown, dir?: string): Promise<number> {

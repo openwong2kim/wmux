@@ -68,6 +68,23 @@ function savedRoleBindings(): OrchestratorRoleBindings {
   }
 }
 
+/**
+ * The fan-out settings (worker mode, approval, caps, depth, retention, fence,
+ * folders, account pool, owner answers, presets, custom agents) are changed
+ * from Settings in the main window only: any other sender is refused before
+ * the setter runs.
+ */
+export const MAIN_WINDOW_ONLY_ERROR = 'the fan-out settings can be changed only from the main window';
+export function mainWindowOnly<A extends unknown[], R>(
+  getWindow: (() => BrowserWindow | null) | undefined,
+  set: (event: Electron.IpcMainInvokeEvent, ...args: A) => Promise<R>,
+): (event: Electron.IpcMainInvokeEvent, ...args: A) => Promise<R> {
+  return async (event, ...args) => {
+    if (!isMainWindowSender(event, getWindow?.() ?? null)) throw new Error(MAIN_WINDOW_ONLY_ERROR);
+    return set(event, ...args);
+  };
+}
+
 /** Settings' SET of the task supervisor: answered for the main window only. */
 export async function setTaskSupervisorFromIpc(
   event: { sender?: unknown; senderFrame?: unknown },
@@ -124,9 +141,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_WORKER_MODE_SET);
   ipcMain.handle(
     IPC.FANOUT_WORKER_MODE_SET,
-    wrapHandler(IPC.FANOUT_WORKER_MODE_SET, async (_event: Electron.IpcMainInvokeEvent, mode: unknown) =>
+    wrapHandler(IPC.FANOUT_WORKER_MODE_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, mode: unknown) =>
       setFanoutWorkerPermissionMode(mode),
-    ),
+    )),
   );
 
   ipcMain.removeHandler(IPC.FANOUT_REQUIRE_APPROVAL_GET);
@@ -137,9 +154,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_REQUIRE_APPROVAL_SET);
   ipcMain.handle(
     IPC.FANOUT_REQUIRE_APPROVAL_SET,
-    wrapHandler(IPC.FANOUT_REQUIRE_APPROVAL_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_REQUIRE_APPROVAL_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutRequireApproval(value),
-    ),
+    )),
   );
 
   // The fan-out caps (fanoutGuards.ts). Written only here, so an agent on the
@@ -152,9 +169,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_LIVE_CAP_SET);
   ipcMain.handle(
     IPC.FANOUT_LIVE_CAP_SET,
-    wrapHandler(IPC.FANOUT_LIVE_CAP_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_LIVE_CAP_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutLiveTaskCap(value),
-    ),
+    )),
   );
   // A2A task retention (a2aTaskRetention.ts): written only here, like the caps.
   ipcMain.removeHandler(IPC.A2A_TASK_RETENTION_GET);
@@ -165,9 +182,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.A2A_TASK_RETENTION_SET);
   ipcMain.handle(
     IPC.A2A_TASK_RETENTION_SET,
-    wrapHandler(IPC.A2A_TASK_RETENTION_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.A2A_TASK_RETENTION_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setA2aTaskRetentionDays(value),
-    ),
+    )),
   );
   // The task supervisor workspace (a2a/taskSupervisorGrant.ts): set from Settings
   // only; resolves once the daemon has acknowledged it.
@@ -196,9 +213,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_HOURLY_CAP_SET);
   ipcMain.handle(
     IPC.FANOUT_HOURLY_CAP_SET,
-    wrapHandler(IPC.FANOUT_HOURLY_CAP_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_HOURLY_CAP_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutHourlyTaskCap(value),
-    ),
+    )),
   );
   // Tasks per call and depth: written only here too.
   ipcMain.removeHandler(IPC.FANOUT_TASKS_PER_CALL_GET);
@@ -209,9 +226,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_TASKS_PER_CALL_SET);
   ipcMain.handle(
     IPC.FANOUT_TASKS_PER_CALL_SET,
-    wrapHandler(IPC.FANOUT_TASKS_PER_CALL_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_TASKS_PER_CALL_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutTasksPerCall(value),
-    ),
+    )),
   );
   ipcMain.removeHandler(IPC.FANOUT_DEPTH_GET);
   ipcMain.handle(
@@ -221,9 +238,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_DEPTH_SET);
   ipcMain.handle(
     IPC.FANOUT_DEPTH_SET,
-    wrapHandler(IPC.FANOUT_DEPTH_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_DEPTH_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutDepth(value),
-    ),
+    )),
   );
 
   // The worker fence's off switch, per workspace (workerFencePolicy.ts).
@@ -236,9 +253,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.WORKER_FENCE_OFF_SET);
   ipcMain.handle(
     IPC.WORKER_FENCE_OFF_SET,
-    wrapHandler(IPC.WORKER_FENCE_OFF_SET, async (_event: Electron.IpcMainInvokeEvent, workspaceId: unknown, off: unknown) =>
+    wrapHandler(IPC.WORKER_FENCE_OFF_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, workspaceId: unknown, off: unknown) =>
       setWorkerFenceOff(workspaceId, off),
-    ),
+    )),
   );
 
   ipcMain.removeHandler(IPC.FANOUT_TRUST_AGY_FOLDERS_GET);
@@ -249,9 +266,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_TRUST_AGY_FOLDERS_SET);
   ipcMain.handle(
     IPC.FANOUT_TRUST_AGY_FOLDERS_SET,
-    wrapHandler(IPC.FANOUT_TRUST_AGY_FOLDERS_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_TRUST_AGY_FOLDERS_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutTrustAgyFolders(value),
-    ),
+    )),
   );
 
   ipcMain.removeHandler(IPC.FANOUT_ACCOUNT_POOL_GET);
@@ -262,9 +279,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_ACCOUNT_POOL_SET);
   ipcMain.handle(
     IPC.FANOUT_ACCOUNT_POOL_SET,
-    wrapHandler(IPC.FANOUT_ACCOUNT_POOL_SET, async (_event: Electron.IpcMainInvokeEvent, patch: unknown) =>
+    wrapHandler(IPC.FANOUT_ACCOUNT_POOL_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, patch: unknown) =>
       setFanoutAccountPoolSettings(patch),
-    ),
+    )),
   );
 
   ipcMain.removeHandler(IPC.FANOUT_OWNER_ANSWERS_GET);
@@ -275,9 +292,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_OWNER_ANSWERS_SET);
   ipcMain.handle(
     IPC.FANOUT_OWNER_ANSWERS_SET,
-    wrapHandler(IPC.FANOUT_OWNER_ANSWERS_SET, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+    wrapHandler(IPC.FANOUT_OWNER_ANSWERS_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutOwnerAnswers(value),
-    ),
+    )),
   );
 
   // Fan-out presets (Settings → Agents). Main owns them — see fanoutPresets.ts.
@@ -289,9 +306,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_PRESETS_SET);
   ipcMain.handle(
     IPC.FANOUT_PRESETS_SET,
-    wrapHandler(IPC.FANOUT_PRESETS_SET, async (_event: Electron.IpcMainInvokeEvent, presets: unknown) =>
+    wrapHandler(IPC.FANOUT_PRESETS_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, presets: unknown) =>
       saveFanoutPresets(presets),
-    ),
+    )),
   );
 
   // Custom agents (Settings → Roles & fan-out). Main owns them, and only this
@@ -304,9 +321,9 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_SET);
   ipcMain.handle(
     IPC.FANOUT_CUSTOM_AGENTS_SET,
-    wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_SET, async (_event: Electron.IpcMainInvokeEvent, agents: unknown) =>
+    wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, agents: unknown) =>
       saveCustomAgents(agents, customAgentUsers(savedRoleBindings())),
-    ),
+    )),
   );
 
   ipcMain.removeHandler(IPC.FANOUT_START);

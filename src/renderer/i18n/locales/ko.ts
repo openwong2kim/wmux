@@ -3463,7 +3463,7 @@ export const ko = {
   'settings.fanoutTasksPerCall': "fan-out당 작업 수",
   'settings.fanoutTasksPerCallDesc': "한 번의 fan-out이 시작할 수 있는 작업 수입니다(1–64, 기본 8). 이보다 많으면 거부됩니다.",
   'settings.fanoutDepth': "fan-out 깊이",
-  'settings.fanoutDepthDesc': "fan-out이 몇 단계까지 이어질 수 있는지입니다(1–3, 기본 1). 1이면 fan-out 작업이나 다른 PC가 시작한 에이전트는 더 시작할 수 없습니다.",
+  'settings.fanoutDepthDesc': "fan-out이 몇 단계까지 이어질 수 있는지입니다(1–3, 기본 1). 1이면 다른 PC가 시작한 에이전트는 더 시작할 수 없습니다. 이 PC의 fan-out 작업은 이 값과 상관없이 아직 작업을 더 시작할 수 없습니다.",
   'settings.fanoutTrustAgyFolders': 'agy fan-out 작업 폴더 자동 신뢰',
   'settings.workerFence': '이 워크스페이스의 봇 워커 울타리',
   'settings.workerFenceDesc': '기본 켜짐. 무인 봇 워커(Bypass·Auto 모드)는 작업 폴더와 자기 임시 폴더 안에만 쓰고, 지정된 자격 증명 파일을 읽지 못하며, 이 컴퓨터에 OS 샌드박스가 있으면 명령을 그 안에서 실행합니다. 끄면 이 워크스페이스에서 이후 시작하는 워커는 울타리 없이 실행되고, 그 창에 그렇게 표시됩니다. 울타리 안에서 시작한 워커는 계속 울타리 안에 있습니다.',

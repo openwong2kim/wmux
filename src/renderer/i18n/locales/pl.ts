@@ -4031,7 +4031,7 @@ export const pl = {
   'settings.fanoutTasksPerCall': "Zadania na fan-out",
   'settings.fanoutTasksPerCallDesc': "Ile zadań może uruchomić jeden fan-out (1–64, domyślnie 8). Fan-out z większą liczbą jest odrzucany.",
   'settings.fanoutDepth': "Głębokość fan-out",
-  'settings.fanoutDepthDesc': "Na ile poziomów w głąb może sięgać fan-out (1–3, domyślnie 1). Przy 1 zadanie fan-out ani agent uruchomiony przez inny komputer nie może uruchomić kolejnych.",
+  'settings.fanoutDepthDesc': "Na ile poziomów w głąb może sięgać fan-out (1–3, domyślnie 1). Przy 1 agent uruchomiony przez inny komputer nie może uruchomić kolejnych. Zadanie fan-out na tym komputerze nie może jeszcze uruchamiać kolejnych zadań, niezależnie od tego ustawienia.",
   'settings.fanoutTrustAgyFolders': 'Automatycznie ufaj folderom zadań fan-out agy',
   'settings.workerFence': 'Ogrodzenie botów-pracowników w tym obszarze roboczym',
   'settings.workerFenceDesc': 'Domyślnie włączone. Pracownik bota działający bez nadzoru (tryb Bypass lub Auto) zapisuje tylko w folderze zadania i własnym folderze tymczasowym, nie czyta wskazanych plików z danymi logowania, a polecenia uruchamia w piaskownicy systemu, jeśli ten komputer ją ma. Wyłączone: pracownicy uruchomieni od teraz w tym obszarze działają bez ogrodzenia, a ich panel to pokazuje. Pracownik uruchomiony w ogrodzeniu w nim pozostaje.',

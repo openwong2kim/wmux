@@ -47,7 +47,7 @@ import { registerFanOutRpc, FANOUT_WIRE_AGENT_CMD, FANOUT_IDEMPOTENCY_KEY_MAX_BY
 import type { FanOutRequest, FanOutResult, FanOutService, FanOutStatus } from '../../../worktask/FanOutService';
 import type { RpcRouter } from '../../RpcRouter';
 import { FanOutGuards, setDormantRefresh, setFanOutGuardsForTests } from '../../../worktask/fanoutGuards';
-import { getFanoutWorkerPolicyPath, setFanoutDepth, setFanoutTasksPerCall } from '../../../worktask/fanoutWorkerPolicy';
+import { getFanoutWorkerPolicyPath, loadFanoutDepth, setFanoutDepth, setFanoutTasksPerCall } from '../../../worktask/fanoutWorkerPolicy';
 import { setHolderSource } from '../../../factory/workerHolders';
 import type { LedgerEntry } from '../../../../shared/ledger';
 import type { FanoutPreset } from '../../../../shared/fanoutPreset';
@@ -170,6 +170,8 @@ function setup(opts?: {
   guards?: FanOutGuards;
   /** Main's approval switch. Defaults to on, so the dialog tests stay dialog tests. */
   requireApproval?: boolean;
+  /** The depth the fan-out check allows. Defaults to the handler's own (1 for now). */
+  fanoutDepth?: () => number;
   /** Operator presets. Defaults to none. */
   presets?: FanoutPreset[];
   /** A fan-out to another PC: its daemon side and the caller's pane. */
@@ -318,6 +320,7 @@ function setup(opts?: {
     guards,
     workerPermissionMode: opts?.workerMode ?? (() => 'auto'),
     requireApproval: () => opts?.requireApproval ?? true,
+    ...(opts?.fanoutDepth ? { fanoutDepth: opts.fanoutDepth } : {}),
     presets: () => opts?.presets ?? [],
     platform: opts?.platform,
     getDaemonClient: opts?.daemon
@@ -1566,26 +1569,40 @@ describe('task.fanout.start — depth-1', () => {
     expect(errorOf(res).code).toBe('NOT_AUTHORIZED');
   });
 
-  it('with the depth setting at 2, a task fans out and its own task does not', async () => {
+  it('held to the setting (once nested fan-out is on): at 2, a task fans out and its own task does not', async () => {
     await setFanoutDepth(2);
     const g = guardsIn(tmp());
     g.markTask(CALLER_WS, 'ws-brain');
-    const h = setup({ guards: g });
+    const h = setup({ guards: g, fanoutDepth: loadFanoutDepth });
     expect(await h.call(goodParams())).toMatchObject({ ok: true, status: 'accepted' });
     const g2 = guardsIn(tmp());
     g2.markTask('ws-brain', 'ws-root');
     g2.markTask(CALLER_WS, 'ws-brain');
-    const h2 = setup({ guards: g2 });
+    const h2 = setup({ guards: g2, fanoutDepth: loadFanoutDepth });
     const err = errorOf(await h2.call(goodParams({ idempotencyKey: 'depth-2b' })));
     expect(err.code).toBe('NOT_AUTHORIZED');
     expect(err.message).toMatch(/2 levels deep .*may go 2 levels deep \(Settings › Roles & fan-out\)/);
+  });
+
+  it('a fan-out task stays at one level whatever the depth setting says, for now', async () => {
+    await setFanoutDepth(3);
+    const g = guardsIn(tmp());
+    g.markTask(CALLER_WS, 'ws-brain');
+    const h = setup({ guards: g });
+    const err = errorOf(await h.call(goodParams({ idempotencyKey: 'clamped' })));
+    expect(err.code).toBe('NOT_AUTHORIZED');
+    expect(err.message).toMatch(/one level deep/);
+    expect(h.start).not.toHaveBeenCalled();
+    // A workspace no task started still fans out.
+    const free = setup({ guards: guardsIn(tmp()) });
+    expect(await free.call(goodParams({ idempotencyKey: 'root' }))).toMatchObject({ ok: true, status: 'accepted' });
   });
 
   it('a fan-out started while depth 2 was allowed is still polled and cancelled after the setting drops to 1; a new one is refused', async () => {
     await setFanoutDepth(2);
     const g = guardsIn(tmp());
     g.markTask(CALLER_WS, 'ws-brain');
-    const h = setup({ guards: g });
+    const h = setup({ guards: g, fanoutDepth: loadFanoutDepth });
     expect(await h.call(goodParams({ idempotencyKey: 'k-wait' }))).toMatchObject({ ok: true, status: 'accepted' });
     await h.flush();
     await setFanoutDepth(1);
