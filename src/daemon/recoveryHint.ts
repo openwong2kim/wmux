@@ -2,6 +2,7 @@ import { agentDisplayToSlug, type AgentSlug } from '../shared/agentIdentity';
 import type { ResumeBinding } from '../shared/agentResume';
 import { isWslShell } from '../shared/wslTarget';
 import { screenShowsActiveDialog, screenShowsAgentDialog } from './transcript/chatScreenGate';
+import { isCodexClosingRule } from './transcript/deliverChatPrompt';
 import { transcriptTurnState } from './transcript/chatAgentStatus';
 import { fileTranscriptProvider } from './transcript/providers';
 import { readTranscriptPage } from './transcript/readTail';
@@ -194,10 +195,12 @@ const COMPOSER_AT_BOTTOM = {
     return CLAUDE_RULE_ROW.test(rows[prompt.at - 1].trim()) && close >= 0
       && prompt.below.every((row, i) => i === close || /^\s/.test(row));
   },
-  // The prompt row over its footer, and only indented rows under it.
+  // The prompt row over its footer, and only indented rows under it, but for
+  // the rule 0.177 draws right under the prompt row (the one over it, again).
   codex: (rows: readonly string[]): boolean => {
     const prompt = lastPromptRow(rows, /^\s*›(?:\s|$)/);
-    return !!prompt && prompt.below.some((row) => CODEX_FOOTER_ROW.test(row)) && prompt.below.every((row) => /^\s/.test(row));
+    return !!prompt && prompt.below.some((row) => CODEX_FOOTER_ROW.test(row))
+      && prompt.below.every((row, i) => /^\s/.test(row) || (i === 0 && isCodexClosingRule(row, rows[prompt.at - 1])));
   },
 } satisfies Partial<Record<AgentSlug, (rows: readonly string[]) => boolean>>;
 

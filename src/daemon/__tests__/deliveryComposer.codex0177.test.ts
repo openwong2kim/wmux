@@ -60,4 +60,14 @@ describe('Codex 0.177 composer, from a recorded frame', () => {
     const typed = `${CODEX_0177_EMPTY_COMPOSER}\x1b[28;3H\x1b[0m\x1b[Kfix the build`;
     expect(codexComposerEmpty(chatScreenRowsOf((await screen(typed)).rows))).toBe(false);
   });
+
+  it('on Codex 0.156–0.163, which draws no rule, a paste or draft line of ─ is still the box\'s text', () => {
+    const footer = '  gpt-5 medium · ~/project';
+    const hint = '  ? for shortcuts';
+    const dashes = '─'.repeat(20);
+    const pasted = deliveryFrameOf([{ text: '› hello' }, { text: `  ${dashes}` }, { text: footer }, { text: hint }], 0);
+    expect(frameShowsPaste(pasted, { probe: 'hello', text: `hello\n${dashes}` })).toBe(true);
+    const draft = deliveryFrameOf([{ text: '›' }, { text: `  ${dashes}` }, { text: footer }, { text: hint }], 0);
+    expect(readComposer(draft, 'codex', 'paste').verdict).toBe('busy');
+  });
 });
