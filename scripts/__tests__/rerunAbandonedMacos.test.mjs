@@ -14,7 +14,7 @@ const text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
 const doc = YAML.parse(text);
 const script = doc.jobs.rerun.steps[0].run;
 const source = script.slice(script.indexOf('// decide:start'), script.indexOf('// decide:end'));
-const { decide, superseded } = new Function(`${source}\nreturn { decide, superseded };`)();
+const { decide, superseded, newestFrom } = new Function(`${source}\nreturn { decide, superseded, newestFrom };`)();
 
 const step = (status = 'completed', conclusion = 'success') => ({ name: 'step', status, conclusion });
 const job = (name, conclusion, steps = [step()]) => ({ name, status: 'completed', conclusion, steps });
@@ -96,6 +96,21 @@ describe('superseded', () => {
   });
 });
 
+describe('newestFrom', () => {
+  const run = (id, repo) => ({ id, head_repository: { full_name: repo } });
+
+  it('skips newer runs from a fork branch of the same name', () => {
+    const runs = [run(3, 'someone/wmux'), run(2, 'openwong2kim/wmux'), run(1, 'openwong2kim/wmux')];
+    expect(newestFrom(runs, 'openwong2kim/wmux').id).toBe(2);
+    expect(newestFrom(runs, 'someone/wmux').id).toBe(3);
+  });
+
+  it('finds nothing when the page has no run from that repository, so the next page is read', () => {
+    expect(newestFrom([run(3, 'someone/wmux')], 'openwong2kim/wmux')).toBeUndefined();
+    expect(newestFrom([], 'openwong2kim/wmux')).toBeUndefined();
+  });
+});
+
 describe('the workflow', () => {
   it('runs after CI, the Cross-Platform Baseline or Native hooks completes, on a failed first or second attempt', () => {
     expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline', 'Native hooks'], types: ['completed'] } });
@@ -123,6 +138,8 @@ describe('the workflow', () => {
     const before = script.indexOf('rerun-failed-jobs');
     expect(script.indexOf('superseded(now, newest)')).toBeGreaterThan(0);
     expect(script.indexOf('superseded(now, newest)')).toBeLessThan(before);
+    expect(script.indexOf('newestFrom(runs, repo)')).toBeGreaterThan(0);
+    expect(script.indexOf('newestFrom(runs, repo)')).toBeLessThan(script.indexOf('superseded(now, newest)'));
     const refused = script.slice(before);
     expect(refused).toContain('catch (err)');
     expect(refused).toContain('if (after.run_attempt === attempt) throw err;');

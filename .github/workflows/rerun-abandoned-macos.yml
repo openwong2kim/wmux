@@ -14,7 +14,8 @@ name: Rerun abandoned macOS core
 # run lost its macOS runner again and stayed red on main.
 #
 # A pull request's run is rerun only while it is still the newest run of its
-# workflow on that branch: all three workflows cancel a pull request's
+# workflow on that branch from the same head repository (a fork can have a
+# branch of the same name): all three workflows cancel a pull request's
 # in-progress run when a newer one starts, so rerunning a superseded run would
 # cancel the run of the newer commit. A push run (main) is rerun regardless,
 # since each commit there has a group of its own.
@@ -81,6 +82,10 @@ jobs:
           function superseded(run, newest) {
             return run.event !== 'push' && newest != null && newest.id !== run.id;
           }
+          /** The first (newest) run in a newest-first page that comes from the given head repository. */
+          function newestFrom(runs, repo) {
+            return runs.find((r) => r.head_repository?.full_name === repo);
+          }
           // decide:end
           const api = async (path, init = {}) => {
             const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
@@ -109,9 +114,18 @@ jobs:
             // attempt, so it is sent only while the run is still on the
             // attempt that was judged.
             const now = await api(`/actions/runs/${runId}`);
+            // Forks can push branches of the same name, so the newest run is
+            // the newest from this run's own head repository. The run itself
+            // is on one of these pages, so the search ends there at the latest.
             const branch = encodeURIComponent(now.head_branch ?? '');
-            const latest = await api(`/actions/workflows/${now.workflow_id}/runs?branch=${branch}&event=${now.event}&per_page=1`);
-            const newest = latest.workflow_runs?.[0];
+            const repo = now.head_repository?.full_name;
+            let newest;
+            for (let page = 1; page <= 10 && newest == null; page += 1) {
+              const body = await api(`/actions/workflows/${now.workflow_id}/runs?branch=${branch}&event=${now.event}&per_page=30&page=${page}`);
+              const runs = body.workflow_runs ?? [];
+              newest = newestFrom(runs, repo);
+              if (runs.length < 30) break;
+            }
             if (now.run_attempt !== attempt || now.status !== 'completed') {
               console.log(`run ${runId} is now on attempt ${now.run_attempt} (${now.status}): no rerun`);
             } else if (superseded(now, newest)) {
