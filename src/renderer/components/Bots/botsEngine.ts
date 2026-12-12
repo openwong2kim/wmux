@@ -7,6 +7,7 @@
 // cannot. A build whose preload has neither answers "unknown" here, which
 // never blocks Start: the bot's own first turn then says what is wrong.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isValidWslDistroName } from '../../../shared/wslDistro';
 
 export type EngineNotReadyReason = 'claude-not-installed' | 'claude-not-logged-in' | 'claude-unusable' | 'unknown';
 
@@ -14,6 +15,8 @@ export interface EngineReadiness {
   ready: boolean;
   reason?: EngineNotReadyReason;
   message?: string;
+  /** Not installed here, but found in this WSL distro (Windows). */
+  wslClaudeDistro?: string;
 }
 
 export interface EnginePort {
@@ -38,7 +41,8 @@ export function readReadiness(raw: unknown): EngineReadiness {
   if (r.ready === true) return { ready: true };
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as EngineNotReadyReason) : 'unknown';
   const message = typeof r.message === 'string' && r.message.trim() ? r.message.trim().slice(0, 300) : undefined;
-  return { ready: false, reason, ...(message ? { message } : {}) };
+  const wsl = reason === 'claude-not-installed' && typeof r.wslClaudeDistro === 'string' && isValidWslDistroName(r.wslClaudeDistro) ? r.wslClaudeDistro : undefined;
+  return { ready: false, reason, ...(message ? { message } : {}), ...(wsl ? { wslClaudeDistro: wsl } : {}) };
 }
 
 /** The preload's engine verbs, when this build has them. */

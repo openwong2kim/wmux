@@ -11,6 +11,23 @@ describe('engineReadiness', () => {
     expect(credential).not.toHaveBeenCalled();
   });
 
+  it('not installed natively: names the WSL distro where claude was found', async () => {
+    const wslClaude = vi.fn(async () => 'Ubuntu');
+    expect(await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude }))
+      .toMatchObject({ ready: false, reason: 'claude-not-installed', wslClaudeDistro: 'Ubuntu' });
+  });
+
+  it('the WSL probe adds nothing when it finds no claude or fails, and is never asked when claude is installed', async () => {
+    const none = await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude: async () => null });
+    expect(none).not.toHaveProperty('wslClaudeDistro');
+    const failed = await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude: async () => { throw new Error('wsl.exe missing'); } });
+    expect(failed).toMatchObject({ ready: false, reason: 'claude-not-installed' });
+    expect(failed).not.toHaveProperty('wslClaudeDistro');
+    const wslClaude = vi.fn(async () => 'Ubuntu');
+    await engineReadiness({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: true }), probe: async () => ({ ok: true as const, version: 'x' }), wslClaude });
+    expect(wslClaude).not.toHaveBeenCalled();
+  });
+
   it('installed and signed in: ready when the version probe succeeds', async () => {
     expect(await engineReadiness({
       claudeExecutable: () => '/bin/claude',
