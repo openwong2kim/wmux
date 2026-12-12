@@ -1135,30 +1135,26 @@ fn stop_pane(
         let plain: &dyn ChildKiller = &**k;
         plain.downcast_ref::<portable_pty::win::WinChildKiller>()
     });
-    match (win, job) {
-        (Some(win), Some(job)) => {
-            let mut ops = crate::pane_stop_win::WinStop::new(
-                job.handle(),
-                win.process_handle() as _,
-                move || drop(master),
-            );
-            // Nothing reads the report yet: the daemon's pane-close line counts
-            // POSIX stops only.
-            let _ =
-                crate::pane_stop_plan::run_stop(&mut ops, pid, crate::pane_stop_win::keep_now());
-        }
-        // No job to read: end the shell and close the console, as a terminal
-        // does. Its job keeps its limit, so its last handle ends every member.
-        _ => {
-            eprintln!(
-                "[terminal-core] pane pid {pid}: its job could not be read; a close ends every process it started"
-            );
-            if let Some(mut k) = own {
-                let _ = k.kill();
-            }
-            drop(master);
-        }
+    if let (Some(win), Some(job)) = (win, job.as_ref()) {
+        let mut ops = crate::pane_stop_win::WinStop::new(
+            job.handle(),
+            win.process_handle() as _,
+            move || drop(master),
+        );
+        // Nothing reads the report yet: the daemon's pane-close line counts
+        // POSIX stops only.
+        let _ = crate::pane_stop_plan::run_stop(&mut ops, pid, crate::pane_stop_win::keep_now());
+        return;
     }
+    // No job to read: end the shell and close the console, as a terminal
+    // does. Its job keeps its limit, so its last handle ends every member.
+    eprintln!(
+        "[terminal-core] pane pid {pid}: its job could not be read; a close ends every process it started"
+    );
+    if let Some(mut k) = own {
+        let _ = k.kill();
+    }
+    drop(master);
 }
 fn error(e: impl std::fmt::Display) -> Error {
     Error::from_reason(e.to_string())
