@@ -37,9 +37,16 @@ export async function wslClaudeDistro(deps: WslClaudeProbeDeps): Promise<string 
 // the distro reports its own: WSL sets WSL_DISTRO_NAME in every distro.
 const FIND_CLAUDE = 'command -v claude >/dev/null 2>&1 && printf %s "$WSL_DISTRO_NAME"';
 
+/** `wsl.exe` arguments for the probe. `--exec` runs sh directly, so the
+ *  script reaches it as one argument instead of going through the distro's
+ *  own shell first. Pure. */
+export function wslFindClaudeArgs(distro: string | null): string[] {
+  return [...(distro ? ['-d', distro] : []), '--exec', 'sh', '-lc', FIND_CLAUDE];
+}
+
 function findClaudeInWsl(distro: string | null): Promise<string | null> {
   const wsl = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wsl.exe');
-  const args = [...(distro ? ['-d', distro] : []), '--', 'sh', '-lc', FIND_CLAUDE];
+  const args = wslFindClaudeArgs(distro);
   return new Promise((resolve) => {
     try {
       execFile(wsl, args, { timeout: 5000, windowsHide: true }, (err, stdout) => {

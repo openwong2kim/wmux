@@ -1,7 +1,7 @@
 // Whether Claude Code is installed in WSL, for the Bots not-installed copy.
 
 import { describe, expect, it, vi } from 'vitest';
-import { cachedProbe, wslClaudeDistro, type WslClaudeProbeDeps } from '../wslClaudeProbe';
+import { cachedProbe, wslClaudeDistro, wslFindClaudeArgs, type WslClaudeProbeDeps } from '../wslClaudeProbe';
 
 const deps = (over: Partial<WslClaudeProbeDeps> = {}): WslClaudeProbeDeps => ({
   platform: 'win32',
@@ -67,5 +67,13 @@ describe('cachedProbe', () => {
     release('Ubuntu');
     expect(await Promise.all([a, b])).toEqual(['Ubuntu', 'Ubuntu']);
     expect(probe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('wslFindClaudeArgs', () => {
+  it('runs sh directly (--exec), with -d only for a chosen distro', () => {
+    expect(wslFindClaudeArgs('Debian').slice(0, 4)).toEqual(['-d', 'Debian', '--exec', 'sh']);
+    expect(wslFindClaudeArgs(null).slice(0, 3)).toEqual(['--exec', 'sh', '-lc']);
+    expect(wslFindClaudeArgs(null)[3]).toContain('command -v claude');
   });
 });
