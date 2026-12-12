@@ -244,6 +244,27 @@ describe('Windows IME: one physical press runs a shortcut once', () => {
     expect(second?.reachedTarget).toBe(true);
   });
 
+  it('a Hangul key after the prefix runs its letter\'s binding: ㅇ on the D key hides the window', () => {
+    pressPlain({ code: 'KeyB', key: 'b' });
+    expect(useStore.getState().prefixMode).toBe(true);
+    keydown({ code: 'KeyD', key: 'ㅇ' });
+    const hide = (window as unknown as { electronAPI: { window: { hide: ReturnType<typeof vi.fn> } } }).electronAPI.window.hide;
+    expect(hide).toHaveBeenCalledTimes(1);
+    expect(useStore.getState().prefixError).toBeNull();
+    expect(useStore.getState().prefixMode).toBe(false);
+  });
+
+  it('a composing key after the prefix (Process, then the committed key) runs once, and nothing reaches the pane', () => {
+    pressPlain({ code: 'KeyB', key: 'b' });
+    const first = keydown({ code: 'KeyC', key: 'Process', keyCode: 229, isComposing: true });
+    const second = keydown({ code: 'KeyC', key: 'c' });
+    keyup('KeyC', 'c');
+    expect(first.reachedTarget).toBe(false);
+    expect(second.reachedTarget).toBe(false);
+    expect(workspaceCount()).toBe(5);
+    expect(useStore.getState().prefixError).toBeNull();
+  });
+
   it('prefix trigger under IME: the follow-up does not act as a prefix-mode key', () => {
     pressWithIme({ code: 'KeyB', key: 'b' });
     expect(useStore.getState().prefixMode).toBe(true);

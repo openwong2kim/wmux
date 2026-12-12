@@ -633,6 +633,21 @@ describe('resolvePrefixActionId', () => {
     }
   });
 
+  it('under an input method (Hangul), a non-ASCII key resolves through its physical letter or digit', () => {
+    expect(resolvePrefixActionId(bindings, 'ㅇ', 'KeyD')).toBe('hideWindow');
+    expect(resolvePrefixActionId(bindings, 'Process', 'KeyC')).toBe('newWorkspace');
+    // Shift+K under Hangul is still K's binding.
+    expect(resolvePrefixActionId(bindings, 'ㅏ', 'KeyK', true)).toBe('movePaneUp');
+    // A physical key with nothing bound stays unbound.
+    expect(resolvePrefixActionId(bindings, 'ㅂ', 'KeyQ')).toBeNull();
+  });
+
+  it('an ASCII key keeps its own character: AZERTY\'s z on the W key is z, not w', () => {
+    expect(resolvePrefixActionId(bindings, 'z', 'KeyW')).toBe('toggleZoom');
+    // Its a on the Q key: `a` is bound to nothing, and KeyQ is not consulted.
+    expect(resolvePrefixActionId({ ...bindings, q: 'closePane' }, 'a', 'KeyQ')).toBeNull();
+  });
+
   it('does NOT resolve the physical code — bindings are characters', () => {
     // Matching on e.code would break every shifted binding and every non-US
     // layout: Shift+1 is Digit1, which is bound to nothing.
