@@ -64,4 +64,31 @@ public class OwnInputLedgerTests
         own.Note(call: false, now: 1_010, lastBefore: 1_000);
         Assert.False(own.UserInputSince(1_000, lastInput: 1_010, now: 1_020));
     }
+
+    // The watch after posted input: the user typed in their own window while
+    // it was still in front, then the target took the front by itself.
+    [Fact]
+    public void InputUpToAReadingTakenWhileTheUsersWindowWasInFrontDoesNotCount()
+    {
+        var own = new OwnInputLedger();
+        own.BeginAction(1_000);
+        // Typing at 1_040, read at a tick that still saw the user's window in front.
+        Assert.True(own.UserInputSince(1_000, lastInput: 1_040, now: 1_060));
+        Assert.False(own.UserInputAfterReading(seen: 1_040, lastInput: 1_040, now: 1_120));
+        // A click after that reading (on the target, say) is the user's.
+        Assert.True(own.UserInputAfterReading(seen: 1_040, lastInput: 1_110, now: 1_120));
+    }
+
+    // The no-op key pair the watch sends is ours, and what it remembered of
+    // the user's earlier typing does not count against the reading.
+    [Fact]
+    public void TheWatchsOwnKeyPairIsNotTheUsersInput()
+    {
+        var own = new OwnInputLedger();
+        own.BeginAction(1_000);
+        own.Note(call: false, now: 1_200, lastBefore: 1_040);
+        Assert.True(own.UserInputSince(1_000, lastInput: 1_200, now: 1_210));
+        Assert.False(own.UserInputAfterReading(seen: 1_040, lastInput: 1_200, now: 1_210));
+        Assert.True(own.UserInputAfterReading(seen: 1_040, lastInput: 1_260, now: 1_270));
+    }
 }

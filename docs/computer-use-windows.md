@@ -710,14 +710,14 @@ the user had in front gets it back once the action is done (Core
   (`ForegroundReturn.PostedWatchMs`), off the reply path. If the target
   takes the front in that time and the checks above pass, the front goes
   back once (with the no-op key pair and one more try if Windows refuses),
-  then the one re-check. The user's input counts only after the last read
-  that still saw their app in front (the window that had the front, or
-  another window of its process, such as a suggestion list): typing in
-  their own window before the target took the front does not keep the
-  target there. The watch ends early when another app's window takes the
-  front or a reason keeps the target in front, and the re-check's cancels
-  (a new request, `releaseInput`, shutdown) end it too; a watch that was
-  cancelled sends nothing and starts no re-check. An action
+  then the one re-check. The user's input counts only after the
+  GetLastInputInfo reading taken at the last read that still saw their
+  window (or a window it owns) in front, for the give-back and for that
+  re-check: typing in their own window before the target took the front
+  does not keep the target there. The watch ends early when any other
+  window takes the front or a reason keeps the target in front, and the
+  re-check's cancels (a new request, `releaseInput`, shutdown) end it too;
+  a watch that was cancelled sends nothing and starts no re-check. An action
   that sent real input is not watched; it has the round trip and the
   re-check. An activation later than the watch keeps the front.
 

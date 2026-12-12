@@ -250,8 +250,11 @@ internal static unsafe class GiveBack
         return ForegroundReturn.Describe(decision, PInvoke.GetForegroundWindow() == HWND.Null);
     }
 
-    /// <summary>`userSince`: count the user's input only after this tick (default: since Begin).</summary>
-    private static ReturnDecision Decide(ControlTarget target, Scope scope, HWND foreground, uint? userSince = null)
+    /// <summary>
+    /// `userReading`: count the user's input only after this GetLastInputInfo
+    /// reading (the watch after posted input); without it, since Begin.
+    /// </summary>
+    private static ReturnDecision Decide(ControlTarget target, Scope scope, HWND foreground, uint? userReading = null)
     {
         bool previousInTarget = Win.InTargetWindow(scope.Previous, target.Window, target.Pid);
         bool foregroundInTarget = foreground != HWND.Null && Win.InTargetWindow(foreground, target.Window, target.Pid);
@@ -259,7 +262,12 @@ internal static unsafe class GiveBack
         if (previousInTarget || !(foregroundInTarget || foreground == HWND.Null)) return ReturnDecision.NotNeeded;
         uint now = Now;
         bool userInput;
-        lock (Lock) userInput = Own.UserInputSince(userSince ?? scope.Since, LastInput(), now);
+        lock (Lock)
+        {
+            userInput = userReading is { } seen
+                ? Own.UserInputAfterReading(seen, LastInput(), now)
+                : Own.UserInputSince(scope.Since, LastInput(), now);
+        }
         bool newWindow = false;
         uint thread = PInvoke.GetWindowThreadProcessId(target.Window);
         foreach (var h in Win.TopLevelWindows())
@@ -352,7 +360,7 @@ internal static unsafe class GiveBack
     /// otherwise, give it back once more. Silent; never loops. A new request
     /// or a stop cancels it.
     /// </summary>
-    private static void ScheduleRecheck(Scope scope, int? onlyIf = null)
+    private static void ScheduleRecheck(Scope scope, int? onlyIf = null, uint? userReading = null)
     {
         lock (Lock)
         {
@@ -371,7 +379,7 @@ internal static unsafe class GiveBack
                 try
                 {
                     var foreground = Win.Root(PInvoke.GetForegroundWindow());
-                    var decision = Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, foreground);
+                    var decision = Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, foreground, userReading);
                     if (Input.Stopping) return;
                     lock (Lock)
                     {
@@ -398,7 +406,7 @@ internal static unsafe class GiveBack
     /// </summary>
     private static void WatchPosted(Scope scope)
     {
-        var watch = new Watching(scope, Environment.TickCount64, Now);
+        var watch = new Watching(scope, Environment.TickCount64, LastInput());
         lock (Lock)
         {
             watch.Mine = ++generation;
@@ -408,15 +416,16 @@ internal static unsafe class GiveBack
     }
 
     /// <summary>
-    /// One watch after posted input. `UserSince`: the last tick at which the
-    /// user's window was still seen in front; the user's input before it did
-    /// not move the front to the target, so only input after it counts.
+    /// One watch after posted input. `UserReading`: GetLastInputInfo read
+    /// right before the last read that still saw the user's window in front;
+    /// the user's input up to it did not move the front to the target, so
+    /// only a later tick counts.
     /// </summary>
-    private sealed class Watching(Scope scope, long start, uint userSince)
+    private sealed class Watching(Scope scope, long start, uint userReading)
     {
         public readonly Scope Scope = scope;
         public readonly long Start = start;
-        public uint UserSince = userSince;
+        public uint UserReading = userReading;
         public int Mine;
     }
 
@@ -433,14 +442,14 @@ internal static unsafe class GiveBack
         if (!Current(watch)) return;
         try
         {
-            uint now = Now;
+            // Read before the foreground: input up to it came while the user's window was in front.
+            uint reading = LastInput();
             var foreground = Win.Root(PInvoke.GetForegroundWindow());
             bool inTarget = foreground != HWND.Null && Win.InTargetWindow(foreground, scope.Target, scope.TargetPid);
-            // The user's window, or another window of its process (a suggestion list, an IME window).
-            bool previousInFront = foreground != HWND.Null && !inTarget
-                && (foreground == scope.Previous || Win.OwnerPid(foreground) == scope.PreviousPid);
-            if (previousInFront) watch.UserSince = now;
-            var decision = inTarget ? Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, foreground, watch.UserSince) : ReturnDecision.NotNeeded;
+            // The user's window, or a window it owns (a suggestion list, a dialog of its own).
+            bool previousInFront = foreground != HWND.Null && !inTarget && Win.InTargetWindow(foreground, scope.Previous, scope.PreviousPid);
+            if (previousInFront) watch.UserReading = reading;
+            var decision = inTarget ? Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, foreground, watch.UserReading) : ReturnDecision.NotNeeded;
             var step = ForegroundReturn.Watch((int)(Environment.TickCount64 - watch.Start), previousInFront, foreground == HWND.Null, inTarget, decision);
             if (step == WatchStep.Keep)
             {
@@ -457,8 +466,8 @@ internal static unsafe class GiveBack
             // current one and the checks still pass, the no-op key pair, then
             // once more.
             if (!back && Current(watch)
-                && Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, Win.Root(PInvoke.GetForegroundWindow()), watch.UserSince) == ReturnDecision.Return
-                && Current(watch) && Input.SendNoOpKeyPair())
+                && Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, Win.Root(PInvoke.GetForegroundWindow()), watch.UserReading) == ReturnDecision.Return
+                && Input.SendNoOpKeyPair(watch.Mine))
             {
                 back = GiveBackOnce(watch);
             }
@@ -466,12 +475,22 @@ internal static unsafe class GiveBack
             Wire.Log(back
                 ? "foreground: returned after the target took it late"
                 : "foreground: the target took it late and Windows refused to give it back");
-            if (back) ScheduleRecheck(scope, onlyIf: watch.Mine);
+            if (back) ScheduleRecheck(scope, onlyIf: watch.Mine, userReading: watch.UserReading);
         }
         catch (Exception e)
         {
             Wire.Log($"foreground: late check failed ({e.GetType().Name})");
         }
+    }
+
+    /// <summary>
+    /// Runs `send` under this lock only while watch `mine` is still the
+    /// current one (Input.SendNoOpKeyPair, under Input's lock: that order is
+    /// the allowed one), so a new request's Begin cannot cancel it midway.
+    /// </summary>
+    public static bool IfWatchCurrent(int mine, Func<bool> send)
+    {
+        lock (Lock) return mine == generation && send();
     }
 
     /// <summary>

@@ -84,6 +84,16 @@ public sealed class OwnInputLedger
         actionSent = savedSent;
     }
 
+    /// <summary>
+    /// The user's own input arrived since GetLastInputInfo read `seen`, a
+    /// reading taken while the user's window was still in front (the watch
+    /// after posted input). Input from before that reading, remembered or
+    /// not, did not move the front, so only a later tick that is not our own
+    /// counts.
+    /// </summary>
+    public bool UserInputAfterReading(uint seen, uint lastInput, uint now) =>
+        ForegroundReturn.UserInputAfter(lastInput, seen, OwnUntil(now));
+
     /// <summary>The user's own input arrived after `since` (GetLastInputInfo now reads `lastInput`).</summary>
     public bool UserInputSince(uint since, uint lastInput, uint now) =>
         userSeen || ForegroundReturn.UserInputAfter(lastInput, since, OwnUntil(now));
