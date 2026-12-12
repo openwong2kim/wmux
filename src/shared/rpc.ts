@@ -631,6 +631,7 @@ export type RpcMethod =
   | 'daemon.phone.complete'
   // Main → daemon: "Keep the computer awake" mode and whether the blocker is held.
   | 'daemon.phone.keepAwake'
+  | 'daemon.paneClose.set'
   // Main → daemon: one push of a phone browser stream (frame, state, url, end, ping).
   | 'daemon.phone.browserStream'
   | 'daemon.workspaceFacts.set'
@@ -1043,6 +1044,7 @@ export const ALL_RPC_METHODS = [
   'daemon.phone.register',
   'daemon.phone.complete',
   'daemon.phone.keepAwake',
+  'daemon.paneClose.set',
   'daemon.phone.browserStream',
   'daemon.workspaceFacts.set',
   'daemon.botApprovals.set',
@@ -1581,6 +1583,11 @@ export interface DaemonSessionIdParams {
  *  ({@link DaemonDestroySessionTree}). */
 export interface DaemonDestroySessionParams extends DaemonSessionIdParams {
   killTree?: boolean;
+  /** A close (main's pty:dispose, a web or phone DELETE): the processes the
+   *  pane started are stopped, unless the daemon holds "Keep background
+   *  processes when a pane closes" (`daemon.paneClose.set`). Never refused;
+   *  the stop finishes after the answer. `killTree` wins when both are set. */
+  stopTree?: boolean;
 }
 
 /** `daemon.destroySession`'s `tree`: whether every process of the pane's

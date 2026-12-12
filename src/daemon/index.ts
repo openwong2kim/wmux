@@ -61,6 +61,7 @@ import { SCROLLBACK_ROWS, joinWrappedRows, SearchAdmission, SearchSlots } from '
 import { resolveTurnSource } from './web/hostSearchSources';
 import { createHistoryRefCodec, createHistorySearch } from './history/historySearch';
 import { DestroyedSessions, transcriptEnv } from './history/destroyedSessions';
+import { closePaneWithStop, createDestroyGate, createPaneCloseStopper, paneCloseParams } from './paneCloseStop';
 import { DAEMON_HISTORY_SEARCH } from '../shared/historySearch';
 import { recoveryCwd, isWslShell, isWslCwdMissingError, type WslTarget } from '../shared/wsl';
 import { isUncOrDevicePath } from '../shared/cwdShape';
@@ -290,7 +291,7 @@ import { retireAdopted, withDiskOnlySessions } from './diskOnlySessions';
 import { releaseCoreHold, stampHeld } from './heldSessions';
 import { suspendedListEntry } from './suspendedListEntry';
 import { createPromoteOnce, type PromoteResult } from './promoteOnce';
-import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
+import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonDestroySessionTree, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
 import { isWslDistroSpawnArgs } from '../shared/wslDistro';
 import { gitDirMapperFor, gitWatchCwdFor } from './gitWatchCwd';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -496,6 +497,8 @@ function getRunHistory(): RunHistoryStore {
 const searchSlots = new SearchSlots();
 // Panes closed while this daemon runs, for wmux_search_history (in memory only).
 const destroyedSessions = new DestroyedSessions();
+/** "Keep background processes when a pane closes": read from pane-close.json at start, then the app's pushes. */
+const paneCloseStopper = createPaneCloseStopper({ log: (level, message) => log(level, message) });
 let destroyedTranscripts: TranscriptProjector | null = null;
 // The transcript binding a pane closing over RPC had before its Codex relay
 // was retired (the relay's selection is gone by the time the session is).
@@ -3128,22 +3131,17 @@ function registerRpcHandlers(
   // killed after; the reply's `tree` says whether every process exited. A
   // caller about to delete the folder the pane ran in keeps it when one did
   // not.
-  /** A pane's tree kill under way: a second `killTree` destroy of the same
-   *  pane waits for its answer instead of finding no session (#2388). */
-  const treeKillsInFlight = new Map<string, Promise<unknown>>();
-  const destroySessionRpc = async (params: Record<string, unknown>): Promise<unknown> => {
-    const p = params as unknown as DaemonDestroySessionParams;
-    const inFlight = p.killTree === true ? treeKillsInFlight.get(p.id) : undefined;
-    if (inFlight) return inFlight;
-    if (p.killTree !== true) return destroySessionNow(p);
-    const run = destroySessionNow(p).finally(() => treeKillsInFlight.delete(p.id));
-    treeKillsInFlight.set(p.id, run);
-    return run;
-  };
-  const destroySessionNow = async (p: DaemonDestroySessionParams): Promise<unknown> => {
+  /** A pane's tree kill or close stop under way, from the capture to its end:
+   *  any destroy of the same pane waits for it, and a `killTree` one gets its
+   *  tree instead of finding no session (#2388). */
+  const destroySessionRpc = createDestroyGate({
+    exists: (id) => sessionManager.getSession(id) !== undefined,
+    destroyNow: (p, onStopping) => destroySessionNow(p, onStopping),
+  });
+  const destroySessionNow = async (p: DaemonDestroySessionParams, onStopping?: (stopping: Promise<DaemonDestroySessionTree>) => void): Promise<unknown> => {
     // OBSERVABILITY: log wmux-initiated kills (pane/workspace close, reset) so
     // they can be told apart from a process self-exit in the session:died log.
-    log('info', `[lifecycle] destroySession id=${p.id} reason=rpc${p.killTree === true ? ' killTree' : ''}`);
+    log('info', `[lifecycle] destroySession id=${p.id} reason=rpc${p.killTree === true ? ' killTree' : p.stopTree === true ? ` stopTree${paneCloseStopper.keepBackgroundProcesses() ? ' (kept)' : ''}` : ''}`);
     // #2388: a tree that cannot be taken is not orphaned by ending its pane:
     // refused before anything of the session is touched.
     if (p.killTree === true) {
@@ -3191,7 +3189,15 @@ function registerRpcHandlers(
       const recorded = recordedStartOf(live);
       captured = await captureProcessTree(live.pid, { rootIsOurs: recordedRootMatcher(live.pid, recorded, (msg) => log('warn', `[tree-kill] ${msg}`), live.pidStartKernel) });
     }
-    try {
+    if (p.killTree !== true && p.stopTree === true) {
+      // A close: the daemon's "Keep background processes" setting decides (paneCloseStop.ts).
+      try {
+        const { stopping } = await closePaneWithStop(paneCloseStopper, p.id, sessionManager.getSession(p.id)?.meta, () => sessionManager.destroySession(p.id));
+        if (stopping) onStopping?.(stopping);
+      } finally {
+        closingBindings.delete(p.id);
+      }
+    } else try {
       sessionManager.destroySession(p.id);
     } catch (err) {
       // Nothing killed: the captured tree runs on (POSIX: thawed).
@@ -3387,7 +3393,8 @@ function registerRpcHandlers(
       }
     },
     destroy: async (id) => {
-      await destroySessionRpc({ id });
+      // A web or phone close follows the daemon's setting, as the app's do.
+      await destroySessionRpc(paneCloseParams(id));
     },
   };
 
@@ -5403,6 +5410,15 @@ function registerRpcHandlers(
     // a paired phone is attached, and answers with its own keep-awake state.
     if (ok) desktopPhoneBridge?.notifyPhonePresence(webTerminalServer?.phoneAttached() ?? false);
     return {ok};
+  });
+  // Settings → Terminal → "Keep background processes when a pane closes",
+  // pushed by the app on change and at every connect; every close reads it.
+  pipeServer.onRpc('daemon.paneClose.set', async (params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, 'daemon.paneClose.set')) return { ok: false };
+    const keep = (params as { keepBackgroundProcesses?: unknown } | undefined)?.keepBackgroundProcesses;
+    if (typeof keep !== 'boolean') throw new Error('keepBackgroundProcesses must be a boolean');
+    paneCloseStopper.set({ keepBackgroundProcesses: keep });
+    return { ok: true };
   });
   // Main's "Keep the computer awake" mode and whether its blocker is held,
   // for `/api/config` `keepAwake`. Only the registered desktop may report it.

@@ -2027,7 +2027,9 @@ export function registerPTYHandlers(
   ipcMain.removeHandler(IPC.PTY_DISPOSE);
   if (useDaemon && daemonClient) {
     ipcMain.handle(IPC.PTY_DISPOSE, wrapHandler(IPC.PTY_DISPOSE, async (_event: Electron.IpcMainInvokeEvent, id: string) => {
-      await daemonClient.rpc('daemon.destroySession', { id });
+      // A close: the daemon stops the processes the pane started unless its
+      // "Keep background processes" setting is on (daemon/paneCloseStop.ts).
+      await daemonClient.rpc('daemon.destroySession', { id, stopTree: true });
       await daemonClient.disconnectSessionPipe(id);
       forgetCreateState(id);
       sessionDecoders.delete(id);

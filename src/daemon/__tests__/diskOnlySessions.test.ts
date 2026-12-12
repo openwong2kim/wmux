@@ -48,7 +48,7 @@ describe('disk-only wiring', () => {
   });
 
   it('closing a pane recovery left on disk only retires its record (no session:destroyed fires for it)', () => {
-    const at = src.indexOf('const destroySessionNow = async (p: DaemonDestroySessionParams): Promise<unknown> => {');
+    const at = src.indexOf('const destroySessionNow = async (p: DaemonDestroySessionParams');
     expect(at).toBeGreaterThan(-1);
     expect(src.slice(at, at + 1800)).toMatch(/diskOnlySessions = diskOnlySessions\.filter\(\(s\) => s\.id !== p\.id\);/);
   });
