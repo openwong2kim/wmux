@@ -64,6 +64,18 @@ export function computeUnreadCount(
 }
 
 /**
+ * The bell's unread count: the unmuted notifications plus the unread task
+ * supervisor records, which no workspace or category mute suppresses. Pure.
+ */
+export function computeBellUnreadCount(s: {
+  notifications: readonly Notification[];
+  workspaces: readonly Workspace[];
+  taskSupervisorUnread: number;
+}): number {
+  return computeUnreadCount(s.notifications, s.workspaces) + s.taskSupervisorUnread;
+}
+
+/**
  * Format the bell badge contents. >= 1000 clips to "● 999+" per DESIGN D8
  * (no "1k+", no "∞"). 0 returns null — caller hides the badge entirely.
  */
@@ -156,6 +168,8 @@ export default function StatusBar() {
   const taskOwner = useStore(useShallow(selectActiveTaskOwner));
   const unreadCount = useStore((s) => computeUnreadCount(s.notifications, s.workspaces));
   const securityCount = useStore((s) => s.securityNotices.length);
+  // Task supervisor records count on the bell whatever is muted (no toast, no OS notification).
+  const bellUnread = useStore(computeBellUnreadCount);
 
   // E5 — push unread count to main for the dock/tray badge whenever it changes.
   useEffect(() => {
@@ -296,7 +310,7 @@ export default function StatusBar() {
         {!onFleetPage && <StatusClockUsage />}
         {/* Plugin status-bar widgets (B-1 ui.statusbar, right-aligned) */}
         <PluginStatusBarWidgets alignment="right" />
-        <NotificationBellBadgeView unreadCount={unreadCount} securityCount={securityCount} onActivate={toggleNotificationPanel} />
+        <NotificationBellBadgeView unreadCount={bellUnread} securityCount={securityCount} onActivate={toggleNotificationPanel} />
         {/* A5: 메모리 + 시각(시계 커서 의존) — 분리된 소형 컴포넌트. */}
         <StatusClockTime />
       </div>

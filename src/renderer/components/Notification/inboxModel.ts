@@ -10,9 +10,13 @@
 //   to-dos and bot news, with the owner's marks applied;
 // - A2A tasks waiting on input (a2aSlice): to-dos, the renderer's own
 //   source; main keeps only their marks (`a2a:` keys).
+// - task supervisor records (main/a2a/taskSupervisorInbox.ts): news, with
+//   their own `read`, kept by main apart from notifications so no mute or
+//   agent action hides one.
 // A to-do is answered where it lives: it is never read, unread, archived
 // or picked here, and it leaves once its source closes it.
 import type { Notification, Task } from '../../../shared/types';
+import type { TaskSupervisorInboxRecord } from '../../../shared/a2aTaskSupervisor';
 import {
   INBOX_LIMITS, inboxKey, inboxMarkState,
   type InboxMark, type InboxMarkPatch, type InboxRow,
@@ -32,12 +36,34 @@ interface EntryBase {
 export type InboxEntry =
   | (EntryBase & { source: 'notification'; notif: Notification })
   | (EntryBase & { source: 'bot'; row: InboxRow })
-  | (EntryBase & { source: 'a2a'; task: Task; sig: string });
+  | (EntryBase & { source: 'a2a'; task: Task; sig: string })
+  | (EntryBase & { source: 'supervisor'; record: TaskSupervisorInboxRecord });
 
 export const notifKey = (id: string): string => `notif:${id}`;
 
 export function notificationEntry(notif: Notification): InboxEntry {
   return { source: 'notification', key: notifKey(notif.id), todo: false, read: notif.read, at: notif.timestamp, notif };
+}
+
+export const supervisorKey = (id: string): string => `supervisor:${id}`;
+
+/** Task supervisor records: news, read as main keeps them. */
+export function supervisorEntries(records: readonly TaskSupervisorInboxRecord[]): InboxEntry[] {
+  return records.map((record) => ({ source: 'supervisor', key: supervisorKey(record.id), todo: false, read: record.read, at: record.at, record }));
+}
+
+/** The longest untrusted text a row shows (a supervisor's reason). */
+export const UNTRUSTED_LINE_MAX = 200;
+
+/**
+ * Untrusted words as one plain line: whitespace (newlines and tabs too)
+ * collapsed, cut at `max` characters (code points) with an ellipsis. The
+ * caller renders it as a text node only. Pure.
+ */
+export function untrustedLine(text: string, max = UNTRUSTED_LINE_MAX): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(flat);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : flat;
 }
 
 /** A row from main; a snoozed one is marked so (the Snoozed group). */
@@ -95,8 +121,9 @@ export function groupInbox(ordered: readonly InboxEntry[], opened: InboxEntry | 
 }
 
 /** Whether a row can be snoozed: what main keeps marks for (a bot row, an
- *  A2A task), not a notification, nor a to-do opened and gone. Pure. */
-export const inboxSnoozable = (e: InboxEntry): boolean => e.source !== 'notification' && !e.gone;
+ *  A2A task), not a notification or a supervisor record, nor a to-do opened
+ *  and gone. Pure. */
+export const inboxSnoozable = (e: InboxEntry): boolean => (e.source === 'bot' || e.source === 'a2a') && !e.gone;
 
 /** The mark patch that snoozes a row: until a time, or until it changes
  *  (an A2A task carries its signature; main keeps no A2A tasks). Pure. */
@@ -112,23 +139,25 @@ export function inboxSnoozePatch(e: InboxEntry, until: number | null): InboxMark
 export type InboxBulkOp = 'read' | 'unread' | 'archive';
 
 /**
- * What a bulk action does to the picked rows: the notifications it touches
- * (by id) and the mark patches for main, in calls of at most PATCH_MAX.
- * To-dos, and rows that have gone, are skipped. Pure.
+ * What a bulk action does to the picked rows: the notifications and
+ * supervisor records it touches (by id) and the mark patches for main, in
+ * calls of at most PATCH_MAX. To-dos, and rows that have gone, are skipped. Pure.
  */
-export function inboxBulkPlan(entries: readonly InboxEntry[], picked: ReadonlySet<string>, op: InboxBulkOp): { notifIds: string[]; patches: InboxMarkPatch[][] } {
+export function inboxBulkPlan(entries: readonly InboxEntry[], picked: ReadonlySet<string>, op: InboxBulkOp): { notifIds: string[]; supervisorIds: string[]; patches: InboxMarkPatch[][] } {
   const notifIds: string[] = [];
+  const supervisorIds: string[] = [];
   const flat: InboxMarkPatch[] = [];
   for (const e of entries) {
     if (!picked.has(e.key) || e.todo || e.gone) continue;
     if (op === 'read' && e.read) continue;
     if (op === 'unread' && !e.read) continue;
     if (e.source === 'notification') notifIds.push(e.notif.id);
+    else if (e.source === 'supervisor') supervisorIds.push(e.record.id);
     else if (e.source === 'bot') flat.push({ key: e.key, op });
   }
   const patches: InboxMarkPatch[][] = [];
   for (let i = 0; i < flat.length; i += INBOX_LIMITS.PATCH_MAX) patches.push(flat.slice(i, i + INBOX_LIMITS.PATCH_MAX));
-  return { notifIds, patches };
+  return { notifIds, supervisorIds, patches };
 }
 
 /** The i18n key of a bot row's kind word: a card says its kind as the

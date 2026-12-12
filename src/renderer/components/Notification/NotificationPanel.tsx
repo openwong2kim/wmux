@@ -15,15 +15,17 @@ import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import { IconBell, IconChevron, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
+import { IconBell, IconChevron, IconOrgChart, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import {
   a2aEntries, a2aQuestion, botEntries, botKindKey, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
+  supervisorEntries, untrustedLine,
   type InboxBulkOp, type InboxEntry,
 } from './inboxModel';
 import { createInboxSelection, useInboxPicks } from './inboxSelection';
 import { useInboxKeyboard } from './useInboxKeyboard';
 import { useInboxRows } from './useInboxRows';
+import { useSupervisorRecords } from './useSupervisorRecords';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
 
@@ -512,7 +514,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         >
           <div className="flex items-start gap-2.5">
             <span className="wmux-inbox-icon mt-[3px] shrink-0 text-[var(--text-sub)]" aria-hidden="true">
-              {entry.source === 'a2a' ? <IconUsers size={13} /> : <IconRobot size={13} />}
+              {entry.source === 'a2a' ? <IconUsers size={13} /> : entry.source === 'supervisor' ? <IconOrgChart size={13} /> : <IconRobot size={13} />}
             </span>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between">
@@ -767,11 +769,13 @@ export default function NotificationPanel() {
 
   // ─── The Inbox's rows ──────────────────────────────────────────────────────
   const inbox = useInboxRows(notificationPanelVisible);
+  const supervisor = useSupervisorRecords(notificationPanelVisible);
   const entries = useMemo<InboxEntry[]>(() => [
     ...sorted.map(notificationEntry),
     ...botEntries(inbox.rows),
     ...a2aEntries(a2aTasks, inbox.marks, Date.now(), isChannelMentionTask),
-  ], [sorted, inbox.rows, inbox.marks, a2aTasks]);
+    ...supervisorEntries(supervisor.records),
+  ], [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records]);
   // Each row keeps the group it had when the visit saw it (orderInboxRows),
   // so reading one never moves it out from under the keyboard.
   const ranksRef = useRef<InboxRanks>(NO_INBOX_RANKS);
@@ -841,6 +845,14 @@ export default function NotificationPanel() {
           body: e.gone ? t('inbox.gone') : a2aQuestion(e.task) || e.task.metadata.title,
           ...(e.snoozed ? { label: snoozedLabel(e.key) } : {}),
         };
+      } else if (e.source === 'supervisor') {
+        const r = e.record;
+        // The reason is the supervisor's own words: one plain, cut line.
+        out[e.key] = {
+          title: `${r.supervisorName} · ${t('inbox.kind.supervisor')}`,
+          body: untrustedLine(r.reason),
+          label: t('inbox.supervisor.canceled', { count: r.count, workspaces: r.byWorkspace.map((w) => `${w.workspaceName} ${w.count}`).join(', ') }),
+        };
       }
     }
     return out;
@@ -856,16 +868,19 @@ export default function NotificationPanel() {
       else useStore.getState().markRead(e.notif.id);
     } else if (e.source === 'bot') {
       inbox.mark([{ key, op: e.read ? 'unread' : 'read' }]);
+    } else if (e.source === 'supervisor') {
+      supervisor.mark([e.record.id], e.read ? 'unread' : 'read');
     }
-  }, [entryOf, inbox, say, t]);
+  }, [entryOf, inbox, supervisor, say, t]);
   const archive = useCallback((key: string): boolean => {
     const e = entryOf(key);
     if (!e || e.gone) return false;
     if (e.todo) { say(t('inbox.note.todo')); return false; }
     if (e.source === 'notification') useStore.getState().removeNotification(e.notif.id);
     else if (e.source === 'bot') { inbox.mark([{ key, op: 'archive' }]); dismissLooks([e]); }
+    else if (e.source === 'supervisor') supervisor.mark([e.record.id], 'archive');
     return true;
-  }, [entryOf, inbox, say, t]);
+  }, [entryOf, inbox, supervisor, say, t]);
   const pick = useCallback((key: string, range: boolean) => {
     const e = entryOf(key);
     if (e?.todo) { say(t('inbox.note.todo')); return; }
@@ -921,7 +936,8 @@ export default function NotificationPanel() {
     // "seen everything" semantics (see notificationSlice.markAllRead).
     useStore.getState().markAllRead();
     inbox.mark(listed.filter((e) => e.source === 'bot' && !e.todo && !e.read && !e.gone && !e.snoozed).map((e) => ({ key: e.key, op: 'read' as const })));
-  }, [inbox, listed]);
+    supervisor.mark(listed.flatMap((e) => (e.source === 'supervisor' && !e.read ? [e.record.id] : [])), 'read');
+  }, [inbox, supervisor, listed]);
   const bulk = useCallback((op: InboxBulkOp) => {
     const plan = inboxBulkPlan(listed, selection.keys(), op);
     const st = useStore.getState();
@@ -931,8 +947,9 @@ export default function NotificationPanel() {
       else st.removeNotification(id);
     }
     for (const patches of plan.patches) inbox.mark(patches);
+    supervisor.mark(plan.supervisorIds, op);
     if (op === 'archive') dismissLooks(listed.filter((e) => selection.keys().has(e.key) && !e.todo && !e.gone));
-  }, [inbox, listed, selection]);
+  }, [inbox, supervisor, listed, selection]);
 
   const onListKeyDown = useInboxKeyboard({
     listRef,
@@ -1119,6 +1136,15 @@ export default function NotificationPanel() {
       focusNotificationTarget(() => useStore.getState(), { workspaceId: to.workspaceId, surfaceId: to.surfaceId ?? null });
       return;
     }
+    // A supervisor record opens where the supervisor is chosen.
+    if (entry.source === 'supervisor') {
+      if (!entry.read) supervisor.mark([entry.record.id], 'read');
+      const st = useStore.getState();
+      st.openSettingsTab('roles');
+      // With Settings already open the route does not change, so close the Inbox here.
+      st.setNotificationPanelVisible(false);
+      return;
+    }
     const row = entry.row;
     if (!row.todo && !row.read && !entry.gone) inbox.mark([{ key: row.key, op: 'read' }]);
     const target = row.target;
@@ -1139,6 +1165,7 @@ export default function NotificationPanel() {
     const news = listed.filter((e) => e.source === 'bot' && !e.todo && !e.gone && !e.snoozed);
     inbox.mark(news.map((e) => ({ key: e.key, op: 'archive' as const })));
     dismissLooks(news);
+    supervisor.mark(listed.flatMap((e) => (e.source === 'supervisor' && !e.snoozed ? [e.record.id] : [])), 'archive');
   };
 
   // Acknowledging is the store (unpin; a read row joins the list) and main

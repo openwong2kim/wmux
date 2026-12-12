@@ -364,6 +364,17 @@ navigates through it.
     Outside text (a guest-started card, a look's suggestion) is plain
     text, never a link, with a muted `outside` after the headline. No
     colour beyond the unread dot.
+  - **Task supervisor record:** news, one per supervisor call
+    that canceled anything, kept by main apart from notifications, so no
+    workspace or category mute and no agent action hides it. The bot row's
+    recipe: an org-chart icon, `<supervisor workspace> · Task supervisor`
+    over the reason, then one 11px muted line `Canceled 12: Build 7, Docs 5`.
+    The reason is the supervisor's own words: plain text on one line,
+    whitespace collapsed, cut at 200 characters with an ellipsis (its
+    tooltip is the same cut line). Read, unread, archive and Clear apply;
+    it cannot be snoozed. Enter opens Settings › Roles & fan-out. An
+    unread one raises the bell count only (no toast, no OS notification),
+    and no mute takes it off the count. No colour beyond the unread dot.
   - **Counts:** the header count (to-dos plus unread news) shows only while
     open; the bell keeps counting notifications. No rail item or badge: a
     bot to-do is a third place its question is written, opened on demand.
@@ -2767,6 +2778,14 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   never resumed for you); not shown on Windows.
   Roles & fan-out ends with **Custom agents**: agent CLIs wmux does not
   know, defined by the user and offered to roles and fan-out rows.
+  Roles & fan-out's A2A execution section holds **Task
+  supervisor**: one settings select, None (the default) or one open
+  workspace, whose agents may list and cancel other workspaces' tasks. A
+  grant naming a workspace that is not open reads as None. A refused change
+  shows one `danger` note under the row and then the value main holds; a
+  grant that could not be stored adds one muted note. On Windows the select
+  is disabled at None with one muted note that it is not available there
+  yet. No colour.
 - **Theme picker:** visual cards whose thumbnails show the look's face,
   chip shape and selection style; selected by a neutral outline + check.
   wmux's own looks (Tint, Zinc, Graphite, Paper, Amber Line) come first;

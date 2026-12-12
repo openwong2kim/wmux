@@ -271,6 +271,7 @@ import { sendNotification } from './notification/sendNotification';
 import { electronSecretCrypto } from './factory/secretStore';
 import { getTaskSupervisorGrant, initTaskSupervisorGrant } from './a2a/taskSupervisorGrant';
 import { getTaskSupervisorRecords, initTaskSupervisorRecords } from './a2a/taskSupervisorRecord';
+import { registerTaskSupervisorInboxHandlers, TaskSupervisorInbox } from './a2a/taskSupervisorInbox';
 import { A2A_SUPERVISOR_RPC, type A2aSupervisorSetResult } from '../shared/a2aTaskSupervisor';
 import { RemoteInboxBridge } from './lanlink/RemoteInboxBridge';
 import { RemoteA2aBridge, rendererReadyProbe } from './a2a/RemoteA2aBridge';
@@ -2989,12 +2990,14 @@ app.on('ready', async () => {
     }
   };
   onRendererNotificationListenerReady(showTaskSupervisorNotice);
-  // One Inbox record per supervisor call, kept here until the renderer can take it.
+  // One Inbox record per supervisor call, held by main (a2a/taskSupervisorInbox.ts);
+  // the window is told so it lists them again, and lists them on every load.
+  const supervisorInbox = new TaskSupervisorInbox((record) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.A2A_TASK_SUPERVISOR_RECORD_ADDED, record);
+  });
+  registerTaskSupervisorInboxHandlers(supervisorInbox, () => mainWindow);
   const supervisorRecords = initTaskSupervisorRecords({
-    deliver: (record) => {
-      if (!isRendererNotificationListenerReady() || !mainWindow || mainWindow.isDestroyed()) throw new Error('the window is not ready');
-      sendNotification(mainWindow, null, { title: 'Task supervisor', body: record.text, type: 'info' });
-    },
+    deliver: (record) => { supervisorInbox.add(record); },
     workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
     log: (message) => logLine('warn', 'a2a', message),
   });

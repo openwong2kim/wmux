@@ -70,6 +70,7 @@ import { useA2aLinkRequestToast, useA2aRemoteSnapshot } from '../../hooks/useA2a
 import { useA2aRemoteBridge } from '../../hooks/useA2aRemoteBridge';
 import { useConnectionDropNotice } from '../../hooks/useConnectionDropNotice';
 import { useSecurityNotices } from '../../hooks/useSecurityNotices';
+import { useTaskSupervisorUnread } from '../Notification/useSupervisorRecords';
 import { useChromeProfileFallbackToast } from '../../hooks/useChromeProfileFallbackToast';
 import { useExpiredDecisionNotice } from '../../hooks/useExpiredDecisionNotice';
 import { useCloseTabOnShellExit } from '../../hooks/useCloseTabOnShellExit';
@@ -959,6 +960,7 @@ export default function AppLayout() {
   useConnectionDropNotice();
   // Daemon security notices: pinned in the notification panel until acknowledged.
   useSecurityNotices();
+  useTaskSupervisorUnread();
   useChromeProfileFallbackToast();
   useExpiredDecisionNotice();
   // `exit` in a shell closes its tab (clean exit only).

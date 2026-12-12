@@ -2,7 +2,7 @@
 // from main's marks; an A2A task snoozed until it changes comes back once its
 // signature moves; picks that leave the list are dropped.
 import { describe, expect, it } from 'vitest';
-import { a2aEntries, a2aSig, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry, type InboxEntry } from '../inboxModel';
+import { a2aEntries, a2aSig, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry, supervisorEntries, untrustedLine, type InboxEntry } from '../inboxModel';
 import { createInboxSelection } from '../inboxSelection';
 import { INBOX_LIMITS, type InboxRow } from '../../../../shared/inbox';
 import type { Task } from '../../../../shared/types';
@@ -22,7 +22,12 @@ describe('inboxBulkPlan', () => {
     const n = notificationEntry({ id: 'n1', workspaceId: 'w', type: 'info', title: 't', body: 'b', timestamp: 1, read: false });
     const entries = [bot('card:w:c1', true), bot('look:b:s1', false), n, { ...bot('look:b:s2', false), gone: true as const }];
     const picked = new Set(entries.map((e) => e.key));
-    expect(inboxBulkPlan(entries, picked, 'archive')).toEqual({ notifIds: ['n1'], patches: [[{ key: 'look:b:s1', op: 'archive' }]] });
+    expect(inboxBulkPlan(entries, picked, 'archive')).toEqual({ notifIds: ['n1'], supervisorIds: [], patches: [[{ key: 'look:b:s1', op: 'archive' }]] });
+  });
+
+  it('takes supervisor records by id, never as a mark patch for main', () => {
+    const [sup] = supervisorEntries([{ id: 'rpc-1', supervisorWorkspaceId: 'w', supervisorName: 'P', reason: 'r', count: 1, byWorkspace: [], at: 1, read: false }]);
+    expect(inboxBulkPlan([sup], new Set([sup.key]), 'read')).toEqual({ notifIds: [], supervisorIds: ['rpc-1'], patches: [] });
   });
 
   it('read leaves read rows alone; patches come in calls of at most PATCH_MAX', () => {
@@ -87,5 +92,27 @@ describe('inbox selection', () => {
     expect(sel.keys().has('todo')).toBe(false);
     sel.setPickable(['a', 'd']);
     expect([...sel.keys()]).toEqual(['a']);
+  });
+});
+
+describe('supervisor records', () => {
+  it('are news keyed supervisor:, and cannot be snoozed', () => {
+    const [e] = supervisorEntries([{ id: 'rpc-1', supervisorWorkspaceId: 'w', supervisorName: 'P', reason: 'r', count: 1, byWorkspace: [], at: 5, read: true }]);
+    expect([e.key, e.todo, e.read, e.at]).toEqual(['supervisor:rpc-1', false, true, 5]);
+    expect(inboxSnoozable(e)).toBe(false);
+  });
+});
+
+describe('untrustedLine', () => {
+  it('collapses newlines and tabs, and keeps markup as plain characters', () => {
+    expect(untrustedLine('  a\n\tb  [x](https://e.example) **c** ')).toBe('a b [x](https://e.example) **c**');
+  });
+
+  it('cuts at the cap by code point, with an ellipsis', () => {
+    expect(untrustedLine('x'.repeat(200))).toHaveLength(200);
+    const cut = untrustedLine('😀'.repeat(250));
+    expect(Array.from(cut)).toHaveLength(200);
+    expect(cut.endsWith('…')).toBe(true);
+    expect(untrustedLine('abcdef', 4)).toBe('abc…');
   });
 });

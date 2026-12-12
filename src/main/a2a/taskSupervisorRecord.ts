@@ -17,9 +17,11 @@ import { taskSupervisorRetryDelayMs } from './taskSupervisorGrant';
 export interface TaskSupervisorRecord {
   rpcId: string;
   supervisorWorkspaceId: string;
+  /** Its name when the call ended (the id when unknown), so a closed workspace still reads as it did. */
+  supervisorName: string;
   reason: string;
   /** Canceled tasks, counted by the workspace that received each. */
-  byWorkspace: Array<{ workspaceId: string; count: number }>;
+  byWorkspace: Array<{ workspaceId: string; workspaceName: string; count: number }>;
   count: number;
   /** One line for the Inbox, e.g. `Planner canceled 12 tasks (Build 7, Docs 5): "reason"`. */
   text: string;
@@ -90,13 +92,14 @@ export class TaskSupervisorRecords {
     if (!call || call.tasks.size === 0) return null;
     const counts = new Map<string, number>();
     for (const ws of call.tasks.values()) counts.set(ws, (counts.get(ws) ?? 0) + 1);
-    const byWorkspace = [...counts].map(([workspaceId, count]) => ({ workspaceId, count }));
     const name = (id: string): string => this.deps.workspaceName?.(id) || id;
+    const byWorkspace = [...counts].map(([workspaceId, count]) => ({ workspaceId, workspaceName: name(workspaceId), count }));
     const count = call.tasks.size;
-    const parts = byWorkspace.map((w) => `${name(w.workspaceId)} ${w.count}`).join(', ');
+    const parts = byWorkspace.map((w) => `${w.workspaceName} ${w.count}`).join(', ');
     const record: TaskSupervisorRecord = {
       rpcId,
       supervisorWorkspaceId: call.supervisorWorkspaceId,
+      supervisorName: name(call.supervisorWorkspaceId),
       reason: call.reason,
       byWorkspace,
       count,

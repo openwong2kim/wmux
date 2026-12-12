@@ -220,6 +220,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
 
   { id: 'roles', tab: 'roles', labelKey: 'settings.roleBindings', descKey: 'settings.roleBindingsDesc', synonyms: 'role reviewer tester planner model bind' },
   { id: 'a2a', tab: 'roles', labelKey: 'settings.a2aAutoApproveExecute', descKey: 'settings.a2aAutoApproveExecuteDesc', synonyms: 'a2a execute approve' },
+  { id: 'a2atasksupervisor', tab: 'roles', labelKey: 'settings.a2aTaskSupervisor', descKey: 'settings.a2aTaskSupervisorDesc', synonyms: 'a2a task supervisor cancel tasks other workspaces coordinator reason inbox 작업 감독 취소 다른 워크스페이스' },
   { id: 'fanoutapproval', tab: 'roles', labelKey: 'settings.fanoutRequireApproval', descKey: 'settings.fanoutRequireApprovalDesc', synonyms: 'fanout fan-out approval approve prompt unattended ask' },
   { id: 'fanoutlivecap', tab: 'roles', labelKey: 'settings.fanoutLiveTaskCap', descKey: 'settings.fanoutLiveTaskCapDesc', synonyms: 'fanout fan-out cap limit live concurrent at once tasks brake 동시 한도' },
   { id: 'a2ataskretention', tab: 'roles', labelKey: 'settings.a2aTaskRetention', descKey: 'settings.a2aTaskRetentionDesc', synonyms: 'a2a task tasks retention cleanup stale submitted close days auto 태스크 정리 보관 자동 닫기' },

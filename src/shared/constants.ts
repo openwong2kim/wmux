@@ -177,6 +177,12 @@ export const IPC = {
   // The task supervisor workspace (#3068): Settings only.
   A2A_TASK_SUPERVISOR_GET: 'a2a:taskSupervisor:get',
   A2A_TASK_SUPERVISOR_SET: 'a2a:taskSupervisor:set',
+  // A workspace closed: a grant naming it ends (revoke only; main window only).
+  A2A_TASK_SUPERVISOR_WORKSPACE_CLOSED: 'a2a:taskSupervisor:workspaceClosed',
+  // Its Inbox records (shared/a2aTaskSupervisor.ts TaskSupervisorInboxRecord): main window only.
+  A2A_TASK_SUPERVISOR_RECORDS_LIST: 'a2a:taskSupervisor:records:list',
+  A2A_TASK_SUPERVISOR_RECORDS_MARK: 'a2a:taskSupervisor:records:mark',
+  A2A_TASK_SUPERVISOR_RECORD_ADDED: 'a2a:taskSupervisor:records:added',
   FANOUT_TASKS_PER_CALL_GET: 'fanout:tasksPerCall:get',
   FANOUT_TASKS_PER_CALL_SET: 'fanout:tasksPerCall:set',
   FANOUT_DEPTH_GET: 'fanout:depth:get',
