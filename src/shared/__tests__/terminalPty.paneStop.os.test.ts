@@ -64,7 +64,7 @@ describe.skipIf(!setKeep)('Windows pane stop on real processes', () => {
     const { pty, gui, bg } = await startPane(null);
     expect(isAlive(gui) && isAlive(bg)).toBe(true);
     pty.kill();
-    pty.dispose();
+    pty.dispose?.();
     // The grace is 2 s; the stop runs off Node.
     await waitFor(() => !isAlive(bg), 8_000, 'the detached windowless program is stopped');
     expect(isAlive(gui)).toBe(true);
@@ -82,7 +82,7 @@ describe.skipIf(!setKeep)('Windows pane stop on real processes', () => {
     try {
       const { pty, gui, bg } = await startPane(null);
       pty.kill();
-      pty.dispose();
+      pty.dispose?.();
       await deliberateSleep(3_000, 'past the 2 s grace: a stop that kept nothing would have ended bg by now');
       expect(isAlive(bg)).toBe(true);
       expect(isAlive(gui)).toBe(true);
