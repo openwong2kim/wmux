@@ -45,6 +45,7 @@ import { dmtfToUtcMicros, sameProcessStartTime } from '../phantomExit';
 import { tryProcessHandleApi, type ProcessHandle, type ProcessHandleApi } from '../../main/pty/winSnapshotNative';
 import { kernelStartOf, sameKernelStart } from '../../shared/processStartTime';
 import { lstartsOf, readLinuxProcessTable } from '../nativeProcessTable';
+import { ignoresHup } from '../../shared/hupIgnored';
 
 /** A process of the tree that did not exit, and why. */
 export interface TreeKillSurvivor {
@@ -78,7 +79,34 @@ export interface CapturedTree {
   kill(opts?: { timeoutMs?: number }): Promise<VerifiedTreeKillResult>;
   /** Release what the capture held without killing anything. */
   release(): void;
+  /** A pane close's stop: SIGHUP and SIGTERM to every captured process that
+   *  does not ignore SIGHUP, then all resume (POSIX; Windows sends nothing,
+   *  the ConPTY close is its signal). `finish` waits out the grace, then
+   *  kills what is left as kill() does. Releases what the capture held; call
+   *  once, instead of kill(). */
+  terminate(opts?: { graceMs?: number; timeoutMs?: number }): Promise<TreeStop>;
 }
+
+/** A started {@link CapturedTree.terminate}. */
+export interface TreeStop {
+  /** Captured processes sent SIGHUP and SIGTERM (POSIX). */
+  signalled: number[];
+  /** Captured processes left running: they ignore SIGHUP (nohup, `trap ''
+   *  HUP`), or descend from one that does. */
+  spared: number[];
+  /** Waits until the signalled processes exit or the grace ends, then freezes
+   *  what is left and anything it started meanwhile, and SIGKILLs it. A
+   *  spared process is reported as a survivor ({@link SPARED_REASON}): it is
+   *  still running, which a caller about to delete the pane's folder must
+   *  know. */
+  finish(): Promise<VerifiedTreeKillResult>;
+}
+
+/** The survivor reason of a process a pane close left running on purpose. */
+export const SPARED_REASON = 'left running: it ignores SIGHUP (nohup)';
+
+/** How long a pane close's stop waits after SIGTERM before SIGKILL. */
+export const PANE_CLOSE_GRACE_MS = 2000;
 
 /** How long kill() waits for the tree to exit. */
 export const VERIFIED_TREE_KILL_TIMEOUT_MS = 5000;
@@ -338,6 +366,7 @@ function failedCapture(rootPid: number, reason: string): CapturedTree {
     pids: () => [rootPid],
     kill: async () => ({ ok: false, killed: [], survivors: [{ pid: rootPid, reason, unverified: true }] }),
     release: () => undefined,
+    terminate: async () => ({ signalled: [], spared: [], finish: async () => ({ ok: false, killed: [], survivors: [{ pid: rootPid, reason, unverified: true }] }) }),
   };
 }
 
@@ -473,10 +502,21 @@ export function captureTreeWin32(rootPid: number, api: ProcessHandleApi, opts: C
 
   const exited = (t: WinTracked): boolean => api.hasExited(t.handle) === true;
 
-  return {
+  const tree: CapturedTree = {
     rootPid,
     pids: () => [...tracked.keys()],
     release,
+    // Nothing to send: the ConPTY close (CTRL_CLOSE_EVENT) is the console
+    // processes' signal. finish waits on the held handles, then kill().
+    terminate: async ({ graceMs = PANE_CLOSE_GRACE_MS, timeoutMs = VERIFIED_TREE_KILL_TIMEOUT_MS } = {}) => ({
+      signalled: [...tracked.keys()],
+      spared: [],
+      finish: async () => {
+        const graceEnd = Date.now() + graceMs;
+        while (!released && Date.now() < graceEnd && ![...tracked.values()].every(exited)) await sleep(POLL_MS);
+        return tree.kill({ timeoutMs });
+      },
+    }),
     kill: async ({ timeoutMs = VERIFIED_TREE_KILL_TIMEOUT_MS } = {}) => {
       if (released) return { ok: false, killed: [], survivors: [{ pid: rootPid, reason: 'the capture was released', unverified: true }] };
       const deadline = Date.now() + timeoutMs;
@@ -531,6 +571,7 @@ export function captureTreeWin32(rootPid: number, api: ProcessHandleApi, opts: C
       }
     },
   };
+  return tree;
 }
 
 // ─── POSIX ──────────────────────────────────────────────────────────────────
@@ -551,6 +592,10 @@ export interface PosixTreeDeps {
   signal(pid: number, sig: NodeJS.Signals): void;
   /** A pid's boot-bound kernel start (shared/processStartTime kernelStartOf), null when unread. */
   kernelStart?(pid: number): string | null;
+  /** Whether a pid ignores SIGHUP (shared/hupIgnored), null when unread. */
+  ignoresHup?(pid: number): boolean | null;
+  /** Whether a pid exists (signal 0); a cheap check with no table read. */
+  exists?(pid: number): boolean;
 }
 
 export function parsePsIdentityRows(output: string): PosixProcRow[] {
@@ -621,6 +666,15 @@ const defaultPosixDeps: PosixTreeDeps = {
   listProcesses: listPosixIdentityRows,
   signal: (pid, sig) => process.kill(pid, sig),
   kernelStart: kernelStartOf,
+  ignoresHup,
+  exists: (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'EPERM';
+    }
+  },
 };
 
 /** Exported for tests, with fake {@link PosixTreeDeps}. */
@@ -780,28 +834,234 @@ export async function captureTreePosix(rootPid: number, deps: PosixTreeDeps, opt
         send(-rootPid, 'SIGKILL');
         send(rootPid, 'SIGKILL');
       }
-      const deadline = Date.now() + timeoutMs;
-      let alive: TreeKillSurvivor[] = [];
-      let lastRows = new Map<number, PosixProcRow>();
-      for (;;) {
-        try {
-          const byPid = new Map((await deps.listProcesses()).map((r) => [r.pid, r]));
-          lastRows = byPid;
-          alive = [...targets].flatMap(([pid, start]) => {
-            const row = byPid.get(pid);
-            return row && row.start === start && !row.stat.startsWith('Z') ? [{ pid, reason: 'still running', startTime: start }] : [];
-          });
-        } catch (err) {
-          alive = [...targets].map(([pid, start]) => ({ pid, reason: `the process table could not be read: ${err instanceof Error ? err.message : String(err)}`, startTime: start }));
-        }
-        if (alive.length === 0 || Date.now() >= deadline) break;
-        await sleep(POLL_MS);
+      return awaitPosixExit(deps, targets, timeoutMs, sleep, rootPid, scanError);
+    },
+    terminate: async ({ graceMs = PANE_CLOSE_GRACE_MS, timeoutMs = VERIFIED_TREE_KILL_TIMEOUT_MS } = {}) => {
+      if (released) {
+        const result: VerifiedTreeKillResult = { ok: false, killed: [], survivors: [{ pid: rootPid, reason: 'the capture was released', unverified: true }] };
+        return { signalled: [], spared: [], finish: async () => result };
       }
-      const kernels = await confirmedKernelStarts(deps, lastRows, alive.map((s) => s.pid));
-      const survivors = alive.map((s) => (kernels.has(s.pid) ? { ...s, startKernel: kernels.get(s.pid) } : s));
-      if (scanError !== null) survivors.push({ pid: rootPid, reason: `the tree could not be taken whole: ${scanError}`, unverified: true });
-      const killed = [...targets.keys()].filter((pid) => !alive.some((s) => s.pid === pid));
-      return survivors.length === 0 ? { ok: true, killed } : { ok: false, killed, survivors };
+      released = true;
+      let rows: Map<number, PosixProcRow> | null = null;
+      try {
+        rows = new Map((await deps.listProcesses()).map((r) => [r.pid, r]));
+      } catch {
+        rows = null;
+      }
+      if (!rows) {
+        // Nothing confirms who holds the pids now (the PTY close may have
+        // resumed the tree already): only SIGCONT, which harms no one, goes
+        // to what this capture froze, and nothing is stopped.
+        for (const pid of targets.keys()) if (!unfrozen.includes(pid)) send(pid, 'SIGCONT');
+        const result: VerifiedTreeKillResult = { ok: false, killed: [], survivors: [{ pid: rootPid, reason: 'the process table could not be read at the stop', unverified: true }] };
+        return { signalled: [], spared: [], finish: async () => result };
+      }
+      const table = rows;
+      // Still the processes captured: start time unchanged.
+      const ours = [...targets].filter(([pid, start]) => table.get(pid)?.start === start).map(([pid]) => pid);
+      const spared = new Set<number>();
+      const signalled: number[] = [];
+      try {
+        // Discovery order is parent before child: a spared parent spares its
+        // subtree. The shell itself is never spared (its PTY is closing).
+        for (const pid of ours) {
+          if (pid === rootPid) continue;
+          const parent = table.get(pid)?.ppid;
+          if ((parent !== undefined && spared.has(parent)) || deps.ignoresHup?.(pid) === true) spared.add(pid);
+        }
+        for (const pid of [...ours].reverse()) {
+          if (spared.has(pid)) continue;
+          send(pid, 'SIGHUP');
+          send(pid, 'SIGTERM');
+          signalled.push(pid);
+        }
+      } finally {
+        // Nothing this capture froze stays frozen, whatever happened above.
+        for (const pid of ours) send(pid, 'SIGCONT');
+      }
+      // In capture order (parents first), as kill() reports.
+      const doomed = new Map(ours.filter((pid) => signalled.includes(pid)).map((pid) => [pid, targets.get(pid) as string]));
+      const sparedStarts = new Map([...spared].map((pid) => [pid, targets.get(pid) as string]));
+      return {
+        signalled: [...signalled].reverse(),
+        spared: [...spared],
+        finish: () => finishPosixStop(deps, doomed, sparedStarts, { graceMs, timeoutMs, sleep, rootPid, scanError }),
+      };
     },
   };
+}
+
+/**
+ * Polls `targets` (pid → start time) until each has exited, is a zombie, or
+ * holds another process (its start time differs), or the deadline passes;
+ * then reports, as kill() does.
+ */
+async function awaitPosixExit(
+  deps: PosixTreeDeps,
+  targets: ReadonlyMap<number, string>,
+  timeoutMs: number,
+  sleep: (ms: number) => Promise<void>,
+  rootPid: number,
+  scanError: string | null,
+): Promise<VerifiedTreeKillResult> {
+  const deadline = Date.now() + timeoutMs;
+  let alive: TreeKillSurvivor[] = [];
+  let lastRows = new Map<number, PosixProcRow>();
+  for (;;) {
+    try {
+      const byPid = new Map((await deps.listProcesses()).map((r) => [r.pid, r]));
+      lastRows = byPid;
+      alive = [...targets].flatMap(([pid, start]) => {
+        const row = byPid.get(pid);
+        return row && row.start === start && !row.stat.startsWith('Z') ? [{ pid, reason: 'still running', startTime: start }] : [];
+      });
+    } catch (err) {
+      alive = [...targets].map(([pid, start]) => ({ pid, reason: `the process table could not be read: ${err instanceof Error ? err.message : String(err)}`, startTime: start }));
+    }
+    if (alive.length === 0 || Date.now() >= deadline) break;
+    await sleep(POLL_MS);
+  }
+  const kernels = await confirmedKernelStarts(deps, lastRows, alive.map((s) => s.pid));
+  const survivors = alive.map((s) => (kernels.has(s.pid) ? { ...s, startKernel: kernels.get(s.pid) } : s));
+  if (scanError !== null) survivors.push({ pid: rootPid, reason: `the tree could not be taken whole: ${scanError}`, unverified: true });
+  const killed = [...targets.keys()].filter((pid) => !alive.some((s) => s.pid === pid));
+  return survivors.length === 0 ? { ok: true, killed } : { ok: false, killed, survivors };
+}
+
+/**
+ * The rest of a POSIX pane-close stop, once SIGHUP and SIGTERM went out and
+ * the tree resumed. Waits up to `graceMs` with signal-0 checks (no table
+ * read per poll). Then the signalled processes still held by the ones
+ * captured (start time unchanged) are frozen again with every process they
+ * started meanwhile, found through them only (a pid that changed hands
+ * leads nowhere; a spared process, and anything under it, is never walked
+ * into, and one that ignores SIGHUP is spared). Each is re-read right before
+ * its stop and once after; only one confirmed unchanged across its stop is
+ * SIGKILLed, then all are polled as kill() does. A child whose parent exited
+ * during the grace went to init, where no scan leads. Spared processes still
+ * running are reported as survivors (SPARED_REASON).
+ */
+async function finishPosixStop(
+  deps: PosixTreeDeps,
+  doomed: Map<number, string>,
+  spared: Map<number, string>,
+  opts: { graceMs: number; timeoutMs: number; sleep: (ms: number) => Promise<void>; rootPid: number; scanError: string | null },
+): Promise<VerifiedTreeKillResult> {
+  const { sleep } = opts;
+  const send = (pid: number, sig: NodeJS.Signals): boolean => {
+    try {
+      deps.signal(pid, sig);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const exists = deps.exists ?? (() => true);
+  const graceEnd = Date.now() + opts.graceMs;
+  while (Date.now() < graceEnd && [...doomed.keys()].some(exists)) await sleep(POLL_MS);
+  // Everything signalled or found, for the report; `live` is what the
+  // refreeze still holds.
+  const all = new Map(doomed);
+  const live = new Map(doomed);
+  let scanError = opts.scanError;
+  /** Frozen, and confirmed unchanged by the read after the stop. */
+  const confirmed = new Set<number>();
+  /** Every pid this stop sent SIGSTOP to. */
+  const stoppedHere = new Set<number>();
+  const readTable = async (): Promise<Map<number, PosixProcRow> | null> => {
+    try {
+      return new Map((await deps.listProcesses()).map((r) => [r.pid, r]));
+    } catch (err) {
+      scanError ??= err instanceof Error ? err.message : String(err);
+      return null;
+    }
+  };
+  let complete = false;
+  for (let round = 0; round < CAPTURE_ROUNDS; round++) {
+    const byPid = await readTable();
+    if (!byPid) break;
+    for (const [pid, start] of live) {
+      const row = byPid.get(pid);
+      if (!row || row.start !== start || row.stat.startsWith('Z')) {
+        live.delete(pid);
+        confirmed.delete(pid);
+      }
+    }
+    if (live.size === 0) {
+      complete = true;
+      break;
+    }
+    const children = new Map<number, number[]>();
+    for (const r of byPid.values()) {
+      const list = children.get(r.ppid);
+      if (list) list.push(r.pid);
+      else children.set(r.ppid, [r.pid]);
+    }
+    const found = new Map<number, string>();
+    const queue = [...live.keys()];
+    const seen = new Set(queue);
+    while (queue.length > 0) {
+      const parent = queue.shift() as number;
+      for (const child of children.get(parent) ?? []) {
+        if (child <= 1 || seen.has(child)) continue;
+        seen.add(child);
+        if (spared.has(child)) continue;
+        const row = byPid.get(child) as PosixProcRow;
+        if (!live.has(child)) {
+          if (deps.ignoresHup?.(child) === true) {
+            spared.set(child, row.start);
+            continue;
+          }
+          found.set(child, row.start);
+        }
+        queue.push(child);
+      }
+    }
+    const candidates = new Map<number, string>([...[...live].filter(([pid]) => !confirmed.has(pid)), ...found]);
+    if (candidates.size === 0) {
+      complete = true;
+      break;
+    }
+    // Read again right before the stops: a pid that went to another process
+    // since is not stopped.
+    const fresh = await readTable();
+    if (!fresh) break;
+    const stopped: number[] = [];
+    for (const [pid, start] of candidates) {
+      if (fresh.get(pid)?.start !== start) {
+        live.delete(pid);
+        continue;
+      }
+      live.set(pid, start);
+      all.set(pid, start);
+      if (send(pid, 'SIGSTOP')) {
+        stopped.push(pid);
+        stoppedHere.add(pid);
+      }
+    }
+    const after = await readTable();
+    if (!after) {
+      // Unconfirmed: not killed, and resumed (each was ours at the read
+      // right before its stop).
+      for (const pid of stopped) send(pid, 'SIGCONT');
+      break;
+    }
+    for (const pid of stopped) {
+      if (after.get(pid)?.start === live.get(pid)) {
+        confirmed.add(pid);
+        continue;
+      }
+      // Changed hands around its stop: never signalled again.
+      live.delete(pid);
+      all.delete(pid);
+    }
+  }
+  if (!complete) scanError ??= `the tree was still growing after ${CAPTURE_ROUNDS} scans`;
+  for (const pid of [...live.keys()].reverse()) if (confirmed.has(pid)) send(pid, 'SIGKILL');
+  // Anything this stop froze but did not confirm (a round cut short) runs again.
+  for (const pid of live.keys()) if (stoppedHere.has(pid) && !confirmed.has(pid)) send(pid, 'SIGCONT');
+  const result = await awaitPosixExit(deps, all, opts.timeoutMs, sleep, opts.rootPid, scanError);
+  const kept: TreeKillSurvivor[] = [...spared].filter(([pid]) => exists(pid)).map(([pid, start]) => ({ pid, reason: SPARED_REASON, startTime: start }));
+  if (kept.length === 0) return result;
+  return { ok: false, killed: result.killed, survivors: [...(result.ok ? [] : result.survivors), ...kept] };
 }

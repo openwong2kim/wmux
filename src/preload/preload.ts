@@ -14,6 +14,7 @@ import { WORK_ITEM_OWNER_IPC } from '../shared/botWorkItem';
 import type { BrokerSetting, BrokerSettingPayload } from '../shared/mcpBroker';
 import type { TerminalCoreSettings } from '../shared/terminalCoreSettings';
 import type { LabsSettings, LabsStatus } from '../shared/labsSettings';
+import type { PaneCloseSettings } from '../shared/paneCloseSettings';
 import { CHAT_IPC } from '../shared/transcript/chatIpc';
 import type { ChatBridgeApi } from '../shared/transcript/turnEvents';
 import { CHATV2_IPC, type ChatV2BridgeApi, type ChatV2EventsPush, type ChatV2ResyncPush } from '../shared/chatv2/ipc';
@@ -661,6 +662,8 @@ const electronAPI = {
     getTerminalCore: () => ipcRenderer.invoke(IPC.TERMINAL_CORE_SETTINGS_GET) as Promise<TerminalCoreSettings>,
     getLabs: () => ipcRenderer.invoke(IPC.LABS_SETTINGS_GET) as Promise<LabsStatus>,
     setLabs: (settings: LabsSettings) => ipcRenderer.invoke(IPC.LABS_SETTINGS_SET, settings) as Promise<LabsStatus>,
+    getPaneClose: () => ipcRenderer.invoke(IPC.PANE_CLOSE_SETTINGS_GET) as Promise<PaneCloseSettings>,
+    setPaneClose: (settings: PaneCloseSettings) => ipcRenderer.invoke(IPC.PANE_CLOSE_SETTINGS_SET, settings) as Promise<PaneCloseSettings>,
     getWongttyWasm: () => ipcRenderer.invoke(IPC.LABS_WONGTTY_WASM) as Promise<{ engine: Uint8Array; frontEnd: Uint8Array }>,
     setToastEnabled: (enabled: boolean) => ipcRenderer.send(IPC.TOAST_ENABLED, enabled),
     setMutedNotificationCategories: (categories: NotificationCategory[]) =>

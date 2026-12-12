@@ -65,6 +65,11 @@ describe('pty.handler pid-map prune (ghost-identity leak on explicit close)', ()
     expect(daemonBranch).toMatch(/removePidMapByPtyId\(id\)/);
   });
 
+  it('daemon-mode dispose is a close: it asks the daemon to stop the pane\'s processes (its setting decides)', () => {
+    const daemonBranch = disposeRegion().split(/}\s*else\s*{/)[0];
+    expect(daemonBranch).toMatch(/daemon\.destroySession', \{ id, stopTree: true \}/);
+  });
+
   it('keeps the session:died prune wiring intact (no regression of 30b3f77)', () => {
     // The original natural-exit prune must survive alongside the new
     // dispose-path prune. Both teardown paths stay covered.

@@ -20,6 +20,7 @@ import { handlePhoneQuickCommands } from './quickCommands/QuickCommandStore';
 import { installPhoneBridge } from './phone/installPhoneBridge';
 import { createPhoneBrowserStreams, phoneBrowserStreamEnabled } from './phone/PhoneBrowserStream';
 import { installKeepAwakeLink } from './power/keepAwakeLink';
+import { pushPaneCloseSetting } from './ipc/handlers/paneClose.handler';
 import { botApprovalPushTable, createBotApprovalPushFeed, setBotApprovalPushFeed } from './phone/BotApprovalPushFeed';
 import { createBotPromptPushFeed, openBotPromptRows, setBotPromptPushFeed } from './phone/BotPromptPushFeed';
 import { createBrowserHelpFeed, setPhoneBrowserHelpStore } from './phone/PhoneBrowserHelp';
@@ -3171,6 +3172,9 @@ app.on('ready', async () => {
       // process, so read it fresh.
       invalidateAutonomyCache();
       void workspaceFactsPublisher.publishNow();
+      // A restarted daemon reads pane-close.json itself; sent again so it holds
+      // the latest choice whatever its file read saw.
+      void pushPaneCloseSetting(client);
       // A restarted daemon holds no bot approval table. Sent only once the
       // approval store has an answer; its start publishes otherwise.
       botApprovalPushFeed.publishNow();

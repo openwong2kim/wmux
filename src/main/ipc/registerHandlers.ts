@@ -1,6 +1,7 @@
 import { registerTerminalCoreHandlers } from './handlers/terminalCore.handler';
 import type { BrokerDownReason } from '../../shared/mcpSessions';
 import { registerLabsHandlers } from './handlers/labs.handler';
+import { registerPaneCloseHandlers } from './handlers/paneClose.handler';
 import { registerQuickCommandHandlers } from './handlers/quickCommand.handler';
 import { registerUsageLimitHandlers } from '../usageLimit/usageLimit.handler';
 import { registerProviderWaitHandlers } from '../providerWait/providerWait.handler';
@@ -237,6 +238,7 @@ export function registerAllHandlers(
   if (process.platform === 'win32') void enumerateWslDistros();
   const cleanupTerminalCore = registerTerminalCoreHandlers(daemonClient);
   const cleanupLabs = registerLabsHandlers(daemonClient);
+  const cleanupPaneClose = registerPaneCloseHandlers(daemonClient);
   const cleanupFonts = registerFontHandlers();
   const cleanupMetadata = registerMetadataHandlers(ptyManager, getWindow, {
     // X1: daemon-backed sessions never appear in ptyManager — disable the
@@ -682,6 +684,7 @@ export function registerAllHandlers(
     cleanupShell();
     cleanupTerminalCore();
     cleanupLabs();
+    cleanupPaneClose();
     cleanupFonts();
     cleanupMetadata();
     if (cleanupLocalContext) cleanupLocalContext();

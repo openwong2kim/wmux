@@ -1810,6 +1810,41 @@ export function ImagePasteModeView({
   );
 }
 
+/** "Keep background processes when a pane closes": saved by main in
+ *  pane-close.json and held by the daemon, which every close reads. */
+export function PaneCloseSetting() {
+  const t = useT();
+  const [keep, setKeep] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    // A missing or empty answer (an older preload) reads as the default.
+    Promise.resolve().then(() => window.electronAPI.settings.getPaneClose()).then(
+      (s) => { if (live.current) setKeep(s?.keepBackgroundProcesses === true); },
+      () => { if (live.current) setFailed(true); },
+    );
+    return () => { live.current = false; };
+  }, []);
+  const change = (on: boolean) => {
+    setBusy(true);
+    setFailed(false);
+    Promise.resolve().then(() => window.electronAPI.settings.setPaneClose({ keepBackgroundProcesses: on })).then(
+      (s) => { if (live.current) setKeep(s?.keepBackgroundProcesses === true); },
+      () => { if (live.current) setFailed(true); },
+    ).finally(() => { if (live.current) setBusy(false); });
+  };
+  return (
+    <>
+      <SettingRow id="pane-close-keep" label={t('settings.paneCloseKeep')} description={t('settings.paneCloseKeepDesc')}>
+        <Toggle checked={keep === true} disabled={keep === null || busy} onChange={change} label={t('settings.paneCloseKeep')} />
+      </SettingRow>
+      {failed && <SettingNote tone="danger" role="alert">{t('settings.paneCloseKeepError')}</SettingNote>}
+    </>
+  );
+}
+
 function TabTerminal() {
   const t = useT();
   const terminalFontSize    = useStore((s) => s.terminalFontSize);
@@ -2050,6 +2085,8 @@ function TabTerminal() {
             label={t('settings.inlineImages')}
           />
         </SettingRow>
+        {/* A pane close does not stop its processes on Windows yet (daemon/paneCloseStop.ts). */}
+        {window.electronAPI?.platform !== 'win32' && <PaneCloseSetting />}
       </SettingsSection>
       <SettingsSection title={t('settings.sectionScrollback')}>
         <SettingRow id="scrollback" label={t('settings.scrollbackLines')} description={t('settings.scrollbackDesc')}>

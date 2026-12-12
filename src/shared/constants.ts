@@ -441,6 +441,8 @@ export const IPC = {
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',
   LABS_SETTINGS_GET: 'settings:labs:get',
   LABS_SETTINGS_SET: 'settings:labs:set',
+  PANE_CLOSE_SETTINGS_GET: 'settings:pane-close:get',
+  PANE_CLOSE_SETTINGS_SET: 'settings:pane-close:set',
   LABS_WONGTTY_WASM: 'settings:labs:wongtty-wasm',
   // #1103 — the renderer's default-WSL-distro choice, pushed to main so
   // pty.create can inject `wsl.exe -d <distro>` at the shell-resolution
