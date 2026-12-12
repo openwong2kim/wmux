@@ -183,9 +183,10 @@ export const PREFIX_MODIFIER_KEYS: readonly string[] = ['Shift', 'Control', 'Alt
  * Shift+5, `K` is Shift+k, and every one of them arrives as its own `e.key`
  * with `shiftKey: true`. Consulting `e.shiftKey` here, or matching on `e.code`,
  * would break the whole shifted half of the default map (and every non-US
- * layout with it). `code` (with `shift`) is read only when `key` is not ASCII:
- * an input method such as Hangul reports `Process` or a jamo there, and the
- * physical letter or digit key stands for the binding.
+ * layout with it). `code` (with `shift`) is read only when `key` is not ASCII
+ * and no Alt, Option or AltGr is held (`alt`): an input method such as Hangul
+ * reports `Process` or a jamo there, and the physical letter or digit key
+ * stands for the binding.
  *
  * Exported so the key→action contract is testable without mounting the hook:
  * the handler owns the side effects, this owns the lookup.
@@ -195,14 +196,16 @@ export function resolvePrefixActionId(
   key: string,
   code?: string,
   shift = false,
+  alt = false,
 ): string | null {
   if (PREFIX_MODIFIER_KEYS.includes(key)) return null;
   const bound = bindings[key];
   if (bound !== undefined) return bound;
   // An input method (Hangul) gives `Process` or the composed character, never
   // the Latin key a binding names: there the physical key stands for it. A
-  // layout that types ASCII (AZERTY's `a` on KeyQ) keeps its own character.
-  if (code === undefined || !(key === 'Process' || /[^ -~]/.test(key))) return null;
+  // layout that types ASCII (AZERTY's `a` on KeyQ) keeps its own character,
+  // and so does a character typed with Option or AltGr (`≈` is not `x`).
+  if (code === undefined || alt || !(key === 'Process' || /[^ -~]/.test(key))) return null;
   const physical = /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit([0-9])$/.exec(code)?.[1];
   if (physical === undefined) return null;
   return bindings[/[A-Z]/.test(physical) && !shift ? physical.toLowerCase() : physical] ?? null;
@@ -838,7 +841,7 @@ export function useKeyboard() {
         // Look up action from store's prefix bindings. Keyed on the CHARACTER
         // (e.key), never on modifier state — see resolvePrefixActionId.
         const { prefixConfig } = store.getState();
-        const actionId = resolvePrefixActionId(prefixConfig.bindings, key, code, shift);
+        const actionId = resolvePrefixActionId(prefixConfig.bindings, key, code, shift, alt || e.getModifierState?.('AltGraph') === true);
         const action = actionId ? prefixActions[actionId] : undefined;
         if (action) {
           // An IME's follow-up keydown of this same press is not a second key.

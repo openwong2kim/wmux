@@ -254,6 +254,20 @@ describe('Windows IME: one physical press runs a shortcut once', () => {
     expect(useStore.getState().prefixMode).toBe(false);
   });
 
+  it('an Option or AltGr character after the prefix runs nothing: Option+d does not hide the window', () => {
+    const hide = (window as unknown as { electronAPI: { window: { hide: ReturnType<typeof vi.fn> } } }).electronAPI.window.hide;
+    pressPlain({ code: 'KeyB', key: 'b' });
+    keydown({ code: 'KeyD', key: '∂', altKey: true });
+    pressPlain({ code: 'KeyB', key: 'b' });
+    // AltGr arrives as Ctrl+Alt on Windows, with the AltGraph modifier state.
+    keydown({ code: 'KeyD', key: 'đ', ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit);
+    expect(hide).not.toHaveBeenCalled();
+    // Without Alt, the same key under Hangul still hides it.
+    pressPlain({ code: 'KeyB', key: 'b' });
+    keydown({ code: 'KeyD', key: 'ㅇ' });
+    expect(hide).toHaveBeenCalledTimes(1);
+  });
+
   it('a composing key after the prefix (Process, then the committed key) runs once, and nothing reaches the pane', () => {
     pressPlain({ code: 'KeyB', key: 'b' });
     const first = keydown({ code: 'KeyC', key: 'Process', keyCode: 229, isComposing: true });
