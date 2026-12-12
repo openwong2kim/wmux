@@ -134,11 +134,11 @@ function readFence(session: TextReadSession): string {
   return `${session.ringBuffer.totalBytesWritten}${fenceTail(session)}`;
 }
 
-/** Everything a read's fence names beyond the ring's bytes: the size, the mode
- *  tracker, and its screen (a tracker switches screens without becoming another). */
+/** These reads parse at the current size only. A clear restarts the history
+ *  without advancing the byte count, even while a display read is held. */
 function fenceTail(session: TextReadSession): string {
-  const { meta, bridge } = session;
-  return `:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}:${bridge.outputModes?.altScreen ? 'alt' : 'main'}`;
+  const { meta, bridge, ringBuffer } = session;
+  return `:${meta.cols ?? 80}x${meta.rows ?? 24}:${identityTag(bridge.outputModes)}:${bridge.outputModes?.altScreen ? 'alt' : 'main'}:${ringBuffer.clearGeneration}`;
 }
 
 /**

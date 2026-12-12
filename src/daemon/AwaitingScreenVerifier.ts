@@ -328,7 +328,8 @@ export const AWAITING_RENDER_WINDOW_BYTES = 256 * 1024;
 export interface RenderablePane {
   meta: { cols?: number; rows?: number };
   ptyProcess: { cols?: number; rows?: number };
-  ringBuffer: Pick<RingBuffer, 'readAllWithGeometry'> & Partial<Pick<RingBuffer, 'totalBytesWritten' | 'isHibernated'>>;
+  ringBuffer: Pick<RingBuffer, 'readAllWithGeometry'> & Partial<Pick<RingBuffer,
+    'totalBytesWritten' | 'isHibernated' | 'clearGeneration' | 'geometryGeneration'>>;
   bridge: { readonly isMuted: boolean; readonly outputModes?: { preamble(windowStart: number): string } | null };
 }
 
@@ -380,8 +381,8 @@ export async function renderPaneTail(
  * read from its tail.
  * `reuse`, for a caller passing the same `snapshot` every time: readers poll
  * this (every keystroke at a prompt, every 100 ms while an answer lands), so
- * a frame read from the whole ring is reused while the ring's bytes and the
- * pane's size have not moved (screenReadCache), and the ring is then neither
+ * a frame read from the whole ring is reused while the ring's bytes, resize
+ * history and pane size have not moved (screenReadCache), and the ring is then neither
  * copied nor parsed again. A frame read from the tail is not reused, since a
  * later read may parse the whole ring in time.
  */
@@ -394,13 +395,16 @@ export async function renderPaneScreen(
   if (!pane || pane.bridge.isMuted) return null;
   const geometry = liveGeometry(pane);
   if (!geometry) return null;
-  const written = pane.ringBuffer.totalBytesWritten;
-  if (!opts.reuse || typeof written !== 'number') return (await renderFrame(getPane, pane, geometry, snapshot, opts)).frame;
-  const fence = `${written}:${geometry.cols}x${geometry.rows}:${identityTag(pane.bridge.outputModes)}`;
-  // renderFrame copies the ring before its first await, in this same step.
-  const read = await fencedRead(pane, `pane:${snapshotId(snapshot)}:${opts.tail === false ? 'whole' : 'tail'}`, fence,
-    () => renderFrame(getPane, pane, geometry, snapshot, opts),
-    (r) => (r.frame && r.whole && r.frame.mark === written ? fence : null));
+  // Neither a clear nor a resize away and back advances the byte count.
+  // Both can remove rows, including while a previous parse is in flight.
+  const ring = pane.ringBuffer;
+  const { totalBytesWritten: written, clearGeneration, geometryGeneration } = ring;
+  const fence = `${written}:${geometry.cols}x${geometry.rows}:${identityTag(pane.bridge.outputModes)}:${clearGeneration}:${geometryGeneration}`;
+  const render = () => renderFrame(getPane, pane, geometry, snapshot, opts);
+  const read = !opts.reuse || typeof written !== 'number' ? await render() : await fencedRead(
+    pane, `pane:${snapshotId(snapshot)}:${opts.tail === false ? 'whole' : 'tail'}`, fence,
+    render, (r) => (r.frame && r.whole && r.frame.mark === written ? fence : null));
+  if (ring.clearGeneration !== clearGeneration || ring.geometryGeneration !== geometryGeneration) return null;
   return read.frame;
 }
 

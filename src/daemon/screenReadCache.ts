@@ -1,10 +1,10 @@
 /**
  * Reuse a screen read while nothing it depends on has changed.
  *
- * A read rebuilds a pane's screen from its ring, so its answer is a function
- * of the ring's bytes and the size it is read at. The fence names both: the
- * ring's lifetime byte count (monotonic across wrap and hibernation) and the
- * size. A read whose fence matches the last one of the same kind on the same
+ * A read's fence names the ring's lifetime byte count, its clear generation
+ * and the size and modes used to parse it. A read that replays resizes also
+ * needs the geometry generation, even if the final size is unchanged.
+ * A read whose fence matches the last one of the same kind on the same
  * session object answers the rows that read produced, with no ring copy and
  * no parse. A read still in flight with the same fence is joined instead of
  * started again. Only the latest answer per session and kind is kept.

@@ -126,6 +126,57 @@ describe('queued screen reads', () => {
     expect(await queuedScreenText(sessions, 'pane-a')).not.toBe(atTurn);
   });
 
+  it('forgets both the screen and the scrollback on a clear with no new bytes', async () => {
+    const sessions = sessionTable();
+    const pane = session('old screen');
+    sessions.map.set('pane-a', pane);
+    const read = async () => [
+      lines(await queuedScreenText(sessions, 'pane-a')),
+      lines(await queuedTextSnapshot(sessions, 'pane-a', 100)),
+    ];
+    expect(await read()).toEqual([['old screen'], ['old screen']]);
+    const mark = pane.ringBuffer.totalBytesWritten;
+    pane.ringBuffer.clear();
+    expect(pane.ringBuffer.totalBytesWritten).toBe(mark);
+    expect(await read()).toEqual([[], []]);
+  });
+
+  it('keeps text reads at the current size when only the resize history changed', async () => {
+    const sessions = sessionTable();
+    const pane = session('');
+    sessions.map.set('pane-a', pane);
+    pane.ringBuffer.noteGeometry(80, 24);
+    pane.ringBuffer.write(Buffer.from('\x1b[?1049h\x1b[Htop\x1b[24;1Hbottom'));
+    const first = await queuedTextSnapshot(sessions, 'pane-a', 100);
+    pane.ringBuffer.noteGeometry(80, 16);
+    pane.ringBuffer.noteGeometry(80, 24);
+    // A different depth forces a fresh parse. Unlike the pane verifier,
+    // this reader never applies the intervening shrink to the alternate screen.
+    const fresh = await queuedTextSnapshot(sessions, 'pane-a', 101);
+    expect(lines(fresh)).toEqual(['top', 'bottom']);
+    expect(lines(first)).toEqual(lines(fresh));
+    expect(await queuedTextSnapshot(sessions, 'pane-a', 100)).toBe(first);
+  });
+
+  it('does not join a screen read queued before a clear with no new output', async () => {
+    const sessions = sessionTable();
+    const pane = session('old screen');
+    sessions.map.set('pane-a', pane);
+    const read = () => queuedScreenText(sessions, 'pane-a');
+    const queue = holdQueue();
+    const waiting = read();
+    pane.ringBuffer.clear();
+    const next = read();
+    queue.release();
+    await queue.done;
+
+    expect(next).not.toBe(waiting);
+    // Neither job had copied the ring yet. Both see the cleared history.
+    expect(lines(await waiting)).toEqual([]);
+    expect(lines(await next)).toEqual([]);
+    expect(lines(await read())).toEqual([]);
+  });
+
   it('counts one parse per read that replayed the ring: not a reused answer, not a joined waiter', async () => {
     resetScreenReadCounters();
     const table = sessionTable();
