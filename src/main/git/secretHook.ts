@@ -11,6 +11,7 @@
 // hooks folder, so one install covers every task worktree.
 import fs from 'node:fs';
 import path from 'node:path';
+import { wslShareToLinux } from '../../shared/wslPaths';
 
 export const SECRET_HOOK_MARKER = '# wmux-secret-guard v1';
 export const USER_HOOK_NAME = 'pre-commit.wmux-user';
@@ -88,12 +89,37 @@ export function buildPreCommitHook(rt: SecretHookRuntime): string {
 
 export type SecretHookInstall =
   | { ok: true; hook: string; chained: boolean; updated: boolean }
-  | { ok: false; reason: 'not-a-repo' | 'hooks-path' | 'conflict' | 'error'; message: string };
+  | { ok: false; reason: 'not-a-repo' | 'hooks-path' | 'conflict' | 'error'; message: string;
+      /** Set when wmux's hook was written but could not be made executable
+       *  inside WSL: it is still recorded, so turning the setting off removes it. */
+      hook?: string };
 
 export interface SecretHookPorts {
   /** git in `cwd`; stdout, or null on failure. */
   git: (args: string[], cwd: string) => Promise<string | null>;
   fs?: Pick<typeof fs, 'existsSync' | 'readFileSync' | 'writeFileSync' | 'renameSync' | 'mkdirSync' | 'chmodSync' | 'unlinkSync'>;
+  /** `chmod +x` run inside the distro, for a hook on a WSL share, where the
+   *  mode set through the share is not what Linux git reads. True on success. */
+  chmodInWsl?: (distro: string, linuxPath: string) => Promise<boolean>;
+}
+
+/** `wsl.exe` arguments that set a hook's x bit inside `distro`. `--exec`
+ *  runs chmod directly with the path as one argument; without it wsl.exe
+ *  hands the whole line to the distro's shell, which would read the
+ *  characters of a folder name. */
+export function wslChmodArgs(distro: string, linuxPath: string): string[] {
+  return ['-d', distro, '--exec', 'chmod', '+x', '--', linuxPath];
+}
+
+/** For a hook on a WSL share, sets its x bit inside the distro; throws when
+ *  that cannot be done, so the hook is reported as not installed. */
+async function makeExecutableInWsl(hook: string, ports: SecretHookPorts): Promise<void> {
+  const share = wslShareToLinux(hook);
+  if (!share) return;
+  if (!ports.chmodInWsl) throw new Error(`the hook ${hook} could not be made executable inside WSL`);
+  if (!(await ports.chmodInWsl(share.distro, share.linuxPath))) {
+    throw new Error(`the hook could not be made executable inside WSL (${share.distro}: ${share.linuxPath})`);
+  }
 }
 
 /** Installs (or refreshes) the wmux pre-commit hook for the repository at `cwd`. */
@@ -105,9 +131,12 @@ export async function installSecretHook(cwd: string, rt: SecretHookRuntime, port
   }
   const common = (await ports.git(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd))?.trim();
   if (!common) return { ok: false, reason: 'not-a-repo', message: 'not a git repository' };
-  const dir = path.join(path.resolve(cwd, common), 'hooks');
-  const hook = path.join(dir, 'pre-commit');
-  const user = path.join(dir, USER_HOOK_NAME);
+  // A repository on a WSL share keeps its `\\wsl$\<distro>\…` spelling on
+  // every host (the posix path functions would fold the leading `//`).
+  const p = wslShareToLinux(common) ? path.win32 : path;
+  const dir = p.join(p.resolve(cwd, common), 'hooks');
+  const hook = p.join(dir, 'pre-commit');
+  const user = p.join(dir, USER_HOOK_NAME);
   try {
     f.mkdirSync(dir, { recursive: true });
     let chained = f.existsSync(user);
@@ -115,7 +144,15 @@ export async function installSecretHook(cwd: string, rt: SecretHookRuntime, port
     if (f.existsSync(hook)) {
       const current = f.readFileSync(hook, 'utf8');
       if (current.includes(SECRET_HOOK_MARKER)) {
-        if (current === buildPreCommitHook(rt)) return { ok: true, hook, chained, updated: false };
+        if (current === buildPreCommitHook(rt)) {
+          // An earlier install on a WSL share may have left it without its x bit.
+          try {
+            await makeExecutableInWsl(hook, ports);
+          } catch (err) {
+            return { ok: false, reason: 'error', message: (err as Error).message, hook };
+          }
+          return { ok: true, hook, chained, updated: false };
+        }
         updated = true;
       } else {
         // The user's own hook: kept and chained, never overwritten.
@@ -128,6 +165,11 @@ export async function installSecretHook(cwd: string, rt: SecretHookRuntime, port
     }
     f.writeFileSync(hook, buildPreCommitHook(rt), { mode: 0o755 });
     f.chmodSync(hook, 0o755);
+    try {
+      await makeExecutableInWsl(hook, ports);
+    } catch (err) {
+      return { ok: false, reason: 'error', message: (err as Error).message, hook };
+    }
     return { ok: true, hook, chained, updated };
   } catch (err) {
     return { ok: false, reason: 'error', message: (err as Error).message };
@@ -187,6 +229,14 @@ export class SecretHookInstaller {
     return this.prefs.load().autoInstall;
   }
 
+  /** Records the repository a hook of ours was written into. */
+  private remember(hook: string): void {
+    const p = this.prefs.load();
+    const paths = wslShareToLinux(hook) ? path.win32 : path;
+    const repo = paths.dirname(paths.dirname(hook));
+    if (!p.repos.includes(repo)) this.prefs.save({ ...p, repos: [...p.repos, repo] });
+  }
+
   ensure(cwd: string): Promise<SecretHookInstall> | null {
     if (!this.prefs.load().autoInstall) return null;
     const rt = this.runtime();
@@ -196,10 +246,11 @@ export class SecretHookInstaller {
     if (!hit) {
       hit = installSecretHook(cwd, rt, this.ports).then((r) => {
         if (r.ok) {
-          const p = this.prefs.load();
-          const repo = path.dirname(path.dirname(r.hook));
-          if (!p.repos.includes(repo)) this.prefs.save({ ...p, repos: [...p.repos, repo] });
-        } else if (r.reason !== 'hooks-path') console.warn(`[secret-hook] ${cwd}: ${r.message}`);
+          this.remember(r.hook);
+        } else {
+          if (r.hook) this.remember(r.hook);
+          if (r.reason !== 'hooks-path') console.warn(`[secret-hook] ${cwd}: ${r.message}`);
+        }
         return r;
       });
       this.done.set(key, hit);

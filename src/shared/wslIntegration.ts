@@ -163,12 +163,19 @@ if [ -z "$real" ]; then
 fi
 # Retain the pane PATH for subprocesses; only command lookup excludes the shim.
 # A launch that names its own servers (--strict-mcp-config: a bot's worker,
-# main/agents/botWorkerMergeGuard.ts) keeps them alone. Only its options
+# main/agents/botWorkerMergeGuard.ts) keeps them alone, and one that carries
+# its own --settings (the same worker: its rules and wmux's hooks) starts with
+# that file only, so claude gets exactly one --settings. Only its options
 # count: the scan stops at --, where the prompt starts.
 mcp_config=\${WMUX_WSL_MCP_CONFIG:-}
+own_settings=
 for arg in "$@"; do
-  case $arg in --) break ;; --strict-mcp-config) mcp_config= ;; esac
+  case $arg in --) break ;; --strict-mcp-config) mcp_config= ;; --settings|--settings=*) own_settings=1 ;; esac
 done
+# --mcp-config is variadic: the = form keeps it from swallowing a prompt argument.
+if [ -n "$own_settings" ]; then
+  exec "$real" \${mcp_config:+--mcp-config="$mcp_config"} "$@"
+fi
 # --settings outranks the user's and the project's settings, so the one with
 # wmux's statusLine is used only when none of those sets a statusLine: the
 # user's own is never replaced (managed settings outrank both anyway).
@@ -177,7 +184,6 @@ if [ -n "\${WMUX_WSL_SETTINGS_STATUSLINE:-}" ] && ! grep -qs '"statusLine"' \
   "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" .claude/settings.json .claude/settings.local.json; then
   wmux_settings=$WMUX_WSL_SETTINGS_STATUSLINE
 fi
-# --mcp-config is variadic: the = form keeps it from swallowing a prompt argument.
 exec "$real" --settings "$wmux_settings" \${mcp_config:+--mcp-config="$mcp_config"} "$@"
 `;
 

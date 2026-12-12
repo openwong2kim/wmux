@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { shapedWorktreeDir } from '../../worktask/PhoneWorktreeRemoval';
 import { TaskWorktreeManager } from '../../worktask/TaskWorktreeManager';
+import { WMUX_TASK_LOCK_REASON } from '../../worktask/taskWorktreeLock';
 import { COMPANY_SEAT_SHAPE, SEAT_SWEEP_MIN_AGE_MS } from '../seatCleanupRule';
 import { listCompanySeatLeftovers, removeCompanySeat, serialSeatSweeps, sweepCompanySeats, type SeatSession } from '../seatCleanup';
 import { seatLaunches } from '../seatLaunch';
@@ -170,6 +171,19 @@ describe('the seat sweep', () => {
       { worktreePath: dev1, reason: 'uncommitted', label: 'dev-1', company: 'checkout' },
       { worktreePath: dev2, reason: 'unpushed', commits: 1, label: 'dev-2', company: 'checkout' },
     ]);
+  });
+
+  it('removes a seat under wmux\'s own lock (a repository inside WSL), and keeps and lists one a person locked', async () => {
+    const [dev1, dev2] = await seats();
+    g(repo, 'worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, dev1);
+    g(repo, 'worktree', 'lock', '--reason', 'mine', dev2);
+    expect((await sweep())?.removed).toEqual([dev1]);
+    expect(fs.existsSync(dev1)).toBe(false);
+    expect(g(repo, 'worktree', 'list', '--porcelain')).toContain('locked mine');
+    const listed = await listCompanySeatLeftovers({
+      root, sessions: async () => ({ sessions: [], recoveryDone: true }), keep: [], now: () => LATER,
+    });
+    expect(listed).toEqual([{ worktreePath: dev2, reason: 'locked', label: 'dev-2', company: 'checkout' }]);
   });
 
   it('lists nothing while the daemon cannot say which panes run where, and nothing it removes or keeps in use', async () => {

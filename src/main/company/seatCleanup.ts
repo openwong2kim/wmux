@@ -7,6 +7,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { heldByLock } from '../worktask/taskWorktreeLock';
 import { directoryHold as defaultDirectoryHold, type DirectoryHold } from '../../shared/directoryHold';
 import { normalizeWorktreePath } from '../../shared/workTask';
 import { git as defaultGit, type GitResult } from '../git/git';
@@ -141,7 +142,8 @@ async function gitFactsOf(dir: string, git: SeatGit, baseOid?: string): Promise<
     : 0;
   return {
     registered: true,
-    locked: lock.code === 0 && fs.existsSync(path.resolve(dir, lock.stdout.trim())),
+    // wmux's own lock (a repository inside WSL) is not a person keeping it.
+    locked: lock.code === 0 && heldByLock(path.resolve(dir, lock.stdout.trim())),
     dirty: changes !== '' || lock.code !== 0 || ahead.code !== 0 || !Number.isFinite(onlyHere),
     ...(head.code === 0 && OID.test(head.stdout.trim()) ? { head: head.stdout.trim() } : {}),
     onlyHere: Number.isFinite(onlyHere) ? onlyHere : 0,
