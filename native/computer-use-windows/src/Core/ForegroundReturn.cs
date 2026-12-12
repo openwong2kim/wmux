@@ -153,9 +153,10 @@ public static class ForegroundReturn
     /// `elapsedMs` after the reply. `decision` is <see cref="Decide"/> for
     /// this read and only counts while the target is in front: a reason to
     /// keep it there ends the watch. Until the time is up, the watch goes on
-    /// while the window that had the front still has it, or while no window
-    /// does (a switch in progress); any other window in front ends it, since
-    /// the front is not the target's to give back then.
+    /// while the user's app still has the front (`previousInFront`: the
+    /// window that had it, or another window of its process), or while no
+    /// window does (a switch in progress); any other window in front ends
+    /// it, since the front is not the target's to give back then.
     /// </summary>
     public static WatchStep Watch(int elapsedMs, bool previousInFront, bool noneInFront, bool foregroundInTarget, ReturnDecision decision)
     {
