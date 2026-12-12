@@ -6,7 +6,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { getExecEnv } from '../../shared/execEnv';
 import { getWmuxHomeDir } from '../../shared/constants';
-import { filePrefs, SecretHookInstaller, type SecretHookRuntime } from './secretHook';
+import { filePrefs, SecretHookInstaller, wslChmodArgs, type SecretHookRuntime } from './secretHook';
 
 function runtime(): SecretHookRuntime | null {
   try {
@@ -24,7 +24,7 @@ export const secretHooks = new SecretHookInstaller(runtime, {
     execFile('git', args, { cwd, env: getExecEnv(), timeout: 15_000, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
   }),
   chmodInWsl: (distro, linuxPath) => new Promise((resolve) => {
-    execFile('wsl.exe', ['-d', distro, '--', 'chmod', '+x', linuxPath], { timeout: 15_000, windowsHide: true }, (err) => resolve(!err));
+    execFile('wsl.exe', wslChmodArgs(distro, linuxPath), { timeout: 15_000, windowsHide: true }, (err) => resolve(!err));
   }),
 }, filePrefs(path.join(getWmuxHomeDir(), 'secret-hook.json')));
 

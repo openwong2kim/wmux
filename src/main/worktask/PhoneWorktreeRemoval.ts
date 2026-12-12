@@ -17,7 +17,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { heldByLock } from './taskWorktreeLock';
+import { heldByLock, WMUX_TASK_LOCK_REASON } from './taskWorktreeLock';
 import { execFile } from 'node:child_process';
 import { getExecEnv } from '../../shared/execEnv';
 import { PHONE_WORKTREE_BRANCH_PREFIX, PHONE_WORKTREE_DIR_PREFIX, PHONE_WORKTREE_SLUG } from '../../shared/phoneGitV1';
@@ -141,22 +141,26 @@ export async function removeShapedWorktree(worktreePath: string, force: boolean,
   const repo = path.resolve(dir, common.stdout.trim());
   const head = await git(['symbolic-ref', '-q', '--short', 'HEAD'], dir);
   const branch = head.ok && shape.branch(head.stdout.trim(), path.basename(dir)) ? head.stdout.trim() : undefined;
+  // wmux's own lock (a repository inside WSL) comes off only right before
+  // the removal, and goes back on if git refuses it.
+  let ownLock = false;
   if (!force) {
     // Git keeps a locked worktree until it is unlocked; with `force` it is unlocked first.
     const lock = await git(['rev-parse', '--git-path', 'locked'], dir);
     if (!lock.ok) return { ok: false, reason: 'error', error: lock.stderr.trim() };
     const lockFile = path.resolve(dir, lock.stdout.trim());
     if (heldByLock(lockFile)) return { ok: false, reason: 'locked' };
-    // wmux's own lock (a repository inside WSL) comes off before the removal.
-    if (fs.existsSync(lockFile)) await git(['worktree', 'unlock', '--', dir], repo);
+    ownLock = fs.existsSync(lockFile);
     const status = await git(['status', '--porcelain', '--untracked-files=all'], dir);
     if (!status.ok) return { ok: false, reason: 'error', error: status.stderr.trim() };
     if (status.stdout.trim()) return { ok: false, reason: 'dirty' };
+    if (ownLock) await git(['worktree', 'unlock', '--', dir], repo);
   } else {
     await git(['worktree', 'unlock', '--', dir], repo);
   }
   const removed = await git(['worktree', 'remove', ...(force ? ['--force'] : []), '--', dir], repo);
   if (!removed.ok) {
+    if (ownLock) await git(['worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, '--', dir], repo);
     return /modified or untracked/.test(removed.stderr) ? { ok: false, reason: 'dirty' } : { ok: false, reason: 'error', error: removed.stderr.trim() };
   }
   return { ok: true, ...(branch ? { branch, repo } : {}) };

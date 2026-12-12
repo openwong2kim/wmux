@@ -170,6 +170,15 @@ describe('removing a phone worktree from the desktop cleanup list', { timeout: 3
     expect(fs.existsSync(dir)).toBe(false);
   });
 
+  it('a worktree under wmux\'s own lock with changes keeps its lock when force is declined', async () => {
+    const dir = add('wmuxdirty');
+    git(repo, 'worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, dir);
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine');
+    expect(await removePhoneWorktree(dir, false, { root, livePaneCwds: async () => [] })).toEqual({ ok: false, reason: 'dirty' });
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(git(repo, 'worktree', 'list', '--porcelain')).toContain(`locked ${WMUX_TASK_LOCK_REASON}`);
+  });
+
   it('removes a clean worktree without asking, and a leftover directory only when forced', async () => {
     const clean = add('clean');
     expect(await removePhoneWorktree(clean, false, { root, livePaneCwds: async () => [] })).toMatchObject({ ok: true, branch: 'phone/clean' });

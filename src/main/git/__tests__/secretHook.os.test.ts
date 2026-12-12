@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildPreCommitHook, WSL_HOOK_LINES, filePrefs, installSecretHook, SecretHookInstaller, SECRET_HOOK_MARKER, uninstallSecretHook, USER_HOOK_NAME, type SecretHookRuntime } from '../secretHook';
+import { buildPreCommitHook, wslChmodArgs, WSL_HOOK_LINES, filePrefs, installSecretHook, SecretHookInstaller, SECRET_HOOK_MARKER, uninstallSecretHook, USER_HOOK_NAME, type SecretHookRuntime } from '../secretHook';
 import { checkStaged, formatBlockedCommit } from '../../../cli/commands/secretsCheck';
 
 const git = (args: string[], cwd: string) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -154,6 +154,11 @@ describe('installSecretHook on a repository inside WSL', () => {
     expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs, chmodInWsl: async () => false })).toMatchObject({ ok: false, reason: 'error' });
     expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs, chmodInWsl: async () => { throw new Error('no wsl.exe'); } })).toMatchObject({ ok: false, reason: 'error' });
     expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs })).toMatchObject({ ok: false, reason: 'error' });
+  });
+
+  it('runs chmod directly in the distro (--exec), with the path as one argument whatever its characters', () => {
+    const p = "/home/me/it's a&b $(x)/.git/hooks/pre-commit";
+    expect(wslChmodArgs('Ubuntu', p)).toEqual(['-d', 'Ubuntu', '--exec', 'chmod', '+x', '--', p]);
   });
 
   it('a hook written but not made executable is still recorded, so turning the setting off removes it', async () => {

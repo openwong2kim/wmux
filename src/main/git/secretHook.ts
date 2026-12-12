@@ -103,6 +103,14 @@ export interface SecretHookPorts {
   chmodInWsl?: (distro: string, linuxPath: string) => Promise<boolean>;
 }
 
+/** `wsl.exe` arguments that set a hook's x bit inside `distro`. `--exec`
+ *  runs chmod directly with the path as one argument; without it wsl.exe
+ *  hands the whole line to the distro's shell, which would read the
+ *  characters of a folder name. */
+export function wslChmodArgs(distro: string, linuxPath: string): string[] {
+  return ['-d', distro, '--exec', 'chmod', '+x', '--', linuxPath];
+}
+
 /** For a hook on a WSL share, sets its x bit inside the distro; throws when
  *  that cannot be done, so the hook is reported as not installed. */
 async function makeExecutableInWsl(hook: string, ports: SecretHookPorts): Promise<void> {
