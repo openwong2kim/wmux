@@ -117,4 +117,15 @@ describe('nested fan-out tasks in the sidebar (#3021)', () => {
     expect(row('t3')).toBeNull();
     expect(group('pane:w1:w1-p')?.querySelector('[data-pane-task-red]')?.textContent).toBe('1');
   });
+
+  it('a folded roster counts every task in the tree, so its need-you count never exceeds its task count', () => {
+    seed({ depth: 3, active: 'bee', status: { bee: 'running', t2: 'awaiting_input', t3: 'awaiting_input' } });
+    act(() => root.render(<Sidebar />));
+    act(() => { vi.advanceTimersByTime(10_000); });
+    const chip = document.querySelector('button[aria-controls="roster-list-w1"]') as HTMLButtonElement;
+    act(() => { chip.click(); });
+    const tasks = document.querySelector('[data-sidebar-row="w1"]')?.closest('.sidebar-row')?.querySelector('[data-roster-chip-tasks]');
+    expect(tasks?.getAttribute('data-roster-chip-tasks')).toBe('3');
+    expect(tasks?.getAttribute('data-roster-chip-needs-you')).toBe('2');
+  });
 });

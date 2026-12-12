@@ -1643,7 +1643,7 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
                       stashedCount={rosterCounts.stashedCount}
                       agents={rosterShown ? undefined : chipAgents}
                       extra={rosterCounts.extra}
-                      paneTaskCount={paneTaskIds.length}
+                      paneTaskCount={paneTreeIds.length}
                       paneTaskNeedYou={paneTaskNeedYou}
                       open={rosterShown}
                       onToggle={toggleRoster}
