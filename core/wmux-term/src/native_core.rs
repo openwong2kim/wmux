@@ -60,6 +60,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         // `NativeLineScanner`: the AgentDetector's row split, strip and
         // prefilter, and its approval hint tail (`push` modes, `hintProbe`).
         "line-scan-v2".into(),
+        // `setPaneCloseKeep(keep)` and `disarmPaneJobs()`: a Windows pane's
+        // stop runs in the transport (#3768). No-ops elsewhere.
+        "pane-stop-v1".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
         // `terminal.setConptyRows(on)`: a taller screen resizes by ConPTY's

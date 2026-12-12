@@ -4287,6 +4287,7 @@ export const en = {
   'settings.inlineImagesDesc': 'Draw images that terminal programs print with sixel or the iTerm2 image protocol (OSC 1337) inside the pane. Each pane keeps at most 64 MB of images; older ones are replaced by a placeholder. Turn off to ignore image output and free that memory.',
   'settings.paneCloseKeep': 'Keep background processes when a pane closes',
   'settings.paneCloseKeepDesc': 'When off, closing a pane stops the programs it started, as a terminal does. A program started with nohup keeps running either way; use nohup to keep one.',
+  'settings.paneCloseKeepDesc.win32': 'When off, closing a pane stops the background programs it started. Programs with a window, or with a console window of their own, keep running either way.',
   'settings.paneCloseKeepError': 'The setting couldn\'t be read or saved. Try again.',
   'settings.coldParkDesc': 'Default on. A workspace you have not looked at in a few minutes has its terminals unloaded to free memory, so RAM stops growing with the number of workspaces you keep open. The sessions keep running in the daemon; switching back reloads the workspace and replays its screen from the daemon. Turn off to keep every workspace loaded for instant reveals. Daemon sessions only.',
   'settings.browserBackend': 'Browser backend',

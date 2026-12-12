@@ -82,6 +82,36 @@ impl Drop for Worker {
         ACTIVE_WORKERS.fetch_sub(1, Ordering::AcqRel);
     }
 }
+/// The "keep background processes when a pane closes" setting (#3768). On
+/// Windows a pane's stop runs natively, also when its shell exits with no
+/// caller to pass the setting, so the daemon pushes it here at start and on
+/// every change. A no-op elsewhere: POSIX stops run in the daemon.
+#[napi(catch_unwind)]
+pub fn set_pane_close_keep(keep: bool) {
+    #[cfg(windows)]
+    crate::pane_stop_win::set_keep(keep);
+    #[cfg(not(windows))]
+    let _ = keep;
+}
+
+#[napi(object)]
+pub struct PaneJobsDisarmed {
+    pub cleared: u32,
+    pub refused: u32,
+}
+
+/// A clean daemon exit (#2398 keeps what panes started): clear every live
+/// pane job's kill-on-close limit now, and from then on end only the shell
+/// on a pane's stop. Zero counts elsewhere.
+#[napi(catch_unwind)]
+pub fn disarm_pane_jobs() -> PaneJobsDisarmed {
+    #[cfg(windows)]
+    let (cleared, refused) = crate::pane_stop_win::disarm_all();
+    #[cfg(not(windows))]
+    let (cleared, refused) = (0, 0);
+    PaneJobsDisarmed { cleared, refused }
+}
+
 #[napi(catch_unwind)]
 pub fn native_transport_worker_count() -> u32 {
     ACTIVE_WORKERS.load(Ordering::Acquire)
@@ -291,6 +321,12 @@ pub struct NativeTransport {
     master: Option<Box<dyn MasterPty + Send>>,
     #[cfg(windows)]
     killer: Option<Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>>,
+    /// The pane's job, for its stop and for a clean daemon exit's disarm.
+    #[cfg(windows)]
+    job: Option<Arc<crate::pane_stop_win::RawJob>>,
+    /// Set by whichever of close() and exit() starts the pane's stop.
+    #[cfg(windows)]
+    stop_started: Arc<AtomicBool>,
     receiver: Option<Receiver<Vec<u8>>>,
     state: Arc<State>,
     pid: u32,
@@ -391,6 +427,10 @@ impl NativeTransport {
             master: Some(pair.master),
             #[cfg(windows)]
             killer: None,
+            #[cfg(windows)]
+            job: None,
+            #[cfg(windows)]
+            stop_started: Arc::new(AtomicBool::new(false)),
             receiver: Some(rx),
             state: state.clone(),
             pid: 0,
@@ -616,7 +656,17 @@ impl NativeTransport {
             .expect("spawned PTY child has a process id");
         #[cfg(windows)]
         {
-            result.killer = Some(Arc::new(Mutex::new(child.clone_killer())));
+            let killer = child.clone_killer();
+            let plain: &dyn ChildKiller = &*killer;
+            result.job = plain
+                .downcast_ref::<portable_pty::win::WinChildKiller>()
+                .and_then(|k| crate::pane_stop_win::RawJob::duplicate(k.job_handle() as _))
+                .map(Arc::new);
+            if let Some(job) = &result.job {
+                let limit: Arc<dyn crate::pane_stop_win::JobLimit> = job.clone();
+                crate::pane_stop_win::register(Arc::downgrade(&limit));
+            }
+            result.killer = Some(Arc::new(Mutex::new(killer)));
         }
         // The receiver cannot exit before receiving the child.
         if let Err(e) = child_tx.send(child) {
@@ -839,7 +889,12 @@ impl NativeTransport {
         #[cfg(unix)]
         let (state, pid) = (self.state.clone(), self.pid as i32);
         #[cfg(windows)]
-        let killer = self.killer.take();
+        let stop = (
+            self.killer.take(),
+            self.job.take(),
+            self.stop_started.clone(),
+            self.pid,
+        );
         let master = self.master.take();
         self.receiver.take();
         // A reader waiting for room sees `closed` (set above) under this lock.
@@ -855,11 +910,11 @@ impl NativeTransport {
         std::thread::spawn(move || {
             let _worker = Worker::enter();
             #[cfg(windows)]
-            {
-                if let Some(killer) = killer {
-                    let _ = killer.lock().map(|mut k| k.kill());
-                }
-            }
+            let master = {
+                let (killer, job, started, pid) = stop;
+                stop_pane(killer, job, &started, pid, master);
+                None::<Box<dyn MasterPty + Send>>
+            };
             drop(master);
             // A root that ignored the hangup dies now, and the waiter then sweeps
             // its session. Unreaped: the waiter reaps only under this lock.
@@ -1000,12 +1055,12 @@ impl NativeTransport {
         if exit.is_some() {
             if let Some(master) = self.master.take() {
                 let killer = self.killer.clone();
+                let job = self.job.clone();
+                let started = self.stop_started.clone();
+                let pid = self.pid;
                 std::thread::spawn(move || {
                     let _worker = Worker::enter();
-                    if let Some(killer) = killer {
-                        let _ = killer.lock().map(|mut k| k.kill());
-                    }
-                    drop(master);
+                    stop_pane(killer, job, &started, pid, Some(master));
                 });
             }
         }
@@ -1053,6 +1108,52 @@ impl NativeTransport {
 impl Drop for NativeTransport {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// A pane's stop on Windows (#3768), once per pane, whichever of close() and
+/// a shell exit comes first: clear the job's kill-on-close limit, end the
+/// shell and close the pseudoconsole, then after the grace terminate what is
+/// neither windowed nor kept (`pane_stop_plan`). With the "keep background
+/// processes" setting, or once a clean daemon exit began, only the shell
+/// ends. Runs off Node: the grace blocks.
+#[cfg(windows)]
+fn stop_pane(
+    killer: Option<Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>>,
+    job: Option<Arc<crate::pane_stop_win::RawJob>>,
+    started: &AtomicBool,
+    pid: u32,
+    master: Option<Box<dyn MasterPty + Send>>,
+) {
+    if started.swap(true, Ordering::AcqRel) {
+        drop(master);
+        return;
+    }
+    // An owned killer, so a kill() from Node never waits on this stop's lock.
+    let own = killer.and_then(|k| k.lock().ok().map(|k| k.clone_killer()));
+    let win = own.as_ref().and_then(|k| {
+        let plain: &dyn ChildKiller = &**k;
+        plain.downcast_ref::<portable_pty::win::WinChildKiller>()
+    });
+    match (win, job) {
+        (Some(win), Some(job)) => {
+            let mut ops = crate::pane_stop_win::WinStop::new(
+                job.handle(),
+                win.process_handle() as _,
+                move || drop(master),
+            );
+            // Nothing reads the report yet: the daemon's pane-close line counts
+            // POSIX stops only.
+            let _ =
+                crate::pane_stop_plan::run_stop(&mut ops, pid, crate::pane_stop_win::keep_now());
+        }
+        // No job to read: end the shell and close the console, as a terminal does.
+        _ => {
+            if let Some(mut k) = own {
+                let _ = k.kill();
+            }
+            drop(master);
+        }
     }
 }
 fn error(e: impl std::fmt::Display) -> Error {
@@ -1540,6 +1641,10 @@ mod tests {
             master: None,
             #[cfg(windows)]
             killer: None,
+            #[cfg(windows)]
+            job: None,
+            #[cfg(windows)]
+            stop_started: Arc::new(AtomicBool::new(false)),
             receiver: Some(rx),
             state,
             pid: 0,

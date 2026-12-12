@@ -154,8 +154,8 @@ mod native_pipe_listener;
 #[cfg(all(unix, feature = "native-core"))]
 mod socket_buffer;
 
-// Which members of a pane's job a close stops on Windows (#3768). Pure
-// rules, tested on every OS; not wired into the transport yet.
+// Which members of a pane's job a close stops on Windows (#3768): the rules
+// and the order, tested on every OS, and the Win32 operations they drive.
 #[cfg(any(
     test,
     all(
@@ -166,6 +166,14 @@ mod socket_buffer;
     )
 ))]
 mod pane_stop_plan;
+
+#[cfg(all(
+    windows,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod pane_stop_win;
 
 // The AgentDetector's row scan and hint tail (`line-scan-v2`). Its tests run with native-core.
 #[cfg(feature = "native-core")]

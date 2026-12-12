@@ -48,6 +48,9 @@ export interface NativeFrozenRing {
 }
 export interface NativeTerminalCore {
   nativeTransportWorkerCount(): number;
+  /** pane-stop-v1 (#3768): a Windows pane's stop runs in the transport. */
+  setPaneCloseKeep?(keep: boolean): void;
+  disarmPaneJobs?(): { cleared: number; refused: number };
   nativeCoreAbiVersion(): number;
   nativeCoreCapabilities(): string[];
   /** `compress` keeps finished chunks compressed (`ring-compress-v1`); an older core ignores it. */

@@ -3,28 +3,45 @@
 //!
 //! Each pane's shell runs in its own job object, so the job's process list is
 //! exactly what the pane started. This module decides, from facts the caller
-//! has already read about each member, which members to stop. It makes no
-//! system calls, so the rules are tested on every OS.
+//! has already read about each member, which members to stop, and runs the
+//! stop through a small set of system operations (`StopOps`), so the rules
+//! and the order are tested on every OS.
 //!
 //! A member is left running when it:
 //! - has a GUI-subsystem image (PE `Subsystem == 2`);
-//! - has its own console: a console-host member (conhost.exe or
-//!   OpenConsole.exe) whose parent is that member;
 //! - owns a visible top-level window;
+//! - has a console of its own (not the pane's) that is shown: its host owns
+//!   a visible window, or the console was handed to a terminal outside the
+//!   pane (its host is not in the pane's job). A console of its own that is
+//!   neither (started hidden, or with no window) is a background program's;
 //! - descends from a member left running for any of these reasons.
 //!
-//! Any fact the caller could not read counts toward keeping: an unread image,
-//! subsystem or window state leaves the member running. The shell itself is
-//! always stopped; the caller ends it first so attached console programs get
-//! the console's close event.
-
-// Not wired into the transport yet: only the tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
+//! Any fact the caller could not read counts toward keeping. The shell itself
+//! is always stopped; the caller ends it and closes the pseudoconsole first,
+//! so programs attached to the pane's console get its close event, as in a
+//! terminal's tab close.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 /// `IMAGE_SUBSYSTEM_WINDOWS_GUI`.
 pub(crate) const SUBSYSTEM_GUI: u16 = 2;
+
+/// How long attached programs get to end on the console's close event before
+/// the rest is terminated. The same grace as a POSIX pane close.
+pub(crate) const GRACE: Duration = Duration::from_secs(2);
+
+/// Which console a member is attached to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Console {
+    /// The pane's own pseudoconsole.
+    Pane,
+    /// No console at all (a detached process, or a GUI program).
+    Detached,
+    /// A console of its own. `shown`: its host owns a visible window, or the
+    /// host is not in the pane's job (a terminal outside the pane hosts it).
+    Own { shown: bool },
+}
 
 /// What the caller read about one member of the pane's job.
 #[derive(Debug, Clone, Default)]
@@ -35,24 +52,26 @@ pub(crate) struct Member {
     /// parent was created no later than the child, so a reused parent pid
     /// never links two unrelated processes.
     pub created: u64,
-    /// Full image path; `None` when it could not be read.
-    pub image: Option<String>,
     /// PE subsystem of the image; `None` when it could not be read.
     pub subsystem: Option<u16>,
     /// Owns a visible top-level window; `None` when windows could not be
     /// enumerated.
     pub visible_window: Option<bool>,
+    /// `None` when it could not be read.
+    pub console: Option<Console>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpareReason {
     Gui,
-    OwnConsole,
     VisibleWindow,
+    OwnConsole,
     /// A fact needed to decide could not be read.
     Unreadable,
     /// Descends from this spared member.
     UnderSpared(u32),
+    /// The "keep background processes" setting, or a clean daemon exit.
+    Kept,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -63,13 +82,26 @@ pub(crate) struct StopPlan {
     pub spare: Vec<(u32, SpareReason)>,
 }
 
-fn is_console_host(image: &str) -> bool {
-    let name = image.rsplit(['\\', '/']).next().unwrap_or(image);
-    name.eq_ignore_ascii_case("conhost.exe") || name.eq_ignore_ascii_case("openconsole.exe")
+/// A member's own reason to be spared, from its facts alone.
+fn own_reason(m: &Member) -> Option<SpareReason> {
+    let (Some(subsystem), Some(visible), Some(console)) =
+        (m.subsystem, m.visible_window, m.console)
+    else {
+        return Some(SpareReason::Unreadable);
+    };
+    if subsystem == SUBSYSTEM_GUI {
+        Some(SpareReason::Gui)
+    } else if visible {
+        Some(SpareReason::VisibleWindow)
+    } else if console == (Console::Own { shown: true }) {
+        Some(SpareReason::OwnConsole)
+    } else {
+        None
+    }
 }
 
 /// Decide the stop for the members of one pane's job. `shell` is the pane's
-/// shell pid; it is always stopped.
+/// shell pid; it is always stopped and never spreads a spare.
 pub(crate) fn plan_stop(members: &[Member], shell: u32) -> StopPlan {
     let by_pid: HashMap<u32, &Member> = members.iter().map(|m| (m.pid, m)).collect();
     // The member's parent within the job, when the link is genuine.
@@ -79,28 +111,11 @@ pub(crate) fn plan_stop(members: &[Member], shell: u32) -> StopPlan {
             .copied()
             .filter(|p| p.pid != m.pid && p.created <= m.created)
     };
-
-    // Reasons a member is spared on its own facts.
-    let mut direct: HashMap<u32, SpareReason> = HashMap::new();
-    for m in members.iter().filter(|m| m.pid != shell) {
-        let reason = match (&m.image, m.subsystem, m.visible_window) {
-            (None, _, _) | (_, None, _) | (_, _, None) => Some(SpareReason::Unreadable),
-            (_, Some(SUBSYSTEM_GUI), _) => Some(SpareReason::Gui),
-            (_, _, Some(true)) => Some(SpareReason::VisibleWindow),
-            _ => None,
-        };
-        if let Some(reason) = reason {
-            direct.insert(m.pid, reason);
-        }
-    }
-    // A console host started for a member gives that member its own console.
-    for m in members {
-        if m.image.as_deref().is_some_and(is_console_host) {
-            if let Some(p) = parent_of(m).filter(|p| p.pid != shell) {
-                direct.insert(p.pid, SpareReason::OwnConsole);
-            }
-        }
-    }
+    let direct: HashMap<u32, SpareReason> = members
+        .iter()
+        .filter(|m| m.pid != shell)
+        .filter_map(|m| own_reason(m).map(|r| (m.pid, r)))
+        .collect();
 
     let mut plan = StopPlan::default();
     for m in members {
@@ -157,32 +172,143 @@ pub(crate) fn pe_subsystem(head: &[u8]) -> Option<u16> {
     u16_at(opt.checked_add(68)?)
 }
 
+/// The system operations a stop needs, on one pane's job.
+pub(crate) trait StopOps {
+    /// Clear KILL_ON_JOB_CLOSE, so closing the job's last handle ends nothing.
+    /// False when it was refused.
+    fn clear_kill_on_close(&mut self) -> bool;
+    /// Keep the job open for the daemon's life: its limit is still set, and
+    /// its last handle closing would end every member.
+    fn pin_job(&mut self);
+    /// The job's members and their facts; `None` when the list is unreadable.
+    fn read_members(&mut self) -> Option<Vec<Member>>;
+    /// End the shell (if it still runs) and close the pseudoconsole.
+    fn end_shell(&mut self);
+    /// Wait until each of these members has exited, or `grace` has passed.
+    fn wait_exit(&mut self, members: &[(u32, u64)], grace: Duration);
+    /// Terminate a member, only while `pid` still names the process created
+    /// at `created`. Whether it was terminated.
+    fn terminate(&mut self, pid: u32, created: u64) -> bool;
+}
+
+// Read by the tests; the transport has no log line for it yet.
+#[allow(dead_code)]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct StopReport {
+    /// Members that ended: on the console's close event or terminated.
+    pub stopped: Vec<u32>,
+    pub spared: Vec<(u32, SpareReason)>,
+    /// False when the limit could not be cleared (the job is pinned open).
+    pub limit_cleared: bool,
+    /// False when the member list could not be read: nothing past the shell
+    /// was stopped.
+    pub listed: bool,
+}
+
+/// Stop one pane's job. `keep`: end only the shell (the "keep background
+/// processes" setting, or a clean daemon exit).
+pub(crate) fn run_stop(ops: &mut dyn StopOps, shell: u32, keep: bool) -> StopReport {
+    let mut report = StopReport {
+        limit_cleared: ops.clear_kill_on_close(),
+        ..StopReport::default()
+    };
+    if !report.limit_cleared {
+        ops.pin_job();
+    }
+    if keep {
+        let members = ops.read_members();
+        ops.end_shell();
+        report.listed = members.is_some();
+        report.spared = members
+            .unwrap_or_default()
+            .iter()
+            .filter(|m| m.pid != shell)
+            .map(|m| (m.pid, SpareReason::Kept))
+            .collect();
+        return report;
+    }
+    // Classified before the shell ends: a member's parent link to the shell
+    // is still readable then.
+    let first = ops.read_members();
+    ops.end_shell();
+    let Some(first) = first else {
+        return report;
+    };
+    let first_plan = plan_stop(&first, shell);
+    let candidates: Vec<(u32, u64)> = first
+        .iter()
+        .filter(|m| m.pid != shell && first_plan.stop.contains(&m.pid))
+        .map(|m| (m.pid, m.created))
+        .collect();
+    if !candidates.is_empty() {
+        ops.wait_exit(&candidates, GRACE);
+    }
+    // Read again: a window may have appeared during the grace.
+    let Some(second) = ops.read_members() else {
+        report.spared = candidates
+            .iter()
+            .map(|&(pid, _)| (pid, SpareReason::Unreadable))
+            .collect();
+        return report;
+    };
+    report.listed = true;
+    let second_plan = plan_stop(&second, shell);
+    for &(pid, created) in &candidates {
+        let now = second.iter().find(|m| m.pid == pid && m.created == created);
+        match now {
+            None => report.stopped.push(pid),
+            Some(_) if second_plan.stop.contains(&pid) => {
+                if ops.terminate(pid, created) {
+                    report.stopped.push(pid);
+                } else {
+                    report.spared.push((pid, SpareReason::Unreadable));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    for &(pid, reason) in &second_plan.spare {
+        if !report.spared.iter().any(|&(p, _)| p == pid) {
+            report.spared.push((pid, reason));
+        }
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SHELL: u32 = 100;
 
-    fn member(pid: u32, parent: u32, created: u64, image: &str, subsystem: u16) -> Member {
+    fn member(pid: u32, parent: u32, created: u64, subsystem: u16, console: Console) -> Member {
         Member {
             pid,
             parent_pid: parent,
             created,
-            image: Some(format!("C:\\bin\\{image}")),
             subsystem: Some(subsystem),
             visible_window: Some(false),
+            console: Some(console),
         }
     }
 
+    fn console_app(pid: u32, parent: u32, created: u64) -> Member {
+        member(pid, parent, created, 3, Console::Pane)
+    }
+
     fn shell() -> Member {
-        member(SHELL, 1, 10, "pwsh.exe", 3)
+        console_app(SHELL, 1, 10)
     }
 
     #[test]
-    fn a_windowless_console_leftover_is_stopped() {
-        let members = [shell(), member(200, SHELL, 20, "node.exe", 3)];
+    fn programs_on_the_pane_console_or_detached_are_stopped() {
+        let members = [
+            shell(),
+            console_app(200, SHELL, 20),
+            member(300, SHELL, 30, 3, Console::Detached),
+        ];
         let plan = plan_stop(&members, SHELL);
-        assert_eq!(plan.stop, vec![SHELL, 200]);
+        assert_eq!(plan.stop, vec![SHELL, 200, 300]);
         assert!(plan.spare.is_empty());
     }
 
@@ -190,9 +316,9 @@ mod tests {
     fn a_gui_program_and_its_children_are_spared() {
         let members = [
             shell(),
-            member(200, SHELL, 20, "notepad.exe", SUBSYSTEM_GUI),
-            member(300, 200, 30, "helper.exe", 3),
-            member(400, 300, 40, "worker.exe", 3),
+            member(200, SHELL, 20, SUBSYSTEM_GUI, Console::Detached),
+            console_app(300, 200, 30),
+            member(400, 300, 40, 3, Console::Detached),
         ];
         let plan = plan_stop(&members, SHELL);
         assert_eq!(plan.stop, vec![SHELL]);
@@ -207,38 +333,30 @@ mod tests {
     }
 
     #[test]
-    fn a_process_with_its_own_console_is_spared() {
-        // `start cmd` from the pane: cmd.exe gets a console host of its own.
+    fn a_program_with_its_own_shown_console_is_spared_and_a_hidden_one_stopped() {
+        // `start cmd`: a console of its own, shown or handed to a terminal.
         let members = [
             shell(),
-            member(200, SHELL, 20, "cmd.exe", 3),
-            member(210, 200, 21, "conhost.exe", 3),
-            member(220, 200, 22, "ping.exe", 3),
+            member(200, SHELL, 20, 3, Console::Own { shown: true }),
+            console_app(220, 200, 22),
+            // Started hidden (Start-Process -WindowStyle Hidden), or with no
+            // window at all (CREATE_NO_WINDOW).
+            member(300, SHELL, 30, 3, Console::Own { shown: false }),
         ];
         let plan = plan_stop(&members, SHELL);
-        assert_eq!(plan.stop, vec![SHELL]);
+        assert_eq!(plan.stop, vec![SHELL, 300]);
         assert_eq!(
             plan.spare,
             vec![
                 (200, SpareReason::OwnConsole),
-                (210, SpareReason::UnderSpared(200)),
                 (220, SpareReason::UnderSpared(200)),
             ]
         );
     }
 
     #[test]
-    fn openconsole_counts_as_a_console_host_in_any_case() {
-        let mut host = member(210, 200, 21, "x", 3);
-        host.image = Some("C:\\Program Files\\WT\\OPENCONSOLE.EXE".into());
-        let members = [shell(), member(200, SHELL, 20, "cmd.exe", 3), host];
-        let plan = plan_stop(&members, SHELL);
-        assert_eq!(plan.spare[0], (200, SpareReason::OwnConsole));
-    }
-
-    #[test]
     fn a_visible_window_spares_a_console_program() {
-        let mut python = member(200, SHELL, 20, "python.exe", 3);
+        let mut python = console_app(200, SHELL, 20);
         python.visible_window = Some(true);
         let plan = plan_stop(&[shell(), python], SHELL);
         assert_eq!(plan.stop, vec![SHELL]);
@@ -248,13 +366,13 @@ mod tests {
     #[test]
     fn any_unread_fact_spares_the_member_and_its_subtree() {
         for unread in 0..3 {
-            let mut m = member(200, SHELL, 20, "tool.exe", 3);
+            let mut m = console_app(200, SHELL, 20);
             match unread {
-                0 => m.image = None,
-                1 => m.subsystem = None,
-                _ => m.visible_window = None,
+                0 => m.subsystem = None,
+                1 => m.visible_window = None,
+                _ => m.console = None,
             }
-            let child = member(300, 200, 30, "child.exe", 3);
+            let child = console_app(300, 200, 30);
             let plan = plan_stop(&[shell(), m, child], SHELL);
             assert_eq!(plan.stop, vec![SHELL], "unread fact {unread}");
             assert_eq!(
@@ -270,18 +388,12 @@ mod tests {
 
     #[test]
     fn the_shell_is_always_stopped_and_does_not_spread_a_spare() {
-        // A GUI shell, or one with a console host child, is still stopped,
-        // and its windowless children are not spared through it.
         let mut gui_shell = shell();
         gui_shell.subsystem = Some(SUBSYSTEM_GUI);
         gui_shell.visible_window = Some(true);
-        let members = [
-            gui_shell,
-            member(150, SHELL, 15, "conhost.exe", 3),
-            member(200, SHELL, 20, "node.exe", 3),
-        ];
+        let members = [gui_shell, console_app(200, SHELL, 20)];
         let plan = plan_stop(&members, SHELL);
-        assert_eq!(plan.stop, vec![SHELL, 150, 200]);
+        assert_eq!(plan.stop, vec![SHELL, 200]);
         assert!(plan.spare.is_empty());
     }
 
@@ -290,8 +402,8 @@ mod tests {
         // 300's real parent exited; pid 200 was reused later by a GUI program.
         let members = [
             shell(),
-            member(200, SHELL, 50, "notepad.exe", SUBSYSTEM_GUI),
-            member(300, 200, 30, "server.exe", 3),
+            member(200, SHELL, 50, SUBSYSTEM_GUI, Console::Detached),
+            console_app(300, 200, 30),
         ];
         let plan = plan_stop(&members, SHELL);
         assert_eq!(plan.stop, vec![SHELL, 300]);
@@ -299,30 +411,18 @@ mod tests {
     }
 
     #[test]
-    fn a_conhost_under_a_reused_pid_gives_no_console() {
-        let members = [
-            shell(),
-            member(200, SHELL, 50, "node.exe", 3),
-            member(210, 200, 30, "conhost.exe", 3),
-        ];
-        let plan = plan_stop(&members, SHELL);
-        assert_eq!(plan.stop, vec![SHELL, 200, 210]);
-    }
-
-    #[test]
     fn a_parent_loop_with_equal_times_terminates() {
         let members = [
             shell(),
-            member(200, 300, 20, "a.exe", 3),
-            member(300, 200, 20, "b.exe", 3),
+            console_app(200, 300, 20),
+            console_app(300, 200, 20),
         ];
-        let plan = plan_stop(&members, SHELL);
-        assert_eq!(plan.stop, vec![SHELL, 200, 300]);
+        assert_eq!(plan_stop(&members, SHELL).stop, vec![SHELL, 200, 300]);
     }
 
     #[test]
     fn a_member_whose_parent_left_the_job_stands_on_its_own_facts() {
-        let members = [shell(), member(300, 999, 30, "server.exe", 3)];
+        let members = [shell(), console_app(300, 999, 30)];
         assert_eq!(plan_stop(&members, SHELL).stop, vec![SHELL, 300]);
     }
 
@@ -357,9 +457,196 @@ mod tests {
         // Cut before the subsystem field.
         let full = pe_image(0x20b, 2);
         assert_eq!(pe_subsystem(&full[..0x80 + 24 + 69]), None);
-        // e_lfanew pointing past the buffer, or near usize::MAX.
+        // e_lfanew pointing past the buffer, or near u32::MAX.
         let mut far = pe_image(0x20b, 2);
         far[0x3c..0x40].copy_from_slice(&0xffff_fff0u32.to_le_bytes());
         assert_eq!(pe_subsystem(&far), None);
+    }
+
+    /// A scripted job: each read returns the next snapshot; every call is
+    /// logged in order.
+    #[derive(Default)]
+    struct FakeOps {
+        clear_ok: bool,
+        reads: Vec<Option<Vec<Member>>>,
+        refuse_terminate: Vec<u32>,
+        log: Vec<String>,
+    }
+
+    impl StopOps for FakeOps {
+        fn clear_kill_on_close(&mut self) -> bool {
+            self.log.push("clear".into());
+            self.clear_ok
+        }
+        fn pin_job(&mut self) {
+            self.log.push("pin".into());
+        }
+        fn read_members(&mut self) -> Option<Vec<Member>> {
+            self.log.push("read".into());
+            if self.reads.is_empty() {
+                None
+            } else {
+                self.reads.remove(0)
+            }
+        }
+        fn end_shell(&mut self) {
+            self.log.push("end_shell".into());
+        }
+        fn wait_exit(&mut self, members: &[(u32, u64)], grace: Duration) {
+            assert_eq!(grace, GRACE);
+            let pids: Vec<String> = members.iter().map(|m| m.0.to_string()).collect();
+            self.log.push(format!("wait {}", pids.join(",")));
+        }
+        fn terminate(&mut self, pid: u32, _created: u64) -> bool {
+            self.log.push(format!("terminate {pid}"));
+            !self.refuse_terminate.contains(&pid)
+        }
+    }
+
+    fn gui(pid: u32, parent: u32, created: u64) -> Member {
+        member(pid, parent, created, SUBSYSTEM_GUI, Console::Detached)
+    }
+
+    #[test]
+    fn a_close_clears_the_limit_ends_the_shell_waits_then_terminates_the_rest() {
+        let first = vec![
+            shell(),
+            gui(200, SHELL, 20),
+            console_app(300, SHELL, 30),
+            console_app(400, SHELL, 40),
+        ];
+        // 300 ended on the console's close event; 400 is still there.
+        let second = vec![gui(200, SHELL, 20), console_app(400, SHELL, 40)];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert_eq!(
+            ops.log,
+            vec![
+                "clear",
+                "read",
+                "end_shell",
+                "wait 300,400",
+                "read",
+                "terminate 400"
+            ]
+        );
+        assert_eq!(report.stopped, vec![300, 400]);
+        assert_eq!(report.spared, vec![(200, SpareReason::Gui)]);
+        assert!(report.limit_cleared && report.listed);
+    }
+
+    #[test]
+    fn a_window_that_appears_during_the_grace_spares_the_member() {
+        let first = vec![shell(), console_app(300, SHELL, 30)];
+        let mut late = console_app(300, SHELL, 30);
+        late.visible_window = Some(true);
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(vec![late])],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert!(!ops.log.iter().any(|l| l.starts_with("terminate")));
+        assert!(report.stopped.is_empty());
+        assert_eq!(report.spared, vec![(300, SpareReason::VisibleWindow)]);
+    }
+
+    #[test]
+    fn a_reused_pid_after_the_grace_is_not_terminated() {
+        let first = vec![shell(), console_app(300, SHELL, 30)];
+        // 300 ended; a new process took its pid (and joined the job).
+        let second = vec![console_app(300, 1, 99)];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert!(!ops.log.iter().any(|l| l.starts_with("terminate")));
+        assert_eq!(report.stopped, vec![300]);
+    }
+
+    #[test]
+    fn keep_ends_only_the_shell() {
+        let members = vec![shell(), console_app(300, SHELL, 30), gui(200, SHELL, 20)];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(members)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, true);
+        assert_eq!(ops.log, vec!["clear", "read", "end_shell"]);
+        assert!(report.stopped.is_empty());
+        assert_eq!(
+            report.spared,
+            vec![(300, SpareReason::Kept), (200, SpareReason::Kept)]
+        );
+    }
+
+    #[test]
+    fn a_refused_clear_pins_the_job_open() {
+        let mut ops = FakeOps {
+            clear_ok: false,
+            reads: vec![Some(vec![shell()]), Some(vec![])],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert_eq!(&ops.log[..2], &["clear", "pin"]);
+        assert!(!report.limit_cleared);
+    }
+
+    #[test]
+    fn an_unreadable_list_stops_nothing_past_the_shell() {
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![None],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert_eq!(ops.log, vec!["clear", "read", "end_shell"]);
+        assert!(!report.listed);
+        // Unreadable after the grace: every candidate is spared.
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(vec![shell(), console_app(300, SHELL, 30)]), None],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert!(!ops.log.iter().any(|l| l.starts_with("terminate")));
+        assert_eq!(report.spared, vec![(300, SpareReason::Unreadable)]);
+    }
+
+    #[test]
+    fn a_refused_terminate_reports_the_member_as_spared() {
+        let first = vec![shell(), console_app(300, SHELL, 30)];
+        let second = vec![console_app(300, SHELL, 30)];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            refuse_terminate: vec![300],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert!(report.stopped.is_empty());
+        assert_eq!(report.spared, vec![(300, SpareReason::Unreadable)]);
+    }
+
+    #[test]
+    fn after_the_shell_exited_on_its_own_its_children_stand_on_their_own_facts() {
+        // `exit`: the shell is no longer a member.
+        let first = vec![gui(200, SHELL, 20), console_app(300, SHELL, 30)];
+        let second = first.clone();
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert_eq!(report.stopped, vec![300]);
+        assert_eq!(report.spared, vec![(200, SpareReason::Gui)]);
     }
 }

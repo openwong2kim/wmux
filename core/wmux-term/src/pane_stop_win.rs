@@ -1,0 +1,643 @@
+//! The Win32 side of a pane's stop (#3768): the system operations
+//! `pane_stop_plan::run_stop` drives, on one pane's job object.
+//!
+//! Raw kernel32/user32/ntdll declarations, as in `process_table::windows`.
+//! Every read that fails leaves its fact unknown, which the plan reads as
+//! "keep".
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::io::Read;
+use std::os::windows::ffi::OsStringExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
+
+use crate::pane_stop_plan::{pe_subsystem, Console, Member, StopOps};
+
+type Handle = *mut c_void;
+type Hwnd = *mut c_void;
+
+const PROCESS_TERMINATE: u32 = 0x0001;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const SYNCHRONIZE: u32 = 0x0010_0000;
+const WAIT_OBJECT_0: u32 = 0;
+const ERROR_MORE_DATA: u32 = 234;
+/// JobObjectBasicProcessIdList.
+const JOB_BASIC_PROCESS_ID_LIST: u32 = 3;
+/// JobObjectExtendedLimitInformation.
+const JOB_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+/// ProcessBasicInformation.
+const PROCESS_BASIC_INFORMATION: u32 = 0;
+/// ProcessConsoleHostProcess: the pid of the process hosting a process's
+/// console (conhost.exe or OpenConsole.exe), with flags in its low two bits;
+/// 0 for a process with no console.
+const PROCESS_CONSOLE_HOST_PROCESS: u32 = 49;
+/// The most members one read lists: far more than a pane starts.
+const MAX_MEMBERS: usize = 4096;
+/// The start of an image file a PE header is read from.
+const IMAGE_HEAD: usize = 4096;
+/// How often the grace checks whether the members have exited.
+const WAIT_STEP: Duration = Duration::from_millis(50);
+
+#[repr(C)]
+#[derive(Default)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
+
+#[repr(C)]
+struct ProcessBasicInformation {
+    exit_status: i32,
+    peb_base_address: *mut c_void,
+    affinity_mask: usize,
+    base_priority: i32,
+    unique_process_id: usize,
+    inherited_from_unique_process_id: usize,
+}
+
+/// JOBOBJECT_EXTENDED_LIMIT_INFORMATION, zeroed: no limit flags at all.
+#[repr(C)]
+struct ExtendedLimitInformation {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+    io_info: [u64; 6],
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+    fn CloseHandle(handle: Handle) -> i32;
+    fn TerminateProcess(process: Handle, code: u32) -> i32;
+    fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+    fn GetProcessTimes(
+        process: Handle,
+        creation: *mut FileTime,
+        exit: *mut FileTime,
+        kernel: *mut FileTime,
+        user: *mut FileTime,
+    ) -> i32;
+    fn QueryFullProcessImageNameW(
+        process: Handle,
+        flags: u32,
+        name: *mut u16,
+        size: *mut u32,
+    ) -> i32;
+    fn QueryInformationJobObject(
+        job: Handle,
+        class: u32,
+        info: *mut c_void,
+        length: u32,
+        returned: *mut u32,
+    ) -> i32;
+    fn SetInformationJobObject(job: Handle, class: u32, info: *const c_void, length: u32) -> i32;
+    fn GetLastError() -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn GetCurrentProcess() -> Handle;
+    fn DuplicateHandle(
+        source_process: Handle,
+        source: Handle,
+        target_process: Handle,
+        target: *mut Handle,
+        access: u32,
+        inherit: i32,
+        options: u32,
+    ) -> i32;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn EnumWindows(callback: extern "system" fn(Hwnd, isize) -> i32, param: isize) -> i32;
+    fn IsWindowVisible(hwnd: Hwnd) -> i32;
+    fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtQueryInformationProcess(
+        process: Handle,
+        class: u32,
+        info: *mut c_void,
+        length: u32,
+        returned: *mut u32,
+    ) -> i32;
+}
+
+/// DUPLICATE_SAME_ACCESS.
+const DUPLICATE_SAME_ACCESS: u32 = 0x2;
+
+/// An opened process, closed on drop.
+struct Process(Handle);
+
+// SAFETY: a process handle may be used and closed from any thread.
+unsafe impl Send for Process {}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+impl Process {
+    fn open(pid: u32, access: u32) -> Option<Process> {
+        let handle = unsafe { OpenProcess(access, 0, pid) };
+        (!handle.is_null()).then_some(Process(handle))
+    }
+
+    fn created(&self) -> Option<u64> {
+        let (mut c, mut e, mut k, mut u) = (
+            FileTime::default(),
+            FileTime::default(),
+            FileTime::default(),
+            FileTime::default(),
+        );
+        let ok = unsafe { GetProcessTimes(self.0, &mut c, &mut e, &mut k, &mut u) };
+        (ok != 0).then_some((u64::from(c.high) << 32) | u64::from(c.low))
+    }
+
+    fn parent(&self) -> Option<u32> {
+        let mut info: ProcessBasicInformation = unsafe { std::mem::zeroed() };
+        let status = unsafe {
+            NtQueryInformationProcess(
+                self.0,
+                PROCESS_BASIC_INFORMATION,
+                &mut info as *mut _ as *mut c_void,
+                std::mem::size_of::<ProcessBasicInformation>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        (status >= 0).then_some(info.inherited_from_unique_process_id as u32)
+    }
+
+    /// The pid hosting this process's console; 0 when it has none.
+    fn console_host(&self) -> Option<u32> {
+        let mut host: usize = 0;
+        let status = unsafe {
+            NtQueryInformationProcess(
+                self.0,
+                PROCESS_CONSOLE_HOST_PROCESS,
+                &mut host as *mut usize as *mut c_void,
+                std::mem::size_of::<usize>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        (status >= 0).then_some((host & !3) as u32)
+    }
+
+    fn subsystem(&self) -> Option<u16> {
+        let mut name = vec![0u16; 32 * 1024];
+        let mut size = name.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(self.0, 0, name.as_mut_ptr(), &mut size) } == 0 {
+            return None;
+        }
+        let path = std::ffi::OsString::from_wide(&name[..size as usize]);
+        let mut head = Vec::with_capacity(IMAGE_HEAD);
+        std::fs::File::open(path)
+            .ok()?
+            .take(IMAGE_HEAD as u64)
+            .read_to_end(&mut head)
+            .ok()?;
+        pe_subsystem(&head)
+    }
+
+    fn exited(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+    }
+}
+
+/// One top-level window: its process, and whether it is visible.
+struct WindowFact {
+    pid: u32,
+    visible: bool,
+}
+
+extern "system" fn collect_window(hwnd: Hwnd, param: isize) -> i32 {
+    // SAFETY: `param` is the `&mut Vec<WindowFact>` passed to EnumWindows,
+    // alive for the whole enumeration.
+    let out = unsafe { &mut *(param as *mut Vec<WindowFact>) };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    out.push(WindowFact {
+        pid,
+        visible: unsafe { IsWindowVisible(hwnd) } != 0,
+    });
+    1
+}
+
+fn windows() -> Option<Vec<WindowFact>> {
+    let mut out: Vec<WindowFact> = Vec::new();
+    let ok = unsafe { EnumWindows(collect_window, &mut out as *mut Vec<WindowFact> as isize) };
+    (ok != 0).then_some(out)
+}
+
+/// The pids of a job's processes; `None` when the list cannot be read.
+fn job_pids(job: Handle) -> Option<Vec<u32>> {
+    let mut slots = 64usize;
+    loop {
+        // NumberOfAssignedProcesses, NumberOfProcessIdsInList, then the ids.
+        let mut buf = vec![0usize; 1 + slots];
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job,
+                JOB_BASIC_PROCESS_ID_LIST,
+                buf.as_mut_ptr() as *mut c_void,
+                (buf.len() * std::mem::size_of::<usize>()) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        let header = buf[0] as u64;
+        let (assigned, listed) = ((header & 0xffff_ffff) as usize, (header >> 32) as usize);
+        if ok != 0 && listed >= assigned {
+            return Some(
+                buf[1..1 + listed.min(slots)]
+                    .iter()
+                    .map(|&p| p as u32)
+                    .collect(),
+            );
+        }
+        if (ok == 0 && unsafe { GetLastError() } != ERROR_MORE_DATA) || slots >= MAX_MEMBERS {
+            return None;
+        }
+        slots = (assigned.max(slots * 2) + 8).min(MAX_MEMBERS);
+    }
+}
+
+/// The stop of one pane: its job, its shell, and what closes its console.
+pub(crate) struct WinStop<F: FnOnce()> {
+    job: Handle,
+    shell: Handle,
+    close_console: Option<F>,
+    daemon: u32,
+    /// The members opened by the last read, by pid, with their creation time.
+    opened: HashMap<u32, (Process, u64)>,
+}
+
+impl<F: FnOnce()> WinStop<F> {
+    /// `job` and `shell` are borrowed: the caller keeps them open for the
+    /// whole stop.
+    pub(crate) fn new(job: Handle, shell: Handle, close_console: F) -> Self {
+        WinStop {
+            job,
+            shell,
+            close_console: Some(close_console),
+            daemon: unsafe { GetCurrentProcessId() },
+            opened: HashMap::new(),
+        }
+    }
+
+    fn console_of(
+        &self,
+        process: &Process,
+        pid: u32,
+        members: &HashSet<u32>,
+        windows: &Option<Vec<WindowFact>>,
+    ) -> Option<Console> {
+        let host = process.console_host()?;
+        if host == 0 {
+            return Some(Console::Detached);
+        }
+        // A pseudoconsole's host is started by the daemon itself. A process
+        // attached to another pane's console is not in this pane's job.
+        let host_process = Process::open(host, PROCESS_QUERY_LIMITED_INFORMATION)?;
+        if host_process.parent()? == self.daemon {
+            return Some(Console::Pane);
+        }
+        // A host outside the pane's job: the console was handed to a terminal.
+        if !members.contains(&host) {
+            return Some(Console::Own { shown: true });
+        }
+        // A console window may report its host or its client as its owner.
+        let windows = windows.as_ref()?;
+        let shown = windows
+            .iter()
+            .any(|w| w.visible && (w.pid == host || w.pid == pid));
+        Some(Console::Own { shown })
+    }
+}
+
+impl<F: FnOnce()> StopOps for WinStop<F> {
+    fn clear_kill_on_close(&mut self) -> bool {
+        clear_limit(self.job)
+    }
+
+    fn pin_job(&mut self) {
+        let mut copy: Handle = std::ptr::null_mut();
+        // Never closed: the job stays open for the daemon's life.
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                self.job,
+                GetCurrentProcess(),
+                &mut copy,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+    }
+
+    fn read_members(&mut self) -> Option<Vec<Member>> {
+        let pids = job_pids(self.job)?;
+        let set: HashSet<u32> = pids.iter().copied().collect();
+        let windows = windows();
+        let visible: Option<HashSet<u32>> = windows
+            .as_ref()
+            .map(|w| w.iter().filter(|w| w.visible).map(|w| w.pid).collect());
+        self.opened.clear();
+        let mut members = Vec::with_capacity(pids.len());
+        for pid in pids {
+            let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE;
+            let Some(process) = Process::open(pid, access) else {
+                // Cannot be read or terminated: every fact unknown, so kept.
+                members.push(Member {
+                    pid,
+                    ..Member::default()
+                });
+                continue;
+            };
+            let Some(created) = process.created() else {
+                members.push(Member {
+                    pid,
+                    ..Member::default()
+                });
+                continue;
+            };
+            let member = Member {
+                pid,
+                parent_pid: process.parent().unwrap_or(0),
+                created,
+                subsystem: process.subsystem(),
+                visible_window: visible.as_ref().map(|v| v.contains(&pid)),
+                console: self.console_of(&process, pid, &set, &windows),
+            };
+            self.opened.insert(pid, (process, created));
+            members.push(member);
+        }
+        Some(members)
+    }
+
+    fn end_shell(&mut self) {
+        unsafe { TerminateProcess(self.shell, 1) };
+        if let Some(close) = self.close_console.take() {
+            close();
+        }
+    }
+
+    fn wait_exit(&mut self, members: &[(u32, u64)], grace: Duration) {
+        let deadline = Instant::now() + grace;
+        loop {
+            let waiting = members.iter().any(|(pid, created)| {
+                self.opened
+                    .get(pid)
+                    .is_some_and(|(p, c)| c == created && !p.exited())
+            });
+            if !waiting || Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(WAIT_STEP);
+        }
+    }
+
+    fn terminate(&mut self, pid: u32, created: u64) -> bool {
+        // Through the handle the last read opened: it pins the process, so
+        // the pid cannot have changed hands since its creation time was read.
+        match self.opened.get(&pid) {
+            Some((process, c)) if *c == created => unsafe { TerminateProcess(process.0, 1) != 0 },
+            _ => false,
+        }
+    }
+}
+
+/// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
+fn clear_limit(job: Handle) -> bool {
+    let info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    unsafe {
+        SetInformationJobObject(
+            job,
+            JOB_EXTENDED_LIMIT_INFORMATION,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<ExtendedLimitInformation>() as u32,
+        ) != 0
+    }
+}
+
+/// The "keep background processes when a pane closes" setting, pushed by the
+/// daemon at start and on every change.
+static KEEP: AtomicBool = AtomicBool::new(false);
+/// Set once a clean daemon exit begins: from then on a stop ends only the
+/// shell (#2398 keeps what panes started across a clean exit).
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_keep(keep: bool) {
+    KEEP.store(keep, Ordering::Release);
+}
+
+/// Whether a stop that starts now ends only the shell.
+pub(crate) fn keep_now() -> bool {
+    KEEP.load(Ordering::Acquire) || EXITING.load(Ordering::Acquire)
+}
+
+/// A live pane's job, as the registry sees it: something that can clear its
+/// limit.
+pub(crate) trait JobLimit: Send + Sync {
+    fn clear(&self) -> bool;
+}
+
+fn registry() -> &'static Mutex<Vec<Weak<dyn JobLimit>>> {
+    static JOBS: OnceLock<Mutex<Vec<Weak<dyn JobLimit>>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub(crate) fn register(job: Weak<dyn JobLimit>) {
+    let mut jobs = registry().lock().unwrap_or_else(|p| p.into_inner());
+    jobs.retain(|j| j.strong_count() > 0);
+    jobs.push(job);
+}
+
+/// A clean daemon exit: clear every live pane job's limit now, before the
+/// exit can cut anything short, and make every later stop end only the
+/// shell. Returns (cleared, refused).
+pub(crate) fn disarm_all() -> (u32, u32) {
+    EXITING.store(true, Ordering::Release);
+    let jobs = registry().lock().unwrap_or_else(|p| p.into_inner());
+    let (mut cleared, mut refused) = (0, 0);
+    for job in jobs.iter().filter_map(Weak::upgrade) {
+        if job.clear() {
+            cleared += 1;
+        } else {
+            refused += 1;
+        }
+    }
+    (cleared, refused)
+}
+
+/// A pane's job handle, duplicated from the child's and closed on drop.
+pub(crate) struct RawJob(Handle);
+
+// SAFETY: a job handle may be used and closed from any thread.
+unsafe impl Send for RawJob {}
+unsafe impl Sync for RawJob {}
+
+impl RawJob {
+    pub(crate) fn duplicate(job: Handle) -> Option<RawJob> {
+        let mut copy: Handle = std::ptr::null_mut();
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                job,
+                GetCurrentProcess(),
+                &mut copy,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        (ok != 0).then_some(RawJob(copy))
+    }
+
+    pub(crate) fn handle(&self) -> Handle {
+        self.0
+    }
+}
+
+impl Drop for RawJob {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+impl JobLimit for RawJob {
+    fn clear(&self) -> bool {
+        clear_limit(self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pane_stop_plan::{run_stop, SpareReason};
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command};
+
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+    }
+
+    /// A job like a pane's: KILL_ON_JOB_CLOSE, and nothing else.
+    fn pane_job() -> RawJob {
+        let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
+        assert!(!job.is_null());
+        let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+        info.limit_flags = KILL_ON_JOB_CLOSE;
+        let ok = unsafe {
+            SetInformationJobObject(
+                job,
+                JOB_EXTENDED_LIMIT_INFORMATION,
+                &info as *const _ as *const c_void,
+                std::mem::size_of::<ExtendedLimitInformation>() as u32,
+            )
+        };
+        assert_ne!(ok, 0);
+        RawJob(job)
+    }
+
+    fn spawn_in(job: &RawJob, command: &mut Command) -> Child {
+        let child = command.spawn().expect("spawn");
+        let ok = unsafe { AssignProcessToJobObject(job.handle(), child.as_raw_handle() as _) };
+        assert_ne!(ok, 0, "assign");
+        child
+    }
+
+    fn windowless(job: &RawJob) -> Child {
+        spawn_in(
+            job,
+            Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .creation_flags(DETACHED_PROCESS),
+        )
+    }
+
+    fn alive(child: &mut Child) -> bool {
+        child.try_wait().expect("try_wait").is_none()
+    }
+
+    #[test]
+    fn a_close_stops_windowless_members_and_leaves_a_gui_program_running() {
+        let job = pane_job();
+        let mut shell = windowless(&job);
+        let mut server = windowless(&job);
+        let mut gui = spawn_in(&job, &mut Command::new("notepad.exe"));
+        let mut closed = false;
+        let report = {
+            let mut ops = WinStop::new(job.handle(), shell.as_raw_handle() as _, || closed = true);
+            run_stop(&mut ops, shell.id(), false)
+        };
+        assert!(closed, "the console is closed with the shell");
+        assert!(report.limit_cleared && report.listed, "{report:?}");
+        assert!(!alive(&mut shell));
+        assert!(!alive(&mut server));
+        assert!(report.stopped.contains(&server.id()), "{report:?}");
+        assert!(
+            report.spared.contains(&(gui.id(), SpareReason::Gui)),
+            "{report:?}"
+        );
+        // The limit is cleared: the job's last handle closing ends nothing.
+        drop(job);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(&mut gui), "the GUI program outlives the job");
+        let _ = gui.kill();
+    }
+
+    #[test]
+    fn keep_ends_only_the_shell() {
+        let job = pane_job();
+        let mut shell = windowless(&job);
+        let mut server = windowless(&job);
+        let report = {
+            let mut ops = WinStop::new(job.handle(), shell.as_raw_handle() as _, || {});
+            run_stop(&mut ops, shell.id(), true)
+        };
+        assert!(report.limit_cleared);
+        let _ = shell.wait();
+        drop(job);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(&mut server), "kept: {report:?}");
+        let _ = server.kill();
+    }
+
+    #[test]
+    fn disarm_clears_every_live_job() {
+        let job = std::sync::Arc::new(pane_job());
+        let limit: std::sync::Arc<dyn JobLimit> = job.clone();
+        register(std::sync::Arc::downgrade(&limit));
+        let mut server = windowless(&job);
+        let (cleared, refused) = disarm_all();
+        // Other tests' jobs may be registered too; ours is among the cleared.
+        assert!(cleared >= 1 && refused == 0);
+        assert!(keep_now(), "after a disarm a stop ends only the shell");
+        EXITING.store(false, Ordering::Release);
+        drop(limit);
+        drop(job);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(&mut server));
+        let _ = server.kill();
+    }
+}

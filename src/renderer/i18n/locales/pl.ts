@@ -4229,6 +4229,7 @@ export const pl = {
   'settings.inlineImagesDesc': 'Rysuje w panelu obrazy, które programy terminalowe wypisują w formacie sixel lub protokołem obrazów iTerm2 (OSC 1337). Każdy panel przechowuje najwyżej 64 MB obrazów; starsze zastępuje symbol zastępczy. Wyłącz, aby ignorować obrazy i zwolnić tę pamięć.',
   'settings.paneCloseKeep': 'Zachowaj procesy w tle po zamknięciu panelu',
   'settings.paneCloseKeepDesc': 'Gdy wyłączone, zamknięcie panelu zatrzymuje uruchomione w nim programy, jak w terminalu. Program uruchomiony przez nohup działa dalej w obu przypadkach; użyj nohup, aby go zachować.',
+  'settings.paneCloseKeepDesc.win32': 'Gdy wyłączone, zamknięcie panelu zatrzymuje uruchomione w nim programy działające w tle. Programy z oknem lub z własnym oknem konsoli działają dalej w obu przypadkach.',
   'settings.paneCloseKeepError': 'Nie udało się odczytać ani zapisać ustawienia. Spróbuj ponownie.',
   'settings.coldParkDesc': 'Domyślnie włączone. Obszar roboczy, na który nie patrzysz od kilku minut, ma wyładowywane terminale, aby zwolnić pamięć — RAM przestaje rosnąć wraz z liczbą otwartych obszarów roboczych. Sesje nadal działają w demonie; powrót przeładowuje obszar roboczy i odtwarza jego ekran z demona. Wyłącz, aby każdy obszar roboczy pozostał wczytany dla natychmiastowego pokazania. Tylko sesje demona.',
   'settings.browserBackend': 'Silnik przeglądarki',
