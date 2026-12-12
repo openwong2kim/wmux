@@ -33,8 +33,7 @@ import { isFanoutCallerKind, type FanoutCallerKind } from '../../shared/fanoutCa
 import type { TaskLedger } from '../../daemon/ledger/TaskLedger';
 import { REMOTE_TASK_WORKSPACE_PREFIX, isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { taskThreadOf, type ThreadId } from '../../shared/room';
-import { getFanOutGuards } from '../worktask/fanoutGuards';
-import { effectiveFanoutDepth } from '../worktask/fanoutWorkerPolicy';
+import { getFanOutGuards, nestingInEffect } from '../worktask/fanoutGuards';
 import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
 import { MAX_FANOUT_DEPTH } from '../../shared/fanoutTaskCaps';
 import { REMOTE_SPAWN_LINEAGE_PREFIX } from '../../shared/a2aSpawn';
@@ -67,9 +66,9 @@ export interface FanoutCallerPorts {
   /** Whether a workspace is open now, or null when that is not known yet.
    *  Read only for a nested owner. Must not throw. */
   isWorkspaceOpen?: (workspaceId: string) => boolean | null;
-  /** Whether a nested task's events are routed up its tree. Off while fan-out
-   *  tasks are held to one level (effectiveFanoutDepth), so a tree started
-   *  before that keeps today's behaviour: nothing is sent. */
+  /** Whether a nested task's events are routed up its tree. Default: while
+   *  tasks may nest or a nested task is still recorded (nestingInEffect), so
+   *  lowering the setting does not drop a running tree's events. */
   nestedRouting?: () => boolean;
 }
 
@@ -121,7 +120,7 @@ export function notifyFanoutCaller(
     const lineageOf = ports.lineageOf ?? defaultLineageOf;
     // A nested owner (itself a fan-out task): told to the nearest live ancestor.
     if (lineageOf(ownerWorkspaceId)) {
-      if (!(ports.nestedRouting ?? (() => effectiveFanoutDepth() > 1))()) return false;
+      if (!(ports.nestedRouting ?? (() => nestingInEffect()))()) return false;
       if (taskWorkspaceId.startsWith(REMOTE_TASK_WORKSPACE_PREFIX)) return false;
       const target = nearestLiveAncestor(ownerWorkspaceId, taskWorkspaceId, lineageOf, ports.isWorkspaceOpen ?? defaultIsWorkspaceOpen);
       return target ? ports.send({ ownerWorkspaceId: target.workspaceId, taskWorkspaceId, taskId, kind, seq, origin: target.origin }) : false;

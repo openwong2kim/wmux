@@ -48,6 +48,7 @@ function run() {
     exec,
     scanGit: cleanScan,
     secretGuard: () => false,
+    nestedRefusal: () => null,
   });
   return { svc, calls, create: () => calls.find((c) => c.args[0] === 'pr' && c.args[1] === 'create') };
 }

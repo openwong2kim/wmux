@@ -1654,6 +1654,24 @@ describe('task.fanout.start — nested fan-out lineage (only above depth 1)', ()
     expect(await h3.call(goodParams({ idempotencyKey: 'snap-3' }))).toMatchObject({ ok: true, status: 'accepted' });
   });
 
+  it('a pane another PC started starts nothing here, even at setting 3', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'remote-spawn:11111111-1111-4111-8111-111111111111');
+    const h = setup({ guards: g, fanoutDepth: () => 3 });
+    expect(errorOf(await h.call(goodParams({ idempotencyKey: 'remote-3' }))).code).toBe('NOT_AUTHORIZED');
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it('a nested caller cannot start tasks on another PC', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-root');
+    const h = setup({ guards: g, fanoutDepth: () => 3, requireApproval: false, resolveCallerPane: async () => 'pane-1', remoteFanout: () => { throw new Error('must not be reached'); } });
+    const err = errorOf(await h.call(goodParams({ pc: 'box', root: 'repo', idempotencyKey: 'nested-pc' })));
+    expect(err.code).toBe('NOT_AUTHORIZED');
+    expect(err.message).toMatch(/cannot start tasks on another PC/);
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
   it('a lower current depth wins over the recorded limit', async () => {
     const g = treeGuards(3);
     g.markTask(CALLER_WS, 'ws-root');

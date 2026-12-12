@@ -82,3 +82,11 @@ describe('filesOutsideScope (#3021 nested adopt)', () => {
     expect(filesOutsideScope(['src'], [...files, 'out.ts'])).toEqual(['out.ts']);
   });
 });
+
+describe('filesOutsideScope — a scope none of whose entries can be read (#3021)', () => {
+  it('puts every file outside, rather than reading as unrestricted', () => {
+    expect(filesOutsideScope(['../outside', '/abs/path'], ['src/a.ts', 'README.md'])).toEqual(['src/a.ts', 'README.md']);
+    expect(filesOutsideScope([], ['src/a.ts'])).toEqual([]);
+    expect(filesOutsideScope(['../outside', 'src'], ['src/a.ts', 'lib/b.ts'])).toEqual(['lib/b.ts']);
+  });
+});

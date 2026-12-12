@@ -88,7 +88,7 @@ function happyBehavior(cmd: string, args: string[]): { stdout: string } | { thro
 /** The pre-push secret check's git: no commits to read (a clean change). */
 const cleanScan = (): GitLines => async () => true;
 
-function makeService(exec: PrExec, opts?: { daemonOk?: boolean; scanGit?: (cwd: string) => GitLines }) {
+function makeService(exec: PrExec, opts?: { daemonOk?: boolean; scanGit?: (cwd: string) => GitLines; nestedRefusal?: (taskId: string) => string | null }) {
   const daemonCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const daemon = {
     rpc: vi.fn(async (method: string, params: Record<string, unknown>) => {
@@ -97,9 +97,21 @@ function makeService(exec: PrExec, opts?: { daemonOk?: boolean; scanGit?: (cwd: 
     }),
   };
   const invalidate = vi.fn();
-  const svc = new TaskPrService({ daemon, cache: { invalidate }, exec, scanGit: opts?.scanGit ?? cleanScan });
+  const svc = new TaskPrService({ daemon, cache: { invalidate }, exec, scanGit: opts?.scanGit ?? cleanScan, nestedRefusal: opts?.nestedRefusal ?? (() => null) });
   return { svc, daemon, daemonCalls, invalidate };
 }
+
+describe('a task another task started (#3021)', () => {
+  it('opens no pull request and pushes nothing for a task two levels down', async () => {
+    const { exec, calls } = makeExec(happyBehavior);
+    const { svc, daemonCalls } = makeService(exec, { nestedRefusal: (id) => (id === INPUT.taskId ? 'This task was started by another task (2 levels down its fan-out tree)' : null) });
+    const res = await svc.createPr(INPUT);
+    expect(res).toMatchObject({ ok: false, reason: 'error' });
+    if (!res.ok) expect(res.error).toMatch(/started by another task/);
+    expect(calls.length).toBe(0);
+    expect(daemonCalls.length).toBe(0);
+  });
+});
 
 describe('J3 §2 gh 게이트(버전·인증)', () => {
   it('gh 미설치: gh-missing + 브라우저 폴백', async () => {
@@ -342,7 +354,7 @@ function makeGlService(behavior: (cmd: string, args: string[]) => { stdout: stri
     }),
   };
   const glab = new GlabPrService(Date.now, exec);
-  const svc = new TaskPrService({ daemon, cache: { invalidate: vi.fn() }, exec, glab, scanGit: cleanScan });
+  const svc = new TaskPrService({ daemon, cache: { invalidate: vi.fn() }, exec, glab, scanGit: cleanScan, nestedRefusal: () => null });
   const posts = () => calls.filter((c) => isGlab(c.cmd) && isMrPost(c.args));
   return { svc, calls, daemonCalls, posts };
 }

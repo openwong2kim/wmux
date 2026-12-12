@@ -119,7 +119,10 @@ export function filesOutsideScope(scope: readonly string[], files: readonly stri
     if ('error' in n) continue;
     entries.push(n.scope);
   }
-  if (entries.length === 0 || entries.includes('.') || entries.includes('**')) return [];
+  // A declared scope none of whose entries can be read is not "no scope":
+  // nothing is known to be inside it, so every file is outside.
+  if (entries.length === 0) return scope.length === 0 ? [] : [...files];
+  if (entries.includes('.') || entries.includes('**')) return [];
   const owned = entries.map((e) => ownedDir(e, false) ?? fixedPrefix(e, false));
   return files.filter((file) => {
     const segs = file.split('/');

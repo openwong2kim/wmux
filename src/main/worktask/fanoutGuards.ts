@@ -41,7 +41,7 @@ import { BOT_ID_RE } from '../../shared/bot';
 import { getWorkerSlots, parseLaunchToken, type WorkerSlots } from '../factory/workerSlots';
 import { holderCounts, liveHolders, type LiveHolders, type ReservedTask } from '../factory/workerHolders';
 import { holderInputsChanged } from '../factory/holderInputs';
-import { fanoutSubtreeLiveBudget, loadFanoutDepth, loadFanoutHourlyTaskCap, loadFanoutLiveTaskCap } from './fanoutWorkerPolicy';
+import { effectiveFanoutDepth, fanoutSubtreeLiveBudget, loadFanoutDepth, loadFanoutHourlyTaskCap, loadFanoutLiveTaskCap } from './fanoutWorkerPolicy';
 import { childScopeWithin } from '../../shared/fanoutTaskGraph';
 import { MAX_FANOUT_DEPTH, MAX_FANOUT_HOURLY_TASK_CAP } from '../../shared/fanoutTaskCaps';
 
@@ -455,7 +455,8 @@ export class FanOutGuards {
    */
   private treeUnder(owner: string, map: Map<string, LineageStamp>): LineageFields {
     try {
-      if (owner.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX)) return { depth: 1, ancestors: [] };
+      // A pane another PC started is one level down and starts nothing here.
+      if (owner.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX)) return { depth: 1, ancestors: [], maxDepth: 1 };
       const ownerOf = (ws: string): string | null => map.get(ws)?.owner ?? this.ledgerTaskOwner(ws);
       const chain = [owner];
       let top: string | null = null;
@@ -485,6 +486,18 @@ export class FanOutGuards {
     } catch {
       return {};
     }
+  }
+
+  /** Whether any task here was started by another task (#3021): a stamp
+   *  whose owner is itself stamped, or one recording a level of 2 or more.
+   *  Throws when the store cannot be read. */
+  hasNestedTask(): boolean {
+    const map = this.loadLineage();
+    for (const stamp of map.values()) {
+      if (map.has(stamp.owner)) return true;
+      if ((readLineageFields(stamp).depth ?? 0) >= 2) return true;
+    }
+    return false;
   }
 
   /** The tree fields `workspaceId`'s stamp records ({} for a stamp written
@@ -1154,9 +1167,59 @@ export function fanoutDepthVerdict(
   if (owner === null) return { kind: 'root' };
   const stored = guards.lineageFieldsOf(workspaceId);
   const depth = Math.max(lineageDepth((ws) => guards.fanoutOwnerOf(ws), workspaceId), stored?.depth ?? 0);
-  const allowed = stored?.maxDepth !== undefined ? Math.min(stored.maxDepth, current) : current;
+  let allowed = stored?.maxDepth !== undefined ? Math.min(stored.maxDepth, current) : current;
+  // A pane another PC started (its walk ends at a remote-spawn owner) starts
+  // nothing here, whatever this PC's setting says.
+  if (walkEndsAtRemoteSpawn((ws) => guards.fanoutOwnerOf(ws), workspaceId)) allowed = 1;
   if (depth < allowed) return { kind: 'nested', root: stored?.root ?? guards.lineageRootOf(workspaceId), files: stored?.files ?? [] };
   return { kind: 'refused', owner, depth, allowed };
+}
+
+/** Whether the walk up `workspaceId`'s owners ends at another PC. Throws as
+ *  lineageDepth does. */
+function walkEndsAtRemoteSpawn(ownerOf: (workspaceId: string) => string | null, workspaceId: string): boolean {
+  let current = workspaceId;
+  const seen = new Set([current]);
+  for (let i = 0; i < MAX_FANOUT_DEPTH; i++) {
+    const owner = ownerOf(current);
+    if (owner === null) return false;
+    if (owner.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX)) return true;
+    if (seen.has(owner)) throw new Error(`the fan-out lineage of ${workspaceId} loops back to ${owner}`);
+    seen.add(owner);
+    current = owner;
+  }
+  return false;
+}
+
+/** A task's level in its fan-out tree (1 = a task of a human-owned
+ *  workspace): the largest of what its ledger row records, what its stamp
+ *  records and the walk up its owners. Throws when the lineage store cannot
+ *  be read. */
+export function taskLevelOf(
+  row: { taskWorkspaceId: string; dispatch?: { depth?: number } },
+  guards: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf'>,
+): number {
+  const walked = lineageDepth((ws) => guards.fanoutOwnerOf(ws), row.taskWorkspaceId);
+  const stamped = guards.lineageFieldsOf(row.taskWorkspaceId)?.depth ?? 0;
+  return Math.max(walked, stamped, row.dispatch?.depth ?? 0);
+}
+
+/**
+ * Whether the rules for tasks started by tasks apply (#3021): while the depth
+ * in force is above 1, and also while any such task is still recorded, so
+ * lowering the setting does not loosen what a running tree is held to. A
+ * store that cannot be read answers by the depth in force alone.
+ */
+export function nestingInEffect(
+  guards: Pick<FanOutGuards, 'hasNestedTask'> = getFanOutGuards(),
+  depth: () => number = effectiveFanoutDepth,
+): boolean {
+  if (depth() > 1) return true;
+  try {
+    return guards.hasNestedTask();
+  } catch {
+    return false;
+  }
 }
 
 /**

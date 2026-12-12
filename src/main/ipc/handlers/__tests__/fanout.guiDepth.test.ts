@@ -41,7 +41,8 @@ describe('a fan-out from the dialog and the depth rule', () => {
     // A tree started while the setting was 3 records that limit.
     const g = guardsWithTask(3);
     expect(guiFanOutDepthRefusal('ws-task', g, 1)).toMatch(/cannot start a fan-out of its own yet/);
-    expect(guiFanOutDepthRefusal('ws-task', g, 2)).toBeNull();
+    // Above one, the task's own agent starts its tasks; the dialog does not.
+    expect(guiFanOutDepthRefusal('ws-task', g, 2)).toMatch(/Its agent can start tasks of its own/);
     expect(guiFanOutDepthRefusal('ws-root', g, 1)).toBeNull();
     const broken = { fanoutOwnerOf: () => { throw new Error('store unreadable'); }, lineageFieldsOf: () => null, lineageRootOf: () => '' };
     expect(guiFanOutDepthRefusal('ws-task', broken, 1)).toMatch(/could not check .* \(store unreadable\)/);
