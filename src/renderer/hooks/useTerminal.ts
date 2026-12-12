@@ -5469,19 +5469,34 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         // A fit that kept the width fires no resize to paint on.
         coldFrameRevealRef.current?.paint();
       };
+      // Held output: the fit waits for the catch-up's end AND this frame. A
+      // small backlog is parsed before the first frame, while xterm still
+      // takes the pane for hidden (its observer hears of the reveal only after
+      // that frame): its renderer then keeps the old canvas through a resize,
+      // and on fewer rows the viewport clamps the scroll to that taller canvas,
+      // rows short of the bottom, and takes it for the user scrolling up.
+      let revealFramed = false;
+      let catchupEnded = false;
+      // An engine swap replaces the terminal without re-running this effect
+      // (same ptyId), so the end still clears the flag and fits whichever
+      // terminal the pane has now; otherwise every later fit stays skipped.
+      const endCatchup = (): void => {
+        if (revealCatchupRef.current !== catchup) return;
+        revealCatchupRef.current = null;
+        fitAfterReveal();
+      };
       const id = requestAnimationFrame(() => {
-        // Held output: the catch-up's end repaints and fits, not this frame.
-        if (catchup) return;
+        revealFramed = true;
+        if (catchup) {
+          if (catchupEnded) endCatchup();
+          return;
+        }
         fitAfterReveal();
       });
       if (catchup && catchupTerm) {
-        // An engine swap replaces the terminal without re-running this effect
-        // (same ptyId), so the end still clears the flag and fits whichever
-        // terminal the pane has now; otherwise every later fit stays skipped.
         cancelCatchup = afterRevealCatchup(catchupTerm, () => {
-          if (revealCatchupRef.current !== catchup) return;
-          revealCatchupRef.current = null;
-          fitAfterReveal();
+          catchupEnded = true;
+          if (revealFramed) endCatchup();
         });
       }
       return () => {

@@ -1,0 +1,242 @@
+// @vitest-environment jsdom
+//
+// A pane that held output while unseen and came back to FEWER rows (the
+// window shrank meanwhile) must keep following its output. xterm pauses the
+// renderer of a terminal its IntersectionObserver sees hidden, and while
+// paused a resize leaves the renderer's canvas at the old (taller) size. The
+// browser tells xterm the slot is shown again only after the reveal's first
+// frame; a fit before that let xterm's viewport clamp the scroll position to
+// the taller canvas, a few rows short of the bottom, and treat that as the
+// user scrolling up. The IntersectionObserver here is driven by the test, in
+// the browser's order: notified after the first animation frame.
+// Mounts the REAL useTerminal against a real xterm under jsdom.
+
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { installCanvas2dStub } from '../../../test-utils/canvas2dStub';
+import { act, useRef, type MutableRefObject } from 'react';
+import type { Terminal } from '@xterm/xterm';
+import { Terminal as HeadlessTerminal } from '@xterm/headless';
+import { createRoot, type Root } from 'react-dom/client';
+import { FitAddon } from '@xterm/addon-fit';
+import { setDaemonModeActive } from '../../daemon/daemonMode';
+import { getQueuedCharCount } from '../../terminal/terminalOutputScheduler';
+import { useStore } from '../../stores';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// A covered pane keeps its WebGL context through the page visit, so its
+// reveal has no renderer build to wait for. A WebGL addon that loads and
+// draws nothing stands for it (xterm keeps its DOM renderer under jsdom).
+vi.mock('@xterm/addon-webgl', () => ({
+  WebglAddon: class {
+    onContextLoss() { return { dispose: () => undefined }; }
+    activate() { /* inert */ }
+    dispose() { /* inert */ }
+  },
+}));
+
+// A paused renderer applies a resize on an idle callback. This models the
+// race where that callback loses to the next frame (a busy main thread);
+// jsdom has none, and xterm's fallback (a timer) would always win it.
+// Installed before xterm loads, since xterm picks its idle queue when its
+// module is evaluated.
+vi.hoisted(() => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.requestIdleCallback = (cb: IdleRequestCallback) => requestAnimationFrame(() => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 0));
+  g.cancelIdleCallback = (id: number) => cancelAnimationFrame(id);
+});
+
+const unsub = () => () => undefined;
+let emitData: ((ptyId: string, data: string, replay?: boolean) => void) | null = null;
+const resize = vi.fn<(id: string, cols: number, rows: number) => Promise<undefined>>(async () => undefined);
+// Laid-out size of every element; 0 models a display:none slot.
+let layoutSize = 800;
+
+// xterm's renderer pause: every observer xterm made, told by the test.
+const observers = new Set<IntersectionObserverCallback>();
+function setIntersecting(isIntersecting: boolean): void {
+  const entry = { isIntersecting, intersectionRatio: isIntersecting ? 1 : 0 } as IntersectionObserverEntry;
+  for (const cb of observers) cb([entry], {} as IntersectionObserver);
+}
+
+beforeAll(() => {
+  installCanvas2dStub();
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    value: {
+      platform: 'linux',
+      windowsBuildNumber: null,
+      pty: {
+        onData: (cb: typeof emitData) => { emitData = cb; return () => undefined; },
+        onFlushComplete: unsub, onExit: unsub, onRestarted: unsub,
+        resize,
+        reconnect: vi.fn(async () => ({ success: true })),
+        setViewerVisibility: vi.fn(),
+        write: vi.fn(async () => undefined),
+        list: vi.fn(async () => []),
+      },
+      daemon: { onConnected: unsub },
+      shell: { openPath: vi.fn(async () => ({ ok: true })) },
+    },
+  });
+  Object.defineProperty(window, 'clipboardAPI', {
+    configurable: true,
+    value: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => '') },
+  });
+  Object.defineProperty(window, 'IntersectionObserver', {
+    configurable: true,
+    value: class {
+      private readonly cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) { this.cb = cb; }
+      observe() { observers.add(this.cb); }
+      unobserve() { /* inert */ }
+      disconnect() { observers.delete(this.cb); }
+      takeRecords() { return []; }
+    },
+  });
+  window.matchMedia ??= ((q: string) => ({
+    matches: false, media: q, onchange: null,
+    addEventListener: () => undefined, removeEventListener: () => undefined,
+    addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+  globalThis.ResizeObserver ??= class { observe() { /* inert */ } unobserve() { /* inert */ } disconnect() { /* inert */ } } as unknown as typeof ResizeObserver;
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => layoutSize });
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => layoutSize });
+  (document as unknown as { fonts: unknown }).fonts ??= {
+    ready: Promise.resolve(),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
+});
+
+let root: Root | null = null;
+let host: HTMLDivElement | null = null;
+let termRef: MutableRefObject<Terminal | null> | null = null;
+let attempt = 0;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  termRef = null;
+  resize.mockClear();
+  setDaemonModeActive(false);
+});
+
+async function mount(ptyId: string): Promise<(shown: boolean) => Promise<void>> {
+  const { useTerminal } = await import('../useTerminal');
+  function Harness({ shown }: { shown: boolean }) {
+    const ref = useRef<HTMLDivElement>(null);
+    termRef = useTerminal(ref, { ptyId, isVisible: shown, deskVisible: true }).terminal;
+    return <div ref={ref} />;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  const r = createRoot(host);
+  root = r;
+  await act(async () => { r.render(<Harness shown />); });
+  await act(async () => { await vi.waitFor(() => expect(termRef?.current?.cols).toBe(40), { timeout: 10_000 }); });
+  return async (shown) => {
+    layoutSize = shown ? 800 : 0;
+    if (!shown) {
+      await act(async () => { r.render(<Harness shown={false} />); });
+      setIntersecting(false);
+      return;
+    }
+    // The browser's order: the slot shows on this commit, the first frame's
+    // callbacks run, and only then is xterm's observer told.
+    await act(async () => {
+      r.render(<Harness shown />);
+      requestAnimationFrame(() => setTimeout(() => setIntersecting(true), 0));
+    });
+  };
+}
+
+const lines = (from: number, n: number) => {
+  let s = '';
+  for (let i = from; i < from + n; i++) s += `line ${i}\r\n`;
+  return s;
+};
+
+/** Live output: through the scheduler, then parsed. */
+async function writeLive(term: Terminal, id: string, data: string): Promise<void> {
+  emitData?.(id, data, false);
+  await act(async () => {
+    await vi.waitFor(() => expect(getQueuedCharCount(term)).toBe(0), { timeout: 5_000 });
+    await new Promise<void>((resolve) => term.write('', resolve));
+  });
+}
+
+/** Park, shrink the window to fewer rows, hold output, reveal: the catch-up runs. */
+async function parkShrinkReveal(term: Terminal, id: string, setShown: (shown: boolean) => Promise<void>, propose: { mockReturnValue(v: { cols: number; rows: number }): unknown }): Promise<void> {
+  await setShown(false);
+  propose.mockReturnValue({ cols: 40, rows: 8 });
+  emitData?.(id, lines(100, 30), false);
+  expect(getQueuedCharCount(term)).toBeGreaterThan(0);
+  await setShown(true);
+  await act(async () => {
+    await vi.waitFor(() => expect(term.rows).toBe(8), { timeout: 10_000 });
+    // A few frames: the viewport syncs on the frame after the resize.
+    for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  });
+}
+
+describe('useTerminal reveal of a held backlog into fewer rows', { timeout: 60_000 }, () => {
+  it('keeps the pane at the bottom, following new output', async () => {
+    const propose = vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 40, rows: 12 });
+    try {
+      layoutSize = 800;
+      setDaemonModeActive(true);
+      const id = `p-shrink-follow-${++attempt}`;
+      const setShown = await mount(id);
+      const term = termRef?.current;
+      if (!term) throw new Error('no terminal');
+      await writeLive(term, id, lines(0, 100));
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
+
+      await parkShrinkReveal(term, id, setShown, propose);
+      expect(term.buffer.active.baseY).toBeGreaterThan(0);
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
+
+      // Output still streaming: the pane follows it.
+      await writeLive(term, id, lines(200, 20));
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
+    } finally {
+      propose.mockRestore();
+    }
+  });
+
+  it('keeps a pane the user scrolled up where xterm puts it, without jumping to the bottom', async () => {
+    const propose = vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 40, rows: 12 });
+    try {
+      layoutSize = 800;
+      setDaemonModeActive(true);
+      const id = `p-shrink-scrolled-${++attempt}`;
+      const setShown = await mount(id);
+      const term = termRef?.current;
+      if (!term) throw new Error('no terminal');
+      await writeLive(term, id, lines(0, 100));
+      await act(async () => { term.scrollLines(-20); });
+      expect(term.buffer.active.baseY - term.buffer.active.viewportY).toBe(20);
+
+      await parkShrinkReveal(term, id, setShown, propose);
+      await writeLive(term, id, lines(200, 20));
+
+      // The control: the same steps on a terminal with no renderer or viewport.
+      const scrollback = useStore.getState().scrollbackLines;
+      const control = new HeadlessTerminal({ cols: 40, rows: 12, scrollback, allowProposedApi: true });
+      await new Promise<void>((resolve) => control.write(lines(0, 100), resolve));
+      control.scrollLines(-20);
+      await new Promise<void>((resolve) => control.write(lines(100, 30), resolve));
+      control.resize(40, 8);
+      await new Promise<void>((resolve) => control.write(lines(200, 20), resolve));
+      const at = (t: { buffer: { active: { baseY: number; viewportY: number } } }) => [t.buffer.active.baseY, t.buffer.active.viewportY];
+      expect(at(term)).toEqual(at(control));
+      expect(term.buffer.active.viewportY).toBeLessThan(term.buffer.active.baseY);
+      control.dispose();
+    } finally {
+      propose.mockRestore();
+    }
+  });
+});
