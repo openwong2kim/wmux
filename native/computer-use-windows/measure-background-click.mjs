@@ -132,7 +132,16 @@ async function cover(...words) {
   const seq = ++coverSeq;
   const tmp = `${coverCmd}.tmp`;
   writeFileSync(tmp, `${seq} ${words.join(' ')}`);
-  renameSync(tmp, coverCmd);
+  // The cover may be reading the file at that moment (EPERM on Windows).
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(tmp, coverCmd);
+      break;
+    } catch (e) {
+      if (i >= 100) fail(`could not write the cover's command: ${e.message}`);
+      await sleep(5);
+    }
+  }
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     const ack = coverLines().find((l) => l.startsWith(`ack ${seq} `));
