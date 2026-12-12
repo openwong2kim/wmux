@@ -1711,7 +1711,7 @@ describe('task.fanout.start — depth 1 unchanged (#3021 PR1)', () => {
   it('a root fan-out is accepted with the same answer, no forced prompt and no tree booking', async () => {
     const g = treeGuards(3);
     const h = setup({ guards: g, requireApproval: false, approval: 'hang' });
-    expect(await h.call(goodParams())).toEqual({ ok: true, status: 'accepted', idempotencyKey: 'fanout-key-1', ownerWorkspaceId: CALLER_WS, workspaceId: CALLER_WS, repoPath: '/repo', taskCount: 2 });
+    expect(await h.call(goodParams())).toEqual({ ok: true, status: 'accepted', idempotencyKey: 'fanout-key-1', ownerWorkspaceId: CALLER_WS, workspaceId: CALLER_WS, repoPath: CALLER_REPO_ROOT, taskCount: 2 });
     await h.flush();
     expect(h.requireApprovalSent()).not.toBe(true);
     expect(g.reservedTasks().every((u) => u.root === undefined)).toBe(true);

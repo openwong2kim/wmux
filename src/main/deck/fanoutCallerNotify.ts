@@ -154,6 +154,18 @@ export function notifyFanoutCaller(
 }
 
 /**
+ * Whether a caller nudge for `taskId` addressed to `owner` is for a task that
+ * is gone: no row, a final status, or an owner that is neither the row's own
+ * nor (for a task two or more levels down) one of its recorded ancestors, the
+ * workspace a nested task's event can be routed up to. Pure.
+ */
+export function fanoutCallerTaskClosed(row: Pick<LedgerEntry, 'ownerWorkspaceId' | 'status' | 'dispatch'> | null | undefined, owner: string): boolean {
+  if (!row || row.status === 'cancelled' || row.status === 'completed') return true;
+  if (row.ownerWorkspaceId === owner) return false;
+  return !(row.dispatch?.ancestors ?? []).includes(owner);
+}
+
+/**
  * Where a nested task's event goes: up from its owner to the first workspace
  * that is open, or to the root (whose pane the renderer still checks, as for
  * a depth-1 task). The pane is the one the stamp below that workspace names:

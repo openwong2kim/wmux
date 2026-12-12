@@ -786,17 +786,25 @@ export class FanOutGuards {
       return !!s && s.root === root && (s.depth ?? 1) >= 2;
     };
     let workspaces = 0;
+    // A booked task that already has its workspace is counted once, as that
+    // workspace: its booking stays until the task settles.
+    const counted = new Set<string>();
     if (!this.countLiveOverride) {
       const set = this.holders();
       if (set) {
         for (const h of set.holders) {
-          if (h.state !== 'free' && !h.reserved && h.workspaceId && inTree(h.workspaceId)) workspaces++;
+          if (h.state !== 'free' && !h.reserved && h.workspaceId && inTree(h.workspaceId)) {
+            workspaces++;
+            if (h.taskId) counted.add(h.taskId);
+          }
         }
       } else {
         workspaces = this.liveTaskWorkspaces().filter(inTree).length;
       }
     }
-    const booked = this.reserved.filter((u) => u.root === root && !(u.key === key && u.phase === 'pending')).length;
+    const booked = this.reserved.filter((u) => u.root === root
+      && !(u.key === key && u.phase === 'pending')
+      && !(u.taskId !== undefined && counted.has(u.taskId))).length;
     return workspaces + booked;
   }
 

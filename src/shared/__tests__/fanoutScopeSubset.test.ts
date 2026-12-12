@@ -43,4 +43,10 @@ describe('childScopeWithin — a nested task\'s scope inside its parent\'s', () 
     expect(childScopeWithin(['.'], ['lib'])).toEqual({ files: ['lib'] });
     expect(childScopeWithin([], [])).toEqual({ files: [] });
   });
+
+  it('keeps case: SRC/x is not inside src (a sibling on a case-sensitive checkout)', () => {
+    expect(childScopeWithin(['src'], ['SRC/x'])).toMatchObject({ error: expect.stringContaining('outside') });
+    expect(childScopeWithin(['src/**'], ['Src/a.ts'])).toMatchObject({ error: expect.stringContaining('outside') });
+    expect(childScopeWithin(['src'], ['src/x'])).toEqual({ files: ['src/x'] });
+  });
 });
