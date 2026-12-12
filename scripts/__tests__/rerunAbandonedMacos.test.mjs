@@ -14,7 +14,7 @@ const text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
 const doc = YAML.parse(text);
 const script = doc.jobs.rerun.steps[0].run;
 const source = script.slice(script.indexOf('// decide:start'), script.indexOf('// decide:end'));
-const decide = new Function(`${source}\nreturn decide;`)();
+const { decide, superseded } = new Function(`${source}\nreturn { decide, superseded };`)();
 
 const step = (status = 'completed', conclusion = 'success') => ({ name: 'step', status, conclusion });
 const job = (name, conclusion, steps = [step()]) => ({ name, status: 'completed', conclusion, steps });
@@ -69,11 +69,36 @@ describe('decide', () => {
   it('does not rerun a run without the macOS core job', () => {
     expect(decide(1, green).rerun).toBe(false);
   });
+
+  it('reruns a Native hooks run whose macOS leg was abandoned before any step', () => {
+    const hooks = [job('changes', 'success'), job('native-hooks (windows-x64)', 'success'), job('native-hooks (linux-x64)', 'success'), job('native-hooks (linux-arm64)', 'success')];
+    expect(decide(1, [...hooks, job('native-hooks (macos-arm64)', 'cancelled', [])]).rerun).toBe(true);
+    expect(decide(1, [...hooks, job('native-hooks (macos-arm64)', 'failure')]).rerun).toBe(false);
+    expect(decide(1, [...hooks.slice(0, 3), job('native-hooks (linux-arm64)', 'failure'), job('native-hooks (macos-arm64)', 'cancelled', [])])).toMatchObject({ rerun: false, why: expect.stringContaining('linux-arm64') });
+  });
+});
+
+describe('superseded', () => {
+  const run = (id, event = 'pull_request') => ({ id, event });
+
+  it('holds a pull request run back once a newer run of its workflow exists on the branch', () => {
+    expect(superseded(run(1), run(2))).toBe(true);
+    expect(superseded(run(1), run(1))).toBe(false);
+    expect(superseded(run(1, 'workflow_dispatch'), run(2, 'workflow_dispatch'))).toBe(true);
+  });
+
+  it('never holds back a push run, whose commit has a concurrency group of its own', () => {
+    expect(superseded(run(1, 'push'), run(2, 'push'))).toBe(false);
+  });
+
+  it('does not hold back a run when the newest run cannot be read', () => {
+    expect(superseded(run(1), undefined)).toBe(false);
+  });
 });
 
 describe('the workflow', () => {
-  it('runs after CI or the Cross-Platform Baseline completes, on a failed first or second attempt', () => {
-    expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline'], types: ['completed'] } });
+  it('runs after CI, the Cross-Platform Baseline or Native hooks completes, on a failed first or second attempt', () => {
+    expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline', 'Native hooks'], types: ['completed'] } });
     expect(doc.jobs.rerun.if).toContain("github.event.workflow_run.conclusion == 'failure'");
     expect(doc.jobs.rerun.if).toContain('github.event.workflow_run.run_attempt <= 2');
   });
@@ -94,6 +119,15 @@ describe('the workflow', () => {
     expect(script.match(/rerun-failed-jobs/g)).toHaveLength(1);
   });
 
+  it('checks for a newer run before the rerun, and reads the run again when the rerun request is refused', () => {
+    const before = script.indexOf('rerun-failed-jobs');
+    expect(script.indexOf('superseded(now, newest)')).toBeGreaterThan(0);
+    expect(script.indexOf('superseded(now, newest)')).toBeLessThan(before);
+    const refused = script.slice(before);
+    expect(refused).toContain('catch (err)');
+    expect(refused).toContain('if (after.run_attempt === attempt) throw err;');
+  });
+
   it('names jobs that exist in CI', () => {
     const ci = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
     expect(ci).toContain(`name: ${CORE}`);
@@ -103,5 +137,9 @@ describe('the workflow', () => {
     expect(baseline).toMatch(/^name: CI Cross-Platform Baseline$/m);
     expect(baseline).toContain('name: Baseline (${{ matrix.os }})');
     expect(baseline).toContain('- macos-15');
+    const hooks = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'native-hooks.yml'), 'utf8');
+    expect(hooks).toMatch(/^name: Native hooks$/m);
+    expect(hooks).toContain('name: native-hooks (${{ matrix.name }})');
+    expect(hooks).toContain('{ os: macos-15, name: macos-arm64 }');
   });
 });
