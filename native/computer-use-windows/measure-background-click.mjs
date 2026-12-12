@@ -203,13 +203,19 @@ const pagePath = join(work, 'page.html');
 writeFileSync(pagePath, PAGE);
 const pageUrl = pathToFileURL(pagePath).href;
 
+// The page's window, by its title, in any process: a browser may hand the
+// URL to another process of its own than the one started.
 async function windowOf(pid) {
+  let last = null;
   for (let i = 0; i < 80; i++) {
-    const r = await call('listWindows', { app: `pid:${pid}` });
+    const r = await call('listWindows', {});
+    last = r;
     const w = r.ok && r.result.windows.find((x) => /^wmux a=/.test(x.title) && !x.minimized);
     if (w) return w;
     await sleep(250);
   }
+  const titles = last?.ok ? last.result.windows.map((x) => `${x.pid} ${x.className ?? ''} "${x.title}"`).join('\n  ') : JSON.stringify(last?.error);
+  console.error(`[measure] started pid ${pid}; no page window. Windows:\n  ${titles}`);
   return null;
 }
 
@@ -316,7 +322,9 @@ for (const browser of browsers) {
   const win = await windowOf(pid);
   if (!win) { console.error(`[measure] ${browser}: no page window; skipped`); continue; }
   for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName);
-  try { process.kill(pid); } catch { /* gone */ }
+  for (const p of new Set([pid, win.pid])) {
+    try { process.kill(p); } catch { /* gone */ }
+  }
 }
 
 await cover('quit');
