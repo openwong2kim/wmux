@@ -238,6 +238,20 @@ export class BrowserReplSession {
     return { worker, ready: this.ready, fresh: true };
   }
 
+  private async waitBeforeRun(work: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        work.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async execute(code: string, timeoutMs: number, bridge: BridgeCall): Promise<BrowserReplRunOutcome> {
     if (this.disposed) throw new Error('browser_repl session is disposed');
     const started = Date.now();
@@ -259,6 +273,35 @@ export class BrowserReplSession {
     const hints = hintCollector.lines;
     const images = new RunImageCollector();
     const consoleBuf = new OutputBuffer(CONSOLE_CAP_BYTES);
+    const notStarted = (error: string): BrowserReplRunOutcome => ({
+      ledger, hints, freshRuntime: false, callCount: 0, ok: false, elapsedMs: Date.now() - started,
+      console: consoleBuf.render(), error, timedOut: false,
+    });
+
+    // Let the previous run's in-flight browser calls land before choosing a
+    // worker. The idle worker can exit while we wait for a call to finish.
+    if (this.straggling.size > 0) {
+      const landed = await this.waitBeforeRun(Promise.allSettled(this.straggling), timeoutMs);
+      if (this.disposed) throw new Error('browser_repl session is disposed');
+      if (!landed) {
+        return notStarted(
+          `a browser call started by the previous (killed) run is still running after ${timeoutMs}ms; ` +
+            'this run did not start — retry once it finishes',
+        );
+      }
+    }
+
+    // After the exit report, a run would reach a dead worker. Wait for close
+    // to return its slot and record the idle death before starting a new one.
+    const closing = this.worker?.closingAfterExitReport;
+    if (closing) {
+      const closed = await this.waitBeforeRun(closing, Math.min(timeoutMs, READY_TIMEOUT_MS));
+      if (this.disposed) throw new Error('browser_repl session is disposed');
+      if (!closed) {
+        this.killWorker('did not close after reporting worker exit');
+        return notStarted('the previous browser_repl runtime did not close in time. This run did not start.');
+      }
+    }
     const previousDeath = this.previousDeath;
     this.previousDeath = undefined;
     let runner: { worker: RunnerProcess; ready: Promise<void>; fresh: boolean };
@@ -266,10 +309,7 @@ export class BrowserReplSession {
       runner = this.ensureWorker();
     } catch (error) {
       this.previousDeath = previousDeath;
-      return {
-        ledger, hints, freshRuntime: false, callCount: 0, ok: false, elapsedMs: Date.now() - started,
-        console: consoleBuf.render(), error: `browser_repl: ${error instanceof Error ? error.message : String(error)}`, timedOut: false,
-      };
+      return notStarted(`browser_repl: ${error instanceof Error ? error.message : String(error)}`);
     }
     const { worker, ready, fresh } = runner;
     const base = { ledger, hints, freshRuntime: fresh, previousDeath: fresh ? previousDeath : undefined };
@@ -299,27 +339,6 @@ export class BrowserReplSession {
     } catch (error) {
       this.killWorker('failed to start');
       return abort(`browser_repl runtime failed to start: ${error instanceof Error ? error.message : String(error)}`);
-    }
-
-    // Let a dead run's in-flight handler calls land before this run touches
-    // the page. They cannot be cancelled, only waited for — but not past this
-    // run's own deadline, or a handler that never settles pins every later
-    // run on this connection.
-    if (this.straggling.size > 0) {
-      let waitTimer: NodeJS.Timeout | undefined;
-      const landed = await Promise.race([
-        Promise.allSettled([...this.straggling]).then(() => true),
-        new Promise<boolean>((resolve) => {
-          waitTimer = setTimeout(() => resolve(false), timeoutMs);
-        }),
-      ]);
-      clearTimeout(waitTimer);
-      if (!landed) {
-        return abort(
-          `a browser call started by the previous (killed) run is still running after ${timeoutMs}ms; ` +
-            'this run did not start — retry once it finishes',
-        );
-      }
     }
 
     const id = this.nextRunId++;

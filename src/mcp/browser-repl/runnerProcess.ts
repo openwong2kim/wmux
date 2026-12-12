@@ -250,6 +250,7 @@ export class RunnerProcess extends EventEmitter {
   private readonly child: ChildProcess;
   private readonly toRunner: Writable;
   private readonly exited: Promise<number>;
+  private reportedExit: number | null = null;
   /** Holds a slot of the cap. */
   private holding = true;
   /** The OS has reported the runner's exit: its pid may name another process now. */
@@ -293,14 +294,13 @@ export class RunnerProcess extends EventEmitter {
     this.toRunner.on('error', () => undefined);
     fromRunner.on('error', () => undefined);
 
-    let reported: number | null = null;
     const lines = new RunnerLines(
       (raw) => {
         const message = raw as { w?: unknown; c?: unknown; error?: unknown; code?: unknown } | null;
         if (!message || typeof message !== 'object') return;
         if ('w' in message) this.emit('message', message.w);
         else if (message.c === 'error') this.raise(message.error);
-        else if (message.c === 'exit' && typeof message.code === 'number') reported = message.code;
+        else if (message.c === 'exit' && typeof message.code === 'number') this.reportedExit = message.code;
       },
       () => {
         this.raise(new Error(`it sent a message over ${MAX_RUNNER_LINE_BYTES / (1024 * 1024)} MB`));
@@ -319,7 +319,7 @@ export class RunnerProcess extends EventEmitter {
       child.once('close', (code, signal) => {
         this.reaped = true;
         this.free();
-        const exitCode = reported ?? (code !== null && code >= 0 ? code : signal || code !== null ? 1 : 0);
+        const exitCode = this.reportedExit ?? (code !== null && code >= 0 ? code : signal || code !== null ? 1 : 0);
         resolve(exitCode);
         this.emit('exit', exitCode);
       });
@@ -333,6 +333,12 @@ export class RunnerProcess extends EventEmitter {
 
   get pid(): number | undefined {
     return this.child.pid;
+  }
+
+  /** The relay reports worker exit before it finishes cleaning up. A snippet
+   *  can also write that line, so only close frees the slot and emits exit. */
+  get closingAfterExitReport(): Promise<number> | null {
+    return this.reportedExit === null ? null : this.exited;
   }
 
   /** Give the runner's slot back, once. */
