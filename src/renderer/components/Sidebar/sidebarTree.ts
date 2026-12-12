@@ -10,11 +10,12 @@
 //   - Everything else is top-level, in the order it came in.
 //
 // Children keep the input order, so whatever sort the list is in applies
-// inside a group too. Only one level of WORKSPACE nesting: an owner that is
-// itself a nested task does not adopt children (fan-out is depth-1; this is
-// the fallback if a record ever says otherwise) — its tasks render top-level.
-// Inside an owner, `splitTasksByPane` then files each task under the pane
-// that requested it (2026-09-27).
+// inside a group too. A task that a task started nests under that task's row,
+// at any depth (#3021); `taskChildren` holds those, while `top[].taskIds`
+// stays the first level. A record that names its owners in a loop breaks the
+// loop at the first task met, which stands alone. Inside an owner,
+// `splitTasksByPane` then files each task under the pane that requested it
+// (2026-09-27).
 
 import type { AgentStatus } from '../../../shared/types';
 import type { TaskLink } from '../../utils/fanoutProvenance';
@@ -36,6 +37,9 @@ export interface SidebarTree {
   orphanTaskIds: string[];
   /** Every workspace id that is a (non-detached) fan-out task. */
   taskIds: ReadonlySet<string>;
+  /** A task row's own tasks (#3021), in list order; only tasks that have
+   *  some. Empty while every task's owner is a plain workspace. */
+  taskChildren: ReadonlyMap<string, readonly string[]>;
 }
 
 export function buildSidebarTree(
@@ -51,15 +55,11 @@ export function buildSidebarTree(
     const link = linkOf(w.id);
     if (link && !link.detached) links.set(w.id, link);
   }
-  const isNestedTask = (id: string) => {
-    const link = links.get(id);
-    return !!link && !!link.ownerId && link.ownerId !== id && live.has(link.ownerId);
-  };
-
   const top: SidebarTreeNode[] = [];
   const byId = new Map<string, SidebarTreeNode>();
   const orphanTaskIds: string[] = [];
   const pending: { id: string; ownerId: string }[] = [];
+  const orphanNodes = new Map<string, SidebarTreeNode>();
 
   for (const w of ordered) {
     const link = links.get(w.id);
@@ -71,18 +71,41 @@ export function buildSidebarTree(
     }
     if (!link.ownerId || !live.has(link.ownerId) || link.ownerId === w.id) {
       orphanTaskIds.push(w.id);
+      // Its own tasks still hang under it, in the orphan group.
+      orphanNodes.set(w.id, { id: w.id, taskIds: [] });
       continue;
     }
     pending.push({ id: w.id, ownerId: link.ownerId });
   }
 
+  // Every task gets a node first, so a task can adopt its own tasks whatever
+  // order the list is in.
+  const ownerOfPending = new Map(pending.map((p) => [p.id, p.ownerId]));
+  const taskNodes = new Map<string, SidebarTreeNode>();
+  for (const { id } of pending) taskNodes.set(id, { id, taskIds: [] });
+  const standAlone = new Set<string>();
+  /** The row a task hangs under: where it was placed, or, not placed yet,
+   *  its owner. Undefined above a stand-alone or top-level row. */
+  const upFrom = (at: string): string | undefined => (standAlone.has(at) ? undefined : ownerOfPending.get(at));
+  /** Whether hanging `id` under `ownerId` would close a loop of owners. */
+  const loops = (id: string, ownerId: string): boolean => {
+    const seen = new Set<string>([id]);
+    let at: string | undefined = ownerId;
+    while (at !== undefined) {
+      if (seen.has(at)) return true;
+      seen.add(at);
+      at = upFrom(at);
+    }
+    return false;
+  };
   for (const { id, ownerId } of pending) {
-    const owner = byId.get(ownerId);
-    if (owner && !isNestedTask(ownerId)) {
+    const node = taskNodes.get(id) as SidebarTreeNode;
+    const owner = byId.get(ownerId) ?? taskNodes.get(ownerId) ?? orphanNodes.get(ownerId);
+    if (owner && !loops(id, ownerId)) {
       owner.taskIds.push(id);
     } else {
-      // Owner is itself nested (or filtered out of this view): stand alone.
-      const node = { id, taskIds: [] };
+      // Owner filtered out of this view, or a loop of owners: stand alone.
+      standAlone.add(id);
       top.push(node);
       byId.set(id, node);
     }
@@ -91,8 +114,31 @@ export function buildSidebarTree(
   // Keep a stand-alone fallback row in list order rather than at the end.
   const position = new Map(ordered.map((w, i) => [w.id, i]));
   top.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+  const taskChildren = new Map<string, readonly string[]>();
+  for (const nodes of [taskNodes, orphanNodes]) for (const [id, node] of nodes) if (node.taskIds.length > 0) taskChildren.set(id, node.taskIds);
 
-  return { top, orphanTaskIds, taskIds: new Set(links.keys()) };
+  return { top, orphanTaskIds, taskIds: new Set(links.keys()), taskChildren };
+}
+
+/** Every task under `ids` at any depth (#3021), depth first, without `ids`
+ *  themselves. Empty while no task has tasks of its own. */
+export function descendantTaskIds(children: ReadonlyMap<string, readonly string[]>, ids: readonly string[]): string[] {
+  if (children.size === 0) return [];
+  const out: string[] = [];
+  const seen = new Set(ids);
+  const stack = [...ids].reverse();
+  while (stack.length > 0) {
+    const at = stack.pop() as string;
+    const kids = children.get(at) ?? [];
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const kid = kids[i];
+      if (seen.has(kid)) continue;
+      seen.add(kid);
+      stack.push(kid);
+    }
+    if (!ids.includes(at)) out.push(at);
+  }
+  return out;
 }
 
 /** One pane of the owner workspace — visible or stashed — and every surface

@@ -14,7 +14,7 @@
 // It subscribes to its own tasks' statuses so the Sidebar list above it stays
 // decoupled from per-pane churn (see Sidebar.tsx, A1).
 
-import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
@@ -27,8 +27,9 @@ import { HIT_TARGET_24 } from '../hitArea';
 import Popover from '../ui/Popover';
 import { placePopover } from '../AgentToolbar/placePopover';
 import { CloseWorkspaceConfirm, type CloseConfirmAnchor } from './WorkspaceItem';
-import { CLOSE_SKIP_KEY as SKIP_KEY, closedPaneFoldKey, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, taskRollup, withTimeout, type PaneTaskSplit } from './sidebarTree';
+import { CLOSE_SKIP_KEY as SKIP_KEY, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, taskRollup, withTimeout, type PaneTaskSplit } from './sidebarTree';
 import { selectWorkspaceAgentRoster } from '../../stores/selectors/workspaceAgentRoster';
+import { useTaskChildren } from './taskChildrenContext';
 import { isTaskReadyForReview } from '../../stores/selectors/reviewQueue';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { refuseWorkspaceClose } from '../Moa/moaHqGuard';
@@ -55,20 +56,26 @@ interface TaskGroupModelArgs {
  *  to its own tasks' statuses so the lists above it stay decoupled from
  *  per-pane churn (see Sidebar.tsx, A1). */
 function useTaskGroupModel({ taskIds, foldKey, ownerActive }: TaskGroupModelArgs) {
-  const statuses = useStore(useShallow((s) => taskIds.map((id) => selectWorkspaceAgentStatus(s, id))));
+  // The rollup, its fold rule and "contains the active row" cover the tasks
+  // these tasks started too (#3021), so a folded group still shows a waiting
+  // task further down. Close finished acts on this group's own rows only.
+  // At depth 1 there are none, and every value is what it was.
+  const taskChildren = useTaskChildren();
+  const treeIds = useMemo(() => [...taskIds, ...descendantTaskIds(taskChildren, taskIds)], [taskIds, taskChildren]);
+  const statuses = useStore(useShallow((s) => treeIds.map((id) => selectWorkspaceAgentStatus(s, id))));
   // #1481 review — finished is decided per agent PANE, never from the
   // workspace roll-up (where `complete` outranks `running`).
   const finishedFlags = useStore(useShallow((s) => taskIds.map((id) => paneRowsFinished(selectWorkspaceAgentRoster(s, id).rows))));
   // Ready to review — the same predicate as Fleet's section (#1508 parity).
-  const readyFlags = useStore(useShallow((s) => taskIds.map((id) => isTaskReadyForReview(s, id))));
+  const readyFlags = useStore(useShallow((s) => treeIds.map((id) => isTaskReadyForReview(s, id))));
   const remembered = useStore((s) => s.sidebarTaskGroupExpanded[foldKey]);
   const setExpanded = useStore((s) => s.setSidebarTaskGroupExpanded);
-  const childActive = useStore((s) => taskIds.includes(s.activeWorkspaceId ?? ''));
+  const childActive = useStore((s) => treeIds.includes(s.activeWorkspaceId ?? ''));
   const workspaceNames = useStore(useShallow((s) => taskIds.map((id) => s.workspaces.find((w) => w.id === id)?.name ?? '')));
 
-  const statusById = new Map(taskIds.map((id, i) => [id, statuses[i]]));
-  const readyById = new Map(taskIds.map((id, i) => [id, readyFlags[i]]));
-  const rollup = taskRollup(taskIds, (id) => statusById.get(id) ?? 'idle', (id) => readyById.get(id) ?? false);
+  const statusById = new Map(treeIds.map((id, i) => [id, statuses[i]]));
+  const readyById = new Map(treeIds.map((id, i) => [id, readyFlags[i]]));
+  const rollup = taskRollup(treeIds, (id) => statusById.get(id) ?? 'idle', (id) => readyById.get(id) ?? false);
   const anyNeedsYou = (rollup?.needYou ?? 0) > 0;
   const expanded = isTaskGroupExpanded({ remembered, ownerActive, anyNeedsYou, childActive });
   const finishedIds = taskIds.filter((_id, i) => finishedFlags[i]);

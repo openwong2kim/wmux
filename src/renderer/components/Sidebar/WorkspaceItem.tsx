@@ -49,7 +49,8 @@ import { timeAgo } from '../../utils/timeAgo';
 import { displayWorkspaceName, provenanceTooltip, requesterName, resolveTaskRequester } from '../../utils/fanoutProvenance';
 import { useShallow } from 'zustand/react/shallow';
 import { usePaneTaskSplit } from './SidebarTaskGroup';
-import { taskNeedsYou } from './sidebarTree';
+import { descendantTaskIds, taskNeedsYou } from './sidebarTree';
+import { useTaskChildren } from './taskChildrenContext';
 import { WORKSPACE_COLOR_IDS, WORKSPACE_COLOR_HEX, workspaceColorHex, workspaceColorLabelKey } from '../../../shared/workspaceColors';
 import { WORKSPACE_SNOOZE_PRESETS, workspaceSnoozeUntil } from '../../../shared/workspaceSettle';
 import WorkspaceGroupSubmenu from './WorkspaceGroupSubmenu';
@@ -105,6 +106,9 @@ interface WorkspaceItemProps {
   nestedTaskIds?: readonly string[];
   /** Renders one nested task row. */
   renderTask?: (id: string) => React.ReactNode;
+  /** A task row's tree level (#3021): 2 under a workspace, one more for
+   *  each task above it. */
+  taskLevel?: number;
   /** Sidebar's workspace close, for a pane group's "Close finished tasks". */
   onCloseTask?: (id: string) => void;
   /** This row is the list's one Tab stop (roving tabindex, Sidebar owns it);
@@ -488,7 +492,7 @@ function shortenPath(path: string, maxLen = 25): string {
   return `.../${parts.slice(-2).join('/')}`;
 }
 
-function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, index, shortcutNumber, onSelect, onCtrlSelect, onRename, onClose, onArchive, onCopyInfo, onDuplicate, onReorder, taskRow = false, shortcutHintHidden = false, nestedTaskIds, renderTask, onCloseTask, tabStop = false }: WorkspaceItemProps) {
+function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, index, shortcutNumber, onSelect, onCtrlSelect, onRename, onClose, onArchive, onCopyInfo, onDuplicate, onReorder, taskRow = false, shortcutHintHidden = false, nestedTaskIds, renderTask, onCloseTask, tabStop = false, taskLevel = 2 }: WorkspaceItemProps) {
   const t = useT();
   // A1: 자기 ws만 구독 — 배경 ws churn/다른 항목 변경에는 리렌더되지 않는다.
   const workspace = useRowStore(selectWorkspaceById(workspaceId));
@@ -693,8 +697,12 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
   // folded chip counts them in amber.
   const paneTaskSplit = usePaneTaskSplit(workspaceId, renderTask ? nestedTaskIds : undefined);
   const paneTaskIds = useMemo(() => [...paneTaskSplit.byPane.values()].flat(), [paneTaskSplit]);
-  const paneTaskActive = useRowStore((s) => !!s.activeWorkspaceId && paneTaskIds.includes(s.activeWorkspaceId));
-  const paneTaskNeedYou = useRowStore((s) => paneTaskIds.reduce((n, id) => n + (taskNeedsYou(selectWorkspaceAgentStatus(s, id)) ? 1 : 0), 0));
+  // The tasks those tasks started count too (#3021): a waiting or active task
+  // further down opens the roster that leads to it. Empty at depth 1.
+  const taskChildren = useTaskChildren();
+  const paneTreeIds = useMemo(() => [...paneTaskIds, ...descendantTaskIds(taskChildren, paneTaskIds)], [paneTaskIds, taskChildren]);
+  const paneTaskActive = useRowStore((s) => !!s.activeWorkspaceId && paneTreeIds.includes(s.activeWorkspaceId));
+  const paneTaskNeedYou = useRowStore((s) => paneTreeIds.reduce((n, id) => n + (taskNeedsYou(selectWorkspaceAgentStatus(s, id)) ? 1 : 0), 0));
   const prevNeedYouRef = useRef(paneTaskNeedYou);
   useEffect(() => {
     if (paneTaskNeedYou > prevNeedYouRef.current) setRosterOpen(true);
@@ -1408,7 +1416,7 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
           ref={rowRef}
           className={`${hover.group} -mx-2.5 -my-2 flex min-w-0 items-start gap-2 px-2.5 py-2`}
           role="treeitem"
-          aria-level={taskRow ? 2 : 1}
+          aria-level={taskRow ? taskLevel : 1}
           aria-selected={isActive}
           aria-expanded={expandable && !editing ? rosterShown : undefined}
           aria-label={rowLabel}
@@ -1635,7 +1643,7 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
                       stashedCount={rosterCounts.stashedCount}
                       agents={rosterShown ? undefined : chipAgents}
                       extra={rosterCounts.extra}
-                      paneTaskCount={paneTaskIds.length}
+                      paneTaskCount={paneTreeIds.length}
                       paneTaskNeedYou={paneTaskNeedYou}
                       open={rosterShown}
                       onToggle={toggleRoster}
