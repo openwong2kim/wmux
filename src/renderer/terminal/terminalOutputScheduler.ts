@@ -119,6 +119,10 @@ interface QueueEntry {
   /** Visible but unfocused: drained only on the unfocused redraw tick (or an
    *  explicit hand-off), never by the main drain another pane arms. */
   capped: boolean;
+  /** A capped pane queued a completed terminal query behind an open DEC 2026
+   *  frame: when the frame is released, the queue goes over in the next task
+   *  rather than on the redraw tick. */
+  queryPending?: boolean;
   onWritten?: (chars: number) => void;
   /** Latest mount's custom writer. Retained chunks store only a boolean tag. */
   customWrite?: (data: string) => void;
@@ -317,11 +321,16 @@ function withinInteractiveWindow(terminal: SchedulableTerminal): boolean {
  *  just typed into drains at once and alone, so its echo's frame does not wait
  *  on the other panes' batched output. */
 function scheduleForegroundDrain(terminal: SchedulableTerminal): void {
-  if (queue.get(terminal)?.capped) {
+  const entry = queue.get(terminal);
+  const queryPending = entry?.queryPending === true;
+  if (entry) entry.queryPending = false;
+  if (entry?.capped) {
     // Still a streaming peer, so the focused pane next to it keeps the shared
     // tick it had before the cap.
     lastStreamAt.set(terminal, now());
     scheduleCappedDrain();
+    // Every frame release (END or safety timeout) comes through here.
+    if (queryPending) drainInteractiveSoon(terminal);
     return;
   }
   const t = now();
@@ -849,6 +858,7 @@ function holdForSyncFrame(
   options: WriteOptions,
   justOpened: boolean,
   capped: boolean,
+  queryDue: boolean,
 ): void {
   if (justOpened) {
     clearSyncFrame(terminal);
@@ -863,6 +873,7 @@ function holdForSyncFrame(
   entry.priority = true;
   entry.heldForSync = true;
   entry.capped = capped;
+  if (queryDue) entry.queryPending = true;
   entry.chunks.push({ data, customWrite: options.write !== undefined });
   entry.queuedChars += data.length;
   if (entry.queuedChars > MAX_QUEUE_CHARS) {
@@ -1019,7 +1030,7 @@ export function writeTerminalOutput(
     if (prevOpen || data.includes('\x1b')) {
       const nowOpen = resolveSyncOpen(prevOpen, data);
       if (nowOpen) {
-        holdForSyncFrame(terminal, data, options, !prevOpen, capped);
+        holdForSyncFrame(terminal, data, options, !prevOpen, capped, queryDue);
         return;
       }
       if (prevOpen) {
@@ -1132,10 +1143,14 @@ export function flushTerminalOutput(terminal: SchedulableTerminal): void {
  *  A retained (hidden, never-parsed) backlog is released here too — the pane
  *  is visible now, and leaving it retained parked the catch-up until the next
  *  PTY write, so a quiet pane kept its stale frame. No-op for a held sync
- *  frame (its close releases it) or an empty queue. */
+ *  frame (its close releases it, uncapped) or an empty queue. */
 export function promoteTerminalToPriorityDrain(terminal: SchedulableTerminal): void {
   const entry = queue.get(terminal);
-  if (!entry || entry.heldForSync) return;
+  if (!entry) return;
+  // Even a held frame is reveal backlog: uncapped, so the reveal's catch-up
+  // waits for it and its release takes the normal drain, not the tick.
+  entry.capped = false;
+  if (entry.heldForSync) return;
   if (!hasQueuedChunks(entry)) return;
   pendingQueryFlushes.delete(terminal); // the priority drain delivers the query
   entry.retained = false;

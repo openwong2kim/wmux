@@ -243,4 +243,45 @@ describe('the unfocused redraw cap', () => {
     expect(getQueuedCharCount(a)).toBe(4);
     expect(revealBacklogChars(a)).toBe(0);
   });
+
+  it('keeps a held pre-reveal frame in the reveal\'s catch-up', () => {
+    const a = makeTerminal();
+    writeTerminalOutput(a, '\x1b[?2026h' + 'x'.repeat(300 * 1024), capped);
+    // Revealed before the frame closes and with no further output.
+    promoteTerminalToPriorityDrain(a);
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    expect(revealBacklogChars(a)).toBeGreaterThan(300 * 1024);
+  });
+
+  it('hands a query held in a capped frame over when the frame closes', () => {
+    const a = makeTerminal();
+    vi.advanceTimersByTime(10);
+    writeTerminalOutput(a, '\x1b[?2026h\x1b[6n', capped);
+    vi.advanceTimersByTime(5);
+    writeTerminalOutput(a, '\x1b[?2026l', capped);
+    vi.advanceTimersByTime(0);
+    expect(text(a)).toBe('\x1b[?2026h\x1b[6n\x1b[?2026l');
+    expect(a.writes.every((w) => w.at === 15)).toBe(true);
+  });
+
+  it('hands a query held in a capped frame over when the safety timer releases it', () => {
+    const a = makeTerminal();
+    vi.advanceTimersByTime(10);
+    writeTerminalOutput(a, '\x1b[?2026h\x1b[6n', capped);
+    // SYNC_HOLD_SAFETY_MS (250) later, not on the next redraw tick after it.
+    vi.advanceTimersByTime(255);
+    expect(text(a)).toContain('\x1b[6n');
+    // The next task after the release at 260, well before the tick at 300.
+    expect(a.writes[0]?.at).toBeLessThanOrEqual(261);
+  });
+
+  it('keeps a query-free capped frame on the tick', () => {
+    const a = makeTerminal();
+    vi.advanceTimersByTime(10);
+    writeTerminalOutput(a, '\x1b[?2026hframe', capped);
+    vi.advanceTimersByTime(5);
+    writeTerminalOutput(a, '\x1b[?2026l', capped);
+    vi.advanceTimersByTime(0);
+    expect(a.writes).toEqual([]);
+  });
 });
