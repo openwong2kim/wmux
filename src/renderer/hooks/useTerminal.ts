@@ -102,6 +102,7 @@ import {
   promoteTerminalToPriorityDrain,
   rebindTerminalOutputWriter,
   noteTerminalDirectWrite,
+  releaseCappedTerminalOutput,
 } from '../terminal/terminalOutputScheduler';
 import { reconnectPtyWithRetry as reconnectPtyWithRetryImpl, type ReconnectSettleInfo } from './reconnectPtyWithRetry';
 import { resumesOnStart, type ResumeHint } from '../stores/selectors/surfaceShown';
@@ -1052,6 +1053,14 @@ interface UseTerminalOptions {
    * true (a terminal outside a workspace surface).
    */
   surfaceShown?: boolean;
+  /**
+   * Keystrokes go to this pane (the active pane of the shown workspace). Set,
+   * it opts the pane into the unfocused redraw cap: while visible but neither
+   * focused, pointed at nor selected in, its output reaches xterm on the
+   * shared unfocused tick (terminalOutputScheduler). Absent (floating and
+   * embedded terminals) → never capped.
+   */
+  isFocused?: boolean;
 }
 
 export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>, options: UseTerminalOptions) {
@@ -1710,6 +1719,40 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // loads WebGL before it fits (see the mount effect).
   const swapWebglOnRevealRef = useRef(false);
   const composingRef = useRef(false);
+  // Unfocused redraw cap inputs. A pane under the pointer is one the user may
+  // be scrolling, selecting in or reading closely; DOM focus inside it is
+  // where keystrokes land even before the store's active pane follows.
+  const isFocusedRef = useRef(options.isFocused);
+  isFocusedRef.current = options.isFocused;
+  const pointerInsideRef = useRef(false);
+  const domFocusRef = useRef(false);
+  const releaseCappedOutput = () => {
+    const terminal = terminalRef.current;
+    if (terminal) releaseCappedTerminalOutput(terminal);
+  };
+  useEffect(() => {
+    if (options.isFocused) releaseCappedOutput();
+  }, [options.isFocused]);
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const onEnter = () => { pointerInsideRef.current = true; releaseCappedOutput(); };
+    const onLeave = () => { pointerInsideRef.current = false; };
+    const onFocusIn = () => { domFocusRef.current = true; releaseCappedOutput(); };
+    const onFocusOut = (e: FocusEvent) => {
+      if (!(e.relatedTarget instanceof Node && container.contains(e.relatedTarget))) domFocusRef.current = false;
+    };
+    container.addEventListener('pointerenter', onEnter);
+    container.addEventListener('pointerleave', onLeave);
+    container.addEventListener('focusin', onFocusIn);
+    container.addEventListener('focusout', onFocusOut);
+    return () => {
+      container.removeEventListener('pointerenter', onEnter);
+      container.removeEventListener('pointerleave', onLeave);
+      container.removeEventListener('focusin', onFocusIn);
+      container.removeEventListener('focusout', onFocusOut);
+    };
+  }, [containerRef]);
   const mountedRef = useRef(true);
   const prevPaneEngineRef = useRef(paneEngine);
   const updateEnginePending = useCallback(() => {
@@ -2857,6 +2900,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     });
     const selectionDisposable = terminal.onSelectionChange(() => {
       autoCopy.onSelection(terminal.getSelection());
+      // A pane being selected in redraws every frame: hand over what it held.
+      if (terminal.hasSelection()) releaseCappedTerminalOutput(terminal);
       // Settle a deferred fit (#747). This is the event the guards' "next
       // ResizeObserver tick" assumed but never got: a selection release is not
       // a size change. rAF so xterm has finished updating its selection state
@@ -3902,6 +3947,10 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         onWritten: (chars) => glyphRepaint.onData(chars),
         write: payload.replay ? writeReplayOutput : undefined,
         ptyId,
+        // Recent input is the scheduler's own check (noteTerminalInput).
+        capped: isFocusedRef.current === undefined
+          ? undefined
+          : !(isFocusedRef.current || pointerInsideRef.current || domFocusRef.current || terminal.hasSelection()),
       });
     };
     // Write what the cold-frame swap owes at a flush marker (or after held

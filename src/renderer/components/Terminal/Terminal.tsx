@@ -11,6 +11,7 @@ import { terminalFontFamilyCss } from '../../utils/terminalFont';
 import { isFileDrag } from '../../../shared/dragDrop';
 import type { FixedGeometry } from '../../terminal/fixedGeometryFit';
 import { findLeafBySurfaceId } from '../../../shared/paneUtils';
+import { resolveActivePanePtyId } from '../../hooks/useActivePaneFocus';
 import { ptyLifecycle, TERMINAL_INSTANCE_KEY_PREFIX } from '../../hooks/ptyLifecycle';
 import { surfaceCreate, surfaceHoldsPty } from '../../hooks/surfacePtyCreate';
 import { isSurfaceShown, resumesOnStart } from '../../stores/selectors/surfaceShown';
@@ -306,6 +307,10 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     } catch (error) { setRecoveryError(String(error)); }
     finally { setRetryingRecovery(false); }
   };
+  // The same resolution useActivePaneFocus drives DOM focus from, so it
+  // follows the pane typing lands in, also while the window is in the
+  // background.
+  const hasKeyboardFocus = useStore((s) => !!ptyId && resolveActivePanePtyId(s) === ptyId);
   const { terminal: terminalRef, terminalInstance, findNext, findPrevious, clearSearch, retryConnection } = useTerminal(containerRef, { onRecoveryError: handleRecoveryError, ptyId, isVisible, deskVisible, scrollbackFile, onFirstData: scrollbackFile ? handleFirstData : undefined, onContextMenu: handleContextMenu,
     // Only the pane-surface terminal owns ⌘G / Ctrl+G: useComposeShortcut
     // acts on the active leaf's pty, which is what this component renders.
@@ -316,7 +321,10 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     fixedGeometry,
     // #2398 — a hidden pane's reattach leaves a suspended session suspended;
     // the first show promotes it.
-    surfaceShown });
+    surfaceShown,
+    // The pane keystrokes go to redraws every frame; other visible panes are
+    // capped to the shared unfocused tick.
+    isFocused: hasKeyboardFocus });
 
   // terminalInstance (state, #1256) — not terminalRef.current (a render-time
   // snapshot): the ref is populated after this render ran, so a snapshot read

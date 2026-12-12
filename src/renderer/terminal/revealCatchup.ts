@@ -8,7 +8,7 @@
  * several frames), then xterm parsing everything handed to it, which it does
  * asynchronously (the write-callback barrier).
  */
-import { getQueuedCharCount, type SchedulableTerminal } from './terminalOutputScheduler';
+import { getQueuedCharCount, isTerminalOutputCapped, type SchedulableTerminal } from './terminalOutputScheduler';
 import { awaitParseBarrier, type BarrierWritable } from './parseBarrier';
 
 /** A pane kept busy by live output can keep its queue from ever reading
@@ -24,8 +24,17 @@ export interface RevealCatchupDeps {
   now: () => number;
 }
 
+/** What the reveal still waits on. A capped queue is live output that arrived
+ *  after the backlog was handed over (the scheduler never caps a pane's
+ *  uncapped backlog), and an unfocused streaming pane holds one for most of
+ *  each redraw tick: waiting for it to read empty at a frame would hold the
+ *  fit for the full wait. */
+export function revealBacklogChars(terminal: SchedulableTerminal): number {
+  return isTerminalOutputCapped(terminal) ? 0 : getQueuedCharCount(terminal);
+}
+
 const defaultDeps: RevealCatchupDeps = {
-  queued: getQueuedCharCount,
+  queued: revealBacklogChars,
   barrier: awaitParseBarrier,
   nextFrame: (cb) => requestAnimationFrame(cb),
   cancelFrame: (id) => cancelAnimationFrame(id),
