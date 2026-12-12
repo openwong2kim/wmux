@@ -312,6 +312,12 @@ describe('promptGrant: a daemon-typed prompt, by its author', () => {
     expect(promptGrant({ tier: 'none', reason: 'composer-busy' }, 'owner')).toBe('busy');
     expect(promptGrant({ tier: 'none', reason: 'foreground-unknown' }, 'wmux')).toBe('busy');
   });
+
+  it('an agent mid-turn is busy for every writer: a schedule or automation run (owner), a usage-limit continue (wmux), another PC (peer)', () => {
+    for (const author of ['owner', 'wmux', 'peer'] as const) {
+      expect(promptGrant({ tier: 'none', reason: 'agent-working' }, author)).toBe('busy');
+    }
+  });
 });
 
 // The earlier agent's death is on record (the monitor's, or a re-probe's),

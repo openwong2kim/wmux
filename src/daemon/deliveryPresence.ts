@@ -248,6 +248,7 @@ export function promptGrant(presence: DeliveryPresence, author: PromptAuthor): t
     case 'composer-mode':
     case 'composer-busy':
     case 'composer-unknown':
+    case 'agent-working': // a turn running: the agent takes it once the turn ends
       return 'busy';
     default:
       return 'unavailable';
