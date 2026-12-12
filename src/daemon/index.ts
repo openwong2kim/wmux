@@ -6781,6 +6781,7 @@ function registerRpcHandlers(
         commandRunning: managed.promptLog.commandRunningIfKnown(),
         namedSlug: named ? agentDisplayToSlug(named) : undefined,
         bracketedPaste: managed.bridge.outputModes?.isSet(2004) === true,
+        programWorking: managed.bridge.programReportsWorking(),
       };
     },
     tracked: (sid) => agentProcessTracker.identityFor(sid),

@@ -35,7 +35,17 @@ export interface PresenceSession {
   namedSlug: AgentSlug | undefined;
   /** The pane has enabled bracketed paste (DECSET 2004). */
   bracketedPaste: boolean;
+  /** The pane's agent reports, by its own status (OSC 7501), that a turn is running. */
+  programWorking?: boolean;
 }
+
+/**
+ * Agents whose input box keeps a message typed mid-turn: its Enter does not
+ * submit it then, and nothing submits it when the turn ends (Codex CLI 0.177,
+ * #3786). A delivery to one waits for the turn's end instead; Claude Code
+ * takes a message typed mid-turn and runs it next.
+ */
+const HOLDS_INPUT_MID_TURN: ReadonlySet<AgentSlug> = new Set(['codex']);
 
 export interface DeliveryPresenceDeps {
   /** A live (attached or detached) session, or undefined. */
@@ -120,6 +130,8 @@ export async function deliveryPresence(
       // No known plain prompt: wmux's own pointer line, on the process tier only.
       return tier === 'process' ? pass(tier, slug, 'pointer') : refuse('no-screen-proof');
     }
+    // Typed mid-turn it would stay in the box: held until the turn ends.
+    if (check.phase === 'paste' && session.programWorking === true && HOLDS_INPUT_MID_TURN.has(slug)) return refuse('agent-working');
     const current = await readFrame();
     const read = readComposer(current, slug, check.phase);
     if (read.verdict === 'mode') return refuse('composer-mode');

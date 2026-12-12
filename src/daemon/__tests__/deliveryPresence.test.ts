@@ -111,6 +111,16 @@ describe('deliveryPresence: the process tier', () => {
     expect(await deliveryPresence(d, 'p', 'codex')).toEqual({ ...FULL, slug: 'codex' });
   });
 
+  it('Codex reporting a turn running is held at the paste; at its Enter, and for Claude, the composer decides', async () => {
+    const codex = (): DeliveryFrame => ({ rows: Object.assign(['• Working (3s • esc to interrupt)', '› Ask Codex to do anything', '  gpt-5 medium · ~/project'], { undimmed: ['• Working (3s • esc to interrupt)', '›', '  gpt-5 medium · ~/project'] }), cursorRow: -1 });
+    const working = { tracked: () => ({ alive: true, slug: 'codex' as const }), s: { namedSlug: 'codex' as const, programWorking: true }, frame: async () => codex() };
+    expect(await deliveryPresence(deps(working), 'p', 'codex')).toEqual({ tier: 'none', reason: 'agent-working' });
+    // Its turn over: typed.
+    expect(await deliveryPresence(deps({ ...working, s: { namedSlug: 'codex', programWorking: false } }), 'p', 'codex')).toEqual({ ...FULL, slug: 'codex' });
+    // Claude takes a message typed mid-turn.
+    expect(await deliveryPresence(deps({ s: { programWorking: true } }), 'p', 'claude')).toEqual(FULL);
+  });
+
   it('a frame that cannot be read is composer-unknown', async () => {
     expect(await deliveryPresence(deps({ frame: async () => null }), 'p', 'claude')).toEqual({ tier: 'none', reason: 'composer-unknown' });
   });

@@ -1818,6 +1818,12 @@ export class DaemonPTYBridge extends EventEmitter {
     return this.programStatusSeen && this.programStatus.root()?.state === 'working';
   }
 
+  /** The agent in this pane says, by its own status (OSC 7501), that a turn is running. */
+  programReportsWorking(): boolean {
+    this.flushPendingDetection();
+    return this.programWorking();
+  }
+
   /**
    * The program's episode is over (it exited, the agent ended, or a shell
    * prompt began): working and blocked records are dropped, done and error
