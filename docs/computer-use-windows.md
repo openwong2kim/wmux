@@ -403,10 +403,18 @@ section); that result says `delivery: "foreground"`. A posted one says
   take the front from anyone. Otherwise the action answers
   `needs_foreground` before the call (`not_delivered`), and main re-sends
   it under its foreground lease with `allow`, where the ladder and
-  `setValue` run as before. The click is not posted instead: a posted
-  click lands on whatever is at the element's point, and the pattern call
-  presses exactly that element. An index click on an element with no
-  ladder pattern is posted as before.
+  `setValue` run as before. The click is not posted instead, with one
+  exception below: a posted click lands on whatever is at the element's
+  point, and the pattern call presses exactly that element. An index click
+  on an element with no ladder pattern is posted as before.
+  The exception is a Chromium or Electron window (Core
+  `Background.PostInsteadOfPattern`): under `refuse`, with the target not
+  in front and nothing sent yet, an index click that would answer
+  `needs_foreground` is posted at the element's point when the page's own
+  hit test puts that element there (`Uia.PageHitReaches`, below). The
+  same goes for a fully covered window whose page Chromium has detached
+  (the next section). The posted path then makes its usual receiver
+  checks; the result says `delivery: background` with a note.
   The one exception is LegacyIAccessible `DoDefaultAction` (Core
   `Background.DefaultActionFirst`). Under `refuse` with the target not in
   front, the click ladder tries it first, before the gate above, on an
@@ -686,15 +694,32 @@ the user had in front gets it back once the action is done (Core
   change, the action answers `window_not_focused` and nothing is sent.
   Under `refuse` they still need the target in front already.
 - **A covered Chromium window.** Chromium (Chrome, Edge, Electron, VS
-  Code) drops a window's page from accessibility while the window is fully
-  covered (its native occlusion tracking). Measured on Chrome and Electron
-  with default flags, fully covered: `getAppState` still lists the
-  elements, but every press answers `element_stale`, and the message says
-  why and to ask the user to bring the window up. Keys still work: they
-  bring the window forward themselves. A posted click on a covered Chrome
-  window makes Chrome come forward by itself; the give-back takes the
-  no-op key pair above. So a fully covered Chromium window cannot be driven
-  by element in the background.
+  Code) detaches a window's page from that window in accessibility while
+  the window is fully covered (its native occlusion tracking): the page's
+  elements still read, with their frames on screen, but their parents
+  reach a hidden `Chrome_WidgetWin_0` window of the same process (measured
+  on Chrome and Edge), so the element checks answer `element_stale`.
+  An index click there is posted at the element's point instead, under
+  `refuse` with nothing sent yet, when the element is still the target
+  process's, its frame is on the target window, its parents reach no shown
+  window, and the page's hit test puts the element at the point. That hit
+  test (`Uia.PageHitReaches`, Core `Background.HitPathReaches`) walks the
+  raw view down from the outermost document, after Chromium's approximate
+  hit test: at each level the one child whose frame holds the point. Tree
+  order is not paint order (z-index can lift an earlier sibling above a
+  later one), so two siblings that both hold the point stop it. It answers
+  only when it reaches the element or something inside it; two siblings
+  at the point, a branch without the element, the pixel the click would
+  use (rounded, as the posted click rounds it) outside the element, a
+  failed read or the read budget (4000 child and frame reads in all)
+  counts as no, and the click answers `element_stale` as before, with the message
+  that says why and to ask the user to bring the window up. Other presses
+  (`setValue`, a click with modifiers, a right or double click) still
+  answer `element_stale` there. Keys still work: they bring the window
+  forward themselves. Measured on hosted CI (below), a posted click on a
+  fully covered Chrome or Edge window lands without the window coming
+  forward; an earlier dogfood session saw Chrome come forward by itself
+  after one, and the give-back then takes the no-op key pair above.
 - **One re-check**, 300 ms later on a timer, after a give-back or after
   an action that sent input without moving the front: if the target took
   the front by itself (Chrome activates after a click, or an activation
@@ -720,6 +745,30 @@ the user had in front gets it back once the action is done (Core
   a watch that was cancelled sends nothing and starts no re-check. An action
   that sent real input is not watched; it has the round trip and the
   re-check. An activation later than the watch keeps the front.
+
+## Measuring background clicks
+
+`.github/workflows/computer-use-measure.yml` runs on pull requests that touch
+the helper (and by hand). On a hosted Windows runner it opens a page in Chrome
+and Edge, covers the window with `tools/CoverWatch` (which takes the front and
+samples the foreground window and the cursor every millisecond), and clicks
+each element by index the way main does: `refuse` first, `allow` only after
+`needs_foreground` (`measure-background-click.mjs`). The table goes to the
+run's summary. Six clicks per row, Chrome and Edge alike:
+
+| Cover | Element | Before #3778 | After |
+| --- | --- | --- | --- |
+| left 70% | button, link, check box | 6/6, `DoDefaultAction` | same |
+| left 70% | div with onclick | 6/6, posted | same |
+| whole window | button, link, check box | 0/6, `element_stale` | 6/6, posted after the hit test |
+| whole window | div with onclick | 6/6, posted | same |
+| whole window | button under an overlay | (not measured) | 0/6, `element_stale`; the overlay got no click |
+
+In every row no click went the real way, the browser never had the front,
+the covering window was in front 900 ms later, and the cursor never moved.
+This is one hosted session with a test page; an app on a user's desktop
+(Electron apps such as wmux itself, VS Code, several monitors or scales)
+is not covered by it.
 
 ## Agent overlay
 

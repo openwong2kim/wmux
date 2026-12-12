@@ -197,6 +197,16 @@ public enum HitTest { Hit, Transparent, Failed }
 public readonly record struct TopLevelWindow(bool IsTarget, bool Visible, bool ContainsPoint, bool IsMenu, bool OwnedByTarget, bool ToolWindow);
 
 /// <summary>A message to post: PostMessage(receiver, Msg, WParam, LParam).</summary>
+/// <summary>Why the click ladder stopped before any pattern call (Background.PostInsteadOfPattern).</summary>
+public enum PatternRefusal
+{
+    /// <summary>A pattern call would bring the covered target to the front.</summary>
+    NeedsForeground,
+    /// <summary>The element is still the target process's, but its accessibility parents no longer reach the target window.</summary>
+    DetachedFromWindow,
+    Other,
+}
+
 public readonly record struct PostedMessage(uint Msg, nuint WParam, nint LParam);
 
 public static class Background
@@ -470,9 +480,11 @@ public static class Background
     /// unless the target already is the foreground window (then it cannot
     /// take the front from anyone). Otherwise the action answers
     /// needs_foreground before the call, and main re-sends it under the
-    /// lease. The click is not posted instead: a posted click lands on
-    /// whatever is at the element's point, and the pattern call presses
-    /// exactly that element.
+    /// lease. The click is not posted instead, since a posted click lands on
+    /// whatever is at the element's point and the pattern call presses
+    /// exactly that element, except on a Chromium or Electron window when
+    /// the page's own hit test at that point is the element
+    /// (PostInsteadOfPattern, HitPathReaches).
     /// </summary>
     public static bool PatternCallAllowed(bool refuseForeground, bool targetInFront) => !refuseForeground || targetInFront;
 
@@ -496,6 +508,73 @@ public static class Background
         !string.IsNullOrWhiteSpace(defaultAction) && controlType is ButtonType or CheckBoxType or HyperlinkType or MenuItemType or RadioButtonType;
 
     private const int ButtonType = 50000, CheckBoxType = 50002, HyperlinkType = 50005, MenuItemType = 50011, RadioButtonType = 50013;
+
+    /// <summary>
+    /// Whether an index click on an element with a ladder pattern may be
+    /// posted at the element's point instead of failing the way `why` says:
+    /// only under `refuse`, with the target not in front, nothing sent during
+    /// the action (DoDefaultAction certainly did not run, or did not apply),
+    /// and a Chromium or Electron target window, where a posted click is
+    /// measured to land on a covered window, fully covered included, without
+    /// taking the front or the cursor. Two refusals qualify: a pattern call
+    /// that would raise the window (needs_foreground), and an element of the
+    /// target process whose accessibility parents no longer reach the target
+    /// window, which is what Chromium does to a fully covered window's page
+    /// (it answered element_stale before). The caller also proves with the
+    /// page's own hit test (HitPathReaches) that the point lands on the
+    /// element.
+    /// </summary>
+    public static bool PostInsteadOfPattern(PatternRefusal why, bool refuseForeground, bool targetInFront, bool chromiumWindow, bool sentDuringAction) =>
+        why != PatternRefusal.Other && refuseForeground && !targetInFront && chromiumWindow && !sentDuringAction;
+
+    /// <summary>
+    /// An approximate hit test over any accessibility tree, after Chromium's
+    /// own (BrowserAccessibility's ApproximateHitTest): from `root` down, the
+    /// one child whose frame contains the point. True when that path passes
+    /// through `target`, so a click at the point lands on it or inside it;
+    /// false when no child at some level contains the point; null when it
+    /// cannot tell. Tree order is not paint order (z-index can put an earlier
+    /// sibling above a later one), so two or more children of one node that
+    /// both contain the point prove nothing either way: null. So does a failed
+    /// read, the depth limit or the budget: every child read and every frame
+    /// read counts against `maxNodes`. `root` must contain the point (the
+    /// caller checks).
+    /// </summary>
+    public static bool? HitPathReaches<T>(T root, T target, Func<T, IReadOnlyList<T>?> children, Func<T, bool?> containsPoint,
+        Func<T, T, bool?> same, int maxNodes = 4000, int maxDepth = 64)
+    {
+        var node = root;
+        int seen = 0;
+        for (int depth = 0; depth <= maxDepth; depth++)
+        {
+            switch (same(node, target))
+            {
+                case null: return null;
+                case true: return true;
+            }
+            var kids = children(node);
+            if (kids == null) return null;
+            seen += kids.Count;
+            if (seen > maxNodes) return null;
+            T? hit = default;
+            int hits = 0;
+            foreach (var kid in kids)
+            {
+                if (++seen > maxNodes) return null;
+                switch (containsPoint(kid))
+                {
+                    case null: return null;
+                    case true:
+                        if (++hits > 1) return null;
+                        hit = kid;
+                        break;
+                }
+            }
+            if (hits == 0) return false;
+            node = hit!;
+        }
+        return null;
+    }
 
     /// <summary>
     /// After the background attempt. `refuseForeground`: main sent
