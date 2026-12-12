@@ -31,12 +31,15 @@ const locks = (calls: Array<{ args: string[] }>) => calls.filter((c) => c.args[0
 describe('locking a task worktree of a repository inside WSL', () => {
   it('locks the new worktree with wmux\'s reason, for both share spellings and both kinds of worktree', async () => {
     for (const root of ['//wsl.localhost/Ubuntu/home/me/r', '\\\\wsl$\\Ubuntu\\home\\me\\r']) {
+      // The worktree path as the manager resolved it (D:\\tmp\\wt-s on a Windows runner).
       const a = fakeGit(noBranch);
-      expect(await a.mgr.createWorktree(plan(root))).toMatchObject({ ok: true });
-      expect(locks(a.calls)).toEqual([['worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, '/tmp/wt-s']]);
+      const made = await a.mgr.createWorktree(plan(root));
+      expect(made).toMatchObject({ ok: true });
+      const madePath = (made as { worktreePath: string }).worktreePath;
+      expect(locks(a.calls)).toEqual([['worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, madePath]]);
       const b = fakeGit();
       expect(await b.mgr.createDetachedWorktree(plan(root), SHA)).toMatchObject({ ok: true });
-      expect(locks(b.calls)).toEqual([['worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, '/tmp/wt-s']]);
+      expect(locks(b.calls)).toEqual([['worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, madePath]]);
     }
   });
 
