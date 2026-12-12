@@ -248,9 +248,13 @@ mod windows {
             eprintln!("wmux-native pane-reaper: the crash stop ran past its deadline");
             std::process::exit(1);
         });
-        for pane in panes.values() {
+        for (id, pane) in &panes {
             let mut ops = WinStop::crashed(pane.job.clone(), pane.shell.0, daemon_pid, pane.host);
-            run_stop(&mut ops, pane.shell_pid, keep);
+            let report = run_stop(&mut ops, pane.shell_pid, keep);
+            eprintln!(
+                "wmux-native pane-reaper: pane {id}: stopped {:?}, spared {:?}, listed {}",
+                report.stopped, report.spared, report.listed
+            );
         }
         0
     }

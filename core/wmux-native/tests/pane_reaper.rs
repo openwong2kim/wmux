@@ -200,6 +200,11 @@ impl Reaper {
     fn exits_within(&mut self, ms: u64) -> bool {
         ends_within(&mut self.child, ms)
     }
+
+    /// Ended, and with exit code 0.
+    fn exited_cleanly(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_some_and(|status| status.success())
+    }
 }
 
 impl Drop for Reaper {
@@ -267,6 +272,7 @@ fn a_crash_keeps_a_windowed_program_and_stops_the_rest() {
     daemon.crash();
     reaper.input = None;
     assert!(reaper.exits_within(10_000));
+    assert!(reaper.exited_cleanly(), "the reaper ran its stop to the end");
     assert!(ends_within(&mut held.shell, 5_000), "the shell is ended");
     assert!(
         ends_within(&mut held.others[windowless], 5_000),
