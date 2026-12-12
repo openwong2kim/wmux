@@ -18,7 +18,11 @@
 // still holds the event. Fail-closed — any doubt about who asked means nothing
 // is sent:
 //   - the lineage stamp must name the same owner as the ledger,
-//   - an owner that is itself a fan-out task (nested) is never addressed,
+//   - a task whose owner is itself a fan-out task (nested, #3021) is told to
+//     its nearest live ancestor: the owner while its workspace is open, else
+//     the next one up, to the root; each hop's pane comes from the stamp of
+//     the workspace below it. Unknown open workspaces, a loop or another PC
+//     on the way mean nothing is sent,
 //   - only a 'pane' origin with at least one id (never gui / orchestrator),
 //   - never a PTY id: the renderer re-resolves the ids against the owner's
 //     live layout right before it writes,
@@ -30,6 +34,9 @@ import type { TaskLedger } from '../../daemon/ledger/TaskLedger';
 import { REMOTE_TASK_WORKSPACE_PREFIX, isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { taskThreadOf, type ThreadId } from '../../shared/room';
 import { getFanOutGuards } from '../worktask/fanoutGuards';
+import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
+import { MAX_FANOUT_DEPTH } from '../../shared/fanoutTaskCaps';
+import { REMOTE_SPAWN_LINEAGE_PREFIX } from '../../shared/a2aSpawn';
 import { isTaskGateReport } from '../factory/taskGate';
 import { STOPPED_BY_OWNER } from '../factory/factoryStop';
 import { WakeQueue, getWakeQueue } from '../factory/wakeQueue';
@@ -56,6 +63,23 @@ export interface FanoutCallerPorts {
   /** A task another PC runs: its owner and the pane that asked for it (its
    *  ledger row; it has no lineage stamp). Must not throw. */
   remoteOriginOf?: (taskId: string) => { owner: string; paneId: string } | undefined;
+  /** Whether a workspace is open now, or null when that is not known yet.
+   *  Read only for a nested owner. Must not throw. */
+  isWorkspaceOpen?: (workspaceId: string) => boolean | null;
+}
+
+function defaultIsWorkspaceOpen(workspaceId: string): boolean | null {
+  const entries = getWorkspaceMirror().getEntries();
+  return entries ? entries.some((e) => e.id === workspaceId) : null;
+}
+
+/** A stamp's origin as the event's pane ids, or null when it is not a pane. */
+function paneOrigin(origin: FanoutOrigin | undefined): FanoutCallerEvent['origin'] | null {
+  if (!origin || origin.kind !== 'pane' || (!origin.paneId && !origin.surfaceId)) return null;
+  return {
+    ...(origin.paneId ? { paneId: origin.paneId } : {}),
+    ...(origin.surfaceId ? { surfaceId: origin.surfaceId } : {}),
+  };
 }
 
 function defaultRemoteOriginOf(taskId: string): { owner: string; paneId: string } | undefined {
@@ -90,9 +114,12 @@ export function notifyFanoutCaller(
   try {
     if (!ownerWorkspaceId || !taskWorkspaceId || !taskId || !isFanoutCallerKind(kind)) return false;
     const lineageOf = ports.lineageOf ?? defaultLineageOf;
-    // A nested owner (itself a fan-out task) has its own caller chain; its
-    // workers are not announced into its panes.
-    if (lineageOf(ownerWorkspaceId)) return false;
+    // A nested owner (itself a fan-out task): told to the nearest live ancestor.
+    if (lineageOf(ownerWorkspaceId)) {
+      if (taskWorkspaceId.startsWith(REMOTE_TASK_WORKSPACE_PREFIX)) return false;
+      const target = nearestLiveAncestor(ownerWorkspaceId, taskWorkspaceId, lineageOf, ports.isWorkspaceOpen ?? defaultIsWorkspaceOpen);
+      return target ? ports.send({ ownerWorkspaceId: target.workspaceId, taskWorkspaceId, taskId, kind, seq, origin: target.origin }) : false;
+    }
     // A task another PC runs: addressed to the pane that asked for it, by its row.
     if (taskWorkspaceId.startsWith(REMOTE_TASK_WORKSPACE_PREFIX)) {
       const asked = (ports.remoteOriginOf ?? defaultRemoteOriginOf)(taskId);
@@ -118,6 +145,42 @@ export function notifyFanoutCaller(
     console.warn(`[deck] fan-out caller notify failed: ${String(err)}`);
     return false;
   }
+}
+
+/**
+ * Where a nested task's event goes: up from its owner to the first workspace
+ * that is open, or to the root (whose pane the renderer still checks, as for
+ * a depth-1 task). The pane is the one the stamp below that workspace names:
+ * the pane that started the branch the task is in. null when the open
+ * workspaces are unknown, a hop's origin is not a pane, the stamp names
+ * another owner, the walk loops or reaches another PC.
+ */
+function nearestLiveAncestor(
+  ownerWorkspaceId: string,
+  taskWorkspaceId: string,
+  lineageOf: NonNullable<FanoutCallerPorts['lineageOf']>,
+  isOpen: NonNullable<FanoutCallerPorts['isWorkspaceOpen']>,
+): { workspaceId: string; origin: FanoutCallerEvent['origin'] } | null {
+  let stamp = lineageOf(taskWorkspaceId);
+  if (!stamp || stamp.owner !== ownerWorkspaceId) return null;
+  const seen = new Set([taskWorkspaceId]);
+  for (let hop = 0; hop <= MAX_FANOUT_DEPTH; hop++) {
+    const ancestor: string = stamp.owner;
+    if (ancestor.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX) || seen.has(ancestor)) return null;
+    seen.add(ancestor);
+    const above = lineageOf(ancestor);
+    if (!above) return withPane(ancestor, stamp.origin);
+    const open = isOpen(ancestor);
+    if (open === null) return null;
+    if (open) return withPane(ancestor, stamp.origin);
+    stamp = above;
+  }
+  return null;
+}
+
+function withPane(workspaceId: string, origin: FanoutOrigin | undefined): { workspaceId: string; origin: FanoutCallerEvent['origin'] } | null {
+  const pane = paneOrigin(origin);
+  return pane ? { workspaceId, origin: pane } : null;
 }
 
 /**

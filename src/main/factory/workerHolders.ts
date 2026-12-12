@@ -81,6 +81,9 @@ export interface ReservedTask {
   botId?: string;
   /** Set once the fan-out minted the task. */
   taskId?: string;
+  /** The root of the tree a nested start (a task's own fan-out) books
+   *  against (FanOutGuards.reserve). Absent for a root workspace's start. */
+  root?: string;
   phase: 'pending' | 'spawning';
 }
 

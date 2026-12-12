@@ -107,3 +107,43 @@ describe('ledger.update', () => {
     expect(noRev.error.code).toBe('INVALID_ARGUMENT');
   });
 });
+
+describe('depth 1 unchanged (#3021 PR1): ledger rights read no lineage', () => {
+  let rights: Map<string, Handler>;
+  const callAs = (m: string, p: Record<string, unknown>) => (rights.get(m) as Handler)(p);
+  beforeEach(async () => {
+    // A task of the root (as main writes it at depth 1: no tree fields) and a
+    // task of that task, whose dispatch names the root among its ancestors.
+    await ledger.register({ id: 'wtask-d1', taskWorkspaceId: 'ws-d1', ownerWorkspaceId: 'ws-root', title: 'child', dispatch: { origin: { kind: 'pane' } } });
+    await ledger.register({
+      id: 'wtask-d2', taskWorkspaceId: 'ws-d2', ownerWorkspaceId: 'ws-d1', title: 'grandchild',
+      dispatch: { origin: { kind: 'pane' }, root: 'ws-root', ancestors: ['ws-d1', 'ws-root'], depth: 2 },
+    });
+    rights = new Map();
+    const router = { register: (m: string, h: Handler) => rights.set(m, h) };
+    const PTY: Record<string, string> = { 'pty-root': 'ws-root', 'pty-d1': 'ws-d1' };
+    registerLedgerRpc(router as never, () => null, { getLedger: () => ledger, resolveCallerWorkspace: async (pty) => PTY[pty] ?? null });
+  });
+
+  it('a root pane worker lists only the rows it owns, not a grandchild that names it as an ancestor', async () => {
+    const res = (await callAs('ledger.list', { senderPtyId: 'pty-root' })) as { actor: unknown; entries: { id: string }[] };
+    expect(res.actor).toEqual({ kind: 'worker', workspaceId: 'ws-root' });
+    expect(res.entries.map((e) => e.id)).toEqual(['wtask-d1']);
+  });
+
+  it('a task lists its own row and the rows it owns', async () => {
+    const res = (await callAs('ledger.list', { senderPtyId: 'pty-d1' })) as { entries: { id: string }[] };
+    expect(res.entries.map((e) => e.id)).toEqual(['wtask-d1', 'wtask-d2']);
+  });
+
+  it('a root pane worker cannot set its child\'s or grandchild\'s row; a task sets only its own', async () => {
+    const child = (await callAs('ledger.update', { senderPtyId: 'pty-root', taskId: 'wtask-d1', status: 'failed', expectedRev: 1 })) as { ok: boolean; error: { code: string } };
+    expect(child.error.code).toBe('NOT_AUTHORIZED');
+    const grand = (await callAs('ledger.update', { senderPtyId: 'pty-root', taskId: 'wtask-d2', status: 'failed', expectedRev: 1 })) as { ok: boolean; error: { code: string } };
+    expect(grand.error.code).toBe('NOT_AUTHORIZED');
+    const ofChild = (await callAs('ledger.update', { senderPtyId: 'pty-d1', taskId: 'wtask-d2', status: 'failed', expectedRev: 1 })) as { ok: boolean; error: { code: string } };
+    expect(ofChild.error.code).toBe('NOT_AUTHORIZED');
+    const own = (await callAs('ledger.update', { senderPtyId: 'pty-d1', taskId: 'wtask-d1', status: 'review_requested', expectedRev: 1 })) as { ok: boolean };
+    expect(own.ok).toBe(true);
+  });
+});

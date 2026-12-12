@@ -90,6 +90,9 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     const ledger = ledgerOf();
     const taskId = str(params.taskId);
     const openOnly = params.openOnly === true;
+    // Same set as canActorSee. A nested task's ancestors get rights over its
+    // subtree (dispatch.ancestors) only with the change that lets fan-out go
+    // deeper than one level (#3021).
     const mine = ledger
       .list({ ...(taskId ? { id: taskId } : {}), ...(openOnly ? { openOnly: true } : {}) })
       .filter((e) => e.ownerWorkspaceId === actor.workspaceId || e.taskWorkspaceId === actor.workspaceId);

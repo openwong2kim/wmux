@@ -82,7 +82,7 @@ import {
 import { git } from '../git/git';
 import { workerTempEnv } from './fanoutTempDir';
 import { inheritTaskAutonomy } from './taskAutonomy';
-import { getFanOutGuards, type FanOutGuards } from './fanoutGuards';
+import { getFanOutGuards, type FanOutGuards, type LineageFields } from './fanoutGuards';
 import { poolRelaunchRefusal } from './fanoutAccountPool';
 import type { WslPlace } from '../account/wslAccountState';
 import { getWorkerSlots, type WorkerSlots } from '../factory/workerSlots';
@@ -637,7 +637,7 @@ export interface FanOutServiceOptions {
   firstRunRecheckMs?: number;
   /** Depth-1 lineage + live-cap store. Injected in tests; defaults to the
    *  hosted one. */
-  lineage?: Pick<FanOutGuards, 'markTask' | 'taskSettled'> & Partial<Pick<FanOutGuards, 'bindTask'>>;
+  lineage?: Pick<FanOutGuards, 'markTask' | 'taskSettled'> & Partial<Pick<FanOutGuards, 'bindTask' | 'recordTaskScope' | 'lineageFieldsOf'>>;
   /** Each task's launch generation on disk (factory/workerSlots.ts).
    *  Injected in tests; defaults to the hosted one. */
   launches?: Pick<WorkerSlots, 'beginLaunch' | 'launched' | 'released'>;
@@ -733,7 +733,7 @@ export class FanOutService {
   /** F15 — deferred re-checks still in flight (tests await them). */
   private readonly pendingRechecks = new Set<Promise<void>>();
   /** Depth-1 lineage + live-cap store (absent = the hosted one). */
-  private readonly lineage?: Pick<FanOutGuards, 'markTask' | 'taskSettled'> & Partial<Pick<FanOutGuards, 'bindTask'>>;
+  private readonly lineage?: Pick<FanOutGuards, 'markTask' | 'taskSettled'> & Partial<Pick<FanOutGuards, 'bindTask' | 'recordTaskScope' | 'lineageFieldsOf'>>;
   private readonly launches?: Pick<WorkerSlots, 'beginLaunch' | 'launched' | 'released'>;
   private readonly workerPermissionMode: () => FanoutWorkerPermissionMode;
   private readonly outputsRoot: string;
@@ -1031,6 +1031,7 @@ export class FanOutService {
         baseOid: base.oid,
         baseWarning: base.warning,
         taskNote: taskGraphNote(k, graph, tasks),
+        files: graph.files[k],
       });
       tasks.push(r);
       // This task is through its spawn: from here its stamped workspace (if
@@ -1088,6 +1089,7 @@ export class FanOutService {
           baseOid: lateBase.oid,
           baseWarning: lateBase.warning,
           taskNote: taskGraphNote(k, graph, result.tasks),
+          files: graph.files[k],
         });
         const gap = r.configFiles ? configFilesGapWarning(k, r.configFiles) : undefined;
         if (gap) addWarning(result, gap);
@@ -1331,6 +1333,7 @@ export class FanOutService {
         workerMode,
         requester,
         taskNote: taskGraphNote(k, graph, done),
+        files: graph.files[k],
       });
     for (const k of entries.keys()) {
       if (graph.dependsOn[k].length > 0) {
@@ -1484,6 +1487,9 @@ export class FanOutService {
     requester?: FanoutOrigin;
     /** Write scope / dependency notes (taskGraphNote); '' = none. */
     taskNote?: string;
+    /** The task's write scope as given ([] = none): stored on its stamp,
+     *  and on its ledger row when it sits two or more levels down (#3021). */
+    files?: string[];
     /** #1919 — called when the launch check concludes the agent never started. */
     onLaunchFailed?: (task: FanOutTaskResult) => void;
     /** See FanOutRequest.preset. */
@@ -2065,12 +2071,20 @@ export class FanOutService {
     // second write is idempotent and covers a renderer that did not. It carries
     // the same origin and task the spawn did (not a generation a newer launch
     // replaced) and never replaces an origin already recorded.
+    // Its write scope goes on the stamp (a task given none takes its
+    // owner's), and its tree is read back for the ledger row (#3021).
+    let tree: LineageFields | null = null;
     try {
       const lineage = this.lineage ?? getFanOutGuards();
       lineage.markTask(workspaceId, ctx.verifiedWorkspaceId, ctx.requester, current ? { taskId, gen } : undefined);
+      lineage.recordTaskScope?.(workspaceId, ctx.files ?? []);
+      tree = lineage.lineageFieldsOf?.(workspaceId) ?? null;
     } catch (err) {
       console.warn(`[fanout] could not confirm the lineage stamp for ${workspaceId}: ${String(err)}`);
     }
+    // Only a task two or more levels down carries its tree on the row: a
+    // task of a root workspace reads as it always did (absent = depth 1).
+    const nestedTree = tree && (tree.depth ?? 1) >= 2 ? tree : null;
 
     // ④ task.update — 물질화 커밋({branch, worktreePath, paneGroupId=workspaceId}).
     // 이 RPC는 MCP 도구 표면은 없지만 파이프 라우터 등록으로 first-party 클라이언트에
@@ -2152,6 +2166,10 @@ export class FanOutService {
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
                 ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
+                ...(nestedTree?.root ? { root: nestedTree.root } : {}),
+                ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
+                ...(nestedTree?.depth ? { depth: nestedTree.depth } : {}),
+                ...(nestedTree?.files?.length ? { files: nestedTree.files } : {}),
               },
             }
           : {}),

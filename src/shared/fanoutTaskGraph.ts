@@ -61,6 +61,46 @@ function isPrefix(a: string[], b: string[]): boolean {
   return a.length <= b.length && a.every((seg, i) => seg === b[i]);
 }
 
+/** The directory a parent scope entry owns outright: a literal path, or
+ *  `<literal>/**`. null for any other pattern, which covers only itself. */
+function ownedDir(scope: string): string[] | null {
+  const literal = scope.endsWith('/**') ? scope.slice(0, -3) : scope;
+  if (literal === '**') return [];
+  const prefix = fixedPrefix(literal);
+  return prefix.length === (literal === '.' ? 0 : literal.split('/').length) ? prefix : null;
+}
+
+/**
+ * A nested task's write scope inside its parent's (#3021). Every child entry
+ * must lie under a directory a parent entry owns (by path prefix), or equal a
+ * parent entry. Entries are normalized first; one that leaves the repository
+ * is refused. An empty child scope inherits the parent's, and a parent with
+ * no scope (or `.`) allows any child scope. Pure.
+ */
+export function childScopeWithin(parent: readonly string[], child: readonly string[]): { files: string[] } | { error: string } {
+  const norm = (list: readonly string[]): string[] | { error: string } => {
+    const out: string[] = [];
+    for (const raw of list) {
+      const n = normalizeScopeEntry(raw);
+      if ('error' in n) return n;
+      if (!out.includes(n.scope)) out.push(n.scope);
+    }
+    return out;
+  };
+  const p = norm(parent);
+  if (!Array.isArray(p)) return p;
+  const c = norm(child);
+  if (!Array.isArray(c)) return c;
+  if (c.length === 0) return { files: p };
+  if (p.length === 0) return { files: c };
+  const owned = p.map(ownedDir);
+  for (const entry of c) {
+    const inside = p.some((pe, i) => pe.toLowerCase() === entry.toLowerCase() || (owned[i] !== null && isPrefix(owned[i] as string[], fixedPrefix(entry))));
+    if (!inside) return { error: `scope "${entry}" is outside the calling task's own scope (${p.join(', ')})` };
+  }
+  return { files: c };
+}
+
 /**
  * Conservative overlap test: two scopes overlap when one fixed prefix is equal
  * to or an ancestor of the other. Real glob intersection is not decided —

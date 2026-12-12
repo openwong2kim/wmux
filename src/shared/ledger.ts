@@ -333,6 +333,18 @@ export interface LedgerDispatch {
    *  from the task's lineage stamp: only `origin` is known. The fan-out's own
    *  register, when it lands later, replaces it with the full record. */
   reconciled?: true;
+  /** A nested fan-out task (#3021), written by main at dispatch only when
+   *  the task sits two or more levels below a human-owned workspace: the
+   *  workspace at the top of its tree (never another PC), its ancestors
+   *  nearest first (at most 3, the root included), and its level. Absent =
+   *  a task of a root workspace (depth 1), or a row written before they
+   *  existed. `ownerWorkspaceId` stays the direct parent. */
+  root?: string;
+  ancestors?: string[];
+  depth?: number;
+  /** A nested task's write scope as stored (normalized, repo-relative),
+   *  written with the fields above. Stored only; not enforced here. */
+  files?: string[];
 }
 
 /** The bot fan-out preset of a research task: no repository, no worktree,
@@ -410,6 +422,8 @@ export function canTransition(from: string, to: string): boolean {
  *  that may see it. */
 export function canActorSee(actor: LedgerActor, entry: LedgerEntry): boolean {
   if (actor.kind === 'system') return true;
+  // Rights over a nested task's subtree (dispatch.ancestors) come with the
+  // change that lets fan-out go deeper than one level (#3021).
   return entry.ownerWorkspaceId === actor.workspaceId || entry.taskWorkspaceId === actor.workspaceId;
 }
 
@@ -419,6 +433,8 @@ export function canActorSee(actor: LedgerActor, entry: LedgerEntry): boolean {
  *  workspace owns; the daemon (`system`) may move anything. Transition
  *  legality is `canTransition`, checked separately. */
 export function canActorSet(actor: LedgerActor, entry: LedgerEntry, next: LedgerStatus): boolean {
+  // Subtree set rights from dispatch.ancestors come with the change that
+  // lets fan-out go deeper than one level (#3021).
   switch (actor.kind) {
     case 'system':
       return true;

@@ -1625,6 +1625,111 @@ describe('task.fanout.start — depth-1', () => {
   });
 });
 
+/** A lineage store whose new trees record `depth` as their limit, with the
+ *  given open workspaces (no live-count override, so the tree is counted). */
+function treeGuards(depth: number, open?: string[]): FanOutGuards {
+  return new FanOutGuards({
+    dir: tmp(),
+    ledgerTaskOwner: () => null,
+    depthSetting: () => depth,
+    ...(open ? { openWorkspaceIds: () => open } : { countLiveTasks: () => 0 }),
+  });
+}
+
+describe('task.fanout.start — nested fan-out lineage (only above depth 1)', () => {
+  it('compares against the depth limit recorded for the tree, not a higher current one', async () => {
+    const g = treeGuards(2);
+    g.markTask('ws-brain', 'ws-root');
+    g.markTask(CALLER_WS, 'ws-brain');
+    const h = setup({ guards: g, fanoutDepth: () => 3 });
+    const err = errorOf(await h.call(goodParams({ idempotencyKey: 'snap-2' })));
+    expect(err.code).toBe('NOT_AUTHORIZED');
+    expect(err.message).toMatch(/2 levels deep .*may go 2 levels deep/);
+    expect(h.start).not.toHaveBeenCalled();
+    // A tree recorded at 3 takes the current 3.
+    const g3 = treeGuards(3);
+    g3.markTask('ws-brain', 'ws-root');
+    g3.markTask(CALLER_WS, 'ws-brain');
+    const h3 = setup({ guards: g3, fanoutDepth: () => 3 });
+    expect(await h3.call(goodParams({ idempotencyKey: 'snap-3' }))).toMatchObject({ ok: true, status: 'accepted' });
+  });
+
+  it('a lower current depth wins over the recorded limit', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-root');
+    const h = setup({ guards: g, fanoutDepth: () => 1 });
+    expect(errorOf(await h.call(goodParams())).message).toMatch(/one level deep/);
+  });
+
+  it('a nested start is booked against its root and asks for approval when no live cap is set', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-root');
+    const h = setup({ guards: g, fanoutDepth: () => 3, requireApproval: false, approval: 'hang' });
+    expect(await h.call(goodParams({ idempotencyKey: 'nested-ask' }))).toMatchObject({ ok: true, status: 'accepted' });
+    await h.flush();
+    expect(h.approvalCount()).toBe(1);
+    expect(h.requireApprovalSent()).toBe(true);
+    const booked = g.reservedTasks();
+    expect(booked).toHaveLength(2);
+    expect(booked.every((u) => u.root === 'ws-root')).toBe(true);
+  });
+
+  it('the tree budget refuses a nested start past 16 tasks with no caps set, and never a root start', async () => {
+    const others = Array.from({ length: 16 }, (_, i) => `ws-t${i}`);
+    const g = treeGuards(3, [CALLER_WS, 'ws-sib', ...others]);
+    g.markTask(CALLER_WS, 'ws-root');
+    g.markTask('ws-sib', 'ws-root');
+    for (const ws of others) g.markTask(ws, 'ws-sib');
+    const h = setup({ guards: g, fanoutDepth: () => 3, requireApproval: false });
+    const err = errorOf(await h.call(goodParams({ idempotencyKey: 'over-budget', titles: ['one'] })));
+    expect(err.code).toBe('RESOURCE_EXHAUSTED');
+    expect(err.message).toMatch(/the tree under ws-root has 16 of 16 tasks running/);
+    // The root's own start, with its tree full, is held to the caps alone.
+    const children = Array.from({ length: 16 }, (_, i) => `ws-c${i}`);
+    const rg = treeGuards(3, children);
+    for (const ws of children) rg.markTask(ws, CALLER_WS);
+    const root = setup({ guards: rg, fanoutDepth: () => 3, requireApproval: false });
+    expect(await root.call(goodParams({ idempotencyKey: 'root-full-tree' }))).toMatchObject({ ok: true, status: 'accepted' });
+  });
+
+  it('refuses a child scope outside the calling task\'s own, only once the depth allows the call', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-root');
+    g.recordTaskScope(CALLER_WS, ['src']);
+    const h = setup({ guards: g, fanoutDepth: () => 3 });
+    const err = errorOf(await h.call(goodParams({ idempotencyKey: 'scope-out', files: [['src/a'], ['lib']] })));
+    expect(err.code).toBe('INVALID_ARGUMENT');
+    expect(err.message).toMatch(/files\[1\]: scope "lib" is outside the calling task's own scope/);
+    expect(await h.call(goodParams({ idempotencyKey: 'scope-in', files: [['src/a'], ['src/b']] }))).toMatchObject({ ok: true, status: 'accepted' });
+    // At depth 1 the same call is refused by the depth check, with its message.
+    const d1 = setup({ guards: g });
+    expect(errorOf(await d1.call(goodParams({ idempotencyKey: 'scope-d1', files: [['src/a'], ['lib']] }))).message).toMatch(/one level deep/);
+  });
+});
+
+describe('task.fanout.start — depth 1 unchanged (#3021 PR1)', () => {
+  it('a root fan-out is accepted with the same answer, no forced prompt and no tree booking', async () => {
+    const g = treeGuards(3);
+    const h = setup({ guards: g, requireApproval: false, approval: 'hang' });
+    expect(await h.call(goodParams())).toEqual({ ok: true, status: 'accepted', idempotencyKey: 'fanout-key-1', ownerWorkspaceId: CALLER_WS, workspaceId: CALLER_WS, repoPath: '/repo', taskCount: 2 });
+    await h.flush();
+    expect(h.requireApprovalSent()).not.toBe(true);
+    expect(g.reservedTasks().every((u) => u.root === undefined)).toBe(true);
+  });
+
+  it('a task\'s fan-out is refused with the same code and message, whatever its stamp records', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-brain');
+    g.recordTaskScope(CALLER_WS, ['src']);
+    const h = setup({ guards: g });
+    expect(errorOf(await h.call(goodParams({ files: [['lib'], ['docs']] })))).toEqual({
+      code: 'NOT_AUTHORIZED',
+      message: `task.fanout.start refused: workspace ${CALLER_WS} is a fan-out task of ws-brain, and fan-out is one level deep — record your result with ledger_update and let the owner fan out instead`,
+    });
+    expect(h.start).not.toHaveBeenCalled();
+  });
+});
+
 describe('task.fanout.start — machine health', () => {
   it('warn: starts the workers and carries the pressure and the top hog as a warning', async () => {
     const warning = 'Fan-out workers started while memory pressure is critical (swap 9.2 GB · fseventsd 24 GB) on this machine; more load may stall it.';

@@ -58,6 +58,25 @@ describe('workspace creation inherits the fan-out lineage stamp', () => {
     expect(guards.fanoutOwnerOf('ws-new')).toBe('ws-brain');
   });
 
+  it('the new workspace takes the creating task\'s tree fields: same root, level, depth limit and scope (#3021)', async () => {
+    sendToRendererMock.mockResolvedValue({ id: 'ws-new', name: 'x' });
+    let setting = 2;
+    const guards = new FanOutGuards({
+      dir: fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-ws-lineage-')),
+      countLiveTasks: () => 0,
+      ledgerTaskOwner: () => null,
+      depthSetting: () => setting,
+    });
+    guards.markTask('ws-task', 'ws-brain');
+    guards.recordTaskScope('ws-task', ['src']);
+    setting = 3;
+    const router = new RpcRouter();
+    registerWorkspaceRpc(router, () => fakeWindow, { guards, resolveCallerWorkspace: async (pty) => PTY_TO_WS[pty] ?? null });
+    await router.dispatch({ id: '1', method: 'workspace.new', params: { name: 'x', senderPtyId: 'pty-worker' } });
+    expect(guards.fanoutOwnerOf('ws-new')).toBe('ws-brain');
+    expect(guards.lineageFieldsOf('ws-new')).toEqual({ root: 'ws-brain', depth: 1, ancestors: ['ws-brain'], maxDepth: 2, files: ['src'] });
+  });
+
   it('a workspace created from an ordinary pane stays unstamped', async () => {
     sendToRendererMock.mockResolvedValue({ id: 'ws-new', name: 'x' });
     const { router, guards } = setup();

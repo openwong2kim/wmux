@@ -76,6 +76,8 @@ import {
 import { sanitizeTaskCriteria, gradeNonCodeEvidence } from '../../shared/nonCodeTaskEvidence';
 import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a2aRemote';
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
+import { MAX_FANOUT_DEPTH } from '../../shared/fanoutTaskCaps';
+import { FANOUT_SCOPE_ENTRY_MAX_CHARS, FANOUT_SCOPE_MAX_ENTRIES } from '../../shared/fanoutTaskGraph';
 import type { CompletionEvidence } from '../../shared/types';
 
 export const LEDGER_FILENAME = 'task-ledger.jsonl';
@@ -305,7 +307,23 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
       : {}),
     ...((() => { const c = sanitizeTaskCriteria(d.criteria); return c ? { criteria: c } : {}; })()),
     ...(d.reconciled === true ? { reconciled: true as const } : {}),
+    // A nested task's lineage and stored write scope (#3021), each kept only
+    // when well-formed.
+    ...(isLineageId(d.root) ? { root: d.root } : {}),
+    ...(Array.isArray(d.ancestors) && d.ancestors.length > 0 && d.ancestors.length <= MAX_FANOUT_DEPTH && d.ancestors.every(isLineageId)
+      ? { ancestors: [...d.ancestors] }
+      : {}),
+    ...(typeof d.depth === 'number' && Number.isInteger(d.depth) && d.depth >= 1 && d.depth <= 8 ? { depth: d.depth } : {}),
+    ...(Array.isArray(d.files) && d.files.length > 0 && d.files.length <= FANOUT_SCOPE_MAX_ENTRIES
+      && d.files.every((f) => typeof f === 'string' && f.length > 0 && f.length <= FANOUT_SCOPE_ENTRY_MAX_CHARS && !/\p{Cc}/u.test(f))
+      ? { files: [...d.files] }
+      : {}),
   };
+}
+
+/** A workspace id as a nested task's lineage records it. */
+function isLineageId(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= 200 && !/\p{Cc}/u.test(v);
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

@@ -127,7 +127,7 @@ import {
   type FanoutAgentChoice,
   type FanoutPreset,
 } from '../../../shared/fanoutPreset';
-import { validateFanoutTaskGraph, type FanoutTaskGraph } from '../../../shared/fanoutTaskGraph';
+import { childScopeWithin, validateFanoutTaskGraph, type FanoutTaskGraph } from '../../../shared/fanoutTaskGraph';
 import { agentRow } from '../../../shared/agentIdentity';
 import { machineHealthSpawnGate, type SpawnGateVerdict } from '../../health/spawnGate';
 import { noteUsageReserveHeld, usageReserveHoldForAccount, usageReserveHoldForWorkspace, usageReserveRefusalText, type UsageReserveHold } from '../../usage/usageReserve';
@@ -1347,12 +1347,24 @@ export function registerFanOutRpc(
     // cancelPending branches below: a task that started one while a deeper
     // setting allowed it still reads its results and stops its waiting tasks
     // after the setting is lowered.
+    // A task's stamp may record its level and the limit in force for its
+    // tree (#3021): the depth is the larger of that level and the walk, and
+    // the limit the smaller of that record and the current one, so raising
+    // the setting does not deepen a running tree.
     let depthRefusal: ReturnType<typeof deny> | null = null;
+    /** A task whose depth allows this call (only above depth 1): its tree's
+     *  root and its own stored write scope. */
+    let nested: { root: string; files: string[] } | null = null;
     try {
       const guards = guardsOf();
       const fanoutOwner = guards.fanoutOwnerOf(callerWorkspaceId);
-      const depth = fanoutOwner === null ? 0 : lineageDepth((ws) => guards.fanoutOwnerOf(ws), callerWorkspaceId);
-      const allowedDepth = (deps.fanoutDepth ?? effectiveFanoutDepth)();
+      const stored = fanoutOwner === null ? null : guards.lineageFieldsOf(callerWorkspaceId);
+      const depth = fanoutOwner === null ? 0 : Math.max(lineageDepth((ws) => guards.fanoutOwnerOf(ws), callerWorkspaceId), stored?.depth ?? 0);
+      const currentDepth = (deps.fanoutDepth ?? effectiveFanoutDepth)();
+      const allowedDepth = stored?.maxDepth !== undefined ? Math.min(stored.maxDepth, currentDepth) : currentDepth;
+      if (fanoutOwner !== null && depth < allowedDepth) {
+        nested = { root: stored?.root ?? guards.lineageRootOf(callerWorkspaceId), files: stored?.files ?? [] };
+      }
       if (fanoutOwner !== null && depth >= allowedDepth) {
         depthRefusal = deny(
           'NOT_AUTHORIZED',
@@ -1922,6 +1934,14 @@ export function registerFanOutRpc(
     if ('error' in parsed) return deny('INVALID_ARGUMENT', parsed.error);
     const graph = validateFanoutTaskGraph(params['files'], params['dependsOn'], parsed.titles.length);
     if ('error' in graph) return deny('INVALID_ARGUMENT', graph.error);
+    // A task fanning out again gives each child only a part of its own write
+    // scope (#3021). Reached only once the depth check allowed the call.
+    if (nested) {
+      for (const [k, files] of graph.files.entries()) {
+        const within = childScopeWithin(nested.files, files);
+        if ('error' in within) return deny('INVALID_ARGUMENT', `files[${k}]: ${within.error}`);
+      }
+    }
     // Titles are counted AFTER parseTasks drops empty ones, so a preset row
     // lines up with the task that actually spawns.
     const selection = resolveAgentSelection(
@@ -2145,7 +2165,8 @@ export function registerFanOutRpc(
     if (health.kind === 'hold') return deny('RESOURCE_EXHAUSTED', health.reason);
 
     const guards = guardsOf();
-    const reservation = guards.reserve(key, parsed.titles.length, { ownerWorkspaceId: callerWorkspaceId, ...(bot ? { botId: bot.botId } : {}) });
+    // A task's own fan-out is also booked against its tree's live budget.
+    const reservation = guards.reserve(key, parsed.titles.length, { ownerWorkspaceId: callerWorkspaceId, ...(bot ? { botId: bot.botId } : {}), ...(nested ? { root: nested.root } : {}) });
     if (!reservation.ok) return deny('RESOURCE_EXHAUSTED', reservation.message);
     if (bot) botPort?.recordFanoutKey(key);
     // A held fan-out's wake booked its workers: the slot it was handed is
@@ -2267,7 +2288,9 @@ export function registerFanOutRpc(
     // Both policy reads happen ONCE: the approval decision, the preview, the
     // audit record and every task's launch all use these same values (the
     // worker mode was read above).
-    const requireApproval = (deps.requireApproval ?? loadFanoutRequireApproval)();
+    // A task's own fan-out (its children two or more levels down) always asks
+    // the owner while no app-wide live cap bounds it (#3021).
+    const requireApproval = (deps.requireApproval ?? loadFanoutRequireApproval)() || (nested !== null && guards.liveTaskCap() === null);
     const req: FanOutRequest = {
       idempotencyKey: key,
       prompt: botWorkerPrompt ?? sharedPrompt,
