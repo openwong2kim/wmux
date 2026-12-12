@@ -1692,6 +1692,15 @@ describe('task.fanout.start — nested fan-out lineage (only above depth 1)', ()
     expect(await root.call(goodParams({ idempotencyKey: 'root-full-tree' }))).toMatchObject({ ok: true, status: 'accepted' });
   });
 
+  it('a nested start asks for its tasks to branch from the calling task\'s own checkout (#3021 PR2)', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-root');
+    const h = setup({ guards: g, fanoutDepth: () => 3 });
+    expect(await h.call(goodParams({ idempotencyKey: 'nested-base' }))).toMatchObject({ ok: true, status: 'accepted' });
+    await h.flush();
+    expect(h.request().baseAtCallerHead).toBe(true);
+  });
+
   it('refuses a child scope outside the calling task\'s own, only once the depth allows the call', async () => {
     const g = treeGuards(3);
     g.markTask(CALLER_WS, 'ws-root');
@@ -1715,6 +1724,15 @@ describe('task.fanout.start — depth 1 unchanged (#3021 PR1)', () => {
     await h.flush();
     expect(h.requireApprovalSent()).not.toBe(true);
     expect(g.reservedTasks().every((u) => u.root === undefined)).toBe(true);
+  });
+
+  it('a root fan-out\'s tasks branch from origin\'s default branch as before, at any depth setting (#3021 PR2)', async () => {
+    for (const depth of [1, 3]) {
+      const h = setup({ guards: treeGuards(3), fanoutDepth: () => depth });
+      expect(await h.call(goodParams({ idempotencyKey: `root-base-${depth}` }))).toMatchObject({ ok: true, status: 'accepted' });
+      await h.flush();
+      expect(h.request()).not.toHaveProperty('baseAtCallerHead');
+    }
   });
 
   it('a task\'s fan-out is refused with the same code and message, whatever its stamp records', async () => {

@@ -443,6 +443,10 @@ export interface FanOutRequest {
   workflow?: { id: string; step: number };
   /** Main-only verified predecessor commit; code tasks still get a branch. */
   workflowBaseSha?: string;
+  /** Main-only: the caller is itself a task whose depth allows this fan-out
+   *  (#3021). Each task branches from the commit checked out where the tasks
+   *  are made (the parent's worktree), not from origin's default branch. */
+  baseAtCallerHead?: true;
   /** A code fan-out: the repository it runs in (normalized repo key, main
    *  settles it: a bot's profile, else the caller repository's origin).
    *  Recorded on each task's ledger row; see LedgerDispatch.repoKey. */
@@ -962,7 +966,7 @@ export class FanOutService {
       const at = await this.worktrees.resolveCheckout(repoRoot, req.checkout.sha, req.checkout.fetchRef);
       base = 'error' in at ? { error: at.error } : { oid: at.oid };
     } else {
-      base = await this.worktrees.resolveBase(repoRoot);
+      base = await this.resolveTaskBase(req, repoRoot);
     }
     if (req.workflow && req.workflow.step > 0 && (!base.oid || (!req.workflowBaseSha && base.warning))) {
       base.error = base.error ?? 'workflow predecessor requires a freshly resolved base commit';
@@ -1065,7 +1069,7 @@ export class FanOutService {
     // is fetched again at launch: whatever its dependencies merged by then is
     // what it should build on (see taskGraphNote for the unmerged case).
     this.scheduleDependents(req, result, graph, warnings, async (k) => {
-      const lateBase = await this.worktrees.resolveBase(repoRoot);
+      const lateBase = await this.resolveTaskBase(req, repoRoot);
       if (lateBase.error) {
         return { index: k, title: titles[k], ok: false, error: `base resolve failed: ${lateBase.error}` };
       }
@@ -1105,6 +1109,15 @@ export class FanOutService {
     // result: it is the object every later poll reads.
     launchFailures.attach(result);
     return result;
+  }
+
+  /** The base a code task branches from: origin's default branch, or for a
+   *  task's own fan-out (baseAtCallerHead) the commit its worktree has
+   *  checked out, read again for each wave. */
+  private async resolveTaskBase(req: FanOutRequest, repoRoot: string): Promise<{ oid?: string; warning?: string; error?: string }> {
+    if (!req.baseAtCallerHead) return this.worktrees.resolveBase(repoRoot);
+    const at = await this.worktrees.resolveHeadBase(repoRoot);
+    return 'error' in at ? { error: at.error } : { oid: at.oid };
   }
 
   /**

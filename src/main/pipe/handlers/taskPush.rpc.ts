@@ -47,6 +47,8 @@ import { fetchTaskRefs } from '../../worktask/taskFetch';
 import { reclaimedWorkerOfPane } from '../../factory/workerReclaim';
 import type { ReclaimedWorker } from '../../factory/workerReclaim';
 import type { LedgerEntry } from '../../../shared/ledger';
+import { getFanOutGuards, lineageDepth, type FanOutGuards } from '../../worktask/fanoutGuards';
+import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -76,6 +78,23 @@ export interface TaskPushRpcDeps {
   reclaimedWorkerOfPane?: (workspaceId: string, ptyId: string) => Pick<ReclaimedWorker, 'taskId' | 'botId' | 'ownerWorkspaceId'> | null;
   /** Whether a folder exists (a resumed worker's worktree). */
   exists?: (p: string) => boolean;
+  /** Whether tasks may sit two or more levels down a fan-out tree (#3021):
+   *  only then is a nested task's push refused. Default: the effective depth
+   *  is above 1, so at today's settings nothing changes. */
+  nestedTasks?: () => boolean;
+  /** The lineage store a nested task's level is read from (default: the
+   *  hosted one). */
+  guards?: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf'>;
+}
+
+/** A task's level in its fan-out tree (1 = a task of a human-owned
+ *  workspace): the largest of what its ledger row records, what its stamp
+ *  records and the walk up its owners. Throws when the lineage store cannot
+ *  be read. */
+function taskLevel(row: Pick<LedgerEntry, 'taskWorkspaceId' | 'dispatch'>, guards: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf'>): number {
+  const walked = lineageDepth((ws) => guards.fanoutOwnerOf(ws), row.taskWorkspaceId);
+  const stamped = guards.lineageFieldsOf(row.taskWorkspaceId)?.depth ?? 0;
+  return Math.max(walked, stamped, row.dispatch?.depth ?? 0);
 }
 
 function deny(code: string, message: string): { ok: false; error: { code: string; message: string } } {
@@ -106,7 +125,7 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
     }
   });
 
-  type Resolved = { ok: true; row: { id: string; ownerWorkspaceId: string; dispatch?: { origin?: { kind?: string; botId?: string } } }; task: Required<Pick<MissionTask, 'branch' | 'worktreePath'>>; dir: string; gitCommonDir: string; gitWorktreeDir: string | null; expectedRepoKey?: string; pin: TaskOriginPinInput }
+  type Resolved = { ok: true; row: Pick<LedgerEntry, 'id' | 'ownerWorkspaceId' | 'taskWorkspaceId' | 'dispatch'>; task: Required<Pick<MissionTask, 'branch' | 'worktreePath'>>; dir: string; gitCommonDir: string; gitWorktreeDir: string | null; expectedRepoKey?: string; pin: TaskOriginPinInput }
     | { ok: false; error: { code: string; message: string } };
 
   /** The caller's own task (its open one, or the ended one a resumed
@@ -191,6 +210,20 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
     // origin main recorded for the task.
     const r = await resolveWorkerTask('task.push', params, ctx, { worker: 'pushes its branch', branch: 'to publish', repo: 'to push to' }, { recordedRepo: true });
     if (!r.ok) return r;
+    // A task two or more levels down hands its work to its parent, which
+    // adopts it; only a task of a human-owned workspace publishes its branch
+    // (#3021). Read only while tasks may nest, so nothing changes at depth 1.
+    if ((deps.nestedTasks ?? (() => effectiveFanoutDepth() > 1))()) {
+      let level: number;
+      try {
+        level = taskLevel(r.row, deps.guards ?? getFanOutGuards());
+      } catch (err) {
+        return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
+      }
+      if (level >= 2) {
+        return deny('FAILED_PRECONDITION', `task.push: this task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through its parent: record your result with ledger_update and let the parent adopt it`);
+      }
+    }
     // Main's own record of what was published: the no-changes check reads it
     // (factory/noChangesCheck.ts) and answers `unknown` while this push is
     // under way. Marked in the same tick as the check below, so no
