@@ -17,6 +17,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { heldByLock } from './taskWorktreeLock';
 import { execFile } from 'node:child_process';
 import { getExecEnv } from '../../shared/execEnv';
 import { PHONE_WORKTREE_BRANCH_PREFIX, PHONE_WORKTREE_DIR_PREFIX, PHONE_WORKTREE_SLUG } from '../../shared/phoneGitV1';
@@ -144,7 +145,10 @@ export async function removeShapedWorktree(worktreePath: string, force: boolean,
     // Git keeps a locked worktree until it is unlocked; with `force` it is unlocked first.
     const lock = await git(['rev-parse', '--git-path', 'locked'], dir);
     if (!lock.ok) return { ok: false, reason: 'error', error: lock.stderr.trim() };
-    if (fs.existsSync(path.resolve(dir, lock.stdout.trim()))) return { ok: false, reason: 'locked' };
+    const lockFile = path.resolve(dir, lock.stdout.trim());
+    if (heldByLock(lockFile)) return { ok: false, reason: 'locked' };
+    // wmux's own lock (a repository inside WSL) comes off before the removal.
+    if (fs.existsSync(lockFile)) await git(['worktree', 'unlock', '--', dir], repo);
     const status = await git(['status', '--porcelain', '--untracked-files=all'], dir);
     if (!status.ok) return { ok: false, reason: 'error', error: status.stderr.trim() };
     if (status.stdout.trim()) return { ok: false, reason: 'dirty' };

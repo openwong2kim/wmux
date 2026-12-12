@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { deletePhoneBranch, phoneWorktreeDir, removePhoneWorktree } from '../PhoneWorktreeRemoval';
+import { WMUX_TASK_LOCK_REASON } from '../taskWorktreeLock';
 import { windowsDirectoryHold, type DirectoryHold } from '../../../shared/directoryHold';
 
 /**
@@ -159,6 +160,13 @@ describe('removing a phone worktree from the desktop cleanup list', { timeout: 3
     expect(await removePhoneWorktree(dir, false, deps)).toEqual({ ok: false, reason: 'locked' });
     expect(git(repo, 'worktree', 'list', '--porcelain')).toContain('locked mine');
     expect(await removePhoneWorktree(dir, true, deps)).toMatchObject({ ok: true, branch: 'phone/locked' });
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it('removes a worktree under wmux\'s own lock without asking, unlocking it first', async () => {
+    const dir = add('wmuxlock');
+    git(repo, 'worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, dir);
+    expect(await removePhoneWorktree(dir, false, { root, livePaneCwds: async () => [] })).toMatchObject({ ok: true, branch: 'phone/wmuxlock' });
     expect(fs.existsSync(dir)).toBe(false);
   });
 

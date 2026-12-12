@@ -26,6 +26,7 @@ import * as os from 'node:os';
 import { getWmuxHomeDir } from '../../shared/constants';
 import { getExecEnv } from '../../shared/execEnv';
 import { wslShareToLinux } from '../../shared/wslPaths';
+import { isWmuxTaskLock, WMUX_TASK_LOCK_REASON } from './taskWorktreeLock';
 import { originPinFromConfigList, workerGitPreflight } from './workerGit';
 import type { PendingRemovalStore, PendingWorktreeRemoval } from './pendingWorktreeRemovals';
 
@@ -292,7 +293,7 @@ function linkOnTheWay(p: string, rootReal: string): boolean {
  * a `git worktree prune` run in the distro would drop a live worktree; a
  * locked one is never pruned. Removal takes off only a lock with this reason.
  */
-export const WMUX_TASK_LOCK_REASON = 'wmux task worktree';
+export { WMUX_TASK_LOCK_REASON } from './taskWorktreeLock';
 
 /**
  * repo 단위 직렬 큐를 갖춘 worktree 매니저. 인스턴스는 프로세스 수명 동안 재사용
@@ -741,7 +742,7 @@ export class TaskWorktreeManager {
     try {
       const { stdout } = await this.runGit(['rev-parse', '--git-path', 'locked'], worktreePath);
       const lockFile = path.resolve(worktreePath, stdout.trim());
-      if (fs.readFileSync(lockFile, 'utf8').trim() !== WMUX_TASK_LOCK_REASON) return false;
+      if (!isWmuxTaskLock(fs.readFileSync(lockFile, 'utf8'))) return false;
       await this.runGit(['worktree', 'unlock', worktreePath], repoRoot);
       return true;
     } catch {
