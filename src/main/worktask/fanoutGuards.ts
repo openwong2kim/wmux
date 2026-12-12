@@ -1118,6 +1118,48 @@ export function stampFanoutTaskPane(
 }
 
 /**
+ * Whether a task was started by another fan-out task (two or more levels
+ * down, #3021): its row records that depth, or its owner is itself a fan-out
+ * task. A missing row is not one. Throws when the lineage store cannot be
+ * read: the caller refuses.
+ */
+export function isNestedFanoutTask(
+  row: { ownerWorkspaceId: string; dispatch?: { depth?: number } } | null | undefined,
+  ownerOf: (workspaceId: string) => string | null,
+): boolean {
+  if (!row) return false;
+  if ((row.dispatch?.depth ?? 1) >= 2) return true;
+  return ownerOf(row.ownerWorkspaceId) !== null;
+}
+
+/**
+ * Whether a workspace may start a fan-out, by its place in a tree (#3021):
+ * `root` for a workspace no task started; `nested` for a task whose depth is
+ * below the limit (its tree's root and stored write scope); `refused` for a
+ * task at or past it. The depth is the larger of the stored level and the
+ * walk, and the limit the smaller of the tree's recorded one and `current`.
+ * Throws when the lineage store cannot be read: the caller refuses.
+ */
+export type FanoutDepthVerdict =
+  | { kind: 'root' }
+  | { kind: 'nested'; root: string; files: string[] }
+  | { kind: 'refused'; owner: string; depth: number; allowed: number };
+
+export function fanoutDepthVerdict(
+  guards: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf' | 'lineageRootOf'>,
+  workspaceId: string,
+  current: number,
+): FanoutDepthVerdict {
+  const owner = guards.fanoutOwnerOf(workspaceId);
+  if (owner === null) return { kind: 'root' };
+  const stored = guards.lineageFieldsOf(workspaceId);
+  const depth = Math.max(lineageDepth((ws) => guards.fanoutOwnerOf(ws), workspaceId), stored?.depth ?? 0);
+  const allowed = stored?.maxDepth !== undefined ? Math.min(stored.maxDepth, current) : current;
+  if (depth < allowed) return { kind: 'nested', root: stored?.root ?? guards.lineageRootOf(workspaceId), files: stored?.files ?? [] };
+  return { kind: 'refused', owner, depth, allowed };
+}
+
+/**
  * How many hops of "started for someone" lie above `workspaceId`: 0 for a
  * workspace nobody started, 1 for a fan-out task or an agent another PC
  * started, 2 for a task of a task, and so on, counted up to `ceiling` (the
