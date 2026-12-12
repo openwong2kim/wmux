@@ -348,6 +348,7 @@ impl WinStop<fn()> {
     /// The stop of a pane whose daemon (`daemon`, now gone) crashed or was
     /// ended, run by the pane reaper: no console left to close, and `host`
     /// is the pane's console host as read at its spawn.
+    #[allow(dead_code)] // used by wmux-native's pane reaper, which shares this file
     pub(crate) fn crashed(
         job: std::sync::Arc<RawJob>,
         shell: Handle,
@@ -598,6 +599,7 @@ impl RawJob {
     ///
     /// # Safety
     /// `job` must be an open job handle that nothing else closes.
+    #[allow(dead_code)] // used by wmux-native's pane reaper, which shares this file
     pub(crate) unsafe fn adopt(job: Handle) -> RawJob {
         RawJob(job)
     }

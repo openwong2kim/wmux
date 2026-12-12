@@ -196,12 +196,12 @@ impl PsuedoCon {
         let mut res = create(CREATE_BREAKAWAY_FROM_JOB);
         let mut err = IoError::last_os_error();
         if res == 0 && err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
-            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("[terminal-core] a job above the daemon refuses breakaway: pane shells stay in it and end with a crashed daemon");
-            }
             res = create(0);
             err = IoError::last_os_error();
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if res != 0 && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("[terminal-core] a job above the daemon refuses breakaway: pane shells stay in it and end with a crashed daemon");
+            }
         }
         if res == 0 {
             let msg = format!(

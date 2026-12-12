@@ -12,7 +12,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import { trackedTempDir } from '../../test-utils/trackedTempDir';
 import { waitFor, deliberateSleep } from '../../test-utils/waitFor';
-import { RIG_SELF_EXIT_MS, buildGuiStub, isAlive, parentOf, peSubsystem, startFakeDaemon } from '../../test-utils/windowsCrashRig';
+import { RIG_SELF_EXIT_MS, buildGuiStub, childrenOf, isAlive, parentOf, peSubsystem, startFakeDaemon } from '../../test-utils/windowsCrashRig';
 
 const ready = process.platform === 'win32' && !!process.env.WMUX_TERMINAL_CORE_MODULE;
 const reaperExe = process.env.WMUX_NATIVE_HOOKS_BIN;
@@ -25,7 +25,11 @@ afterEach(() => {
 });
 const record = (pid: number) => { started.add(pid); };
 
-/** The pane's program: starts the GUI stub and a windowless node, both detached, writes their pids, then idles. */
+/**
+ * The pane's program: starts the GUI stub and a windowless node, both
+ * detached, and a ping attached to the pane's console; writes the pids of the
+ * first two and of the cmd.exe that started the ping, then idles.
+ */
 function paneScript(guiStub: string, pidFile: string): string {
   return [
     "const { spawn } = require('child_process');",
@@ -33,7 +37,10 @@ function paneScript(guiStub: string, pidFile: string): string {
     // Detached: a plain child is in node's own kill-on-close job, which would end it with this program.
     `const gui = spawn(${JSON.stringify(guiStub)}, ['${RIG_SELF_EXIT_MS}'], { detached: true, stdio: 'ignore' });`,
     `const bg = spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${RIG_SELF_EXIT_MS})'], { detached: true, stdio: 'ignore' });`,
-    `fs.writeFileSync(${JSON.stringify(pidFile)}, gui.pid + ' ' + bg.pid);`,
+    // cmd.exe is in node's job, but that job lets its children's children leave it
+    // silently: the ping stays in the pane's job only, on the pane's console.
+    "const con = spawn('cmd.exe', ['/d', '/c', 'start', '/b', 'ping', '-n', '120', '127.0.0.1'], { stdio: 'ignore' });",
+    `fs.writeFileSync(${JSON.stringify(pidFile)}, gui.pid + ' ' + bg.pid + ' ' + con.pid);`,
     `setTimeout(() => {}, ${RIG_SELF_EXIT_MS});`,
   ].join('\n');
 }
@@ -44,17 +51,22 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
     guiStub = buildGuiStub(trackedTempDir('wmux-crash-rig-', { until: 'file' }));
   }, 60_000);
 
-  /** A fake daemon whose pane started the GUI stub and a windowless program. */
-  async function startPane(opts: { reaperExe?: string } = {}) {
+  /** A fake daemon whose pane started the GUI stub, a windowless program and a console program. */
+  async function startPane(opts: { reaperExe?: string; noBreakaway?: boolean } = {}) {
     const pidFile = path.join(trackedTempDir('wmux-crash-pane-'), 'pids');
     const d = await startFakeDaemon(process.execPath, ['-e', paneScript(guiStub, pidFile)], record, opts);
     expect(d.job).toBe('joined');
-    await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').includes(' '), 15_000, 'the pane writes its children');
-    const [gui, bg] = fs.readFileSync(pidFile, 'utf8').split(' ').map(Number);
+    // Read at spawn: the reaper's crash stop recognises the pane's console by it.
+    expect(d.hostAtSpawn).toBeTruthy();
+    await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').split(' ').length === 3, 15_000, 'the pane writes its children');
+    const [gui, bg, cmd] = fs.readFileSync(pidFile, 'utf8').split(' ').map(Number);
     record(gui);
     record(bg);
-    expect([d.shell, gui, bg].every(isAlive)).toBe(true);
-    return { d, gui, bg };
+    let con = 0;
+    await waitFor(() => { con = childrenOf(cmd).find((c) => c.name.toLowerCase() === 'ping.exe')?.pid ?? 0; return con > 0; }, 15_000, 'the console program starts');
+    record(con);
+    expect([d.shell, gui, bg, con].every(isAlive)).toBe(true);
+    return { d, gui, bg, con };
   }
 
   it('builds a GUI-subsystem program', () => {
@@ -62,13 +74,13 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
   });
 
   it('a crashed fake daemon ends its pane, its console host and what the pane started', async () => {
-    const { d, gui, bg } = await startPane();
+    const { d, gui, bg, con } = await startPane();
     // When the class-49 read becomes valid, and whose child the host is, matter to the reaper's crash stop.
     console.info(`[crash-rig] daemon ${d.daemon}, console host at spawn ${d.hostAtSpawn}, after ${d.host}, host parent ${JSON.stringify(parentOf(d.host ?? 0))}`);
     expect(d.host).toBeTruthy();
     expect(isAlive(d.host ?? 0)).toBe(true);
     d.crash();
-    await waitFor(() => ![d.daemon, d.shell, bg, d.host ?? 0].some(isAlive), 10_000, 'the job ends the pane with the fake daemon');
+    await waitFor(() => ![d.daemon, d.shell, bg, con, d.host ?? 0].some(isAlive), 10_000, 'the job ends the pane with the fake daemon');
     // Without the reaper nothing holds the pane's job: the GUI program ends too.
     await waitFor(() => !isAlive(gui), 10_000, 'without a reaper the GUI program ends with the fake daemon');
   }, 60_000);
@@ -84,13 +96,21 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
       expect(isAlive(d.reaper?.pid ?? 0)).toBe(true);
     }, 60_000);
 
-    it('a crash keeps the GUI program, stops the shell and the windowless program, and the reaper exits', async () => {
-      const { d, gui, bg } = await startPane({ reaperExe });
+    it('a crash keeps the GUI program, stops the shell, the windowless and the console program, and the reaper exits', async () => {
+      const { d, gui, bg, con } = await startPane({ reaperExe });
       d.crash();
       await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
-      await waitFor(() => ![d.shell, bg].some(isAlive), 10_000, 'the shell and the windowless program are stopped');
+      await waitFor(() => ![d.shell, bg, con].some(isAlive), 10_000, 'the shell, the windowless and the console program are stopped');
       await deliberateSleep(1_000, 'a job closed with its limit set would have ended the GUI program by now');
       expect(isAlive(gui)).toBe(true);
+    }, 60_000);
+
+    it('in a daemon job that refuses breakaway, the pane still opens, and a crash ends everything as before', async () => {
+      const { d, gui, bg, con } = await startPane({ reaperExe, noBreakaway: true });
+      expect(d.shellInDaemonJob).toBe(true);
+      expect(d.reaper?.brokeAway).toBe(false);
+      d.crash();
+      await waitFor(() => ![d.reaper?.pid ?? 0, d.shell, gui, bg, con].some(isAlive), 10_000, 'the daemon job ends everything in it');
     }, 60_000);
 
     it('after a disarm, a crash keeps what the pane started and the reaper exits', async () => {

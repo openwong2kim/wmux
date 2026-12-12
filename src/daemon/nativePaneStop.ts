@@ -12,7 +12,9 @@
  *   kill budget can cut it short.
  * At start it also starts the pane reaper (#3776, pane_reaper_win.rs): the
  * packaged `wmux-native pane-reaper`, which holds a copy of each pane's job
- * so the job is not closed by the daemon's handles alone. The core starts it
+ * so the job is not closed by the daemon's handles alone. If the daemon
+ * crashes or is ended, the reaper stops each pane as a close does (windowed
+ * programs stay) and follows the keep setting. The core starts it
  * outside the daemon's jobs, hands it each pane, starts it again if it ends,
  * and tells it to exit on the disarm. Without the binary (a build that ships
  * none) the daemon runs without it, as before.

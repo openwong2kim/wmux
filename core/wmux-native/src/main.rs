@@ -13,8 +13,9 @@
 //!       walk on Windows, in its PowerShell walk's `L<command line>` lines
 //!       (exit 1, nothing printed, on other systems)
 //!   wmux-native --self-test   the Claude hook's protocol and pin
-//!   wmux-native pane-reaper <protocol>   holds each Windows pane's job
-//!       for the daemon that started it (pane_reaper.rs)
+//!   wmux-native pane-reaper <protocol> <daemon pid>   holds each Windows
+//!       pane's job for the daemon that started it, and stops its panes as
+//!       a close does if that daemon ends abruptly (pane_reaper.rs)
 //!   wmux-native --version | --help
 //!
 //! Each subcommand owns its own contract; `hook` never writes stdout and

@@ -119,6 +119,9 @@ mod windows {
     /// How long a daemon whose pipe closed is given to finish ending: its
     /// handles close while it is torn down, before it reads as exited.
     const DAEMON_END_WAIT_MS: u32 = 5_000;
+    /// The most the crash stop of every pane may take. Past it this process
+    /// exits, and the jobs it had not reached end as before the reaper.
+    const STOP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -178,8 +181,9 @@ mod windows {
     }
 
     pub(super) fn serve(input: impl BufRead, daemon_pid: u32) -> i32 {
-        // Opened while the daemon that started this process still runs, so
-        // the pid names it.
+        // Opened by pid while the daemon that started this process still
+        // runs, so the pid names it. If it cannot be opened, this exits and
+        // the panes keep the behaviour they had before the reaper.
         let daemon = unsafe { OpenProcess(SYNCHRONIZE, 0, daemon_pid) };
         if daemon.is_null() {
             eprintln!("wmux-native pane-reaper: daemon {daemon_pid}: open error {}", unsafe {
@@ -239,6 +243,11 @@ mod windows {
             // The daemon dropped this copy and holds its panes itself.
             return 0;
         }
+        std::thread::spawn(|| {
+            std::thread::sleep(STOP_DEADLINE);
+            eprintln!("wmux-native pane-reaper: the crash stop ran past its deadline");
+            std::process::exit(1);
+        });
         for pane in panes.values() {
             let mut ops = WinStop::crashed(pane.job.clone(), pane.shell.0, daemon_pid, pane.host);
             run_stop(&mut ops, pane.shell_pid, keep);
