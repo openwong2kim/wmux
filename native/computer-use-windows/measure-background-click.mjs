@@ -6,6 +6,7 @@
 // the user would have felt:
 //
 //   landed      the page counted the click (its title holds the counters)
+//   wrong       the page gave the click to the overlay over the element instead
 //   real input  the click went the real way (delivery: foreground, or allow)
 //   front taken the browser had the foreground at any moment after the click
 //   front back  the covering window had the foreground again 900 ms later
@@ -58,28 +59,35 @@ const BROWSERS = {
 };
 
 // What is clicked, by the name its UIA element shows, and the counter the
-// page keeps for it in its title ("wmux a=0 b=0 c=0 d=0").
+// page keeps for it in its title ("wmux a=0 b=0 c=0 d=0 e=0 s=0"). wmuxEpsilon
+// sits under an overlay (wmuxShield, counter s) that takes a real click at its
+// point: a click there that the page gives the overlay counts as wrong.
 const ELEMENTS = [
   { key: 'a', name: 'wmuxAlpha', kind: 'button' },
   { key: 'b', name: 'wmuxBeta', kind: 'link' },
   { key: 'c', name: 'wmuxGamma', kind: 'div with onclick' },
   { key: 'd', name: 'wmuxDelta', kind: 'check box' },
+  { key: 'e', name: 'wmuxEpsilon', kind: 'button under an overlay', wrong: 's' },
 ];
 
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>wmux a=0 b=0 c=0 d=0</title>
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>wmux a=0 b=0 c=0 d=0 e=0 s=0</title>
 <style>body{margin:24px;font:16px sans-serif} .row{margin:0 0 18px} button,a,.div,label{display:inline-block;width:220px;height:44px;line-height:44px;text-align:center}
-.div{background:#ddd;cursor:pointer} a{background:#eef}</style></head><body>
+.div{background:#ddd;cursor:pointer} a{background:#eef}
+.over{position:relative} .shield{position:absolute;left:0;top:0;width:220px;height:44px;background:rgba(200,60,60,.35)}</style></head><body>
 <div class="row"><button id="a">wmuxAlpha</button></div>
 <div class="row"><a id="b" href="#">wmuxBeta</a></div>
 <div class="row"><div class="div" id="c">wmuxGamma</div></div>
 <div class="row"><label><input type="checkbox" id="d">wmuxDelta</label></div>
+<div class="row over"><button id="e">wmuxEpsilon</button><div class="shield" id="s" role="button" aria-label="wmuxShield"></div></div>
 <script>
-const n = { a: 0, b: 0, c: 0, d: 0 };
-const show = () => { document.title = 'wmux a=' + n.a + ' b=' + n.b + ' c=' + n.c + ' d=' + n.d; };
+const n = { a: 0, b: 0, c: 0, d: 0, e: 0, s: 0 };
+const show = () => { document.title = 'wmux ' + Object.keys(n).map((k) => k + '=' + n[k]).join(' '); };
 document.getElementById('a').addEventListener('click', () => { n.a++; show(); });
 document.getElementById('b').addEventListener('click', (e) => { e.preventDefault(); n.b++; show(); });
 document.getElementById('c').addEventListener('click', () => { n.c++; show(); });
 document.getElementById('d').addEventListener('change', () => { n.d++; show(); });
+document.getElementById('e').addEventListener('click', () => { n.e++; show(); });
+document.getElementById('s').addEventListener('click', () => { n.s++; show(); });
 </script></body></html>`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -270,7 +278,7 @@ async function measure(browser, pid, win, coverName) {
   await sleep(1500); // Chromium's occlusion tracking settles
   let snap = null;
   for (const el of ELEMENTS) {
-    const row = { browser, cover: coverName, element: el.kind, trials: 0, landed: 0, realInput: 0, frontTaken: 0, frontBack: 0, cursorMoved: 0, paths: {} };
+    const row = { browser, cover: coverName, element: el.kind, trials: 0, landed: 0, wrong: 0, realInput: 0, frontTaken: 0, frontBack: 0, cursorMoved: 0, paths: {} };
     for (let t = 0; t < trials; t++) {
       const front = await cover('front');
       await cover('park', 8, 8);
@@ -282,7 +290,9 @@ async function measure(browser, pid, win, coverName) {
         await cover('front');
         await sleep(100);
       }
-      const before = counter(await title(win.pid, win.id), el.key);
+      const titleBefore = await title(win.pid, win.id);
+      const before = counter(titleBefore, el.key);
+      const wrongBefore = el.wrong ? counter(titleBefore, el.wrong) : 0;
       const mark = coverLines().length;
       const params = { snapshotId: snap.snapshotId, target, index: snap.index[el.key].index, button: 'left', clickCount: 1, modifiers: [] };
       let r = await call('click', { ...params, foreground: 'refuse' });
@@ -301,19 +311,22 @@ async function measure(browser, pid, win, coverName) {
       }
       if (!r.ok && /stale|snapshot/.test(r.error?.code ?? '')) snap = null;
       await sleep(900); // the helper's posted watch (500 ms) and one re-check (300 ms)
-      const after = counter(await title(win.pid, win.id), el.key);
+      const titleAfter = await title(win.pid, win.id);
+      const after = counter(titleAfter, el.key);
+      const wrong = el.wrong ? counter(titleAfter, el.wrong) > wrongBefore : false;
       const events = coverLines().slice(mark);
       const fg = events.filter((l) => l.startsWith('fg '));
       const frontTaken = fg.some((l) => Number(l.split(' ')[3]) === win.pid) || (fg.length > 0 && !fg.every((l) => l.split(' ')[2] === coverHwnd));
       const lastFg = fg.length ? fg[fg.length - 1].split(' ')[2] : coverHwnd;
       row.trials++;
       if (after > before) row.landed++;
+      if (wrong) row.wrong++;
       if (real) row.realInput++;
       if (frontTaken) row.frontTaken++;
       if (lastFg === coverHwnd) row.frontBack++;
       if (events.some((l) => l.startsWith('cur '))) row.cursorMoved++;
       row.paths[path] = (row.paths[path] ?? 0) + 1;
-      console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: ${path}; landed ${after > before}; front taken ${frontTaken}; cover front before: ${front}`);
+      console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: ${path}; landed ${after > before}; wrong ${wrong}; front taken ${frontTaken}; cover front before: ${front}`);
     }
     row.line = snap?.index[el.key]?.line;
     rows.push(row);
@@ -349,9 +362,9 @@ await sleep(500);
 
 const fmt = (n, d) => `${n}/${d}`;
 const table = [
-  '| Browser | Cover | Element | Landed | Real input | Front taken | Front back | Cursor moved | Paths |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-  ...rows.map((r) => `| ${r.browser} | ${r.cover} | ${r.element} | ${fmt(r.landed, r.trials)} | ${fmt(r.realInput, r.trials)} | ${fmt(r.frontTaken, r.trials)} | ${fmt(r.frontBack, r.trials)} | ${fmt(r.cursorMoved, r.trials)} | ${Object.entries(r.paths).map(([k, v]) => `${v}× ${k}`).join('<br>')} |`),
+  '| Browser | Cover | Element | Landed | Wrong element | Real input | Front taken | Front back | Cursor moved | Paths |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ...rows.map((r) => `| ${r.browser} | ${r.cover} | ${r.element} | ${fmt(r.landed, r.trials)} | ${fmt(r.wrong, r.trials)} | ${fmt(r.realInput, r.trials)} | ${fmt(r.frontTaken, r.trials)} | ${fmt(r.frontBack, r.trials)} | ${fmt(r.cursorMoved, r.trials)} | ${Object.entries(r.paths).map(([k, v]) => `${v}× ${k}`).join('<br>')} |`),
 ];
 console.log(table.join('\n'));
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ rows }, null, 2));
