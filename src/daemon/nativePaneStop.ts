@@ -10,8 +10,16 @@
  *   ending its processes when its last handle closes, and later stops end
  *   only the shell. Synchronous, at the moment the exit is decided, so no
  *   kill budget can cut it short.
- * Elsewhere, and with a core that predates the contract, both are no-ops.
+ * At start it also starts the pane reaper (#3776, pane_reaper_win.rs): the
+ * packaged `wmux-native pane-reaper`, which holds a copy of each pane's job
+ * so the job is not closed by the daemon's handles alone. The core starts it
+ * outside the daemon's jobs, hands it each pane, starts it again if it ends,
+ * and tells it to exit on the disarm. Without the binary (a build that ships
+ * none) the daemon runs without it, as before.
+ * Elsewhere, and with a core that predates the contract, all are no-ops.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 
 export const PANE_STOP_CAPABILITY = 'pane-stop-v1';
@@ -19,11 +27,22 @@ export const PANE_STOP_CAPABILITY = 'pane-stop-v1';
 export interface PaneStopNative {
   setPaneCloseKeep(keep: boolean): void;
   disarmPaneJobs(): { cleared: number; refused: number };
+  /** pane-reaper-v1. */
+  startPaneReaper?(exe: string): { pid: number; brokeAway: boolean };
 }
 
 export interface NativePaneStop {
   setKeep(keep: boolean): void;
   disarm(): void;
+  /** Once, after paneJob.enter(). */
+  startReaper(): void;
+}
+
+/** `<resources>/native-hooks/wmux-native.exe` of a packaged app, or null. */
+export function packagedReaperExe(resources: string | undefined = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath): string | null {
+  if (!resources) return null;
+  const exe = path.join(resources, 'native-hooks', 'wmux-native.exe');
+  return fs.existsSync(exe) ? exe : null;
 }
 
 export function createNativePaneStop(opts: {
@@ -31,6 +50,8 @@ export function createNativePaneStop(opts: {
   platform?: NodeJS.Platform;
   /** Tests inject a fake. Defaults to the terminal core; null when it lacks the contract. */
   load?: () => PaneStopNative | null;
+  /** The reaper binary. Defaults to the packaged one. */
+  reaperExe?: () => string | null;
 }): NativePaneStop {
   const platform = opts.platform ?? process.platform;
   const load = opts.load ?? (() => loadNativeTerminalCore(PANE_STOP_CAPABILITY) as unknown as PaneStopNative);
@@ -63,6 +84,22 @@ export function createNativePaneStop(opts: {
         else opts.log('info', `[pane-stop] ${cleared} pane job(s) disarmed for a clean exit`);
       } catch (err) {
         opts.log('warn', `[pane-stop] disarming pane jobs threw: ${String(err)}`);
+      }
+    },
+    startReaper() {
+      const n = get();
+      if (!n?.startPaneReaper) return;
+      const exe = (opts.reaperExe ?? packagedReaperExe)();
+      if (!exe) {
+        opts.log('info', '[pane-stop] no wmux-native in this build: pane programs end with a crashed daemon');
+        return;
+      }
+      try {
+        const { pid, brokeAway } = n.startPaneReaper(exe);
+        if (brokeAway) opts.log('info', `[pane-stop] pane reaper ${pid} started`);
+        else opts.log('warn', `[pane-stop] pane reaper ${pid} started inside the daemon's job, which refuses breakaway: it ends with the daemon`);
+      } catch (err) {
+        opts.log('warn', `[pane-stop] the pane reaper could not start (${err instanceof Error ? err.message : String(err)}); pane programs end with a crashed daemon`);
       }
     },
   };

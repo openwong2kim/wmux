@@ -107,9 +107,41 @@ pub struct PaneJobsDisarmed {
 pub fn disarm_pane_jobs() -> PaneJobsDisarmed {
     #[cfg(windows)]
     let (cleared, refused) = crate::pane_stop_win::disarm_all();
+    // After the clear: the reaper clears what it holds once more and exits.
+    #[cfg(windows)]
+    crate::pane_reaper_win::disarm();
     #[cfg(not(windows))]
     let (cleared, refused) = (0, 0);
     PaneJobsDisarmed { cleared, refused }
+}
+
+#[napi(object)]
+pub struct PaneReaperStarted {
+    pub pid: u32,
+    /// False when the daemon's job refused breakaway: the reaper then ends
+    /// with the daemon.
+    pub broke_away: bool,
+}
+
+/// Start `exe pane-reaper` (wmux-native), which holds a copy of each pane's
+/// job for this daemon (#3776). Once per daemon; a second call returns the
+/// running one. Windows only.
+#[napi(catch_unwind)]
+pub fn start_pane_reaper(exe: String) -> Result<PaneReaperStarted> {
+    #[cfg(windows)]
+    {
+        let started = crate::pane_reaper_win::start(std::path::Path::new(&exe))
+            .map_err(Error::from_reason)?;
+        Ok(PaneReaperStarted {
+            pid: started.pid,
+            broke_away: started.broke_away,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        Err(Error::from_reason("the pane reaper is Windows only"))
+    }
 }
 
 #[napi(catch_unwind)]
@@ -327,6 +359,9 @@ pub struct NativeTransport {
     /// Set by whichever of close() and exit() starts the pane's stop.
     #[cfg(windows)]
     stop_started: Arc<AtomicBool>,
+    /// The pane's id with the pane reaper, once handed over.
+    #[cfg(windows)]
+    reaper_id: Option<u64>,
     receiver: Option<Receiver<Vec<u8>>>,
     state: Arc<State>,
     pid: u32,
@@ -431,6 +466,8 @@ impl NativeTransport {
             job: None,
             #[cfg(windows)]
             stop_started: Arc::new(AtomicBool::new(false)),
+            #[cfg(windows)]
+            reaper_id: None,
             receiver: Some(rx),
             state: state.clone(),
             pid: 0,
@@ -658,13 +695,18 @@ impl NativeTransport {
         {
             let killer = child.clone_killer();
             let plain: &dyn ChildKiller = &*killer;
-            result.job = plain
-                .downcast_ref::<portable_pty::win::WinChildKiller>()
+            let win = plain.downcast_ref::<portable_pty::win::WinChildKiller>();
+            result.job = win
                 .and_then(|k| crate::pane_stop_win::RawJob::duplicate(k.job_handle() as _))
                 .map(Arc::new);
-            if let Some(job) = &result.job {
+            if let (Some(job), Some(win)) = (&result.job, win) {
                 let limit: Arc<dyn crate::pane_stop_win::JobLimit> = job.clone();
                 crate::pane_stop_win::register(Arc::downgrade(&limit));
+                static NEXT_REAPER_ID: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(1);
+                let id = NEXT_REAPER_ID.fetch_add(1, Ordering::Relaxed);
+                crate::pane_reaper_win::hand_over(id, job, win.process_handle() as _);
+                result.reaper_id = Some(id);
             }
             result.killer = Some(Arc::new(Mutex::new(killer)));
         }
@@ -894,6 +936,7 @@ impl NativeTransport {
             self.job.take(),
             self.stop_started.clone(),
             self.pid,
+            self.reaper_id,
         );
         let master = self.master.take();
         self.receiver.take();
@@ -911,8 +954,8 @@ impl NativeTransport {
             let _worker = Worker::enter();
             #[cfg(windows)]
             let master = {
-                let (killer, job, started, pid) = stop;
-                stop_pane(killer, job, &started, pid, master);
+                let (killer, job, started, pid, reaper_id) = stop;
+                stop_pane(killer, job, &started, pid, reaper_id, master);
                 None::<Box<dyn MasterPty + Send>>
             };
             drop(master);
@@ -1058,9 +1101,10 @@ impl NativeTransport {
                 let job = self.job.clone();
                 let started = self.stop_started.clone();
                 let pid = self.pid;
+                let reaper_id = self.reaper_id;
                 std::thread::spawn(move || {
                     let _worker = Worker::enter();
-                    stop_pane(killer, job, &started, pid, Some(master));
+                    stop_pane(killer, job, &started, pid, reaper_id, Some(master));
                 });
             }
         }
@@ -1123,11 +1167,16 @@ fn stop_pane(
     job: Option<Arc<crate::pane_stop_win::RawJob>>,
     started: &AtomicBool,
     pid: u32,
+    reaper_id: Option<u64>,
     master: Option<Box<dyn MasterPty + Send>>,
 ) {
     if started.swap(true, Ordering::AcqRel) {
         drop(master);
         return;
+    }
+    // This stop decides what stays: a later crash must not stop it again.
+    if let Some(id) = reaper_id {
+        crate::pane_reaper_win::release(id);
     }
     // An owned killer, so a kill() from Node never waits on this stop's lock.
     let own = killer.and_then(|k| k.lock().ok().map(|k| k.clone_killer()));
@@ -1644,6 +1693,8 @@ mod tests {
             job: None,
             #[cfg(windows)]
             stop_started: Arc::new(AtomicBool::new(false)),
+            #[cfg(windows)]
+            reaper_id: None,
             receiver: Some(rx),
             state,
             pid: 0,

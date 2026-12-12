@@ -23,7 +23,7 @@ function localPaneStop(): NativePaneStop {
   return createNativePaneStop({ log: (level, message) => (level === 'warn' ? console.warn : console.log)(message) });
 }
 
-export function registerPaneCloseHandlers(daemonClient?: PaneCloseDaemon, local: () => NativePaneStop = localPaneStop): () => void {
+export function registerPaneCloseHandlers(daemonClient?: PaneCloseDaemon, local: () => Pick<NativePaneStop, 'setKeep' | 'disarm'> = localPaneStop): () => void {
   const localStop = daemonClient ? null : local();
   localStop?.setKeep(readPaneCloseSettings().keepBackgroundProcesses);
   ipcMain.removeHandler(IPC.PANE_CLOSE_SETTINGS_GET);

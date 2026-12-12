@@ -1,0 +1,453 @@
+//! The daemon's side of `wmux-native pane-reaper` (#3776): starts the reaper
+//! outside the daemon's jobs and hands it a copy of each pane's job and shell
+//! handles, released when the pane's stop begins.
+//!
+//! The reaper is spawned with CREATE_BREAKAWAY_FROM_JOB, so the daemon's own
+//! jobs closing does not end it, and inherits exactly one handle (the read
+//! end of an anonymous pipe, by PROC_THREAD_ATTRIBUTE_HANDLE_LIST): no other
+//! process can send it a message or a handle. Handles reach it by
+//! DuplicateHandle with the least access it needs; the pipe carries their
+//! values. If it dies while the daemon lives, it is started again with
+//! backoff and handed every live pane, up to a cap.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::Write;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use crate::pane_stop_win::RawJob;
+
+type Handle = *mut c_void;
+
+/// What `wmux-native pane-reaper` is told it speaks (pane_reaper.rs there).
+const PROTOCOL: &str = "1";
+const INFINITE: u32 = 0xFFFF_FFFF;
+const HANDLE_FLAG_INHERIT: u32 = 1;
+const STARTF_USESTDHANDLES: u32 = 0x100;
+const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
+const ERROR_ACCESS_DENIED: u32 = 5;
+/// What the reaper reads a pane job with and clears its limit with.
+const JOB_ACCESS: u32 = 0x0004 | 0x0010; // JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES
+/// What it waits on, ends and identifies a pane's shell with.
+const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000; // SYNCHRONIZE | TERMINATE | QUERY_LIMITED_INFORMATION
+const DUPLICATE_SAME_ACCESS: u32 = 2;
+/// Starts in a row that each ended within STABLE: past this, no more.
+const RESTART_CAP: u32 = 5;
+/// A reaper that ran this long resets the restart count.
+const STABLE: Duration = Duration::from_secs(60);
+
+#[repr(C)]
+struct StartupInfoW {
+    cb: u32,
+    reserved: *mut u16,
+    desktop: *mut u16,
+    title: *mut u16,
+    x: u32,
+    y: u32,
+    x_size: u32,
+    y_size: u32,
+    x_count_chars: u32,
+    y_count_chars: u32,
+    fill_attribute: u32,
+    flags: u32,
+    show_window: u16,
+    reserved2_len: u16,
+    reserved2: *mut u8,
+    std_input: Handle,
+    std_output: Handle,
+    std_error: Handle,
+}
+
+#[repr(C)]
+struct StartupInfoExW {
+    startup_info: StartupInfoW,
+    attribute_list: *mut c_void,
+}
+
+#[repr(C)]
+struct ProcessInformation {
+    process: Handle,
+    thread: Handle,
+    pid: u32,
+    tid: u32,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreatePipe(read: *mut Handle, write: *mut Handle, attributes: *mut c_void, size: u32)
+        -> i32;
+    fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
+    fn InitializeProcThreadAttributeList(
+        list: *mut c_void,
+        count: u32,
+        flags: u32,
+        size: *mut usize,
+    ) -> i32;
+    fn UpdateProcThreadAttribute(
+        list: *mut c_void,
+        flags: u32,
+        attribute: usize,
+        value: *const c_void,
+        size: usize,
+        previous: *mut c_void,
+        return_size: *mut usize,
+    ) -> i32;
+    fn DeleteProcThreadAttributeList(list: *mut c_void);
+    fn CreateProcessW(
+        application: *const u16,
+        command_line: *mut u16,
+        process_attributes: *mut c_void,
+        thread_attributes: *mut c_void,
+        inherit_handles: i32,
+        flags: u32,
+        environment: *mut c_void,
+        current_directory: *const u16,
+        startup_info: *mut StartupInfoW,
+        process_information: *mut ProcessInformation,
+    ) -> i32;
+    fn CloseHandle(handle: Handle) -> i32;
+    fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+    fn GetCurrentProcess() -> Handle;
+    fn GetLastError() -> u32;
+    fn DuplicateHandle(
+        source_process: Handle,
+        source: Handle,
+        target_process: Handle,
+        target: *mut Handle,
+        access: u32,
+        inherit: i32,
+        options: u32,
+    ) -> i32;
+}
+
+/// A started reaper: its process and the write end of its input.
+struct Running {
+    process: OwnedHandle,
+    pid: u32,
+    input: File,
+    started: Instant,
+    broke_away: bool,
+}
+
+/// A pane handed over: its job (not kept open by this entry) and a copy of
+/// its shell's handle, so the shell's pid cannot change hands meanwhile.
+struct Held {
+    job: Weak<RawJob>,
+    shell: OwnedHandle,
+}
+
+#[derive(Default)]
+struct Reaper {
+    exe: Option<PathBuf>,
+    running: Option<Running>,
+    /// Bumped on every start, so a watcher of a replaced reaper does nothing.
+    generation: u64,
+    panes: HashMap<u64, Held>,
+    disarmed: bool,
+    failures: u32,
+}
+
+fn reaper() -> &'static Mutex<Reaper> {
+    static REAPER: std::sync::OnceLock<Mutex<Reaper>> = std::sync::OnceLock::new();
+    REAPER.get_or_init(|| Mutex::new(Reaper::default()))
+}
+
+pub(crate) struct Started {
+    pub(crate) pid: u32,
+    /// False when the daemon sits in a job that refuses breakaway: the
+    /// reaper then ends with it, as the panes do today.
+    pub(crate) broke_away: bool,
+}
+
+/// Start the reaper at `exe`, once per daemon. A second call returns the
+/// running one.
+pub(crate) fn start(exe: &Path) -> Result<Started, String> {
+    let mut state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+    if state.disarmed {
+        return Err("the daemon is exiting".into());
+    }
+    if let Some(running) = &state.running {
+        return Ok(Started {
+            pid: running.pid,
+            broke_away: running.broke_away,
+        });
+    }
+    state.exe = Some(exe.to_path_buf());
+    launch(&mut state)?;
+    let running = state.running.as_ref().ok_or("no pane reaper")?;
+    Ok(Started {
+        pid: running.pid,
+        broke_away: running.broke_away,
+    })
+}
+
+/// After a pane spawns: hand its job and shell to the reaper, and keep them
+/// to hand again to a restarted one.
+pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle) {
+    let Some(shell) = duplicate(
+        shell,
+        unsafe { GetCurrentProcess() },
+        0,
+        DUPLICATE_SAME_ACCESS,
+    ) else {
+        return;
+    };
+    let shell = unsafe { OwnedHandle::from_raw_handle(shell) };
+    let Ok(mut state) = reaper().lock() else {
+        return;
+    };
+    let held = Held {
+        job: Arc::downgrade(job),
+        shell,
+    };
+    if let Some(running) = &mut state.running {
+        send_pane(running, id, job, &held.shell);
+    }
+    state.panes.insert(id, held);
+}
+
+/// At a pane's stop: the reaper lets go of the pane, so a later crash never
+/// stops what this stop kept.
+pub(crate) fn release(id: u64) {
+    let Ok(mut state) = reaper().lock() else {
+        return;
+    };
+    if state.panes.remove(&id).is_some() {
+        if let Some(running) = &mut state.running {
+            let _ = writeln!(running.input, "release {id}");
+        }
+    }
+}
+
+/// A clean daemon exit, after every pane job's limit was cleared: the reaper
+/// clears what it holds once more and exits, and is not started again.
+pub(crate) fn disarm() {
+    let Ok(mut state) = reaper().lock() else {
+        return;
+    };
+    state.disarmed = true;
+    if let Some(mut running) = state.running.take() {
+        let _ = writeln!(running.input, "disarm");
+    }
+}
+
+/// Start a reaper and hand it every live pane.
+fn launch(state: &mut Reaper) -> Result<(), String> {
+    let exe = state.exe.clone().ok_or("no pane reaper")?;
+    let running = spawn(&exe)?;
+    state.generation += 1;
+    let generation = state.generation;
+    let watched = running.process.try_clone().map_err(|e| e.to_string())?;
+    state.running = Some(running);
+    state.panes.retain(|_, held| held.job.strong_count() > 0);
+    if let Some(running) = &mut state.running {
+        for (id, held) in &state.panes {
+            if let Some(job) = held.job.upgrade() {
+                send_pane(running, *id, &job, &held.shell);
+            }
+        }
+    }
+    std::thread::Builder::new()
+        .name("pane-reaper-watch".into())
+        .spawn(move || watch(watched, generation))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Wait for a reaper to end; start another while the daemon lives.
+fn watch(process: OwnedHandle, generation: u64) {
+    unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+    let delay = {
+        let Ok(mut state) = reaper().lock() else {
+            return;
+        };
+        if state.generation != generation || state.disarmed {
+            return;
+        }
+        let lived = state
+            .running
+            .take()
+            .map_or(Duration::ZERO, |r| r.started.elapsed());
+        state.failures = if lived >= STABLE {
+            1
+        } else {
+            state.failures + 1
+        };
+        if state.failures > RESTART_CAP {
+            eprintln!(
+                "[terminal-core] the pane reaper keeps ending; panes end with a crashed daemon"
+            );
+            return;
+        }
+        Duration::from_secs(1 << (state.failures - 1))
+    };
+    std::thread::sleep(delay);
+    let Ok(mut state) = reaper().lock() else {
+        return;
+    };
+    if state.generation != generation || state.disarmed || state.running.is_some() {
+        return;
+    }
+    if let Err(e) = launch(&mut state) {
+        eprintln!("[terminal-core] the pane reaper could not start again: {e}");
+    }
+}
+
+fn send_pane(running: &mut Running, id: u64, job: &RawJob, shell: &OwnedHandle) {
+    let target = running.process.as_raw_handle();
+    let Some(job) = duplicate(job.handle(), target, JOB_ACCESS, 0) else {
+        return;
+    };
+    let Some(shell) = duplicate(shell.as_raw_handle(), target, SHELL_ACCESS, 0) else {
+        return;
+    };
+    // A failed write means the reaper is ending; its watcher starts another,
+    // which is handed this pane again.
+    let _ = writeln!(
+        running.input,
+        "pane {id} {} {}",
+        job as usize, shell as usize
+    );
+}
+
+/// `handle` of this process duplicated into `target`; its value there.
+fn duplicate(handle: Handle, target: Handle, access: u32, options: u32) -> Option<Handle> {
+    let mut copy: Handle = std::ptr::null_mut();
+    let ok = unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            handle,
+            target,
+            &mut copy,
+            access,
+            0,
+            options,
+        )
+    };
+    (ok != 0).then_some(copy)
+}
+
+/// CreateProcessW for `"<exe>" pane-reaper <protocol>`, inheriting only the
+/// read end of a new pipe, outside the daemon's jobs where they allow it.
+fn spawn(exe: &Path) -> Result<Running, String> {
+    let mut read: Handle = std::ptr::null_mut();
+    let mut write: Handle = std::ptr::null_mut();
+    if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null_mut(), 0) } == 0 {
+        return Err(format!("CreatePipe error {}", unsafe { GetLastError() }));
+    }
+    let write = unsafe { File::from_raw_handle(write) };
+    let read = unsafe { OwnedHandle::from_raw_handle(read) };
+    let mut size = 0usize;
+    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
+    let mut list = vec![0u8; size];
+    let list_ptr = list.as_mut_ptr().cast::<c_void>();
+    if unsafe { InitializeProcThreadAttributeList(list_ptr, 1, 0, &mut size) } == 0 {
+        return Err(format!(
+            "InitializeProcThreadAttributeList error {}",
+            unsafe { GetLastError() }
+        ));
+    }
+    let inherited = [read.as_raw_handle()];
+    let result = (|| {
+        let ok = unsafe {
+            UpdateProcThreadAttribute(
+                list_ptr,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                inherited.as_ptr().cast(),
+                std::mem::size_of_val(&inherited),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(format!("UpdateProcThreadAttribute error {}", unsafe {
+                GetLastError()
+            }));
+        }
+        // Inheritable only around the create; the handle list keeps the
+        // reaper from inheriting anything else. A spawn on another thread in
+        // that window may inherit it too: harmless, since this side drops its
+        // write end as soon as the reaper ends.
+        unsafe {
+            SetHandleInformation(
+                read.as_raw_handle(),
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        };
+        let created = create(exe, read.as_raw_handle(), list_ptr, true).or_else(|error| {
+            if error == ERROR_ACCESS_DENIED {
+                eprintln!("[terminal-core] the daemon's job refuses breakaway; the pane reaper ends with the daemon");
+                create(exe, read.as_raw_handle(), list_ptr, false).map(|p| (p.0, false))
+            } else {
+                Err(error)
+            }
+        });
+        unsafe { SetHandleInformation(read.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) };
+        created.map_err(|e| format!("CreateProcessW error {e}"))
+    })();
+    unsafe { DeleteProcThreadAttributeList(list_ptr) };
+    let (info, broke_away) = result?;
+    unsafe { CloseHandle(info.thread) };
+    Ok(Running {
+        process: unsafe { OwnedHandle::from_raw_handle(info.process) },
+        pid: info.pid,
+        input: write,
+        started: Instant::now(),
+        broke_away,
+    })
+}
+
+fn create(
+    exe: &Path,
+    input: Handle,
+    list: *mut c_void,
+    breakaway: bool,
+) -> Result<(ProcessInformation, bool), u32> {
+    let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    let mut command_line: Vec<u16> = format!("\"{}\" pane-reaper {PROTOCOL}", exe.display())
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut startup: StartupInfoExW = unsafe { std::mem::zeroed() };
+    startup.startup_info.cb = std::mem::size_of::<StartupInfoExW>() as u32;
+    startup.startup_info.flags = STARTF_USESTDHANDLES;
+    startup.startup_info.std_input = input;
+    startup.attribute_list = list;
+    let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
+    let flags = EXTENDED_STARTUPINFO_PRESENT
+        | CREATE_NO_WINDOW
+        | if breakaway {
+            CREATE_BREAKAWAY_FROM_JOB
+        } else {
+            0
+        };
+    let ok = unsafe {
+        CreateProcessW(
+            application.as_ptr(),
+            command_line.as_mut_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            1,
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            &mut startup.startup_info,
+            &mut info,
+        )
+    };
+    if ok == 0 {
+        Err(unsafe { GetLastError() })
+    } else {
+        Ok((info, breakaway))
+    }
+}

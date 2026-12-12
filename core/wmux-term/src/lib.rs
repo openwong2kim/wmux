@@ -175,6 +175,16 @@ mod pane_stop_plan;
 ))]
 mod pane_stop_win;
 
+// The daemon's side of the pane reaper (#3776): pane job handles held by a
+// process that outlives a crashed daemon.
+#[cfg(all(
+    windows,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod pane_reaper_win;
+
 // The AgentDetector's row scan and hint tail (`line-scan-v2`). Its tests run with native-core.
 #[cfg(feature = "native-core")]
 #[cfg_attr(not(feature = "bindings"), allow(dead_code))]

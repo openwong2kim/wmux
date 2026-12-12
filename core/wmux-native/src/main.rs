@@ -13,6 +13,8 @@
 //!       walk on Windows, in its PowerShell walk's `L<command line>` lines
 //!       (exit 1, nothing printed, on other systems)
 //!   wmux-native --self-test   the Claude hook's protocol and pin
+//!   wmux-native pane-reaper <protocol>   holds each Windows pane's job
+//!       for the daemon that started it (pane_reaper.rs)
 //!   wmux-native --version | --help
 //!
 //! Each subcommand owns its own contract; `hook` never writes stdout and
@@ -36,6 +38,7 @@ mod hook;
 mod js;
 mod mcp_shim;
 mod os_random;
+mod pane_reaper;
 mod paths;
 mod rpc;
 mod sha1;
@@ -102,6 +105,7 @@ fn main() {
             println!("{}", statusline::self_test_line());
         }
         Some("mcp-shim") => mcp_shim::run(&args.collect::<Vec<_>>()),
+        Some("pane-reaper") => std::process::exit(pane_reaper::run(&args.collect::<Vec<_>>())),
         Some("--version") => {
             println!("wmux-native {} ({MARKER})", env!("CARGO_PKG_VERSION"));
         }

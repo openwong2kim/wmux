@@ -105,6 +105,7 @@ describe('build-native-hooks', () => {
       '.github/workflows/native-hooks.yml', '.github/workflows/release.yml',
       'integrations/claude/bin/wmux-bridge.mjs', 'integrations/claude/__tests__/fixtures/claude-hook/cases/gate-reset.json',
       'src/mcp/nativePipe.ts', 'core/wmux-term/src/native_pipe_listener/token.rs',
+      'core/wmux-term/src/pane_reaper_win.rs', 'src/daemon/nativePaneStop.ts', 'src/daemon/__tests__/crashKeep.os.test.ts', 'src/test-utils/fakePaneDaemon.cjs',
     ]) {
       expect(pattern.test(file), file).toBe(true);
     }

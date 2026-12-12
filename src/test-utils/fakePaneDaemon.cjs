@@ -1,16 +1,20 @@
 // A stand-in for the wmux daemon on Windows, for tests that end it abruptly
 // (#3776). Like the daemon (src/daemon/paneJob.ts), it joins a job with
-// KILL_ON_JOB_CLOSE | BREAKAWAY_OK before it spawns anything, then opens one
-// pane through the built terminal core (WMUX_TERMINAL_CORE_MODULE): a real
-// ConPTY, whose console host is this process's child.
+// KILL_ON_JOB_CLOSE | BREAKAWAY_OK before it spawns anything, starts the pane
+// reaper when given one, then opens one pane through the built terminal core
+// (WMUX_TERMINAL_CORE_MODULE): a real ConPTY, whose console host is this
+// process's child.
 //
-// Usage: node fakePaneDaemon.cjs <selfExitMs> <command> [args...]
-// Prints one JSON line: { daemon, shell, job } where job is "joined" or the
-// error code that refused it. Exits by itself after selfExitMs, which closes
-// the job and ends everything still in it.
+// Usage: node fakePaneDaemon.cjs <selfExitMs> <reaperExe|-> <command> [args...]
+// Prints one JSON line: { daemon, shell, job, hostAtSpawn, host, reaper }.
+// job is "joined" or the error code that refused it; host is the pane's
+// console host pid (hostAtSpawn read at once, host after up to 2 s); reaper
+// is null or { pid, brokeAway, inDaemonJob, inAnyJob }.
+// A "disarm" line on stdin runs a clean exit's disarm (the job's limit and
+// disarmPaneJobs), then prints "disarmed". Exits by itself after selfExitMs.
 'use strict';
 
-const [selfExitMs, command, ...args] = process.argv.slice(2);
+const [selfExitMs, reaperExe, command, ...args] = process.argv.slice(2);
 
 const KILL_ON_JOB_CLOSE = 0x2000;
 const BREAKAWAY_OK = 0x800;
@@ -18,27 +22,65 @@ const BREAKAWAY_OK = 0x800;
 const EXTENDED_LIMIT_INFORMATION = 9;
 const EXTENDED_LIMIT_INFORMATION_SIZE = 144;
 const LIMIT_FLAGS_OFFSET = 16;
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+/** ProcessConsoleHostProcess: the console host's pid, flags in the low two bits. */
+const PROCESS_CONSOLE_HOST_PROCESS = 49;
 
-function joinJob() {
-  const koffi = require('koffi');
-  const k = koffi.load('kernel32.dll');
-  const CreateJobObjectW = k.func('CreateJobObjectW', 'int64', ['void *', 'void *']);
-  const SetInformationJobObject = k.func('SetInformationJobObject', 'int', ['int64', 'int', 'void *', 'uint32']);
-  const AssignProcessToJobObject = k.func('AssignProcessToJobObject', 'int', ['int64', 'int64']);
-  const GetCurrentProcess = k.func('GetCurrentProcess', 'int64', []);
-  const GetLastError = k.func('GetLastError', 'uint32', []);
-  // Held until this process ends: the only handle, so the job closes with it.
-  const job = BigInt(CreateJobObjectW(null, null));
-  if (job === 0n) return GetLastError() || -1;
+const koffi = require('koffi');
+const k = koffi.load('kernel32.dll');
+const nt = koffi.load('ntdll.dll');
+const CreateJobObjectW = k.func('CreateJobObjectW', 'int64', ['void *', 'void *']);
+const SetInformationJobObject = k.func('SetInformationJobObject', 'int', ['int64', 'int', 'void *', 'uint32']);
+const AssignProcessToJobObject = k.func('AssignProcessToJobObject', 'int', ['int64', 'int64']);
+const IsProcessInJob = k.func('IsProcessInJob', 'int', ['int64', 'int64', 'void *']);
+const OpenProcess = k.func('OpenProcess', 'int64', ['uint32', 'int', 'uint32']);
+const CloseHandle = k.func('CloseHandle', 'int', ['int64']);
+const GetCurrentProcess = k.func('GetCurrentProcess', 'int64', []);
+const GetLastError = k.func('GetLastError', 'uint32', []);
+const NtQueryInformationProcess = nt.func('NtQueryInformationProcess', 'int32', ['int64', 'int', 'void *', 'uint32', 'void *']);
+
+function limits(job, kill) {
   const info = Buffer.alloc(EXTENDED_LIMIT_INFORMATION_SIZE);
-  info.writeUInt32LE(KILL_ON_JOB_CLOSE | BREAKAWAY_OK, LIMIT_FLAGS_OFFSET);
-  if (!SetInformationJobObject(job, EXTENDED_LIMIT_INFORMATION, info, info.length)) return GetLastError() || -1;
-  if (!AssignProcessToJobObject(job, BigInt(GetCurrentProcess()))) return GetLastError() || -1;
-  return 'joined';
+  info.writeUInt32LE(kill ? KILL_ON_JOB_CLOSE | BREAKAWAY_OK : BREAKAWAY_OK, LIMIT_FLAGS_OFFSET);
+  return SetInformationJobObject(job, EXTENDED_LIMIT_INFORMATION, info, info.length) !== 0;
 }
 
-const job = joinJob();
+// Held until this process ends: the only handle, so the job closes with it.
+const job = BigInt(CreateJobObjectW(null, null));
+let joined = job === 0n ? GetLastError() || -1 : 'joined';
+if (joined === 'joined' && !limits(job, true)) joined = GetLastError() || -1;
+if (joined === 'joined' && !AssignProcessToJobObject(job, BigInt(GetCurrentProcess()))) joined = GetLastError() || -1;
+
+/** Whether pid is in `inJob` (0n: in any job), or null when unreadable. */
+function inJob(pid, inJobHandle) {
+  const handle = BigInt(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
+  if (handle === 0n) return null;
+  try {
+    const out = Buffer.alloc(4);
+    return IsProcessInJob(handle, inJobHandle, out) ? out.readInt32LE(0) !== 0 : null;
+  } finally {
+    CloseHandle(handle);
+  }
+}
+
+function consoleHost(pid) {
+  const handle = BigInt(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
+  if (handle === 0n) return null;
+  try {
+    const out = Buffer.alloc(8);
+    if (NtQueryInformationProcess(handle, PROCESS_CONSOLE_HOST_PROCESS, out, out.length, null) !== 0) return null;
+    return Number(out.readBigUInt64LE(0) & ~3n);
+  } finally {
+    CloseHandle(handle);
+  }
+}
+
 const core = require(process.env.WMUX_TERMINAL_CORE_MODULE);
+let reaper = null;
+if (reaperExe !== '-') {
+  const started = core.startPaneReaper(reaperExe);
+  reaper = { ...started, inDaemonJob: inJob(started.pid, job), inAnyJob: inJob(started.pid, 0n) };
+}
 const env = { ...process.env, TERM: 'xterm-256color' };
 let transport = null;
 // Output is read and dropped, so the pane never blocks on a full pipe.
@@ -46,5 +88,26 @@ const wake = () => setImmediate(() => {
   try { while (transport?.read().more) { /* drain */ } } catch { /* ended */ }
 });
 transport = new core.NativeTransport(command, args, process.cwd(), env, 120, 30, wake);
-process.stdout.write(`${JSON.stringify({ daemon: process.pid, shell: transport.pid, job })}\n`);
+const hostAtSpawn = consoleHost(transport.pid);
+
+(async () => {
+  let host = hostAtSpawn;
+  for (let waited = 0; !host && waited < 2000; waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    host = consoleHost(transport.pid);
+  }
+  process.stdout.write(`${JSON.stringify({ daemon: process.pid, shell: transport.pid, job: joined, hostAtSpawn, host, reaper })}\n`);
+})();
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (text) => {
+  input += text;
+  if (!input.includes('disarm\n')) return;
+  input = '';
+  // The daemon's order (shutdown() in src/daemon/index.ts): its job, then the core.
+  limits(job, false);
+  core.disarmPaneJobs();
+  process.stdout.write('disarmed\n');
+});
 setTimeout(() => process.exit(0), Number(selfExitMs));

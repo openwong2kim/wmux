@@ -54,20 +54,32 @@ export interface FakeDaemon {
   shell: number;
   /** "joined", or the error code that kept the fake daemon out of its job. */
   job: string | number;
+  /** The pane's console host: read right after the spawn, and after up to 2 s. */
+  hostAtSpawn: number | null;
+  host: number | null;
+  /** The pane reaper it started, if given one; membership null when unreadable. */
+  reaper: { pid: number; brokeAway: boolean; inDaemonJob: boolean | null; inAnyJob: boolean | null } | null;
+  /** A clean exit's disarm: the fake daemon's job limit, then disarmPaneJobs(). */
+  disarm(): Promise<void>;
   /** TerminateProcess on the fake daemon: a crash, or a force-stop. */
   crash(): void;
 }
 
 /**
- * Start fakePaneDaemon.cjs with one pane running command. Detached, so it is
- * not in node's own kill-on-close job, which would end it with the test
- * runner and nest its job under that one.
+ * Start fakePaneDaemon.cjs with one pane running command, and the pane reaper
+ * at reaperExe if given. Detached, so it is not in node's own kill-on-close
+ * job, which would end it with the test runner and nest its job under that one.
  */
-export async function startFakeDaemon(command: string, args: string[], record: (pid: number) => void): Promise<FakeDaemon> {
+export async function startFakeDaemon(
+  command: string,
+  args: string[],
+  record: (pid: number) => void,
+  opts: { reaperExe?: string } = {},
+): Promise<FakeDaemon> {
   const script = path.join(__dirname, 'fakePaneDaemon.cjs');
-  const child = spawn(process.execPath, [script, String(RIG_SELF_EXIT_MS), command, ...args], {
+  const child = spawn(process.execPath, [script, String(RIG_SELF_EXIT_MS), opts.reaperExe ?? '-', command, ...args], {
     detached: true,
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
   });
   if (child.pid) record(child.pid);
@@ -75,7 +87,16 @@ export async function startFakeDaemon(command: string, args: string[], record: (
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (text: string) => { out += text; });
   await waitFor(() => out.includes('\n'), 15_000, 'the fake daemon reports its pane');
-  const line = JSON.parse(out.slice(0, out.indexOf('\n'))) as { daemon: number; shell: number; job: string | number };
+  const line = JSON.parse(out.slice(0, out.indexOf('\n'))) as Omit<FakeDaemon, 'disarm' | 'crash'>;
   record(line.shell);
-  return { ...line, crash: () => child.kill() };
+  if (line.host) record(line.host);
+  if (line.reaper) record(line.reaper.pid);
+  return {
+    ...line,
+    disarm: async () => {
+      child.stdin.write('disarm\n');
+      await waitFor(() => out.includes('disarmed\n'), 10_000, 'the fake daemon disarms');
+    },
+    crash: () => child.kill(),
+  };
 }
