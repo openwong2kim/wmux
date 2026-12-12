@@ -68,3 +68,64 @@ export function afterRevealCatchup(
     if (frame !== null) deps.cancelFrame(frame);
   };
 }
+
+export interface ShownToRendererDeps {
+  observer: typeof IntersectionObserver | undefined;
+  nextFrame: (cb: () => void) => number;
+  cancelFrame: (id: number) => void;
+}
+
+const defaultShownDeps = (): ShownToRendererDeps => ({
+  observer: typeof IntersectionObserver === 'undefined' ? undefined : IntersectionObserver,
+  nextFrame: (cb) => requestAnimationFrame(cb),
+  cancelFrame: (id) => cancelAnimationFrame(id),
+});
+
+/**
+ * Call `done` once xterm has been told that `target` (the pane's container,
+ * revealed from display:none) is on screen. Until its own
+ * IntersectionObserver says so, xterm keeps the renderer paused, and a resize
+ * then leaves the renderer at the old canvas size (RenderService.handleResize
+ * defers it to an idle task). Output parsed meanwhile syncs the viewport
+ * against that canvas: on fewer rows it clamps the scroll short of the bottom
+ * and xterm takes that for the user scrolling up.
+ *
+ * The spec notifies every observer of a document in ONE task, in no order it
+ * fixes, so `done` runs in a task after the notification that showed the
+ * target: by then xterm's observer, whose target flipped in the same
+ * rendering update, has been told. A target that is not on screen (laid out
+ * but scrolled or clipped away) keeps waiting until it is. Without
+ * IntersectionObserver xterm never pauses, so the next frame will do.
+ * Returns a cancel: after it `done` never runs.
+ */
+export function afterShownToRenderer(
+  target: Element | null,
+  done: () => void,
+  deps: ShownToRendererDeps = defaultShownDeps(),
+): () => void {
+  let cancelled = false;
+  let frame: number | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const Observer = deps.observer;
+  if (!target || !Observer) {
+    frame = deps.nextFrame(() => { frame = null; if (!cancelled) done(); });
+    return () => {
+      cancelled = true;
+      if (frame !== null) deps.cancelFrame(frame);
+    };
+  }
+  const observer = new Observer((entries) => {
+    const last = entries[entries.length - 1];
+    // As xterm reads it (RenderService._handleIntersectionChange).
+    const shown = last && (last.isIntersecting === undefined ? last.intersectionRatio > 0 : last.isIntersecting);
+    if (!shown || cancelled || timer !== null) return;
+    observer.disconnect();
+    timer = setTimeout(() => { timer = null; if (!cancelled) done(); }, 0);
+  }, { threshold: 0 });
+  observer.observe(target);
+  return () => {
+    cancelled = true;
+    observer.disconnect();
+    if (timer !== null) clearTimeout(timer);
+  };
+}
