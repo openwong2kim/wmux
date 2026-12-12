@@ -3,15 +3,27 @@ name: Rerun abandoned macOS core
 # When no hosted macOS runner picks up a macos-15 job, GitHub cancels or
 # abandons it before it runs a step. In CI, "first-run e2e (macos-15)" then
 # fails within seconds for want of "native core (macos-15)"; in the
-# Cross-Platform Baseline, "Baseline (macos-15)" is simply cancelled. Either
-# way the run goes red over a runner, not the code, and had to be rerun by
-# hand. This reruns the failed jobs of such a run, after its first and second
+# Cross-Platform Baseline, "Baseline (macos-15)" is simply cancelled; in
+# Native hooks, "native-hooks (macos-arm64)" (on macos-15) is too. Either way
+# the run goes red over a runner, not the code, and had to be rerun by hand. This reruns the failed jobs of such a run, after its first and second
 # attempts (so at most two automatic reruns), and only when every job that did
 # not pass is a macOS job abandoned before any step, or the macOS e2e that
 # failed because its core was.
 #
 # One rerun was not enough: on 2026-12-08 the second attempt of f94e667's CI
 # run lost its macOS runner again and stayed red on main.
+#
+# A pull request's run is rerun only while it is still the newest run of its
+# workflow on that branch from the same head repository (a fork can have a
+# branch of the same name): all three workflows cancel a pull request's
+# in-progress run when a newer one starts, so rerunning a superseded run would
+# cancel the run of the newer commit. A push run (main) is rerun regardless,
+# since each commit there has a group of its own.
+#
+# The rerun request can be refused when the run is rerun at the same moment
+# (on 2026-12-11 a 403 came back while the run's second attempt was starting).
+# The run is read again then, and a run already on a new attempt is not an
+# error.
 #
 # It reads job metadata through the API and calls one rerun endpoint. It does
 # not check out or run any code from the run it looks at, so it is the same for
@@ -20,7 +32,7 @@ name: Rerun abandoned macOS core
 
 on:
   workflow_run:
-    workflows: [CI, CI Cross-Platform Baseline]
+    workflows: [CI, CI Cross-Platform Baseline, Native hooks]
     types: [completed]
 
 permissions:
@@ -46,7 +58,7 @@ jobs:
           // decide:start
           const CORE = 'native core (macos-15)';
           const DEPENDENT = 'first-run e2e (macos-15)';
-          const MACOS = /\(macos-15\)$/;
+          const MACOS = /\((macos-15|macos-arm64)\)$/;
           const LAST_ATTEMPT = 2;
           const OK = new Set(['success', 'skipped', 'neutral']);
           const ABANDONED = new Set(['cancelled', 'startup_failure', 'abandoned']);
@@ -65,6 +77,14 @@ jobs:
             if (other) return { rerun: false, why: `${other.name} concluded ${other.conclusion}` };
             const lost = notOk.filter(abandoned).map((j) => j.name).join(', ');
             return { rerun: true, why: `abandoned before any step: ${lost}` };
+          }
+          /** Whether a newer run of the same workflow on the same branch would be cancelled by a rerun. */
+          function superseded(run, newest) {
+            return run.event !== 'push' && newest != null && newest.id !== run.id;
+          }
+          /** The first (newest) run in a newest-first page that comes from the given head repository. */
+          function newestFrom(runs, repo) {
+            return runs.find((r) => r.head_repository?.full_name === repo);
           }
           // decide:end
           const api = async (path, init = {}) => {
@@ -94,10 +114,36 @@ jobs:
             // attempt, so it is sent only while the run is still on the
             // attempt that was judged.
             const now = await api(`/actions/runs/${runId}`);
+            // Forks can push branches of the same name, so the newest run is
+            // the newest from this run's own head repository. The run itself
+            // is on one of these pages, so the search ends there at the latest.
+            // If the pages run out first, a newer run of this repository may be
+            // further on, so a pull request run is then left alone.
+            const branch = encodeURIComponent(now.head_branch ?? '');
+            const repo = now.head_repository?.full_name;
+            let newest;
+            let listEnded = false;
+            for (let page = 1; page <= 10 && newest == null; page += 1) {
+              const body = await api(`/actions/workflows/${now.workflow_id}/runs?branch=${branch}&event=${now.event}&per_page=30&page=${page}`);
+              const runs = body.workflow_runs ?? [];
+              newest = newestFrom(runs, repo);
+              if (runs.length < 30) listEnded = true;
+              if (listEnded) break;
+            }
             if (now.run_attempt !== attempt || now.status !== 'completed') {
               console.log(`run ${runId} is now on attempt ${now.run_attempt} (${now.status}): no rerun`);
+            } else if (now.event !== 'push' && newest == null && !listEnded) {
+              console.log(`run ${runId}: no run from ${repo} in the newest 300 runs on ${now.head_branch}, it may be superseded: no rerun`);
+            } else if (superseded(now, newest)) {
+              console.log(`run ${runId} is superseded by run ${newest.id} on ${now.head_branch}: no rerun`);
             } else {
-              await api(`/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' });
+              try {
+                await api(`/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' });
+              } catch (err) {
+                const after = await api(`/actions/runs/${runId}`);
+                if (after.run_attempt === attempt) throw err;
+                console.log(`run ${runId} was rerun meanwhile (attempt ${after.run_attempt}): ${err.message}`);
+              }
             }
           }
           JS
