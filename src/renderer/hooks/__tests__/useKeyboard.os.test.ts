@@ -642,6 +642,17 @@ describe('resolvePrefixActionId', () => {
     expect(resolvePrefixActionId(bindings, 'ㅂ', 'KeyQ')).toBeNull();
   });
 
+  it('a character typed with Option or AltGr never resolves through its physical key', () => {
+    // macOS Option+x, Option+d, Option+c: before the Alt check these closed the pane, hid the window, opened a workspace.
+    expect(resolvePrefixActionId(bindings, '≈', 'KeyX', false, true)).toBeNull();
+    expect(resolvePrefixActionId(bindings, '∂', 'KeyD', false, true)).toBeNull();
+    expect(resolvePrefixActionId(bindings, 'ç', 'KeyC', false, true)).toBeNull();
+    // Polish AltGr+x.
+    expect(resolvePrefixActionId(bindings, 'ź', 'KeyX', false, true)).toBeNull();
+    // Hangul comes with no Alt: it still resolves.
+    expect(resolvePrefixActionId(bindings, 'ㅇ', 'KeyD', false, false)).toBe('hideWindow');
+  });
+
   it('an ASCII key keeps its own character: AZERTY\'s z on the W key is z, not w', () => {
     expect(resolvePrefixActionId(bindings, 'z', 'KeyW')).toBe('toggleZoom');
     // Its a on the Q key: `a` is bound to nothing, and KeyQ is not consulted.
