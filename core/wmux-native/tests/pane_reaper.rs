@@ -15,7 +15,7 @@ const JOB_EXTENDED_LIMIT_INFORMATION: u32 = 9;
 const EXTENDED_LIMIT_INFORMATION_SIZE: usize = 144;
 const LIMIT_FLAGS_OFFSET: usize = 16;
 /// What the daemon duplicates a pane's job and shell with (pane_reaper_win.rs in wmux-term).
-const JOB_ACCESS: u32 = 0x0004 | 0x0010;
+const JOB_ACCESS: u32 = 0x0004 | 0x0002;
 const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000;
 
 #[link(name = "kernel32")]

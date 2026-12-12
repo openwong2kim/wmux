@@ -25,7 +25,9 @@ function powershell(script: string): string {
 export function buildGuiStub(dir: string): string {
   const exe = path.join(dir, 'wmux-gui-stub.exe');
   const source = 'public static class GuiStub { public static void Main(string[] a) { System.Threading.Thread.Sleep(int.Parse(a[0])); } }';
-  powershell(`Add-Type -OutputType WindowsApplication -OutputAssembly '${exe}' -TypeDefinition '${source}'`);
+  // A PowerShell single-quoted string doubles its own quotes.
+  const quoted = exe.replace(/'/g, "''");
+  powershell(`Add-Type -OutputType WindowsApplication -OutputAssembly '${quoted}' -TypeDefinition '${source}'`);
   return exe;
 }
 

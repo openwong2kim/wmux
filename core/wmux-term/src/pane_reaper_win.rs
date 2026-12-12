@@ -35,9 +35,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
 const ERROR_ACCESS_DENIED: u32 = 5;
 /// What the reaper reads a pane job with and clears its limit with.
-const JOB_ACCESS: u32 = 0x0004 | 0x0010; // JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES
+const JOB_ACCESS: u32 = 0x0004 | 0x0002; // JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES
 /// What it waits on, ends and identifies a pane's shell with.
 const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000; // SYNCHRONIZE | TERMINATE | QUERY_LIMITED_INFORMATION
+const DUPLICATE_CLOSE_SOURCE: u32 = 1;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
 /// Starts in a row that each ended within STABLE: past this, no more.
 const RESTART_CAP: u32 = 5;
@@ -242,13 +243,18 @@ pub(crate) fn disarm() {
     }
 }
 
-/// Start a reaper and hand it every live pane.
+/// Start a reaper, watched, and hand it every live pane.
 fn launch(state: &mut Reaper) -> Result<(), String> {
     let exe = state.exe.clone().ok_or("no pane reaper")?;
+    // Until it is stored, an error drops `running`: its input closes and it exits.
     let running = spawn(&exe)?;
-    state.generation += 1;
-    let generation = state.generation;
+    let generation = state.generation + 1;
     let watched = running.process.try_clone().map_err(|e| e.to_string())?;
+    std::thread::Builder::new()
+        .name("pane-reaper-watch".into())
+        .spawn(move || watch(watched, generation))
+        .map_err(|e| e.to_string())?;
+    state.generation = generation;
     state.running = Some(running);
     state.panes.retain(|_, held| held.job.strong_count() > 0);
     if let Some(running) = &mut state.running {
@@ -258,17 +264,14 @@ fn launch(state: &mut Reaper) -> Result<(), String> {
             }
         }
     }
-    std::thread::Builder::new()
-        .name("pane-reaper-watch".into())
-        .spawn(move || watch(watched, generation))
-        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Wait for a reaper to end; start another while the daemon lives.
+/// Wait for a reaper to end; start another while the daemon lives, with
+/// backoff, until RESTART_CAP starts in a row have failed or ended early.
 fn watch(process: OwnedHandle, generation: u64) {
     unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
-    let delay = {
+    {
         let Ok(mut state) = reaper().lock() else {
             return;
         };
@@ -279,28 +282,38 @@ fn watch(process: OwnedHandle, generation: u64) {
             .running
             .take()
             .map_or(Duration::ZERO, |r| r.started.elapsed());
-        state.failures = if lived >= STABLE {
-            1
-        } else {
-            state.failures + 1
+        if lived >= STABLE {
+            state.failures = 0;
+        }
+    }
+    loop {
+        let delay = {
+            let Ok(mut state) = reaper().lock() else {
+                return;
+            };
+            if state.generation != generation || state.disarmed || state.running.is_some() {
+                return;
+            }
+            state.failures += 1;
+            if state.failures > RESTART_CAP {
+                eprintln!(
+                    "[terminal-core] the pane reaper keeps ending; panes end with a crashed daemon"
+                );
+                return;
+            }
+            Duration::from_secs(1 << (state.failures - 1))
         };
-        if state.failures > RESTART_CAP {
-            eprintln!(
-                "[terminal-core] the pane reaper keeps ending; panes end with a crashed daemon"
-            );
+        std::thread::sleep(delay);
+        let Ok(mut state) = reaper().lock() else {
+            return;
+        };
+        if state.generation != generation || state.disarmed || state.running.is_some() {
             return;
         }
-        Duration::from_secs(1 << (state.failures - 1))
-    };
-    std::thread::sleep(delay);
-    let Ok(mut state) = reaper().lock() else {
-        return;
-    };
-    if state.generation != generation || state.disarmed || state.running.is_some() {
-        return;
-    }
-    if let Err(e) = launch(&mut state) {
-        eprintln!("[terminal-core] the pane reaper could not start again: {e}");
+        match launch(&mut state) {
+            Ok(()) => return,
+            Err(e) => eprintln!("[terminal-core] the pane reaper could not start again: {e}"),
+        }
     }
 }
 
@@ -310,6 +323,18 @@ fn send_pane(running: &mut Running, id: u64, job: &RawJob, shell: &OwnedHandle) 
         return;
     };
     let Some(shell) = duplicate(shell.as_raw_handle(), target, SHELL_ACCESS, 0) else {
+        // Never named to the reaper: close its copy of the job from here.
+        unsafe {
+            DuplicateHandle(
+                target,
+                job,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                DUPLICATE_CLOSE_SOURCE,
+            )
+        };
         return;
     };
     // A failed write means the reaper is ending; its watcher starts another,
