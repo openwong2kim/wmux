@@ -1191,6 +1191,27 @@ function walkEndsAtRemoteSpawn(ownerOf: (workspaceId: string) => string | null, 
   return false;
 }
 
+/**
+ * Whether a task `ownerWorkspaceId` starts now may itself start tasks
+ * (#3021): its level (one below the owner's) is below the limit in force for
+ * the owner's tree. Read from main's records; false when they cannot be read.
+ */
+export function childMayFanOut(
+  guards: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf'>,
+  ownerWorkspaceId: string,
+  current: number,
+): boolean {
+  try {
+    const ownerOf = (ws: string): string | null => guards.fanoutOwnerOf(ws);
+    const level = Math.max(lineageDepth(ownerOf, ownerWorkspaceId), guards.lineageFieldsOf(ownerWorkspaceId)?.depth ?? 0) + 1;
+    const stored = guards.lineageFieldsOf(ownerWorkspaceId)?.maxDepth;
+    const allowed = walkEndsAtRemoteSpawn(ownerOf, ownerWorkspaceId) ? 1 : stored !== undefined ? Math.min(stored, current) : current;
+    return level < allowed;
+  } catch {
+    return false;
+  }
+}
+
 /** A task's level in its fan-out tree (1 = a task of a human-owned
  *  workspace): the largest of what its ledger row records, what its stamp
  *  records and the walk up its owners. Throws when the lineage store cannot

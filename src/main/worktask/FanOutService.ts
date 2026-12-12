@@ -82,11 +82,11 @@ import {
 import { git } from '../git/git';
 import { workerTempEnv } from './fanoutTempDir';
 import { inheritTaskAutonomy } from './taskAutonomy';
-import { getFanOutGuards, type FanOutGuards, type LineageFields } from './fanoutGuards';
+import { childMayFanOut, getFanOutGuards, type FanOutGuards, type LineageFields } from './fanoutGuards';
 import { poolRelaunchRefusal } from './fanoutAccountPool';
 import type { WslPlace } from '../account/wslAccountState';
 import { getWorkerSlots, type WorkerSlots } from '../factory/workerSlots';
-import { loadFanoutTasksPerCall, loadFanoutWorkerPermissionMode } from './fanoutWorkerPolicy';
+import { effectiveFanoutDepth, loadFanoutTasksPerCall, loadFanoutWorkerPermissionMode } from './fanoutWorkerPolicy';
 import { commandChoosesModel, promptFlagForLauncher, type RoleBinding } from '../../shared/orchestratorRole';
 import {
   MODEL_ENV_MARKER,
@@ -255,6 +255,10 @@ export interface FanOutRendererPort {
      *  workerSlots.ts): the renderer hands it to pty.create unchanged, which
      *  records the pane as that launch's or refuses an abandoned one. */
     fanoutLaunch?: { taskId: string; gen: number };
+    /** #3021 — this task may start tasks of its own (main's records say its
+     *  level is below the limit in force): its worker line leaves
+     *  fanout_start allowed. Absent = it may not. */
+    workerCanFanOut?: true;
   }): Promise<
     | {
         workspaceId: string;
@@ -648,6 +652,9 @@ export interface FanOutServiceOptions {
   /** Worker permission mode reader. Injected in tests; defaults to the
    *  main-side Settings store. */
   workerPermissionMode?: () => FanoutWorkerPermissionMode;
+  /** Whether a task this owner starts may start tasks of its own (#3021).
+   *  Default: main's lineage records against the depth in force. */
+  childMayFanOut?: (ownerWorkspaceId: string) => boolean;
   /** Root the worktree:false output folders go under. Tests point it at a tmp
    *  dir; production is `<wmux data>/outputs`. */
   outputsRoot?: string;
@@ -740,6 +747,7 @@ export class FanOutService {
   private readonly lineage?: Pick<FanOutGuards, 'markTask' | 'taskSettled'> & Partial<Pick<FanOutGuards, 'bindTask' | 'recordTaskScope' | 'lineageFieldsOf'>>;
   private readonly launches?: Pick<WorkerSlots, 'beginLaunch' | 'launched' | 'released'>;
   private readonly workerPermissionMode: () => FanoutWorkerPermissionMode;
+  private readonly childMayFanOut: (ownerWorkspaceId: string) => boolean;
   private readonly outputsRoot: string;
   private readonly ledger?: Pick<TaskLedger, 'get' | 'onTransition'>;
   private readonly dependencyWaitMs: number;
@@ -777,6 +785,7 @@ export class FanOutService {
     this.lineage = opts.lineage;
     this.launches = opts.launches;
     this.workerPermissionMode = opts.workerPermissionMode ?? (() => loadFanoutWorkerPermissionMode());
+    this.childMayFanOut = opts.childMayFanOut ?? ((owner) => childMayFanOut(getFanOutGuards(), owner, effectiveFanoutDepth()));
     this.outputsRoot = opts.outputsRoot ?? defaultOutputsRoot();
     this.workerTempDirs = opts.workerTempDirs;
     this.ledger = opts.ledger;
@@ -2044,6 +2053,7 @@ export class FanOutService {
         ...(secretGrant ? { secretGrant } : {}),
         fanoutLaunch: { taskId, gen },
         workerPermissionMode: ctx.workerMode,
+        ...(this.childMayFanOut(ctx.verifiedWorkspaceId) ? { workerCanFanOut: true as const } : {}),
       });
       if ('error' in spawned) {
         // Once the renderer was asked for the pane, a failure proves nothing

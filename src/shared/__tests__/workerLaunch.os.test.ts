@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   FANOUT_WORKER_ALLOWED_TOOLS,
   FANOUT_WORKER_DISALLOWED_TOOLS,
+  FANOUT_PARENT_LINE_TOOLS,
   applyWorkerPermissionFlags,
   deniedWorkerReportTools,
   workerLaunchFlags,
@@ -445,5 +446,47 @@ describe('applyWorkerPermissionFlags', () => {
     for (const t of ['mcp__wmux__fanout_start', 'mcp__wmux__terminal_send', 'mcp__wmux__send_message', 'mcp__wmux__browser_*']) {
       expect(FANOUT_WORKER_DISALLOWED_TOOLS).toContain(t);
     }
+  });
+});
+
+describe('a worker that may start tasks of its own (#3021)', () => {
+  const lists = (line: string) => ({
+    allowed: /--allowedTools "([^"]*)"/.exec(line)?.[1].split(',') ?? [],
+    denied: /--disallowedTools "([^"]*)"/.exec(line)?.[1].split(',') ?? [],
+  });
+
+  it('by default the line is exactly what it was', () => {
+    expect(workerLaunchFlags('auto', [], false)).toBe(workerLaunchFlags('auto'));
+    expect(applyWorkerPermissionFlags('claude', 'auto', [], false)).toBe(applyWorkerPermissionFlags('claude', 'auto'));
+    expect(lists(workerLaunchFlags('auto')).denied).toContain('mcp__wmux__fanout_start');
+  });
+
+  it('outside manual mode, fanout_start leaves the deny list and the parent tools are allowed on the line', () => {
+    const { allowed, denied } = lists(applyWorkerPermissionFlags('claude', 'auto', [], true));
+    expect(denied).not.toContain('mcp__wmux__fanout_start');
+    for (const t of FANOUT_PARENT_LINE_TOOLS) expect(allowed).toContain(t);
+    // Everything else stays denied.
+    for (const rule of FANOUT_WORKER_DISALLOWED_TOOLS.filter((r) => r !== 'mcp__wmux__fanout_start')) expect(denied).toContain(rule);
+  });
+
+  it('in manual mode nothing more is pre-approved: fanout_start only leaves the deny list', () => {
+    const { allowed, denied } = lists(applyWorkerPermissionFlags('claude', 'manual', [], true));
+    expect(denied).not.toContain('mcp__wmux__fanout_start');
+    for (const t of FANOUT_PARENT_LINE_TOOLS) expect(allowed).not.toContain(t);
+  });
+
+  it('a parent line is still recognised as a worker line, and the settings-file list is unchanged', () => {
+    const line = applyWorkerPermissionFlags('claude', 'auto', ['mcp__wmux__ledger_*'], true);
+    expect(deniedWorkerReportTools(line)).toContain('mcp__wmux__ledger_update');
+    expect(FANOUT_WORKER_ALLOWED_TOOLS).toEqual([
+      'mcp__wmux__ledger_update',
+      'mcp__wmux__task_push',
+      'mcp__wmux__task_fetch',
+      'mcp__wmux__channel_read',
+      'mcp__wmux__channel_unread',
+      'mcp__wmux__channel_ack',
+      'mcp__wmux__a2a_task_query',
+      'mcp__wmux__a2a_whoami',
+    ]);
   });
 });

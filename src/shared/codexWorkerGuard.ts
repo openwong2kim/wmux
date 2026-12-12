@@ -250,8 +250,9 @@ function codexToolLevelWord(level: CodexWorkerToolLevel, entry: WmuxServerLaunch
 
 /** Is `tool` (a wmux tool name) one a Claude bot worker's --disallowedTools
  *  names, as `mcp__wmux__<tool>` or a `*` family? Pure. */
-function claudeWorkerDisallows(tool: string): boolean {
+function claudeWorkerDisallows(tool: string, canFanOut = false): boolean {
   return FANOUT_WORKER_DISALLOWED_TOOLS.some((rule) => {
+    if (canFanOut && rule === 'mcp__wmux__fanout_start') return false;
     const name = rule.replace(/^mcp__wmux__/, '');
     return name.endsWith('*') ? tool.startsWith(name.slice(0, -1)) : tool === name;
   });
@@ -272,6 +273,11 @@ const WMUX_TOOLS: readonly string[] = [...new Set([...CORE_TOOL_SURFACE, ...BROW
 export const CODEX_WORKER_APPROVED_TOOLS: readonly string[] = WMUX_TOOLS.filter((t) => !claudeWorkerDisallows(t) && !runsCodeInServer(t));
 /** The wmux tools a codex bot worker is refused: every other one. */
 export const CODEX_WORKER_REFUSED_TOOLS: readonly string[] = WMUX_TOOLS.filter((t) => claudeWorkerDisallows(t) || runsCodeInServer(t));
+/** The refused list for a worker that may or may not start tasks of its own
+ *  (#3021): fanout_start leaves it only when it may. */
+export function codexWorkerRefusedTools(canFanOut: boolean): readonly string[] {
+  return canFanOut ? WMUX_TOOLS.filter((t) => claudeWorkerDisallows(t, true) || runsCodeInServer(t)) : CODEX_WORKER_REFUSED_TOOLS;
+}
 /** A tool name a `-c` table can name as a bare TOML key. */
 const TOOL_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 

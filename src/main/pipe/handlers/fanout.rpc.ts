@@ -110,7 +110,7 @@ import { git as runGit } from '../../git/git';
 import type { DaemonClient } from '../../DaemonClient';
 import { hostCwdForPane, type DaemonRpc } from '../../pty/wslCallerCwd';
 import type { FanOutRequest, FanOutService, FanOutTaskResult } from '../../worktask/FanOutService';
-import { getFanOutGuards, fanoutDepthVerdict, launchedAuditTask, promptDigest, refreshDormantTaskWorkspaces, type FanOutGuards } from '../../worktask/fanoutGuards';
+import { childMayFanOut, getFanOutGuards, fanoutDepthVerdict, launchedAuditTask, promptDigest, refreshDormantTaskWorkspaces, type FanOutGuards } from '../../worktask/fanoutGuards';
 import { effectiveFanoutDepth, loadFanoutRequireApproval, loadFanoutTasksPerCall, loadFanoutWorkerPermissionMode } from '../../worktask/fanoutWorkerPolicy';
 import { callerPaneRunsBypass, inheritWorkerMode, type FanoutWorkerModeSource } from '../../worktask/fanoutInheritedMode';
 import { workerLaunchFlags, type FanoutWorkerPermissionMode } from '../../../shared/workerLaunch';
@@ -2408,7 +2408,7 @@ export function registerFanOutRpc(
                   : '\n\nno worktree: each task writes into its own folder under the wmux outputs directory') +
                 // Only when a task can actually run claude: the flags are claude-only.
                 (agentChoices.length === 0 || agentChoices.some((c) => c.agent === 'claude')
-                  ? `\n\nclaude workers launch with: ${workerLaunchFlags(workerMode, [])}${workerModeSource === 'inherited-caller-pane' ? ' (inherited bypass from the calling pane)' : ''}` +
+                  ? `\n\nclaude workers launch with: ${workerLaunchFlags(workerMode, [], childMayFanOut(guardsOf(), callerWorkspaceId, (deps.fanoutDepth ?? effectiveFanoutDepth)()))}${workerModeSource === 'inherited-caller-pane' ? ' (inherited bypass from the calling pane)' : ''}` +
                     // A role's or agent's own deny rules join that list at launch (applyWorkerPermissionFlags).
                     '\nplus the launcher\'s own --disallowedTools rules, which stay denied'
                   : ''),

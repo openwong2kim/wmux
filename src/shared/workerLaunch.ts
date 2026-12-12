@@ -229,6 +229,25 @@ export const FANOUT_WORKER_DISALLOWED_TOOLS: readonly string[] = [
   'mcp__wmux__browser_*',
 ];
 
+/**
+ * A rule every worker line wmux writes denies, with or without the parent
+ * tools below: how a line is recognised as one wmux gave a worker.
+ */
+export const FANOUT_WORKER_LINE_MARKER = 'mcp__wmux__terminal_send';
+
+/**
+ * What a worker that may start tasks of its own (#3021: its level is below
+ * the depth in force) gets on its LINE only, never in a settings file:
+ * fanout_start leaves the deny list, and outside manual mode it and the
+ * adopt and close of its own tasks are pre-approved. A poll is fanout_start
+ * re-sent with the same key, so it needs nothing more.
+ */
+export const FANOUT_PARENT_LINE_TOOLS: readonly string[] = [
+  'mcp__wmux__fanout_start',
+  'mcp__wmux__task_adopt',
+  'mcp__wmux__task_close',
+];
+
 const PERMISSION_FLAG_FOR_WORKER: Readonly<Record<FanoutWorkerPermissionMode, string>> = {
   auto: '--permission-mode auto',
   acceptEdits: '--permission-mode acceptEdits',
@@ -242,25 +261,25 @@ const PERMISSION_FLAG_FOR_WORKER: Readonly<Record<FanoutWorkerPermissionMode, st
 const ASKING_CLAUDE_MODES = new Set(['plan', 'default', 'manual']);
 
 /** The flags wmux appends for `mode`, as they appear on the line. */
-export function workerLaunchFlags(mode: FanoutWorkerPermissionMode, extraDisallowed: readonly string[] = []): string {
-  return launchFlags(PERMISSION_FLAG_FOR_WORKER[mode], extraDisallowed);
+export function workerLaunchFlags(mode: FanoutWorkerPermissionMode, extraDisallowed: readonly string[] = [], canFanOut = false): string {
+  return launchFlags(PERMISSION_FLAG_FOR_WORKER[mode], extraDisallowed, canFanOut ? (mode === 'manual' ? 'unblock' : 'allow') : 'none');
 }
 
 /** `permission` (empty for none) and the tool lists, as they appear on the line. */
-function launchFlags(permission: string, extraDisallowed: readonly string[]): string {
+function launchFlags(permission: string, extraDisallowed: readonly string[], parent: 'none' | 'unblock' | 'allow' = 'none'): string {
   // Extra rules join the SAME quoted list: claude splits it on commas and
   // spaces outside parentheses, so `Bash(git push*)` stays one rule. Only an
   // exact repeat is left out: a rule another one "covers" by wmux's reading of
   // globs stays, since claude may read the glob differently and the user's
   // deny would be lost; a repeat costs nothing.
-  const denied: string[] = [...FANOUT_WORKER_DISALLOWED_TOOLS];
+  const denied: string[] = FANOUT_WORKER_DISALLOWED_TOOLS.filter((rule) => parent === 'none' || rule !== 'mcp__wmux__fanout_start');
   for (const rule of extraDisallowed) {
     if (!denied.includes(rule)) denied.push(rule);
   }
   // A tool denied is not also allowed: the two lists never contradict. Here
   // wmux's glob reading only trims the allow list (a wrong read only keeps a
   // reporting tool off it, which the fan-out result then says).
-  const allowed = FANOUT_WORKER_ALLOWED_TOOLS.filter((tool) => !denied.some((rule) => toolRuleCovers(rule, tool)));
+  const allowed = [...FANOUT_WORKER_ALLOWED_TOOLS, ...(parent === 'allow' ? FANOUT_PARENT_LINE_TOOLS : [])].filter((tool) => !denied.some((rule) => toolRuleCovers(rule, tool)));
   return [
     permission,
     // Nothing left to allow: no list at all, rather than an empty word.
@@ -517,7 +536,7 @@ function lineFlags(command: string, words: readonly Span[]): LineFlags {
  */
 export function deniedWorkerReportTools(command: string): string[] {
   const { denied } = lineFlags(command, spans(command));
-  if (!denied.includes(FANOUT_WORKER_DISALLOWED_TOOLS[0])) return [];
+  if (!denied.includes(FANOUT_WORKER_LINE_MARKER)) return [];
   return FANOUT_WORKER_ALLOWED_TOOLS.filter((tool) => denied.some((rule) => toolRuleCovers(rule, tool)));
 }
 
@@ -624,6 +643,7 @@ export function applyWorkerPermissionFlags(
   command: string,
   mode: FanoutWorkerPermissionMode,
   extraDisallowed: readonly string[] = [],
+  canFanOut = false,
 ): string {
   const words = spans(command);
   const { ask, lists } = workerLineKind(launcherStemOf(words), mode);
@@ -636,5 +656,5 @@ export function applyWorkerPermissionFlags(
   const keep = mode === 'manual' && !bypass && modes.length > 0 && modes.every((m) => ASKING_CLAUDE_MODES.has(m.value));
   if (!keep) for (const m of modes) cut.push(...m.words);
   // Never written unquotable: such a line does not launch (workerModeRefusal).
-  return `${withoutWords(command, cut)} ${launchFlags(keep ? '' : PERMISSION_FLAG_FOR_WORKER[mode], [...extraDisallowed, ...carriable])}`;
+  return `${withoutWords(command, cut)} ${launchFlags(keep ? '' : PERMISSION_FLAG_FOR_WORKER[mode], [...extraDisallowed, ...carriable], canFanOut ? (mode === 'manual' ? 'unblock' : 'allow') : 'none')}`;
 }
