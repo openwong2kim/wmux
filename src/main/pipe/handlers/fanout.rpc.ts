@@ -2313,6 +2313,10 @@ export function registerFanOutRpc(
             ...(botResearchRoot ? { outputRoot: botResearchRoot } : {}),
           }),
       verifiedWorkspaceId: callerWorkspaceId,
+      // A task's own fan-out (only above depth 1): its tasks branch from the
+      // commit its worktree has checked out, so its adopt can land on its
+      // branch (#3021).
+      ...(nested ? { baseAtCallerHead: true as const } : {}),
       workerPermissionMode: workerMode,
       // Who asked, for each task's lineage stamp — resolved above, the same
       // origin for every task. An unresolvable pane records no requester.
