@@ -92,8 +92,17 @@ const INPUT_QUEUE_LIMIT = 8 * 1024 * 1024;
 const READ_REFUSED_RETRY_MS = 100;
 const READ_REFUSED_GIVE_UP_MS = 30_000;
 /** While output streams in small reads, a pump waits up to this long so reads pile up into
- *  one batch: each pump costs a ring write, an analysis and a pipe write downstream. */
+ *  one batch: each pump costs a ring write, an analysis and a pipe write downstream. On
+ *  win32 a timer this short waits one timer tick (about 15.6 ms); the batching is measured
+ *  with that tick, and nothing spins to wait less. */
 const COALESCE_MS = 4;
+/** For this long after an input write every read runs at once: the echo of the input comes
+ *  back through the program (ConPTY's round trip under streaming output reaches about 23 ms),
+ *  often behind reads of other output, so neither the first read after the write nor a
+ *  window as short as COALESCE_MS reliably holds it. Any write opens it, keystrokes or
+ *  replies the terminal sends: while writes keep coming, pumps run unbatched, as they did
+ *  before COALESCE_MS. Plain streaming with no input keeps the batching. */
+const ECHO_WINDOW_MS = 50;
 /** A read below this many bytes is a small one: the next pump waits (COALESCE_MS). */
 const COALESCE_BYTES = 4 * 1024;
 
@@ -117,7 +126,7 @@ class RustPty implements TerminalPty {
   private pumpTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the last small read was delivered; undefined after a large or empty one. */
   private lastSmallReadAt: number | undefined;
-  /** When input was last written: its echo is read at once for COALESCE_MS after. */
+  /** When input was last written: reads run at once for ECHO_WINDOW_MS after (its echo). */
   private inputAt: number | undefined;
   /** Set once the child exited: its tail and exit are read without delay. */
   private childExited = false;
@@ -139,8 +148,8 @@ class RustPty implements TerminalPty {
    *  (no write, writer wake or flush), so a refusal is retried once per interval. */
   private inputRetry: ReturnType<typeof setTimeout> | undefined;
   /** The first pump after quiet runs at once; one that follows a small read within
-   *  COALESCE_MS waits out the rest of it, unless COALESCE_BYTES wait or input was just
-   *  written (its echo). Any other wake while a pump is pending is absorbed by it. */
+   *  COALESCE_MS waits out the rest of it, unless COALESCE_BYTES wait or input was written
+   *  within ECHO_WINDOW_MS (its echo). Any other wake while a pump is pending is absorbed by it. */
   private readonly wake = () => {
     if (this.ended) return;
     if (this.scheduled) {
@@ -151,7 +160,7 @@ class RustPty implements TerminalPty {
     this.scheduled = true;
     const now = Date.now();
     const since = this.lastSmallReadAt === undefined || this.childExited ? COALESCE_MS : now - this.lastSmallReadAt;
-    const echo = this.inputAt !== undefined && now - this.inputAt >= 0 && now - this.inputAt < COALESCE_MS;
+    const echo = this.inputAt !== undefined && now - this.inputAt >= 0 && now - this.inputAt < ECHO_WINDOW_MS;
     if (since >= 0 && since < COALESCE_MS && !echo && !this.backlogged()) {
       this.pumpTimer = setTimeout(() => { this.pumpTimer = undefined; this.scheduled = false; this.pump(); }, COALESCE_MS - since);
     } else setImmediate(() => { this.scheduled = false; this.pump(); });
