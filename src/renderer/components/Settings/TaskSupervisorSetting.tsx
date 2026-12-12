@@ -3,7 +3,7 @@
 // None (the default). Only a person sets it, here; main holds it and answers
 // once the daemon has it (a2a/taskSupervisorGrant.ts). Not offered on
 // Windows yet: the daemon cannot verify the calling pane there.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../../hooks/useT';
 import { useStore } from '../../stores';
 import { listedWorkspaces } from '../../../shared/pcRail';
@@ -23,19 +23,23 @@ export function TaskSupervisorSetting() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notStored, setNotStored] = useState(false);
+  // Bumped by each change: the first read, if it answers later, is stale.
+  const changes = useRef(0);
 
   const reload = async (): Promise<void> => {
     try {
       const grant: TaskSupervisorGrant = await api.getTaskSupervisor();
       setGranted(grant?.workspaceId ?? null);
     } catch {
-      /* the value shown stands */
+      // A refused set may have ended the grant, so an unread one shows as None.
+      setGranted(null);
     }
   };
 
   useEffect(() => {
     let live = true;
-    void api?.getTaskSupervisor?.().then((g) => { if (live) setGranted(g?.workspaceId ?? null); }, () => undefined);
+    const at = changes.current;
+    void api?.getTaskSupervisor?.().then((g) => { if (live && at === changes.current) setGranted(g?.workspaceId ?? null); }, () => undefined);
     return () => { live = false; };
   }, [api]);
 
@@ -44,6 +48,7 @@ export function TaskSupervisorSetting() {
 
   const change = async (value: string) => {
     const next = value === NONE ? null : value;
+    changes.current += 1;
     setSaving(true);
     setError(null);
     setNotStored(false);

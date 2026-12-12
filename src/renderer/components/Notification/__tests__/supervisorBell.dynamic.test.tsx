@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useStore } from '../../../stores';
-import { useTaskSupervisorUnread } from '../useSupervisorRecords';
+import { useSupervisorRecords, useTaskSupervisorUnread } from '../useSupervisorRecords';
 import { computeBellUnreadCount } from '../../StatusBar/StatusBar';
 import { NOTIFICATION_CATEGORIES, type Notification, type Workspace } from '../../../../shared/types';
 import type { TaskSupervisorInboxRecord } from '../../../../shared/a2aTaskSupervisor';
@@ -81,5 +81,42 @@ describe('the task supervisor record on the bell', () => {
   it('adds to the bell where a muted workspace\'s notifications do not', () => {
     const st = { notifications: [notif('n1', 'ws-a'), notif('n2', 'ws-b')], workspaces: [MUTED_WS], taskSupervisorUnread: 2 };
     expect(computeBellUnreadCount(st)).toBe(3);
+  });
+
+  it('opening the Inbox keeps the count until its own read comes back, and a failed read leaves it', async () => {
+    expect(useStore.getState().taskSupervisorUnread).toBe(2);
+    let release: (v: TaskSupervisorInboxRecord[]) => void = () => undefined;
+    const list = (globalThis as unknown as { electronAPI: { fanout: { taskSupervisorRecords: ReturnType<typeof vi.fn> } } }).electronAPI.fanout.taskSupervisorRecords;
+    list.mockImplementationOnce(() => new Promise<TaskSupervisorInboxRecord[]>((r) => { release = r; }));
+    function Inbox() { useSupervisorRecords(true); return null; }
+    const host2 = document.createElement('div');
+    const root2 = createRoot(host2);
+    await act(async () => root2.render(createElement(Inbox)));
+    expect(useStore.getState().taskSupervisorUnread).toBe(2);
+    await act(async () => { release([...records, record('r5', false)]); await new Promise((r) => setTimeout(r, 0)); });
+    expect(useStore.getState().taskSupervisorUnread).toBe(3);
+    act(() => root2.unmount());
+    list.mockImplementationOnce(async () => { throw new Error('gone'); });
+    const root3 = createRoot(document.createElement('div'));
+    await act(async () => { root3.render(createElement(Inbox)); await new Promise((r) => setTimeout(r, 0)); });
+    expect(useStore.getState().taskSupervisorUnread).toBe(3);
+    act(() => root3.unmount());
+  });
+
+  it('a mark made as the Inbox closes still reaches the bell', async () => {
+    let marked: (() => void) | null = null;
+    const fanout = (globalThis as unknown as { electronAPI: { fanout: Record<string, unknown> } }).electronAPI.fanout;
+    fanout.markTaskSupervisorRecords = vi.fn((ids: string[]) => new Promise<void>((r) => {
+      marked = () => { records = records.map((x) => (ids.includes(x.id) ? { ...x, read: true } : x)); r(); };
+    }));
+    let doMark: (ids: string[]) => void = () => undefined;
+    function Inbox() { const { mark } = useSupervisorRecords(true); doMark = (ids) => mark(ids, 'read'); return null; }
+    const root2 = createRoot(document.createElement('div'));
+    await act(async () => { root2.render(createElement(Inbox)); await new Promise((r) => setTimeout(r, 0)); });
+    expect(useStore.getState().taskSupervisorUnread).toBe(2);
+    // One event marks the row and closes the Inbox (Enter opens Settings).
+    act(() => { doMark(['r1']); root2.unmount(); });
+    await act(async () => { marked?.(); await new Promise((r) => setTimeout(r, 0)); });
+    expect(useStore.getState().taskSupervisorUnread).toBe(1);
   });
 });

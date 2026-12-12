@@ -50,6 +50,9 @@ export function useSupervisorRecords(open: boolean): {
   mark: (ids: string[], op: TaskSupervisorInboxMarkOp) => void;
 } {
   const [records, setRecords] = useState<readonly TaskSupervisorInboxRecord[]>(NONE);
+  // Set by a read that succeeded since the Inbox opened: until then `records`
+  // is empty or a previous visit's list, and the bell keeps main's count.
+  const [loaded, setLoaded] = useState(false);
   const live = useRef(false);
   // Bumped by every mark: a read that started before it is stale.
   const gen = useRef(0);
@@ -61,12 +64,13 @@ export function useSupervisorRecords(open: boolean): {
     const got = await list().catch(() => null);
     if (!live.current || at !== gen.current || !Array.isArray(got)) return;
     setRecords(got);
+    setLoaded(true);
   }, []);
 
   // What the Inbox shows (marks included) is what the bell counts.
   useEffect(() => {
-    if (open) useStore.getState().setTaskSupervisorUnread(unreadOf(records));
-  }, [open, records]);
+    if (open && loaded) useStore.getState().setTaskSupervisorUnread(unreadOf(records));
+  }, [open, loaded, records]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -75,6 +79,7 @@ export function useSupervisorRecords(open: boolean): {
     const off = bridge().onTaskSupervisorRecord?.(() => { void read(); });
     return () => {
       live.current = false;
+      setLoaded(false);
       off?.();
     };
   }, [open, read]);
@@ -85,8 +90,19 @@ export function useSupervisorRecords(open: boolean): {
     setRecords((prev) => applySupervisorMark(prev, ids, op));
     const send = bridge().markTaskSupervisorRecords;
     if (!send) return;
-    void send(ids, op).catch(() => null).then(() => read());
-  }, [read]);
+    // The bell follows main even when the Inbox closed meanwhile (Enter on a
+    // row marks it and opens Settings): only the list read needs it open.
+    void send(ids, op).catch(() => null).then(async () => {
+      const at = gen.current;
+      const got = await bridge().taskSupervisorRecords?.().catch(() => null);
+      if (at !== gen.current || !Array.isArray(got)) return;
+      useStore.getState().setTaskSupervisorUnread(unreadOf(got));
+      if (live.current) {
+        setRecords(got);
+        setLoaded(true);
+      }
+    });
+  }, []);
 
   return { records, mark };
 }
