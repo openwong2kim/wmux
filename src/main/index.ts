@@ -113,6 +113,7 @@ import { McpSessionTracker } from './mcp/mcpSessionTracker';
 import { registerComputerRpc } from './pipe/handlers/computer.rpc';
 import { resolvePtyOwnerWorkspace } from './workspace/ptyOwnership';
 import { createFanoutCallerSubmit } from './deck/fanoutCallerSubmit';
+import { fanoutCallerTaskClosed } from './deck/fanoutCallerNotify';
 import { setWorkerPaneSubmit } from './factory/workerReportNudge';
 import { setHandPaneSubmit } from './pipe/handlers/handSend.rpc';
 import { getHandGrants } from './factory/handGrants';
@@ -1387,8 +1388,7 @@ const fanoutCallerSubmit = createFanoutCallerSubmit({
   ownerOf: (ptyId) => resolvePtyOwnerWorkspace(() => mainWindow, ptyId),
   taskClosed: (taskId, owner) => {
     // The ledger replays its log when it is made, so a row it does not have is not a task of this owner: refused.
-    const row = getTaskLedger().get(taskId);
-    return !row || row.ownerWorkspaceId !== owner || row.status === 'cancelled' || row.status === 'completed';
+    return fanoutCallerTaskClosed(getTaskLedger().get(taskId), owner);
   },
   prOf: (ptyId) => currentPrOfPty(ptyId),
   agentState: async (ptyId) => (daemonClient?.isConnected ? daemonClient.getAgentState(ptyId) : null),

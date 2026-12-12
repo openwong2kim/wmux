@@ -255,6 +255,18 @@ export function effectiveFanoutDepth(): number {
   return 1;
 }
 
+/**
+ * How many tasks of one tree (all the tasks under one human-owned root) may
+ * be live at once when a task fans out again (#3021). Counted only for a
+ * start whose caller is itself a task; a root workspace's own fan-out is held
+ * to the app-wide caps alone. No setting yet.
+ */
+export const FANOUT_SUBTREE_LIVE_BUDGET = 16;
+
+export function fanoutSubtreeLiveBudget(): number {
+  return FANOUT_SUBTREE_LIVE_BUDGET;
+}
+
 /** Persist the depth, clamped to its bounds. Only a finite number writes;
  *  returns the value now in force. */
 export async function setFanoutDepth(value: unknown, dir?: string): Promise<number> {

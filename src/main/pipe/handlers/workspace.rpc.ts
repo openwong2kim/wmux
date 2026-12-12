@@ -18,7 +18,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 export interface WorkspaceRpcDeps {
   /** Injected in tests; defaults to the hosted lineage store. */
-  guards?: Pick<FanOutGuards, 'fanoutOwnerOf' | 'markTask'>;
+  guards?: Pick<FanOutGuards, 'fanoutOwnerOf' | 'markTask'> & Partial<Pick<FanOutGuards, 'copyLineageFields'>>;
   /** Injected in tests; defaults to the mirror/renderer resolution. */
   resolveCallerWorkspace?: (senderPtyId: string) => Promise<string | null>;
   /** Stop / Take over on browser tabs: a workspace holding a held tab is not closed. */
@@ -55,13 +55,14 @@ export function registerWorkspaceRpc(router: RpcRouter, getWindow: GetWindow, de
    * the new workspace is closed again and the call fails — an unstamped
    * workspace created by a task is exactly the escape this exists to stop.
    *
-   * Returns the owner the new workspace must inherit, or null.
+   * Returns the owner the new workspace must inherit and the task workspace
+   * it is created from (whose tree fields it copies, #3021), or null.
    */
   const lineageToInherit = async (
     params: Record<string, unknown>,
     ctx: RpcContext | undefined,
     method: string,
-  ): Promise<string | null> => {
+  ): Promise<{ owner: string; from: string } | null> => {
     const senderPtyId = typeof params['senderPtyId'] === 'string' ? params['senderPtyId'].trim() : '';
     let callerWs = ctx?.commanderWorkspace || null;
     if (!callerWs && senderPtyId) {
@@ -73,19 +74,23 @@ export function registerWorkspaceRpc(router: RpcRouter, getWindow: GetWindow, de
     if (!callerWs) return null;
     const guards = deps.guards ?? getFanOutGuards();
     try {
-      return guards.fanoutOwnerOf(callerWs);
+      const owner = guards.fanoutOwnerOf(callerWs);
+      return owner === null ? null : { owner, from: callerWs };
     } catch (err) {
       throw new Error(`${method}: cannot tell whether the caller is a fan-out task (${(err as Error).message})`);
     }
   };
 
   /** Stamp the created workspace, or close it and fail. */
-  const stampOrUndo = async (owner: string, result: unknown, method: string): Promise<void> => {
+  const stampOrUndo = async (lineage: { owner: string; from: string }, result: unknown, method: string): Promise<void> => {
     if (!isRecord(result)) return;
     const created = typeof result['id'] === 'string' ? result['id'] : result['workspaceId'];
     if (typeof created !== 'string' || created.length === 0) return;
     try {
-      (deps.guards ?? getFanOutGuards()).markTask(created, owner);
+      const guards = deps.guards ?? getFanOutGuards();
+      guards.markTask(created, lineage.owner);
+      // Same tree, level, depth limit and write scope as the task it was created from.
+      guards.copyLineageFields?.(created, lineage.from);
     } catch (err) {
       try {
         await sendToRenderer(getWindow, 'workspace.close', { id: created, force: true });
@@ -110,9 +115,9 @@ export function registerWorkspaceRpc(router: RpcRouter, getWindow: GetWindow, de
    */
   router.register('workspace.new', async (params, ctx) => {
     const name = typeof params['name'] === 'string' ? params['name'] : undefined;
-    const owner = await lineageToInherit(params, ctx, 'workspace.new');
+    const lineage = await lineageToInherit(params, ctx, 'workspace.new');
     const result = await sendToRenderer(getWindow, 'workspace.new', name !== undefined ? { name } : {});
-    if (owner) await stampOrUndo(owner, result, 'workspace.new');
+    if (lineage) await stampOrUndo(lineage, result, 'workspace.new');
     return result;
   });
 
@@ -213,13 +218,13 @@ export function registerWorkspaceRpc(router: RpcRouter, getWindow: GetWindow, de
    */
   router.register('mcp.claimWorkspace', async (params, ctx) => {
     const name = typeof params['name'] === 'string' ? params['name'] : undefined;
-    const owner = await lineageToInherit(params, ctx, 'mcp.claimWorkspace');
+    const lineage = await lineageToInherit(params, ctx, 'mcp.claimWorkspace');
     const result = await sendToRenderer(
       getWindow,
       'mcp.claimWorkspace',
       name !== undefined ? { name } : {},
     );
-    if (owner) await stampOrUndo(owner, result, 'mcp.claimWorkspace');
+    if (lineage) await stampOrUndo(lineage, result, 'mcp.claimWorkspace');
 
     // ── #922 PR-A — issue the claim token ────────────────────────────────
     //

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import {
+  fanoutCallerTaskClosed,
   BOT_TASK_WAKE_RECOVER_MS,
   installBotFanoutWake,
   installFanoutCallerLedgerNotify,
@@ -330,5 +331,88 @@ describe('bot worker accounting and owner wake isolation', () => {
       off();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('notifyFanoutCaller — a nested task reaches its nearest live ancestor', () => {
+  // root ← mid (asked from pane-r in ws-root) ← child (asked from pane-m in ws-mid)
+  const PANE_R: FanoutOrigin = { kind: 'pane', paneId: 'pane-r', surfaceId: 'surf-r' };
+  const PANE_M: FanoutOrigin = { kind: 'pane', paneId: 'pane-m' };
+  const TREE: Record<string, { owner: string; origin?: FanoutOrigin }> = {
+    'ws-mid': { owner: 'ws-root', origin: PANE_R },
+    'ws-child': { owner: 'ws-mid', origin: PANE_M },
+  };
+  const nested = (open: string[] | null, stamps = TREE) => {
+    const sent: FanoutCallerEvent[] = [];
+    const ok = notifyFanoutCaller('ws-mid', 'ws-child', 'wtask-c', 'agent.stop', 4, {
+      lineageOf: (ws) => stamps[ws],
+      isWorkspaceOpen: (ws) => (open === null ? null : open.includes(ws)),
+      nestedRouting: () => true,
+      send: (ev) => { sent.push(ev); return true; },
+    });
+    return { ok, sent };
+  };
+
+  it('while fan-out tasks are held to one level, a nested task\'s events are not routed (as before)', () => {
+    const sent: FanoutCallerEvent[] = [];
+    const ok = notifyFanoutCaller('ws-mid', 'ws-child', 'wtask-c', 'agent.stop', 4, {
+      lineageOf: (ws) => TREE[ws],
+      isWorkspaceOpen: () => true,
+      send: (ev) => { sent.push(ev); return true; },
+    });
+    expect(ok).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it('the grandchild\'s turn end reaches the parent pane while the parent is open', () => {
+    const { ok, sent } = nested(['ws-root', 'ws-mid']);
+    expect(ok).toBe(true);
+    expect(sent).toEqual([{ ownerWorkspaceId: 'ws-mid', taskWorkspaceId: 'ws-child', taskId: 'wtask-c', kind: 'agent.stop', seq: 4, origin: { paneId: 'pane-m' } }]);
+  });
+
+  it('with the parent closed, it reaches the pane in the root that started the parent', () => {
+    const { ok, sent } = nested(['ws-root']);
+    expect(ok).toBe(true);
+    expect(sent).toEqual([{ ownerWorkspaceId: 'ws-root', taskWorkspaceId: 'ws-child', taskId: 'wtask-c', kind: 'agent.stop', seq: 4, origin: { paneId: 'pane-r', surfaceId: 'surf-r' } }]);
+  });
+
+  it('sends nothing when the open workspaces are unknown, the parent\'s origin is not a pane, or the chain loops', () => {
+    expect(nested(null).sent).toEqual([]);
+    expect(nested([], { ...TREE, 'ws-mid': { owner: 'ws-root', origin: { kind: 'gui' } } }).sent).toEqual([]);
+    expect(nested([], { ...TREE, 'ws-mid': { owner: 'ws-child', origin: PANE_R } }).sent).toEqual([]);
+  });
+
+  it('stops at a workspace another PC started', () => {
+    expect(nested([], { ...TREE, 'ws-mid': { owner: 'remote-spawn:0f6c1d2e-3a4b-4c5d-8e9f-000000000001' } }).sent).toEqual([]);
+  });
+
+  it('a task of a root owner is the same single notify as before, whatever is open', () => {
+    const sent: FanoutCallerEvent[] = [];
+    const isWorkspaceOpen = vi.fn(() => false);
+    const ok = notifyFanoutCaller('ws-parent', 'ws-task', 'wtask-1', 'agent.stop', 7, {
+      lineageOf: (ws) => STAMPED[ws as keyof typeof STAMPED],
+      isWorkspaceOpen,
+      send: (ev) => { sent.push(ev); return true; },
+    });
+    expect(ok).toBe(true);
+    expect(sent).toEqual([{ ownerWorkspaceId: 'ws-parent', taskWorkspaceId: 'ws-task', taskId: 'wtask-1', kind: 'agent.stop', seq: 7, origin: { paneId: 'pane-a', surfaceId: 'surf-a' } }]);
+    expect(isWorkspaceOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('fanoutCallerTaskClosed — a nudge routed up a tree is still for an open task', () => {
+  const row = (over: Record<string, unknown> = {}) => ({ ownerWorkspaceId: 'ws-mid', status: 'in_progress', ...over }) as never;
+  it('open for its own owner, closed for anyone else at depth 1 (as before)', () => {
+    expect(fanoutCallerTaskClosed(row(), 'ws-mid')).toBe(false);
+    expect(fanoutCallerTaskClosed(row(), 'ws-root')).toBe(true);
+    expect(fanoutCallerTaskClosed(undefined, 'ws-mid')).toBe(true);
+    expect(fanoutCallerTaskClosed(row({ status: 'completed' }), 'ws-mid')).toBe(true);
+    expect(fanoutCallerTaskClosed(row({ status: 'cancelled' }), 'ws-mid')).toBe(true);
+  });
+  it('open for a recorded ancestor of a nested task, the root a closed parent hands it to', () => {
+    const nested = row({ dispatch: { ancestors: ['ws-root', 'ws-mid'] } });
+    expect(fanoutCallerTaskClosed(nested, 'ws-root')).toBe(false);
+    expect(fanoutCallerTaskClosed(nested, 'ws-other')).toBe(true);
+    expect(fanoutCallerTaskClosed(row({ status: 'completed', dispatch: { ancestors: ['ws-root'] } }), 'ws-root')).toBe(true);
   });
 });

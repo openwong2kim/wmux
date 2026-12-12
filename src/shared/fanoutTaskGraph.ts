@@ -47,10 +47,10 @@ export function normalizeScopeEntry(raw: string): { scope: string } | { error: s
  *  literal path is all of its segments (a directory owns its descendants).
  *  Lower-cased: on a case-insensitive filesystem `Src/` and `src/` are one
  *  directory, so the comparison assumes they are. */
-function fixedPrefix(scope: string): string[] {
+function fixedPrefix(scope: string, fold = true): string[] {
   if (scope === '.') return [];
   const out: string[] = [];
-  for (const seg of scope.toLowerCase().split('/')) {
+  for (const seg of (fold ? scope.toLowerCase() : scope).split('/')) {
     if (GLOB_CHARS.test(seg)) break;
     out.push(seg);
   }
@@ -59,6 +59,48 @@ function fixedPrefix(scope: string): string[] {
 
 function isPrefix(a: string[], b: string[]): boolean {
   return a.length <= b.length && a.every((seg, i) => seg === b[i]);
+}
+
+/** The directory a parent scope entry owns outright: a literal path, or
+ *  `<literal>/**`. null for any other pattern, which covers only itself. */
+function ownedDir(scope: string, fold = true): string[] | null {
+  const literal = scope.endsWith('/**') ? scope.slice(0, -3) : scope;
+  if (literal === '**') return [];
+  const prefix = fixedPrefix(literal, fold);
+  return prefix.length === (literal === '.' ? 0 : literal.split('/').length) ? prefix : null;
+}
+
+/**
+ * A nested task's write scope inside its parent's (#3021). Every child entry
+ * must lie under a directory a parent entry owns (by path prefix), or equal a
+ * parent entry. Entries are normalized first; one that leaves the repository
+ * is refused. An empty child scope inherits the parent's, and a parent with
+ * no scope (or `.`) allows any child scope. Pure.
+ */
+export function childScopeWithin(parent: readonly string[], child: readonly string[]): { files: string[] } | { error: string } {
+  const norm = (list: readonly string[]): string[] | { error: string } => {
+    const out: string[] = [];
+    for (const raw of list) {
+      const n = normalizeScopeEntry(raw);
+      if ('error' in n) return n;
+      if (!out.includes(n.scope)) out.push(n.scope);
+    }
+    return out;
+  };
+  const p = norm(parent);
+  if (!Array.isArray(p)) return p;
+  const c = norm(child);
+  if (!Array.isArray(c)) return c;
+  if (c.length === 0) return { files: p };
+  if (p.length === 0) return { files: c };
+  const owned = p.map((pe) => ownedDir(pe, false));
+  for (const entry of c) {
+    // Containment keeps case: on a case-sensitive checkout `SRC` is a sibling
+    // of `src`, not inside it (overlap detection stays case-folded).
+    const inside = p.some((pe, i) => pe === entry || (owned[i] !== null && isPrefix(owned[i] as string[], fixedPrefix(entry, false))));
+    if (!inside) return { error: `scope "${entry}" is outside the calling task's own scope (${p.join(', ')})` };
+  }
+  return { files: c };
 }
 
 /**

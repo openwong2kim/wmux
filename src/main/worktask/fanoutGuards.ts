@@ -41,7 +41,8 @@ import { BOT_ID_RE } from '../../shared/bot';
 import { getWorkerSlots, parseLaunchToken, type WorkerSlots } from '../factory/workerSlots';
 import { holderCounts, liveHolders, type LiveHolders, type ReservedTask } from '../factory/workerHolders';
 import { holderInputsChanged } from '../factory/holderInputs';
-import { loadFanoutHourlyTaskCap, loadFanoutLiveTaskCap } from './fanoutWorkerPolicy';
+import { fanoutSubtreeLiveBudget, loadFanoutDepth, loadFanoutHourlyTaskCap, loadFanoutLiveTaskCap } from './fanoutWorkerPolicy';
+import { childScopeWithin } from '../../shared/fanoutTaskGraph';
 import { MAX_FANOUT_DEPTH, MAX_FANOUT_HOURLY_TASK_CAP } from '../../shared/fanoutTaskCaps';
 
 // The caps in force are the owner's (liveTaskCap(), hourlyTaskCap()), each
@@ -73,6 +74,34 @@ interface LineageStamp {
    *  (factory/workerSlots.ts). Additive, like `origin`. */
   taskId?: string;
   gen?: number;
+  /** The task's tree (#3021), written with a new stamp (additive; an older
+   *  stamp lacks them and reads as before): the human-owned workspace at the
+   *  top (never another PC; absent under one), the level (1 = a task of a
+   *  root), the ancestors nearest first (at most 3, the root included), and
+   *  the depth setting in force when the tree's first task was stamped,
+   *  copied down. `files`: the task's write scope as stored. */
+  root?: string;
+  depth?: number;
+  ancestors?: string[];
+  maxDepth?: number;
+  files?: string[];
+}
+
+/** A stamp's tree fields (see LineageStamp), each present only when recorded. */
+export type LineageFields = Pick<LineageStamp, 'root' | 'depth' | 'ancestors' | 'maxDepth' | 'files'>;
+
+const isLineageId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200;
+const isLevel = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 8;
+
+/** The tree fields of a stored stamp that are well-formed. */
+function readLineageFields(s: Partial<LineageStamp>): LineageFields {
+  return {
+    ...(isLineageId(s.root) ? { root: s.root } : {}),
+    ...(isLevel(s.depth) ? { depth: s.depth } : {}),
+    ...(Array.isArray(s.ancestors) && s.ancestors.length <= MAX_FANOUT_DEPTH && s.ancestors.every(isLineageId) ? { ancestors: [...s.ancestors] } : {}),
+    ...(isLevel(s.maxDepth) ? { maxDepth: s.maxDepth } : {}),
+    ...(Array.isArray(s.files) && s.files.length > 0 && s.files.every((f) => typeof f === 'string' && f.length > 0) ? { files: [...s.files] } : {}),
+  };
 }
 
 /** The task a workspace was created for, as its stamp names it. */
@@ -181,6 +210,12 @@ export interface FanOutGuardsOptions {
   /** The title and status of `workspaceId`'s task (any status), or null: what
    *  a live-cap refusal names. Defaults to the hosted ledger. */
   ledgerTaskOf?: (workspaceId: string) => { title: string; status: string } | null;
+  /** The depth setting a new tree's first stamp records (LineageStamp.maxDepth).
+   *  Defaults to the main-side Settings store. */
+  depthSetting?: () => number;
+  /** The per-root live budget a nested start is booked against. Defaults to
+   *  fanoutWorkerPolicy's. */
+  subtreeBudget?: () => number;
 }
 
 function hostedLedgerTaskOf(workspaceId: string): { title: string; status: string } | null {
@@ -256,6 +291,8 @@ export class FanOutGuards {
   private readonly ledgerTaskOwner: (workspaceId: string) => string | null;
   private readonly ledgerBotTask: (workspaceId: string) => { owner: string; botId: string; at: number } | null;
   private readonly ledgerTaskOf: (workspaceId: string) => { title: string; status: string } | null;
+  private readonly depthSetting: () => number;
+  private readonly subtreeBudget: () => number;
 
   /** null until first read. */
   private lineage: Map<string, LineageStamp> | null = null;
@@ -283,6 +320,8 @@ export class FanOutGuards {
       ((ws) => getTaskLedger().findByTaskWorkspace(ws)?.ownerWorkspaceId ?? null);
     this.ledgerBotTask = opts.ledgerBotTask ?? hostedLedgerBotTask;
     this.ledgerTaskOf = opts.ledgerTaskOf ?? hostedLedgerTaskOf;
+    this.depthSetting = opts.depthSetting ?? (() => loadFanoutDepth());
+    this.subtreeBudget = opts.subtreeBudget ?? fanoutSubtreeLiveBudget;
   }
 
   /** Rename a torn store out of the way, so the next write starts clean and
@@ -338,7 +377,7 @@ export class FanOutGuards {
             // A malformed origin drops the origin, never the stamp.
             const origin = sanitizeFanoutOrigin(s.origin);
             const task = isStampTask(s) ? { taskId: s.taskId, gen: s.gen } : {};
-            map.set(ws, { owner: s.owner, at: typeof s.at === 'number' ? s.at : 0, ...(origin ? { origin } : {}), ...task });
+            map.set(ws, { owner: s.owner, at: typeof s.at === 'number' ? s.at : 0, ...(origin ? { origin } : {}), ...task, ...readLineageFields(s) });
           }
         }
       } catch {
@@ -392,14 +431,119 @@ export class FanOutGuards {
       this.lineage = next;
       return;
     }
+    const tree = this.treeUnder(ownerWorkspaceId, map);
     const next = new Map(map);
     next.delete(workspaceId);
-    next.set(workspaceId, { owner: ownerWorkspaceId, at: this.now(), ...(clean ? { origin: clean } : {}), ...(named ?? {}) });
+    next.set(workspaceId, { owner: ownerWorkspaceId, at: this.now(), ...(clean ? { origin: clean } : {}), ...(named ?? {}), ...tree });
     while (next.size > LINEAGE_MAX_ENTRIES) {
       const oldest = next.keys().next();
       if (oldest.done) break;
       next.delete(oldest.value);
     }
+    atomicWriteJSONSync(this.lineagePath(), { version: 1, tasks: Object.fromEntries(next) });
+    this.lineage = next;
+  }
+
+  /**
+   * The tree fields of a new stamp under `owner` (#3021): the owner's own
+   * fields copied down and one level added, or, where the owner's stamp
+   * lacks them, what the walk up the owners finds. The depth is the larger of
+   * the two (an ancestor dropped from the store shortens the walk). A
+   * `remote-spawn:` owner is never the root. Never throws: when the walk
+   * cannot be read (a loop, an unreadable ledger) the stamp gets no tree
+   * fields and the depth check keeps reading the walk, as before.
+   */
+  private treeUnder(owner: string, map: Map<string, LineageStamp>): LineageFields {
+    try {
+      if (owner.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX)) return { depth: 1, ancestors: [] };
+      const ownerOf = (ws: string): string | null => map.get(ws)?.owner ?? this.ledgerTaskOwner(ws);
+      const chain = [owner];
+      let top: string | null = null;
+      // A top started by another PC is itself one level down.
+      let remoteHop = 0;
+      let current = owner;
+      while (chain.length <= MAX_FANOUT_DEPTH) {
+        const up = ownerOf(current);
+        if (up === null || up.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX)) {
+          top = current;
+          if (up !== null) remoteHop = 1;
+          break;
+        }
+        if (chain.includes(up)) throw new Error(`the fan-out lineage loops back to ${up}`);
+        chain.push(up);
+        current = up;
+      }
+      const stamped = map.get(owner);
+      const above = stamped ? readLineageFields(stamped) : {};
+      const root = above.root ?? top ?? undefined;
+      const depth = Math.max(chain.length + remoteHop, (above.depth ?? 0) + 1);
+      const list = [owner, ...(above.ancestors ?? chain.slice(1))].filter((ws, i, all) => all.indexOf(ws) === i);
+      if (root && !list.includes(root)) list.push(root);
+      const ancestors = list.length > MAX_FANOUT_DEPTH ? [...list.slice(0, MAX_FANOUT_DEPTH - 1), root ?? list[MAX_FANOUT_DEPTH - 1]] : list;
+      const maxDepth = above.maxDepth ?? this.depthSetting();
+      return { ...(root ? { root } : {}), depth, ancestors, ...(isLevel(maxDepth) ? { maxDepth } : {}) };
+    } catch {
+      return {};
+    }
+  }
+
+  /** The tree fields `workspaceId`'s stamp records ({} for a stamp written
+   *  before them), or null when it has no stamp. Throws when the store
+   *  cannot be read. */
+  lineageFieldsOf(workspaceId: string): LineageFields | null {
+    const stamp = this.loadLineage().get(workspaceId);
+    return stamp ? readLineageFields(stamp) : null;
+  }
+
+  /** The human-owned workspace at the top of `workspaceId`'s tree: its
+   *  stamp's root, else the last local workspace up the owners (itself when
+   *  nobody started it). Throws as fanoutOwnerOf does, and on a loop. */
+  lineageRootOf(workspaceId: string): string {
+    const stored = this.lineageFieldsOf(workspaceId)?.root;
+    if (stored) return stored;
+    let current = workspaceId;
+    const seen = new Set([current]);
+    for (;;) {
+      const owner = this.fanoutOwnerOf(current);
+      if (owner === null || owner.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX)) return current;
+      if (seen.has(owner)) throw new Error(`the fan-out lineage of ${workspaceId} loops back to ${owner}`);
+      seen.add(owner);
+      current = owner;
+    }
+  }
+
+  /** Record a task's write scope on its stamp (once). An empty scope takes
+   *  its owner's stored scope; with neither, nothing is recorded. Throws
+   *  when the write fails. */
+  recordTaskScope(workspaceId: string, files: readonly string[]): void {
+    const map = this.loadLineage();
+    const stamp = map.get(workspaceId);
+    if (!stamp || stamp.files) return;
+    const parent = map.get(stamp.owner)?.files ?? [];
+    const scope = childScopeWithin(parent, files);
+    // A scope outside the owner's (refused at the fan-out check) keeps the owner's.
+    const kept = 'error' in scope ? parent : scope.files;
+    if (kept.length === 0) return;
+    this.writeStamp(map, workspaceId, { ...stamp, files: kept });
+  }
+
+  /** A workspace a task created: its stamp takes the creating task's tree
+   *  fields, so it sits in the same tree with the same depth limit and
+   *  scope. Nothing when either has no stamp. Throws when the write fails. */
+  copyLineageFields(workspaceId: string, fromWorkspaceId: string): void {
+    const map = this.loadLineage();
+    const stamp = map.get(workspaceId);
+    const from = map.get(fromWorkspaceId);
+    if (!stamp || !from) return;
+    const fields = readLineageFields(from);
+    if (Object.keys(fields).length === 0) return;
+    this.writeStamp(map, workspaceId, { ...stamp, ...fields });
+  }
+
+  private writeStamp(map: Map<string, LineageStamp>, workspaceId: string, stamp: LineageStamp): void {
+    holderInputsChanged();
+    const next = new Map(map);
+    next.set(workspaceId, stamp);
     atomicWriteJSONSync(this.lineagePath(), { version: 1, tasks: Object.fromEntries(next) });
     this.lineage = next;
   }
@@ -549,7 +693,7 @@ export class FanOutGuards {
    * under `key`. Synchronous, so the claim that follows it happens in the same
    * tick and two concurrent calls cannot both squeeze under a cap.
    */
-  reserve(key: string, count: number, who?: { ownerWorkspaceId: string; botId?: string }): CapReservation {
+  reserve(key: string, count: number, who?: { ownerWorkspaceId: string; botId?: string; root?: string }): CapReservation {
     const now = this.now();
     const windowStart = now - FANOUT_CAP_WINDOW_MS;
     const hourly = this.loadHourly().filter((s) => s.at > windowStart);
@@ -602,12 +746,66 @@ export class FanOutGuards {
       };
     }
 
+    // A task's own fan-out (a nested start) is also booked against its
+    // tree's budget, in this same tick. A root workspace's start carries no
+    // root and is held to the caps above alone.
+    if (who?.root) {
+      const inTree = this.subtreeLiveCount(who.root, key);
+      const budget = this.subtreeBudget();
+      if (inTree + count > budget) {
+        return {
+          ok: false,
+          message:
+            `fan-out refused: the tree under ${who.root} has ${inTree} of ${budget} tasks running (${count} requested). ` +
+            'A slot frees when a task of the tree ends and its agent stops, or when its task workspace is closed.',
+        };
+      }
+    }
+
     holderInputsChanged();
     this.reserved = this.reserved.filter((u) => !(u.key === key && u.phase === 'pending'));
     for (let i = 0; i < count; i++) {
-      this.reserved.push({ key, ownerWorkspaceId: who?.ownerWorkspaceId ?? '', ...(who?.botId ? { botId: who.botId } : {}), phase: 'pending' });
+      this.reserved.push({ key, ownerWorkspaceId: who?.ownerWorkspaceId ?? '', ...(who?.botId ? { botId: who.botId } : {}), ...(who?.root ? { root: who.root } : {}), phase: 'pending' });
     }
     return { ok: true };
+  }
+
+  /**
+   * Live nested tasks of the tree under `root`: its open task workspaces two
+   * or more levels down that hold a slot, plus the nested starts booked
+   * against it (pending or still spawning; `key`'s own pending booking is
+   * replaced by the reserve, so it is left out). The root's own tasks (depth
+   * 1) are never counted: the app-wide caps alone hold them. With the live
+   * count overridden (tests) only the bookings count. The live count read
+   * just before it refuses first when the open workspaces are unknown.
+   */
+  private subtreeLiveCount(root: string, key: string): number {
+    const stamps = this.loadLineage();
+    const inTree = (ws: string): boolean => {
+      const s = stamps.get(ws);
+      return !!s && s.root === root && (s.depth ?? 1) >= 2;
+    };
+    let workspaces = 0;
+    // A booked task that already has its workspace is counted once, as that
+    // workspace: its booking stays until the task settles.
+    const counted = new Set<string>();
+    if (!this.countLiveOverride) {
+      const set = this.holders();
+      if (set) {
+        for (const h of set.holders) {
+          if (h.state !== 'free' && !h.reserved && h.workspaceId && inTree(h.workspaceId)) {
+            workspaces++;
+            if (h.taskId) counted.add(h.taskId);
+          }
+        }
+      } else {
+        workspaces = this.liveTaskWorkspaces().filter(inTree).length;
+      }
+    }
+    const booked = this.reserved.filter((u) => u.root === root
+      && !(u.key === key && u.phase === 'pending')
+      && !(u.taskId !== undefined && counted.has(u.taskId))).length;
+    return workspaces + booked;
   }
 
   /** The fan-out never started (preflight failure, denial, repo moved, a
