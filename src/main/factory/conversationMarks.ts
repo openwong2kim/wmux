@@ -109,6 +109,12 @@ export function conversationSignedIn(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.signedIn !== false;
 }
 
+/** Whether the bot's running wake holds its conversation as signed-in
+ *  (holdSignedInForWake): the wake may carry a signed-in task's data. */
+export function signedInHeldForWake(botId: string): boolean {
+  return heldForWake.has(botId);
+}
+
 /** Whether the bot's live conversation has taken in outside text; a bot
  *  with no live conversation reads as yes. */
 export function conversationTainted(botId: string): boolean {

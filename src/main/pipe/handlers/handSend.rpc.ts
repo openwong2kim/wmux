@@ -15,7 +15,7 @@ import { getFactorySettings, onFactorySettingsChanged } from '../../factory/fact
 import { getBotRuntime } from '../../factory/BotRuntime';
 import { getBotStore } from '../../factory/botStore';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
-import { conversationSignedIn, conversationTainted } from '../../factory/conversationMarks';
+import { conversationMarks, conversationSignedIn, conversationTainted, signedInHeldForWake } from '../../factory/conversationMarks';
 import { currentWakeItem } from '../../factory/wakeQueue';
 import { runningWakeTainted } from '../../factory/wakeTaint';
 import { getRoutineStore } from '../../factory/routines';
@@ -40,11 +40,14 @@ export function setHandPaneSubmit(fn: HandSubmit | null): void {
 
 /** The running wake may drive a pane: it came with no outside text and no
  *  signed-in task's data, and it is the owner's own words or a routine the
- *  owner wrote. */
+ *  owner wrote. A conversation marked signed-in only by reading a pane its
+ *  owner handed it is left to the read rule (HandReads.mayDrive: back into
+ *  that pane only). */
 export function handWakeVerdict(botId: string): ReturnType<HandSendPorts['wake']> {
   const item = currentWakeItem(botId);
   if (!item) return { ok: false, code: 'not_owner_words', message: 'only a turn your owner started may send to a pane' };
-  if (runningWakeTainted(botId) || conversationSignedIn(botId)) {
+  const signedInByHandedRead = !signedInHeldForWake(botId) && conversationMarks(botId)?.signedIn === true && getHandReads().onlyHandedMarks(botId);
+  if (runningWakeTainted(botId) || (conversationSignedIn(botId) && !signedInByHandedRead)) {
     return { ok: false, code: 'tainted', message: 'this turn carries outside text, so it sends nothing to a pane' };
   }
   // The owner's own message, an answered handoff, or the owner's Run.
