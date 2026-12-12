@@ -41,9 +41,18 @@ export const NATIVE_HOOKS_MARKER = 'wmux-managed: native-hooks';
  * CRT). Paths are hashed with the bytes, so a moved or added file
  * changes it too.
  */
+/**
+ * Sources outside core/wmux-native that its main.rs includes by `#[path]`,
+ * relative to the crate (the pane reaper's stop, shared with the terminal core).
+ */
+export const NATIVE_HOOKS_SHARED_SOURCES = ['../wmux-term/src/pane_stop_plan.rs', '../wmux-term/src/pane_stop_win.rs'];
+
 export function nativeHooksSourceHash(root) {
   const crate = path.join(root, 'core', 'wmux-native');
   const files = ['flavours.json', 'claude-hook.ported-from.sha256', 'statusline.ported-from.sha256', 'Cargo.toml', 'Cargo.lock'];
+  for (const rel of ['build.rs', ...NATIVE_HOOKS_SHARED_SOURCES]) {
+    if (fs.existsSync(path.join(crate, ...rel.split('/')))) files.push(rel);
+  }
   const walk = (rel) => {
     for (const entry of fs.readdirSync(path.join(crate, rel), { withFileTypes: true })) {
       const child = path.posix.join(rel, entry.name);

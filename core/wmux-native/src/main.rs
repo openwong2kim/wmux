@@ -13,8 +13,9 @@
 //!       walk on Windows, in its PowerShell walk's `L<command line>` lines
 //!       (exit 1, nothing printed, on other systems)
 //!   wmux-native --self-test   the Claude hook's protocol and pin
-//!   wmux-native pane-reaper <protocol>   holds each Windows pane's job
-//!       for the daemon that started it (pane_reaper.rs)
+//!   wmux-native pane-reaper <protocol> <daemon pid>   holds each Windows
+//!       pane's job for the daemon that started it, and stops its panes as
+//!       a close does if that daemon ends abruptly (pane_reaper.rs)
 //!   wmux-native --version | --help
 //!
 //! Each subcommand owns its own contract; `hook` never writes stdout and
@@ -39,6 +40,19 @@ mod js;
 mod mcp_shim;
 mod os_random;
 mod pane_reaper;
+// The Windows pane stop (#3768) the reaper runs after a crash, shared with
+// the terminal core by path: this crate has no dependencies. Its daemon-side
+// parts go unused here. Formatted with the core's own settings.
+#[cfg(windows)]
+#[allow(dead_code)]
+#[rustfmt::skip]
+#[path = "../../wmux-term/src/pane_stop_plan.rs"]
+mod pane_stop_plan;
+#[cfg(windows)]
+#[allow(dead_code, clashing_extern_declarations)] // its job class is u32, mcp_shim's i32: one ABI
+#[rustfmt::skip]
+#[path = "../../wmux-term/src/pane_stop_win.rs"]
+mod pane_stop_win;
 mod paths;
 mod rpc;
 mod sha1;

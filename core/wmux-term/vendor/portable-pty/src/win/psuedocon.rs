@@ -11,10 +11,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use winapi::um::jobapi2::*;
 use winapi::um::winnt::{JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
-use winapi::um::winbase::CREATE_SUSPENDED;
+use winapi::um::winbase::{CREATE_BREAKAWAY_FROM_JOB, CREATE_SUSPENDED};
 use std::{mem, ptr};
 use winapi::shared::minwindef::DWORD;
-use winapi::shared::winerror::{HRESULT, S_OK};
+use winapi::shared::winerror::{ERROR_ACCESS_DENIED, HRESULT, S_OK};
 use winapi::um::handleapi::*;
 use winapi::um::processthreadsapi::*;
 use winapi::um::winbase::{
@@ -172,14 +172,14 @@ impl PsuedoCon {
 
         let cwd = cmd.current_directory();
 
-        let res = unsafe {
+        let mut create = |flags: DWORD| unsafe {
             CreateProcessW(
                 exe.as_mut_slice().as_mut_ptr(),
                 cmdline.as_mut_slice().as_mut_ptr(),
                 ptr::null_mut(),
                 ptr::null_mut(),
                 0,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | flags,
                 cmd.environment_block().as_mut_slice().as_mut_ptr() as *mut _,
                 cwd.as_ref()
                     .map(|c| c.as_slice().as_ptr())
@@ -188,8 +188,22 @@ impl PsuedoCon {
                 &mut pi,
             )
         };
+        // wmux #3776: out of the jobs of the process that spawns the pane, so
+        // only the pane's own job (below) decides what ends with it, and the
+        // pane reaper can keep a crashed daemon's windowed programs. Where a
+        // job refuses breakaway the create fails with ERROR_ACCESS_DENIED,
+        // and the shell is created in it as before.
+        let mut res = create(CREATE_BREAKAWAY_FROM_JOB);
+        let mut err = IoError::last_os_error();
+        if res == 0 && err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+            res = create(0);
+            err = IoError::last_os_error();
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if res != 0 && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("[terminal-core] a job above the daemon refuses breakaway: pane shells stay in it and end with a crashed daemon");
+            }
+        }
         if res == 0 {
-            let err = IoError::last_os_error();
             let msg = format!(
                 "CreateProcessW `{:?}` in cwd `{:?}` failed: {}",
                 cmd_os,

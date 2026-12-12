@@ -52,9 +52,20 @@ export function parentOf(pid: number): { ppid: number; name: string } | null {
   return m ? { ppid: Number(m[1]), name: m[2] } : null;
 }
 
+/** The processes whose parent is pid, by image name. */
+export function childrenOf(pid: number): Array<{ pid: number; name: string }> {
+  const out = powershell(
+    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`,
+  );
+  return out.split(/\r?\n/).map((line) => /^(\d+) (.+)$/.exec(line.trim())).filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ pid: Number(m[1]), name: m[2] }));
+}
+
 export interface FakeDaemon {
   daemon: number;
   shell: number;
+  /** Whether the pane shell is in the fake daemon's job; null when unreadable. */
+  shellInDaemonJob: boolean | null;
   /** "joined", or the error code that kept the fake daemon out of its job. */
   job: string | number;
   /** The pane's console host: read right after the spawn, and after up to 2 s. */
@@ -70,20 +81,21 @@ export interface FakeDaemon {
 
 /**
  * Start fakePaneDaemon.cjs with one pane running command, and the pane reaper
- * at reaperExe if given. Detached, so it is not in node's own kill-on-close
+ * at reaperExe if given. noBreakaway: its job refuses breakaway. Detached, so it is not in node's own kill-on-close
  * job, which would end it with the test runner and nest its job under that one.
  */
 export async function startFakeDaemon(
   command: string,
   args: string[],
   record: (pid: number) => void,
-  opts: { reaperExe?: string } = {},
+  opts: { reaperExe?: string; noBreakaway?: boolean } = {},
 ): Promise<FakeDaemon> {
   const script = path.join(__dirname, 'fakePaneDaemon.cjs');
   const child = spawn(process.execPath, [script, String(RIG_SELF_EXIT_MS), opts.reaperExe ?? '-', command, ...args], {
     detached: true,
     stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
+    env: { ...process.env, FAKE_DAEMON_NO_BREAKAWAY: opts.noBreakaway ? '1' : '0' },
   });
   if (child.pid) record(child.pid);
   let out = '';

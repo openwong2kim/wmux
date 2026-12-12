@@ -158,6 +158,20 @@ fn plan_stop_keeping(members: &[Member], shell: u32, kept: &[(u32, u64, SpareRea
     plan
 }
 
+/// Whether a console host is the pane's own pseudoconsole. Seen both ways
+/// (#3776): the host is the daemon process itself, or a conhost/OpenConsole
+/// the daemon started. `recorded` is the host read at the pane's spawn, which
+/// still names it once a crash has ended it. `host_parent` is None when the
+/// host cannot be read.
+pub(crate) fn is_pane_host(
+    host: u32,
+    host_parent: Option<u32>,
+    daemon: u32,
+    recorded: Option<u32>,
+) -> bool {
+    host == daemon || recorded == Some(host) || host_parent == Some(daemon)
+}
+
 /// The PE subsystem from the start of an image file. `None` for anything that
 /// is not a well-formed PE32 or PE32+ header within `head`.
 pub(crate) fn pe_subsystem(head: &[u8]) -> Option<u16> {
@@ -321,6 +335,29 @@ mod tests {
     use super::*;
 
     const SHELL: u32 = 100;
+
+    #[test]
+    fn a_host_that_is_the_daemon_is_the_pane_console() {
+        assert!(is_pane_host(40, None, 40, None));
+        assert!(is_pane_host(40, Some(4), 40, Some(40)));
+    }
+
+    #[test]
+    fn a_host_the_daemon_started_is_the_pane_console() {
+        assert!(is_pane_host(52, Some(40), 40, None));
+    }
+
+    #[test]
+    fn the_host_recorded_at_spawn_is_the_pane_console_after_a_crash() {
+        // The host ended with the daemon, so its parent cannot be read.
+        assert!(is_pane_host(52, None, 40, Some(52)));
+    }
+
+    #[test]
+    fn any_other_host_is_not() {
+        assert!(!is_pane_host(52, Some(7), 40, Some(60)));
+        assert!(!is_pane_host(52, None, 40, None));
+    }
 
     fn member(pid: u32, parent: u32, created: u64, subsystem: u16, console: Console) -> Member {
         Member {

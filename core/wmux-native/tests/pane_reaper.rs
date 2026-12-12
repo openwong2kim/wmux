@@ -1,10 +1,12 @@
 //! `wmux-native pane-reaper` on a real kill-on-close job (#3776): this test
-//! plays the daemon, handing the reaper a job that holds a running program.
+//! plays the daemon, handing the reaper a job that holds running programs,
+//! and a stand-in process plays the daemon the reaper watches.
 #![cfg(windows)]
 
 use std::ffi::c_void;
 use std::io::Write;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,10 +39,61 @@ extern "system" {
     ) -> i32;
 }
 
-/// A kill-on-close job holding one program that runs until ended.
+/// DETACHED_PROCESS: a program with no console, which a stop ends.
+const DETACHED_PROCESS: u32 = 0x8;
+
+fn alive(child: &mut Child) -> bool {
+    child.try_wait().unwrap().is_none()
+}
+
+fn ends_within(child: &mut Child, ms: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < deadline {
+        if !alive(child) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Past the start of what a test just spawned: a stop that reads a process
+/// still starting cannot tell what it is, and keeps it.
+fn settle() {
+    std::thread::sleep(Duration::from_millis(1_000));
+}
+
+fn ping() -> Command {
+    let mut command = Command::new("ping");
+    command.args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null());
+    command
+}
+
+/// The process the reaper watches as its daemon; ending it is the crash.
+struct Daemon(Child);
+
+impl Daemon {
+    fn start() -> Daemon {
+        Daemon(ping().spawn().unwrap())
+    }
+
+    fn crash(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+/// A kill-on-close job holding a pane's shell, and what else a test puts in it.
 struct Held {
     job: Handle,
-    program: Child,
+    shell: Child,
+    others: Vec<Child>,
 }
 
 impl Held {
@@ -61,13 +114,21 @@ impl Held {
             },
             0
         );
-        let program = Command::new("ping")
-            .args(["-n", "120", "127.0.0.1"])
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        assert_ne!(unsafe { AssignProcessToJobObject(job, program.as_raw_handle()) }, 0);
-        Held { job, program }
+        let shell = ping().spawn().unwrap();
+        assert_ne!(unsafe { AssignProcessToJobObject(job, shell.as_raw_handle()) }, 0);
+        Held {
+            job,
+            shell,
+            others: Vec::new(),
+        }
+    }
+
+    /// Start `command` in the job; its index in `others`.
+    fn add(&mut self, mut command: Command) -> usize {
+        let child = command.spawn().unwrap();
+        assert_ne!(unsafe { AssignProcessToJobObject(self.job, child.as_raw_handle()) }, 0);
+        self.others.push(child);
+        self.others.len() - 1
     }
 
     /// Close this side's job handle: the job's limit applies once no other handle holds it.
@@ -77,26 +138,14 @@ impl Held {
             self.job = std::ptr::null_mut();
         }
     }
-
-    fn alive(&mut self) -> bool {
-        self.program.try_wait().unwrap().is_none()
-    }
-
-    fn ends_within(&mut self, ms: u64) -> bool {
-        let deadline = Instant::now() + Duration::from_millis(ms);
-        while Instant::now() < deadline {
-            if !self.alive() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        false
-    }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let _ = self.program.kill();
+        let _ = self.shell.kill();
+        for child in &mut self.others {
+            let _ = child.kill();
+        }
         self.close_job();
     }
 }
@@ -107,9 +156,9 @@ struct Reaper {
 }
 
 impl Reaper {
-    fn start() -> Reaper {
+    fn start(daemon: &Daemon) -> Reaper {
         let mut child = Command::new(env!("CARGO_BIN_EXE_wmux-native"))
-            .args(["pane-reaper", "1"])
+            .args(["pane-reaper", "2", &daemon.0.id().to_string()])
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
@@ -137,8 +186,8 @@ impl Reaper {
 
     fn hand(&self, id: u64, held: &Held) {
         let job = self.give(held.job, JOB_ACCESS);
-        let shell = self.give(held.program.as_raw_handle(), SHELL_ACCESS);
-        self.send(&format!("pane {id} {job} {shell}"));
+        let shell = self.give(held.shell.as_raw_handle(), SHELL_ACCESS);
+        self.send(&format!("pane {id} {job} {shell} 0"));
     }
 
     fn send(&self, line: &str) {
@@ -155,14 +204,12 @@ impl Reaper {
     }
 
     fn exits_within(&mut self, ms: u64) -> bool {
-        let deadline = Instant::now() + Duration::from_millis(ms);
-        while Instant::now() < deadline {
-            if self.child.try_wait().unwrap().is_some() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        false
+        ends_within(&mut self.child, ms)
+    }
+
+    /// Ended, and with exit code 0.
+    fn exited_cleanly(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_some_and(|status| status.success())
     }
 }
 
@@ -174,53 +221,129 @@ impl Drop for Reaper {
 
 #[test]
 fn a_held_job_outlives_the_daemon_handle_until_released() {
-    let reaper = Reaper::start();
+    let daemon = Daemon::start();
+    let reaper = Reaper::start(&daemon);
     let mut held = Held::new();
     reaper.hand(1, &held);
     held.close_job();
-    assert!(!held.ends_within(500), "the reaper's copy keeps the job open");
+    assert!(
+        !ends_within(&mut held.shell, 500),
+        "the reaper's copy keeps the job open"
+    );
     reaper.send("release 1");
-    assert!(held.ends_within(5_000), "the release closes the last handle");
+    assert!(
+        ends_within(&mut held.shell, 5_000),
+        "the release closes the last handle"
+    );
 }
 
 #[test]
-fn end_of_input_closes_every_held_job() {
-    let mut reaper = Reaper::start();
+fn end_of_input_while_the_daemon_runs_stops_nothing() {
+    let daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
     let mut held = Held::new();
     reaper.hand(1, &held);
-    held.close_job();
-    assert!(!held.ends_within(500));
     reaper.input = None;
-    assert!(reaper.exits_within(5_000));
-    assert!(held.ends_within(5_000), "as before the reaper: the job's limit ends it");
+    assert!(reaper.exits_within(10_000));
+    assert!(alive(&mut held.shell));
+    held.close_job();
+    assert!(
+        ends_within(&mut held.shell, 5_000),
+        "the job's limit was left as it was"
+    );
 }
 
 #[test]
 fn disarm_clears_each_held_limit_and_exits() {
-    let mut reaper = Reaper::start();
+    let daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
     let mut held = Held::new();
     reaper.hand(1, &held);
     reaper.send("disarm");
     assert!(reaper.exits_within(5_000));
     held.close_job();
-    assert!(!held.ends_within(1_000), "no limit left to end it");
+    assert!(!ends_within(&mut held.shell, 1_000), "no limit left to end it");
+}
+
+#[test]
+fn a_crash_keeps_a_windowed_program_and_stops_the_rest() {
+    let mut daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    let mut held = Held::new();
+    let gui = held.add(Command::new("notepad.exe"));
+    let mut detached = ping();
+    detached.creation_flags(DETACHED_PROCESS);
+    let windowless = held.add(detached);
+    reaper.hand(1, &held);
+    settle();
+    daemon.crash();
+    reaper.input = None;
+    assert!(reaper.exits_within(10_000));
+    assert!(reaper.exited_cleanly(), "the reaper ran its stop to the end");
+    assert!(ends_within(&mut held.shell, 5_000), "the shell is ended");
+    assert!(
+        ends_within(&mut held.others[windowless], 5_000),
+        "the windowless program is stopped"
+    );
+    held.close_job();
+    assert!(
+        !ends_within(&mut held.others[gui], 1_000),
+        "the windowed program is kept, its job's limit cleared"
+    );
+}
+
+#[test]
+fn a_crash_with_keep_on_ends_only_the_shell() {
+    let mut daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    let mut held = Held::new();
+    let mut detached = ping();
+    detached.creation_flags(DETACHED_PROCESS);
+    let windowless = held.add(detached);
+    reaper.send("keep 1");
+    reaper.hand(1, &held);
+    settle();
+    daemon.crash();
+    reaper.input = None;
+    assert!(reaper.exits_within(10_000));
+    assert!(ends_within(&mut held.shell, 5_000));
+    held.close_job();
+    assert!(
+        !ends_within(&mut held.others[windowless], 1_000),
+        "kept with the setting on"
+    );
+}
+
+#[test]
+fn a_crash_after_a_release_stops_nothing_of_that_pane() {
+    let mut daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    let mut held = Held::new();
+    reaper.hand(1, &held);
+    reaper.send("release 1");
+    daemon.crash();
+    reaper.input = None;
+    assert!(reaper.exits_within(10_000));
+    assert!(alive(&mut held.shell), "the pane's own stop decides what ends");
 }
 
 #[test]
 fn a_value_that_is_not_a_job_is_left_alone() {
-    let mut reaper = Reaper::start();
-    reaper.send("pane 1 4 8");
+    let daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    reaper.send("pane 1 4 8 0");
     reaper.send("no such message");
     assert!(!reaper.exits_within(300));
     let mut held = Held::new();
     reaper.hand(2, &held);
     held.close_job();
-    assert!(!held.ends_within(500), "the reaper still serves");
+    assert!(!ends_within(&mut held.shell, 500), "the reaper still serves");
 }
 
 #[test]
 fn opened_and_released_panes_leave_the_handle_count_flat() {
-    let reaper = Reaper::start();
+    let daemon = Daemon::start();
+    let reaper = Reaper::start(&daemon);
     let mut held = Held::new();
     std::thread::sleep(Duration::from_millis(300));
     let before = reaper.handles();
@@ -237,5 +360,5 @@ fn opened_and_released_panes_leave_the_handle_count_flat() {
         "{} handles after, {before} before",
         reaper.handles()
     );
-    assert!(held.alive());
+    assert!(alive(&mut held.shell));
 }

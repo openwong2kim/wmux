@@ -66,8 +66,10 @@
  *   over it. A native call that throws turns the job off for the daemon's life
  *   instead of failing the create.
  * The Rust backend puts each pane in its own kill-on-close job already
- * (psuedocon.rs). Inside a joined daemon that job nests under this one; per
- * pane, the two cannot be mixed, so its panes are skipped by the caller.
+ * (psuedocon.rs), and creates the pane's shell out of this job where it allows
+ * breakaway (#3776): the pane reaper then decides what a crash ends
+ * (nativePaneStop.ts). Per pane, the two cannot be mixed, so its panes are
+ * skipped by the caller.
  */
 
 export interface JobNative {

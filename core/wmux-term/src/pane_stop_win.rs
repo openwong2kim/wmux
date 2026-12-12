@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use crate::pane_stop_plan::{pe_subsystem, Console, Member, StopOps};
+use crate::pane_stop_plan::{is_pane_host, pe_subsystem, Console, Member, StopOps};
 
 type Handle = *mut c_void;
 type Hwnd = *mut c_void;
@@ -211,17 +211,7 @@ impl Process {
 
     /// The pid hosting this process's console; 0 when it has none.
     fn console_host(&self) -> Option<u32> {
-        let mut host: usize = 0;
-        let status = unsafe {
-            NtQueryInformationProcess(
-                self.0,
-                PROCESS_CONSOLE_HOST_PROCESS,
-                &mut host as *mut usize as *mut c_void,
-                std::mem::size_of::<usize>() as u32,
-                std::ptr::null_mut(),
-            )
-        };
-        (status >= 0).then_some((host & !3) as u32)
+        console_host_of(self.0)
     }
 
     fn subsystem(&self) -> Option<u16> {
@@ -243,6 +233,22 @@ impl Process {
     fn exited(&self) -> bool {
         unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
     }
+}
+
+/// The pid hosting `process`'s console (read through a handle with
+/// PROCESS_QUERY_LIMITED_INFORMATION); 0 when it has none.
+pub(crate) fn console_host_of(process: Handle) -> Option<u32> {
+    let mut host: usize = 0;
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process,
+            PROCESS_CONSOLE_HOST_PROCESS,
+            &mut host as *mut usize as *mut c_void,
+            std::mem::size_of::<usize>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (status >= 0).then_some((host & !3) as u32)
 }
 
 /// One top-level window: its process, whether it is visible, and whether it
@@ -314,6 +320,11 @@ pub(crate) struct WinStop<F: FnOnce()> {
     shell: Handle,
     close_console: Option<F>,
     daemon: u32,
+    /// The pane's console host as read at its spawn, for a stop after a crash.
+    host: Option<u32>,
+    /// The daemon is gone (the pane reaper's stop): its console host ended
+    /// with it, so no member gets the close event the grace waits for.
+    crashed: bool,
     /// The members opened by the last read, by pid, with their creation time.
     opened: HashMap<u32, (Process, u64)>,
 }
@@ -326,10 +337,37 @@ impl<F: FnOnce()> WinStop<F> {
             shell,
             close_console: Some(close_console),
             daemon: unsafe { GetCurrentProcessId() },
+            host: None,
+            crashed: false,
             opened: HashMap::new(),
         }
     }
+}
 
+impl WinStop<fn()> {
+    /// The stop of a pane whose daemon (`daemon`, now gone) crashed or was
+    /// ended, run by the pane reaper: no console left to close, and `host`
+    /// is the pane's console host as read at its spawn.
+    #[allow(dead_code)] // used by wmux-native's pane reaper, which shares this file
+    pub(crate) fn crashed(
+        job: std::sync::Arc<RawJob>,
+        shell: Handle,
+        daemon: u32,
+        host: Option<u32>,
+    ) -> Self {
+        WinStop {
+            job,
+            shell,
+            close_console: Some(|| {}),
+            daemon,
+            host,
+            crashed: true,
+            opened: HashMap::new(),
+        }
+    }
+}
+
+impl<F: FnOnce()> WinStop<F> {
     fn console_of(
         &self,
         process: &Process,
@@ -341,10 +379,13 @@ impl<F: FnOnce()> WinStop<F> {
         if host == 0 {
             return Some(Console::Detached);
         }
-        // A pseudoconsole's host is started by the daemon itself. A process
-        // attached to another pane's console is not in this pane's job.
+        // The pane's pseudoconsole (is_pane_host). A process attached to
+        // another pane's console is not in this pane's job.
+        if is_pane_host(host, None, self.daemon, self.host) {
+            return Some(Console::Pane);
+        }
         let host_process = Process::open(host, PROCESS_QUERY_LIMITED_INFORMATION)?;
-        if host_process.parent()? == self.daemon {
+        if is_pane_host(host, Some(host_process.parent()?), self.daemon, self.host) {
             return Some(Console::Pane);
         }
         // A host outside the pane's job: the console was handed to a terminal.
@@ -381,6 +422,16 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
         let pids = job_pids(self.job.handle())?;
         let set: HashSet<u32> = pids.iter().copied().collect();
         let windows = windows();
+        if windows.is_none() {
+            // Every member's window fact is then unknown, so every one is kept.
+            static REPORTED: AtomicBool = AtomicBool::new(false);
+            if !REPORTED.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "[pane-stop] the window list could not be read (error {}); a stop keeps every member",
+                    unsafe { GetLastError() }
+                );
+            }
+        }
         let visible: Option<HashSet<u32>> = windows
             .as_ref()
             .map(|w| w.iter().filter(|w| w.visible).map(|w| w.pid).collect());
@@ -425,6 +476,9 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
     }
 
     fn wait_exit(&mut self, members: &[(u32, u64)], grace: Duration) {
+        if self.crashed {
+            return;
+        }
         let deadline = Instant::now() + grace;
         loop {
             let waiting = members.iter().any(|(pid, created)| {
@@ -548,6 +602,16 @@ impl RawJob {
 
     pub(crate) fn handle(&self) -> Handle {
         self.0
+    }
+
+    /// Own `job`, a job handle this process was given (the pane reaper's
+    /// copy), closing it on drop.
+    ///
+    /// # Safety
+    /// `job` must be an open job handle that nothing else closes.
+    #[allow(dead_code)] // used by wmux-native's pane reaper, which shares this file
+    pub(crate) unsafe fn adopt(job: Handle) -> RawJob {
+        RawJob(job)
     }
 }
 

@@ -1,6 +1,8 @@
 //! The daemon's side of `wmux-native pane-reaper` (#3776): starts the reaper
 //! outside the daemon's jobs and hands it a copy of each pane's job and shell
-//! handles, released when the pane's stop begins.
+//! handles, with the pane's console host and the keep setting, released when
+//! the pane's stop begins. If the daemon crashes or is ended, the reaper stops
+//! each held pane as a close does.
 //!
 //! The reaper is spawned with CREATE_BREAKAWAY_FROM_JOB, so the daemon's own
 //! jobs closing does not end it, and inherits exactly one handle (the read
@@ -25,7 +27,7 @@ use crate::pane_stop_win::RawJob;
 type Handle = *mut c_void;
 
 /// What `wmux-native pane-reaper` is told it speaks (pane_reaper.rs there).
-const PROTOCOL: &str = "1";
+const PROTOCOL: &str = "2";
 const INFINITE: u32 = 0xFFFF_FFFF;
 const HANDLE_FLAG_INHERIT: u32 = 1;
 const STARTF_USESTDHANDLES: u32 = 0x100;
@@ -146,6 +148,8 @@ struct Running {
 struct Held {
     job: Weak<RawJob>,
     shell: OwnedHandle,
+    /// The pane's console host pid read at its spawn; 0 when unknown.
+    host: u32,
 }
 
 #[derive(Default)]
@@ -155,6 +159,8 @@ struct Reaper {
     /// Bumped on every start, so a watcher of a replaced reaper does nothing.
     generation: u64,
     panes: HashMap<u64, Held>,
+    /// The "keep background processes" setting, sent to every reaper.
+    keep: bool,
     disarmed: bool,
     failures: u32,
 }
@@ -196,6 +202,8 @@ pub(crate) fn start(exe: &Path) -> Result<Started, String> {
 /// After a pane spawns: hand its job and shell to the reaper, and keep them
 /// to hand again to a restarted one.
 pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle) {
+    // Read now: after a crash the host is gone, and so is what it named.
+    let host = crate::pane_stop_win::console_host_of(shell).unwrap_or(0);
     let Some(shell) = duplicate(
         shell,
         unsafe { GetCurrentProcess() },
@@ -211,9 +219,10 @@ pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle) {
     let held = Held {
         job: Arc::downgrade(job),
         shell,
+        host,
     };
     if let Some(running) = &mut state.running {
-        send_pane(running, id, job, &held.shell);
+        send_pane(running, id, job, &held);
     }
     state.panes.insert(id, held);
 }
@@ -228,6 +237,18 @@ pub(crate) fn release(id: u64) {
         if let Some(running) = &mut state.running {
             let _ = writeln!(running.input, "release {id}");
         }
+    }
+}
+
+/// The "keep background processes" setting: a crash stop with it on ends
+/// only each pane's shell, as a close does.
+pub(crate) fn set_keep(keep: bool) {
+    let Ok(mut state) = reaper().lock() else {
+        return;
+    };
+    state.keep = keep;
+    if let Some(running) = &mut state.running {
+        let _ = writeln!(running.input, "keep {}", u8::from(keep));
     }
 }
 
@@ -257,10 +278,12 @@ fn launch(state: &mut Reaper) -> Result<(), String> {
     state.generation = generation;
     state.running = Some(running);
     state.panes.retain(|_, held| held.job.strong_count() > 0);
+    let keep = state.keep;
     if let Some(running) = &mut state.running {
+        let _ = writeln!(running.input, "keep {}", u8::from(keep));
         for (id, held) in &state.panes {
             if let Some(job) = held.job.upgrade() {
-                send_pane(running, *id, &job, &held.shell);
+                send_pane(running, *id, &job, held);
             }
         }
     }
@@ -317,12 +340,12 @@ fn watch(process: OwnedHandle, generation: u64) {
     }
 }
 
-fn send_pane(running: &mut Running, id: u64, job: &RawJob, shell: &OwnedHandle) {
+fn send_pane(running: &mut Running, id: u64, job: &RawJob, held: &Held) {
     let target = running.process.as_raw_handle();
     let Some(job) = duplicate(job.handle(), target, JOB_ACCESS, 0) else {
         return;
     };
-    let Some(shell) = duplicate(shell.as_raw_handle(), target, SHELL_ACCESS, 0) else {
+    let Some(shell) = duplicate(held.shell.as_raw_handle(), target, SHELL_ACCESS, 0) else {
         // Never named to the reaper: close its copy of the job from here.
         unsafe {
             DuplicateHandle(
@@ -341,8 +364,8 @@ fn send_pane(running: &mut Running, id: u64, job: &RawJob, shell: &OwnedHandle) 
     // which is handed this pane again.
     let _ = writeln!(
         running.input,
-        "pane {id} {} {}",
-        job as usize, shell as usize
+        "pane {id} {} {} {}",
+        job as usize, shell as usize, held.host
     );
 }
 
@@ -363,7 +386,7 @@ fn duplicate(handle: Handle, target: Handle, access: u32, options: u32) -> Optio
     (ok != 0).then_some(copy)
 }
 
-/// CreateProcessW for `"<exe>" pane-reaper <protocol>`, inheriting only the
+/// CreateProcessW for `"<exe>" pane-reaper <protocol> <daemon pid>`, inheriting only the
 /// read end of a new pipe, outside the daemon's jobs where they allow it.
 fn spawn(exe: &Path) -> Result<Running, String> {
     let mut read: Handle = std::ptr::null_mut();
@@ -442,10 +465,14 @@ fn create(
     breakaway: bool,
 ) -> Result<(ProcessInformation, bool), u32> {
     let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-    let mut command_line: Vec<u16> = format!("\"{}\" pane-reaper {PROTOCOL}", exe.display())
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let mut command_line: Vec<u16> = format!(
+        "\"{}\" pane-reaper {PROTOCOL} {}",
+        exe.display(),
+        std::process::id()
+    )
+    .encode_utf16()
+    .chain([0])
+    .collect();
     let mut startup: StartupInfoExW = unsafe { std::mem::zeroed() };
     startup.startup_info.cb = std::mem::size_of::<StartupInfoExW>() as u32;
     startup.startup_info.flags = STARTF_USESTDHANDLES;
