@@ -30,6 +30,7 @@ import {
   type TaskApprovalPort,
   type WorktaskExec,
   type WorktaskRpcDeps,
+  type NestedAdoptPorts,
 } from '../worktask.rpc';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { RpcRouter } from '../../RpcRouter';
@@ -60,6 +61,7 @@ interface Harness {
   closeTask: ReturnType<typeof vi.fn>;
   createPr: ReturnType<typeof vi.fn>;
   adopt: ReturnType<typeof vi.fn>;
+  adoptNested: ReturnType<typeof vi.fn>;
   gateRun: ReturnType<typeof vi.fn>;
   gateCancel: ReturnType<typeof vi.fn>;
   requestApproval: ReturnType<typeof vi.fn>;
@@ -87,6 +89,9 @@ function harness(opts?: {
   platform?: NodeJS.Platform;
   /** What daemon.listSessions answers. */
   sessions?: unknown[];
+  /** #3021 nested adopt reads. Default: the caller is a workspace no task
+   *  started, so nothing reads a real lineage store. */
+  nestedAdopt?: Partial<NestedAdoptPorts>;
 }): Harness {
   const handlers = new Map<string, Handler>();
   const router = { register: (m: string, h: Handler) => handlers.set(m, h) } as unknown as RpcRouter;
@@ -94,6 +99,7 @@ function harness(opts?: {
   const closeTask = vi.fn(async () => ({ ok: true, taskId: TASK.id, archivePending: false }));
   const createPr = vi.fn(async () => ({ ok: true, prUrl: 'https://example.test/pr/1' }));
   const adopt = vi.fn(async () => ({ ok: true, taskId: TASK.id, targetRepo: '/repo', files: ['a.ts'] }));
+  const adoptNested = vi.fn(async () => ({ ok: true, taskId: TASK.id, targetRepo: '/wt/parent', files: ['a.ts'], base: 'b', commit: 'abc1234' }));
   const gateRun = vi.fn(async () => ({
     ok: true,
     status: 'completed',
@@ -144,9 +150,10 @@ function harness(opts?: {
     getWindow: () => null,
     close: { closeTask } as unknown as TaskCloseService,
     pr: { createPr } as unknown as TaskPrService,
-    adopt: { adopt } as unknown as TaskAdoptService,
+    adopt: { adopt, adoptNested } as unknown as TaskAdoptService,
     gate: { run: gateRun, cancel: gateCancel } as unknown as TaskGateRunner,
     fileExists: () => opts?.onDisk !== false,
+    nestedAdopt: { enabled: () => false, ownerOf: () => null, ...opts?.nestedAdopt },
   };
   if (opts?.surfaceCwd !== undefined) {
     const cwd = opts.surfaceCwd;
@@ -166,6 +173,7 @@ function harness(opts?: {
     closeTask,
     createPr,
     adopt,
+    adoptNested,
     gateRun,
     gateCancel,
     exec,
@@ -998,5 +1006,97 @@ describe('a WSL caller pane reads the Windows path of its own directory', () => 
     const h = harness({ platform: 'win32', surfaceCwd: 'D:\\work\\repo' });
     expect(await read(h)).toMatchObject({ ok: true });
     expect(execDirs(h)[0]).toBe('D:\\work\\repo');
+  });
+});
+
+// #3021 PR2b — a task whose owner is itself a fan-out task: its work goes onto
+// that task's branch, and never while another agent there is mid-turn.
+describe('task.adopt — a task started by another task', () => {
+  const PARENT = { id: 'wtask-parent', title: 'parent', status: 'open' as const, branch: 'wtask/parent', worktreePath: '/wt/parent' };
+  const fleet = (panes: Array<{ ptyId: string; agentStatus: string; isAgent?: boolean }>) => () => ({
+    workspaceId: CALLER_WS,
+    ts: Date.now(),
+    panes: panes.map((p) => ({ agentName: 'claude', isActivePane: false, ...p })),
+  }) as never;
+  const nestedPorts = (over: Partial<NestedAdoptPorts> = {}): Partial<NestedAdoptPorts> => ({
+    enabled: () => true,
+    ownerOf: (ws) => (ws === CALLER_WS ? 'ws-root' : null),
+    scopeOf: () => ['src'],
+    rowOf: (id) => (id === TASK.id ? { id, taskWorkspaceId: 'ws-child', ownerWorkspaceId: CALLER_WS, dispatch: { origin: { kind: 'pane' }, baseOid: 'a'.repeat(40) } } : null),
+    rowOfWorkspace: (ws) => (ws === CALLER_WS ? { id: PARENT.id, taskWorkspaceId: CALLER_WS, ownerWorkspaceId: 'ws-root' } : null),
+    fleet: fleet([{ ptyId: 'pty-1', agentStatus: 'running' }, { ptyId: 'pty-2', agentStatus: 'idle' }]),
+    ...over,
+  });
+
+  it('merges onto the parent task\'s worktree with the child\'s recorded base and scope; the caller\'s own running turn does not count', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts() });
+    const res = await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' });
+    expect(res).toMatchObject({ ok: true, targetRepo: '/wt/parent' });
+    expect(h.adopt).not.toHaveBeenCalled();
+    expect(h.adoptNested).toHaveBeenCalledWith({
+      taskId: TASK.id,
+      worktreePath: TASK.worktreePath,
+      parentWorktreePath: PARENT.worktreePath,
+      parentBranch: PARENT.branch,
+      title: TASK.title,
+      baseOid: 'a'.repeat(40),
+      scope: ['src'],
+    });
+  });
+
+  it('is refused while another agent pane in the parent workspace has a turn open, and nothing is merged', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ fleet: fleet([{ ptyId: 'pty-1', agentStatus: 'idle' }, { ptyId: 'pty-2', agentStatus: 'running' }]) }) });
+    const res = await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' });
+    expect(res).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION' } });
+    expect(String((res as { error: { message: string } }).error.message)).toMatch(/in the middle of a turn/);
+    expect(h.adoptNested).not.toHaveBeenCalled();
+    expect(h.adopt).not.toHaveBeenCalled();
+  });
+
+  it('a busy plain shell in the parent workspace does not hold the adopt', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ fleet: fleet([{ ptyId: 'pty-2', agentStatus: 'running', isAgent: false }]) }) });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: true });
+  });
+
+  it('is refused when the panes cannot be read, or the parent\'s own worktree is gone', async () => {
+    const blind = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ fleet: () => null }) });
+    expect(await blind.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
+    const closedParent = harness({ tasks: [TASK, { ...PARENT, status: 'closed' }], nestedAdopt: nestedPorts() });
+    expect(await closedParent.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION' } });
+    for (const h of [blind, closedParent]) {
+      expect(h.adoptNested).not.toHaveBeenCalled();
+      expect(h.adopt).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is refused when the lineage cannot be read, rather than landing in the main checkout', async () => {
+    const h = harness({ nestedAdopt: nestedPorts({ ownerOf: () => { throw new Error('stamps unreadable'); } }) });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION' } });
+    expect(h.adopt).not.toHaveBeenCalled();
+  });
+
+  it('at today\'s settings a task workspace adopts as it always did, and no lineage, ledger or pane state is read', async () => {
+    const read = vi.fn(() => { throw new Error('read at depth 1'); });
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ enabled: () => false, ownerOf: read, rowOf: read, rowOfWorkspace: read, fleet: read, scopeOf: read }) });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: true, targetRepo: '/repo' });
+    expect(read).not.toHaveBeenCalled();
+    expect(h.adoptNested).not.toHaveBeenCalled();
+  });
+
+  it('is refused when the pane state is stale, or the child has no task record to check its scope against', async () => {
+    const stale = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ fleet: () => ({ workspaceId: CALLER_WS, ts: Date.now() - 60_000, panes: [] }) as never }) });
+    expect(await stale.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
+    const noRow = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ rowOf: () => null }) });
+    expect(await noRow.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION' } });
+    for (const h of [stale, noRow]) {
+      expect(h.adoptNested).not.toHaveBeenCalled();
+      expect(h.adopt).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a workspace no task started adopts into the main checkout as before', async () => {
+    const h = harness({ nestedAdopt: nestedPorts({ ownerOf: () => null }) });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: true, targetRepo: '/repo' });
+    expect(h.adoptNested).not.toHaveBeenCalled();
   });
 });

@@ -104,6 +104,30 @@ export function childScopeWithin(parent: readonly string[], child: readonly stri
 }
 
 /**
+ * The changed files a nested task's adopt finds outside its stored scope
+ * (#3021). Files are literal repo-relative paths as git names them, never
+ * patterns, so `app/[id]/page.tsx` is just a path. A file is inside when it
+ * equals an entry or lies under the directory an entry owns, compared
+ * case-exactly. A pattern entry admits what lies under its fixed directory
+ * part: the scope is cooperative, and the fan-out start already checked it.
+ * An empty scope, or one holding `.`, admits everything. Pure.
+ */
+export function filesOutsideScope(scope: readonly string[], files: readonly string[]): string[] {
+  const entries: string[] = [];
+  for (const raw of scope) {
+    const n = normalizeScopeEntry(raw);
+    if ('error' in n) continue;
+    entries.push(n.scope);
+  }
+  if (entries.length === 0 || entries.includes('.') || entries.includes('**')) return [];
+  const owned = entries.map((e) => ownedDir(e, false) ?? fixedPrefix(e, false));
+  return files.filter((file) => {
+    const segs = file.split('/');
+    return !entries.some((e, i) => e === file || isPrefix(owned[i], segs));
+  });
+}
+
+/**
  * Conservative overlap test: two scopes overlap when one fixed prefix is equal
  * to or an ancestor of the other. Real glob intersection is not decided —
  * `src/*.ts` and `src/*.md` count as overlapping — so a false "overlap" is

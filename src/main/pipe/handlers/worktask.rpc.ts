@@ -71,6 +71,13 @@ import type { TaskCloseService } from '../../worktask/TaskCloseService';
 import type { TaskPrService } from '../../worktask/TaskPrService';
 import type { TaskAdoptService } from '../../worktask/TaskAdoptService';
 import type { TaskGateRunner } from '../../worktask/TaskGateRunner';
+import { getFanOutGuards } from '../../worktask/fanoutGuards';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
+import { DEFAULT_MAX_SNAPSHOT_AGE_MS, isOutstandingWorkerPane } from '../../deck/stopGate';
+import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
+import type { FleetSnapshot } from '../../../shared/workspaceMirror';
+import type { LedgerEntry } from '../../../shared/ledger';
 
 const execFileAsync = promisify(execFile);
 
@@ -216,7 +223,37 @@ export interface WorktaskRpcDeps {
   callerCwd?: (workspaceId: string, senderPtyId: string) => Promise<string | { error: string }>;
   /** Injected for tests; defaults to process.platform. */
   platform?: NodeJS.Platform;
+  /** Injected for tests; defaults to the hosted lineage, ledger and
+   *  workspace mirror (#3021 nested adopt). */
+  nestedAdopt?: Partial<NestedAdoptPorts>;
 }
+
+/** What a nested task's adopt reads (#3021). */
+export interface NestedAdoptPorts {
+  /** Whether tasks may nest at all. Default: the effective depth is above 1;
+   *  until then nothing is read and every adopt goes where it always did. */
+  enabled: () => boolean;
+  /** The workspace that started this task workspace, or null for a
+   *  workspace no task started. Throws when the lineage cannot be read. */
+  ownerOf: (workspaceId: string) => string | null;
+  /** A task workspace's stored write scope ([] = unrestricted). */
+  scopeOf: (workspaceId: string) => readonly string[];
+  /** The ledger row of a task id. */
+  rowOf: (taskId: string) => Pick<LedgerEntry, 'id' | 'taskWorkspaceId' | 'ownerWorkspaceId' | 'dispatch'> | null;
+  /** The ledger row whose task runs in this workspace. */
+  rowOfWorkspace: (workspaceId: string) => Pick<LedgerEntry, 'id' | 'taskWorkspaceId' | 'ownerWorkspaceId' | 'dispatch'> | null;
+  /** The workspace's panes and their agents' state, as last pushed. */
+  fleet: (workspaceId: string) => FleetSnapshot | null;
+}
+
+const defaultNestedAdoptPorts: NestedAdoptPorts = {
+  enabled: () => effectiveFanoutDepth() > 1,
+  ownerOf: (ws) => getFanOutGuards().fanoutOwnerOf(ws),
+  scopeOf: (ws) => getFanOutGuards().lineageFieldsOf(ws)?.files ?? [],
+  rowOf: (id) => getTaskLedger().get(id),
+  rowOfWorkspace: (ws) => getTaskLedger().list({}).find((e) => e.taskWorkspaceId === ws) ?? null,
+  fleet: (ws) => getWorkspaceMirror().getFleetSnapshot(ws),
+};
 
 /** Projection task, minimal shape (task.mission.list). */
 interface ProjectionTask {
@@ -346,6 +383,73 @@ async function resolveOwnedTask(
     };
   }
   return { workspaceId: caller.workspaceId, task };
+}
+
+/**
+ * A nested task's adopt (#3021), or null when the caller is a workspace no
+ * task started (the adopt lands in the main checkout as it always has).
+ *
+ * The caller is the parent task's workspace. Its work goes onto its own
+ * worktree's branch, so the adopt is refused while another agent pane in that
+ * workspace has a turn open: the merge would land under work in progress.
+ * The caller's own pane is not counted, since it is the one asking.
+ */
+async function nestedAdoptPlan(
+  deps: WorktaskRpcDeps,
+  callerWorkspaceId: string,
+  taskId: string,
+  senderPtyId: string,
+): Promise<{ parentWorktreePath: string; parentBranch: string; baseOid?: string; scope: readonly string[] } | { code: string; message: string } | null> {
+  const ports: NestedAdoptPorts = { ...defaultNestedAdoptPorts, ...deps.nestedAdopt };
+  if (!ports.enabled()) return null;
+  let parentOwner: string | null;
+  try {
+    parentOwner = ports.ownerOf(callerWorkspaceId);
+  } catch (err) {
+    return { code: 'FAILED_PRECONDITION', message: `task.adopt could not read the fan-out lineage, so it is not known whether this workspace is itself a fan-out task (${(err as Error).message})` };
+  }
+  if (parentOwner === null) return null;
+
+  // The parent: the task this workspace runs, listed by the workspace that started it.
+  const parentRow = ports.rowOfWorkspace(callerWorkspaceId);
+  if (!parentRow) {
+    return { code: 'FAILED_PRECONDITION', message: 'this workspace is a fan-out task, but its own task record could not be found, so there is no branch to adopt onto' };
+  }
+  const listed = await listMissions(deps.daemon, parentRow.ownerWorkspaceId);
+  if (!('tasks' in listed)) return listed;
+  const parent = listed.tasks.find((t) => t.id === parentRow.id);
+  const fileExists = deps.fileExists ?? fs.existsSync;
+  if (!parent || parent.status !== 'open' || parent.detachedAt !== undefined || !parent.worktreePath || !parent.branch || !fileExists(parent.worktreePath)) {
+    return { code: 'FAILED_PRECONDITION', message: 'this workspace is a fan-out task whose own worktree is closed or missing, so there is no branch to adopt onto' };
+  }
+
+  // Mid-turn: another agent pane of this workspace is still working.
+  const snapshot = ports.fleet(callerWorkspaceId);
+  if (!snapshot || Date.now() - snapshot.ts > DEFAULT_MAX_SNAPSHOT_AGE_MS) {
+    return { code: 'UNAVAILABLE', message: 'task.adopt could not read which panes of this workspace are busy right now, so it cannot rule out merging under work in progress; try again in a moment' };
+  }
+  const busy = snapshot.panes.filter((p) => p.ptyId !== senderPtyId && isOutstandingWorkerPane(p));
+  if (busy.length > 0) {
+    return {
+      code: 'FAILED_PRECONDITION',
+      message: `another agent in this workspace (${busy.map((p) => p.agentName ?? p.ptyId).join(', ')}) is in the middle of a turn, and the adopt would merge onto the branch it is working on: wait until it finishes, then adopt again`,
+    };
+  }
+
+  // The child's record carries its base and names the workspace its scope is
+  // stored for; without it the scope cannot be checked, so nothing is merged.
+  const childRow = ports.rowOf(taskId);
+  if (!childRow) {
+    return { code: 'FAILED_PRECONDITION', message: `task '${taskId}' has no task record, so the scope it was started with cannot be checked; nothing was adopted` };
+  }
+  const baseOid = childRow.dispatch?.baseOid;
+  let scope: readonly string[];
+  try {
+    scope = ports.scopeOf(childRow.taskWorkspaceId);
+  } catch (err) {
+    return { code: 'FAILED_PRECONDITION', message: `task.adopt could not read this task's stored scope (${(err as Error).message})` };
+  }
+  return { parentWorktreePath: parent.worktreePath, parentBranch: parent.branch, ...(baseOid ? { baseOid } : {}), scope };
 }
 
 /** Repo root + repoHash for a task worktree. Same derivation (and same hash
@@ -783,6 +887,21 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     const rawCommit = params['commit'];
     if (rawCommit !== undefined && typeof rawCommit !== 'boolean') {
       return deny('INVALID_ARGUMENT', 'commit must be a boolean');
+    }
+    // A task whose owner is itself a fan-out task: its work goes onto that
+    // task's branch, never into the main checkout (#3021).
+    const nested = await nestedAdoptPlan(deps, owned.workspaceId, task.id, ctx?.commanderWorkspace ? '' : typeof params['senderPtyId'] === 'string' ? params['senderPtyId'].trim() : '');
+    if (nested) {
+      if ('code' in nested) return deny(nested.code, nested.message);
+      return deps.adopt.adoptNested({
+        taskId: task.id,
+        worktreePath: task.worktreePath,
+        parentWorktreePath: nested.parentWorktreePath,
+        parentBranch: nested.parentBranch,
+        title: task.title,
+        ...(nested.baseOid ? { baseOid: nested.baseOid } : {}),
+        scope: nested.scope,
+      });
     }
     // The title comes from the SERVER's projection row, never from params — the
     // commit subject names what the daemon believes this task is.

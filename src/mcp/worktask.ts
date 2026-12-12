@@ -61,6 +61,7 @@ const ADOPT_REFUSAL: RefusalCopy = {
     needs_rebase: 'the two share no commit; rebase the task branch onto the parent, then adopt again',
     empty: 'the task produced no changes; read its mission channel before closing it',
     secret: 'the task added a secret file or key; remove it from the task branch (or add it to .gitignore), then adopt again',
+    scope: 'the task changed files outside the scope it was started with; have it revert those, then adopt again',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_adopt again',
 };
@@ -209,7 +210,8 @@ export function registerWorktaskTools(server: McpServer, deps: WorktaskToolDeps)
       'The patch is taken against the merge base the two share (never the parent\'s HEAD, which would turn the parent\'s own newer commits into deletions) and covers committed and uncommitted work alike; no shared commit answers { reason: "needs_rebase" }. ' +
       'It is validated before anything is written, and a patch that will not apply answers { reason: "conflict", files } with the parent left untouched. ' +
       'By default what lands is STAGED and never committed — review it (git diff --cached) and commit it yourself. ' +
-      'Adopting several tasks in sequence needs commit: true, otherwise the second adopt is refused dirty-target by the first one\'s staged changes. Nothing is ever pushed.',
+      'Adopting several tasks in sequence needs commit: true, otherwise the second adopt is refused dirty-target by the first one\'s staged changes. Nothing is ever pushed. ' +
+      'Called from a task workspace on a task it started, the work is merged onto that task workspace\'s own branch as a merge commit instead, and refused while another agent there is mid-turn or it changed files outside its scope ({ reason: "scope" }).',
     {
       task_id: TASK_ID,
       commit: z
