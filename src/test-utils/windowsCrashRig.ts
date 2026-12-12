@@ -1,0 +1,81 @@
+// Pieces for Windows tests that end the daemon abruptly (#3776): a GUI-subsystem
+// program of our own, a fake daemon with a real ConPTY in a kill-on-close job
+// (fakePaneDaemon.cjs), and the process facts the tests check. Windows only.
+//
+// The GUI program is built here, not taken from the system: notepad.exe on
+// Windows 11 is a packaged app whose window can live in a process outside the
+// job that started it.
+
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { waitFor } from './waitFor';
+
+/** How long every process a rig starts lives at most, so a leaked one on CI ends by itself. */
+export const RIG_SELF_EXIT_MS = 120_000;
+
+function powershell(script: string): string {
+  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
+}
+
+/**
+ * Compile a GUI-subsystem exe (PE Subsystem 2) into dir. It shows no window and
+ * exits after the milliseconds given as its first argument.
+ */
+export function buildGuiStub(dir: string): string {
+  const exe = path.join(dir, 'wmux-gui-stub.exe');
+  const source = 'public static class GuiStub { public static void Main(string[] a) { System.Threading.Thread.Sleep(int.Parse(a[0])); } }';
+  powershell(`Add-Type -OutputType WindowsApplication -OutputAssembly '${exe}' -TypeDefinition '${source}'`);
+  return exe;
+}
+
+/** The PE Subsystem field of an image: 2 is GUI, 3 is console. */
+export function peSubsystem(exe: string): number {
+  const head = fs.readFileSync(exe).subarray(0, 4096);
+  const pe = head.readUInt32LE(0x3c);
+  // Signature (4) + COFF header (20) + Subsystem's offset in the optional header (68).
+  return head.readUInt16LE(pe + 4 + 20 + 68);
+}
+
+export function isAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** The console hosts (conhost.exe, OpenConsole.exe) whose parent is pid. */
+export function consoleHostsOf(pid: number): number[] {
+  const out = powershell(
+    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.Name -in 'conhost.exe','OpenConsole.exe' } | ForEach-Object { $_.ProcessId }`,
+  );
+  return out.split(/\s+/).filter(Boolean).map(Number);
+}
+
+export interface FakeDaemon {
+  daemon: number;
+  shell: number;
+  /** "joined", or the error code that kept the fake daemon out of its job. */
+  job: string | number;
+  /** TerminateProcess on the fake daemon: a crash, or a force-stop. */
+  crash(): void;
+}
+
+/**
+ * Start fakePaneDaemon.cjs with one pane running command. Detached, so it is
+ * not in node's own kill-on-close job, which would end it with the test
+ * runner and nest its job under that one.
+ */
+export async function startFakeDaemon(command: string, args: string[], record: (pid: number) => void): Promise<FakeDaemon> {
+  const script = path.join(__dirname, 'fakePaneDaemon.cjs');
+  const child = spawn(process.execPath, [script, String(RIG_SELF_EXIT_MS), command, ...args], {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
+  });
+  if (child.pid) record(child.pid);
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (text: string) => { out += text; });
+  await waitFor(() => out.includes('\n'), 15_000, 'the fake daemon reports its pane');
+  const line = JSON.parse(out.slice(0, out.indexOf('\n'))) as { daemon: number; shell: number; job: string | number };
+  record(line.shell);
+  return { ...line, crash: () => child.kill() };
+}
