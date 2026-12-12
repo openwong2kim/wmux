@@ -4427,10 +4427,12 @@ not the desktop fields.
   sessions, e.g. its `panes[].agentStatus`) should light the pane group it
   sits under, the way it counts in the owner's `taskSummary.needYou`, so a
   folded pane group still shows it.
-- `parentTaskWorkspaceId`, `depth` — present together, only on a task that
-  another fan-out task started (the desktop nests it under that task's row,
-  one level further in), and only when that parent task's row is in this same
-  reply. `parentTaskWorkspaceId` equals `ownerWorkspaceId` and names a task
+- `parentTaskWorkspaceId`, `depth` — present together, only on a row the
+  desktop nests under a task's row, one level further in, and only when that
+  task's row is in this same reply. That is a task another fan-out task
+  started, and also, at any fan-out depth setting, an agent started from Quick
+  Launch's "current checkout" while a task workspace was picked: it nests under
+  that task's row. `parentTaskWorkspaceId` equals `ownerWorkspaceId` and names a task
   row; `depth` is the task's level under its top-level workspace (2 for a task
   of a task, 3 below that, at most 8). Such a task is never `nested`, carries
   no `nestedUnder` and counts in no `taskSummary`: draw it under the
