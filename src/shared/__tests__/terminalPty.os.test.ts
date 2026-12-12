@@ -760,11 +760,28 @@ describe('RustPty output coalescing (pumps while output streams)', () => {
     await step(2);
     native.arrive('k'); await step();
     expect(got).toEqual(['a', 'b', 'k']);
-    // Past COALESCE_MS from the input, a small read delays again.
-    await step(10);
+    // Past the echo window (50 ms) from the input, a small read delays again.
+    await step(50);
     native.arrive('c'); await step();
     native.arrive('d'); await step();
     expect(got).toEqual(['a', 'b', 'k', 'c']);
+  });
+
+  it('an echo that comes back after stream reads, past COALESCE_MS from the input, is still read at once', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await step(10);
+    native.arrive('a'); await step();
+    // The write's own pump reads stream output, and more stream output follows on the timer.
+    native.arrive('s1'); pty.write('k'); await step();
+    expect(got).toEqual(['a', 's1']);
+    await step(2); native.arrive('s2'); await step(2); native.arrive('s3'); await step(2);
+    expect(got).toEqual(['a', 's1', 's2', 's3']);
+    // The echo returns 7 ms after the input, 1 ms after a stream read (ConPTY's round trip
+    // is longer still): it is read at once, with no timer run.
+    await step(1); native.readChunk.mockClear();
+    native.arrive('k'); await step();
+    expect(got).toEqual(['a', 's1', 's2', 's3', 'k']); expect(native.readChunk).toHaveBeenCalledOnce();
   });
 
   it('an input write runs a pending delayed pump at once, so the echo is not delayed', async () => {
