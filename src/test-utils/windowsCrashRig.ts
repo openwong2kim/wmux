@@ -55,6 +55,8 @@ export function parentOf(pid: number): { ppid: number; name: string } | null {
 export interface FakeDaemon {
   daemon: number;
   shell: number;
+  /** Whether the pane shell is in the fake daemon's job; null when unreadable. */
+  shellInDaemonJob: boolean | null;
   /** "joined", or the error code that kept the fake daemon out of its job. */
   job: string | number;
   /** The pane's console host: read right after the spawn, and after up to 2 s. */

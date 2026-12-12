@@ -89,7 +89,11 @@ impl Drop for Worker {
 #[napi(catch_unwind)]
 pub fn set_pane_close_keep(keep: bool) {
     #[cfg(windows)]
-    crate::pane_stop_win::set_keep(keep);
+    {
+        crate::pane_stop_win::set_keep(keep);
+        // A crash stop follows the same setting (#3776).
+        crate::pane_reaper_win::set_keep(keep);
+    }
     #[cfg(not(windows))]
     let _ = keep;
 }

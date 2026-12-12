@@ -6,7 +6,7 @@
 // process's child.
 //
 // Usage: node fakePaneDaemon.cjs <selfExitMs> <reaperExe|-> <command> [args...]
-// Prints one JSON line: { daemon, shell, job, hostAtSpawn, host, reaper }.
+// Prints one JSON line: { daemon, shell, shellInDaemonJob, job, hostAtSpawn, host, reaper }.
 // job is "joined" or the error code that refused it; host is the pane's
 // console host pid (hostAtSpawn read at once, host after up to 2 s); reaper
 // is null or { pid, brokeAway, inDaemonJob, inAnyJob }.
@@ -96,7 +96,8 @@ const hostAtSpawn = consoleHost(transport.pid);
     await new Promise((resolve) => setTimeout(resolve, 100));
     host = consoleHost(transport.pid);
   }
-  process.stdout.write(`${JSON.stringify({ daemon: process.pid, shell: transport.pid, job: joined, hostAtSpawn, host, reaper })}\n`);
+  const shellInDaemonJob = inJob(transport.pid, job);
+  process.stdout.write(`${JSON.stringify({ daemon: process.pid, shell: transport.pid, shellInDaemonJob, job: joined, hostAtSpawn, host, reaper })}\n`);
 })();
 
 let input = '';

@@ -39,6 +39,19 @@ mod js;
 mod mcp_shim;
 mod os_random;
 mod pane_reaper;
+// The Windows pane stop (#3768) the reaper runs after a crash, shared with
+// the terminal core by path: this crate has no dependencies. Its daemon-side
+// parts go unused here. Formatted with the core's own settings.
+#[cfg(windows)]
+#[allow(dead_code)]
+#[rustfmt::skip]
+#[path = "../../wmux-term/src/pane_stop_plan.rs"]
+mod pane_stop_plan;
+#[cfg(windows)]
+#[allow(dead_code, clashing_extern_declarations)] // its job class is u32, mcp_shim's i32: one ABI
+#[rustfmt::skip]
+#[path = "../../wmux-term/src/pane_stop_win.rs"]
+mod pane_stop_win;
 mod paths;
 mod rpc;
 mod sha1;

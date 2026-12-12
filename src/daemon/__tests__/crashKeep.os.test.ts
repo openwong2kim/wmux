@@ -2,9 +2,10 @@
 // job opens a real ConPTY pane through the built core
 // (WMUX_TERMINAL_CORE_MODULE, as on CI), and the pane starts a GUI program of
 // our own and a detached windowless one. The fake daemon is then ended
-// abruptly, with and without the pane reaper (wmux-native, named by
-// WMUX_NATIVE_HOOKS_BIN as in the native-hooks workflow). Windows only;
-// skipped where the core or the binary is not built.
+// abruptly: without the pane reaper the pane's job ends everything; with it
+// (wmux-native, named by WMUX_NATIVE_HOOKS_BIN as in the native-hooks
+// workflow) the pane is stopped as a close stops it. Windows only; skipped
+// where the core or the binary is not built.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,13 +69,14 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
     expect(isAlive(d.host ?? 0)).toBe(true);
     d.crash();
     await waitFor(() => ![d.daemon, d.shell, bg, d.host ?? 0].some(isAlive), 10_000, 'the job ends the pane with the fake daemon');
-    // Today's behaviour (#3776): the GUI program ends too.
-    await waitFor(() => !isAlive(gui), 10_000, 'today the GUI program ends with the fake daemon');
+    // Without the reaper nothing holds the pane's job: the GUI program ends too.
+    await waitFor(() => !isAlive(gui), 10_000, 'without a reaper the GUI program ends with the fake daemon');
   }, 60_000);
 
   describe.skipIf(!reaperExe)('with the pane reaper', () => {
-    it('starts it outside the daemon job', async () => {
+    it('starts it, and the pane shell, outside the daemon job', async () => {
       const { d } = await startPane({ reaperExe });
+      expect(d.shellInDaemonJob).toBe(false);
       // A job above the daemon (the runner's, a desktop session's) may take it back; only the daemon's own matters.
       console.info(`[crash-rig] reaper ${JSON.stringify(d.reaper)}`);
       expect(d.reaper?.brokeAway).toBe(true);
@@ -82,11 +84,13 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
       expect(isAlive(d.reaper?.pid ?? 0)).toBe(true);
     }, 60_000);
 
-    it('a crash still ends what the pane started, and the reaper exits', async () => {
+    it('a crash keeps the GUI program, stops the shell and the windowless program, and the reaper exits', async () => {
       const { d, gui, bg } = await startPane({ reaperExe });
       d.crash();
-      await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 10_000, 'the reaper exits once its input ends');
-      await waitFor(() => ![d.shell, bg, gui].some(isAlive), 10_000, 'the pane job ends with its last handle');
+      await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
+      await waitFor(() => ![d.shell, bg].some(isAlive), 10_000, 'the shell and the windowless program are stopped');
+      await deliberateSleep(1_000, 'a job closed with its limit set would have ended the GUI program by now');
+      expect(isAlive(gui)).toBe(true);
     }, 60_000);
 
     it('after a disarm, a crash keeps what the pane started and the reaper exits', async () => {
