@@ -20,7 +20,7 @@
 //     renderer in a single parse.
 //   - Visible pane the user is not working in (capped: not focused, pointed
 //     at, selected in or typed into) → enqueue; every capped pane is handed
-//     over together on one clock-aligned tick (20 Hz by default), so their
+//     over together on one clock-aligned tick (15 Hz by default), so their
 //     repaints share a frame. A completed terminal query still goes over in
 //     the next task.
 //   - Hidden pane → enqueue; drained in the background cadence.
@@ -213,8 +213,10 @@ const STREAMING_PEER_WINDOW_MS = 250;
 // typing in, pointing at or selecting in hand their output to xterm only on
 // this one clock-aligned tick, all in the same task, so their repaints share
 // a frame and the window swaps at most this often on their account. The pane
-// the user works in keeps the paths above.
-const DEFAULT_UNFOCUSED_REDRAW_CAP_HZ = 20;
+// the user works in keeps the paths above. 15 Hz: measured against 20 and 30
+// Hz with a build log streaming in an unfocused pane (47 swaps/s uncapped;
+// 16 / 22 / 31 at 15 / 20 / 30 Hz), 20 Hz kept under 80% of 15 Hz's CPU win.
+const DEFAULT_UNFOCUSED_REDRAW_CAP_HZ = 15;
 let unfocusedRedrawCapMs = 1000 / DEFAULT_UNFOCUSED_REDRAW_CAP_HZ;
 /** A pane typed into this recently is never capped, whatever its focus says:
  *  echo, IME composition and input-driven redraws must not wait on the tick. */

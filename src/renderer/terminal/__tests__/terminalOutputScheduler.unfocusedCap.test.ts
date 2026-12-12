@@ -15,7 +15,9 @@ import {
 } from '../terminalOutputScheduler';
 import { revealBacklogChars } from '../revealCatchup';
 
-const TICK = 50; // 20 Hz default
+// The timing cases run at 20 Hz (a whole-millisecond tick); the default
+// (15 Hz) is checked on its own below.
+const TICK = 50;
 
 function makeTerminal(): SchedulableTerminal & { writes: Array<{ at: number; data: string }> } {
   const t = {
@@ -33,6 +35,7 @@ describe('the unfocused redraw cap', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: 0, toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
     __resetTerminalOutputSchedulerForTests();
+    __setUnfocusedRedrawCapHzForTests(20);
   });
   afterEach(() => {
     __resetTerminalOutputSchedulerForTests();
@@ -208,7 +211,7 @@ describe('the unfocused redraw cap', () => {
     expect(isTerminalOutputCapped(a)).toBe(true);
   });
 
-  it('takes its rate from the test setter, and null restores 20 Hz', () => {
+  it('takes its rate from the test setter, and null restores the 15 Hz default', () => {
     const a = makeTerminal();
     __setUnfocusedRedrawCapHzForTests(10);
     vi.advanceTimersByTime(5);
@@ -221,8 +224,12 @@ describe('the unfocused redraw cap', () => {
     __setUnfocusedRedrawCapHzForTests(null);
     vi.advanceTimersByTime(5);
     writeTerminalOutput(a, 'default', capped);
-    vi.advanceTimersByTime(TICK);
-    expect(a.writes.at(-1)).toEqual({ at: 150, data: 'default' });
+    // The default is 15 Hz: the hand-off lands on a clock-aligned 66.7 ms tick.
+    vi.advanceTimersByTime(70);
+    const last = a.writes.at(-1)!;
+    expect(last.data).toBe('default');
+    const phase = last.at % (1000 / 15);
+    expect(Math.min(phase, 1000 / 15 - phase)).toBeLessThan(1);
     expect(() => __setUnfocusedRedrawCapHzForTests(0)).toThrow();
   });
 
