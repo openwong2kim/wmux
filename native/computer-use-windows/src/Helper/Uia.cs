@@ -398,6 +398,69 @@ internal static unsafe class Uia
         }
     }
 
+    /// <summary>
+    /// Whether a click at the screen point (physical pixels) lands on `el` or
+    /// inside it, by the page's own approximate hit test (Core
+    /// Background.HitPathReaches) over the raw view, from the outermost
+    /// Document above the element. It reads only the accessibility tree, so
+    /// it works on a window other windows cover, where UIA ElementFromPoint
+    /// would find the covering window. Null when there is no Document above
+    /// the element or a read failed: that proves nothing.
+    /// </summary>
+    public static bool? PageHitReaches(IUIAutomationElement* el, double x, double y)
+    {
+        var owned = new List<nint>();
+        try
+        {
+            nint target = (nint)el;
+            nint root = 0;
+            el->AddRef();
+            nint current = target;
+            owned.Add(current);
+            for (int depth = 0; depth < 64; depth++)
+            {
+                var e = (IUIAutomationElement*)current;
+                if ((int)e->CurrentControlType == DocumentControlType) root = current;
+                var parent = RawWalker->GetParentElement(e);
+                if (parent == null) break;
+                current = (nint)parent;
+                owned.Add(current);
+            }
+            if (root == 0) return null;
+            bool? Contains(nint n)
+            {
+                var r = ((IUIAutomationElement*)n)->CurrentBoundingRectangle;
+                return r.right > r.left && r.bottom > r.top && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+            }
+            if (Contains(root) != true) return false;
+            IReadOnlyList<nint>? Children(nint n)
+            {
+                var kids = new List<nint>();
+                var child = RawWalker->GetFirstChildElement((IUIAutomationElement*)n);
+                while (child != null && kids.Count < 2000)
+                {
+                    owned.Add((nint)child);
+                    kids.Add((nint)child);
+                    child = RawWalker->GetNextSiblingElement(child);
+                }
+                if (child == null) return kids;
+                // Cut short: the last children, looked at first, are missing.
+                Release((nint)child);
+                return null;
+            }
+            bool? Same(nint a, nint b) => Automation->CompareElements((IUIAutomationElement*)a, (IUIAutomationElement*)b).Value != 0;
+            return Background.HitPathReaches(root, target, Children, Contains, Same);
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return null;
+        }
+        finally
+        {
+            foreach (var p in owned) Release(p);
+        }
+    }
+
     // MARK: Errors
 
     /// <summary>The call certainly did nothing: the pattern or operation is not available.</summary>

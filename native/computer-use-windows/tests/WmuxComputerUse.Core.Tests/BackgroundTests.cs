@@ -802,6 +802,73 @@ public class BackgroundTests
         Assert.Equal(first, Background.DefaultActionFirst(refuseForeground, targetInFront));
     }
 
+    // A posted click stands in for a raising pattern call, or for a page
+    // Chromium detached from its fully covered window, only on a Chromium
+    // window under refuse that is not in front, and only when nothing went out.
+    [Theory]
+    [InlineData(PatternRefusal.NeedsForeground, true, false, true, false, true)]
+    [InlineData(PatternRefusal.DetachedFromWindow, true, false, true, false, true)]
+    [InlineData(PatternRefusal.Other, true, false, true, false, false)]
+    [InlineData(PatternRefusal.NeedsForeground, false, false, true, false, false)]
+    [InlineData(PatternRefusal.DetachedFromWindow, true, true, true, false, false)]
+    [InlineData(PatternRefusal.NeedsForeground, true, false, false, false, false)]
+    [InlineData(PatternRefusal.DetachedFromWindow, true, false, true, true, false)]
+    public void PostsInsteadOfAPatternCallOnlyOnACoveredChromiumWindow(PatternRefusal why, bool refuse, bool inFront, bool chromium, bool sent, bool post)
+    {
+        Assert.Equal(post, Background.PostInsteadOfPattern(why, refuse, inFront, chromium, sent));
+    }
+
+    /// <summary>A node of a fake page: a name, whether its frame holds the point, its children in tree order.</summary>
+    private sealed record Node(string Name, bool Contains, params Node[] Kids);
+
+    private static bool? Hit(Node root, string target, int maxNodes = 4000) =>
+        Background.HitPathReaches(root, Find(root, target)!, n => n.Kids, n => n.Contains, (a, b) => ReferenceEquals(a, b), maxNodes);
+
+    private static Node? Find(Node n, string name) =>
+        n.Name == name ? n : n.Kids.Select(k => Find(k, name)).FirstOrDefault(f => f != null);
+
+    [Fact]
+    public void HitPathReachesTheElementAndWhatIsInsideIt()
+    {
+        var page = new Node("doc", true,
+            new Node("header", false),
+            new Node("main", true, new Node("button", true, new Node("label", true))));
+        Assert.True(Hit(page, "button"));
+        Assert.True(Hit(page, "main"));
+    }
+
+    [Fact]
+    public void ALaterSiblingOverTheElementWins()
+    {
+        // A dialog appended to the page covers the button's point.
+        var page = new Node("doc", true,
+            new Node("main", true, new Node("button", true)),
+            new Node("dialog", true, new Node("ok", true)));
+        Assert.False(Hit(page, "button"));
+        Assert.True(Hit(page, "ok"));
+    }
+
+    [Fact]
+    public void APathThatEndsBeforeTheElementIsFalse()
+    {
+        // The element's frame does not hold the point (it moved).
+        var page = new Node("doc", true, new Node("main", true, new Node("button", false)));
+        Assert.False(Hit(page, "button"));
+    }
+
+    [Fact]
+    public void AFailedReadOrTheBudgetProvesNothing()
+    {
+        var page = new Node("doc", true, new Node("a", false), new Node("b", false), new Node("button", true));
+        Assert.Null(Background.HitPathReaches(page, page.Kids[2], n => null, n => n.Contains, (a, b) => ReferenceEquals(a, b)));
+        Assert.Null(Background.HitPathReaches(page, page.Kids[2], n => n.Kids, n => n.Name == "button" ? null : n.Contains, (a, b) => ReferenceEquals(a, b)));
+        Assert.Null(Background.HitPathReaches(page, page.Kids[2], n => n.Kids, n => n.Contains, (a, b) => a.Name == "button" ? null : ReferenceEquals(a, b)));
+        // Children are looked at last first: the button is the first one seen.
+        Assert.True(Hit(page, "button", maxNodes: 1));
+        var later = new Node("doc", true, new Node("button", true), new Node("a", false), new Node("b", false));
+        Assert.Null(Hit(later, "button", maxNodes: 2));
+    }
+
     // Only roles whose default action is a press; a list, tree or data item's
     // default action can be the double click, which opens things.
     [Theory]

@@ -685,6 +685,62 @@ internal static unsafe class Actions
     }
 
     /// <summary>
+    /// Whether an index click whose ladder stopped with `e` goes on as a
+    /// posted click at the element's point (Core
+    /// Background.PostInsteadOfPattern): a Chromium or Electron target not in
+    /// front, under `refuse`, nothing sent yet, the ladder stopped because a
+    /// pattern call would raise the window or because the page is detached
+    /// from its fully covered window, and the page's own hit test at the
+    /// point reaching the element (Uia.PageHitReaches; unknown counts as no).
+    /// It only reads, and any failure counts as no. The posted path makes its
+    /// own receiver checks and answers needs_foreground itself when it
+    /// refuses.
+    /// </summary>
+    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart)
+    {
+        try
+        {
+            if (!Background.PostInsteadOfPattern(RefusalOf(e, target, el), refuse, Focus.InFront(target),
+                    Background.IsChromiumWidget(Win.ClassName(target.Window)), Input.Sent != sentAtStart))
+            {
+                return false;
+            }
+            bool? hit = Uia.PageHitReaches(el, x, y);
+            Wire.Log(hit == true
+                ? $"click: posting at the element's point instead ({e.Code}; the page's hit test finds the element there)"
+                : $"click: not posting instead ({e.Code}; the page's hit test {(hit == false ? "finds another element there" : "could not tell")})");
+            return hit == true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Why the click ladder stopped: needs_foreground, or element_stale for an
+    /// element still of the target process whose accessibility parents reach
+    /// no window at all (Chromium detaches a fully covered window's page). An
+    /// element whose parents reach another window is not this window's.
+    /// </summary>
+    private static PatternRefusal RefusalOf(HelperError e, ControlTarget target, IUIAutomationElement* el)
+    {
+        if (e.Code == "needs_foreground") return PatternRefusal.NeedsForeground;
+        if (e.Code != "element_stale") return PatternRefusal.Other;
+        try
+        {
+            if ((uint)el->CurrentProcessId != target.Pid) return PatternRefusal.Other;
+            var top = Uia.TopWindowOf(el);
+            Wire.Log($"click: element_stale; its accessibility parents reach {(top == HWND.Null ? "no window" : $"a {Win.ClassName(top)} window")}");
+            return top == HWND.Null ? PatternRefusal.DetachedFromWindow : PatternRefusal.Other;
+        }
+        catch (Exception x) when (x is not HelperError)
+        {
+            return PatternRefusal.Other;
+        }
+    }
+
+    /// <summary>
     /// protocol ForegroundMode: `refuse` means background only; where real
     /// input would be needed the action answers needs_foreground instead.
     /// </summary>
@@ -750,6 +806,7 @@ internal static unsafe class Actions
         // and then certainly did not run, so the click goes on another way:
         // that way's own probe starts after the change, so it is said here.
         bool ladderRaised = false;
+        bool postedForPattern = false;
         if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
         {
             bool frontBefore = Focus.InFront(target);
@@ -763,7 +820,16 @@ internal static unsafe class Actions
             }
             catch (HelperError e)
             {
-                throw SayIfCameToFront(e, target, frontBefore);
+                // A covered Chromium window whose page puts this element at
+                // the point: post the click there (below), which leaves the
+                // front and the cursor alone, rather than have main raise the
+                // window for a pattern call, or fail on a fully covered page.
+                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart))
+                {
+                    throw SayIfCameToFront(e, target, frontBefore);
+                }
+                pressed = null;
+                postedForPattern = true;
             }
             if (pressed is { } done)
             {
@@ -780,6 +846,10 @@ internal static unsafe class Actions
             if (AfterBackground("click", posted, refuse, sentAtStart) is { } result)
             {
                 Overlay.Press(marker.Id, x, y);
+                if (postedForPattern && result["delivery"]?.GetValue<string>() == "background" && result["note"] is null)
+                {
+                    result["note"] = "posted a click at the element's point, where the page's own hit test finds the element, instead of an accessibility call that would bring the window to the front";
+                }
                 if (ladderRaised && result["delivery"]?.GetValue<string>() == "background")
                 {
                     result["delivery"] = "foreground";
