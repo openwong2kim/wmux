@@ -77,6 +77,7 @@ import { createDeadInputWatchdog, describeDeclinedKey, readXtermCompositionState
 import { formatModifiers, modifiersOf, sharedModifierPressTracker } from '../terminal/modifierPressTracker';
 import { createStaleMetaNotice, resolveStaleMetaText } from '../terminal/staleMetaKey';
 import { awaitParseBarrier } from '../terminal/parseBarrier';
+import { afterRevealCatchup } from '../terminal/revealCatchup';
 import { STALE_REPLAY_INPUT_MODE_RESETS, STALE_REPLAY_ALIVE_SHELL_RESETS, STALE_REPLAY_DISPLAY_RESETS, staleReplayResetLevel } from '../../shared/terminal/staleReplayModeReset';
 import { installShellPromptModeReset, shellPromptModeResetFor } from '../../shared/terminal/shellPromptModeReset';
 import { holdNewXtermReplies } from '../../shared/terminal/replyParity';
@@ -598,6 +599,10 @@ function hiddenRetentionActive(): boolean {
  *  frames and the raster becomes perceptible. */
 const REVEAL_FLUSH_MAX_CHARS = 256 * 1024;
 
+/** The cursor blink a shown pane gets (there is no setting for it). A pane
+ *  nobody sees gets none; see the blink effect in useTerminal. */
+const CURSOR_BLINK = true;
+
 /** One-shot diagnostic latch: logged at the first data event that arrives for
  *  a HIDDEN pane (the earliest moment the retention decision matters), with
  *  every gate input — the dogfood answer to "why is retention (not) engaging
@@ -1008,6 +1013,12 @@ interface UseTerminalOptions {
   /** Combined visibility flag: true only when the terminal's workspace AND surface tab are both active.
    *  When false the terminal DOM container may be hidden (display:none / zero-size). */
   isVisible?: boolean;
+  /** What the daemon's viewer report (#766) says: `isVisible`, except that a
+   *  rail page over the Workspaces page does not count as hiding the pane. The
+   *  page is a short trip away from a desk that keeps the pane's size, so a
+   *  phone is not handed the PTY geometry (and the desk does not take it back,
+   *  a SIGWINCH each way) on every Fleet visit. Defaults to `isVisible`. */
+  deskVisible?: boolean;
   /** If set, load scrollback content from this file (surfaceId) before connecting PTY data */
   scrollbackFile?: string;
   /** Called once when the first chunk of PTY data is received (useful for hiding restore overlays) */
@@ -1090,6 +1101,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // painted by the visibility effect on the pane's first reveal.
   const coldFrameRevealRef = useRef<{ arm: () => void; paint: () => void } | null>(null);
   const { ptyId, isVisible = true, scrollbackFile, onFirstData, onContextMenu, ownsComposeShortcut = false } = options;
+  const deskVisible = options.deskVisible ?? isVisible;
   const ptyIdRef = useRef(ptyId);
   ptyIdRef.current = ptyId;
   const fixedGeometryRef = useRef<FixedGeometry | null>(options.fixedGeometry ?? null);
@@ -1132,6 +1144,10 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // DOM renderer's cell, which the build is about to replace, so the PTY would
   // get a size the pane never shows. Whatever ends the wait fits and sends.
   const revealHoldRef = useRef<object | null>(null);
+  // Set while a reveal's held output is still draining or parsing (the
+  // visibility effect, revealCatchup.ts): no fit runs meanwhile, since the
+  // held bytes were written for the old width. Its end fits.
+  const revealCatchupRef = useRef<object | null>(null);
   // Set by the main effect: its container-resize fit (runFit) and a reset of
   // its last-sent cache. The hold's release fits through runFit, so the size
   // it sends is the one cached, and resets the cache first: sends dropped
@@ -1626,6 +1642,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     if (holdForAdopt()) return;
     // So does a revealed pane's whose WebGL build is queued: the release fits.
     if (revealHoldRef.current) return;
+    // Or whose held output is still being parsed: the catch-up's end fits.
+    if (revealCatchupRef.current) return;
     // Guard: skip fit entirely when the container is hidden (zero dimensions).
     // Calling fit() on a display:none element produces 0 cols/rows which
     // corrupts the xterm buffer and causes the "infinite copy downward" bug.
@@ -1912,7 +1930,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // later is not repaired by any resize. An engine swap builds at the old
       // terminal's size, so the pty sees no resize.
       ...(fixedGeometryRef.current ? { cols: fixedGeometryRef.current.cols, rows: fixedGeometryRef.current.rows } : carry && carry.cols > 0 ? { cols: carry.cols, rows: carry.rows } : {}),
-      cursorBlink: true,
+      cursorBlink: CURSOR_BLINK && isVisibleRef.current,
       cursorStyle: terminalCursorStyle,
       fontSize: terminalFontSize,
       scrollback: scrollbackLines,
@@ -2720,6 +2738,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         // DOM cell, and leaves xterm at a grid the PTY is not given. The
         // release fits whatever the box is by then.
         if (revealHoldRef.current) return false;
+        // Nor while a reveal's held output is still parsing: it was written
+        // for the old width. The catch-up's end fits.
+        if (revealCatchupRef.current) return false;
 
         if (container.offsetWidth === 0 || container.offsetHeight === 0) return false;
 
@@ -4295,11 +4316,14 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         forceCharSizeMeasure(terminal);
         const held = heldResizeRef.current;
         heldResizeRef.current = null;
-        const dims = proposedSafeDimensions(fitAddon, container);
+        // A reveal still catching up on held output fits at its end: a fit
+        // now would re-wrap the grid under bytes written for the old width.
+        const dims = revealCatchupRef.current ? null : proposedSafeDimensions(fitAddon, container);
         if (!dims) {
-          // Hidden or mid-layout now: fits while the gate was closed recorded
-          // sizes they never sent, so let the next fit send. A reattach's held
-          // stored-size send goes now: it is what unmutes the session (#1847).
+          // Hidden or mid-layout now (or the catch-up above): fits while the
+          // gate was closed recorded sizes they never sent, so let the next
+          // fit send. A reattach's held stored-size send goes now: it is what
+          // unmutes the session (#1847).
           lastSentCols = 0;
           lastSentRows = 0;
           if (held && held.ptyId === ptyId) void sendResize(held.ptyId, held.cols, held.rows);
@@ -5108,6 +5132,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // An adoption's first fit runs once its layout and renderer are in, with
     // the font settings in place by then.
     if (holdForAdopt()) return;
+    // A reveal's held output is still parsing; the catch-up's end fits.
+    if (revealCatchupRef.current) return;
     // #1255: floor gate — a font change re-measures the container; skip
     // sub-floor proposals instead of reflowing the buffer at a broken width.
     if (!proposedSafeDimensions(fitAddonRef.current, container)) {
@@ -5128,10 +5154,26 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // take a hidden one's context. A layout effect: one workspace switch hides
   // some terminals and shows others in the same commit, and every layout
   // effect runs before any passive one, so the reveals below already see the
-  // switch's hidden terminals as hidden.
+  // switch's hidden terminals as hidden. A pane under a rail page counts as
+  // shown here (deskVisible): it keeps its context through the round trip, so
+  // a terminal on the page (Bots, the floating pane) never takes it and the
+  // return needs no renderer rebuild.
   useLayoutEffect(() => {
-    webglContextPool.setShown(webglTokenRef.current, isVisible);
-  }, [isVisible]);
+    webglContextPool.setShown(webglTokenRef.current, deskVisible);
+  }, [deskVisible]);
+
+  // No cursor blink on a pane nobody sees (a background workspace or tab, or
+  // one under a rail page): the blink timer re-renders the cursor row every
+  // 600 ms, a frame and a GPU swap each, for nothing. Written on the edge
+  // only (and on a new terminal), since any option write makes the renderer
+  // re-read its options. An adopted or swapped terminal comes in with the
+  // value its last owner left, so this also puts it right.
+  useEffect(() => {
+    const term = terminalInstance;
+    if (!term) return;
+    const blink = CURSOR_BLINK && isVisible;
+    if (term.options.cursorBlink !== blink) term.options.cursorBlink = blink;
+  }, [terminalInstance, isVisible]);
 
   // Manage WebGL lifecycle based on visibility.
   // Request a WebGL context when visible (GPU-accelerated rendering); a hidden
@@ -5148,6 +5190,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // daemon instead. The stale frame stays up until the resync's reset +
       // replay lands (sub-second), which beats parsing a discarded backlog.
       if (ptyIdRef.current) lastShownAt.set(ptyIdRef.current, Date.now());
+      // Held output handed over below: the fit waits until it is parsed.
+      let catchupTerm: Terminal | null = null;
       if (terminalRef.current) {
         // A pane mounted hidden takes its cold frame now, before a dirty
         // pane's resync starts below; painted after the fit.
@@ -5159,6 +5203,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
           // to keep the main log usable; anything that had retained backlog
           // logs the catch-up size.
           const queued = getQueuedCharCount(terminalRef.current);
+          if (queued > 0) catchupTerm = terminalRef.current;
           // A large backlog is never discarded for a daemon resync here. The
           // resync re-parses the whole ring (up to 8 MB) at the CURRENT width,
           // and history written at another width (a window or font resize)
@@ -5218,6 +5263,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       let showAfterUpgrade: ((settled?: boolean, refit?: boolean) => void) | null = null;
       let revealHold: object | null = null;
       let paintOnRelease = false;
+      const catchup = catchupTerm ? {} : null;
+      if (catchup) revealCatchupRef.current = catchup;
+      let cancelCatchup: (() => void) | null = null;
       // The container-resize fit: it caches what it sends and keeps the #1436
       // order on a shrink. The direct fit only before the main effect has run.
       const fitLikeLayout = (): boolean => {
@@ -5350,7 +5398,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // no guard (unlike ResizeObserver and font/theme paths). The next
       // ResizeObserver tick (after selection is released) handles the
       // deferred resize naturally.
-      const id = requestAnimationFrame(() => {
+      // The repaint, then the fit, once nothing held is left to parse.
+      const fitAfterReveal = (): void => {
         // Issue #166 — repaint BEFORE the selection guard: refresh() does not
         // touch the selection, and a stale pane must repair on view-switch-back
         // even while a selection is live. This matters most on a fast switch
@@ -5370,9 +5419,27 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         fit();
         // A fit that kept the width fires no resize to paint on.
         coldFrameRevealRef.current?.paint();
+      };
+      const id = requestAnimationFrame(() => {
+        // Held output: the catch-up's end repaints and fits, not this frame.
+        if (catchup) return;
+        fitAfterReveal();
       });
+      if (catchup && catchupTerm) {
+        // An engine swap replaces the terminal without re-running this effect
+        // (same ptyId), so the end still clears the flag and fits whichever
+        // terminal the pane has now; otherwise every later fit stays skipped.
+        cancelCatchup = afterRevealCatchup(catchupTerm, () => {
+          if (revealCatchupRef.current !== catchup) return;
+          revealCatchupRef.current = null;
+          fitAfterReveal();
+        });
+      }
       return () => {
         cancelAnimationFrame(id);
+        // Hidden again or unmounted mid-catch-up: no fit for it.
+        cancelCatchup?.();
+        if (catchup && revealCatchupRef.current === catchup) revealCatchupRef.current = null;
         cancelUpgrade?.();
         if (upgradeFitRaf !== null) cancelAnimationFrame(upgradeFitRaf);
         showAfterUpgrade?.();
@@ -5404,7 +5471,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   const prevWindowVisibleRef = useRef(docVisible && windowDisplayed);
   useEffect(() => {
     const { viewerVisible, windowVisible, refit } = decideViewerVisibility({
-      paneVisible: isVisible,
+      paneVisible: deskVisible,
       docVisible,
       windowDisplayed,
       prevWindowVisible: prevWindowVisibleRef.current,
@@ -5422,7 +5489,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // drops the SIGWINCH when the geometry is already ours, so this is free
     // when nothing changed.
     if (refit) fit();
-  }, [ptyId, isVisible, docVisible, windowDisplayed, fit]);
+  }, [ptyId, deskVisible, docVisible, windowDisplayed, fit]);
 
   const getSearchDecorations = useCallback(() => {
     const y = getComputedStyle(document.documentElement).getPropertyValue('--accent-yellow').trim();

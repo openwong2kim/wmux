@@ -1,4 +1,5 @@
 import { terminalRegistry } from '../hooks/useTerminal';
+import { getQueuedCharCount, isTerminalDirty } from '../terminal/terminalOutputScheduler';
 
 type ReadableBuffer = {
   length: number;
@@ -197,12 +198,20 @@ export function tailForPty(ptyId: string, n = 3): string[] {
  */
 export async function tailForPtyOrDaemon(ptyId: string, n: number, onVia?: (via: 'tail' | 'full') => void): Promise<string[]> {
   const local = tailForPty(ptyId, n);
-  if (local.length > 0 || !ptyId) return local;
+  if (!ptyId) return local;
+  // A parked pane (background workspace, or under a rail page such as Fleet
+  // itself) holds its output unparsed until it is shown, and a dirty one
+  // dropped it for a resync: its buffer is behind the pane. The daemon's ring
+  // is not, so read that; the buffer is still the answer when the daemon has
+  // none (local mode, an older daemon, a failed read).
+  const term = terminalRegistry.get(ptyId);
+  const behind = !!term && (isTerminalDirty(term) || getQueuedCharCount(term) > 0);
+  if (local.length > 0 && !behind) return local;
   const api = window.electronAPI?.pty;
-  if (typeof api?.readText !== 'function') return [];
+  if (typeof api?.readText !== 'function') return local;
   try {
     const res = await api.readText(ptyId, { scrollback: n * 4, tail: true });
-    if (!res?.success) return [];
+    if (!res?.success) return local;
     if (res.via) onVia?.(res.via);
     const lines: string[] = [];
     for (const row of res.rows) {
@@ -210,9 +219,9 @@ export async function tailForPtyOrDaemon(ptyId: string, n: number, onVia?: (via:
       else lines.push(row.text);
     }
     while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
-    return lines.slice(-n);
+    return lines.length > 0 ? lines.slice(-n) : local;
   } catch {
-    return [];
+    return local;
   }
 }
 

@@ -295,6 +295,27 @@ describe('useTerminal engine swap (Labs wongtty switch)', { timeout: 60_000 }, (
     expect(resync).toHaveBeenCalledTimes(1);
   });
 
+  it('a swap while a reveal is still catching up on held output leaves the pane fitting afterwards', async () => {
+    setDaemonModeActive(true);
+    await render('p-catchup', false);
+    const old = termRef!.current!;
+    // A held backlog past REVEAL_FLUSH_MAX_CHARS drains over frames on reveal.
+    await act(async () => {
+      for (let i = 0; i < 80; i++) emitData!('p-catchup', `${'x'.repeat(4000)}\r\n`, false);
+    });
+    // Keep the catch-up's parse barrier pending until after the swap.
+    const releaseOf = holdBarrier(old);
+    await render('p-catchup', true);
+    await setEngine('wongtty');
+    expect(termRef!.current).not.toBe(old);
+    await act(async () => { releaseOf()?.(); await deliberateSleep(3_200, 'the catch-up\'s bounded barrier on the disposed terminal ends'); });
+    // Fits run again: a font change refits the new terminal to the new size.
+    vi.mocked(FitAddon.prototype.proposeDimensions).mockReturnValue({ cols: 30, rows: 5 });
+    await act(async () => { useStore.setState({ terminalFontSize: (useStore.getState().terminalFontSize || 13) + 1 }); });
+    await settle();
+    expect(termRef!.current!.cols).toBe(30);
+  });
+
   it('a local pane (no daemon) is carried by serializing the old terminal; bytes during the swap land once (R12)', async () => {
     const FakeWongtty = await fakeWongttyClass();
     setDaemonModeActive(false);

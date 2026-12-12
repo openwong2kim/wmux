@@ -2,19 +2,23 @@
 //
 // A rail page covering the Workspaces page hides the active slot (display:none)
 // so xterm's IntersectionObserver pauses rendering, while the panes keep
-// isWorkspaceVisible=true: output stays on the live parse path and the
-// terminals stay mounted. Settings in inspect mode floats over live panes, so
-// it does not cover them.
+// isWorkspaceVisible=true and stay mounted. The slot tells its terminals they
+// are covered (RailCoveredContext), which parks them like a background
+// workspace's. Settings in inspect mode floats over live panes, so it does not
+// cover them.
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
-import { act } from 'react';
+import { act, useContext } from 'react';
 import type { Workspace } from '../../../../shared/types';
+import { RailCoveredContext } from '../../Pane/railCovered';
 
 const seen = new Map<string, boolean>();
+const covered = new Map<string, boolean>();
 vi.mock('../../Pane/PaneContainer', () => ({
   default: function PaneContainerMock({ workspace, isWorkspaceVisible }: { workspace: Workspace; isWorkspaceVisible: boolean }) {
     seen.set(workspace.id, isWorkspaceVisible);
+    covered.set(workspace.id, useContext(RailCoveredContext));
     return <div data-panes={workspace.id} />;
   },
 }));
@@ -34,7 +38,7 @@ function ws(id: string): Workspace {
 }
 
 const cleanups: Array<() => void> = [];
-afterEach(() => { for (let c = cleanups.pop(); c; c = cleanups.pop()) c(); seen.clear(); });
+afterEach(() => { for (let c = cleanups.pop(); c; c = cleanups.pop()) c(); seen.clear(); covered.clear(); });
 
 function mount(state: Record<string, unknown>) {
   act(() => useStore.setState({
@@ -64,20 +68,28 @@ describe('WorkspaceViewport under a rail page', () => {
     expect(host('w1')).toBe('flex');
     expect(host('w2')).toBe('none');
 
+    expect(covered.get('w1')).toBe(false);
+
     act(() => useStore.setState({ appRoute: 'fleet' } as never));
     expect(host('w1')).toBe('none');
     expect(seen.get('w1')).toBe(true);
+    expect(covered.get('w1')).toBe(true);
+    // A background slot is hidden by its own flag, not by the page.
+    expect(covered.get('w2')).toBe(false);
 
     act(() => useStore.setState({ appRoute: 'workspaces' } as never));
     expect(host('w1')).toBe('flex');
     expect(seen.get('w1')).toBe(true);
+    expect(covered.get('w1')).toBe(false);
   });
 
   it('keeps the active slot shown under Settings in inspect mode', () => {
     mount({ appRoute: 'settings', inspectModeActive: true });
     expect(host('w1')).toBe('flex');
+    expect(covered.get('w1')).toBe(false);
     act(() => useStore.setState({ inspectModeActive: false } as never));
     expect(host('w1')).toBe('none');
+    expect(covered.get('w1')).toBe(true);
   });
 
   it('hides the multiview tiles under a rail page and keeps them visible to the data path', () => {
@@ -91,5 +103,6 @@ describe('WorkspaceViewport under a rail page', () => {
     act(() => useStore.setState({ appRoute: 'git' } as never));
     expect([host('w1'), host('w2')]).toEqual(['none', 'none']);
     expect([seen.get('w1'), seen.get('w2')]).toEqual([true, true]);
+    expect([covered.get('w1'), covered.get('w2')]).toEqual([true, true]);
   });
 });
