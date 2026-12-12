@@ -744,7 +744,10 @@ export default function DiffPanel({ source, isActive, focused = isActive, surfac
     }
     setApplying(false);
     if (res.ok) {
-      const adoptedMsg = t('diff.adopted', { count: res.appliedFiles.length });
+      // #3021 — a nested task's hunks were committed onto its parent task.
+      const adoptedMsg = res.committedOnto
+        ? t('diff.adoptedNested', { task: res.committedOnto.title, branch: res.committedOnto.branch, count: res.appliedFiles.length, commit: res.commit ? `, ${res.commit}` : '' })
+        : t('diff.adopted', { count: res.appliedFiles.length });
       // Adopting writes the target, not the task worktree, so the adopted hunks
       // are still in the reloaded diff with unchanged digests and the stale-
       // selection sweep would keep their ticks. Clear them so a second click
@@ -1183,6 +1186,12 @@ export default function DiffPanel({ source, isActive, focused = isActive, surfac
       <div className="flex items-center gap-2 px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--bg-mantle)] shrink-0 text-xs">
         <span className="text-[var(--text-main)] font-semibold">{t('diff.title')}</span>
         {meta && <span className="text-[var(--text-muted)] text-[10px]">{meta.branch}</span>}
+        {/* #3021 — a task another task started applies onto that task's branch. */}
+        {isTask && data?.snapshot.nestedParent && (
+          <span className="text-[var(--text-muted)] text-[10px]" data-testid="diff-nested-target">
+            {t('diff.nestedTarget', { task: data.snapshot.nestedParent.title, branch: data.snapshot.nestedParent.branch })}
+          </span>
+        )}
         {/* 워크스페이스 모드 — 브랜치는 스냅샷에서(태스크 meta 없음). */}
         {!isTask && data && (
           <span className="text-[var(--text-muted)] text-[10px]">{data.snapshot.targetBranch}</span>
@@ -1235,7 +1244,9 @@ export default function DiffPanel({ source, isActive, focused = isActive, surfac
             onClick={() => void handleAdopt()}
             data-testid="diff-adopt"
             disabled={applying || selectedCount === 0}
-            title={t('diff.adoptTitle')}
+            title={data?.snapshot.nestedParent
+              ? t('diff.adoptTitleNested', { task: data.snapshot.nestedParent.title, branch: data.snapshot.nestedParent.branch })
+              : t('diff.adoptTitle')}
           >
             {applying ? t('diff.adopting') : t('diff.adopt', { count: selectedCount })}
           </button>

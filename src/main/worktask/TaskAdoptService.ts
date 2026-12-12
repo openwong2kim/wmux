@@ -59,6 +59,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { getExecEnv } from '../../shared/execEnv';
+import { withWorktreeLocks } from './worktreeLocks';
 import { filesOutsideScope } from '../../shared/fanoutTaskGraph';
 import type { GitResult } from '../git/git';
 
@@ -238,18 +239,6 @@ export class TaskAdoptService {
   private readonly writePatch: (patch: string) => string;
   private readonly removePatch: (file: string) => void;
   private readonly makeTempIndex: () => { indexFile: string; cleanup: () => void };
-  /**
-   * One promise chain per target repository. The clean check and the apply are
-   * several git calls apart, so without this two adopts landing at once both
-   * observe a clean tree and the second writes on top of the first's result —
-   * and neither operator sees a conflict, because there is no conflict: the
-   * patches simply merge into one unreviewable state.
-   *
-   * In-process only, and that is the honest scope: the GUI's own apply path and
-   * a second wmux instance are not covered. It closes the window this service
-   * creates (a brain adopting N tasks in a loop), not every window that exists.
-   */
-  private readonly repoLocks = new Map<string, Promise<unknown>>();
 
   constructor(opts: TaskAdoptServiceOptions = {}) {
     this.git = opts.git ?? defaultGit;
@@ -316,7 +305,7 @@ export class TaskAdoptService {
 
     // The task's own worktree is held too: a nested task's adopt into this
     // task's worktree (adoptNested) must not interleave with this one.
-    return this.withLocks([targetRepo, worktreePath], () =>
+    return withWorktreeLocks([targetRepo, worktreePath], () =>
       this.applyInto(taskId, worktreePath, targetRepo, commit, title),
     );
   }
@@ -352,7 +341,7 @@ export class TaskAdoptService {
     // Both worktrees are held, in a fixed order: this adopt writes the
     // parent's worktree and reads the child's, and the parent's own adopt
     // reads the parent's worktree.
-    return this.withLocks([parentWorktreePath, worktreePath], () => this.mergeInto(input));
+    return withWorktreeLocks([parentWorktreePath, worktreePath], () => this.mergeInto(input));
   }
 
   private async mergeInto(input: AdoptNestedInput): Promise<AdoptTaskResult> {
@@ -544,29 +533,6 @@ export class TaskAdoptService {
       if (subject.startsWith('adopt: ') && subject.endsWith(`(${taskId})`)) return parents.split(' ')[1] ?? '';
     }
     return '';
-  }
-
-  /** Serialize on every key at once (taken in sorted order, so two calls that
-   *  name the same pair cannot each hold one), and never let one adopt's
-   *  failure poison the chain for the next. */
-  private withLocks<T>(dirs: string[], work: () => Promise<T>): Promise<T> {
-    const keys = [...new Set(dirs.map((d) => path.resolve(d)))].sort();
-    const run = keys.reduceRight<() => Promise<T>>((inner, key) => () => this.withRepoLock(key, inner), work);
-    return run();
-  }
-
-  private withRepoLock<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const prior = this.repoLocks.get(key) ?? Promise.resolve();
-    const run = prior.then(work, work);
-    // Swallow on the CHAIN only; the returned promise still rejects normally.
-    this.repoLocks.set(
-      key,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
   }
 
   private async applyInto(

@@ -42,6 +42,7 @@ import { registerStatuslineBridgeHandlers } from './handlers/statuslineBridge.ha
 import { registerFsHandlers } from './handlers/fs.handler';
 import { registerToolbarHandlers } from './handlers/toolbar.handler';
 import { registerDiffHandlers } from './handlers/diff.handler';
+import type { ListedTask } from '../worktask/nestedParent';
 import { registerWorktreeHandlers } from './handlers/worktree.handler';
 import { registerSiblingCollisionHandlers } from './handlers/siblingCollision.handler';
 import { registerGithubHandlers } from './handlers/github.handler';
@@ -264,7 +265,21 @@ export function registerAllHandlers(
   const cleanupFs = registerFsHandlers();
   const cleanupToolbar = registerToolbarHandlers();
   // J2 — diff:read / diff:applyHunks. git 전용(데몬 무관) — 항상 등록.
-  const cleanupDiff = registerDiffHandlers();
+  // #3021 — a nested task's diff lands on its parent task's branch, found
+  // through the daemon's task list; without a daemon that is a refusal.
+  const cleanupDiff = registerDiffHandlers({
+    listTasks: async (verifiedWorkspaceId) => {
+      if (!daemonClient) return { code: 'UNAVAILABLE', message: 'the daemon is not connected, so the task this one lands on cannot be read' };
+      try {
+        const res = (await daemonClient.rpc('task.mission.list', { verifiedWorkspaceId })) as { ok?: boolean; tasks?: unknown };
+        return res && res.ok === true && Array.isArray(res.tasks)
+          ? { tasks: res.tasks as ListedTask[] }
+          : { code: 'UNAVAILABLE', message: 'the daemon could not list the tasks this one lands on' };
+      } catch (err) {
+        return { code: 'UNAVAILABLE', message: `the daemon could not be reached to list the tasks (${(err as Error).message})` };
+      }
+    },
+  });
   // Deck Git 탭 — worktree list/add/remove. git 전용(데몬 무관) — 항상 등록.
   const cleanupWorktree = registerWorktreeHandlers();
   const cleanupSiblingCollision = registerSiblingCollisionHandlers(getWindow);
