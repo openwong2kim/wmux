@@ -59,6 +59,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { getExecEnv } from '../../shared/execEnv';
+import { filesOutsideScope } from '../../shared/fanoutTaskGraph';
 import type { GitResult } from '../git/git';
 
 const execFileAsync = promisify(execFile);
@@ -114,6 +115,27 @@ export interface AdoptTaskInput {
   title?: string;
 }
 
+/** A nested task's adopt into the task that started it (#3021). */
+export interface AdoptNestedInput {
+  taskId: string;
+  /** The child task's worktree. */
+  worktreePath: string;
+  /** The parent task's worktree, whose branch the work is merged onto. */
+  parentWorktreePath: string;
+  /** The parent task's branch, which that worktree must have checked out. */
+  parentBranch: string;
+  /** The child's title, from the server's own projection row. */
+  title?: string;
+  /** The commit the child's branch was created from (its ledger row's
+   *  dispatch.baseOid); absent means the merge base is used. */
+  baseOid?: string;
+  /** The child's stored write scope; empty or absent means unrestricted. */
+  scope?: readonly string[];
+  /** Read once more with both worktrees held, just before the merge: a
+   *  reason to stop (another agent there started a turn), or null. */
+  beforeMerge?: () => Promise<string | null>;
+}
+
 export type AdoptFailureReason =
   | 'no-repo'
   | 'not-a-task-worktree'
@@ -127,6 +149,10 @@ export type AdoptFailureReason =
   /** The task's changes carry a secret file or a key-shaped value
    *  (shared/secretGuard.ts). Nothing was written. */
   | 'secret'
+  /** A nested task changed paths outside its stored write scope. */
+  | 'scope'
+  /** Another agent in the parent task's workspace is mid-turn. */
+  | 'busy'
   | 'error';
 
 /** Longest commit SUBJECT this service will build from a task title, in CODE
@@ -288,15 +314,248 @@ export class TaskAdoptService {
       };
     }
 
-    return this.withRepoLock(targetRepo, () =>
+    // The task's own worktree is held too: a nested task's adopt into this
+    // task's worktree (adoptNested) must not interleave with this one.
+    return this.withLocks([targetRepo, worktreePath], () =>
       this.applyInto(taskId, worktreePath, targetRepo, commit, title),
     );
   }
 
-  /** Serialize on the target repo, and never let one adopt's failure poison the
-   *  chain for the next. */
-  private withRepoLock<T>(repo: string, work: () => Promise<T>): Promise<T> {
-    const key = path.resolve(repo);
+  /**
+   * A nested task's adopt (#3021): the child's whole work, committed and not,
+   * is merged onto the parent task's branch in the parent's worktree, never
+   * into the main checkout. The child's branch and index are not touched: its
+   * work is read through a temporary index. Its change is measured from what
+   * the parent's branch and the child share (or from the last adopt of this
+   * task), checked against its scope and for secrets, and merged as ONE
+   * commit holding exactly that change, so none of the child's own commits
+   * reach the parent's history. Always a merge commit; nothing is pushed.
+   */
+  async adoptNested(input: AdoptNestedInput): Promise<AdoptTaskResult> {
+    const { taskId, worktreePath, parentWorktreePath } = input;
+    const common = async (dir: string): Promise<string> => {
+      const r = await this.git(['rev-parse', '--path-format=absolute', '--git-common-dir'], dir);
+      return r.code === 0 ? r.stdout.trim() : '';
+    };
+    const [childCommon, parentCommon] = await Promise.all([common(worktreePath), common(parentWorktreePath)]);
+    if (!childCommon || !parentCommon) {
+      return { ok: false, taskId, reason: 'no-repo', error: 'the task worktree or its parent task\'s worktree is not inside a git repository' };
+    }
+    if (path.resolve(childCommon) !== path.resolve(parentCommon)) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'not-a-task-worktree',
+        error: 'this task and the task that started it are not in the same repository, so its work cannot be merged onto that task\'s branch',
+      };
+    }
+    // Both worktrees are held, in a fixed order: this adopt writes the
+    // parent's worktree and reads the child's, and the parent's own adopt
+    // reads the parent's worktree.
+    return this.withLocks([parentWorktreePath, worktreePath], () => this.mergeInto(input));
+  }
+
+  private async mergeInto(input: AdoptNestedInput): Promise<AdoptTaskResult> {
+    const { taskId, worktreePath, parentWorktreePath, parentBranch, title, baseOid, scope } = input;
+    const targetRepo = parentWorktreePath;
+
+    // ── The parent's worktree must be clean ──────────────────────────────
+    const status = await this.git(['status', '--porcelain=v1', '-z'], targetRepo);
+    if (status.code !== 0) {
+      return { ok: false, taskId, reason: 'error', error: `git status failed in ${targetRepo}: ${status.stderr.trim()}` };
+    }
+    if (parsePorcelainZ(status.stdout).length > 0) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'dirty-target',
+        error: `the worktree of the task that started this one (${targetRepo}) has uncommitted changes; commit them there first, then adopt again`,
+      };
+    }
+    // The merge lands on the parent task's own branch, never on a detached
+    // HEAD or a branch the parent switched to.
+    const onBranch = (await this.git(['symbolic-ref', '--quiet', '--short', 'HEAD'], targetRepo)).stdout.trim();
+    if (onBranch !== parentBranch) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'not-a-task-worktree',
+        error: `the worktree of the task that started this one (${targetRepo}) is not on its task branch ${parentBranch} (it is on ${onBranch || 'a detached HEAD'}); switch back to it, then adopt again`,
+      };
+    }
+    const parentHead = (await this.git(['rev-parse', 'HEAD'], targetRepo)).stdout.trim();
+    const childHead = (await this.git(['rev-parse', 'HEAD'], worktreePath)).stdout.trim();
+    if (!parentHead) return { ok: false, taskId, reason: 'error', error: `${targetRepo} has no HEAD commit to merge onto` };
+    if (!childHead) return { ok: false, taskId, reason: 'error', error: 'the task worktree has no HEAD commit' };
+
+    // ── The child's work as a tree, built from a temporary index ─────────
+    // `snapshot` is an unreferenced commit on top of the child's HEAD, used
+    // only to find what the child shares with the parent; it is never merged.
+    const temp = this.makeTempIndex();
+    const env = { GIT_INDEX_FILE: temp.indexFile };
+    let snapshot = childHead;
+    let treeOid = '';
+    try {
+      const seed = await this.git(['read-tree', childHead], worktreePath, env);
+      if (seed.code !== 0) return { ok: false, taskId, reason: 'error', error: `could not seed a temporary index: ${seed.stderr.trim()}` };
+      const added = await this.git(['add', '-A'], worktreePath, env);
+      if (added.code !== 0) return { ok: false, taskId, reason: 'error', error: `could not stage the task's new files: ${added.stderr.trim()}` };
+      const tree = await this.git(['write-tree'], worktreePath, env);
+      treeOid = tree.stdout.trim();
+      if (tree.code !== 0 || !treeOid) return { ok: false, taskId, reason: 'error', error: `could not record the task's work: ${tree.stderr.trim()}` };
+      const headTree = (await this.git(['rev-parse', `${childHead}^{tree}`], worktreePath)).stdout.trim();
+      if (treeOid !== headTree) {
+        const made = await this.git(['commit-tree', treeOid, '-p', childHead, '-m', `snapshot of ${taskId}'s uncommitted work`], worktreePath);
+        snapshot = made.stdout.trim();
+        if (made.code !== 0 || !snapshot) {
+          return { ok: false, taskId, reason: 'error', error: `could not record the task's uncommitted work as a commit: ${(made.stderr || made.stdout).trim()}` };
+        }
+      }
+    } finally {
+      temp.cleanup();
+    }
+
+    // ── The base the child's change is measured from ─────────────────────
+    const isAncestor = async (a: string, b: string): Promise<boolean> => (await this.git(['merge-base', '--is-ancestor', a, b], targetRepo)).code === 0;
+    // The branch must still hold the commit the child started from; a branch
+    // rewritten since then would pull its old commits in as the child's.
+    if (baseOid && (await this.git(['cat-file', '-e', `${baseOid}^{commit}`], targetRepo)).code === 0 && !(await isAncestor(baseOid, parentHead))) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'needs_rebase',
+        error: `the branch in ${targetRepo} was rewritten after this task started from it, so its work cannot be told apart from the old commits; rebase the task onto that branch, then adopt again`,
+      };
+    }
+    // What the parent's HEAD and the child's work share: the parent's commits,
+    // and any the child took in from it, are never counted as the child's.
+    let base = (await this.git(['merge-base', parentHead, snapshot], targetRepo)).stdout.trim();
+    if (!base) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'needs_rebase',
+        error: `the task and the branch in ${targetRepo} share no common commit, so its work cannot be merged there`,
+      };
+    }
+    // An earlier adopt of this task already brought its work up to that
+    // point: measure from there, so the next edits build on it.
+    const prior = await this.lastAdopted(targetRepo, parentHead, taskId);
+    if (prior && prior !== base && (await isAncestor(base, prior))) base = prior;
+
+    // ── What the child changed, checked against its scope and for secrets ─
+    const names = await this.git(['diff', '--name-only', '--no-renames', '-z', base, treeOid], targetRepo);
+    if (names.code !== 0) return { ok: false, taskId, reason: 'error', error: `git diff failed: ${names.stderr.trim()}` };
+    const files = names.stdout.split('\0').filter((l) => l.length > 0);
+    // Nothing to bring when the parent already has every changed file as the
+    // child has it. (Compared without a pathspec, so a large change set never
+    // meets an argv length limit.)
+    let same = files.length === 0;
+    if (!same) {
+      const differs = await this.git(['diff', '--name-only', '--no-renames', '-z', parentHead, treeOid], targetRepo);
+      if (differs.code !== 0) return { ok: false, taskId, reason: 'error', error: `git diff failed: ${differs.stderr.trim()}` };
+      const changed = new Set(differs.stdout.split('\0').filter((l) => l.length > 0));
+      same = !files.some((f) => changed.has(f));
+    }
+    if (same) {
+      return { ok: false, taskId, reason: 'empty', error: 'this task has no changes the branch it would be merged onto does not already have, so there is nothing to adopt' };
+    }
+    const outside = filesOutsideScope(scope ?? [], files);
+    if (outside.length > 0) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'scope',
+        error: `not adopted: this task changed files outside the scope it was started with (${(scope ?? []).join(', ')}): ${outside.slice(0, 5).join(', ')}${outside.length > 5 ? ` and ${outside.length - 5} more` : ''}`,
+        files: outside,
+      };
+    }
+    if (secretGuardEnabled()) {
+      const scan = await scanDiff(async (args, onLine) => {
+        const r = await this.git(args, targetRepo);
+        if (r.code !== 0) return false;
+        for (const l of r.stdout.split('\n')) onLine(l);
+        return true;
+      }, [base, treeOid]);
+      if (!scan.ok) return { ok: false, taskId, reason: 'secret', error: `not adopted: ${describeScanFailure('adopted')}` };
+      if (scan.findings.length) {
+        return { ok: false, taskId, reason: 'secret', error: `not adopted: ${describeSecretFindings(scan.findings, 'adopted')}`, secrets: scan.findings };
+      }
+    }
+
+    // ── Exactly what was checked, as one commit on the base ──────────────
+    // Its only parent is the base, which the parent's branch already holds,
+    // so the merge brings in the checked change and none of the child's own
+    // commits (nor anything they once held).
+    const delta = await this.git(['commit-tree', treeOid, '-p', base, '-m', `${taskId}: its work since ${base.slice(0, 12)}`], targetRepo);
+    const deltaOid = delta.stdout.trim();
+    if (delta.code !== 0 || !deltaOid) {
+      return { ok: false, taskId, reason: 'error', error: `could not record the task's work as one commit: ${(delta.stderr || delta.stdout).trim()}` };
+    }
+
+    // A pane may have started a turn while this adopt waited for its locks.
+    const busy = input.beforeMerge ? await input.beforeMerge() : null;
+    if (busy) return { ok: false, taskId, reason: 'busy', error: busy };
+
+    // ── Merge onto the parent's branch; a conflict leaves it as it was ───
+    const merged = await this.git(['merge', '--no-ff', '--no-edit', '-m', adoptCommitMessage(taskId, title), deltaOid], targetRepo);
+    if (merged.code !== 0) {
+      const conflicted = await this.git(['diff', '--name-only', '--diff-filter=U', '-z'], targetRepo);
+      const aborted = await this.git(['merge', '--abort'], targetRepo);
+      const unmerged = conflicted.stdout.split('\0').filter((l) => l.length > 0);
+      if (aborted.code !== 0) {
+        return {
+          ok: false,
+          taskId,
+          reason: 'error',
+          error:
+            `the task's work did not merge onto the branch in ${targetRepo} (${(merged.stderr || merged.stdout).trim()}), and undoing the merge failed too ` +
+            `(${(aborted.stderr || aborted.stdout).trim()}): that worktree may be mid-merge. Check it with git status there, then run git merge --abort or finish the merge.`,
+          files: unmerged.length > 0 ? unmerged : files,
+        };
+      }
+      return {
+        ok: false,
+        taskId,
+        reason: 'conflict',
+        error: `the task's work does not merge cleanly onto the branch in ${targetRepo}, so nothing was merged: ${(merged.stderr || merged.stdout).trim()}`,
+        files: unmerged.length > 0 ? unmerged : files,
+      };
+    }
+    const head = await this.git(['rev-parse', '--short', 'HEAD'], targetRepo);
+    const sha = head.code === 0 ? head.stdout.trim() : '';
+    return {
+      ok: true,
+      taskId,
+      targetRepo,
+      files,
+      base,
+      ...(sha ? { commit: sha } : { warning: `the merge was made in ${targetRepo} but git would not name it: ${head.stderr.trim()}` }),
+    };
+  }
+
+  /** The second parent of the latest adopt merge of `taskId` on the
+   *  branch's first-parent line (its subject ends with the task id), or ''. */
+  private async lastAdopted(repo: string, head: string, taskId: string): Promise<string> {
+    const log = await this.git(['log', '--first-parent', '--merges', '-n', '500', '--format=%P%x1f%s', head], repo);
+    if (log.code !== 0) return '';
+    for (const line of log.stdout.split('\n')) {
+      const [parents = '', subject = ''] = line.split('\x1f');
+      if (subject.startsWith('adopt: ') && subject.endsWith(`(${taskId})`)) return parents.split(' ')[1] ?? '';
+    }
+    return '';
+  }
+
+  /** Serialize on every key at once (taken in sorted order, so two calls that
+   *  name the same pair cannot each hold one), and never let one adopt's
+   *  failure poison the chain for the next. */
+  private withLocks<T>(dirs: string[], work: () => Promise<T>): Promise<T> {
+    const keys = [...new Set(dirs.map((d) => path.resolve(d)))].sort();
+    const run = keys.reduceRight<() => Promise<T>>((inner, key) => () => this.withRepoLock(key, inner), work);
+    return run();
+  }
+
+  private withRepoLock<T>(key: string, work: () => Promise<T>): Promise<T> {
     const prior = this.repoLocks.get(key) ?? Promise.resolve();
     const run = prior.then(work, work);
     // Swallow on the CHAIN only; the returned promise still rejects normally.

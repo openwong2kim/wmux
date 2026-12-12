@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeScopeEntry, scopesOverlap, validateFanoutTaskGraph } from '../fanoutTaskGraph';
+import { filesOutsideScope, normalizeScopeEntry, scopesOverlap, validateFanoutTaskGraph } from '../fanoutTaskGraph';
 
 describe('fanout task graph', () => {
   it('normalizes scopes and refuses absolute or escaping ones', () => {
@@ -58,5 +58,27 @@ describe('fanout task graph', () => {
     const cyc = validateFanoutTaskGraph(undefined, [[2], [0], [1]], 3);
     expect((cyc as { error: string }).error).toMatch(/cycle/);
     expect(validateFanoutTaskGraph(undefined, [[], [], []], 2)).toHaveProperty('error');
+  });
+});
+
+describe('filesOutsideScope (#3021 nested adopt)', () => {
+  it('admits files under an owned directory or equal to an entry, case exactly', () => {
+    expect(filesOutsideScope(['src', 'docs/a.md'], ['src/x.ts', 'src/deep/y.ts', 'docs/a.md'])).toEqual([]);
+    expect(filesOutsideScope(['src'], ['SRC/x.ts', 'srcx/y.ts', 'lib/z.ts'])).toEqual(['SRC/x.ts', 'srcx/y.ts', 'lib/z.ts']);
+  });
+
+  it('reads changed files as plain paths, and a pattern entry by its fixed directory', () => {
+    expect(filesOutsideScope(['app'], ['app/[id]/page.tsx', 'app/*star*.ts'])).toEqual([]);
+    expect(filesOutsideScope(['src/**/*.ts'], ['src/a/b.ts', 'lib/c.ts'])).toEqual(['lib/c.ts']);
+  });
+
+  it('an empty scope, or the whole repository, admits everything', () => {
+    expect(filesOutsideScope([], ['anything'])).toEqual([]);
+    expect(filesOutsideScope(['.'], ['anything'])).toEqual([]);
+  });
+
+  it('a long change list is checked whole', () => {
+    const files = Array.from({ length: 5000 }, (_, i) => `src/f${i}.ts`);
+    expect(filesOutsideScope(['src'], [...files, 'out.ts'])).toEqual(['out.ts']);
   });
 });
