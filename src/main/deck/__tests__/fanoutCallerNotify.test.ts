@@ -346,10 +346,22 @@ describe('notifyFanoutCaller — a nested task reaches its nearest live ancestor
     const ok = notifyFanoutCaller('ws-mid', 'ws-child', 'wtask-c', 'agent.stop', 4, {
       lineageOf: (ws) => stamps[ws],
       isWorkspaceOpen: (ws) => (open === null ? null : open.includes(ws)),
+      nestedRouting: () => true,
       send: (ev) => { sent.push(ev); return true; },
     });
     return { ok, sent };
   };
+
+  it('while fan-out tasks are held to one level, a nested task\'s events are not routed (as before)', () => {
+    const sent: FanoutCallerEvent[] = [];
+    const ok = notifyFanoutCaller('ws-mid', 'ws-child', 'wtask-c', 'agent.stop', 4, {
+      lineageOf: (ws) => TREE[ws],
+      isWorkspaceOpen: () => true,
+      send: (ev) => { sent.push(ev); return true; },
+    });
+    expect(ok).toBe(false);
+    expect(sent).toEqual([]);
+  });
 
   it('the grandchild\'s turn end reaches the parent pane while the parent is open', () => {
     const { ok, sent } = nested(['ws-root', 'ws-mid']);
