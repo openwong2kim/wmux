@@ -38,6 +38,7 @@ vi.mock('../../../factory/botStore', () => ({ getBotStore: () => ({ get: (id: st
 
 import { BOT_HAND_IPC, PANE_SEND_RPC } from '../../../../shared/botHand';
 import { __resetHandForTesting, getHandGrants, getHandReads } from '../../../factory/handGrants';
+import { __resetHandSendForTesting, deliverHandSend, type HandSendPorts } from '../../../factory/handSend';
 import { checkFromWindow, grantFromWindow, handChangeReporter, handLine, handWakeVerdict, paneBypassVerdict, registerHandIpc, registerHandSendRpc } from '../handSend.rpc';
 
 const BOT = 'bot-0a1b2c3d';
@@ -87,6 +88,42 @@ describe('handWakeVerdict after a handed read of a signed-in task\'s pane', () =
     h.heldForWake = false;
     getHandReads().noteOtherTaint(BOT);
     expect(handWakeVerdict(BOT)).toMatchObject({ ok: false, code: 'tainted' });
+  });
+});
+
+describe('a hand send after a handed read of a signed-in task\'s pane', () => {
+  afterEach(() => __resetHandSendForTesting());
+  function sendRig() {
+    getHandGrants().grant(
+      { botId: BOT, workspaceId: 'ws-dev', panes: [{ ptyId: 'pty-api', level: 'drive' }, { ptyId: 'pty-web', level: 'drive' }], until: Date.now() + 30 * 60_000 },
+      (id) => ({ live: true, incarnationId: `inc-${id}`, tag: id === 'pty-api' ? 'api' : 'web' }),
+    );
+    getHandReads().startFresh(BOT);
+    // The bot read #api, the worker of a task that used a signed-in connection.
+    getHandReads().note(BOT, 'pty-api', { handed: true, taintedNow: false });
+    h.signedIn = true;
+    const ports: HandSendPorts = {
+      grants: getHandGrants(),
+      reads: getHandReads(),
+      botName: () => 'Release helper',
+      refusal: () => null,
+      wake: handWakeVerdict,
+      wakeId: () => 'w-1',
+      conversationTainted: () => true,
+      approvalPress: () => false,
+      bypass: async () => false,
+      paneWorkspace: async () => 'ws-dev',
+      submit: vi.fn(async () => ({ ok: true }) as never),
+    };
+    return ports;
+  }
+
+  it('goes to the pane that was read', async () => {
+    expect(await deliverHandSend(sendRig(), BOT, { pane: '#api', text: 'run the tests' })).toEqual({ ok: true });
+  });
+
+  it('is refused for another pane', async () => {
+    expect(await deliverHandSend(sendRig(), BOT, { pane: '#web', text: 'run the tests' })).toMatchObject({ ok: false, code: 'read_other_pane' });
   });
 });
 
