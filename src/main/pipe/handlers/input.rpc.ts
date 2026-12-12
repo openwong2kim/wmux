@@ -2126,6 +2126,25 @@ export function registerInputRpc(
     }
   };
 
+  /** Whether a pane the owner handed a bot belongs to a task that used a
+   *  signed-in connection, whichever bot started it: the task of the grant's
+   *  workspace, or the reclaimed worker's task whose recorded pane it is. A
+   *  pane of no task is not one; a ledger that cannot be read, or a
+   *  reclaimed worker whose task row is gone, counts as one. */
+  const handedPaneSignedIn = (workspaceId: string, ptyId: string): boolean => {
+    try {
+      const ledger = ledgerOf();
+      const own = ledger.findByTaskWorkspace(workspaceId);
+      if (own && taskSignedIn(own)) return true;
+      const reclaimed = reclaimedTaskOf(workspaceId, ptyId);
+      if (!reclaimed) return false;
+      const row = ledger.get(reclaimed.taskId);
+      return !row || taskSignedIn(row);
+    } catch {
+      return true;
+    }
+  };
+
   /** The untrusted label, only on a pane reached through the owner lane. */
   const untrustedLabel = (access: PtyAccess): Record<string, unknown> =>
     access.lane === 'task-owner' ? { untrusted: true, untrustedNote: TASK_PANE_UNTRUSTED_NOTE } : {};
@@ -2690,8 +2709,15 @@ export function registerInputRpc(
           throw new Error('input.readScreen: that pane is no longer handed to you');
         }
         // Only text that came back counts as read (a pane moved out of the
-        // grant's workspace answers an error and is not read).
-        if (screenTextOf(read)) noteBotRead(bot.botId, handed.pane.ptyId, true);
+        // grant's workspace answers an error and is not read). The owner may
+        // hand a signed-in task's worker: what it shows came with the owner's
+        // sign-in, so the conversation is marked signed-in as a wake carrying
+        // that task's facts would mark it. Still the handed read's own mark,
+        // so Drive back into this pane keeps its rule (handGrants.ts).
+        if (screenTextOf(read)) {
+          noteBotRead(bot.botId, handed.pane.ptyId, true);
+          if (handedPaneSignedIn(handed.grant.workspaceId, handed.pane.ptyId)) markConversation(bot.botId, 'signedIn', { handRead: true });
+        }
         return withLabel(read, botLabel);
       }
     }

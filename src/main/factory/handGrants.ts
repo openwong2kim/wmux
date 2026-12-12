@@ -308,6 +308,13 @@ export class HandReads {
     return { ok: true };
   }
 
+  /** Whether every mark the conversation holds came from its handed reads:
+   *  it read a handed pane, and nothing else tainted it (noteOtherTaint). */
+  onlyHandedMarks(botId: string): boolean {
+    const r = this.byBot.get(botId);
+    return !!r && r.handed && !r.otherTaint;
+  }
+
   /** The conversation was tainted by something other than a handed read
    *  (a wake with outside text): no drive send from it any more. */
   noteOtherTaint(botId: string): void {
