@@ -58,6 +58,7 @@ import {
   type PhoneSidebarWorkspace,
   type PhoneFleetTicket,
   type SidebarDropReporter,
+  PHONE_SIDEBAR_MAX_TASK_DEPTH,
 } from '../../shared/phoneFleetSidebar';
 import {
   PHONE_FLEET_TICKET_DETAIL_LIMITS,
@@ -360,10 +361,21 @@ export function buildPhoneSidebarSnapshot(
   // sidebar's display sort here.
   let nestedTaskIds = new Set<string>();
   let ownersWithTasks: { id: string; taskIds: string[] }[] = [];
+  // #3021 — a task a task started: the task row it hangs under and its level.
+  const deepTasks = new Map<string, { parentTaskWorkspaceId: string; depth: number }>();
   try {
     const tree = buildSidebarTree(workspaces, linkOf, liveIds);
     nestedTaskIds = new Set(tree.top.flatMap((node) => node.taskIds));
     ownersWithTasks = tree.top.filter((node) => node.taskIds.length > 0);
+    const walk = (parentId: string, depth: number) => {
+      if (depth > PHONE_SIDEBAR_MAX_TASK_DEPTH) return;
+      for (const kid of tree.taskChildren.get(parentId) ?? []) {
+        if (deepTasks.has(kid)) continue;
+        deepTasks.set(kid, { parentTaskWorkspaceId: parentId, depth });
+        walk(kid, depth + 1);
+      }
+    };
+    for (const id of nestedTaskIds) walk(id, 2);
   } catch {
     // No nesting this round; every other field still goes out.
     onDrop('task.tree');
@@ -433,11 +445,13 @@ export function buildPhoneSidebarSnapshot(
       // WorkspaceItem's tooltip time: who-asked audit record first, else the task record.
       const createdAt = state.fanoutProvenance?.[id]?.at ?? state.missionByPaneGroup[id]?.createdAt;
       const nested = nestedTaskIds.has(id);
+      const deep = nested ? undefined : deepTasks.get(id);
       row.task = {
         ownerWorkspaceId: link.ownerId || null,
         detached: link.detached,
         ...(typeof createdAt === 'number' && createdAt > 0 ? { createdAt } : {}),
         nested,
+        ...(deep && deep.parentTaskWorkspaceId === link.ownerId ? deep : {}),
       };
       if (nested) {
         // One task through SidebarTaskGroup's own rollup and finished rule, so

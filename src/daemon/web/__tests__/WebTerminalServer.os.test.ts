@@ -10670,6 +10670,46 @@ describe('WebTerminalServer', () => {
       }
     });
 
+    it('passes a deeper task\'s parent task row and level on only when that row is listed (#3021)', async () => {
+      const t = (id: string, task: Record<string, unknown>) => ({ id, order: 9, pinned: false, task: { detached: false, ...task } });
+      const snapshot = {
+        activeWorkspaceId: OWNER,
+        workspaces: [
+          { id: OWNER, order: 0, pinned: false },
+          t('t-mid', { ownerWorkspaceId: OWNER, nested: true }),
+          t('t-deep', { ownerWorkspaceId: 't-mid', nested: false, parentTaskWorkspaceId: 't-mid', depth: 2 }),
+          // Its parent task has no live session here, so it is not listed.
+          t('t-lost', { ownerWorkspaceId: 't-hidden', nested: false, parentTaskWorkspaceId: 't-hidden', depth: 2 }),
+          t('t-hidden', { ownerWorkspaceId: OWNER, nested: true }),
+        ],
+        panes: ['t-mid', 't-deep', 't-lost'].map((id) => ({ ptyId: `d-${id}`, workspaceId: id, paneId: `pane-${id}` })),
+      };
+      const sessions = [['d-owner', OWNER], ...['t-mid', 't-deep', 't-lost'].map((id) => [`d-${id}`, id])]
+        .map(([id, ws]) => ({
+          id, cwd: '/repo', cols: 80, rows: 24, state: 'attached',
+          agent: undefined, lastDetectedAgent: undefined, lastActivity: '2020-01-01T00:00:00.000Z',
+          env: { WMUX_WORKSPACE_ID: ws, WMUX_WORKSPACE_NAME: ws }, cmd: '/bin/zsh',
+        }));
+      const fixture = live.splice(0, live.length, ...sessions);
+      try {
+        const desktop = manualDesktop();
+        const info = await startRO();
+        desktop.stub.autoReply = { workspaces: [], sidebar: snapshot };
+        const body = await getJson(info.token as string, '/api/workspaces');
+        desktop.stub.autoReply = undefined;
+        const rows = new Map((body.workspaces as Row[]).map((w) => [w.id as string, w]));
+        expect(rows.get('t-deep')).toMatchObject({ ownerWorkspaceId: 't-mid', nested: false, parentTaskWorkspaceId: 't-mid', depth: 2 });
+        for (const id of ['t-lost', 't-mid', OWNER]) {
+          expect(rows.get(id)).not.toHaveProperty('parentTaskWorkspaceId');
+          expect(rows.get(id)).not.toHaveProperty('depth');
+        }
+        // The owner's rollup still counts its first level only.
+        expect(rows.get(OWNER)).toMatchObject({ taskSummary: { tasks: 1 } });
+      } finally {
+        live.splice(0, live.length, ...fixture);
+      }
+    });
+
     it('files tasks under the requesting pane only when this reply lists it, and drops it all when stale', async () => {
       const task = (id: string, extra: Record<string, unknown>) => ({ id, order: 9, pinned: false, task: { ownerWorkspaceId: OWNER, detached: false, nested: true, ...extra } });
       const snapshot = {

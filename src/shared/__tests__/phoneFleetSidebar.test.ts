@@ -504,3 +504,60 @@ describe('bot workers', () => {
     expect(reasons).toEqual(['botWorkers.overLimit']);
   });
 });
+
+describe('deeper tasks (#3021): parentTaskWorkspaceId and depth', () => {
+  const task = (extra: Record<string, unknown>, owner: string | null = 'mid', nested = false, detached = false) =>
+    ({ ownerWorkspaceId: owner, detached, nested, ...extra });
+
+  it('keeps the pair only on a non-nested task whose parent is its owner, at a level from 2 up', () => {
+    const drops = createSidebarDropLog();
+    const parsed = parsePhoneSidebarSnapshot({
+      activeWorkspaceId: null,
+      panes: [],
+      workspaces: [
+        { id: 'ok', order: 0, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 2 }) },
+        { id: 'deep', order: 1, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 3 }) },
+        // Half a pair, a parent that is not the owner, level 1, a fraction, past the cap,
+        // a first-level (nested) task, a detached task.
+        { id: 'half', order: 2, pinned: false, task: task({ depth: 2 }) },
+        { id: 'other', order: 3, pinned: false, task: task({ parentTaskWorkspaceId: 'elsewhere', depth: 2 }) },
+        { id: 'one', order: 4, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 1 }) },
+        { id: 'frac', order: 5, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 2.5 }) },
+        { id: 'far', order: 6, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 9 }) },
+        { id: 'first', order: 7, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 2 }, 'mid', true) },
+        { id: 'gone', order: 8, pinned: false, task: task({ parentTaskWorkspaceId: 'mid', depth: 2 }, 'mid', false, true) },
+      ],
+    }, drops.report)!;
+    const byId = new Map(parsed.workspaces.map((w) => [w.id, w.task]));
+    expect(byId.get('ok')).toMatchObject({ parentTaskWorkspaceId: 'mid', depth: 2, nested: false });
+    expect(byId.get('deep')).toMatchObject({ parentTaskWorkspaceId: 'mid', depth: 3 });
+    for (const id of ['half', 'other', 'one', 'frac', 'far', 'first', 'gone']) {
+      expect(byId.get(id)).toBeDefined();
+      expect(byId.get(id)).not.toHaveProperty('parentTaskWorkspaceId');
+      expect(byId.get(id)).not.toHaveProperty('depth');
+    }
+    expect(drops.summary()).toBe('workspace.task.depth×7');
+  });
+
+  it('a snapshot without the fields parses as before', () => {
+    const parsed = parsePhoneSidebarSnapshot({
+      activeWorkspaceId: null,
+      panes: [],
+      workspaces: [{ id: 't', order: 0, pinned: false, task: task({}, 'mid') }],
+    })!;
+    expect(parsed.workspaces[0].task).toEqual({ ownerWorkspaceId: 'mid', detached: false, nested: false });
+  });
+
+  it('is passed on only when the parent task row is listed too, and owner rollups stay first-level', () => {
+    const rows = [
+      { id: 'root', order: 0, pinned: false },
+      { id: 'mid', order: 1, pinned: false, task: { ownerWorkspaceId: 'root', detached: false, nested: true, state: { needYou: false, toReview: false, finished: false } } },
+      { id: 'leaf', order: 2, pinned: false, task: { ownerWorkspaceId: 'mid', detached: false, nested: false, parentTaskWorkspaceId: 'mid', depth: 2 } },
+    ];
+    const all = phoneTaskNesting(rows, new Set(['root', 'mid', 'leaf']));
+    expect(Object.fromEntries(all.deep)).toEqual({ leaf: { parentTaskWorkspaceId: 'mid', depth: 2 } });
+    expect(all.summaries.get('root')).toMatchObject({ tasks: 1 });
+    expect(all.summaries.has('mid')).toBe(false);
+    expect(phoneTaskNesting(rows, new Set(['root', 'leaf'])).deep.size).toBe(0);
+  });
+});

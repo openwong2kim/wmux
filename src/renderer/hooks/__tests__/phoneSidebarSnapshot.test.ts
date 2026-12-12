@@ -201,6 +201,25 @@ describe('buildPhoneSidebarSnapshot — workspace rows', () => {
     const byId = new Map(snap.workspaces.map((w) => [w.id, w]));
     expect(byId.get('mid')!.task).toMatchObject({ ownerWorkspaceId: 'grand', nested: true });
     expect(byId.get('leafTask')!.task).toMatchObject({ ownerWorkspaceId: 'mid', nested: false });
+    // #3021: the task row it hangs under on the desktop, and its level.
+    expect(byId.get('leafTask')!.task).toMatchObject({ parentTaskWorkspaceId: 'mid', depth: 2 });
+    expect(byId.get('mid')!.task).not.toHaveProperty('depth');
+  });
+
+  it('names every deeper level, and no first-level task carries the fields (#3021)', () => {
+    const ws = (id: string) => workspace(id, [leaf(`p-${id}`, [surface(`s-${id}`, `pty-${id}`)])]);
+    const snap = buildPhoneSidebarSnapshot(state({
+      workspaces: [ws('root'), ws('a'), ws('b'), ws('c'), ws('d')],
+      missions: { a: mission('task-a', 'root'), b: mission('task-b', 'a'), c: mission('task-c', 'b'), d: mission('task-d', 'root') },
+    }));
+    const byId = new Map(snap.workspaces.map((w) => [w.id, w.task]));
+    for (const id of ['a', 'd']) {
+      expect(byId.get(id)).toMatchObject({ nested: true });
+      expect(byId.get(id)).not.toHaveProperty('parentTaskWorkspaceId');
+    }
+    expect(byId.get('b')).toMatchObject({ nested: false, parentTaskWorkspaceId: 'a', depth: 2 });
+    expect(byId.get('c')).toMatchObject({ nested: false, parentTaskWorkspaceId: 'b', depth: 3 });
+    expect(byId.get('root')).toBeUndefined();
   });
 });
 
