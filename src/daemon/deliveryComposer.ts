@@ -13,6 +13,7 @@ import type { AgentSlug } from '../shared/events';
 import {
   claudeComposerEmpty,
   claudeComposerRows,
+  CODEX_CLOSING_RULE,
   CODEX_FOOTER,
   CODEX_SCROLLED_HINT,
   CODEX_SHORTCUT_HINT,
@@ -140,8 +141,10 @@ function readCodex(rows: ChatScreenRows, phase: DeliveryPhase): ComposerRead {
   // A blank the read could not see, from the prompt row down: no evidence either way.
   if (unseenFrom(rows, span.from)) return { verdict: 'unknown' };
   if (phase === 'enter') return { verdict: 'plain', span };
-  // Anything between the prompt row and the chrome is a draft's rows or a popup.
+  // Anything between the prompt row and the chrome is a draft's rows or a popup,
+  // but the rule 0.177 draws right over its hint, which closes the composer.
   const between = tail.slice(from + 1, span.to).filter((row) => row.trim());
+  if (between.length > 0 && CODEX_CLOSING_RULE.test(between[between.length - 1].trim())) between.pop();
   const prompt = rows.undimmed?.[from]?.trimEnd() ?? tail[from];
   const empty = rows.undimmed ? /^\s*›$/.test(prompt) : /^\s*›(?: Ask Codex to do anything)?\s*$/.test(prompt);
   return { verdict: empty && between.length === 0 ? 'plain' : 'busy', span };

@@ -306,6 +306,11 @@ export function codexComposerVisible(rows: ChatScreenRows | null): boolean {
   return tail.slice(at + 1).some(row => CODEX_FOOTER.test(row) || CODEX_SHORTCUT_HINT.test(row) || CODEX_SCROLLED_HINT.test(row));
 }
 
+/** The rule Codex 0.177 draws across the pane right under its composer's
+ *  rows, over its footer or hint (captured on 0.177.3 at 100x30): chrome,
+ *  never a draft's row. */
+export const CODEX_CLOSING_RULE = /^─{8,}$/;
+
 /** Codex's model/cwd footer under the composer: `GPT-6.1-Sol low · ~/work`. */
 export const CODEX_FOOTER = /^\s*\S.+ · (?:[A-Za-z]:[\\/]|\/|~)/;
 /** The shortcut hint Codex draws under its footer: `? for shortcuts` (0.157),
@@ -345,6 +350,8 @@ export function codexComposerEmpty(rows: ChatScreenRows | null): boolean {
   const after = tail.slice(at + 1).filter(row => row.trim());
   const isHint = (row: string) => CODEX_SHORTCUT_HINT.test(row) || CODEX_SCROLLED_HINT.test(row);
   const below = after.filter(row => !isHint(row));
+  // 0.177's rule right under an empty prompt row closes the composer.
+  if (below.length > 0 && CODEX_CLOSING_RULE.test(below[0].trim())) below.shift();
   if (below.length === 0) return after.length > 0;
   return below.length === 1 && CODEX_FOOTER.test(below[0]);
 }
