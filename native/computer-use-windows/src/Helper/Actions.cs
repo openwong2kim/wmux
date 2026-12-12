@@ -719,9 +719,11 @@ internal static unsafe class Actions
 
     /// <summary>
     /// Why the click ladder stopped: needs_foreground, or element_stale for an
-    /// element still of the target process whose accessibility parents reach
-    /// no window at all (Chromium detaches a fully covered window's page). An
-    /// element whose parents reach another window is not this window's.
+    /// element still of the target process, on the target window's frame,
+    /// whose accessibility parents reach no shown window: Chromium detaches a
+    /// fully covered window's page and hangs it under a hidden window of its
+    /// own (measured: a hidden Chrome_WidgetWin_0 of the same process). An
+    /// element whose parents reach a shown window is that window's.
     /// </summary>
     private static PatternRefusal RefusalOf(HelperError e, ControlTarget target, IUIAutomationElement* el)
     {
@@ -730,9 +732,12 @@ internal static unsafe class Actions
         try
         {
             if ((uint)el->CurrentProcessId != target.Pid) return PatternRefusal.Other;
+            if (!Uia.ToRect(el->CurrentBoundingRectangle).Intersects(Win.Bounds(target.Window))) return PatternRefusal.Other;
             var top = Uia.TopWindowOf(el);
-            Wire.Log($"click: element_stale; its accessibility parents reach {(top == HWND.Null ? "no window" : $"a {Win.ClassName(top)} window")}");
-            return top == HWND.Null ? PatternRefusal.DetachedFromWindow : PatternRefusal.Other;
+            bool detached = top == HWND.Null
+                || (top != target.Window && Win.EffectivePid(top) == target.Pid && !Win.IsShown(top));
+            Wire.Log($"click: element_stale; its accessibility parents reach {(top == HWND.Null ? "no window" : $"a {(Win.IsShown(top) ? "shown" : "hidden")} {Win.ClassName(top)} window")}");
+            return detached ? PatternRefusal.DetachedFromWindow : PatternRefusal.Other;
         }
         catch (Exception x) when (x is not HelperError)
         {
