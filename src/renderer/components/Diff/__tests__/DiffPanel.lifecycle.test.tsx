@@ -128,6 +128,30 @@ afterEach(() => {
   useStore.getState().clearMissionsFor(WS);
 });
 
+describe('DiffPanel — a task another task started (#3021)', () => {
+  it('names the parent task it applies onto, and says the hunks were committed there', async () => {
+    read.mockImplementation(async () => {
+      const r = readResult();
+      return { ...r, snapshot: { ...r.snapshot, targetBranch: 'wtask/parent', nestedParent: { title: 'parent work', branch: 'wtask/parent' } } };
+    });
+    applyHunks.mockImplementationOnce(async () => ({ ok: true as const, appliedFiles: ['a.txt'], commit: 'abc1234', committedOnto: { title: 'parent work', branch: 'wtask/parent' } }) as never);
+    const c = render();
+    await flush();
+    expect(c.querySelector('[data-testid="diff-nested-target"]')?.textContent).toBe('onto parent work · wtask/parent');
+    expect(adoptButton(c)!.title).toBe("Commit the selected hunks onto parent work's branch (wtask/parent)");
+    click(c.querySelector('input[type="checkbox"]')!);
+    click(adoptButton(c)!);
+    await flush();
+    expect(c.textContent).toContain("Committed onto parent work's branch wtask/parent (1 files, abc1234).");
+  });
+
+  it('a task of a plain workspace shows no parent', async () => {
+    const c = render();
+    await flush();
+    expect(c.querySelector('[data-testid="diff-nested-target"]')).toBeNull();
+  });
+});
+
 describe('DiffPanel — adopt and close lifecycle (#1461)', () => {
   it('keeps the adopt confirmation after the reload and clears the hunk selection', async () => {
     const c = render();

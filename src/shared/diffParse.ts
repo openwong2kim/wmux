@@ -102,6 +102,9 @@ export interface DiffTargetSnapshot {
   readonly targetBranch: string;
   readonly targetHeadOid: string;
   readonly targetDirtyFiles: readonly string[];
+  /** #3021 — set when this task was started by another fan-out task: the
+   *  task whose branch its picked hunks are committed onto. */
+  readonly nestedParent?: { readonly title: string; readonly branch: string };
 }
 
 /**
@@ -192,7 +195,14 @@ export interface HunkProbe {
 }
 
 export type DiffApplyResult =
-  | { readonly ok: true; readonly appliedFiles: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly appliedFiles: readonly string[];
+      /** #3021 — a nested task's hunks were committed onto its parent task's
+       *  branch: that commit's short sha (absent when it could not be read). */
+      readonly commit?: string;
+      readonly committedOnto?: { readonly title: string; readonly branch: string };
+    }
   | {
       readonly ok: false;
       readonly error: string;
@@ -211,7 +221,12 @@ export type DiffApplyResult =
         | 'probe' // per-hunk 프로브 실패(failedProbes에 특정)
         | 'apply' // 최종 apply 실패
         | 'path' // 경로 검증 실패(.. 등)
-        | 'unsupported'; // rename·binary 등 채택 불가
+        | 'unsupported' // rename·binary 등 채택 불가
+        // #3021 — onto a parent task's branch: outside the task's scope, a
+        // secret in the picked hunks, or the commit itself failed.
+        | 'scope'
+        | 'secret'
+        | 'commit';
       // Measured per-hunk probe results. Only ever set for 'probe' — a refusal
       // that never ran a probe must not fill this in.
       readonly failedProbes?: readonly HunkProbe[];
