@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  NATIVE_HOOKS_MARKER, NATIVE_HOOKS_TARGETS, nativeHooksBinary, nativeHooksSourceHash, nativeHooksStageProblem,
+  NATIVE_HOOKS_MARKER, NATIVE_HOOKS_SHARED_SOURCES, NATIVE_HOOKS_TARGETS, nativeHooksBinary, nativeHooksSourceHash, nativeHooksStageProblem,
 } from '../build-native-hooks.mjs';
 import { NATIVE_TERMINAL_TARGETS } from '../lib/native-terminal-targets.mjs';
 
@@ -148,6 +148,9 @@ describe('native hooks stage freshness', () => {
     fs.writeFileSync(crate('Cargo.toml'), '[package]');
     fs.mkdirSync(crate('.cargo'), { recursive: true });
     fs.writeFileSync(crate('.cargo', 'config.toml'), '[target]');
+    fs.writeFileSync(crate('build.rs'), 'fn main() {}');
+    fs.mkdirSync(path.join(root, 'core', 'wmux-term', 'src'), { recursive: true });
+    for (const rel of NATIVE_HOOKS_SHARED_SOURCES) fs.writeFileSync(crate(...rel.split('/')), '');
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -158,7 +161,9 @@ describe('native hooks stage freshness', () => {
     fs.writeFileSync(crate('target', 'release', 'wmux-native'), 'binary');
     expect(nativeHooksSourceHash(root)).toBe(before);
     // flavours.json and the pinned script hashes are compiled in.
-    for (const file of [['src', 'nested', 'mod.rs'], ['flavours.json'], ['claude-hook.ported-from.sha256'], ['statusline.ported-from.sha256'], ['Cargo.lock'], ['Cargo.toml'], ['.cargo', 'config.toml']]) {
+    // build.rs and the sources main.rs includes from the terminal core are built in too.
+    const shared = NATIVE_HOOKS_SHARED_SOURCES.map((rel) => rel.split('/'));
+    for (const file of [['src', 'nested', 'mod.rs'], ['flavours.json'], ['claude-hook.ported-from.sha256'], ['statusline.ported-from.sha256'], ['Cargo.lock'], ['Cargo.toml'], ['.cargo', 'config.toml'], ['build.rs'], ...shared]) {
       const original = fs.readFileSync(crate(...file));
       fs.writeFileSync(crate(...file), 'changed');
       expect(nativeHooksSourceHash(root), file.join('/')).not.toBe(before);
@@ -167,6 +172,13 @@ describe('native hooks stage freshness', () => {
     // A new source file counts too.
     fs.writeFileSync(crate('src', 'extra.rs'), '');
     expect(nativeHooksSourceHash(root)).not.toBe(before);
+  });
+
+  it('hashes every file main.rs includes by #[path]', () => {
+    const main = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'core', 'wmux-native', 'src', 'main.rs'), 'utf8');
+    // Relative to src/, where main.rs sits; the list is relative to the crate.
+    const included = [...main.matchAll(/#\[path = "([^"]+)"\]/g)].map((m) => path.posix.normalize(path.posix.join('src', m[1])));
+    expect(included.sort()).toEqual([...NATIVE_HOOKS_SHARED_SOURCES].sort());
   });
 
   it('accepts a stage built from these sources and refuses any other', () => {
