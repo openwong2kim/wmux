@@ -77,6 +77,7 @@ import { createDeadInputWatchdog, describeDeclinedKey, readXtermCompositionState
 import { formatModifiers, modifiersOf, sharedModifierPressTracker } from '../terminal/modifierPressTracker';
 import { createStaleMetaNotice, resolveStaleMetaText } from '../terminal/staleMetaKey';
 import { awaitParseBarrier } from '../terminal/parseBarrier';
+import { afterRevealCatchup } from '../terminal/revealCatchup';
 import { STALE_REPLAY_INPUT_MODE_RESETS, STALE_REPLAY_ALIVE_SHELL_RESETS, STALE_REPLAY_DISPLAY_RESETS, staleReplayResetLevel } from '../../shared/terminal/staleReplayModeReset';
 import { installShellPromptModeReset, shellPromptModeResetFor } from '../../shared/terminal/shellPromptModeReset';
 import { holdNewXtermReplies } from '../../shared/terminal/replyParity';
@@ -1143,6 +1144,10 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // DOM renderer's cell, which the build is about to replace, so the PTY would
   // get a size the pane never shows. Whatever ends the wait fits and sends.
   const revealHoldRef = useRef<object | null>(null);
+  // Set while a reveal's held output is still draining or parsing (the
+  // visibility effect, revealCatchup.ts): no fit runs meanwhile, since the
+  // held bytes were written for the old width. Its end fits.
+  const revealCatchupRef = useRef<object | null>(null);
   // Set by the main effect: its container-resize fit (runFit) and a reset of
   // its last-sent cache. The hold's release fits through runFit, so the size
   // it sends is the one cached, and resets the cache first: sends dropped
@@ -1637,6 +1642,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     if (holdForAdopt()) return;
     // So does a revealed pane's whose WebGL build is queued: the release fits.
     if (revealHoldRef.current) return;
+    // Or whose held output is still being parsed: the catch-up's end fits.
+    if (revealCatchupRef.current) return;
     // Guard: skip fit entirely when the container is hidden (zero dimensions).
     // Calling fit() on a display:none element produces 0 cols/rows which
     // corrupts the xterm buffer and causes the "infinite copy downward" bug.
@@ -2731,6 +2738,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         // DOM cell, and leaves xterm at a grid the PTY is not given. The
         // release fits whatever the box is by then.
         if (revealHoldRef.current) return false;
+        // Nor while a reveal's held output is still parsing: it was written
+        // for the old width. The catch-up's end fits.
+        if (revealCatchupRef.current) return false;
 
         if (container.offsetWidth === 0 || container.offsetHeight === 0) return false;
 
@@ -5119,6 +5129,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // An adoption's first fit runs once its layout and renderer are in, with
     // the font settings in place by then.
     if (holdForAdopt()) return;
+    // A reveal's held output is still parsing; the catch-up's end fits.
+    if (revealCatchupRef.current) return;
     // #1255: floor gate — a font change re-measures the container; skip
     // sub-floor proposals instead of reflowing the buffer at a broken width.
     if (!proposedSafeDimensions(fitAddonRef.current, container)) {
@@ -5175,6 +5187,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // daemon instead. The stale frame stays up until the resync's reset +
       // replay lands (sub-second), which beats parsing a discarded backlog.
       if (ptyIdRef.current) lastShownAt.set(ptyIdRef.current, Date.now());
+      // Held output handed over below: the fit waits until it is parsed.
+      let catchupTerm: Terminal | null = null;
       if (terminalRef.current) {
         // A pane mounted hidden takes its cold frame now, before a dirty
         // pane's resync starts below; painted after the fit.
@@ -5186,6 +5200,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
           // to keep the main log usable; anything that had retained backlog
           // logs the catch-up size.
           const queued = getQueuedCharCount(terminalRef.current);
+          if (queued > 0) catchupTerm = terminalRef.current;
           // A large backlog is never discarded for a daemon resync here. The
           // resync re-parses the whole ring (up to 8 MB) at the CURRENT width,
           // and history written at another width (a window or font resize)
@@ -5245,6 +5260,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       let showAfterUpgrade: ((settled?: boolean, refit?: boolean) => void) | null = null;
       let revealHold: object | null = null;
       let paintOnRelease = false;
+      const catchup = catchupTerm ? {} : null;
+      if (catchup) revealCatchupRef.current = catchup;
+      let cancelCatchup: (() => void) | null = null;
       // The container-resize fit: it caches what it sends and keeps the #1436
       // order on a shrink. The direct fit only before the main effect has run.
       const fitLikeLayout = (): boolean => {
@@ -5377,7 +5395,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // no guard (unlike ResizeObserver and font/theme paths). The next
       // ResizeObserver tick (after selection is released) handles the
       // deferred resize naturally.
-      const id = requestAnimationFrame(() => {
+      // The repaint, then the fit, once nothing held is left to parse.
+      const fitAfterReveal = (): void => {
         // Issue #166 — repaint BEFORE the selection guard: refresh() does not
         // touch the selection, and a stale pane must repair on view-switch-back
         // even while a selection is live. This matters most on a fast switch
@@ -5397,9 +5416,24 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         fit();
         // A fit that kept the width fires no resize to paint on.
         coldFrameRevealRef.current?.paint();
+      };
+      const id = requestAnimationFrame(() => {
+        // Held output: the catch-up's end repaints and fits, not this frame.
+        if (catchup) return;
+        fitAfterReveal();
       });
+      if (catchup && catchupTerm) {
+        cancelCatchup = afterRevealCatchup(catchupTerm, () => {
+          if (revealCatchupRef.current !== catchup || terminalRef.current !== catchupTerm) return;
+          revealCatchupRef.current = null;
+          fitAfterReveal();
+        });
+      }
       return () => {
         cancelAnimationFrame(id);
+        // Hidden again or unmounted mid-catch-up: no fit for it.
+        cancelCatchup?.();
+        if (catchup && revealCatchupRef.current === catchup) revealCatchupRef.current = null;
         cancelUpgrade?.();
         if (upgradeFitRaf !== null) cancelAnimationFrame(upgradeFitRaf);
         showAfterUpgrade?.();
