@@ -316,11 +316,18 @@ for (const browser of browsers) {
   if (!path) { console.error(`[measure] ${browser}: not installed; skipped`); continue; }
   const profile = join(work, `profile-${browser}`);
   const pid = startLimited(path, [
-    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-sync',
+    // --no-sandbox: the browser does not start under RunLimited's restricted
+    // token otherwise (its sandbox cannot restrict that token further). It
+    // changes neither input handling nor accessibility.
+    `--user-data-dir=${profile}`, '--no-sandbox', '--enable-logging', '--no-first-run', '--no-default-browser-check', '--disable-sync',
     '--window-position=160,120', '--window-size=1000,720', '--new-window', pageUrl,
   ]);
   const win = await windowOf(pid);
-  if (!win) { console.error(`[measure] ${browser}: no page window; skipped`); continue; }
+  if (!win) {
+    try { console.error(readFileSync(join(profile, 'chrome_debug.log'), 'utf8').slice(-3000)); } catch { console.error('[measure] no chrome_debug.log'); }
+    console.error(`[measure] ${browser}: no page window; skipped`);
+    continue;
+  }
   for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName);
   for (const p of new Set([pid, win.pid])) {
     try { process.kill(p); } catch { /* gone */ }
