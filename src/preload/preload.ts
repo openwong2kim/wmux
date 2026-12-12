@@ -938,6 +938,9 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.A2A_TASK_SUPERVISOR_GET) as Promise<import('../shared/a2aTaskSupervisor').TaskSupervisorGrant>,
     setTaskSupervisor: (workspaceId: string | null) =>
       ipcRenderer.invoke(IPC.A2A_TASK_SUPERVISOR_SET, workspaceId) as Promise<import('../shared/a2aTaskSupervisor').TaskSupervisorSetResult>,
+    // A workspace was closed: a grant naming it ends.
+    taskSupervisorWorkspaceClosed: (workspaceId: string) =>
+      ipcRenderer.invoke(IPC.A2A_TASK_SUPERVISOR_WORKSPACE_CLOSED, workspaceId) as Promise<boolean>,
     // Its Inbox records, held by main; read and marked from the Inbox only.
     taskSupervisorRecords: () =>
       ipcRenderer.invoke(IPC.A2A_TASK_SUPERVISOR_RECORDS_LIST) as Promise<import('../shared/a2aTaskSupervisor').TaskSupervisorInboxRecord[]>,

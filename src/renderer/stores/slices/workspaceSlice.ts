@@ -924,6 +924,8 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // A shadow never had channel members, principals, missions or fan-out
       // state here, and its id must not reach the daemon as a workspace.
       if (willRemove && !removingShadow) {
+        // The task supervisor grant naming it ends in main, whatever the channel purge does.
+        void (typeof window !== 'undefined' ? window.electronAPI?.fanout?.taskSupervisorWorkspaceClosed?.(id) : undefined)?.catch(() => undefined);
         void get().purgeMembershipDaemon?.({ workspaceId: id });
         void get().principalMarkStaleWorkspaceDaemon?.(id);
         // Missions are bound to the lifetime of their fan-out workspace: when

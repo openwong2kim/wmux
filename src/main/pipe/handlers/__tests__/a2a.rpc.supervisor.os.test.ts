@@ -166,10 +166,13 @@ describe('supervisor cancel', () => {
     expect(delivered.map((r) => r.text)).toEqual(['Planner canceled 1 task (Docs 1): "superseded by #12"']);
   });
 
-  it('the task\'s own parties see who canceled it, with the reason kept apart as untrusted words', async () => {
+  it('the task\'s own parties, sender and receiver, see who canceled it, with the reason kept apart as untrusted words', async () => {
     await cancel({ asSupervisor: true, taskId: 't-ab', reason: 'superseded' });
-    const res = await query({ workspaceId: 'ws-a', view: 'page' }, { origin: 'local', callerPtyId: 'pty-ws-a', workspaceClaim: { kind: 'bound', workspaceId: 'ws-a', ptyId: 'pty-ws-a' } }) as { tasks: Array<Record<string, unknown>> };
-    expect(res.tasks.find((t) => t.id === 't-ab')).toMatchObject({ state: 'canceled', actedBy: { workspaceId: 'ws-sup' }, untrusted: { supervisorReason: 'superseded' } });
+    // t-ab was sent by ws-a to ws-b; each reads it through its own (not the supervisor's) a2a.task.query.
+    for (const ws of ['ws-a', 'ws-b']) {
+      const res = await query({ workspaceId: ws, view: 'page' }, { origin: 'local', callerPtyId: `pty-${ws}`, workspaceClaim: { kind: 'bound', workspaceId: ws, ptyId: `pty-${ws}` } }) as { tasks: Array<Record<string, unknown>> };
+      expect(res.tasks.find((t) => t.id === 't-ab'), ws).toMatchObject({ state: 'canceled', actedBy: { workspaceId: 'ws-sup' }, untrusted: { supervisorReason: 'superseded' } });
+    }
   });
 
   it('a bulk cancel across named workspaces makes exactly one record, and refuses ids outside them', async () => {

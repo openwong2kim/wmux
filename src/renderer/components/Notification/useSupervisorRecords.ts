@@ -1,8 +1,11 @@
 // ─── The task supervisor's records (main/a2a/taskSupervisorInbox.ts) ──────
 //
 // Read while the Inbox is open: on open, and again when main says a record
-// was added. A mark shows at once and is then read back.
+// was added. A mark shows at once and is then read back. The unread count
+// rides the bell (useTaskSupervisorUnread): no toast, no OS notification,
+// and no mute applies to it.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useStore } from '../../stores';
 import type { ElectronAPI } from '../../../preload/preload';
 import type { TaskSupervisorInboxMarkOp, TaskSupervisorInboxRecord } from '../../../shared/a2aTaskSupervisor';
 
@@ -11,6 +14,29 @@ type FanoutBridge = Partial<Pick<ElectronAPI['fanout'], 'taskSupervisorRecords' 
 const bridge = (): FanoutBridge => (globalThis as { electronAPI?: { fanout?: FanoutBridge } }).electronAPI?.fanout ?? {};
 
 const NONE: readonly TaskSupervisorInboxRecord[] = [];
+
+const unreadOf = (records: readonly TaskSupervisorInboxRecord[]): number => records.filter((r) => !r.read).length;
+
+/** The bell's count of unread records: read at mount and whenever main adds one. Mounted once (AppLayout). */
+export function useTaskSupervisorUnread(): void {
+  useEffect(() => {
+    const api = bridge();
+    if (!api.taskSupervisorRecords) return undefined;
+    let alive = true;
+    const read = () => {
+      void api.taskSupervisorRecords?.().then(
+        (list) => { if (alive && Array.isArray(list)) useStore.getState().setTaskSupervisorUnread(unreadOf(list)); },
+        () => undefined,
+      );
+    };
+    const off = api.onTaskSupervisorRecord?.(read);
+    read();
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+}
 
 /** The records as a mark leaves them, before main answers. Pure. */
 export function applySupervisorMark(records: readonly TaskSupervisorInboxRecord[], ids: readonly string[], op: TaskSupervisorInboxMarkOp): TaskSupervisorInboxRecord[] {
@@ -36,6 +62,11 @@ export function useSupervisorRecords(open: boolean): {
     if (!live.current || at !== gen.current || !Array.isArray(got)) return;
     setRecords(got);
   }, []);
+
+  // What the Inbox shows (marks included) is what the bell counts.
+  useEffect(() => {
+    if (open) useStore.getState().setTaskSupervisorUnread(unreadOf(records));
+  }, [open, records]);
 
   useEffect(() => {
     if (!open) return undefined;

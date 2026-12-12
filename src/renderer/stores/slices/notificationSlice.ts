@@ -31,6 +31,10 @@ export interface NotificationSlice {
   setSecurityNotices: (list: SecurityNotice[]) => void;
   addSecurityNotice: (notice: SecurityNotice) => void;
   acknowledgeSecurityNotice: (id: string) => void;
+  // Unread task supervisor records (main/a2a/taskSupervisorInbox.ts): added
+  // to the bell, never muted, never a toast.
+  taskSupervisorUnread: number;
+  setTaskSupervisorUnread: (count: number) => void;
 }
 
 // Decrement a surfaceId bucket, clamping at 0 and deleting zeroed keys so the
@@ -74,6 +78,11 @@ export const createNotificationSlice: StateCreator<StoreState, [['zustand/immer'
   notifications: [],
   unreadBySurfaceId: {},
   securityNotices: [],
+  taskSupervisorUnread: 0,
+
+  setTaskSupervisorUnread: (count) => set((state: StoreState) => {
+    state.taskSupervisorUnread = Number.isSafeInteger(count) && count > 0 ? count : 0;
+  }),
 
   addNotification: (notification) => set((state: StoreState) => {
     const added: Notification = {

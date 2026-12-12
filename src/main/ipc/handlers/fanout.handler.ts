@@ -20,7 +20,7 @@ import { wrapHandler } from '../wrapHandler';
 import { loadA2aTaskRetentionDays, setA2aTaskRetentionDays } from '../../a2a/a2aTaskRetention';
 import { getTaskSupervisorGrant, type TaskSupervisorGrantStore } from '../../a2a/taskSupervisorGrant';
 import { isMainWindowSender } from '../mainWindowSender';
-import type { TaskSupervisorSetResult } from '../../../shared/a2aTaskSupervisor';
+import { isTaskSupervisorWorkspaceId, type TaskSupervisorSetResult } from '../../../shared/a2aTaskSupervisor';
 import { ORCH_ROLES, normalizeRoleBindings, sanitizeOrchRole, type OrchestratorRoleBindings } from '../../../shared/orchestratorRole';
 
 /** A role name only if it is one wmux actually defines; '' otherwise. */
@@ -78,6 +78,18 @@ export async function setTaskSupervisorFromIpc(
   if (!isMainWindowSender(event, win)) return { ok: false, grant: null, error: 'answered for the main window only' };
   if (!store) return { ok: false, grant: null, error: 'the task supervisor setting is not ready' };
   return store.set(workspaceId);
+}
+
+/** A workspace was closed in the window: a grant naming it ends, and the daemon is told. Revokes only. */
+export function clearTaskSupervisorForClosedWorkspace(
+  event: { sender?: unknown; senderFrame?: unknown },
+  workspaceId: unknown,
+  win: BrowserWindow | null,
+  store: Pick<TaskSupervisorGrantStore, 'clearIfWorkspace'> | null = getTaskSupervisorGrant(),
+): boolean {
+  if (!isMainWindowSender(event, win) || !store || !isTaskSupervisorWorkspaceId(workspaceId)) return false;
+  store.clearIfWorkspace(workspaceId);
+  return true;
 }
 
 export function registerFanOutHandler(service: FanOutService, getWindow?: () => BrowserWindow | null): () => void {
@@ -169,6 +181,12 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     IPC.A2A_TASK_SUPERVISOR_SET,
     wrapHandler(IPC.A2A_TASK_SUPERVISOR_SET, async (event: Electron.IpcMainInvokeEvent, workspaceId: unknown) =>
       setTaskSupervisorFromIpc(event, workspaceId, getWindow?.() ?? null)),
+  );
+  ipcMain.removeHandler(IPC.A2A_TASK_SUPERVISOR_WORKSPACE_CLOSED);
+  ipcMain.handle(
+    IPC.A2A_TASK_SUPERVISOR_WORKSPACE_CLOSED,
+    wrapHandler(IPC.A2A_TASK_SUPERVISOR_WORKSPACE_CLOSED, async (event: Electron.IpcMainInvokeEvent, workspaceId: unknown) =>
+      clearTaskSupervisorForClosedWorkspace(event, workspaceId, getWindow?.() ?? null)),
   );
   ipcMain.removeHandler(IPC.FANOUT_HOURLY_CAP_GET);
   ipcMain.handle(
