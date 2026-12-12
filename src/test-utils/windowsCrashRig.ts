@@ -78,7 +78,8 @@ export interface FakeDaemon {
   /**
    * A fakePaneDaemon.cjs command (keep, stall, reaper); its answer.
    * keep: the keep setting on. stall: suspend the reaper and flood its input,
-   * answering the ms the sends took. reaper: the running reaper's pid.
+   * answering the ms the sends took. reaper: the running reaper's pid, 0
+   * when none runs; it never starts one.
    */
   command(name: 'keep' | 'stall' | 'reaper'): Promise<string>;
   /** TerminateProcess on the fake daemon: a crash, or a force-stop. */

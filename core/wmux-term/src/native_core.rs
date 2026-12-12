@@ -64,7 +64,8 @@ pub fn native_core_capabilities() -> Vec<String> {
         // stop runs in the transport (#3768). No-ops elsewhere.
         "pane-stop-v1".into(),
         // `startPaneReaper(exe)`: pane job handles held by `wmux-native
-        // pane-reaper` (#3776). Windows only; an error elsewhere.
+        // pane-reaper` (#3776), and `paneReaperPid()`, the running one's pid.
+        // Windows only; an error and null elsewhere.
         "pane-reaper-v1".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),

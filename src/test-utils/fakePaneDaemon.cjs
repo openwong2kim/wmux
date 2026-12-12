@@ -13,7 +13,8 @@
 // Commands on stdin, one per line, each answered "<command> <result>": disarm
 // (a clean exit's disarm: the job's limit, then disarmPaneJobs), keep (the
 // keep setting on), stall (suspend the reaper and flood its input; answers
-// the ms the sends took), reaper (the running reaper's pid). Exits by itself
+// the ms the sends took), reaper (the running reaper's pid, 0 for none;
+// read only). Exits by itself
 // after selfExitMs.
 // With FAKE_DAEMON_NO_BREAKAWAY=1 its job refuses breakaway, as an outer job
 // without BREAKAWAY_OK would.
@@ -137,9 +138,9 @@ const commands = {
     core.setPaneCloseKeep(false);
     return String(Date.now() - start);
   },
-  // The reaper running now (startPaneReaper answers the running one).
+  // The reaper running now, or 0; never starts one.
   reaper() {
-    return String(core.startPaneReaper(reaperExe).pid);
+    return String(core.paneReaperPid() ?? 0);
   },
 };
 

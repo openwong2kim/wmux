@@ -120,13 +120,18 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
       const before = d.reaper?.pid ?? 0;
       // 20000 messages, far past the pipe: none may wait on the suspended reaper.
       expect(Number(await d.command('stall'))).toBeLessThan(5_000);
-      let after = before;
-      for (let waited = 0; (after === before || !isAlive(after)) && waited < 15_000; waited += 250) {
-        await deliberateSleep(250, 'the watcher starts another reaper after its backoff');
+      const stalled = Date.now();
+      // Read only: the replacement must come from the reaper's watcher, after its backoff (1 s).
+      let after = 0;
+      for (let waited = 0; (after === 0 || after === before || !isAlive(after)) && waited < 15_000; waited += 100) {
+        await deliberateSleep(100, 'the watcher starts another reaper after its backoff');
         after = Number(await d.command('reaper'));
       }
       record(after);
+      expect(after).not.toBe(0);
       expect(after).not.toBe(before);
+      // The reaper was ended partway through the flood, so allow for the flood's own time.
+      expect(Date.now() - stalled).toBeGreaterThanOrEqual(500);
       expect(isAlive(before)).toBe(false);
       d.crash();
       await waitFor(() => !isAlive(after), 15_000, 'the new reaper stops the pane and exits');

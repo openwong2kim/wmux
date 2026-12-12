@@ -211,6 +211,13 @@ pub(crate) fn start(exe: &Path) -> Result<Started, String> {
     })
 }
 
+/// The running reaper's pid, without starting one: None when none runs or
+/// the running one was found stuck.
+pub(crate) fn running_pid() -> Option<u32> {
+    let state = reaper().lock().ok()?;
+    state.running.as_ref().filter(|r| !r.stuck).map(|r| r.pid)
+}
+
 /// After a pane spawns: hand its job and shell to the reaper, and keep them
 /// to hand again to a restarted one.
 pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle) {
