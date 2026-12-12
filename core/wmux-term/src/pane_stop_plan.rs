@@ -250,8 +250,27 @@ pub(crate) fn run_stop(ops: &mut dyn StopOps, shell: u32, keep: bool) -> StopRep
         return report;
     };
     report.listed = true;
-    let second_plan = plan_stop(&second, shell);
-    for &(pid, created) in &candidates {
+    // A member that exited during the grace still links its children to a
+    // member left running: it stays in the second plan by its first facts
+    // (it had no reason of its own to be spared, or its subtree would not
+    // be among the candidates). Not where its pid already names another
+    // process.
+    let mut linked = second.clone();
+    for m in &first {
+        if !second.iter().any(|n| n.pid == m.pid) {
+            linked.push(m.clone());
+        }
+    }
+    let second_plan = plan_stop(&linked, shell);
+    let first_ids: Vec<(u32, u64)> = first.iter().map(|m| (m.pid, m.created)).collect();
+    // Also a member that joined during the grace (a worker restarting
+    // itself), classified like the rest.
+    let joined: Vec<(u32, u64)> = second
+        .iter()
+        .filter(|m| m.pid != shell && !first_ids.contains(&(m.pid, m.created)))
+        .map(|m| (m.pid, m.created))
+        .collect();
+    for &(pid, created) in candidates.iter().chain(&joined) {
         let now = second.iter().find(|m| m.pid == pid && m.created == created);
         match now {
             None => report.stopped.push(pid),
@@ -266,7 +285,8 @@ pub(crate) fn run_stop(ops: &mut dyn StopOps, shell: u32, keep: bool) -> StopRep
         }
     }
     for &(pid, reason) in &second_plan.spare {
-        if !report.spared.iter().any(|&(p, _)| p == pid) {
+        let present = second.iter().any(|m| m.pid == pid);
+        if present && !report.spared.iter().any(|&(p, _)| p == pid) {
             report.spared.push((pid, reason));
         }
     }
@@ -555,8 +575,9 @@ mod tests {
     #[test]
     fn a_reused_pid_after_the_grace_is_not_terminated() {
         let first = vec![shell(), console_app(300, SHELL, 30)];
-        // 300 ended; a new process took its pid (and joined the job).
-        let second = vec![console_app(300, 1, 99)];
+        // 300 ended; a new process took its pid (and joined the job): it is
+        // judged by its own facts, a GUI program here.
+        let second = vec![gui(300, 1, 99)];
         let mut ops = FakeOps {
             clear_ok: true,
             reads: vec![Some(first), Some(second)],
@@ -630,6 +651,65 @@ mod tests {
         let report = run_stop(&mut ops, SHELL, false);
         assert!(report.stopped.is_empty());
         assert_eq!(report.spared, vec![(300, SpareReason::Unreadable)]);
+    }
+
+    #[test]
+    fn a_child_stays_spared_when_its_parent_exits_during_the_grace() {
+        // 200 opens a window during the grace; 300 between them exits.
+        let first = vec![
+            shell(),
+            console_app(200, SHELL, 20),
+            console_app(300, 200, 30),
+            console_app(400, 300, 40),
+        ];
+        let mut windowed = console_app(200, SHELL, 20);
+        windowed.visible_window = Some(true);
+        let second = vec![windowed, console_app(400, 300, 40)];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert!(
+            !ops.log.iter().any(|l| l.starts_with("terminate")),
+            "{:?}",
+            ops.log
+        );
+        assert_eq!(report.stopped, vec![300]);
+        assert_eq!(
+            report.spared,
+            vec![
+                (200, SpareReason::VisibleWindow),
+                (400, SpareReason::UnderSpared(200))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_background_member_that_joined_during_the_grace_is_stopped() {
+        let first = vec![shell(), gui(200, SHELL, 20), console_app(300, SHELL, 30)];
+        // 300 restarted itself as 500; 200's new child 600 is spared with it.
+        let second = vec![
+            gui(200, SHELL, 20),
+            console_app(500, 300, 50),
+            console_app(600, 200, 60),
+        ];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert_eq!(ops.log.last().map(String::as_str), Some("terminate 500"));
+        assert_eq!(report.stopped, vec![300, 500]);
+        assert_eq!(
+            report.spared,
+            vec![
+                (200, SpareReason::Gui),
+                (600, SpareReason::UnderSpared(200))
+            ]
+        );
     }
 
     #[test]

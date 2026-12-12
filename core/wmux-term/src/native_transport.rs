@@ -1136,11 +1136,10 @@ fn stop_pane(
         plain.downcast_ref::<portable_pty::win::WinChildKiller>()
     });
     if let (Some(win), Some(job)) = (win, job.as_ref()) {
-        let mut ops = crate::pane_stop_win::WinStop::new(
-            job.handle(),
-            win.process_handle() as _,
-            move || drop(master),
-        );
+        let mut ops =
+            crate::pane_stop_win::WinStop::new(job.clone(), win.process_handle() as _, move || {
+                drop(master)
+            });
         // Nothing reads the report yet: the daemon's pane-close line counts
         // POSIX stops only.
         let _ = crate::pane_stop_plan::run_stop(&mut ops, pid, crate::pane_stop_win::keep_now());

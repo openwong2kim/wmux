@@ -176,7 +176,12 @@ impl Drop for Process {
 impl Process {
     fn open(pid: u32, access: u32) -> Option<Process> {
         let handle = unsafe { OpenProcess(access, 0, pid) };
-        (!handle.is_null()).then_some(Process(handle))
+        // Built only on success: a Process closes its handle on drop.
+        if handle.is_null() {
+            None
+        } else {
+            Some(Process(handle))
+        }
     }
 
     fn created(&self) -> Option<u64> {
@@ -305,7 +310,7 @@ fn job_pids(job: Handle) -> Option<Vec<u32>> {
 
 /// The stop of one pane: its job, its shell, and what closes its console.
 pub(crate) struct WinStop<F: FnOnce()> {
-    job: Handle,
+    job: std::sync::Arc<RawJob>,
     shell: Handle,
     close_console: Option<F>,
     daemon: u32,
@@ -314,9 +319,8 @@ pub(crate) struct WinStop<F: FnOnce()> {
 }
 
 impl<F: FnOnce()> WinStop<F> {
-    /// `job` and `shell` are borrowed: the caller keeps them open for the
-    /// whole stop.
-    pub(crate) fn new(job: Handle, shell: Handle, close_console: F) -> Self {
+    /// `shell` is borrowed: the caller keeps it open for the whole stop.
+    pub(crate) fn new(job: std::sync::Arc<RawJob>, shell: Handle, close_console: F) -> Self {
         WinStop {
             job,
             shell,
@@ -364,27 +368,17 @@ impl<F: FnOnce()> WinStop<F> {
 
 impl<F: FnOnce()> StopOps for WinStop<F> {
     fn clear_kill_on_close(&mut self) -> bool {
-        clear_limit(self.job)
+        clear_limit(self.job.handle())
     }
 
     fn pin_job(&mut self) {
-        let mut copy: Handle = std::ptr::null_mut();
-        // Never closed: the job stays open for the daemon's life.
-        unsafe {
-            DuplicateHandle(
-                GetCurrentProcess(),
-                self.job,
-                GetCurrentProcess(),
-                &mut copy,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
-        };
+        // Never dropped: this handle keeps the job open for the daemon's
+        // life, so its limit never applies. No call that can fail.
+        std::mem::forget(self.job.clone());
     }
 
     fn read_members(&mut self) -> Option<Vec<Member>> {
-        let pids = job_pids(self.job)?;
+        let pids = job_pids(self.job.handle())?;
         let set: HashSet<u32> = pids.iter().copied().collect();
         let windows = windows();
         let visible: Option<HashSet<u32>> = windows
@@ -544,7 +538,12 @@ impl RawJob {
                 DUPLICATE_SAME_ACCESS,
             )
         };
-        (ok != 0).then_some(RawJob(copy))
+        // Built only on success: a RawJob closes its handle on drop.
+        if ok == 0 {
+            None
+        } else {
+            Some(RawJob(copy))
+        }
     }
 
     pub(crate) fn handle(&self) -> Handle {
@@ -633,13 +632,13 @@ mod tests {
 
     #[test]
     fn a_close_stops_windowless_members_and_leaves_a_gui_program_running() {
-        let job = pane_job();
+        let job = std::sync::Arc::new(pane_job());
         let mut shell = windowless(&job);
         let mut server = windowless(&job);
         let mut gui = spawn_in(&job, &mut Command::new("notepad.exe"));
         let mut closed = false;
         let report = {
-            let mut ops = WinStop::new(job.handle(), shell.as_raw_handle() as _, || closed = true);
+            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, || closed = true);
             run_stop(&mut ops, shell.id(), false)
         };
         assert!(closed, "the console is closed with the shell");
@@ -660,11 +659,11 @@ mod tests {
 
     #[test]
     fn keep_ends_only_the_shell() {
-        let job = pane_job();
+        let job = std::sync::Arc::new(pane_job());
         let mut shell = windowless(&job);
         let mut server = windowless(&job);
         let report = {
-            let mut ops = WinStop::new(job.handle(), shell.as_raw_handle() as _, || {});
+            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, || {});
             run_stop(&mut ops, shell.id(), true)
         };
         assert!(report.limit_cleared);

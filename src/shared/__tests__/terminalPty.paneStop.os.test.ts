@@ -33,7 +33,8 @@ function isAlive(pid: number): boolean {
 function paneScript(exitAfterMs: number | null): string {
   return [
     "const { spawn } = require('child_process');",
-    "const gui = spawn('notepad.exe', [], { stdio: 'ignore' });",
+    // Detached: a plain child is in node's own kill-on-close job, which would end it with this program.
+    "const gui = spawn('notepad.exe', [], { detached: true, stdio: 'ignore' });",
     "const bg = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { detached: true, stdio: 'ignore' });",
     "setTimeout(() => process.stdout.write('PIDS ' + gui.pid + ' ' + bg.pid + ' END\\r\\n'), 300);",
     exitAfterMs === null ? 'setInterval(() => {}, 1e6);' : `setTimeout(() => process.exit(0), ${exitAfterMs});`,
