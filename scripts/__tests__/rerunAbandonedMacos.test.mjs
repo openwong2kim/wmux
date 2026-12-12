@@ -140,6 +140,8 @@ describe('the workflow', () => {
     expect(script.indexOf('superseded(now, newest)')).toBeLessThan(before);
     expect(script.indexOf('newestFrom(runs, repo)')).toBeGreaterThan(0);
     expect(script.indexOf('newestFrom(runs, repo)')).toBeLessThan(script.indexOf('superseded(now, newest)'));
+    expect(script.indexOf("newest == null && !listEnded")).toBeGreaterThan(0);
+    expect(script.indexOf("newest == null && !listEnded")).toBeLessThan(before);
     const refused = script.slice(before);
     expect(refused).toContain('catch (err)');
     expect(refused).toContain('if (after.run_attempt === attempt) throw err;');

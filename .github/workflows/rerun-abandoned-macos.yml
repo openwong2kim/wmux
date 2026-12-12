@@ -117,17 +117,23 @@ jobs:
             // Forks can push branches of the same name, so the newest run is
             // the newest from this run's own head repository. The run itself
             // is on one of these pages, so the search ends there at the latest.
+            // If the pages run out first, a newer run of this repository may be
+            // further on, so a pull request run is then left alone.
             const branch = encodeURIComponent(now.head_branch ?? '');
             const repo = now.head_repository?.full_name;
             let newest;
+            let listEnded = false;
             for (let page = 1; page <= 10 && newest == null; page += 1) {
               const body = await api(`/actions/workflows/${now.workflow_id}/runs?branch=${branch}&event=${now.event}&per_page=30&page=${page}`);
               const runs = body.workflow_runs ?? [];
               newest = newestFrom(runs, repo);
-              if (runs.length < 30) break;
+              if (runs.length < 30) listEnded = true;
+              if (listEnded) break;
             }
             if (now.run_attempt !== attempt || now.status !== 'completed') {
               console.log(`run ${runId} is now on attempt ${now.run_attempt} (${now.status}): no rerun`);
+            } else if (now.event !== 'push' && newest == null && !listEnded) {
+              console.log(`run ${runId}: no run from ${repo} in the newest 300 runs on ${now.head_branch}, it may be superseded: no rerun`);
             } else if (superseded(now, newest)) {
               console.log(`run ${runId} is superseded by run ${newest.id} on ${now.head_branch}: no rerun`);
             } else {
