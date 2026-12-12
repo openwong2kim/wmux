@@ -46,6 +46,17 @@ public readonly record struct ReturnState(
     bool PreviousMinimized,
     bool PreviousElevated);
 
+/// <summary>What one read of the foreground during the watch after posted input leads to.</summary>
+public enum WatchStep
+{
+    /// <summary>Nothing moved yet: read again after <see cref="ForegroundReturn.PostedWatchPollMs"/>.</summary>
+    Keep,
+    /// <summary>The target took the front and the checks pass: give it back, once.</summary>
+    GiveBack,
+    /// <summary>The watch is over: the time is up, the front went elsewhere, or a reason keeps the target in front.</summary>
+    Stop,
+}
+
 /// <summary>What to do before an action that may take the front, while the user may be typing.</summary>
 public enum PreWaitStep
 {
@@ -82,6 +93,19 @@ public static class ForegroundReturn
     public const int RecheckMs = 300;
 
     /// <summary>
+    /// How long the foreground is watched after the reply to an action that
+    /// only posted input (GiveBack). The target handles posted messages on
+    /// its own thread, with no round trip to wait for, and may take the front
+    /// after the reply: measured at about 105 ms after it on a window that
+    /// activates itself when it handles a click. Kept bounded: nothing is
+    /// watched past it.
+    /// </summary>
+    public const int PostedWatchMs = 500;
+
+    /// <summary>How often the watch after posted input reads the foreground.</summary>
+    public const int PostedWatchPollMs = 20;
+
+    /// <summary>
     /// How long after our own SendInput (or a UIA call's return) a
     /// GetLastInputInfo tick still counts as ours. SendInput's events are
     /// stamped while it runs (traced: the tick read right after it equals the
@@ -113,6 +137,33 @@ public static class ForegroundReturn
         if (s.PreviousMinimized) return ReturnDecision.SkipPreviousMinimized;
         if (s.PreviousElevated) return ReturnDecision.SkipPreviousElevated;
         return ReturnDecision.Return;
+    }
+
+    /// <summary>
+    /// Whether to watch the foreground after the reply: the action delivered
+    /// posted input and sent no input of its own (real input gets the WM_NULL
+    /// round trip and the one re-check instead), and the front had not moved
+    /// to the target by the time of the reply.
+    /// </summary>
+    public static bool WatchAfterPosted(ReturnDecision atReply, bool sent, bool posted) =>
+        posted && !sent && atReply == ReturnDecision.NotNeeded;
+
+    /// <summary>
+    /// One read of the foreground during the watch after posted input,
+    /// `elapsedMs` after the reply. Nothing is given back once the time is
+    /// up, however late the read ran. `decision` is <see cref="Decide"/> for
+    /// this read and only counts while the target is in front: a reason to
+    /// keep it there ends the watch. Until the time is up, the watch goes on
+    /// while the user's app still has the front (`previousInFront`: the
+    /// window that had it, or another window of its process), or while no
+    /// window does (a switch in progress); any other window in front ends
+    /// it, since the front is not the target's to give back then.
+    /// </summary>
+    public static WatchStep Watch(int elapsedMs, bool previousInFront, bool noneInFront, bool foregroundInTarget, ReturnDecision decision)
+    {
+        if (elapsedMs >= PostedWatchMs) return WatchStep.Stop;
+        if (foregroundInTarget) return decision == ReturnDecision.Return ? WatchStep.GiveBack : WatchStep.Stop;
+        return previousInFront || noneInFront ? WatchStep.Keep : WatchStep.Stop;
     }
 
     /// <summary>

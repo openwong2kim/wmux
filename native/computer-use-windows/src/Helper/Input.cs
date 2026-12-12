@@ -76,22 +76,33 @@ internal static unsafe class Input
     /// a target took it by itself). It is the helper's own input. Returns
     /// whether both events went in; nothing is sent while stopping.
     /// </summary>
-    public static bool SendNoOpKeyPair()
+    /// <remarks>
+    /// `watch`: from GiveBack's watch after posted input, sent only while that
+    /// watch is still the current one, checked and sent under GiveBack's lock
+    /// so a new request cannot begin in between.
+    /// </remarks>
+    public static bool SendNoOpKeyPair(int? watch = null)
     {
         lock (Lock)
         {
             if (stopping) return false;
-            var inputs = new[] { Key(NoOpKey, up: false), Key(NoOpKey, up: true) };
-            uint lastBefore = BackgroundInput.LastInputTick();
-            uint n = PInvoke.SendInput(inputs, sizeof(INPUT));
-            if (n > 0) GiveBack.NoteOwnInput(call: false, lastBefore);
-            if (n == 1)
-            {
-                // The down went in alone: lift it, so nothing stays pressed.
-                PInvoke.SendInput(new[] { Key(NoOpKey, up: true) }, sizeof(INPUT));
-            }
-            return n == 2;
+            return watch is { } w ? GiveBack.IfWatchCurrent(w, SendNoOpKeyPairLocked) : SendNoOpKeyPairLocked();
         }
+    }
+
+    // Under Lock.
+    private static bool SendNoOpKeyPairLocked()
+    {
+        var inputs = new[] { Key(NoOpKey, up: false), Key(NoOpKey, up: true) };
+        uint lastBefore = BackgroundInput.LastInputTick();
+        uint n = PInvoke.SendInput(inputs, sizeof(INPUT));
+        if (n > 0) GiveBack.NoteOwnInput(call: false, lastBefore);
+        if (n == 1)
+        {
+            // The down went in alone: lift it, so nothing stays pressed.
+            PInvoke.SendInput(new[] { Key(NoOpKey, up: true) }, sizeof(INPUT));
+        }
+        return n == 2;
     }
 
     private static INPUT Unicode(char unit, bool up)
@@ -349,6 +360,7 @@ internal static unsafe class Input
                     sent++;
                     return true;
                 });
+            if (run.Posted > 0) GiveBack.NotePosted();
             return run.End switch
             {
                 PostEnd.Done => run.Posted,

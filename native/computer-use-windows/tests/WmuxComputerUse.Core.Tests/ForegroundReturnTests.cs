@@ -140,4 +140,61 @@ public class ForegroundReturnTests
             else Assert.False(string.IsNullOrWhiteSpace(ForegroundReturn.Describe(d)));
         }
     }
+
+    // A posted click: the helper sent nothing, so only a watch after the reply
+    // can see a target that takes the front late.
+    [Fact]
+    public void WatchesAfterTheReplyOnlyForPostedInputThatMovedNothingYet()
+    {
+        Assert.True(ForegroundReturn.WatchAfterPosted(ReturnDecision.NotNeeded, sent: false, posted: true));
+        // Real input gets the round trip and the one re-check instead.
+        Assert.False(ForegroundReturn.WatchAfterPosted(ReturnDecision.NotNeeded, sent: true, posted: true));
+        // Nothing delivered at all.
+        Assert.False(ForegroundReturn.WatchAfterPosted(ReturnDecision.NotNeeded, sent: false, posted: false));
+        // The front already moved by the reply: End handled it there.
+        Assert.False(ForegroundReturn.WatchAfterPosted(ReturnDecision.Return, sent: false, posted: true));
+        Assert.False(ForegroundReturn.WatchAfterPosted(ReturnDecision.ReturnRefused, sent: false, posted: true));
+        Assert.False(ForegroundReturn.WatchAfterPosted(ReturnDecision.SkipUserInput, sent: false, posted: true));
+    }
+
+    [Fact]
+    public void TheWatchGivesTheFrontBackWhenTheTargetTakesItLate()
+    {
+        // At about 105 ms after the reply, as measured.
+        Assert.Equal(WatchStep.GiveBack, ForegroundReturn.Watch(105, previousInFront: false, noneInFront: false, foregroundInTarget: true, ReturnDecision.Return));
+        // A read that ran late, past the time: nothing is given back.
+        Assert.Equal(WatchStep.Stop, ForegroundReturn.Watch(ForegroundReturn.PostedWatchMs + 50, false, false, true, ReturnDecision.Return));
+    }
+
+    [Fact]
+    public void TheWatchStopsWhenAReasonKeepsTheTargetInFront()
+    {
+        foreach (var reason in new[] { ReturnDecision.SkipKeepFront, ReturnDecision.SkipUserInput, ReturnDecision.SkipMenuMode, ReturnDecision.SkipNewWindow, ReturnDecision.SkipPreviousGone })
+        {
+            Assert.Equal(WatchStep.Stop, ForegroundReturn.Watch(100, false, false, true, reason));
+        }
+    }
+
+    [Fact]
+    public void TheWatchKeepsReadingWhileTheFrontIsStillTheUsersWindow()
+    {
+        Assert.Equal(WatchStep.Keep, ForegroundReturn.Watch(20, previousInFront: true, noneInFront: false, foregroundInTarget: false, ReturnDecision.NotNeeded));
+        // No window in front: a switch in progress, never a reason to take the front.
+        Assert.Equal(WatchStep.Keep, ForegroundReturn.Watch(20, previousInFront: false, noneInFront: true, foregroundInTarget: false, ReturnDecision.NotNeeded));
+    }
+
+    [Fact]
+    public void TheWatchIsBounded()
+    {
+        Assert.Equal(WatchStep.Keep, ForegroundReturn.Watch(ForegroundReturn.PostedWatchMs - 1, true, false, false, ReturnDecision.NotNeeded));
+        Assert.Equal(WatchStep.Stop, ForegroundReturn.Watch(ForegroundReturn.PostedWatchMs, true, false, false, ReturnDecision.NotNeeded));
+        Assert.Equal(WatchStep.Stop, ForegroundReturn.Watch(ForegroundReturn.PostedWatchMs, false, true, false, ReturnDecision.NotNeeded));
+    }
+
+    [Fact]
+    public void TheWatchStopsWhenAnotherWindowTakesTheFront()
+    {
+        // Neither the user's window, nor the target, nor none: not the target's front to give back.
+        Assert.Equal(WatchStep.Stop, ForegroundReturn.Watch(50, previousInFront: false, noneInFront: false, foregroundInTarget: false, ReturnDecision.NotNeeded));
+    }
 }
