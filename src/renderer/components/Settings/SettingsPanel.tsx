@@ -1837,7 +1837,7 @@ export function PaneCloseSetting() {
   };
   return (
     <>
-      <SettingRow id="pane-close-keep" label={t('settings.paneCloseKeep')} description={t('settings.paneCloseKeepDesc')}>
+      <SettingRow id="pane-close-keep" label={t('settings.paneCloseKeep')} description={t(window.electronAPI?.platform === 'win32' ? 'settings.paneCloseKeepDesc.win32' : 'settings.paneCloseKeepDesc')}>
         <Toggle checked={keep === true} disabled={keep === null || busy} onChange={change} label={t('settings.paneCloseKeep')} />
       </SettingRow>
       {failed && <SettingNote tone="danger" role="alert">{t('settings.paneCloseKeepError')}</SettingNote>}
@@ -2085,8 +2085,7 @@ function TabTerminal() {
             label={t('settings.inlineImages')}
           />
         </SettingRow>
-        {/* A pane close does not stop its processes on Windows yet (daemon/paneCloseStop.ts). */}
-        {window.electronAPI?.platform !== 'win32' && <PaneCloseSetting />}
+        <PaneCloseSetting />
       </SettingsSection>
       <SettingsSection title={t('settings.sectionScrollback')}>
         <SettingRow id="scrollback" label={t('settings.scrollbackLines')} description={t('settings.scrollbackDesc')}>

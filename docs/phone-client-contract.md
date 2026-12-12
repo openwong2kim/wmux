@@ -631,11 +631,15 @@ UI on `/api/config` exactly as you gate the keyboard.
 `DELETE` closes the pane as the desktop does. Unless the desktop's Settings →
 Terminal → "Keep background processes when a pane closes" is on, the processes
 the pane's shell started are stopped too. They get SIGHUP and SIGTERM, and
-whatever is still running 2 seconds later is killed (macOS and Linux; on
-Windows a close does not stop them yet). A process that ignores SIGHUP
-(started with `nohup`) is left running, with everything it started, and so is
-one that had already left the shell's process tree before the close (`setsid`,
-or a daemon that forked away). The answer comes before the stop finishes.
+whatever is still running 2 seconds later is killed (macOS and Linux). A
+process that ignores SIGHUP (started with `nohup`) is left running, with
+everything it started, and so is one that had already left the shell's process
+tree before the close (`setsid`, or a daemon that forked away). On Windows the
+programs attached to the pane's console get its close event, and background
+programs still running 2 seconds later are stopped. A program with a window, or
+with a console window of its own, is left running, with everything it started.
+With the setting on, only the shell ends. The answer comes before the stop
+finishes.
 
 `POST` answers with a single session row in the same shape `/api/sessions`
 returns, so append it to the list rather than refetching. Omit `cwd` for the

@@ -83,7 +83,7 @@ describe('pane close stop', () => {
     expect(logs.join('\n')).toMatch(/not stopped/);
   });
 
-  it('on Windows a close leaves the processes running (GUI programs are in the tree too), and says so to a waiter', async () => {
+  it('on Windows a close leaves the stop to the terminal core, and reports it unverified to a waiter', async () => {
     const { tree } = fakeTree();
     const capture = vi.fn(async () => tree);
     const s = createPaneCloseStopper({ log: () => undefined, capture, initial: { keepBackgroundProcesses: false }, platform: 'win32' });

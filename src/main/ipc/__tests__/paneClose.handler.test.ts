@@ -29,6 +29,19 @@ describe('pane close setting (main)', () => {
     expect(await handlers.get(IPC.PANE_CLOSE_SETTINGS_GET)!({})).toEqual({ keepBackgroundProcesses: true });
   });
 
+  it('with no daemon, the panes this process runs get the setting at start and on each change', async () => {
+    saved = { keepBackgroundProcesses: true };
+    const local = { setKeep: vi.fn(), disarm: vi.fn() };
+    const make = vi.fn(() => local);
+    registerPaneCloseHandlers(undefined, make);
+    expect(local.setKeep).toHaveBeenLastCalledWith(true);
+    await handlers.get(IPC.PANE_CLOSE_SETTINGS_SET)!({}, { keepBackgroundProcesses: false });
+    expect(local.setKeep).toHaveBeenLastCalledWith(false);
+    // With a daemon, the daemon holds it instead.
+    registerPaneCloseHandlers({ rpc: vi.fn(async () => ({ ok: true })) }, make);
+    expect(make).toHaveBeenCalledOnce();
+  });
+
   it('the connect push sends the saved value, and a daemon without the method does not fail it', async () => {
     saved = { keepBackgroundProcesses: true };
     const rpc = vi.fn(async () => { throw new Error('unknown method'); });

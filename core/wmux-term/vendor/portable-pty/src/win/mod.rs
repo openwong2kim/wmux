@@ -39,8 +39,10 @@ impl WinChild {
         }
     }
 
+    // wmux (#3768): ends the child only. What it started is stopped, or left
+    // running, by the caller's selective stop over the job (pane_stop_win.rs).
     fn do_kill(&mut self) -> IoResult<()> {
-        let res = unsafe { winapi::um::jobapi2::TerminateJobObject(self.job.lock().unwrap().as_raw_handle() as _, 1) };
+        let res = unsafe { TerminateProcess(self.proc.lock().unwrap().as_raw_handle() as _, 1) };
         let err = IoError::last_os_error();
         if res == 0 {
             Err(err)
@@ -66,9 +68,22 @@ pub struct WinChildKiller {
     job: OwnedHandle,
 }
 
+impl WinChildKiller {
+    /// The child's process handle, open while this killer lives.
+    pub fn process_handle(&self) -> RawHandle {
+        self.proc.as_raw_handle()
+    }
+
+    /// The child's job handle, open while this killer lives.
+    pub fn job_handle(&self) -> RawHandle {
+        self.job.as_raw_handle()
+    }
+}
+
 impl ChildKiller for WinChildKiller {
+    // wmux (#3768): ends the child only, as WinChild::do_kill.
     fn kill(&mut self) -> IoResult<()> {
-        let res = unsafe { winapi::um::jobapi2::TerminateJobObject(self.job.as_raw_handle() as _, 1) };
+        let res = unsafe { TerminateProcess(self.proc.as_raw_handle() as _, 1) };
         let err = IoError::last_os_error();
         if res == 0 {
             Err(err)

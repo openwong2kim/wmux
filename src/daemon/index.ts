@@ -23,6 +23,7 @@ import { codexCdOperand, recoverCodexPane, withCodexRemote } from './web/recover
 import { CodexRelayUnavailableError } from './web/codexTuiRelay';
 import { paneCodexSettings } from './web/paneCodexSettings';
 import { createPaneJob } from './paneJob';
+import { createNativePaneStop } from './nativePaneStop';
 import { CodexPaneRelays, paneCodexHome } from './web/codexPaneRelays';
 import { createCodexAccountStatusReader } from './web/codexAccountStatus';
 import { buildAgentLaunch, installedAgentLaunchOptions, webPaneSpawn } from './web/agentLaunch';
@@ -499,6 +500,8 @@ const searchSlots = new SearchSlots();
 const destroyedSessions = new DestroyedSessions();
 /** "Keep background processes when a pane closes": read from pane-close.json at start, then the app's pushes. */
 const paneCloseStopper = createPaneCloseStopper({ log: (level, message) => log(level, message) });
+/** #3768: on Windows the terminal core runs a pane's stop; it gets the same setting and the clean-exit disarm. */
+const nativePaneStop = createNativePaneStop({ log: (level, message) => log(level, message) });
 let destroyedTranscripts: TranscriptProjector | null = null;
 // The transcript binding a pane closing over RPC had before its Codex relay
 // was retired (the relay's selection is gone by the time the session is).
@@ -5418,6 +5421,7 @@ function registerRpcHandlers(
     const keep = (params as { keepBackgroundProcesses?: unknown } | undefined)?.keepBackgroundProcesses;
     if (typeof keep !== 'boolean') throw new Error('keepBackgroundProcesses must be a boolean');
     paneCloseStopper.set({ keepBackgroundProcesses: keep });
+    nativePaneStop.setKeep(keep);
     return { ok: true };
   });
   // Main's "Keep the computer awake" mode and whether its blocker is held,
@@ -10251,6 +10255,9 @@ async function shutdown(
   // below) can end the phases that follow, and a kill-on-close job still armed
   // then would take every pane's tree with it.
   paneJob.disarm();
+  // #3768: each Windows pane's own job too, and from here a pane's stop ends
+  // only its shell (nativePaneStop.ts).
+  nativePaneStop.disarm();
   // A stopped process ignores the hangup the closing terminals send: every
   // paused tree is continued first, so it ends or lives on like any pane's.
   try { paneTreePausesRef?.resumeAllForShutdown(); } catch { /* best effort */ }
@@ -10521,6 +10528,8 @@ async function main(): Promise<void> {
   // CreateProcess (paneJob.ts). After the lock: a daemon that lost it exits
   // without shutdown(), and must not take what it spawned with it.
   paneJob.enter();
+  // Before the first pane: the setting pane-close.json held at start.
+  nativePaneStop.setKeep(paneCloseStopper.keepBackgroundProcesses());
 
   // Cache boot ID early (async) so buildState() never needs to block
   await initBootId();

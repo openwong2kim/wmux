@@ -56,8 +56,9 @@ export interface PaneCloseStopper {
   set(settings: PaneCloseSettings): void;
   keepBackgroundProcesses(): boolean;
   /** Before the PTY is destroyed: the tree to stop; `kept` when a running
-   *  pane's processes are left running (keep is on, its shell cannot be
-   *  identified, or Windows); null when the pane is not running. */
+   *  pane's processes are left running (keep is on, or its shell cannot be
+   *  identified), or are stopped natively (Windows); null when the pane is
+   *  not running. */
   capture(id: string, meta: PaneCloseMeta | undefined): Promise<CapturedTree | PaneCloseKept | null>;
   /** After the destroy: SIGHUP and SIGTERM now; `finished` ends once the
    *  rest of the stop has. Neither rejects. */
@@ -76,9 +77,11 @@ export function createPaneCloseStopper(deps: PaneCloseStopDeps): PaneCloseStoppe
     capture: async (id, meta) => {
       if (!meta || (meta.state !== 'attached' && meta.state !== 'detached') || !(meta.pid > 0)) return null;
       if (keep) return { kept: 'the pane was closed with "Keep background processes" on' };
-      // Not yet on Windows: a GUI program started from the pane (notepad) is
-      // in its tree too, and a terminal leaves it running. Its own change.
-      if (platform === 'win32') return { kept: 'a pane close does not stop its processes on Windows yet' };
+      // On Windows the terminal core stops the pane's job itself when the PTY
+      // closes (pane_stop_win.rs): windowed programs and their children are
+      // left running, the rest is stopped after the grace. Nothing here
+      // verifies it, so a waiting kill reports it as unverified.
+      if (platform === 'win32') return { kept: "on Windows the pane's processes are stopped by the terminal core, and windowed programs are left running" };
       if (treeKillRefusal(meta, platform)) {
         deps.log('info', `[lifecycle] closed pane ${id}: its processes were not stopped (the shell's start time is unknown)`);
         return { kept: "the pane's shell start time is unknown, so its processes were not stopped" };

@@ -4339,6 +4339,7 @@ export const zh = {
   'settings.inlineImagesDesc': '在面板中绘制终端程序以 sixel 或 iTerm2 图像协议 (OSC 1337) 输出的图像。每个面板最多保留 64 MB 图像，较旧的图像会被占位符替换。关闭后将忽略图像输出并释放这部分内存。',
   'settings.paneCloseKeep': '关闭窗格时保留后台进程',
   'settings.paneCloseKeepDesc': '关闭时，关闭窗格会像终端一样停止它启动的程序。用 nohup 启动的程序无论如何都会继续运行；要保留程序，请使用 nohup。',
+  'settings.paneCloseKeepDesc.win32': '关闭时，关闭窗格会停止它启动的后台程序。带窗口的程序，或有自己控制台窗口的程序，无论如何都会继续运行。',
   'settings.paneCloseKeepError': '无法读取或保存该设置。请重试。',
   'settings.coldParkDesc': '默认开启。几分钟未查看的工作区会卸载其终端以释放内存，因此内存不会随着打开的工作区数量持续增长。会话仍在守护进程中运行；切换回来会重新加载工作区并从守护进程重放其屏幕。关闭后保持每个工作区加载，以获得即时显示。仅守护进程会话生效。',
   'settings.browserBackend': '浏览器后端',

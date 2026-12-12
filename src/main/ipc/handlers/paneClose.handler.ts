@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import { IPC } from '../../../shared/constants';
 import { readPaneCloseSettings, writePaneCloseSettings, type PaneCloseSettings } from '../../../shared/paneCloseSettings';
 import { wrapHandler } from '../wrapHandler';
+import { createNativePaneStop, type NativePaneStop } from '../../../daemon/nativePaneStop';
 
 /** The slice of DaemonClient the push uses. */
 export interface PaneCloseDaemon {
@@ -16,7 +17,15 @@ export function pushPaneCloseSetting(client: PaneCloseDaemon, settings: PaneClos
   return client.rpc('daemon.paneClose.set', { keepBackgroundProcesses: settings.keepBackgroundProcesses }).then(() => undefined, () => undefined);
 }
 
-export function registerPaneCloseHandlers(daemonClient?: PaneCloseDaemon): () => void {
+/** With no daemon (its disconnect), panes run in this process: on Windows its
+ *  own terminal core stops them (nativePaneStop.ts), so it gets the setting. */
+function localPaneStop(): NativePaneStop {
+  return createNativePaneStop({ log: (level, message) => (level === 'warn' ? console.warn : console.log)(message) });
+}
+
+export function registerPaneCloseHandlers(daemonClient?: PaneCloseDaemon, local: () => NativePaneStop = localPaneStop): () => void {
+  const localStop = daemonClient ? null : local();
+  localStop?.setKeep(readPaneCloseSettings().keepBackgroundProcesses);
   ipcMain.removeHandler(IPC.PANE_CLOSE_SETTINGS_GET);
   ipcMain.removeHandler(IPC.PANE_CLOSE_SETTINGS_SET);
   ipcMain.handle(IPC.PANE_CLOSE_SETTINGS_GET, wrapHandler(IPC.PANE_CLOSE_SETTINGS_GET, async () => readPaneCloseSettings()));
@@ -24,6 +33,7 @@ export function registerPaneCloseHandlers(daemonClient?: PaneCloseDaemon): () =>
     writePaneCloseSettings(settings);
     const saved = readPaneCloseSettings();
     if (daemonClient) await pushPaneCloseSetting(daemonClient, saved);
+    localStop?.setKeep(saved.keepBackgroundProcesses);
     return saved;
   }));
   return () => {
