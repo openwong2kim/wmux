@@ -188,11 +188,13 @@ const STATES: ReadonlySet<string> = new Set(['queued', 'running', 'done', 'dropp
 const DROP_CODES: ReadonlySet<string> = new Set(['budget', 'duplicate', 'bot_disabled', 'expired', 'queue_full', 'cross_workspace', 'withdrawn']);
 
 /** Who hears of a wake the queue dropped by its own rule: past its time
- *  (`expired`, in next()) or over the cap (`queue_full`). A drop asked for by
- *  a caller (drop(), dropAllFor()) is not reported. */
+ *  (`expired`, in next()) or over the cap (`queue_full`), and of every wake
+ *  a bot loses when it is turned off or removed (dropAllFor). Another drop
+ *  asked for by a caller (drop()) is not reported. Listeners check the code. */
 const dropListeners = new Set<(item: WakeItem) => void>();
 
-/** Hear of the queue's own expired and queue_full drops; returns the unsubscribe. */
+/** Hear of the queue's own expired and queue_full drops, and of a turned-off
+ *  or removed bot's (bot_disabled); returns the unsubscribe. */
 export function onWakeDropped(fn: (item: WakeItem) => void): () => void {
   dropListeners.add(fn);
   return () => { dropListeners.delete(fn); };
@@ -637,16 +639,21 @@ export class WakeQueue implements WakeSinkApi {
 
   /** Drop every live or parked item of a bot (removed or disabled). */
   dropAllFor(botId: string, code: WakeDropCode): number {
-    let n = 0;
+    const dropped: WakeItem[] = [];
     for (const i of this.items) {
       if (i.botId === botId && (i.state === 'queued' || i.state === 'parked')) {
         i.state = 'dropped';
         i.dropped = { code };
-        n++;
+        dropped.push(i);
       }
     }
-    if (n > 0) this.changed();
-    return n;
+    if (dropped.length > 0) {
+      this.changed();
+      // A check-back marks its items before it is queued: one dropped unrun
+      // gives them back, or they would not be checked back once the bot is on again.
+      for (const i of dropped) reportDropped(i);
+    }
+    return dropped.length;
   }
 }
 

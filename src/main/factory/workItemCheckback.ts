@@ -13,8 +13,8 @@
 // judged again inside the bot's own write. One wake per bot per sweep, at
 // most CHECKBACK_PER_WAKE items, at most CHECKBACK_WAKES_PER_DAY wakes per
 // bot per local day; items over a cap wait for a later sweep, unmarked. A
-// check-back wake the queue drops unrun (expired, queue full) gives its
-// items their episode back.
+// check-back wake the queue drops unrun (expired, queue full, the bot turned
+// off or removed) gives its items their episode back.
 import { isOwnHermesEngine, type BotProfile } from '../../shared/bot';
 import { dmThreadId } from '../../shared/room';
 import { CHECKBACK_PER_WAKE, CHECKBACK_WAKES_PER_DAY, type WorkItemsFile } from '../../shared/botWorkItem';
@@ -68,7 +68,7 @@ export function undoCheckback(file: WorkItemsFile, items: readonly number[], at?
   return changed;
 }
 
-/** The queue dropped a wake by its own rule (expired, queue full). */
+/** The queue dropped a wake unrun (expired, queue full, the bot turned off or removed). */
 export async function checkbackDropped(store: Pick<BotWorkItemStore, 'mutate'> | null, wake: WakeItem): Promise<void> {
   if (!store || wake.reason.kind !== 'checkback') return;
   const items = wake.reason.items;
