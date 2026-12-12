@@ -175,6 +175,9 @@ describe('input.readScreen — a handed pane', () => {
     devSignedIn = true;
     expect(await read(router, { ptyId: '#api' })).toMatchObject({ ok: true, result: { text: 'SCREEN OF pty-api', untrusted: true } });
     expect(conversationSignedIn(BOT.botId)).toBe(true);
+    // The state the hand-send wake check reads (handSend.rpc.test.ts): every
+    // mark came from handed reads, so Drive is left to the read rule.
+    expect(getHandReads().onlyHandedMarks(BOT.botId)).toBe(true);
     // Still the handed read's own mark: Drive back into that pane holds.
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', conversationTainted(BOT.botId))).toEqual({ ok: true });
   });
