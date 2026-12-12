@@ -6,41 +6,48 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { isValidWslDistroName } from '../../shared/wslDistro';
-import { enumerateWslDistros, getDefaultWslDistro } from '../pty/defaultWslDistro';
+import { getDefaultWslDistro } from '../pty/defaultWslDistro';
 
 export interface WslClaudeProbeDeps {
   platform: NodeJS.Platform;
-  /** The distro chosen in Settings, or null. */
+  /** The distro chosen in Settings, or null (the system default). */
   chosenDistro: () => string | null;
-  /** The installed distros, the system default first (`wsl --list --quiet`). */
-  listDistros: () => Promise<readonly string[]>;
-  /** `wsl.exe -d <distro> -- sh -lc 'command -v claude'`: whether it printed a path. */
-  findsClaude: (distro: string) => Promise<boolean>;
+  /** Asks `distro` (null: the system default, no `-d`) whether its shell
+   *  finds `claude`; resolves the distro's own name (`$WSL_DISTRO_NAME`)
+   *  when it does, else null. */
+  findClaude: (distro: string | null) => Promise<string | null>;
 }
 
 /** The distro wmux opens WSL in (the chosen one, else the system default)
- *  when its shell finds `claude`; null off Windows, with no distro, or on
- *  any failure. Never throws. */
+ *  when its shell finds `claude`; null off Windows or on any failure.
+ *  Never throws. */
 export async function wslClaudeDistro(deps: WslClaudeProbeDeps): Promise<string | null> {
   if (deps.platform !== 'win32') return null;
   try {
-    const distro = deps.chosenDistro() ?? (await deps.listDistros())[0] ?? null;
-    if (!distro || !isValidWslDistroName(distro)) return null;
-    return (await deps.findsClaude(distro)) ? distro : null;
+    const chosen = deps.chosenDistro();
+    if (chosen !== null && !isValidWslDistroName(chosen)) return null;
+    const found = await deps.findClaude(chosen);
+    return found && isValidWslDistroName(found) ? found : null;
   } catch {
     return null;
   }
 }
 
-function findsClaudeInWsl(distro: string): Promise<boolean> {
+// The system default has no name here (`wsl --list --quiet` is sorted), so
+// the distro reports its own: WSL sets WSL_DISTRO_NAME in every distro.
+const FIND_CLAUDE = 'command -v claude >/dev/null 2>&1 && printf %s "$WSL_DISTRO_NAME"';
+
+function findClaudeInWsl(distro: string | null): Promise<string | null> {
   const wsl = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wsl.exe');
+  const args = [...(distro ? ['-d', distro] : []), '--', 'sh', '-lc', FIND_CLAUDE];
   return new Promise((resolve) => {
     try {
-      execFile(wsl, ['-d', distro, '--', 'sh', '-lc', 'command -v claude'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
-        resolve(!err && String(stdout).trim() !== '');
+      execFile(wsl, args, { timeout: 5000, windowsHide: true }, (err, stdout) => {
+        const name = err ? '' : String(stdout).trim();
+        resolve(name || null);
       });
     } catch {
-      resolve(false);
+      resolve(null);
     }
   });
 }
@@ -50,7 +57,6 @@ export function probeWslClaude(): Promise<string | null> {
   return wslClaudeDistro({
     platform: process.platform,
     chosenDistro: getDefaultWslDistro,
-    listDistros: enumerateWslDistros,
-    findsClaude: findsClaudeInWsl,
+    findClaude: findClaudeInWsl,
   });
 }

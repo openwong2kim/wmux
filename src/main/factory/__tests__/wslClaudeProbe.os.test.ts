@@ -6,36 +6,39 @@ import { wslClaudeDistro, type WslClaudeProbeDeps } from '../wslClaudeProbe';
 const deps = (over: Partial<WslClaudeProbeDeps> = {}): WslClaudeProbeDeps => ({
   platform: 'win32',
   chosenDistro: () => null,
-  listDistros: async () => ['Ubuntu', 'Debian'],
-  findsClaude: async () => true,
+  findClaude: async (distro) => distro ?? 'Ubuntu',
   ...over,
 });
 
 describe('wslClaudeDistro', () => {
   it('off Windows: never asks WSL', async () => {
-    const findsClaude = vi.fn(async () => true);
-    expect(await wslClaudeDistro(deps({ platform: 'darwin', findsClaude }))).toBeNull();
-    expect(findsClaude).not.toHaveBeenCalled();
+    const findClaude = vi.fn(async () => 'Ubuntu');
+    expect(await wslClaudeDistro(deps({ platform: 'darwin', findClaude }))).toBeNull();
+    expect(findClaude).not.toHaveBeenCalled();
   });
 
-  it('asks the distro chosen in Settings, else the system default (listed first)', async () => {
-    const findsClaude = vi.fn(async () => true);
-    expect(await wslClaudeDistro(deps({ chosenDistro: () => 'Debian', findsClaude }))).toBe('Debian');
-    expect(findsClaude).toHaveBeenLastCalledWith('Debian');
-    expect(await wslClaudeDistro(deps({ findsClaude }))).toBe('Ubuntu');
-    expect(findsClaude).toHaveBeenLastCalledWith('Ubuntu');
+  it('asks the distro chosen in Settings by name', async () => {
+    const findClaude = vi.fn(async (d: string | null) => d);
+    expect(await wslClaudeDistro(deps({ chosenDistro: () => 'Debian', findClaude }))).toBe('Debian');
+    expect(findClaude).toHaveBeenLastCalledWith('Debian');
   });
 
-  it('null when claude is not found there, no distro is installed, or WSL fails', async () => {
-    expect(await wslClaudeDistro(deps({ findsClaude: async () => false }))).toBeNull();
-    expect(await wslClaudeDistro(deps({ listDistros: async () => [] }))).toBeNull();
-    expect(await wslClaudeDistro(deps({ listDistros: async () => { throw new Error('no wsl.exe'); } }))).toBeNull();
-    expect(await wslClaudeDistro(deps({ findsClaude: async () => { throw new Error('timeout'); } }))).toBeNull();
+  it('with no choice, asks the system default (no -d) and names the distro that answered', async () => {
+    // Debian sorts first in `wsl --list`, but Ubuntu is the system default.
+    const findClaude = vi.fn(async (d: string | null) => (d === null ? 'Ubuntu' : d));
+    expect(await wslClaudeDistro(deps({ findClaude }))).toBe('Ubuntu');
+    expect(findClaude).toHaveBeenLastCalledWith(null);
   });
 
-  it('never passes an invalid distro name to wsl.exe', async () => {
-    const findsClaude = vi.fn(async () => true);
-    expect(await wslClaudeDistro(deps({ chosenDistro: () => '-d evil', findsClaude }))).toBeNull();
-    expect(findsClaude).not.toHaveBeenCalled();
+  it('null when claude is not found there, or WSL fails', async () => {
+    expect(await wslClaudeDistro(deps({ findClaude: async () => null }))).toBeNull();
+    expect(await wslClaudeDistro(deps({ findClaude: async () => { throw new Error('timeout'); } }))).toBeNull();
+  });
+
+  it('never passes an invalid distro name to wsl.exe, nor reports one', async () => {
+    const findClaude = vi.fn(async () => 'Ubuntu');
+    expect(await wslClaudeDistro(deps({ chosenDistro: () => '-d evil', findClaude }))).toBeNull();
+    expect(findClaude).not.toHaveBeenCalled();
+    expect(await wslClaudeDistro(deps({ findClaude: async () => 'a b/../c' }))).toBeNull();
   });
 });

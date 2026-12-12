@@ -215,17 +215,31 @@ function engineLine(r: ReturnType<typeof useEngineReadiness>['readiness'], t: T)
 }
 
 /** Where a bot's workers run when the default shell is WSL (Windows): the
- *  distro, '' for the system default, or null when they run natively. Pure. */
-export function wslWorkersDistro(platform: string | undefined, defaultShell: string | undefined, distro: string | undefined): string | null {
+ *  chosen distro while it is installed, '' for the system default (no
+ *  choice, a choice no longer installed, or the installed list not read
+ *  yet: pane launch falls back the same way), or null when workers run
+ *  natively. Pure. */
+export function wslWorkersDistro(platform: string | undefined, defaultShell: string | undefined, distro: string | undefined, installed: readonly string[] | null): string | null {
   if (platform !== 'win32' || !isWslShellPath(defaultShell)) return null;
-  return isValidWslDistroName(distro) ? distro : '';
+  return isValidWslDistroName(distro) && !!installed?.includes(distro) ? distro : '';
 }
 
 /** One muted line: with WSL as the default shell, workers run the Claude
  *  Code signed in there, not the one this page checks. */
 function WslWorkersLine({ t, className }: { t: T; className?: string }) {
   const { shell, distro } = useStore(useShallow((s) => ({ shell: s.defaultShell, distro: s.defaultWslDistro })));
-  const where = wslWorkersDistro(window.electronAPI?.platform, shell, distro);
+  const platform = window.electronAPI?.platform;
+  const applies = wslWorkersDistro(platform, shell, distro, null) !== null;
+  const [installed, setInstalled] = useState<readonly string[] | null>(null);
+  useEffect(() => {
+    if (!applies || !distro) return undefined;
+    let live = true;
+    void window.electronAPI?.shell?.wslDistros?.()
+      .then((list) => { if (live && Array.isArray(list)) setInstalled(list); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [applies, distro]);
+  const where = wslWorkersDistro(platform, shell, distro, installed);
   if (where === null) return null;
   return (
     <p data-bots-wsl-workers className={`text-[11px] leading-snug text-[var(--text-muted)] ${className ?? ''}`}>

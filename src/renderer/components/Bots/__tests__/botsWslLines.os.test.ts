@@ -19,13 +19,17 @@ describe('readReadiness: wslClaudeDistro', () => {
 });
 
 describe('wslWorkersDistro', () => {
-  it('Windows with a WSL default shell: the chosen distro, or "" for the system default', () => {
-    expect(wslWorkersDistro('win32', 'C:\\Windows\\System32\\wsl.exe', 'Ubuntu')).toBe('Ubuntu');
-    expect(wslWorkersDistro('win32', 'wsl.exe', undefined)).toBe('');
+  it('Windows with a WSL default shell: the chosen distro while installed, else "" (the system default)', () => {
+    expect(wslWorkersDistro('win32', 'C:\\Windows\\System32\\wsl.exe', 'Ubuntu', ['Debian', 'Ubuntu'])).toBe('Ubuntu');
+    expect(wslWorkersDistro('win32', 'wsl.exe', undefined, ['Ubuntu'])).toBe('');
+  });
+  it('a chosen distro that is no longer installed, or not known yet, is not named', () => {
+    expect(wslWorkersDistro('win32', 'wsl.exe', 'Gone', ['Ubuntu'])).toBe('');
+    expect(wslWorkersDistro('win32', 'wsl.exe', 'Ubuntu', null)).toBe('');
   });
   it('null for a native shell or off Windows', () => {
-    expect(wslWorkersDistro('win32', 'powershell', 'Ubuntu')).toBeNull();
-    expect(wslWorkersDistro('darwin', 'wsl.exe', 'Ubuntu')).toBeNull();
-    expect(wslWorkersDistro(undefined, 'wsl.exe', 'Ubuntu')).toBeNull();
+    expect(wslWorkersDistro('win32', 'powershell', 'Ubuntu', ['Ubuntu'])).toBeNull();
+    expect(wslWorkersDistro('darwin', 'wsl.exe', 'Ubuntu', ['Ubuntu'])).toBeNull();
+    expect(wslWorkersDistro(undefined, 'wsl.exe', 'Ubuntu', ['Ubuntu'])).toBeNull();
   });
 });
