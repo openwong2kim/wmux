@@ -18,6 +18,9 @@ public sealed class OwnInputLedger
     // middle of an action would otherwise be hidden by ours after it.
     private bool userSeen;
 
+    // The latest such tick, for a reading-based question (UserInputAfterReading).
+    private uint userSeenTick;
+
     // GetLastInputInfo's tick when the running action began: input before it
     // (between two actions) is never this action's.
     private uint actionSince;
@@ -35,6 +38,7 @@ public sealed class OwnInputLedger
     public void BeginAction(uint lastInput)
     {
         userSeen = false;
+        userSeenTick = 0;
         actionSent = false;
         actionSince = lastInput;
     }
@@ -50,7 +54,11 @@ public sealed class OwnInputLedger
     /// </summary>
     public void Note(bool call, uint now, uint lastBefore)
     {
-        if (!callOpen && ForegroundReturn.UserInputAfter(lastBefore, actionSince, OwnUntil(now))) userSeen = true;
+        if (!callOpen && ForegroundReturn.UserInputAfter(lastBefore, actionSince, OwnUntil(now)))
+        {
+            if (!userSeen || ForegroundReturn.Later(lastBefore, userSeenTick)) userSeenTick = lastBefore;
+            userSeen = true;
+        }
         if (call)
         {
             savedTick = ownTick;
@@ -87,12 +95,12 @@ public sealed class OwnInputLedger
     /// <summary>
     /// The user's own input arrived since GetLastInputInfo read `seen`, a
     /// reading taken while the user's window was still in front (the watch
-    /// after posted input). Input from before that reading, remembered or
-    /// not, did not move the front, so only a later tick that is not our own
-    /// counts.
+    /// after posted input). Input up to that reading did not move the front;
+    /// a later tick that is not our own counts, and so does one our own input
+    /// hid afterwards (remembered when we noted it).
     /// </summary>
     public bool UserInputAfterReading(uint seen, uint lastInput, uint now) =>
-        ForegroundReturn.UserInputAfter(lastInput, seen, OwnUntil(now));
+        (userSeen && ForegroundReturn.Later(userSeenTick, seen)) || ForegroundReturn.UserInputAfter(lastInput, seen, OwnUntil(now));
 
     /// <summary>The user's own input arrived after `since` (GetLastInputInfo now reads `lastInput`).</summary>
     public bool UserInputSince(uint since, uint lastInput, uint now) =>

@@ -162,8 +162,8 @@ public class ForegroundReturnTests
     {
         // At about 105 ms after the reply, as measured.
         Assert.Equal(WatchStep.GiveBack, ForegroundReturn.Watch(105, previousInFront: false, noneInFront: false, foregroundInTarget: true, ReturnDecision.Return));
-        // Read on the last tick, still the target's doing.
-        Assert.Equal(WatchStep.GiveBack, ForegroundReturn.Watch(ForegroundReturn.PostedWatchMs + 5, false, false, true, ReturnDecision.Return));
+        // A read that ran late, past the time: nothing is given back.
+        Assert.Equal(WatchStep.Stop, ForegroundReturn.Watch(ForegroundReturn.PostedWatchMs + 50, false, false, true, ReturnDecision.Return));
     }
 
     [Fact]

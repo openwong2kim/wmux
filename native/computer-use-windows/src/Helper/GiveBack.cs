@@ -216,6 +216,9 @@ internal static unsafe class GiveBack
             settle = keysSettleUntil - Environment.TickCount64;
         }
         if (settle > 0) Sta.Sleep((int)settle);
+        // For the watch after posted input: read before the foreground is, so
+        // input up to it came while the target was not yet in front.
+        uint replyReading = LastInput();
         if (sent && !scope.Refuse)
         {
             // Let the target handle our input first: a click or a UIA call can
@@ -242,7 +245,7 @@ internal static unsafe class GiveBack
         // An activation later than the round trip still gets the one re-check.
         else if (decision == ReturnDecision.NotNeeded && sent && !scope.Refuse) ScheduleRecheck(scope);
         // Posted input has no round trip: the target may take the front after the reply.
-        else if (ForegroundReturn.WatchAfterPosted(decision, sent, posted)) WatchPosted(scope);
+        else if (ForegroundReturn.WatchAfterPosted(decision, sent, posted)) WatchPosted(scope, replyReading);
         if (decision != ReturnDecision.NotNeeded)
         {
             Wire.Log($"foreground: {decision}");
@@ -404,9 +407,9 @@ internal static unsafe class GiveBack
     /// one re-check. Never on the reply path; it shares the re-check's slot,
     /// so a new request, the stop key or shutdown cancels it.
     /// </summary>
-    private static void WatchPosted(Scope scope)
+    private static void WatchPosted(Scope scope, uint replyReading)
     {
-        var watch = new Watching(scope, Environment.TickCount64, LastInput());
+        var watch = new Watching(scope, Environment.TickCount64, replyReading);
         lock (Lock)
         {
             watch.Mine = ++generation;
@@ -465,9 +468,7 @@ internal static unsafe class GiveBack
             // input of its own; once, and only while this watch is still the
             // current one and the checks still pass, the no-op key pair, then
             // once more.
-            if (!back && Current(watch)
-                && Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, Win.Root(PInvoke.GetForegroundWindow()), watch.UserReading) == ReturnDecision.Return
-                && Input.SendNoOpKeyPair(watch.Mine))
+            if (!back && Current(watch) && StillReturn(watch) && Input.SendNoOpKeyPair(watch.Mine) && StillReturn(watch))
             {
                 back = GiveBackOnce(watch);
             }
@@ -481,6 +482,13 @@ internal static unsafe class GiveBack
         {
             Wire.Log($"foreground: late check failed ({e.GetType().Name})");
         }
+    }
+
+    /// <summary>The checks still say to give the front back (user input, menus, a new window...).</summary>
+    private static bool StillReturn(Watching watch)
+    {
+        var scope = watch.Scope;
+        return Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, Win.Root(PInvoke.GetForegroundWindow()), watch.UserReading) == ReturnDecision.Return;
     }
 
     /// <summary>

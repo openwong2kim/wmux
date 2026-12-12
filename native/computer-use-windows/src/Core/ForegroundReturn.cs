@@ -150,7 +150,8 @@ public static class ForegroundReturn
 
     /// <summary>
     /// One read of the foreground during the watch after posted input,
-    /// `elapsedMs` after the reply. `decision` is <see cref="Decide"/> for
+    /// `elapsedMs` after the reply. Nothing is given back once the time is
+    /// up, however late the read ran. `decision` is <see cref="Decide"/> for
     /// this read and only counts while the target is in front: a reason to
     /// keep it there ends the watch. Until the time is up, the watch goes on
     /// while the user's app still has the front (`previousInFront`: the
@@ -160,8 +161,8 @@ public static class ForegroundReturn
     /// </summary>
     public static WatchStep Watch(int elapsedMs, bool previousInFront, bool noneInFront, bool foregroundInTarget, ReturnDecision decision)
     {
-        if (foregroundInTarget) return decision == ReturnDecision.Return ? WatchStep.GiveBack : WatchStep.Stop;
         if (elapsedMs >= PostedWatchMs) return WatchStep.Stop;
+        if (foregroundInTarget) return decision == ReturnDecision.Return ? WatchStep.GiveBack : WatchStep.Stop;
         return previousInFront || noneInFront ? WatchStep.Keep : WatchStep.Stop;
     }
 

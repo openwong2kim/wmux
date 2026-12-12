@@ -91,4 +91,20 @@ public class OwnInputLedgerTests
         Assert.False(own.UserInputAfterReading(seen: 1_040, lastInput: 1_200, now: 1_210));
         Assert.True(own.UserInputAfterReading(seen: 1_040, lastInput: 1_260, now: 1_270));
     }
+
+    // The user's input after the reading, hidden by the watch's own key pair
+    // right after it: still the user's.
+    [Fact]
+    public void InputAfterTheReadingHiddenByOurKeyPairStillCounts()
+    {
+        var own = new OwnInputLedger();
+        own.BeginAction(1_000);
+        own.Note(call: false, now: 1_200, lastBefore: 1_150);
+        Assert.True(own.UserInputAfterReading(seen: 1_040, lastInput: 1_200, now: 1_210));
+        // Input up to the reading stays excluded, hidden or not.
+        var before = new OwnInputLedger();
+        before.BeginAction(1_000);
+        before.Note(call: false, now: 1_200, lastBefore: 1_030);
+        Assert.False(before.UserInputAfterReading(seen: 1_040, lastInput: 1_200, now: 1_210));
+    }
 }
