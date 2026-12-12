@@ -5423,8 +5423,11 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         fitAfterReveal();
       });
       if (catchup && catchupTerm) {
+        // An engine swap replaces the terminal without re-running this effect
+        // (same ptyId), so the end still clears the flag and fits whichever
+        // terminal the pane has now; otherwise every later fit stays skipped.
         cancelCatchup = afterRevealCatchup(catchupTerm, () => {
-          if (revealCatchupRef.current !== catchup || terminalRef.current !== catchupTerm) return;
+          if (revealCatchupRef.current !== catchup) return;
           revealCatchupRef.current = null;
           fitAfterReveal();
         });
