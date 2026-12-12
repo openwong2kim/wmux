@@ -89,7 +89,10 @@ export function buildPreCommitHook(rt: SecretHookRuntime): string {
 
 export type SecretHookInstall =
   | { ok: true; hook: string; chained: boolean; updated: boolean }
-  | { ok: false; reason: 'not-a-repo' | 'hooks-path' | 'conflict' | 'error'; message: string };
+  | { ok: false; reason: 'not-a-repo' | 'hooks-path' | 'conflict' | 'error'; message: string;
+      /** Set when wmux's hook was written but could not be made executable
+       *  inside WSL: it is still recorded, so turning the setting off removes it. */
+      hook?: string };
 
 export interface SecretHookPorts {
   /** git in `cwd`; stdout, or null on failure. */
@@ -135,7 +138,11 @@ export async function installSecretHook(cwd: string, rt: SecretHookRuntime, port
       if (current.includes(SECRET_HOOK_MARKER)) {
         if (current === buildPreCommitHook(rt)) {
           // An earlier install on a WSL share may have left it without its x bit.
-          await makeExecutableInWsl(hook, ports);
+          try {
+            await makeExecutableInWsl(hook, ports);
+          } catch (err) {
+            return { ok: false, reason: 'error', message: (err as Error).message, hook };
+          }
           return { ok: true, hook, chained, updated: false };
         }
         updated = true;
@@ -150,7 +157,11 @@ export async function installSecretHook(cwd: string, rt: SecretHookRuntime, port
     }
     f.writeFileSync(hook, buildPreCommitHook(rt), { mode: 0o755 });
     f.chmodSync(hook, 0o755);
-    await makeExecutableInWsl(hook, ports);
+    try {
+      await makeExecutableInWsl(hook, ports);
+    } catch (err) {
+      return { ok: false, reason: 'error', message: (err as Error).message, hook };
+    }
     return { ok: true, hook, chained, updated };
   } catch (err) {
     return { ok: false, reason: 'error', message: (err as Error).message };
@@ -210,6 +221,14 @@ export class SecretHookInstaller {
     return this.prefs.load().autoInstall;
   }
 
+  /** Records the repository a hook of ours was written into. */
+  private remember(hook: string): void {
+    const p = this.prefs.load();
+    const paths = wslShareToLinux(hook) ? path.win32 : path;
+    const repo = paths.dirname(paths.dirname(hook));
+    if (!p.repos.includes(repo)) this.prefs.save({ ...p, repos: [...p.repos, repo] });
+  }
+
   ensure(cwd: string): Promise<SecretHookInstall> | null {
     if (!this.prefs.load().autoInstall) return null;
     const rt = this.runtime();
@@ -219,10 +238,11 @@ export class SecretHookInstaller {
     if (!hit) {
       hit = installSecretHook(cwd, rt, this.ports).then((r) => {
         if (r.ok) {
-          const p = this.prefs.load();
-          const repo = path.dirname(path.dirname(r.hook));
-          if (!p.repos.includes(repo)) this.prefs.save({ ...p, repos: [...p.repos, repo] });
-        } else if (r.reason !== 'hooks-path') console.warn(`[secret-hook] ${cwd}: ${r.message}`);
+          this.remember(r.hook);
+        } else {
+          if (r.hook) this.remember(r.hook);
+          if (r.reason !== 'hooks-path') console.warn(`[secret-hook] ${cwd}: ${r.message}`);
+        }
         return r;
       });
       this.done.set(key, hit);

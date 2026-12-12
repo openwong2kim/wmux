@@ -156,6 +156,16 @@ describe('installSecretHook on a repository inside WSL', () => {
     expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs })).toMatchObject({ ok: false, reason: 'error' });
   });
 
+  it('a hook written but not made executable is still recorded, so turning the setting off removes it', async () => {
+    let saved = { autoInstall: true, repos: [] as string[] };
+    const prefs = { load: () => saved, save: (p: typeof saved) => { saved = p; } };
+    const m = memFs();
+    const installer = new SecretHookInstaller(() => rt, { git: gitAt('//wsl.localhost/Ubuntu/home/me/r/.git'), fs: m.fs, chmodInWsl: async () => false }, prefs);
+    const r = await installer.ensure('/x');
+    expect(r).toMatchObject({ ok: false, reason: 'error', hook: '\\\\wsl.localhost\\Ubuntu\\home\\me\\r\\.git\\hooks\\pre-commit' });
+    expect(saved.repos).toEqual(['\\\\wsl.localhost\\Ubuntu\\home\\me\\r\\.git']);
+  });
+
   it('repairs an unchanged hook installed before, and never calls the distro for other repositories', async () => {
     const hook = '\\\\wsl.localhost\\Ubuntu\\home\\me\\r\\.git\\hooks\\pre-commit';
     const calls: string[][] = [];
