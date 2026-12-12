@@ -75,6 +75,7 @@ beforeAll(() => {
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 let termRef: MutableRefObject<Terminal | null> | null = null;
+let attempt = 0;
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -118,7 +119,10 @@ describe('useTerminal reveal of a held backlog', { timeout: 60_000 }, () => {
     try {
       layoutSize = 800;
       setDaemonModeActive(true);
-      const setShown = await mount('p-backlog');
+      // A fresh id per run: a CI retry would otherwise adopt the terminal
+      // the failed run parked under the same id, at its fitted size.
+      const id = `p-backlog-${++attempt}`;
+      const setShown = await mount(id);
       const term = termRef?.current;
       if (!term) throw new Error('no terminal');
       await setShown(false);
@@ -128,7 +132,7 @@ describe('useTerminal reveal of a held backlog', { timeout: 60_000 }, () => {
       let data = '';
       for (let i = 0; i < 6000; i++) data += `${line(i)}\r\n`;
       data += 'END';
-      for (let at = 0; at < data.length; at += 4096) emitData?.('p-backlog', data.slice(at, at + 4096), false);
+      for (let at = 0; at < data.length; at += 4096) emitData?.(id, data.slice(at, at + 4096), false);
       expect(getQueuedCharCount(term)).toBeGreaterThan(256 * 1024);
 
       // The window changed size while the pane was unseen.
@@ -146,7 +150,7 @@ describe('useTerminal reveal of a held backlog', { timeout: 60_000 }, () => {
       // Every resize came after the whole backlog was parsed.
       expect(atResize.length).toBeGreaterThan(0);
       for (const r of atResize) expect(r).toEqual({ queued: 0, parsedAll: true });
-      expect(resize).toHaveBeenCalledWith('p-backlog', 30, 10);
+      expect(resize).toHaveBeenCalledWith(id, 30, 10);
 
       // The control: the same bytes parsed at the old width, then the fit.
       const scrollback = useStore.getState().scrollbackLines;

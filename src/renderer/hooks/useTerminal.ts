@@ -4316,11 +4316,14 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         forceCharSizeMeasure(terminal);
         const held = heldResizeRef.current;
         heldResizeRef.current = null;
-        const dims = proposedSafeDimensions(fitAddon, container);
+        // A reveal still catching up on held output fits at its end: a fit
+        // now would re-wrap the grid under bytes written for the old width.
+        const dims = revealCatchupRef.current ? null : proposedSafeDimensions(fitAddon, container);
         if (!dims) {
-          // Hidden or mid-layout now: fits while the gate was closed recorded
-          // sizes they never sent, so let the next fit send. A reattach's held
-          // stored-size send goes now: it is what unmutes the session (#1847).
+          // Hidden or mid-layout now (or the catch-up above): fits while the
+          // gate was closed recorded sizes they never sent, so let the next
+          // fit send. A reattach's held stored-size send goes now: it is what
+          // unmutes the session (#1847).
           lastSentCols = 0;
           lastSentRows = 0;
           if (held && held.ptyId === ptyId) void sendResize(held.ptyId, held.cols, held.rows);
