@@ -16,6 +16,7 @@ import { RunnerLines, liveBrowserReplRunnersForTest, setBrowserReplRunnerCapForT
 import { peerPidOf } from '../../../shared/peerPid';
 import { processStartTime } from '../../../shared/processStartTime';
 import { checkClaim, resetClaimChecks } from '../../../main/pipe/handlers/peerPidShadow';
+import { waitFor } from '../../../test-utils/waitFor';
 
 const bridge: BridgeCall = async () => ({ ok: false, error: 'no browser in this test', ledger: 'refused' });
 const sessions: BrowserReplSession[] = [];
@@ -26,8 +27,12 @@ function newSession(owner?: object): BrowserReplSession {
   return s;
 }
 
+function runnerOf(session: BrowserReplSession): RunnerProcess | null {
+  return (session as unknown as { worker: RunnerProcess | null }).worker;
+}
+
 function runnerPid(session: BrowserReplSession): number | undefined {
-  return (session as unknown as { worker: RunnerProcess | null }).worker?.pid;
+  return runnerOf(session)?.pid;
 }
 
 function alive(pid: number): boolean {
@@ -213,6 +218,21 @@ describe('browser_repl runner process', () => {
     expect(out.ok).toBe(false);
     expect(out.error).toContain('code 4');
     expect(await goneWithin(grandchild, 5000)).toBe(true);
+  });
+
+  it('recovers from a worker that died between runs', async () => {
+    const session = newSession();
+    const first = await session.run('setTimeout(() => process.exit(3), 10); 1', 10_000, bridge);
+    expect(first.ok).toBe(true);
+    // On a fast teardown the runner may already be gone when we look.
+    await waitFor(() => {
+      const runner = runnerOf(session);
+      return !runner || runner.closingAfterExitReport !== null;
+    });
+    const out = await session.run('1', 10_000, bridge);
+    expect(out.ok).toBe(true);
+    expect(out.freshRuntime).toBe(true);
+    expect(out.previousDeath).toBe('exited between runs (code 3)');
   });
 
   // Windows refuses to remove a directory a process has as its working directory.

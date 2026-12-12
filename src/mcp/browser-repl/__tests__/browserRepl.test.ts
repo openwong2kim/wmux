@@ -687,18 +687,6 @@ describe('browser_repl session', () => {
     expect(out2.hintsElided).toBe(5);
   });
 
-  it('recovers from a worker that died between runs', async () => {
-    const h = harness();
-    const bridge = createBrowserBridge(h.tools, {});
-    const session = newSession();
-    await session.run('setTimeout(() => process.exit(3), 10); 1', 10_000, bridge);
-    await deliberateSleep(150, 'real timer: let the runtime exit after its 10ms timer');
-    const out = await session.run('1', 10_000, bridge);
-    expect(out.ok).toBe(true);
-    expect(out.freshRuntime).toBe(true);
-    expect(out.previousDeath).toContain('between runs');
-  });
-
   it.each([
     ['"background failure"', 'background failure'],
     ['null', 'null'],
