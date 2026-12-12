@@ -301,10 +301,11 @@ fn watch(process: OwnedHandle, generation: u64) {
         if state.generation != generation || state.disarmed {
             return;
         }
-        let lived = state
-            .running
-            .take()
+        let ended = state.running.take();
+        let lived = ended
+            .as_ref()
             .map_or(Duration::ZERO, |r| r.started.elapsed());
+        eprintln!("{}", ended_line(ended.as_ref().map_or(0, |r| r.pid), lived));
         if lived >= STABLE {
             state.failures = 0;
         }
@@ -334,10 +335,28 @@ fn watch(process: OwnedHandle, generation: u64) {
             return;
         }
         match launch(&mut state) {
-            Ok(()) => return,
+            Ok(()) => {
+                let pid = state.running.as_ref().map_or(0, |r| r.pid);
+                eprintln!("{}", restarted_line(pid, state.failures));
+                return;
+            }
             Err(e) => eprintln!("[terminal-core] the pane reaper could not start again: {e}"),
         }
     }
+}
+
+/// The daemon's stderr line when a reaper ends while the daemon lives.
+fn ended_line(pid: u32, lived: Duration) -> String {
+    format!(
+        "[terminal-core] the pane reaper {pid} ended after {} s",
+        lived.as_secs()
+    )
+}
+
+/// The daemon's stderr line for a reaper started again (`start` of RESTART_CAP
+/// in a row), so a restart can be found in the log as the first start can.
+fn restarted_line(pid: u32, start: u32) -> String {
+    format!("[terminal-core] pane reaper {pid} started again (restart {start}/{RESTART_CAP})")
 }
 
 fn send_pane(running: &mut Running, id: u64, job: &RawJob, held: &Held) {
@@ -504,5 +523,22 @@ fn create(
         Err(unsafe { GetLastError() })
     } else {
         Ok((info, breakaway))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_and_the_end_before_it_are_logged() {
+        assert_eq!(
+            ended_line(4120, Duration::from_millis(41_900)),
+            "[terminal-core] the pane reaper 4120 ended after 41 s"
+        );
+        assert_eq!(
+            restarted_line(5004, 2),
+            "[terminal-core] pane reaper 5004 started again (restart 2/5)"
+        );
     }
 }
