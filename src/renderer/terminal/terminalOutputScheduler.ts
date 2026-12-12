@@ -316,9 +316,9 @@ function withinInteractiveWindow(terminal: SchedulableTerminal): boolean {
  *  on the other panes' batched output. */
 function scheduleForegroundDrain(terminal: SchedulableTerminal): void {
   if (queue.get(terminal)?.capped) {
-    // Capped panes are not streaming peers: they have their own tick, and
-    // counting them would pull the focused pane onto the shared tick.
-    lastStreamAt.delete(terminal);
+    // Still a streaming peer, so the focused pane next to it keeps the shared
+    // tick it had before the cap.
+    lastStreamAt.set(terminal, now());
     scheduleCappedDrain();
     return;
   }
@@ -994,7 +994,12 @@ export function writeTerminalOutput(
   pendingQueryFlushes.delete(terminal);
 
   // Unfocused redraw cap: never for a pane typed into within the last second.
-  const capped = options.foreground && options.capped === true && !typedIntoRecently(terminal);
+  // An uncapped backlog (a reveal's catch-up, a flood sent back to the
+  // priority drain) stays uncapped until it drains: capping it again would
+  // squeeze it through the tick's budget until it overflowed.
+  const pending = queue.get(terminal);
+  const capped = options.foreground && options.capped === true && !typedIntoRecently(terminal)
+    && (!pending || pending.capped || !hasQueuedChunks(pending));
   // A query only xterm can answer goes over in the next task, not on the tick.
   const queryDue = capped && containsTerminalQuery(completed);
 

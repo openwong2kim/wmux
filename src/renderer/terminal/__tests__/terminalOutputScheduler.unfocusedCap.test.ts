@@ -6,12 +6,14 @@ import {
   getQueuedCharCount,
   isTerminalOutputCapped,
   noteTerminalInput,
+  promoteTerminalToPriorityDrain,
   releaseCappedTerminalOutput,
   writeTerminalOutput,
   __resetTerminalOutputSchedulerForTests,
   __setUnfocusedRedrawCapHzForTests,
   type SchedulableTerminal,
 } from '../terminalOutputScheduler';
+import { revealBacklogChars } from '../revealCatchup';
 
 const TICK = 50; // 20 Hz default
 
@@ -72,18 +74,25 @@ describe('the unfocused redraw cap', () => {
   it('leaves the focused pane on its own timing next to capped peers', () => {
     const focused = makeTerminal();
     const other = makeTerminal();
-    writeTerminalOutput(other, 'o1', capped);
     vi.advanceTimersByTime(7);
     writeTerminalOutput(focused, 'f1', uncapped);
     vi.advanceTimersByTime(0);
-    // Next task, as before, and the capped pane is not pulled along.
+    // Alone: next task, as before.
     expect(focused.writes).toEqual([{ at: 7, data: 'f1' }]);
+    writeTerminalOutput(other, 'o1', capped);
+    vi.advanceTimersByTime(3);
+    writeTerminalOutput(focused, 'f2', uncapped);
+    vi.advanceTimersByTime(30);
+    // A capped pane streaming is still a peer: the focused pane keeps the
+    // shared 33 ms tick it had before, and the capped pane is not pulled along.
+    expect(focused.writes.at(-1)).toEqual({ at: 33, data: 'f2' });
     expect(other.writes).toEqual([]);
     // Typing keeps the direct, synchronous echo path.
     vi.advanceTimersByTime(3);
+    expect(performance.now()).toBe(43);
     noteTerminalInput(focused);
     writeTerminalOutput(focused, 'x', uncapped);
-    expect(focused.writes.at(-1)).toEqual({ at: 10, data: 'x' });
+    expect(focused.writes.at(-1)).toEqual({ at: 43, data: 'x' });
     vi.advanceTimersByTime(TICK);
     expect(other.writes).toEqual([{ at: TICK, data: 'o1' }]);
   });
@@ -170,6 +179,35 @@ describe('the unfocused redraw cap', () => {
     expect(text(a).length).toBe(12 * chunk.length);
   });
 
+  it('keeps a flood uncapped while output keeps arriving', () => {
+    const a = makeTerminal();
+    const chunk = 'x'.repeat(64 * 1024);
+    for (let i = 0; i < 12; i++) writeTerminalOutput(a, chunk, capped);
+    vi.advanceTimersByTime(TICK);
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    // More output from the same unfocused pane joins the uncapped backlog.
+    writeTerminalOutput(a, chunk, capped);
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    vi.advanceTimersByTime(4);
+    writeTerminalOutput(a, 'tail', capped);
+    vi.advanceTimersByTime(40);
+    expect(getQueuedCharCount(a)).toBe(0);
+    expect(text(a)).toBe(chunk.repeat(13) + 'tail');
+  });
+
+  it('does not cap a revealed pane\'s catch-up backlog', () => {
+    const a = makeTerminal();
+    writeTerminalOutput(a, 'hidden backlog ', { foreground: false, retainWhenHidden: true, capped: true });
+    promoteTerminalToPriorityDrain(a);
+    writeTerminalOutput(a, 'live', capped);
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    vi.advanceTimersByTime(0);
+    expect(text(a)).toBe('hidden backlog live');
+    // Once drained, the unfocused pane is capped again.
+    writeTerminalOutput(a, ' more', capped);
+    expect(isTerminalOutputCapped(a)).toBe(true);
+  });
+
   it('takes its rate from the test setter, and null restores 20 Hz', () => {
     const a = makeTerminal();
     __setUnfocusedRedrawCapHzForTests(10);
@@ -186,5 +224,16 @@ describe('the unfocused redraw cap', () => {
     vi.advanceTimersByTime(TICK);
     expect(a.writes.at(-1)).toEqual({ at: 150, data: 'default' });
     expect(() => __setUnfocusedRedrawCapHzForTests(0)).toThrow();
+  });
+
+  it('lets a reveal wait on the handed-over backlog, not on capped live output', () => {
+    const a = makeTerminal();
+    writeTerminalOutput(a, 'hidden backlog', { foreground: false, retainWhenHidden: true, capped: true });
+    promoteTerminalToPriorityDrain(a);
+    expect(revealBacklogChars(a)).toBe('hidden backlog'.length);
+    vi.advanceTimersByTime(0);
+    writeTerminalOutput(a, 'live', capped);
+    expect(getQueuedCharCount(a)).toBe(4);
+    expect(revealBacklogChars(a)).toBe(0);
   });
 });
