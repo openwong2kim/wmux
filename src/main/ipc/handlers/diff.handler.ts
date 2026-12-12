@@ -202,14 +202,20 @@ async function readTaskBaseOid(worktreePath: string): Promise<string | undefined
 
 /** The task id a task worktree's meta stamp names, or null (#3021). Read from
  *  the stamp main wrote, never from the renderer. */
-async function readTaskOfWorktree(worktreePath: string): Promise<{ taskId: string; title: string } | null> {
+async function readTaskOfWorktree(worktreePath: string): Promise<{ taskId: string; title: string } | 'unreadable' | null> {
+  let raw: string;
   try {
-    const raw = await readFile(join(metaDirForWorktree(worktreePath), WORKTASK_META_FILENAME), 'utf8');
+    raw = await readFile(join(metaDirForWorktree(worktreePath), WORKTASK_META_FILENAME), 'utf8');
+  } catch (err) {
+    // No stamp: not a fan-out task. Any other read error is not "no stamp".
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable';
+  }
+  try {
     const stamp = JSON.parse(raw) as { taskId?: unknown; title?: unknown };
-    if (typeof stamp.taskId !== 'string' || stamp.taskId.length === 0) return null;
+    if (typeof stamp.taskId !== 'string' || stamp.taskId.length === 0) return 'unreadable';
     return { taskId: stamp.taskId, title: typeof stamp.title === 'string' ? stamp.title : '' };
   } catch {
-    return null;
+    return 'unreadable';
   }
 }
 
@@ -247,6 +253,9 @@ async function resolveDiffTarget(worktreePath: string, readOnly: boolean): Promi
   if (!ports.enabled()) return plain();
   const stamp = await readTaskOfWorktree(worktreePath);
   if (!stamp) return plain();
+  if (stamp === 'unreadable') {
+    return { refusal: "This task's record in its worktree could not be read, so it is not known which branch its changes belong on." };
+  }
   const { taskId } = stamp;
   let row;
   try {
@@ -254,11 +263,28 @@ async function resolveDiffTarget(worktreePath: string, readOnly: boolean): Promi
   } catch (err) {
     return { refusal: `The task record could not be read (${(err as Error).message}).` };
   }
-  if (!row) return plain();
+  // Only a fan-out writes the stamp, so a stamped task without a record is
+  // not known to be a top-level one: refuse rather than guess the main checkout.
+  if (!row) return { refusal: `Task '${taskId}' has no task record, so it is not known which branch its changes belong on.` };
   const found = await resolveNestedParent(ports, { parentWorkspaceId: row.ownerWorkspaceId, childTaskId: taskId, action: 'apply', listTasks, readOnly });
   if (found === null) return plain();
   if ('code' in found) return { refusal: capitalize(found.message) };
   return { path: found.parentWorktreePath, nested: { ...found, childTaskId: taskId, childTitle: stamp.title } };
+}
+
+/**
+ * A nested task forked from its parent's HEAD (the stamp's base). If the
+ * parent's branch no longer contains that commit (it was reset or rewritten),
+ * the merge base falls back past commits the parent dropped and would offer
+ * them as this task's change, so the diff is refused, as the adopt refuses.
+ */
+async function nestedForkRefusal(worktreePath: string, parentRepo: string): Promise<string | null> {
+  const base = await readTaskBaseOid(worktreePath);
+  if (!base) return null;
+  const contained = await git(['merge-base', '--is-ancestor', base, 'HEAD'], parentRepo);
+  return contained.code === 0
+    ? null
+    : "The branch of the task that started this one no longer contains the commit this task started from (it was reset or rewritten), so its diff cannot be told apart from that task's own changes. Rebase this task onto that branch first.";
 }
 
 function capitalize(s: string): string {
@@ -342,6 +368,10 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
   if (!targetRepoPath) {
     return { ok: false, error: 'Could not find the target repository — the task worktree may be damaged or removed.', code: 'no-repo' };
   }
+  if (target?.nested) {
+    const fork = await nestedForkRefusal(worktreePath, targetRepoPath);
+    if (fork) return { ok: false, error: fork, code: 'no-repo' };
+  }
   const [head, status] = await Promise.all([
     git(['rev-parse', 'HEAD'], worktreePath),
     git(['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall', '-z'], worktreePath),
@@ -353,6 +383,12 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
   // State key: HEAD + status + each changed path's size/mtime (a second edit
   // to an already-modified file leaves the status line as it was).
   const hash = createHash('sha256').update(head.stdout.trim()).update('\0').update(status.stdout);
+  // A nested task is measured against its parent's HEAD, which moves without
+  // this worktree changing (#3021).
+  if (target?.nested) {
+    const parentHead = await git(['rev-parse', 'HEAD'], targetRepoPath);
+    hash.update(`\0parent:${parentHead.stdout.trim()}`);
+  }
   const stats = await Promise.all(entries.map((e) => lstat(join(worktreePath, e.path)).catch(() => null)));
   entries.forEach((e, i) => {
     const st = stats[i];
@@ -426,6 +462,10 @@ async function readDiff(
   const nestedTarget = target?.nested;
   if (!targetRepoPath) {
     return { ok: false, error: 'Could not find the target repository — the task worktree may be damaged or removed.', code: 'no-repo' };
+  }
+  if (nestedTarget) {
+    const fork = await nestedForkRefusal(worktreePath, targetRepoPath);
+    if (fork) return { ok: false, error: fork, code: 'no-repo' };
   }
 
   // F8: targetHeadOid 인자 가드 — 지정 시 SHA-1 hex(7~40자)만 허용.
@@ -599,60 +639,64 @@ export function nestedApplyRefusal(
   return { ok: false, error: 'This task was started by another fan-out task, so its changes are not applied here while fan-out tasks are held to one level.', code: 'apply' };
 }
 
-/** A nested apply's picked hunks, checked for secrets the way they would be
- *  committed: applied to a temporary index of the parent's HEAD and read back
- *  as a staged diff. null when clean or when the guard is off. */
-async function secretRefusalForPatch(repo: string, patchPath: string): Promise<DiffApplyResult | null> {
-  if (!secretGuardEnabled()) return null;
+/**
+ * A nested apply's commit (#3021), built before the parent's worktree is
+ * touched: the parent's HEAD plus the picked patch in a temporary index, so
+ * the commit holds exactly the picked hunks (nothing staged or saved there
+ * meanwhile), and the secret scan reads the very tree that is committed.
+ */
+async function prepareNestedCommit(repo: string, patchPath: string, headOid: string, nested: NestedTarget): Promise<{ oid: string } | DiffApplyResult> {
   const dir = await mkdtemp(join(tmpdir(), 'wmux-apply-index-'));
   try {
-    const run = spawnGitLines(repo, { GIT_INDEX_FILE: join(dir, 'index') });
-    const staged = (await run(['read-tree', 'HEAD'], () => undefined)) && (await run(['apply', '--cached', patchPath], () => undefined));
-    const scan = staged ? await scanDiff(run, ['--cached']) : ({ ok: false } as const);
-    if (!scan.ok) return { ok: false, error: `Not applied: ${describeScanFailure('applied')}`, code: 'secret' };
-    if (scan.findings.length) return { ok: false, error: `Not applied: ${describeSecretFindings(scan.findings, 'applied')}`, code: 'secret' };
-    return null;
+    const index = join(dir, 'index');
+    const run = spawnGitLines(repo, { GIT_INDEX_FILE: index });
+    const staged = (await run(['read-tree', headOid], () => undefined)) && (await run(['apply', '--cached', patchPath], () => undefined));
+    if (!staged) return { ok: false, error: 'Not applied: the picked hunks could not be laid onto the branch it lands on.', code: 'commit' };
+    if (secretGuardEnabled()) {
+      const scan = await scanDiff(run, ['--cached']);
+      if (!scan.ok) return { ok: false, error: `Not applied: ${describeScanFailure('applied')}`, code: 'secret' };
+      if (scan.findings.length) return { ok: false, error: `Not applied: ${describeSecretFindings(scan.findings, 'applied')}`, code: 'secret' };
+    }
+    const lines: string[] = [];
+    const wrote = await run(['write-tree'], (l) => lines.push(l));
+    const tree = lines[0]?.trim();
+    if (!wrote || !tree) return { ok: false, error: 'Not applied: the commit could not be built.', code: 'commit' };
+    const message = adoptCommitMessage(nested.childTaskId, nested.childTitle).replace(/^adopt: /, 'apply: picked changes from ');
+    const made = await git(['commit-tree', tree, '-p', headOid, '-m', message], repo);
+    const oid = made.stdout.trim();
+    if (made.code !== 0 || !oid) return { ok: false, error: `Not applied: the commit could not be built: ${made.stderr.slice(0, 200)}`, code: 'commit' };
+    return { oid };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
-/** Put the applied paths back as they were (a nested commit that failed). */
-async function restorePaths(repo: string, paths: readonly string[]): Promise<void> {
-  if (paths.length === 0) return;
-  const specs = paths.map((p) => `:(literal)${p}`);
-  await git(['reset', '-q', '--', ...specs], repo);
-  await git(['checkout', '--', ...specs], repo);
-  await git(['clean', '-qfd', '--', ...specs], repo);
-}
-
 /**
- * A nested task's applied hunks become one commit on its parent task's branch
- * (#3021): the index must hold the applied paths and nothing else first, so
- * a change someone else staged in between is never swept into it.
+ * Land a prepared nested commit once its hunks are in the parent's worktree:
+ * move the parent's branch from the HEAD that was checked to the commit (a
+ * compare-and-swap on the branch named, never "whatever is checked out"), then
+ * bring the index of the applied paths up to it. If the branch cannot be
+ * moved, the applied hunks are reversed out of the worktree, and a reversal
+ * that fails is reported as such.
  */
-async function commitOntoParent(repo: string, paths: readonly string[], nested: NestedTarget): Promise<DiffApplyResult> {
-  const restoreWith = async (error: string): Promise<DiffApplyResult> => {
-    await restorePaths(repo, paths);
-    return { ok: false, error, code: 'commit' };
+async function landNestedCommit(repo: string, patchPath: string, paths: readonly string[], oid: string, headOid: string, nested: NestedTarget): Promise<DiffApplyResult> {
+  const branchRef = `refs/heads/${nested.parentBranch}`;
+  const putBack = async (why: string): Promise<DiffApplyResult> => {
+    const reversed = await git(['apply', '-R', patchPath], repo);
+    return reversed.code === 0
+      ? { ok: false, error: `${why}, so the applied hunks were taken back out. Nothing was committed.`, code: 'commit' }
+      : { ok: false, error: `${why}, and the applied hunks could not be taken back out of ${nested.parentTitle}'s worktree (${reversed.stderr.slice(0, 160)}). Nothing was committed; ${paths.join(', ')} there still need to be restored by hand.`, code: 'commit' };
   };
-  const added = await git(['add', '--', ...paths.map((p) => `:(literal)${p}`)], repo);
-  if (added.code !== 0) return restoreWith(`The hunks applied but could not be staged, so they were put back: ${added.stderr.slice(0, 200)}`);
-  const status = await git(['-c', 'core.quotepath=false', 'status', '--porcelain', '-z'], repo);
-  if (status.code !== 0) return restoreWith(`The hunks applied but the branch's state could not be read again, so they were put back: ${status.stderr.slice(0, 200)}`);
-  const mine = new Set(paths);
-  const stray = parsePorcelainZ(status.stdout).map((e) => e.path).filter((p) => !mine.has(p));
-  if (stray.length > 0) {
-    return restoreWith(`${stray.slice(0, 5).join(', ')}${stray.length > 5 ? ` and ${stray.length - 5} more` : ''} changed in ${nested.parentTitle}'s worktree meanwhile and would have been swept into this commit, so the hunks were put back. Apply again once that is committed.`);
-  }
-  const message = adoptCommitMessage(nested.childTaskId, nested.childTitle).replace(/^adopt: /, 'apply: picked changes from ');
-  const committed = await git(['commit', '-m', message], repo);
-  if (committed.code !== 0) return restoreWith(`The hunks applied but could not be committed, so they were put back: ${(committed.stderr || committed.stdout).slice(0, 200)}`);
-  const head = await git(['rev-parse', '--short', 'HEAD'], repo);
+  const on = await git(['symbolic-ref', '-q', 'HEAD'], repo);
+  if (on.code !== 0 || on.stdout.trim() !== branchRef) return putBack(`${nested.parentTitle}'s worktree left its task branch ${nested.parentBranch} meanwhile`);
+  const moved = await git(['update-ref', branchRef, oid, headOid], repo);
+  if (moved.code !== 0) return putBack(`${nested.parentBranch} moved meanwhile`);
+  // HEAD now names the commit; its paths are what this index should hold.
+  await git(['reset', '-q', '--', ...paths.map((p) => `:(literal)${p}`)], repo);
   return {
     ok: true,
     appliedFiles: paths,
-    ...(head.code === 0 && head.stdout.trim() ? { commit: head.stdout.trim() } : {}),
+    commit: oid.slice(0, 7),
     committedOnto: { title: nested.parentTitle, branch: nested.parentBranch },
   };
 }
@@ -671,6 +715,14 @@ async function applyHunks(req: DiffApplyRequest, worktreePath: string): Promise<
     nested ? withWorktreeLocks([targetRepoPath, worktreePath], fn) : withRepoLock(targetRepoPath, fn);
 
   return locked(async (): Promise<DiffApplyResult> => {
+    // A request that waited for the locks: the parent may have been closed
+    // (or its folder kept) meanwhile, so it is looked up again.
+    if (nested) {
+      const again = await resolveDiffTarget(worktreePath, false);
+      if (!again || 'refusal' in again || !again.nested || again.path !== targetRepoPath) {
+        return { ok: false, error: again && 'refusal' in again ? again.refusal : 'The task this one lands on changed while this waited; reload the diff.', code: 'apply' };
+      }
+    }
     // ① 드리프트 게이트(§2·§3): 스냅샷의 HEAD/브랜치가 현재와 일치해야 함.
     const cur = await collectSnapshot(targetRepoPath);
     if (
@@ -883,9 +935,11 @@ async function applyHunks(req: DiffApplyRequest, worktreePath: string): Promise<
         };
       }
 
+      let prepared: { oid: string } | null = null;
       if (nested) {
-        const secret = await secretRefusalForPatch(targetRepoPath, patchPath);
-        if (secret) return secret;
+        const made = await prepareNestedCommit(targetRepoPath, patchPath, cur.targetHeadOid, nested);
+        if ('ok' in made) return made;
+        prepared = made;
         // A pane may have started a turn while this waited for its locks.
         const busy = nested.busyNow();
         if (busy) return { ok: false, error: capitalize(busy), code: 'apply' };
@@ -901,7 +955,8 @@ async function applyHunks(req: DiffApplyRequest, worktreePath: string): Promise<
         };
       }
       const appliedFiles = selectedFiles.map((s) => s.file.path);
-      if (nested) return commitOntoParent(targetRepoPath, appliedFiles, nested);
+      // Awaited here: the patch file is removed in `finally`.
+      if (nested && prepared) return await landNestedCommit(targetRepoPath, patchPath, appliedFiles, prepared.oid, cur.targetHeadOid, nested);
       return { ok: true, appliedFiles };
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -1062,7 +1117,7 @@ export function registerDiffHandlers(opts: { listTasks?: DiffNestedDeps['listTas
         // task is named by main's own stamp first, the request second.
         if (!nestedDeps.ports.enabled()) {
           const stamped = await readTaskOfWorktree(safeWt);
-          const nested = nestedApplyRefusal(stamped?.taskId ?? r.taskId);
+          const nested = nestedApplyRefusal(stamped && stamped !== 'unreadable' ? stamped.taskId : r.taskId);
           if (nested) return nested;
         }
         return applyHunks(r, safeWt);

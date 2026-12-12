@@ -41,7 +41,7 @@ let parentHead: string;
 let mainHead: string;
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'wmux-diff-nested-')));
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), 'wmux-diff-nested-')));
   repo = join(base, 'repo');
   parent = join(base, 'wt', 'parent');
   child = join(base, 'wt', 'child');
@@ -61,7 +61,7 @@ beforeEach(() => {
   parentHead = git(parent, 'rev-parse', 'HEAD');
   git(repo, 'worktree', 'add', '-q', '-b', 'wtask/child', child, parentHead);
   mkdirSync(metaDirForWorktree(child), { recursive: true });
-  writeFileSync(join(metaDirForWorktree(child), 'task.json'), JSON.stringify({ taskId: 'wtask-c', title: 'child work', createdAt: 1 }));
+  writeFileSync(join(metaDirForWorktree(child), 'task.json'), JSON.stringify({ taskId: 'wtask-c', title: 'child work', createdAt: 1, baseOid: parentHead }));
   captured.clear();
   registerDiffHandlers();
   setDiffNestedDepsForTests(deps());
@@ -110,7 +110,7 @@ describe('diff panel of a task another task started (#3021)', () => {
     const r = await read();
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(realpathSync(r.snapshot.targetRepoPath)).toBe(realpathSync(parent));
+    expect(realpathSync.native(r.snapshot.targetRepoPath)).toBe(realpathSync.native(parent));
     expect(r.snapshot.nestedParent).toEqual({ title: 'parent work', branch: 'wtask/parent' });
     expect(r.files.map((f) => f.path)).toEqual(['src/a.ts']);
   });
@@ -175,13 +175,71 @@ describe('diff panel of a task another task started (#3021)', () => {
     expect(git(repo, 'status', '--porcelain')).toBe('');
   });
 
+  it('a commit that cannot land takes the applied hunks back out, a new file included', async () => {
+    write(child, 'src/a.ts', 'one\nTWO\nthree\n');
+    write(child, 'src/new.ts', 'brand new\n');
+    // Hold the branch ref's lock so the branch cannot be moved.
+    const common = git(parent, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const lock = join(common, 'refs', 'heads', 'wtask', 'parent.lock');
+    writeFileSync(lock, '');
+    const res = await applyAll();
+    rmSync(lock);
+    expect(res).toMatchObject({ ok: false, code: 'commit' });
+    if (!res.ok) expect(res.error).toMatch(/taken back out/);
+    expect(git(parent, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(parent, 'src/new.ts'))).toBe(false);
+    expect(readFileSync(join(parent, 'src/a.ts'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(git(parent, 'rev-parse', 'HEAD')).toBe(parentHead);
+  });
+
+  it("commits exactly the picked hunks: a new file lands, and the parent's index and worktree match the commit", async () => {
+    write(child, 'src/new.ts', 'brand new\n');
+    expect(await applyAll()).toMatchObject({ ok: true, appliedFiles: ['src/new.ts'] });
+    expect(git(parent, 'show', '--name-status', '--format=', 'HEAD')).toBe('A\tsrc/new.ts');
+    expect(git(parent, 'status', '--porcelain')).toBe('');
+  });
+
+  it('refuses when the stamp is unreadable or the task has no record, never reading against the main checkout', async () => {
+    writeFileSync(join(metaDirForWorktree(child), 'task.json'), '{not json');
+    const bad = await read();
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect((bad as { error: string }).error).toMatch(/could not be read/);
+    writeFileSync(join(metaDirForWorktree(child), 'task.json'), JSON.stringify({ taskId: 'wtask-c', title: 'child work', createdAt: 1 }));
+    setDiffNestedDepsForTests(deps({ rowOf: () => null }));
+    const norow = await read();
+    expect(norow.ok).toBe(false);
+    if (!norow.ok) expect((norow as { error: string }).error).toMatch(/no task record/);
+  });
+
+  it('refuses once the parent branch no longer contains the commit the task started from', async () => {
+    write(child, 'src/a.ts', 'one\nTWO\nthree\n');
+    git(parent, 'reset', '-q', '--hard', mainHead);
+    const r = await read();
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect((r as { error: string }).error).toMatch(/no longer contains the commit this task started from/);
+    const sum = (await captured.get(IPC.DIFF_SUMMARY)!({}, child, '')) as { ok: boolean };
+    expect(sum.ok).toBe(false);
+  });
+
+  it('the summary counts again when the parent moves, though the child did not', async () => {
+    write(child, 'src/a.ts', 'one\nTWO\nthree\n');
+    const first = (await captured.get(IPC.DIFF_SUMMARY)!({}, child, '')) as { ok: true; stateKey: string };
+    expect(first.ok).toBe(true);
+    write(parent, 'src/q.ts', 'more parent work\n');
+    git(parent, 'add', '.');
+    git(parent, 'commit', '-qm', 'Q');
+    const again = (await captured.get(IPC.DIFF_SUMMARY)!({}, child, first.stateKey)) as { ok: true; stateKey: string; unchanged?: boolean };
+    expect(again.unchanged).toBeUndefined();
+    expect(again.stateKey).not.toBe(first.stateKey);
+  });
+
   it('while tasks are held to one level, the diff reads against the main checkout as before', async () => {
     setDiffNestedDepsForTests(deps({ enabled: () => false, ownerOf: () => { throw new Error('read at depth 1'); } }));
     write(child, 'src/a.ts', 'one\nTWO\nthree\n');
     const r = await read();
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(realpathSync(r.snapshot.targetRepoPath)).toBe(realpathSync(repo));
+      expect(realpathSync.native(r.snapshot.targetRepoPath)).toBe(realpathSync.native(repo));
       expect(r.snapshot.nestedParent).toBeUndefined();
     }
     expect(existsSync(join(parent, 'src/a.ts'))).toBe(true);
