@@ -1063,6 +1063,11 @@ interface UseTerminalOptions {
   isFocused?: boolean;
 }
 
+// Clears of the shared glyph atlases made because the fonts settled while a
+// pane was hidden (atlasStaleRef). One clear covers every pane marked before
+// it, so a return to many parked panes clears once.
+let fontAtlasClears = 0;
+
 export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>, options: UseTerminalOptions) {
   const terminalRef = useRef<Terminal | null>(null);
   // #1256: the live instance, published as STATE. The ref is populated by
@@ -1162,6 +1167,11 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // Whether xterm has been told the shown pane is on screen since it was last
   // hidden: until then a reveal's fit waits for it (the visibility effect).
   const revealShownRef = useRef(isVisible);
+  // Set when the fonts settled while the pane was hidden and held a WebGL
+  // renderer: its glyph atlas was drawn with the fallback font, and the hidden
+  // pane skipped the rebuild. Holds fontAtlasClears as it was then; the
+  // reveal's fit clears the shared atlases unless a clear already ran since.
+  const atlasStaleRef = useRef<number | null>(null);
   // Set by the main effect: its container-resize fit (runFit) and a reset of
   // its last-sent cache. The hold's release fits through runFit, so the size
   // it sends is the one cached, and resets the cache first: sends dropped
@@ -2714,7 +2724,12 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     document.fonts.ready.then(() => {
       if (!terminalRef.current || terminalRef.current !== terminal) return;
       forceCharSizeMeasure(terminal);
-      if (container.offsetWidth === 0 || container.offsetHeight === 0) return;
+      if (container.offsetWidth === 0 || container.offsetHeight === 0) {
+        // Hidden (a background workspace, or under a rail page): the reveal
+        // redraws the glyphs once xterm knows the pane is on screen.
+        if (webglAddonRef.current) atlasStaleRef.current = fontAtlasClears;
+        return;
+      }
       if (webglAddonRef.current) {
         // [#191/#197] Release the old context (not just dispose) before
         // recreating — this runs once per terminal on mount, so on a multi-pane
@@ -5467,6 +5482,18 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         // even while a selection is live. This matters most on a fast switch
         // where the pool kept the old (possibly stale) context alive instead of
         // rebuilding it.
+        // Fonts that settled while hidden left glyphs drawn with the fallback
+        // font. The atlas is shared by every pane with the same config, so a
+        // new renderer for this pane would get the same atlas back: clear it
+        // for all of its panes at once, before the repaint and the fit.
+        const staleAt = atlasStaleRef.current;
+        if (staleAt !== null) {
+          atlasStaleRef.current = null;
+          if (staleAt === fontAtlasClears) {
+            fontAtlasClears++;
+            atlasGuard.recoverNow('fonts settled while hidden');
+          }
+        }
         glyphRepaintRef.current?.onVisible();
         // The WebGL build is still queued: the hold's release fits, then
         // paints the cold frame into the grid it keeps.
