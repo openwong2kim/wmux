@@ -99,7 +99,9 @@ const COALESCE_MS = 4;
 /** For this long after an input write every read runs at once: the echo of the input comes
  *  back through the program (ConPTY's round trip under streaming output reaches about 23 ms),
  *  often behind reads of other output, so neither the first read after the write nor a
- *  window as short as COALESCE_MS reliably holds it. */
+ *  window as short as COALESCE_MS reliably holds it. Any write opens it, keystrokes or
+ *  replies the terminal sends: while writes keep coming, pumps run unbatched, as they did
+ *  before COALESCE_MS. Plain streaming with no input keeps the batching. */
 const ECHO_WINDOW_MS = 50;
 /** A read below this many bytes is a small one: the next pump waits (COALESCE_MS). */
 const COALESCE_BYTES = 4 * 1024;
