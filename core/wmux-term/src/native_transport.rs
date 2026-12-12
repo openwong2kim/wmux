@@ -1147,8 +1147,12 @@ fn stop_pane(
             let _ =
                 crate::pane_stop_plan::run_stop(&mut ops, pid, crate::pane_stop_win::keep_now());
         }
-        // No job to read: end the shell and close the console, as a terminal does.
+        // No job to read: end the shell and close the console, as a terminal
+        // does. Its job keeps its limit, so its last handle ends every member.
         _ => {
+            eprintln!(
+                "[terminal-core] pane pid {pid}: its job could not be read; a close ends every process it started"
+            );
             if let Some(mut k) = own {
                 let _ = k.kill();
             }

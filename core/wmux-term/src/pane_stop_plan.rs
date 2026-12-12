@@ -10,10 +10,8 @@
 //! A member is left running when it:
 //! - has a GUI-subsystem image (PE `Subsystem == 2`);
 //! - owns a visible top-level window;
-//! - has a console of its own (not the pane's) that is shown: its host owns
-//!   a visible window, or the console was handed to a terminal outside the
-//!   pane (its host is not in the pane's job). A console of its own that is
-//!   neither (started hidden, or with no window) is a background program's;
+//! - has a console of its own (not the pane's), unless its console window is
+//!   seen, and seen hidden: a program started hidden is a background one;
 //! - descends from a member left running for any of these reasons.
 //!
 //! Any fact the caller could not read counts toward keeping. The shell itself
@@ -38,8 +36,8 @@ pub(crate) enum Console {
     Pane,
     /// No console at all (a detached process, or a GUI program).
     Detached,
-    /// A console of its own. `shown`: its host owns a visible window, or the
-    /// host is not in the pane's job (a terminal outside the pane hosts it).
+    /// A console of its own. Not `shown` only when its console window was
+    /// seen hidden, with no visible window beside it.
     Own { shown: bool },
 }
 
@@ -339,8 +337,7 @@ mod tests {
             shell(),
             member(200, SHELL, 20, 3, Console::Own { shown: true }),
             console_app(220, 200, 22),
-            // Started hidden (Start-Process -WindowStyle Hidden), or with no
-            // window at all (CREATE_NO_WINDOW).
+            // Started hidden (Start-Process -WindowStyle Hidden).
             member(300, SHELL, 30, 3, Console::Own { shown: false }),
         ];
         let plan = plan_stop(&members, SHELL);

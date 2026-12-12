@@ -122,6 +122,7 @@ extern "system" {
     fn EnumWindows(callback: extern "system" fn(Hwnd, isize) -> i32, param: isize) -> i32;
     fn IsWindowVisible(hwnd: Hwnd) -> i32;
     fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+    fn GetClassNameW(hwnd: Hwnd, name: *mut u16, max: i32) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -134,6 +135,28 @@ extern "system" {
         returned: *mut u32,
     ) -> i32;
 }
+
+/// The class of a classic console window (conhost's own window).
+const CONSOLE_WINDOW_CLASS: &[u16] = &[
+    b'C' as u16,
+    b'o' as u16,
+    b'n' as u16,
+    b's' as u16,
+    b'o' as u16,
+    b'l' as u16,
+    b'e' as u16,
+    b'W' as u16,
+    b'i' as u16,
+    b'n' as u16,
+    b'd' as u16,
+    b'o' as u16,
+    b'w' as u16,
+    b'C' as u16,
+    b'l' as u16,
+    b'a' as u16,
+    b's' as u16,
+    b's' as u16,
+];
 
 /// DUPLICATE_SAME_ACCESS.
 const DUPLICATE_SAME_ACCESS: u32 = 0x2;
@@ -217,10 +240,12 @@ impl Process {
     }
 }
 
-/// One top-level window: its process, and whether it is visible.
+/// One top-level window: its process, whether it is visible, and whether it
+/// is a classic console window.
 struct WindowFact {
     pid: u32,
     visible: bool,
+    console: bool,
 }
 
 extern "system" fn collect_window(hwnd: Hwnd, param: isize) -> i32 {
@@ -229,9 +254,13 @@ extern "system" fn collect_window(hwnd: Hwnd, param: isize) -> i32 {
     let out = unsafe { &mut *(param as *mut Vec<WindowFact>) };
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    let mut class = [0u16; 32];
+    let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+    let console = len > 0 && class[..len as usize] == *CONSOLE_WINDOW_CLASS;
     out.push(WindowFact {
         pid,
         visible: unsafe { IsWindowVisible(hwnd) } != 0,
+        console,
     });
     1
 }
@@ -318,12 +347,18 @@ impl<F: FnOnce()> WinStop<F> {
         if !members.contains(&host) {
             return Some(Console::Own { shown: true });
         }
+        // Not shown only when its classic console window is seen, and seen
+        // hidden, with no visible window beside it (a program started
+        // hidden). Anything else, a console with no window of its own
+        // included, counts as shown: it may be one a terminal took over.
         // A console window may report its host or its client as its owner.
         let windows = windows.as_ref()?;
-        let shown = windows
-            .iter()
-            .any(|w| w.visible && (w.pid == host || w.pid == pid));
-        Some(Console::Own { shown })
+        let ours = |w: &&WindowFact| w.pid == host || w.pid == pid;
+        let visible = windows.iter().filter(ours).any(|w| w.visible);
+        let hidden_console = windows.iter().filter(ours).any(|w| w.console && !w.visible);
+        Some(Console::Own {
+            shown: visible || !hidden_console,
+        })
     }
 }
 
@@ -471,6 +506,11 @@ pub(crate) fn register(job: Weak<dyn JobLimit>) {
 /// shell. Returns (cleared, refused).
 pub(crate) fn disarm_all() -> (u32, u32) {
     EXITING.store(true, Ordering::Release);
+    clear_all()
+}
+
+/// Clear every live pane job's limit. Returns (cleared, refused).
+fn clear_all() -> (u32, u32) {
     let jobs = registry().lock().unwrap_or_else(|p| p.into_inner());
     let (mut cleared, mut refused) = (0, 0);
     for job in jobs.iter().filter_map(Weak::upgrade) {
@@ -579,6 +619,18 @@ mod tests {
         child.try_wait().expect("try_wait").is_none()
     }
 
+    /// TerminateProcess returns before the process is gone: wait a little.
+    fn ends_within(child: &mut Child, ms: u64) -> bool {
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        while alive(child) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
     #[test]
     fn a_close_stops_windowless_members_and_leaves_a_gui_program_running() {
         let job = pane_job();
@@ -592,8 +644,8 @@ mod tests {
         };
         assert!(closed, "the console is closed with the shell");
         assert!(report.limit_cleared && report.listed, "{report:?}");
-        assert!(!alive(&mut shell));
-        assert!(!alive(&mut server));
+        assert!(ends_within(&mut shell, 2_000));
+        assert!(ends_within(&mut server, 2_000));
         assert!(report.stopped.contains(&server.id()), "{report:?}");
         assert!(
             report.spared.contains(&(gui.id(), SpareReason::Gui)),
@@ -624,16 +676,16 @@ mod tests {
     }
 
     #[test]
-    fn disarm_clears_every_live_job() {
+    fn a_disarm_clears_every_live_job() {
         let job = std::sync::Arc::new(pane_job());
         let limit: std::sync::Arc<dyn JobLimit> = job.clone();
         register(std::sync::Arc::downgrade(&limit));
         let mut server = windowless(&job);
-        let (cleared, refused) = disarm_all();
+        // clear_all, not disarm_all: the exit flag is process-wide, and the
+        // other tests run alongside.
+        let (cleared, refused) = clear_all();
         // Other tests' jobs may be registered too; ours is among the cleared.
         assert!(cleared >= 1 && refused == 0);
-        assert!(keep_now(), "after a disarm a stop ends only the shell");
-        EXITING.store(false, Ordering::Release);
         drop(limit);
         drop(job);
         std::thread::sleep(Duration::from_millis(300));
