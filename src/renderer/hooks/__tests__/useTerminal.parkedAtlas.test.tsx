@@ -3,10 +3,13 @@
 // The bundled webfont can settle (document.fonts.ready) while a pane is
 // hidden: a background workspace, or one under a rail page. Its WebGL
 // renderer drew its glyph atlas with the fallback font, and a hidden pane
-// skips the atlas rebuild. The reveal must rebuild it, once xterm knows the
-// pane is on screen; otherwise glyph width and spacing stay wrong.
+// skips the atlas rebuild. The reveal must redraw the glyphs, once xterm
+// knows the pane is on screen; otherwise glyph width and spacing stay wrong.
+// The atlas is shared by every pane with the same config, so the redraw is
+// the coherent clear of the shared atlases (atlasGuard.recoverNow), once for
+// all the panes marked before it.
 // Mounts the REAL useTerminal against a real xterm under jsdom, with a WebGL
-// addon that draws nothing and counts how often it is built.
+// addon that draws nothing.
 
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { installCanvas2dStub } from '../../../test-utils/canvas2dStub';
@@ -15,18 +18,20 @@ import type { Terminal } from '@xterm/xterm';
 import { createRoot, type Root } from 'react-dom/client';
 import { FitAddon } from '@xterm/addon-fit';
 import { setDaemonModeActive } from '../../daemon/daemonMode';
+import { atlasGuard } from '../../terminal/atlasGuard';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const webgl = vi.hoisted(() => ({ built: 0, disposed: 0 }));
+const webgl = vi.hoisted(() => ({ built: 0 }));
 vi.mock('@xterm/addon-webgl', () => ({
   WebglAddon: class {
     constructor() { webgl.built++; }
     onContextLoss() { return { dispose: () => undefined }; }
     activate() { /* inert */ }
-    dispose() { webgl.disposed++; }
+    dispose() { /* inert */ }
   },
 }));
+const recoverNow = vi.spyOn(atlasGuard, 'recoverNow');
 
 // document.fonts with a ready promise the test settles.
 let settleFonts: () => void = () => undefined;
@@ -154,7 +159,7 @@ let attempt = 0;
 afterEach(() => {
   manualFrames = null;
   webgl.built = 0;
-  webgl.disposed = 0;
+  recoverNow.mockClear();
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -164,12 +169,16 @@ afterEach(() => {
   setDaemonModeActive(false);
 });
 
-async function mount(ptyId: string): Promise<(shown: boolean, observerByTest?: boolean) => Promise<void>> {
+async function mount(...ptyIds: string[]): Promise<(shown: boolean, observerByTest?: boolean) => Promise<void>> {
   const { useTerminal } = await import('../useTerminal');
-  function Harness({ shown }: { shown: boolean }) {
+  function Pane({ ptyId, shown }: { ptyId: string; shown: boolean }) {
     const ref = useRef<HTMLDivElement>(null);
-    termRef = useTerminal(ref, { ptyId, isVisible: shown, deskVisible: true }).terminal;
+    const term = useTerminal(ref, { ptyId, isVisible: shown, deskVisible: true }).terminal;
+    if (ptyId === ptyIds[0]) termRef = term;
     return <div ref={ref} />;
+  }
+  function Harness({ shown }: { shown: boolean }) {
+    return <>{ptyIds.map((id) => <Pane key={id} ptyId={id} shown={shown} />)}</>;
   }
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -213,7 +222,7 @@ async function reveal(setShown: (shown: boolean, observerByTest?: boolean) => Pr
 }
 
 describe('useTerminal glyph atlas of a pane hidden when the fonts settle', { timeout: 60_000 }, () => {
-  it('rebuilds the WebGL renderer on reveal, once xterm knows the pane is shown', async () => {
+  it('clears the shared atlas on reveal, once xterm knows the pane is shown', async () => {
     fonts = makeFonts();
     setDaemonModeActive(true);
     const setShown = await mount(`p-atlas-${++attempt}`);
@@ -221,31 +230,42 @@ describe('useTerminal glyph atlas of a pane hidden when the fonts settle', { tim
 
     await setShown(false);
     await settle();
-    // Hidden: no rebuild yet.
-    expect(webgl.built).toBe(1);
+    // Hidden: nothing redrawn yet.
+    expect(recoverNow).not.toHaveBeenCalled();
 
     manualFrames = [];
     await setShown(true, true);
     await act(async () => { runFrame(); await new Promise((r) => setTimeout(r, 0)); runFrame(); });
-    // Shown, but xterm's renderer not yet told: still no rebuild.
-    expect(webgl.built).toBe(1);
+    // Shown, but xterm's renderer not yet told: still nothing.
+    expect(recoverNow).not.toHaveBeenCalled();
 
     await act(async () => {
       setIntersecting(true);
       await new Promise((r) => setTimeout(r, 0));
       runFrame();
     });
-    expect(webgl.built).toBe(2);
-    expect(webgl.disposed).toBeGreaterThan(0);
+    expect(recoverNow).toHaveBeenCalledTimes(1);
 
-    // Once: a later hide and reveal does not rebuild again.
+    // Once: a later hide and reveal does not clear again.
     manualFrames = null;
     await setShown(false);
     await reveal(setShown);
-    expect(webgl.built).toBe(2);
+    expect(recoverNow).toHaveBeenCalledTimes(1);
   });
 
-  it('a pane shown when the fonts settle rebuilds then, and not again on its next reveal', async () => {
+  it('two panes parked when the fonts settle share one clear on their return', async () => {
+    fonts = makeFonts();
+    setDaemonModeActive(true);
+    const setShown = await mount(`p-atlas-${++attempt}`, `p-atlas-${++attempt}`);
+    await act(async () => { await vi.waitFor(() => expect(webgl.built).toBe(2), { timeout: 10_000 }); });
+
+    await setShown(false);
+    await settle();
+    await reveal(setShown);
+    expect(recoverNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('a pane shown when the fonts settle rebuilds then, and does not clear on its next reveal', async () => {
     fonts = makeFonts();
     setDaemonModeActive(true);
     const setShown = await mount(`p-atlas-${++attempt}`);
@@ -256,6 +276,6 @@ describe('useTerminal glyph atlas of a pane hidden when the fonts settle', { tim
 
     await setShown(false);
     await reveal(setShown);
-    expect(webgl.built).toBe(2);
+    expect(recoverNow).not.toHaveBeenCalled();
   });
 });
