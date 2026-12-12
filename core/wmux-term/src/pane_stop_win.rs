@@ -422,6 +422,16 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
         let pids = job_pids(self.job.handle())?;
         let set: HashSet<u32> = pids.iter().copied().collect();
         let windows = windows();
+        if windows.is_none() {
+            // Every member's window fact is then unknown, so every one is kept.
+            static REPORTED: AtomicBool = AtomicBool::new(false);
+            if !REPORTED.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "[pane-stop] the window list could not be read (error {}); a stop keeps every member",
+                    unsafe { GetLastError() }
+                );
+            }
+        }
         let visible: Option<HashSet<u32>> = windows
             .as_ref()
             .map(|w| w.iter().filter(|w| w.visible).map(|w| w.pid).collect());

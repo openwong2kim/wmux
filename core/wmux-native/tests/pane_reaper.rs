@@ -57,6 +57,12 @@ fn ends_within(child: &mut Child, ms: u64) -> bool {
     false
 }
 
+/// Past the start of what a test just spawned: a stop that reads a process
+/// still starting cannot tell what it is, and keeps it.
+fn settle() {
+    std::thread::sleep(Duration::from_millis(1_000));
+}
+
 fn ping() -> Command {
     let mut command = Command::new("ping");
     command.args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null());
@@ -269,6 +275,7 @@ fn a_crash_keeps_a_windowed_program_and_stops_the_rest() {
     detached.creation_flags(DETACHED_PROCESS);
     let windowless = held.add(detached);
     reaper.hand(1, &held);
+    settle();
     daemon.crash();
     reaper.input = None;
     assert!(reaper.exits_within(10_000));
@@ -295,6 +302,7 @@ fn a_crash_with_keep_on_ends_only_the_shell() {
     let windowless = held.add(detached);
     reaper.send("keep 1");
     reaper.hand(1, &held);
+    settle();
     daemon.crash();
     reaper.input = None;
     assert!(reaper.exits_within(10_000));
