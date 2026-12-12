@@ -349,6 +349,7 @@ internal static unsafe class Input
                     sent++;
                     return true;
                 });
+            if (run.Posted > 0) GiveBack.NotePosted();
             return run.End switch
             {
                 PostEnd.Done => run.Posted,

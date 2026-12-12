@@ -700,9 +700,21 @@ the user had in front gets it back once the action is done (Core
   the front by itself (Chrome activates after a click, or an activation
   came late) and the checks still pass, `SetForegroundWindow` once more,
   silently. A new request, the stop
-  key (`releaseInput`) or shutdown cancels it. It never loops. Posted input
-  doesn't count as sent input here, so a window that activates after a posted
-  click, later than the reply, is not re-checked and keeps the front.
+  key (`releaseInput`) or shutdown cancels it. It never loops.
+- **A watch after posted input.** Posted input is not the helper's own
+  input, and the target handles it on its own thread with no round trip to
+  wait for, so a window can activate itself after the reply to a posted
+  click (measured at about 105 ms after it). When an action only posted
+  input and the front had not moved by the reply, the helper reads the
+  foreground every 20 ms for 500 ms after the reply
+  (`ForegroundReturn.PostedWatchMs`), off the reply path. If the target
+  takes the front in that time and the checks above pass, the front goes
+  back once (with the no-op key pair and one more try if Windows refuses),
+  then the one re-check. The watch ends early when any other window takes
+  the front or a reason keeps the target in front, and the re-check's
+  cancels (a new request, `releaseInput`, shutdown) end it too. An action
+  that sent real input is not watched; it has the round trip and the
+  re-check. An activation later than the watch keeps the front.
 
 ## Agent overlay
 

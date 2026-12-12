@@ -30,6 +30,9 @@ internal static unsafe class GiveBack
     // Keys went to a Chromium window: when the front may go back.
     private static long keysSettleUntil;
 
+    // The action delivered posted input (Input.PostMessages).
+    private static bool actionPosted;
+
     // The one pending re-check; a new request or a stop cancels it.
     private static int generation;
     private static Timer? recheck;
@@ -52,6 +55,17 @@ internal static unsafe class GiveBack
     public static void NoteOwnInput(bool call, uint? lastBefore = null)
     {
         lock (Lock) Own.Note(call, Now, lastBefore ?? LastInput());
+    }
+
+    /// <summary>
+    /// Posted messages reached the target (Input.PostMessages). Posted input
+    /// is not the helper's own input: it moves neither GetLastInputInfo nor
+    /// the foreground right, and the target handles it on its own thread with
+    /// no round trip, so End watches the front after the reply instead.
+    /// </summary>
+    public static void NotePosted()
+    {
+        lock (Lock) actionPosted = true;
     }
 
     /// <summary>The UIA call just noted certainly did not run (Input.UncountSemantic).</summary>
@@ -124,6 +138,7 @@ internal static unsafe class GiveBack
         lock (Lock)
         {
             keysSettleUntil = 0;
+            actionPosted = false;
             scope.Since = LastInput();
             Own.BeginAction(scope.Since);
         }
@@ -192,11 +207,12 @@ internal static unsafe class GiveBack
         // The action is over (it may have thrown inside a UIA call).
         CallDone();
         if (!scope.Active) return null;
-        bool sent;
+        bool sent, posted;
         long settle;
         lock (Lock)
         {
             sent = Own.ActionSent;
+            posted = actionPosted;
             settle = keysSettleUntil - Environment.TickCount64;
         }
         if (settle > 0) Sta.Sleep((int)settle);
@@ -225,6 +241,8 @@ internal static unsafe class GiveBack
         }
         // An activation later than the round trip still gets the one re-check.
         else if (decision == ReturnDecision.NotNeeded && sent && !scope.Refuse) ScheduleRecheck(scope);
+        // Posted input has no round trip: the target may take the front after the reply.
+        else if (ForegroundReturn.WatchAfterPosted(decision, sent, posted)) WatchPosted(scope);
         if (decision != ReturnDecision.NotNeeded)
         {
             Wire.Log($"foreground: {decision}");
@@ -365,6 +383,83 @@ internal static unsafe class GiveBack
                 }
             }, null, ForegroundReturn.RecheckMs, Timeout.Infinite);
         }
+    }
+
+    /// <summary>
+    /// After an action that only posted input: reads the foreground every
+    /// ForegroundReturn.PostedWatchPollMs for ForegroundReturn.PostedWatchMs
+    /// after the reply. If the target takes the front in that time and the
+    /// checks pass, the front goes back once, as after real input, then the
+    /// one re-check. Never on the reply path; it shares the re-check's slot,
+    /// so a new request, the stop key or shutdown cancels it.
+    /// </summary>
+    private static void WatchPosted(Scope scope)
+    {
+        long start = Environment.TickCount64;
+        lock (Lock)
+        {
+            int mine = ++generation;
+            recheck?.Dispose();
+            recheck = new Timer(_ => WatchTick(scope, mine, start), null, ForegroundReturn.PostedWatchPollMs, Timeout.Infinite);
+        }
+    }
+
+    private static void WatchTick(Scope scope, int mine, long start)
+    {
+        // Input's lock is never taken under this one (Input.Post takes this one under its own).
+        if (Input.Stopping) return;
+        lock (Lock)
+        {
+            if (mine != generation) return;
+        }
+        try
+        {
+            var foreground = Win.Root(PInvoke.GetForegroundWindow());
+            bool inTarget = foreground != HWND.Null && Win.InTargetWindow(foreground, scope.Target, scope.TargetPid);
+            var decision = inTarget ? Decide(scope) : ReturnDecision.NotNeeded;
+            var step = ForegroundReturn.Watch((int)(Environment.TickCount64 - start), foreground == scope.Previous, foreground == HWND.Null, inTarget, decision);
+            if (step == WatchStep.Keep)
+            {
+                lock (Lock)
+                {
+                    if (mine == generation) recheck?.Change(ForegroundReturn.PostedWatchPollMs, Timeout.Infinite);
+                }
+                return;
+            }
+            if (step == WatchStep.Stop) return;
+            bool back = GiveBackOnce(scope, mine);
+            // As in End: Windows refuses the change when the helper sent no
+            // input of its own; once, and only while the checks still pass,
+            // the no-op key pair, then once more.
+            if (!back && !Input.Stopping && Decide(scope) == ReturnDecision.Return && Input.SendNoOpKeyPair())
+            {
+                back = GiveBackOnce(scope, mine);
+            }
+            Wire.Log(back
+                ? "foreground: returned after the target took it late"
+                : "foreground: the target took it late and Windows refused to give it back");
+            if (back) ScheduleRecheck(scope);
+        }
+        catch (Exception e)
+        {
+            Wire.Log($"foreground: late check failed ({e.GetType().Name})");
+        }
+    }
+
+    /// <summary>
+    /// SetForegroundWindow to the previous window while this watch is still
+    /// the current one, read back after a clock tick if it has not settled.
+    /// </summary>
+    private static bool GiveBackOnce(Scope scope, int mine)
+    {
+        if (Input.Stopping) return false;
+        lock (Lock)
+        {
+            if (mine != generation || !PreviousIsSame(scope) || !PInvoke.SetForegroundWindow(scope.Previous)) return false;
+        }
+        if (Win.Root(PInvoke.GetForegroundWindow()) == scope.Previous) return true;
+        Thread.Sleep(16);
+        return Win.Root(PInvoke.GetForegroundWindow()) == scope.Previous;
     }
 
     /// <summary>Cancels the pending re-check (a new request, or the stop key).</summary>
