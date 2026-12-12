@@ -178,6 +178,9 @@ mod windows {
         shell: Owned,
         shell_pid: u32,
         host: Option<u32>,
+        /// Held from the handoff, so the recorded host's pid cannot name
+        /// another process by the time a crash stop compares it.
+        _host: Option<Owned>,
     }
 
     pub(super) fn serve(input: impl BufRead, daemon_pid: u32) -> i32 {
@@ -210,6 +213,12 @@ mod windows {
                         continue;
                     };
                     let host = (host != 0).then_some(host);
+                    // The daemon's own pid is held by `daemon` already.
+                    let held_host = host
+                        .filter(|&h| h != daemon_pid)
+                        .map(|h| unsafe { OpenProcess(SYNCHRONIZE, 0, h) })
+                        .filter(|h| !h.is_null())
+                        .map(Owned);
                     panes.insert(
                         id,
                         Pane {
@@ -217,6 +226,7 @@ mod windows {
                             shell,
                             shell_pid,
                             host,
+                            _host: held_host,
                         },
                     );
                 }
@@ -252,8 +262,8 @@ mod windows {
             let mut ops = WinStop::crashed(pane.job.clone(), pane.shell.0, daemon_pid, pane.host);
             let report = run_stop(&mut ops, pane.shell_pid, keep);
             eprintln!(
-                "wmux-native pane-reaper: pane {id}: stopped {:?}, spared {:?}, listed {}",
-                report.stopped, report.spared, report.listed
+                "wmux-native pane-reaper: pane {id}: stopped {:?}, spared {:?}, listed {}, limit cleared {}",
+                report.stopped, report.spared, report.listed, report.limit_cleared
             );
         }
         0
