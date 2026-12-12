@@ -40,6 +40,10 @@ mod js;
 mod mcp_shim;
 mod os_random;
 mod pane_reaper;
+// The reaper's protocol, shared with the terminal core so the two agree.
+#[rustfmt::skip]
+#[path = "../../wmux-term/src/pane_reaper_protocol.rs"]
+mod pane_reaper_protocol;
 // The Windows pane stop (#3768) the reaper runs after a crash, shared with
 // the terminal core by path: this crate has no dependencies. Its daemon-side
 // parts go unused here. Formatted with the core's own settings.

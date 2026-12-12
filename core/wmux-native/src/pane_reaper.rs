@@ -29,9 +29,7 @@
 
 use std::ffi::OsString;
 
-/// The protocol the daemon speaks, passed as the first argument. A copy that
-/// speaks another one exits at once, and the daemon runs without a reaper.
-pub const PROTOCOL: &str = "2";
+use crate::pane_reaper_protocol::PROTOCOL;
 
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]

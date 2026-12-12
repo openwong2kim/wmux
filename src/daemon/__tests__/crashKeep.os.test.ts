@@ -105,6 +105,35 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
       expect(isAlive(gui)).toBe(true);
     }, 60_000);
 
+    it('with keep on, a crash ends only the shell', async () => {
+      const { d, gui, bg, con } = await startPane({ reaperExe });
+      await d.command('keep');
+      d.crash();
+      await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
+      await waitFor(() => !isAlive(d.shell), 10_000, 'the shell is ended');
+      await deliberateSleep(1_000, 'a stop that kept nothing would have ended them by now');
+      expect([gui, bg, con].every(isAlive)).toBe(true);
+    }, 60_000);
+
+    it('a reaper that stops reading is replaced without holding up the daemon, and the new one keeps the pane', async () => {
+      const { d, gui, bg } = await startPane({ reaperExe });
+      const before = d.reaper?.pid ?? 0;
+      // 20000 messages, far past the pipe: none may wait on the suspended reaper.
+      expect(Number(await d.command('stall'))).toBeLessThan(5_000);
+      let after = before;
+      for (let waited = 0; (after === before || !isAlive(after)) && waited < 15_000; waited += 250) {
+        await deliberateSleep(250, 'the watcher starts another reaper after its backoff');
+        after = Number(await d.command('reaper'));
+      }
+      record(after);
+      expect(after).not.toBe(before);
+      expect(isAlive(before)).toBe(false);
+      d.crash();
+      await waitFor(() => !isAlive(after), 15_000, 'the new reaper stops the pane and exits');
+      await waitFor(() => !isAlive(bg), 10_000, 'the windowless program is stopped');
+      expect(isAlive(gui)).toBe(true);
+    }, 60_000);
+
     it('in a daemon job that refuses breakaway, the pane still opens, and a crash ends everything as before', async () => {
       const { d, gui, bg, con } = await startPane({ reaperExe, noBreakaway: true });
       expect(d.shellInDaemonJob).toBe(true);

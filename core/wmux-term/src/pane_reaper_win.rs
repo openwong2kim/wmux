@@ -22,12 +22,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use crate::pane_reaper_protocol::PROTOCOL;
 use crate::pane_stop_win::RawJob;
 
 type Handle = *mut c_void;
 
-/// What `wmux-native pane-reaper` is told it speaks (pane_reaper.rs there).
-const PROTOCOL: &str = "2";
 const INFINITE: u32 = 0xFFFF_FFFF;
 const HANDLE_FLAG_INHERIT: u32 = 1;
 const STARTF_USESTDHANDLES: u32 = 0x100;
@@ -44,9 +43,12 @@ const DUPLICATE_CLOSE_SOURCE: u32 = 1;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
 /// Starts in a row that each ended within STABLE: past this, no more.
 const RESTART_CAP: u32 = 5;
-/// Room for far more messages than a burst of panes sends, so a write from
-/// Node's thread never waits on the reaper reading.
+/// Room for far more messages than a burst of panes sends. The write end
+/// never waits (PIPE_NOWAIT): a message that does not fit means the reaper is
+/// not reading, and it is ended and started again (send()).
 const PIPE_BUFFER: u32 = 64 * 1024;
+/// SetNamedPipeHandleState mode: a write returns at once with what fit.
+const PIPE_NOWAIT: u32 = 1;
 /// A reaper that ran this long resets the restart count.
 const STABLE: Duration = Duration::from_secs(60);
 
@@ -120,6 +122,13 @@ extern "system" {
         process_information: *mut ProcessInformation,
     ) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
+    fn TerminateProcess(process: Handle, code: u32) -> i32;
+    fn SetNamedPipeHandleState(
+        pipe: Handle,
+        mode: *const u32,
+        max_collection: *const u32,
+        timeout: *const u32,
+    ) -> i32;
     fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
     fn GetCurrentProcess() -> Handle;
     fn GetLastError() -> u32;
@@ -141,6 +150,9 @@ struct Running {
     input: File,
     started: Instant,
     broke_away: bool,
+    /// A send did not fit and this reaper was ended: later sends skip it
+    /// until its watcher starts another.
+    stuck: bool,
 }
 
 /// A pane handed over: its job (not kept open by this entry) and a copy of
@@ -235,7 +247,7 @@ pub(crate) fn release(id: u64) {
     };
     if state.panes.remove(&id).is_some() {
         if let Some(running) = &mut state.running {
-            let _ = writeln!(running.input, "release {id}");
+            send(running, &format!("release {id}"));
         }
     }
 }
@@ -248,7 +260,7 @@ pub(crate) fn set_keep(keep: bool) {
     };
     state.keep = keep;
     if let Some(running) = &mut state.running {
-        let _ = writeln!(running.input, "keep {}", u8::from(keep));
+        send(running, &format!("keep {}", u8::from(keep)));
     }
 }
 
@@ -260,7 +272,7 @@ pub(crate) fn disarm() {
     };
     state.disarmed = true;
     if let Some(mut running) = state.running.take() {
-        let _ = writeln!(running.input, "disarm");
+        send(&mut running, "disarm");
     }
 }
 
@@ -280,7 +292,7 @@ fn launch(state: &mut Reaper) -> Result<(), String> {
     state.panes.retain(|_, held| held.job.strong_count() > 0);
     let keep = state.keep;
     if let Some(running) = &mut state.running {
-        let _ = writeln!(running.input, "keep {}", u8::from(keep));
+        send(running, &format!("keep {}", u8::from(keep)));
         for (id, held) in &state.panes {
             if let Some(job) = held.job.upgrade() {
                 send_pane(running, *id, &job, held);
@@ -379,13 +391,37 @@ fn send_pane(running: &mut Running, id: u64, job: &RawJob, held: &Held) {
         };
         return;
     };
-    // A failed write means the reaper is ending; its watcher starts another,
-    // which is handed this pane again.
-    let _ = writeln!(
-        running.input,
-        "pane {id} {} {} {}",
-        job as usize, shell as usize, held.host
+    // A failed write ends the reaper; its watcher starts another, which is
+    // handed this pane again.
+    send(
+        running,
+        &format!(
+            "pane {id} {} {} {}",
+            job as usize, shell as usize, held.host
+        ),
     );
+}
+
+/// Write one message line, never waiting: the pipe is PIPE_NOWAIT and a
+/// write takes only what fits. A line that does not fit whole means the
+/// reaper is not reading (suspended, or hung), and a reaper that does not
+/// read holds no pane: it is ended, and its watcher starts another and hands
+/// it every live pane. Whether the line was written.
+fn send(running: &mut Running, line: &str) -> bool {
+    if running.stuck {
+        return false;
+    }
+    let line = format!("{line}\n");
+    if matches!(running.input.write(line.as_bytes()), Ok(n) if n == line.len()) {
+        return true;
+    }
+    eprintln!(
+        "[terminal-core] the pane reaper {} is not reading its input; it is ended and started again",
+        running.pid
+    );
+    unsafe { TerminateProcess(running.process.as_raw_handle(), 1) };
+    running.stuck = true;
+    false
 }
 
 /// `handle` of this process duplicated into `target`; its value there.
@@ -415,6 +451,19 @@ fn spawn(exe: &Path) -> Result<Running, String> {
     }
     let write = unsafe { File::from_raw_handle(write) };
     let read = unsafe { OwnedHandle::from_raw_handle(read) };
+    if unsafe {
+        SetNamedPipeHandleState(
+            write.as_raw_handle(),
+            &PIPE_NOWAIT,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    } == 0
+    {
+        return Err(format!("SetNamedPipeHandleState error {}", unsafe {
+            GetLastError()
+        }));
+    }
     let mut size = 0usize;
     unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
     let mut list = vec![0u8; size];
@@ -474,6 +523,7 @@ fn spawn(exe: &Path) -> Result<Running, String> {
         input: write,
         started: Instant::now(),
         broke_away,
+        stuck: false,
     })
 }
 

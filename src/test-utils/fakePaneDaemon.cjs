@@ -10,8 +10,11 @@
 // job is "joined" or the error code that refused it; host is the pane's
 // console host pid (hostAtSpawn read at once, host after up to 2 s); reaper
 // is null or { pid, brokeAway, inDaemonJob, inAnyJob }.
-// A "disarm" line on stdin runs a clean exit's disarm (the job's limit and
-// disarmPaneJobs), then prints "disarmed". Exits by itself after selfExitMs.
+// Commands on stdin, one per line, each answered "<command> <result>": disarm
+// (a clean exit's disarm: the job's limit, then disarmPaneJobs), keep (the
+// keep setting on), stall (suspend the reaper and flood its input; answers
+// the ms the sends took), reaper (the running reaper's pid). Exits by itself
+// after selfExitMs.
 // With FAKE_DAEMON_NO_BREAKAWAY=1 its job refuses breakaway, as an outer job
 // without BREAKAWAY_OK would.
 'use strict';
@@ -104,15 +107,53 @@ const hostAtSpawn = consoleHost(transport.pid);
   process.stdout.write(`${JSON.stringify({ daemon: process.pid, shell: transport.pid, shellInDaemonJob, job: joined, hostAtSpawn, host, reaper })}\n`);
 })();
 
+const PROCESS_SUSPEND_RESUME = 0x0800;
+const NtSuspendProcess = nt.func('NtSuspendProcess', 'int32', ['int64']);
+
+/** Suspend the reaper, so it stops reading its input. */
+function suspend(pid) {
+  const handle = BigInt(OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid));
+  if (handle === 0n) return false;
+  try { return NtSuspendProcess(handle) === 0; } finally { CloseHandle(handle); }
+}
+
+const commands = {
+  // The daemon's order (shutdown() in src/daemon/index.ts): its job, then the core.
+  disarm() {
+    limits(job, false);
+    core.disarmPaneJobs();
+    return 'ok';
+  },
+  keep() {
+    core.setPaneCloseKeep(true);
+    return 'ok';
+  },
+  // Suspend the reaper, then send it far more than its pipe holds: no call
+  // may wait on it. Answers how long the sends took.
+  stall() {
+    suspend(reaper.pid);
+    const start = Date.now();
+    for (let i = 0; i < 20000; i++) core.setPaneCloseKeep(i % 2 === 0);
+    core.setPaneCloseKeep(false);
+    return String(Date.now() - start);
+  },
+  // The reaper running now (startPaneReaper answers the running one).
+  reaper() {
+    return String(core.startPaneReaper(reaperExe).pid);
+  },
+};
+
+// One command per line on stdin; each answers "<command> <result>" on stdout.
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (text) => {
   input += text;
-  if (!input.includes('disarm\n')) return;
-  input = '';
-  // The daemon's order (shutdown() in src/daemon/index.ts): its job, then the core.
-  limits(job, false);
-  core.disarmPaneJobs();
-  process.stdout.write('disarmed\n');
+  let at;
+  while ((at = input.indexOf('\n')) >= 0) {
+    const name = input.slice(0, at).trim();
+    input = input.slice(at + 1);
+    const run = commands[name];
+    if (run) process.stdout.write(`${name} ${run()}\n`);
+  }
 });
 setTimeout(() => process.exit(0), Number(selfExitMs));
