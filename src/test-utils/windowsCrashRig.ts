@@ -41,12 +41,13 @@ export function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-/** The console hosts (conhost.exe, OpenConsole.exe) whose parent is pid. */
-export function consoleHostsOf(pid: number): number[] {
+/** The parent pid and image name of pid, or null once it is gone. */
+export function parentOf(pid: number): { ppid: number; name: string } | null {
   const out = powershell(
-    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.Name -in 'conhost.exe','OpenConsole.exe' } | ForEach-Object { $_.ProcessId }`,
-  );
-  return out.split(/\s+/).filter(Boolean).map(Number);
+    `Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' | ForEach-Object { "$($_.ParentProcessId) $($_.Name)" }`,
+  ).trim();
+  const m = /^(\d+) (.+)$/.exec(out);
+  return m ? { ppid: Number(m[1]), name: m[2] } : null;
 }
 
 export interface FakeDaemon {

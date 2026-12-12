@@ -47,15 +47,16 @@ impl Held {
     fn new() -> Held {
         let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
         assert!(!job.is_null());
-        let mut info = [0u8; EXTENDED_LIMIT_INFORMATION_SIZE];
-        info[LIMIT_FLAGS_OFFSET..LIMIT_FLAGS_OFFSET + 4].copy_from_slice(&KILL_ON_JOB_CLOSE.to_le_bytes());
+        // u64 words: the struct's own 8-byte alignment. LimitFlags is the low half of word 2.
+        let mut info = [0u64; EXTENDED_LIMIT_INFORMATION_SIZE / 8];
+        info[LIMIT_FLAGS_OFFSET / 8] = KILL_ON_JOB_CLOSE as u64;
         assert_ne!(
             unsafe {
                 SetInformationJobObject(
                     job,
                     JOB_EXTENDED_LIMIT_INFORMATION,
                     info.as_ptr().cast(),
-                    info.len() as u32,
+                    std::mem::size_of_val(&info) as u32,
                 )
             },
             0

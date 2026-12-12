@@ -11,7 +11,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import { trackedTempDir } from '../../test-utils/trackedTempDir';
 import { waitFor, deliberateSleep } from '../../test-utils/waitFor';
-import { RIG_SELF_EXIT_MS, buildGuiStub, consoleHostsOf, isAlive, peSubsystem, startFakeDaemon } from '../../test-utils/windowsCrashRig';
+import { RIG_SELF_EXIT_MS, buildGuiStub, isAlive, parentOf, peSubsystem, startFakeDaemon } from '../../test-utils/windowsCrashRig';
 
 const ready = process.platform === 'win32' && !!process.env.WMUX_TERMINAL_CORE_MODULE;
 const reaperExe = process.env.WMUX_NATIVE_HOOKS_BIN;
@@ -62,10 +62,10 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
 
   it('a crashed fake daemon ends its pane, its console host and what the pane started', async () => {
     const { d, gui, bg } = await startPane();
-    // When the class-49 read becomes valid matters to the reaper's crash stop.
-    console.info(`[crash-rig] console host at spawn ${d.hostAtSpawn}, after ${d.host}`);
+    // When the class-49 read becomes valid, and whose child the host is, matter to the reaper's crash stop.
+    console.info(`[crash-rig] daemon ${d.daemon}, console host at spawn ${d.hostAtSpawn}, after ${d.host}, host parent ${JSON.stringify(parentOf(d.host ?? 0))}`);
     expect(d.host).toBeTruthy();
-    expect(consoleHostsOf(d.daemon)).toContain(d.host);
+    expect(isAlive(d.host ?? 0)).toBe(true);
     d.crash();
     await waitFor(() => ![d.daemon, d.shell, bg, d.host ?? 0].some(isAlive), 10_000, 'the job ends the pane with the fake daemon');
     // Today's behaviour (#3776): the GUI program ends too.

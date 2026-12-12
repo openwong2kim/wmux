@@ -81,14 +81,16 @@ mod windows {
     const JOB_BASIC_ACCOUNTING_INFORMATION: u32 = 1;
     /// JobObjectExtendedLimitInformation.
     const JOB_EXTENDED_LIMIT_INFORMATION: i32 = 9;
-    /// sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) on 64-bit Windows.
-    const EXTENDED_LIMIT_INFORMATION_SIZE: usize = 144;
-    /// sizeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).
-    const BASIC_ACCOUNTING_INFORMATION_SIZE: usize = 48;
+    /// sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) on 64-bit Windows, in
+    /// u64 words: the job calls want the struct's own 8-byte alignment.
+    const EXTENDED_LIMIT_INFORMATION_WORDS: usize = 144 / 8;
+    /// sizeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION), in u64 words.
+    const BASIC_ACCOUNTING_INFORMATION_WORDS: usize = 48 / 8;
 
     #[link(name = "kernel32")]
     extern "system" {
         fn CloseHandle(handle: Handle) -> i32;
+        fn GetLastError() -> u32;
         fn GetProcessId(process: Handle) -> u32;
         fn QueryInformationJobObject(
             job: Handle,
@@ -112,13 +114,13 @@ mod windows {
 
     fn job(value: usize) -> Option<Owned> {
         let handle = value as Handle;
-        let mut info = [0u8; BASIC_ACCOUNTING_INFORMATION_SIZE];
+        let mut info = [0u64; BASIC_ACCOUNTING_INFORMATION_WORDS];
         let ok = unsafe {
             QueryInformationJobObject(
                 handle,
                 JOB_BASIC_ACCOUNTING_INFORMATION,
                 info.as_mut_ptr().cast(),
-                info.len() as u32,
+                std::mem::size_of_val(&info) as u32,
                 std::ptr::null_mut(),
             )
         };
@@ -132,13 +134,13 @@ mod windows {
 
     /// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
     fn clear_limit(job: &Owned) -> bool {
-        let info = [0u8; EXTENDED_LIMIT_INFORMATION_SIZE];
+        let info = [0u64; EXTENDED_LIMIT_INFORMATION_WORDS];
         unsafe {
             SetInformationJobObject(
                 job.0,
                 JOB_EXTENDED_LIMIT_INFORMATION,
                 info.as_ptr().cast(),
-                info.len() as u32,
+                std::mem::size_of_val(&info) as u32,
             ) != 0
         }
     }
@@ -169,8 +171,12 @@ mod windows {
                 Some(Message::Disarm) => {
                     // The daemon cleared them already; a clear it was refused
                     // gets one more try here.
-                    for pane in panes.values() {
-                        clear_limit(&pane.job);
+                    for (id, pane) in &panes {
+                        if !clear_limit(&pane.job) {
+                            eprintln!("wmux-native pane-reaper: pane {id}: limit clear error {}", unsafe {
+                                GetLastError()
+                            });
+                        }
                     }
                     return 0;
                 }
