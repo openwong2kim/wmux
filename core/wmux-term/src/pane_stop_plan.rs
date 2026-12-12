@@ -101,6 +101,13 @@ fn own_reason(m: &Member) -> Option<SpareReason> {
 /// Decide the stop for the members of one pane's job. `shell` is the pane's
 /// shell pid; it is always stopped and never spreads a spare.
 pub(crate) fn plan_stop(members: &[Member], shell: u32) -> StopPlan {
+    plan_stop_keeping(members, shell, &[])
+}
+
+/// `plan_stop`, with members already spared by an earlier read: each one in
+/// `kept` (pid, creation time, reason) that is still the same process keeps
+/// its reason, and so does its subtree, whatever its facts read now.
+fn plan_stop_keeping(members: &[Member], shell: u32, kept: &[(u32, u64, SpareReason)]) -> StopPlan {
     let by_pid: HashMap<u32, &Member> = members.iter().map(|m| (m.pid, m)).collect();
     // The member's parent within the job, when the link is genuine.
     let parent_of = |m: &Member| -> Option<&Member> {
@@ -112,7 +119,13 @@ pub(crate) fn plan_stop(members: &[Member], shell: u32) -> StopPlan {
     let direct: HashMap<u32, SpareReason> = members
         .iter()
         .filter(|m| m.pid != shell)
-        .filter_map(|m| own_reason(m).map(|r| (m.pid, r)))
+        .filter_map(|m| {
+            let earlier = kept
+                .iter()
+                .find(|&&(pid, created, _)| pid == m.pid && created == m.created)
+                .map(|&(_, _, reason)| reason);
+            earlier.or_else(|| own_reason(m)).map(|r| (m.pid, r))
+        })
         .collect();
 
     let mut plan = StopPlan::default();
@@ -261,7 +274,17 @@ pub(crate) fn run_stop(ops: &mut dyn StopOps, shell: u32, keep: bool) -> StopRep
             linked.push(m.clone());
         }
     }
-    let second_plan = plan_stop(&linked, shell);
+    // A member spared by the first read stays spared, with its subtree: a
+    // window it closed during the grace does not expose a child it started.
+    let kept: Vec<(u32, u64, SpareReason)> = first_plan
+        .spare
+        .iter()
+        .filter_map(|&(pid, reason)| {
+            let m = first.iter().find(|m| m.pid == pid)?;
+            Some((pid, m.created, reason))
+        })
+        .collect();
+    let second_plan = plan_stop_keeping(&linked, shell, &kept);
     let first_ids: Vec<(u32, u64)> = first.iter().map(|m| (m.pid, m.created)).collect();
     // Also a member that joined during the grace (a worker restarting
     // itself), classified like the rest.
@@ -708,6 +731,33 @@ mod tests {
             vec![
                 (200, SpareReason::Gui),
                 (600, SpareReason::UnderSpared(200))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_member_spared_first_keeps_its_new_child_after_losing_its_window() {
+        let mut windowed = console_app(200, SHELL, 20);
+        windowed.visible_window = Some(true);
+        let first = vec![shell(), windowed];
+        // 200 closed its window during the grace and started 700.
+        let second = vec![console_app(200, SHELL, 20), console_app(700, 200, 70)];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            reads: vec![Some(first), Some(second)],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, false);
+        assert!(
+            !ops.log.iter().any(|l| l.starts_with("terminate")),
+            "{:?}",
+            ops.log
+        );
+        assert_eq!(
+            report.spared,
+            vec![
+                (200, SpareReason::VisibleWindow),
+                (700, SpareReason::UnderSpared(200))
             ]
         );
     }
