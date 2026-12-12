@@ -11,7 +11,7 @@ import type { PTYManager } from '../../../pty/PTYManager';
 import type { DaemonClient } from '../../../DaemonClient';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { __resetHandForTesting, getHandGrants, getHandReads } from '../../../factory/handGrants';
-import { __resetConversationMarksForTesting, conversationTainted, endConversation, markConversation, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationSignedIn, conversationTainted, endConversation, markConversation, startConversation } from '../../../factory/conversationMarks';
 
 const { sendToRendererMock } = vi.hoisted(() => ({ sendToRendererMock: vi.fn() }));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
@@ -22,13 +22,18 @@ const PANE_OWNERS: Record<string, string> = { 'pty-own': 'ws-bot', 'pty-task': '
 /** An open task the bot started: its worker's pane is pty-task. */
 const TASK = { id: 't-1', ownerWorkspaceId: 'ws-bot', taskWorkspaceId: 'ws-task', status: 'working', dispatch: { origin: { kind: 'bot', botId: 'bot-0a1b2c3d' } } };
 
+/** A task another bot started in the handed panes' workspace (ws-dev), with
+ *  or without a signed-in connection (devSignedIn). */
+let devSignedIn = false;
+const devTask = () => ({ id: 't-dev', ownerWorkspaceId: 'ws-other', taskWorkspaceId: 'ws-dev', status: 'working', dispatch: { origin: { kind: 'bot', botId: 'bot-0a1b2c3f' }, ...(devSignedIn ? { gatewayConnectors: ['gmail'] } : {}) } });
+
 let incarnation = 'inc-1';
 
 function wire(): RpcRouter {
   const ledger = {
     list: (f: { ownerWorkspaceId?: string } = {}) => (f.ownerWorkspaceId === undefined || f.ownerWorkspaceId === TASK.ownerWorkspaceId ? [TASK] : []),
-    findByTaskWorkspace: (ws: string) => (ws === TASK.taskWorkspaceId ? TASK : null),
-    get: (id: string) => (id === TASK.id ? TASK : null),
+    findByTaskWorkspace: (ws: string) => (ws === TASK.taskWorkspaceId ? TASK : ws === 'ws-dev' ? devTask() : null),
+    get: (id: string) => (id === TASK.id ? TASK : id === 't-dev' ? devTask() : null),
   } as unknown as TaskLedger;
   const daemon = {
     isConnected: true,
@@ -61,6 +66,7 @@ beforeEach(() => {
   __resetHandForTesting();
   __resetConversationMarksForTesting();
   incarnation = 'inc-1';
+  devSignedIn = false;
   startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
   startConversation(OTHER.botId, { tainted: false, signedIn: false }, { fresh: true });
   sendToRendererMock.mockImplementation((_w: unknown, method: string, params: Record<string, unknown>) => {
@@ -158,6 +164,19 @@ describe('input.readScreen — a handed pane', () => {
     __resetHandForTesting();
     startConversation(BOT.botId, { tainted: false, signedIn: false });
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', false)).toEqual({ ok: false, code: 'read_other_pane' });
+  });
+
+  it('a read of a handed pane whose task used a signed-in connection carries that state into the conversation', async () => {
+    hand('drive');
+    const router = wire();
+    // A task that used no signed-in connection: tainted only.
+    expect((await read(router, { ptyId: '#api' })).ok).toBe(true);
+    expect(conversationSignedIn(BOT.botId)).toBe(false);
+    devSignedIn = true;
+    expect(await read(router, { ptyId: '#api' })).toMatchObject({ ok: true, result: { text: 'SCREEN OF pty-api', untrusted: true } });
+    expect(conversationSignedIn(BOT.botId)).toBe(true);
+    // Still the handed read's own mark: Drive back into that pane holds.
+    expect(getHandReads().mayDrive(BOT.botId, 'pty-api', conversationTainted(BOT.botId))).toEqual({ ok: true });
   });
 
   it('an error read of a handed pane counts as nothing', async () => {
