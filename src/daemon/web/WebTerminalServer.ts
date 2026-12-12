@@ -3958,7 +3958,7 @@ export class WebTerminalServer {
         ? {
             ...w,
             panes,
-            ...sidebarWorkspaceFields(extra, nesting.nested.get(w.id), nesting.summaries.get(w.id), nesting.placement.get(w.id)),
+            ...sidebarWorkspaceFields(extra, nesting.nested.get(w.id), nesting.summaries.get(w.id), nesting.placement.get(w.id), nesting.deep.get(w.id)),
             // The tree may name only this row's own sessions (see phoneWorkspaceLayout).
             ...(extra.layout ? { layout: phoneWorkspaceLayout(extra.layout, w.panes.map((pane) => pane.sessionId)) } : {}),
             ...hqRole(sidebar, w.id),
@@ -11173,6 +11173,8 @@ function sidebarWorkspaceFields(
   nested: boolean | undefined,
   taskSummary: PhoneSidebarTaskSummary | undefined,
   placement: { nestedUnder: PhoneTaskNestedUnder; requesterPaneId?: string } | undefined,
+  /** #3021 — a deeper task's parent task row and level, when that row is listed. */
+  deep?: { parentTaskWorkspaceId: string; depth: number },
 ): Record<string, unknown> {
   const { task } = row;
   return {
@@ -11198,6 +11200,7 @@ function sidebarWorkspaceFields(
                 ...(placement.requesterPaneId !== undefined ? { requesterPaneId: placement.requesterPaneId } : {}),
               }
             : {}),
+          ...(nested !== true && deep ? { parentTaskWorkspaceId: deep.parentTaskWorkspaceId, depth: deep.depth } : {}),
         }
       : {}),
   };

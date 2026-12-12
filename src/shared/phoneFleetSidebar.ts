@@ -92,7 +92,21 @@ export interface PhoneSidebarTaskLink {
   paneGroup?: PhoneSidebarPaneGroup;
   /** Desktop pane id of the requesting pane; present iff `paneGroup` is 'pane'. */
   requesterPaneId?: string;
+  /**
+   * #3021 — a task that a TASK started: the task row it hangs under on the
+   * desktop (its direct owner, itself a task workspace). Present only with
+   * `depth`, only when `nested` is false, and never on a first-level task.
+   */
+  parentTaskWorkspaceId?: string;
+  /** The task's level under its top-level workspace: 2 for a task of a task,
+   *  and so on (at most PHONE_SIDEBAR_MAX_TASK_DEPTH). Present only with
+   *  `parentTaskWorkspaceId`. */
+  depth?: number;
 }
+
+/** Deepest task level the snapshot carries (#3021); the desktop's depth
+ *  setting stops at 3, the lineage store at 8. */
+export const PHONE_SIDEBAR_MAX_TASK_DEPTH = 8;
 
 export type PhoneSidebarPaneGroup = 'pane' | 'closedPane';
 
@@ -509,6 +523,23 @@ function parseTask(value: unknown, drop: SidebarDropReporter): PhoneSidebarTaskL
     requesterPaneId = undefined;
     drop('workspace.task.paneGroup');
   }
+  // A deeper task names the task row it hangs under, which must be its owner,
+  // with its level; both or neither, and never on a first-level task.
+  let parentTaskWorkspaceId: string | undefined;
+  let depth: number | undefined;
+  if (value.parentTaskWorkspaceId !== undefined || value.depth !== undefined) {
+    const parent = idString(value.parentTaskWorkspaceId);
+    const level = value.depth;
+    if (
+      !nested && !value.detached && parent !== undefined && parent === ownerWorkspaceId
+      && typeof level === 'number' && Number.isInteger(level) && level >= 2 && level <= PHONE_SIDEBAR_MAX_TASK_DEPTH
+    ) {
+      parentTaskWorkspaceId = parent;
+      depth = level;
+    } else {
+      drop('workspace.task.depth');
+    }
+  }
   return {
     ownerWorkspaceId,
     detached: value.detached,
@@ -517,6 +548,7 @@ function parseTask(value: unknown, drop: SidebarDropReporter): PhoneSidebarTaskL
     ...(state ? { state } : {}),
     ...(paneGroup ? { paneGroup } : {}),
     ...(requesterPaneId !== undefined ? { requesterPaneId } : {}),
+    ...(parentTaskWorkspaceId !== undefined && depth !== undefined ? { parentTaskWorkspaceId, depth } : {}),
   };
 }
 
@@ -1031,7 +1063,10 @@ export function phoneTaskNesting(
   nested: Map<string, boolean>;
   summaries: Map<string, PhoneSidebarTaskSummary>;
   placement: Map<string, { nestedUnder: PhoneTaskNestedUnder; requesterPaneId?: string }>;
+  /** #3021 — a deeper task whose parent task row this reply also lists. */
+  deep: Map<string, { parentTaskWorkspaceId: string; depth: number }>;
 } {
+  const deep = new Map<string, { parentTaskWorkspaceId: string; depth: number }>();
   const nested = new Map<string, boolean>();
   const summaries = new Map<string, PhoneSidebarTaskSummary>();
   const placement = new Map<string, { nestedUnder: PhoneTaskNestedUnder; requesterPaneId?: string }>();
@@ -1041,6 +1076,12 @@ export function phoneTaskNesting(
     const owner = task.ownerWorkspaceId;
     const isNested = task.nested && owner !== null && owner !== row.id && listedIds.has(owner);
     nested.set(row.id, isNested);
+    // A deeper task is drawn under its parent task only when that row is
+    // here; the owner rollups stay first-level (the phone rolls deeper up).
+    if (!isNested && task.parentTaskWorkspaceId !== undefined && task.depth !== undefined
+      && task.parentTaskWorkspaceId !== row.id && listedIds.has(task.parentTaskWorkspaceId)) {
+      deep.set(row.id, { parentTaskWorkspaceId: task.parentTaskWorkspaceId, depth: task.depth });
+    }
     if (!isNested || owner === null) continue;
     // The desktop's pane split, narrowed to what this reply can show. A
     // requesting pane the phone cannot see (no listed session of the owner's
@@ -1058,5 +1099,5 @@ export function phoneTaskNesting(
     if (task.state?.finished) summary.finished += 1;
     summaries.set(owner, summary);
   }
-  return { nested, summaries, placement };
+  return { nested, summaries, placement, deep };
 }

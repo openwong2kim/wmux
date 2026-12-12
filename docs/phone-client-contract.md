@@ -4397,9 +4397,9 @@ not the desktop fields.
   task under `ownerWorkspaceId` exactly when `nested` is true; never infer
   nesting from `ownerWorkspaceId` being present. It is false for a detached
   task, for a task whose owner is closed (the desktop groups those under "From
-  closed workspace"), for a task whose owner is itself a nested task (nesting
-  is one level deep), and for a task whose owner has no live pane and so is not
-  listed here.
+  closed workspace"), for a task whose owner is itself a fan-out task (see
+  `parentTaskWorkspaceId` below), and for a task whose owner has no live pane
+  and so is not listed here.
 - `nestedUnder`, `requesterPaneId` — present only on a `nested` task, with the
   desktop's own per-pane split (the sidebar draws workspace › requesting pane ›
   tasks):
@@ -4427,6 +4427,17 @@ not the desktop fields.
   sessions, e.g. its `panes[].agentStatus`) should light the pane group it
   sits under, the way it counts in the owner's `taskSummary.needYou`, so a
   folded pane group still shows it.
+- `parentTaskWorkspaceId`, `depth` — present together, only on a task that
+  another fan-out task started (the desktop nests it under that task's row,
+  one level further in), and only when that parent task's row is in this same
+  reply. `parentTaskWorkspaceId` equals `ownerWorkspaceId` and names a task
+  row; `depth` is the task's level under its top-level workspace (2 for a task
+  of a task, 3 below that, at most 8). Such a task is never `nested`, carries
+  no `nestedUnder` and counts in no `taskSummary`: draw it under the
+  `parentTaskWorkspaceId` row, and roll its waiting state up into that row and
+  every row above it yourself, so a folded row still shows a task waiting
+  further down. When either field is absent, draw the task as `nested` alone
+  says (a desktop too old to send them leaves it at the top level).
 - `taskSummary` — on an owner row with at least one `nested` task only:
   `{tasks, needYou, toReview, finished}`, the sidebar's rollup line computed
   over exactly the rows of this reply that are `nested` under it. `needYou`
