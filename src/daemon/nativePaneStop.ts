@@ -38,11 +38,25 @@ export interface NativePaneStop {
   startReaper(): void;
 }
 
-/** `<resources>/native-hooks/wmux-native.exe` of a packaged app, or null. */
-export function packagedReaperExe(resources: string | undefined = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath): string | null {
-  if (!resources) return null;
-  const exe = path.join(resources, 'native-hooks', 'wmux-native.exe');
-  return fs.existsSync(exe) ? exe : null;
+/**
+ * Where a packaged app keeps `wmux-native.exe`, in order: resources/native-hooks/
+ * by `process.resourcesPath` where it is set, else beside the daemon bundle
+ * (resources/daemon-bundle/, the daemon's own directory), as nativeCorePath
+ * finds the core.
+ */
+export function reaperExeCandidates(dirname: string, resources: string | undefined): string[] {
+  return [
+    ...(resources ? [path.join(resources, 'native-hooks', 'wmux-native.exe')] : []),
+    path.join(dirname, '..', 'native-hooks', 'wmux-native.exe'),
+  ];
+}
+
+/** The packaged `wmux-native.exe`, or null in a build that ships none. */
+export function packagedReaperExe(
+  dirname: string = __dirname,
+  resources: string | undefined = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+): string | null {
+  return reaperExeCandidates(dirname, resources).find((exe) => fs.existsSync(exe)) ?? null;
 }
 
 export function createNativePaneStop(opts: {

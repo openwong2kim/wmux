@@ -41,6 +41,9 @@ const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000; // SYNCHRONIZE | TERMIN
 const DUPLICATE_SAME_ACCESS: u32 = 2;
 /// Starts in a row that each ended within STABLE: past this, no more.
 const RESTART_CAP: u32 = 5;
+/// Room for far more messages than a burst of panes sends, so a write from
+/// Node's thread never waits on the reaper reading.
+const PIPE_BUFFER: u32 = 64 * 1024;
 /// A reaper that ran this long resets the restart count.
 const STABLE: Duration = Duration::from_secs(60);
 
@@ -340,7 +343,7 @@ fn duplicate(handle: Handle, target: Handle, access: u32, options: u32) -> Optio
 fn spawn(exe: &Path) -> Result<Running, String> {
     let mut read: Handle = std::ptr::null_mut();
     let mut write: Handle = std::ptr::null_mut();
-    if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null_mut(), 0) } == 0 {
+    if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null_mut(), PIPE_BUFFER) } == 0 {
         return Err(format!("CreatePipe error {}", unsafe { GetLastError() }));
     }
     let write = unsafe { File::from_raw_handle(write) };

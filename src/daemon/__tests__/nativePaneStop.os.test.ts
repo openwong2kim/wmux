@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { createNativePaneStop, packagedReaperExe, type PaneStopNative } from '../nativePaneStop';
+import { createNativePaneStop, packagedReaperExe, reaperExeCandidates, type PaneStopNative } from '../nativePaneStop';
 
 function fake(overrides: Partial<PaneStopNative> = {}) {
   const native: PaneStopNative = {
@@ -78,9 +78,13 @@ describe('createNativePaneStop', () => {
     expect(logs).toEqual([expect.stringMatching(/^warn .*could not start \(CreateProcessW error 2\)/)]);
   });
 
-  it('the packaged reaper is wmux-native under resources/native-hooks', () => {
-    expect(packagedReaperExe(undefined)).toBeNull();
-    expect(packagedReaperExe(path.join(__dirname, 'no-such-resources'))).toBeNull();
+  it('the packaged reaper is wmux-native under resources/native-hooks, found from the daemon bundle too', () => {
+    const resources = path.join('C:', 'wmux', 'resources');
+    const exe = path.join(resources, 'native-hooks', 'wmux-native.exe');
+    expect(reaperExeCandidates(path.join(resources, 'daemon-bundle'), resources)).toEqual([exe, exe]);
+    // The daemon runs as node, where process.resourcesPath may be unset.
+    expect(reaperExeCandidates(path.join(resources, 'daemon-bundle'), undefined)).toEqual([exe]);
+    expect(packagedReaperExe(path.join(__dirname, 'no-such-bundle'), undefined)).toBeNull();
   });
 
   it('the daemon pushes the setting at start and on change, and disarms where a clean exit is decided', () => {

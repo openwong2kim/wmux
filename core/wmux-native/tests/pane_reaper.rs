@@ -14,7 +14,9 @@ const KILL_ON_JOB_CLOSE: u32 = 0x2000;
 const JOB_EXTENDED_LIMIT_INFORMATION: u32 = 9;
 const EXTENDED_LIMIT_INFORMATION_SIZE: usize = 144;
 const LIMIT_FLAGS_OFFSET: usize = 16;
-const DUPLICATE_SAME_ACCESS: u32 = 2;
+/// What the daemon duplicates a pane's job and shell with (pane_reaper_win.rs in wmux-term).
+const JOB_ACCESS: u32 = 0x0004 | 0x0010;
+const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -114,8 +116,8 @@ impl Reaper {
         Reaper { child, input }
     }
 
-    /// A handle of this process duplicated into the reaper; its value there.
-    fn give(&self, handle: Handle) -> usize {
+    /// A handle of this process duplicated into the reaper with `access`; its value there.
+    fn give(&self, handle: Handle, access: u32) -> usize {
         let mut copy: Handle = std::ptr::null_mut();
         let ok = unsafe {
             DuplicateHandle(
@@ -123,9 +125,9 @@ impl Reaper {
                 handle,
                 self.child.as_raw_handle(),
                 &mut copy,
+                access,
                 0,
                 0,
-                DUPLICATE_SAME_ACCESS,
             )
         };
         assert_ne!(ok, 0);
@@ -133,8 +135,8 @@ impl Reaper {
     }
 
     fn hand(&self, id: u64, held: &Held) {
-        let job = self.give(held.job);
-        let shell = self.give(held.program.as_raw_handle());
+        let job = self.give(held.job, JOB_ACCESS);
+        let shell = self.give(held.program.as_raw_handle(), SHELL_ACCESS);
         self.send(&format!("pane {id} {job} {shell}"));
     }
 
