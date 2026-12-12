@@ -306,10 +306,17 @@ export function codexComposerVisible(rows: ChatScreenRows | null): boolean {
   return tail.slice(at + 1).some(row => CODEX_FOOTER.test(row) || CODEX_SHORTCUT_HINT.test(row) || CODEX_SCROLLED_HINT.test(row));
 }
 
-/** The rule Codex 0.177 draws across the pane right under its composer's
- *  rows, over its footer or hint (captured on 0.177.3 at 100x30): chrome,
- *  never a draft's row. */
-export const CODEX_CLOSING_RULE = /^─{8,}$/;
+/**
+ * Whether `row` is the rule Codex 0.177 draws right under its composer's rows,
+ * over its footer or hint (captured on 0.177.3 at 100x30): chrome, never a
+ * draft's row. 0.177 draws the same rule from column 0 right over the prompt
+ * row (`above`); a draft's or a paste's rows are indented, and 0.156–0.163
+ * draw no rule, so a `────` line typed into the box is not taken for it.
+ */
+export function isCodexClosingRule(row: string, above: string | undefined): boolean {
+  const rule = row.trimEnd();
+  return /^─{8,}$/.test(rule) && above?.trimEnd() === rule;
+}
 
 /** Codex's model/cwd footer under the composer: `GPT-6.1-Sol low · ~/work`. */
 export const CODEX_FOOTER = /^\s*\S.+ · (?:[A-Za-z]:[\\/]|\/|~)/;
@@ -351,7 +358,7 @@ export function codexComposerEmpty(rows: ChatScreenRows | null): boolean {
   const isHint = (row: string) => CODEX_SHORTCUT_HINT.test(row) || CODEX_SCROLLED_HINT.test(row);
   const below = after.filter(row => !isHint(row));
   // 0.177's rule right under an empty prompt row closes the composer.
-  if (below.length > 0 && CODEX_CLOSING_RULE.test(below[0].trim())) below.shift();
+  if (below.length > 0 && isCodexClosingRule(below[0], tail[at - 1])) below.shift();
   if (below.length === 0) return after.length > 0;
   return below.length === 1 && CODEX_FOOTER.test(below[0]);
 }

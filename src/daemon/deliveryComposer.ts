@@ -13,12 +13,12 @@ import type { AgentSlug } from '../shared/events';
 import {
   claudeComposerEmpty,
   claudeComposerRows,
-  CODEX_CLOSING_RULE,
   CODEX_FOOTER,
   CODEX_SCROLLED_HINT,
   CODEX_SHORTCUT_HINT,
   chatScreenRowsOf,
   codexScreenBlocked,
+  isCodexClosingRule,
   unseenFrom,
   type ChatScreenRows,
 } from './transcript/deliverChatPrompt';
@@ -139,7 +139,7 @@ function readCodex(rows: ChatScreenRows, phase: DeliveryPhase): ComposerRead {
   // 0.177 closes the composer with a rule right over its footer or hint: chrome, not input.
   let last = to - 1;
   while (last > from && !tail[last].trim()) last--;
-  if (last > from && CODEX_CLOSING_RULE.test(tail[last].trim())) to = last;
+  if (last > from && isCodexClosingRule(tail[last], tail[from - 1])) to = last;
   const span = { from, to };
   // An overlay that waits for esc draws under the composer, never in the transcript.
   if (codexScreenBlocked(slice(rows, span.to, rows.length))) return { verdict: 'mode', span };

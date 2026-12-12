@@ -210,6 +210,11 @@ describe('recovery pill: a screen-tier sighting hides it and never consumes the 
     expect(screenShowsLiveAgent(['› fix the', '  flaky test', '', '  gpt-5 high · ~/repo'], 'codex')).toBe(true);
     expect(screenShowsLiveAgent([...codex, 'me@devbox:~/repo$'], 'codex')).toBe(false);
     expect(screenShowsLiveAgent(['me@devbox:~/repo$ codex'], 'codex')).toBe(false);
+    // 0.177 draws its composer between two rules from column 0, the lower one right under the prompt row.
+    const rule = '─'.repeat(100);
+    expect(screenShowsLiveAgent(['• done', '', rule, '› Ask Codex to do anything', rule, '  ? for shortcuts'], 'codex')).toBe(true);
+    // A rule-like row with no matching rule over the prompt is not that chrome.
+    expect(screenShowsLiveAgent(['› Ask Codex to do anything', rule, '  ? for shortcuts'], 'codex')).toBe(false);
   });
 
   it('rejoins key hints wrapped before their last two words (`… · Esc` / `to cancel`)', () => {
