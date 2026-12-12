@@ -21,6 +21,7 @@
 // Not wired into the transport yet: only the tests use it.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::HashMap;
 
 /// `IMAGE_SUBSYSTEM_WINDOWS_GUI`.
 pub(crate) const SUBSYSTEM_GUI: u16 = 2;
@@ -62,7 +63,6 @@ pub(crate) struct StopPlan {
     pub spare: Vec<(u32, SpareReason)>,
 }
 
-#[allow(dead_code)]
 fn is_console_host(image: &str) -> bool {
     let name = image.rsplit(['\\', '/']).next().unwrap_or(image);
     name.eq_ignore_ascii_case("conhost.exe") || name.eq_ignore_ascii_case("openconsole.exe")
@@ -70,14 +70,91 @@ fn is_console_host(image: &str) -> bool {
 
 /// Decide the stop for the members of one pane's job. `shell` is the pane's
 /// shell pid; it is always stopped.
-pub(crate) fn plan_stop(members: &[Member], _shell: u32) -> StopPlan {
-    StopPlan { stop: members.iter().map(|m| m.pid).collect(), spare: Vec::new() }
+pub(crate) fn plan_stop(members: &[Member], shell: u32) -> StopPlan {
+    let by_pid: HashMap<u32, &Member> = members.iter().map(|m| (m.pid, m)).collect();
+    // The member's parent within the job, when the link is genuine.
+    let parent_of = |m: &Member| -> Option<&Member> {
+        by_pid
+            .get(&m.parent_pid)
+            .copied()
+            .filter(|p| p.pid != m.pid && p.created <= m.created)
+    };
+
+    // Reasons a member is spared on its own facts.
+    let mut direct: HashMap<u32, SpareReason> = HashMap::new();
+    for m in members.iter().filter(|m| m.pid != shell) {
+        let reason = match (&m.image, m.subsystem, m.visible_window) {
+            (None, _, _) | (_, None, _) | (_, _, None) => Some(SpareReason::Unreadable),
+            (_, Some(SUBSYSTEM_GUI), _) => Some(SpareReason::Gui),
+            (_, _, Some(true)) => Some(SpareReason::VisibleWindow),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            direct.insert(m.pid, reason);
+        }
+    }
+    // A console host started for a member gives that member its own console.
+    for m in members {
+        if m.image.as_deref().is_some_and(is_console_host) {
+            if let Some(p) = parent_of(m).filter(|p| p.pid != shell) {
+                direct.insert(p.pid, SpareReason::OwnConsole);
+            }
+        }
+    }
+
+    let mut plan = StopPlan::default();
+    for m in members {
+        if m.pid == shell {
+            plan.stop.push(m.pid);
+            continue;
+        }
+        if let Some(&reason) = direct.get(&m.pid) {
+            plan.spare.push((m.pid, reason));
+            continue;
+        }
+        // Walk up the genuine parent links; the bound guards against a loop
+        // of equal creation times.
+        let mut under = None;
+        let mut cur = m;
+        for _ in 0..members.len() {
+            let Some(p) = parent_of(cur) else { break };
+            if p.pid != shell && direct.contains_key(&p.pid) {
+                under = Some(p.pid);
+                break;
+            }
+            cur = p;
+        }
+        match under {
+            Some(pid) => plan.spare.push((m.pid, SpareReason::UnderSpared(pid))),
+            None => plan.stop.push(m.pid),
+        }
+    }
+    plan
 }
 
 /// The PE subsystem from the start of an image file. `None` for anything that
 /// is not a well-formed PE32 or PE32+ header within `head`.
-pub(crate) fn pe_subsystem(_head: &[u8]) -> Option<u16> {
-    None
+pub(crate) fn pe_subsystem(head: &[u8]) -> Option<u16> {
+    let u16_at = |at: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(
+            head.get(at..at.checked_add(2)?)?.try_into().ok()?,
+        ))
+    };
+    if head.get(0..2)? != b"MZ" {
+        return None;
+    }
+    let pe = u32::from_le_bytes(head.get(0x3c..0x40)?.try_into().ok()?) as usize;
+    if head.get(pe..pe.checked_add(4)?)? != b"PE\0\0" {
+        return None;
+    }
+    // COFF header is 20 bytes; the optional header follows it.
+    let opt = pe.checked_add(24)?;
+    match u16_at(opt)? {
+        0x10b | 0x20b => {}
+        _ => return None,
+    }
+    // Subsystem sits at offset 68 of the optional header in both formats.
+    u16_at(opt.checked_add(68)?)
 }
 
 #[cfg(test)]
@@ -182,7 +259,10 @@ mod tests {
             assert_eq!(plan.stop, vec![SHELL], "unread fact {unread}");
             assert_eq!(
                 plan.spare,
-                vec![(200, SpareReason::Unreadable), (300, SpareReason::UnderSpared(200))],
+                vec![
+                    (200, SpareReason::Unreadable),
+                    (300, SpareReason::UnderSpared(200))
+                ],
                 "unread fact {unread}"
             );
         }
