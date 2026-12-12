@@ -135,16 +135,19 @@ function readCodex(rows: ChatScreenRows, phase: DeliveryPhase): ComposerRead {
   const from = lastIndex(tail, (row) => /^\s*›(?: |$)/.test(row));
   const firstChrome = from < 0 ? -1 : tail.slice(from + 1).findIndex(isCodexChrome);
   if (firstChrome < 0) return { verdict: codexScreenBlocked(rows) ? 'mode' : 'unknown' };
-  const span = { from, to: from + 1 + firstChrome };
+  let to = from + 1 + firstChrome;
+  // 0.177 closes the composer with a rule right over its footer or hint: chrome, not input.
+  let last = to - 1;
+  while (last > from && !tail[last].trim()) last--;
+  if (last > from && CODEX_CLOSING_RULE.test(tail[last].trim())) to = last;
+  const span = { from, to };
   // An overlay that waits for esc draws under the composer, never in the transcript.
   if (codexScreenBlocked(slice(rows, span.to, rows.length))) return { verdict: 'mode', span };
   // A blank the read could not see, from the prompt row down: no evidence either way.
   if (unseenFrom(rows, span.from)) return { verdict: 'unknown' };
   if (phase === 'enter') return { verdict: 'plain', span };
-  // Anything between the prompt row and the chrome is a draft's rows or a popup,
-  // but the rule 0.177 draws right over its hint, which closes the composer.
+  // Anything between the prompt row and the chrome is a draft's rows or a popup.
   const between = tail.slice(from + 1, span.to).filter((row) => row.trim());
-  if (between.length > 0 && CODEX_CLOSING_RULE.test(between[between.length - 1].trim())) between.pop();
   const prompt = rows.undimmed?.[from]?.trimEnd() ?? tail[from];
   const empty = rows.undimmed ? /^\s*›$/.test(prompt) : /^\s*›(?: Ask Codex to do anything)?\s*$/.test(prompt);
   return { verdict: empty && between.length === 0 ? 'plain' : 'busy', span };

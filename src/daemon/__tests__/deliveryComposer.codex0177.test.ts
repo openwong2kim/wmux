@@ -2,7 +2,7 @@
 // The delivery frame is that output replayed into a headless terminal, as
 // the daemon reads it before typing a message (deliveryPresence.ts).
 import { describe, expect, it } from 'vitest';
-import { deliveryFrameOf, readComposer, type DeliveryPhase } from '../deliveryComposer';
+import { deliveryFrameOf, frameShowsPaste, readComposer, type DeliveryPhase } from '../deliveryComposer';
 import { RingBuffer } from '../RingBuffer';
 import { OutputModeTracker } from '../util/outputModeTracker';
 import { queuedScreenText } from '../queuedSessionText';
@@ -37,10 +37,22 @@ describe('Codex 0.177 composer, from a recorded frame', () => {
     expect((await read(typed)).verdict).toBe('busy');
   });
 
-  it('reads a draft line of its own between the prompt and the rule as a draft', async () => {
-    // A two-line draft: the second line on the row the lower rule held, the rule one row down.
-    const twoLines = `${CODEX_0177_EMPTY_COMPOSER}\x1b[27;1H\x1b[0m\x1b[K\x1b[38;5;244m${'─'.repeat(100)}\x1b[28;1H\x1b[0m\x1b[K\x1b[1m›\x1b[22m first line\x1b[29;1H\x1b[0m\x1b[K  second line\x1b[30;1H\x1b[0m\x1b[K\x1b[38;5;244m${'─'.repeat(100)}`;
-    expect((await read(twoLines)).verdict).not.toBe('plain');
+  it('reads a second draft line between the prompt and the rule as a draft', async () => {
+    // The composer one row taller: an empty prompt row, a draft's second line,
+    // the rule, the hint where it was. Only the second line holds text.
+    const rule = `\x1b[38;5;244m${'─'.repeat(100)}\x1b[0m`;
+    const twoLines = `${CODEX_0177_EMPTY_COMPOSER}\x1b[0m`
+      + `\x1b[26;1H\x1b[K${rule}\x1b[27;1H\x1b[K\x1b[1m›\x1b[22m`
+      + `\x1b[28;1H\x1b[K  second line\x1b[29;1H\x1b[K${rule}`;
+    expect((await read(twoLines)).verdict).toBe('busy');
+  });
+
+  it('sees a paste in the box at the Enter, the rule under it not counted as input', async () => {
+    const pasted = `${CODEX_0177_EMPTY_COMPOSER}\x1b[28;3H\x1b[0m\x1b[Khello`;
+    const outcome = await screen(pasted);
+    const frame = deliveryFrameOf(outcome.rows, outcome.rowsBelowCursor);
+    expect(frameShowsPaste(frame, { probe: 'hello', text: 'hello' })).toBe(true);
+    expect(frameShowsPaste(frame, { probe: 'other', text: 'other' })).toBe(false);
   });
 
   it('the Chat view send reads the same empty composer as empty, and a draft as not', async () => {
