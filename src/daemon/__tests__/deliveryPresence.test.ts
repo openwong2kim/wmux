@@ -111,6 +111,22 @@ describe('deliveryPresence: the process tier', () => {
     expect(await deliveryPresence(d, 'p', 'codex')).toEqual({ ...FULL, slug: 'codex' });
   });
 
+  it('Codex reporting a turn running is held at the paste; at its Enter, and for Claude, the composer decides', async () => {
+    const codex = (): DeliveryFrame => ({ rows: Object.assign(['• Working (3s • esc to interrupt)', '› Ask Codex to do anything', '  gpt-5 medium · ~/project'], { undimmed: ['• Working (3s • esc to interrupt)', '›', '  gpt-5 medium · ~/project'] }), cursorRow: -1 });
+    const working = { tracked: () => ({ alive: true, slug: 'codex' as const }), s: { namedSlug: 'codex' as const, programWorking: true }, frame: async () => codex() };
+    expect(await deliveryPresence(deps(working), 'p', 'codex')).toEqual({ tier: 'none', reason: 'agent-working' });
+    // Its turn over: typed.
+    expect(await deliveryPresence(deps({ ...working, s: { namedSlug: 'codex', programWorking: false } }), 'p', 'codex')).toEqual({ ...FULL, slug: 'codex' });
+    // Claude takes a message typed mid-turn.
+    expect(await deliveryPresence(deps({ s: { programWorking: true } }), 'p', 'claude')).toEqual(FULL);
+    // A turn that starts while the screen is read still counts.
+    let started = false;
+    const late = deps({ ...working, s: { namedSlug: 'codex' }, frame: async () => { started = true; return codex(); } });
+    const session = late.session;
+    late.session = (id) => { const s = session(id); return s && { ...s, programWorking: started }; };
+    expect(await deliveryPresence(late, 'p', 'codex')).toEqual({ tier: 'none', reason: 'agent-working' });
+  });
+
   it('a frame that cannot be read is composer-unknown', async () => {
     expect(await deliveryPresence(deps({ frame: async () => null }), 'p', 'claude')).toEqual({ tier: 'none', reason: 'composer-unknown' });
   });
@@ -295,6 +311,12 @@ describe('promptGrant: a daemon-typed prompt, by its author', () => {
     expect(promptGrant({ tier: 'none', reason: 'agent-ended' }, 'owner')).toBe('unavailable');
     expect(promptGrant({ tier: 'none', reason: 'composer-busy' }, 'owner')).toBe('busy');
     expect(promptGrant({ tier: 'none', reason: 'foreground-unknown' }, 'wmux')).toBe('busy');
+  });
+
+  it('an agent mid-turn is busy for every writer: a schedule or automation run (owner), a usage-limit continue (wmux), another PC (peer)', () => {
+    for (const author of ['owner', 'wmux', 'peer'] as const) {
+      expect(promptGrant({ tier: 'none', reason: 'agent-working' }, author)).toBe('busy');
+    }
   });
 });
 

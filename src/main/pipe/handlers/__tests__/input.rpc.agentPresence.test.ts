@@ -35,6 +35,8 @@ let order: string[];
 let agentNamed: (ptyId: string) => void = () => undefined;
 /** The wiring's "agent record dropped" callback (pane teardown, session end). */
 let agentRecordDropped: (ptyId: string) => void = () => undefined;
+/** The wiring's "agent stopped" callback (a turn's end, input.rpc's retry trigger). */
+let agentStopped: (ptyId: string) => void = () => undefined;
 /** Each stored delivery's early try, in the order stored. */
 let earlyTries: Array<() => void> = [];
 
@@ -74,7 +76,10 @@ function harness() {
       now: () => clock,
       log: (line: string) => logs.push(line),
       readTaskState: async () => 'open',
-      subscribeAgentStops: () => () => undefined,
+      subscribeAgentStops: (onStop) => {
+        agentStopped = onStop;
+        return () => undefined;
+      },
       subscribeAgentNamed: (onNamed) => {
         agentNamed = onNamed;
         return () => undefined;
@@ -440,6 +445,18 @@ describe('a pane the window names no agent in', () => {
     earlyTries[0]();
     await vi.waitFor(() => expect(writes).toEqual(['\x1b[200~hello\x1b[201~', '\r']), { timeout: 5_000 });
     expect(logs.some((l) => l.includes('typed stored task "t-1"') && l.endsWith('(trigger: +5s)'))).toBe(true);
+  });
+
+  it('an agent mid-turn whose input box would keep the text: stored with nothing written, typed when its turn ends', async () => {
+    vi.mocked(sendToRenderer).mockImplementation(async (_w, method) => (method === 'input.findOwnerWorkspace' ? { workspaceId: 'ws-a' } : null));
+    const wiring = harness();
+    answers = [{ tier: 'none', reason: 'agent-working' }];
+    expect(await wiring.gatedSubmit('pty-a', 'hello', null, { senderTaskIds: ['t-1'] })).toMatchObject({ ok: false, reason: 'input_mode', stored: true });
+    expect(writes).toEqual([]);
+    answers = [PROCESS];
+    agentStopped('pty-a');
+    await vi.waitFor(() => expect(writes).toEqual(['\x1b[200~hello\x1b[201~', '\r']), { timeout: 5_000 });
+    expect(logs.some((l) => l.includes('typed stored task "t-1"') && l.endsWith('(trigger: stop)'))).toBe(true);
   });
 
   it('one early try per entry: refused, the entry is kept and no new early try is armed', async () => {

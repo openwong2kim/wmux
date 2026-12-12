@@ -3120,7 +3120,9 @@ export function registerInputRpc(
       }
       return { ok: true, slug: presence.slug, input: presence.input, bracketedPaste: presence.bracketedPaste, ...(presence.pasteShown ? { pasteShown: true } : {}) };
     }
-    const composer = presence.reason === 'composer-mode' || presence.reason === 'composer-busy' || presence.reason === 'composer-unknown';
+    // An agent mid-turn is held like a busy input box: stored, and typed when its turn ends.
+    const composer = presence.reason === 'composer-mode' || presence.reason === 'composer-busy' || presence.reason === 'composer-unknown'
+      || presence.reason === 'agent-working';
     const reason: GatedSubmitRefusal['reason'] =
       presence.reason === 'other-agent' ? 'agent_changed'
         // Not an answer yet (a probe still running, a foreground read that
