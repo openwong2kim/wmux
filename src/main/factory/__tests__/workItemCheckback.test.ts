@@ -5,7 +5,7 @@ import path from 'node:path';
 import { BotWorkItemStore, botAdd, botUpdate, checkbackDue } from '../botWorkItems';
 import { registerWorkItemRpc, WORK_ITEM_OUTSIDE_READ_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
 import { checkbackDropped, runCheckbacks, startCheckbacks, type CheckbackPorts } from '../workItemCheckback';
-import { sanitizeWakeReason } from '../wakeQueue';
+import { onWakeDropped, sanitizeWakeReason, WakeQueue } from '../wakeQueue';
 import { WakeTaint } from '../wakeTaint';
 import { buildWakePrompt } from '../wakePrompt';
 import { wakeContext } from '../wakeContext';
@@ -228,6 +228,29 @@ describe('check-back gates and caps', () => {
     clock += 60_000;
     expect(await sweep()).toBe(1);
     expect(queued[1].reason).toEqual({ kind: 'checkback', items: [n] });
+  });
+
+  it('a check-back wake dropped because the bot was turned off gives the items their episode back', async () => {
+    const queue = new WakeQueue(path.join(dir, 'wake-queue.json'), { now: () => clock });
+    // As botWorkItemsModule wires it.
+    const undone: Promise<void>[] = [];
+    const off = onWakeDropped((wake) => { undone.push(checkbackDropped(store, wake)); });
+    try {
+      const n = await waiting('Ship it');
+      clock += 3 * DAY;
+      const withQueue = ports({ wakes: () => queue });
+      expect(await runCheckbacks(withQueue)).toBe(1);
+      // The owner turns the bot off before the wake runs (BotRuntime.profileChanged).
+      queue.dropAllFor(BOT, 'bot_disabled');
+      await Promise.all(undone);
+      expect(item(n).checkedBackAt).toBeUndefined();
+      // Turned back on: the next sweep checks back again.
+      clock += 60_000;
+      expect(await runCheckbacks(withQueue)).toBe(1);
+      expect(queue.list({ botId: BOT, states: ['queued'] }).map((w) => w.reason)).toEqual([{ kind: 'checkback', items: [n] }]);
+    } finally {
+      off();
+    }
   });
 
   it('a stopped sweep or Run bots switched off mid-sweep queues nothing more', async () => {
