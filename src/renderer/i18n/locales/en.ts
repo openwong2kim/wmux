@@ -4089,7 +4089,7 @@ export const en = {
   'settings.fanoutTasksPerCall': "Tasks per fan-out",
   'settings.fanoutTasksPerCallDesc': "How many tasks one fan-out may start (1–64, default 8). A fan-out with more is refused.",
   'settings.fanoutDepth': "Fan-out depth",
-  'settings.fanoutDepthDesc': "How many levels deep fan-out may go (1–3, default 1). At 1, a fan-out task, or an agent another PC started, cannot start more.",
+  'settings.fanoutDepthDesc': "How many levels deep fan-out may go (1–3, default 1). At 1, an agent another PC started cannot start more. A fan-out task on this PC cannot start more tasks yet, whatever this is set to.",
   'settings.fanoutTrustAgyFolders': 'Trust agy fan-out task folders automatically',
   'settings.workerFence': 'Fence bot workers in this workspace',
   'settings.workerFenceDesc': 'On by default. An unattended bot worker (Bypass or Auto mode) writes only inside its task folder and its own temp folder, cannot read named credential files, and runs its commands in the OS sandbox where this computer has one. Off: workers started from now on in this workspace run unfenced, and their pane says so. A worker that started fenced stays fenced.',

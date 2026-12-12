@@ -4157,7 +4157,7 @@ export const zh = {
   'settings.fanoutTasksPerCall': "每次 fan-out 的任务数",
   'settings.fanoutTasksPerCallDesc': "一次 fan-out 可启动的任务数（1–64，默认 8）。超过则被拒绝。",
   'settings.fanoutDepth': "fan-out 深度",
-  'settings.fanoutDepthDesc': "fan-out 可以嵌套的层数（1–3，默认 1）。为 1 时，fan-out 任务或其他电脑启动的代理不能再启动更多。",
+  'settings.fanoutDepthDesc': "fan-out 可以嵌套的层数（1–3，默认 1）。为 1 时，其他电脑启动的代理不能再启动更多。无论此项如何设置，本机上的 fan-out 任务目前还不能再启动更多任务。",
   'settings.fanoutTrustAgyFolders': '自动信任 agy fan-out 任务文件夹',
   'settings.workerFence': '为此工作区的机器人工作者设置围栏',
   'settings.workerFenceDesc': '默认开启。无人值守的机器人工作者（Bypass 或 Auto 模式）只能写入其任务文件夹和自己的临时文件夹，不能读取指定的凭据文件，并在本机有操作系统沙箱时于沙箱内运行命令。关闭后：此工作区之后启动的工作者不受围栏限制，其窗格会注明。已在围栏内启动的工作者仍留在围栏内。',

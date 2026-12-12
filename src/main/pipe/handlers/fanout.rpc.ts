@@ -111,7 +111,7 @@ import type { DaemonClient } from '../../DaemonClient';
 import { hostCwdForPane, type DaemonRpc } from '../../pty/wslCallerCwd';
 import type { FanOutRequest, FanOutService, FanOutTaskResult } from '../../worktask/FanOutService';
 import { getFanOutGuards, launchedAuditTask, lineageDepth, promptDigest, refreshDormantTaskWorkspaces, type FanOutGuards } from '../../worktask/fanoutGuards';
-import { loadFanoutDepth, loadFanoutRequireApproval, loadFanoutTasksPerCall, loadFanoutWorkerPermissionMode } from '../../worktask/fanoutWorkerPolicy';
+import { effectiveFanoutDepth, loadFanoutRequireApproval, loadFanoutTasksPerCall, loadFanoutWorkerPermissionMode } from '../../worktask/fanoutWorkerPolicy';
 import { callerPaneRunsBypass, inheritWorkerMode, type FanoutWorkerModeSource } from '../../worktask/fanoutInheritedMode';
 import { workerLaunchFlags, type FanoutWorkerPermissionMode } from '../../../shared/workerLaunch';
 import { loadFanoutPresets } from '../../worktask/fanoutPresets';
@@ -689,6 +689,8 @@ export interface FanOutRpcDeps {
   guards?: FanOutGuards;
   /** Injected in tests; defaults to the main-side Settings store. */
   workerPermissionMode?: () => FanoutWorkerPermissionMode;
+  /** The depth a task on this PC may fan out to (default: effectiveFanoutDepth). */
+  fanoutDepth?: () => number;
   /** Injected in tests; defaults to the main-side Settings store. */
   requireApproval?: () => boolean;
   /** Injected in tests; defaults to the main-side preset store. */
@@ -1350,7 +1352,7 @@ export function registerFanOutRpc(
       const guards = guardsOf();
       const fanoutOwner = guards.fanoutOwnerOf(callerWorkspaceId);
       const depth = fanoutOwner === null ? 0 : lineageDepth((ws) => guards.fanoutOwnerOf(ws), callerWorkspaceId);
-      const allowedDepth = loadFanoutDepth();
+      const allowedDepth = (deps.fanoutDepth ?? effectiveFanoutDepth)();
       if (fanoutOwner !== null && depth >= allowedDepth) {
         depthRefusal = deny(
           'NOT_AUTHORIZED',
