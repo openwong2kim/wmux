@@ -5469,13 +5469,17 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         // A fit that kept the width fires no resize to paint on.
         coldFrameRevealRef.current?.paint();
       };
-      // Held output: the fit waits for the catch-up's end AND this frame. A
-      // small backlog is parsed before the first frame, while xterm still
-      // takes the pane for hidden (its observer hears of the reveal only after
-      // that frame): its renderer then keeps the old canvas through a resize,
-      // and on fewer rows the viewport clamps the scroll to that taller canvas,
-      // rows short of the bottom, and takes it for the user scrolling up.
+      // Held output: the fit waits for the catch-up's end AND the frame after
+      // the reveal's first. Until the first frame has rendered, xterm still
+      // takes the pane for hidden (its observer is told in a task after that
+      // frame): a resize then leaves its renderer at the old canvas, and on
+      // fewer rows its viewport sync clamps the scroll to that taller canvas,
+      // rows short of the bottom, and takes it for the user scrolling up. A
+      // fit inside the first frame is not enough: the parse can queue that
+      // sync on the same frame, after this callback. A small backlog is parsed
+      // before the first frame, so the end alone came too early.
       let revealFramed = false;
+      let secondFrame: number | null = null;
       let catchupEnded = false;
       // An engine swap replaces the terminal without re-running this effect
       // (same ptyId), so the end still clears the flag and fits whichever
@@ -5486,9 +5490,12 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         fitAfterReveal();
       };
       const id = requestAnimationFrame(() => {
-        revealFramed = true;
         if (catchup) {
-          if (catchupEnded) endCatchup();
+          secondFrame = requestAnimationFrame(() => {
+            secondFrame = null;
+            revealFramed = true;
+            if (catchupEnded) endCatchup();
+          });
           return;
         }
         fitAfterReveal();
@@ -5501,6 +5508,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       }
       return () => {
         cancelAnimationFrame(id);
+        if (secondFrame !== null) cancelAnimationFrame(secondFrame);
         // Hidden again or unmounted mid-catch-up: no fit for it.
         cancelCatchup?.();
         if (catchup && revealCatchupRef.current === catchup) revealCatchupRef.current = null;

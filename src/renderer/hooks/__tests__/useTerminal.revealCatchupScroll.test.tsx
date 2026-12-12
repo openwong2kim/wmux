@@ -52,6 +52,17 @@ const resize = vi.fn<(id: string, cols: number, rows: number) => Promise<undefin
 // Laid-out size of every element; 0 models a display:none slot.
 let layoutSize = 800;
 
+// A frame clock the test can take over: while `manualFrames` is set, every
+// animation frame callback waits for runFrame(), which runs those registered
+// before it in registration order (ones registered meanwhile wait for the
+// next), as a browser frame does.
+let manualFrames: Array<{ id: number; cb: FrameRequestCallback }> | null = null;
+let manualId = 1_000_000;
+function runFrame(): void {
+  const batch = manualFrames?.splice(0) ?? [];
+  for (const { cb } of batch) cb(performance.now());
+}
+
 // xterm's renderer pause: every observer xterm made, told by the test.
 const observers = new Set<IntersectionObserverCallback>();
 function setIntersecting(isIntersecting: boolean): void {
@@ -83,6 +94,22 @@ beforeAll(() => {
     configurable: true,
     value: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => '') },
   });
+  const realRaf = window.requestAnimationFrame.bind(window);
+  const realCancel = window.cancelAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => {
+    if (!manualFrames) return realRaf(cb);
+    const id = ++manualId;
+    manualFrames.push({ id, cb });
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    if (manualFrames && id > 1_000_000) {
+      const at = manualFrames.findIndex((f) => f.id === id);
+      if (at >= 0) manualFrames.splice(at, 1);
+      return;
+    }
+    realCancel(id);
+  };
   Object.defineProperty(window, 'IntersectionObserver', {
     configurable: true,
     value: class {
@@ -115,6 +142,7 @@ let termRef: MutableRefObject<Terminal | null> | null = null;
 let attempt = 0;
 
 afterEach(() => {
+  manualFrames = null;
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -124,7 +152,7 @@ afterEach(() => {
   setDaemonModeActive(false);
 });
 
-async function mount(ptyId: string): Promise<(shown: boolean) => Promise<void>> {
+async function mount(ptyId: string): Promise<(shown: boolean, observerByTest?: boolean) => Promise<void>> {
   const { useTerminal } = await import('../useTerminal');
   function Harness({ shown }: { shown: boolean }) {
     const ref = useRef<HTMLDivElement>(null);
@@ -137,7 +165,7 @@ async function mount(ptyId: string): Promise<(shown: boolean) => Promise<void>> 
   root = r;
   await act(async () => { r.render(<Harness shown />); });
   await act(async () => { await vi.waitFor(() => expect(termRef?.current?.cols).toBe(40), { timeout: 10_000 }); });
-  return async (shown) => {
+  return async (shown, observerByTest = false) => {
     layoutSize = shown ? 800 : 0;
     if (!shown) {
       await act(async () => { r.render(<Harness shown={false} />); });
@@ -148,7 +176,7 @@ async function mount(ptyId: string): Promise<(shown: boolean) => Promise<void>> 
     // callbacks run, and only then is xterm's observer told.
     await act(async () => {
       r.render(<Harness shown />);
-      requestAnimationFrame(() => setTimeout(() => setIntersecting(true), 0));
+      if (!observerByTest) requestAnimationFrame(() => setTimeout(() => setIntersecting(true), 0));
     });
   };
 }
@@ -200,6 +228,64 @@ describe('useTerminal reveal of a held backlog into fewer rows', { timeout: 60_0
       expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
 
       // Output still streaming: the pane follows it.
+      await writeLive(term, id, lines(200, 20));
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
+    } finally {
+      propose.mockRestore();
+    }
+  });
+
+  it('keeps following when xterm\'s viewport sync runs after the fit in the reveal\'s first frame', async () => {
+    // The held output enters and leaves the alternate screen (a full-screen
+    // program): the switch queues a viewport sync on xterm's next frame. It is
+    // parsed after the reveal asked for its frame and before that frame runs,
+    // so in the first frame xterm's sync runs AFTER the reveal's callback, and
+    // the observer hears of the reveal only after the whole frame.
+    const propose = vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 40, rows: 12 });
+    try {
+      layoutSize = 800;
+      setDaemonModeActive(true);
+      const id = `p-shrink-frame-order-${++attempt}`;
+      const setShown = await mount(id);
+      const term = termRef?.current;
+      if (!term) throw new Error('no terminal');
+      await writeLive(term, id, lines(0, 100));
+
+      await setShown(false);
+      propose.mockReturnValue({ cols: 40, rows: 8 });
+      emitData?.(id, `\x1b[?1049hfull screen\x1b[?1049l${lines(100, 30)}`, false);
+      expect(getQueuedCharCount(term)).toBeGreaterThan(0);
+
+      // The blink the reveal turns back on, set now: its option write would
+      // queue an xterm frame ahead of the reveal's, and xterm's next frame is
+      // to be the one the parse below asks for.
+      term.options.cursorBlink = true;
+      // Frames already asked for run on the real clock first.
+      await act(async () => { for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+      manualFrames = [];
+      await setShown(true, true);
+      // Every held byte parsed (and the catch-up's barrier settled) before
+      // the first frame.
+      await act(async () => {
+        await vi.waitFor(() => expect(getQueuedCharCount(term)).toBe(0), { timeout: 5_000 });
+        await new Promise<void>((resolve) => term.write('', resolve));
+        // The catch-up's own barrier write settles right behind ours.
+        for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      expect(term.buffer.active.type).toBe('normal');
+      await act(async () => { runFrame(); });
+      // The observer's notification: a task after the first frame.
+      await act(async () => { setIntersecting(true); });
+      await act(async () => {
+        for (let i = 0; i < 4; i++) {
+          runFrame();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      });
+      manualFrames = null;
+      expect(term.rows).toBe(8);
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
+
       await writeLive(term, id, lines(200, 20));
       expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY);
     } finally {
