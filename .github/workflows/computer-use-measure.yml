@@ -1,0 +1,63 @@
+name: Computer use background-click measurement
+# Builds the Windows computer-use helper and measures index clicks on a
+# covered Chrome and Edge window on the runner's desktop, the way main sends
+# them (refuse first, then allow on needs_foreground): did the page get the
+# click, did it take real input, the foreground or the cursor
+# (native/computer-use-windows/measure-background-click.mjs). The table is in
+# the job summary. A measurement, not a gate: it fails only when nothing
+# could be measured.
+#
+# Runs on pull requests that touch the helper, drafts included, and on demand.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - native/computer-use-windows/**
+      - .github/workflows/computer-use-measure.yml
+  workflow_dispatch:
+
+concurrency:
+  group: computer-use-measure-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # Same pins as the computer-use-windows job in ci.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '>=24.21.0 <25'
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: NativeAOT publish
+        run: node native/computer-use-windows/build.mjs --no-stage
+
+      - name: Build the de-elevating launcher and the cover window (CI only)
+        run: |
+          dotnet build native/computer-use-windows/tools/RunLimited -c Release -o native/computer-use-windows/tools/dist
+          dotnet build native/computer-use-windows/tools/CoverWatch -c Release -o native/computer-use-windows/tools/dist
+
+      - name: Measure background clicks on covered Chrome and Edge
+        timeout-minutes: 15
+        run: node native/computer-use-windows/measure-background-click.mjs native/computer-use-windows/dist/wmux-computer-use.exe --limited native/computer-use-windows/tools/dist/RunLimited.exe --cover native/computer-use-windows/tools/dist/CoverWatch.exe --trials 6 --json measure-background-click.json
+
+      - name: Upload the measurement
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measure-background-click
+          path: measure-background-click.json
+          if-no-files-found: ignore
+          retention-days: 14
