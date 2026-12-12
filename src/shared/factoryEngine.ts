@@ -20,4 +20,6 @@ export interface FactoryEngineReadiness {
   reason?: FactoryEngineNotReadyReason;
   /** A short, credential-free detail for the owner (English). */
   message?: string;
+  /** Windows, not installed: the WSL distro where `claude` was found. */
+  wslClaudeDistro?: string;
 }

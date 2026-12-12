@@ -32,6 +32,9 @@ export interface EngineReadinessDeps {
   probe?: (exe: string) => Promise<{ ok: true; version: string } | { ok: false; detail: string }>;
   /** Forwarded to the live probe when `probe` is absent. */
   probeOpts?: ClaudeProbeDeps;
+  /** Windows only: the WSL distro whose shell finds `claude`, or null. Asked
+   *  only when no native claude resolves, for the not-installed copy. */
+  wslClaude?: () => Promise<string | null>;
 }
 
 /** The readiness of the default engine. Never throws. */
@@ -43,7 +46,18 @@ export async function engineReadiness(deps: EngineReadinessDeps): Promise<Factor
     exe = null;
   }
   if (!exe) {
-    return { ready: false, reason: 'claude-not-installed', message: 'Claude Code is not installed (no claude executable found).' };
+    let wslClaudeDistro: string | null = null;
+    try {
+      wslClaudeDistro = (await deps.wslClaude?.()) ?? null;
+    } catch {
+      wslClaudeDistro = null;
+    }
+    return {
+      ready: false,
+      reason: 'claude-not-installed',
+      message: 'Claude Code is not installed (no claude executable found).',
+      ...(wslClaudeDistro ? { wslClaudeDistro } : {}),
+    };
   }
   try {
     const r = await deps.credential();

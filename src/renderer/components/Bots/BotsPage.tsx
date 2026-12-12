@@ -58,6 +58,7 @@ import { showWorkspaces } from '../../utils/showWorkspaces';
 import { selectBotTaskOwners, withoutBotTasks } from '../Sidebar/botTasks';
 import { blocksStart, bridgeEnginePort, useEngineReadiness, type EnginePort } from './botsEngine'
 import { CLAUDE_CODE_INSTALL_URL } from '../../../shared/factoryEngine';
+import { isValidWslDistroName, isWslShellPath } from '../../../shared/wslDistro';
 import { BOT_NAME_MAX, isCoordinatorBot, normalizeBotName, type BotProfile } from '../../../shared/bot';
 import { listedWorkspaces } from '../../../shared/pcRail';
 import { allRoomCards, botConversationId, conversationCards, groupConversationId, groupViewCards, folderMark, roomCardsByWorkspace, splitFolders, type Conversation } from './botsModel';
@@ -213,6 +214,59 @@ function engineLine(r: ReturnType<typeof useEngineReadiness>['readiness'], t: T)
   return t('botsPage.onboarding.notLoggedIn');
 }
 
+/** Where a bot's workers run when the default shell is WSL (Windows): the
+ *  chosen distro while it is installed, '' for the system default (no
+ *  choice, a choice no longer installed, or the installed list not read
+ *  yet: pane launch falls back the same way), or null when workers run
+ *  natively. Pure. */
+export function wslWorkersDistro(platform: string | undefined, defaultShell: string | undefined, distro: string | undefined, installed: readonly string[] | null): string | null {
+  if (platform !== 'win32' || !isWslShellPath(defaultShell)) return null;
+  return isValidWslDistroName(distro) && !!installed?.includes(distro) ? distro : '';
+}
+
+/** The first screen's WSL copy: claude found in WSL (`found`) and workers
+ *  in WSL (`workers`, see wslWorkersDistro) together are one line, since
+ *  "Bots need the Windows version" beside "workers use the one in WSL" reads
+ *  as a contradiction. Pure. */
+export function firstScreenWslLines(found: string | undefined, workers: string | null): { engine: { key: 'botsPage.onboarding.wslClaude' | 'botsPage.onboarding.wslClaudeAndWorkers'; distro: string } | null; workers: string | null } {
+  if (!found) return { engine: null, workers };
+  return { engine: { key: workers !== null ? 'botsPage.onboarding.wslClaudeAndWorkers' : 'botsPage.onboarding.wslClaude', distro: found }, workers: null };
+}
+
+/** The workers' WSL distro for this window (see wslWorkersDistro): reads
+ *  the installed list once a named choice needs checking. */
+function useWslWorkersDistro(): string | null {
+  const { shell, distro } = useStore(useShallow((s) => ({ shell: s.defaultShell, distro: s.defaultWslDistro })));
+  const platform = window.electronAPI?.platform;
+  const applies = wslWorkersDistro(platform, shell, distro, null) !== null;
+  const [installed, setInstalled] = useState<readonly string[] | null>(null);
+  useEffect(() => {
+    if (!applies || !distro) return undefined;
+    let live = true;
+    void window.electronAPI?.shell?.wslDistros?.()
+      .then((list) => { if (live && Array.isArray(list)) setInstalled(list); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [applies, distro]);
+  return wslWorkersDistro(platform, shell, distro, installed);
+}
+
+/** One muted line: with WSL as the default shell, workers run the Claude
+ *  Code signed in there, not the one this page checks. */
+function WslWorkersLine({ t, where, className }: { t: T; where: string | null; className?: string }) {
+  if (where === null) return null;
+  return (
+    <p data-bots-wsl-workers className={`text-[11px] leading-snug text-[var(--text-muted)] ${className ?? ''}`}>
+      {where ? t('botsPage.wslWorkers', { distro: where }) : t('botsPage.wslWorkersDefault')}
+    </p>
+  );
+}
+
+/** The list header's copy of the line. */
+function ListWslWorkersLine({ t }: { t: T }) {
+  return <WslWorkersLine t={t} where={useWslWorkersDistro()} className="mx-3 mb-2" />;
+}
+
 function openClaudeInstallPage(): void {
   void window.electronAPI?.shell?.openExternal?.(CLAUDE_CODE_INSTALL_URL)?.catch?.(() => undefined);
 }
@@ -246,6 +300,8 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   const typed = normalizeBotName(name);
   const blocked = addBotBlockedReason({ canCreate: !!botPort.create, workspaceId: workspace?.id ?? '', name, jobOk: true, repoPending: repo.pending });
   const engineText = engineLine(readiness, t);
+  const wslFound = engineText && readiness?.reason === 'claude-not-installed' ? readiness.wslClaudeDistro : undefined;
+  const wslLines = firstScreenWslLines(wslFound, useWslWorkersDistro());
   const canLogin = !!engineText && readiness?.reason === 'claude-not-logged-in' && !!engine.login;
   // Start waits for the engine's first answer (a build that cannot ask never waits).
   const engineUnanswered = !!engine.readiness && readiness === null;
@@ -391,6 +447,10 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
             <Button size="sm" variant="ghost" data-bots-engine-recheck disabled={checking} onClick={recheck}>{t('botsPage.onboarding.checkAgain')}</Button>
           </div>
         )}
+        {wslLines.engine && (
+          <p data-bots-engine-wsl className="text-[11px] leading-snug text-[var(--text-muted)]">{t(wslLines.engine.key, { distro: wslLines.engine.distro })}</p>
+        )}
+        <WslWorkersLine t={t} where={wslLines.workers} />
         {shownError && <p role="alert" data-bots-first-error className="text-[12px] text-[var(--accent-red)]">{shownError}</p>}
       </div>
     </div>
@@ -1102,6 +1162,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             )}
             <AddMenu t={t} onAddBot={startAdd} onAddTeam={startTeam} onNewGroup={newGroup} onNewFolder={foldersOn ? () => setNaming({ botIds: [] }) : null} />
           </div>
+          <ListWslWorkersLine t={t} />
           {teamMade && newGroup && (
             <TeamNotice
               t={t}

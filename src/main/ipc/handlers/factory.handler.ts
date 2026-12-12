@@ -46,6 +46,7 @@ import { getFactoryStopPorts, stopFactoryTask, stopFactoryWork, type FactoryStop
 import { getWorkerResumePorts, ownerResumeWorker, type WorkerResumePorts, type WorkerResumeResult } from '../../factory/workerReclaim';
 import { getAgentSlots, type AgentSlots } from '../../factory/agentSlots';
 import { botClaudeConfigDir, engineReadiness, startEngineLogin, type EngineLoginDeps, type EngineReadinessDeps } from '../../factory/engineReadiness';
+import { probeWslClaude } from '../../factory/wslClaudeProbe';
 import { resolveConversationAccount } from '../../account/backgroundLaunchAccount';
 import { VENDOR_ENV_KEYS } from '../../account/accountStore';
 import type { FactoryEngineReadiness } from '../../../shared/factoryEngine';
@@ -193,6 +194,7 @@ const DEFAULT_READINESS_DEPS: EngineReadinessDeps = {
     const r = await loadClaudeCredential(botClaudeConfigDir());
     return r.ok ? { ok: true } : { ok: false, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) };
   },
+  wslClaude: probeWslClaude,
 };
 
 /** FACTORY_ENGINE_READINESS: main window only (any other sender reads as

@@ -579,6 +579,33 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(false);
   });
 
+  it('first screen: Claude not installed but found in WSL says so in one muted line', async () => {
+    bots = [];
+    seedRooms();
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    const engine: EnginePort = {
+      readiness: vi.fn(async () => ({ ready: false, reason: 'claude-not-installed' as const, wslClaudeDistro: 'Ubuntu' })),
+    };
+    await render(<BotsPage engine={engine} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(q('[data-bots-engine="claude-not-installed"]')).not.toBeNull();
+    const line = q('[data-bots-engine-wsl]');
+    expect(line?.textContent).toBe('Claude Code was found in WSL (Ubuntu), and Bots need the Windows version.');
+    expect(line?.className).toContain('text-[var(--text-muted)]');
+    expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(true);
+  });
+
+  it('first screen: no WSL line when the answer names no WSL distro', async () => {
+    bots = [];
+    seedRooms();
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    const engine: EnginePort = { readiness: vi.fn(async () => ({ ready: false, reason: 'claude-not-installed' as const })) };
+    await render(<BotsPage engine={engine} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(q('[data-bots-engine-wsl]')).toBeNull();
+    expect(q('[data-bots-wsl-workers]')).toBeNull();
+  });
+
   it('first screen: Claude not installed offers Install Claude Code and Check again', async () => {
     bots = [];
     seedRooms();

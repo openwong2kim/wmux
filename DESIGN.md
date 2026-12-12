@@ -1328,7 +1328,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   adds the bot to the current workspace and opens its 1:1, where its
   greeting arrives. When the Claude engine cannot sign in the panel says why in
   one line and offers Log in to Claude (and Check again); Start waits until
-  it can. A build that cannot tell never blocks Start. Under it the
+  it can. A build that cannot tell never blocks Start. On Windows, when
+  Claude Code is not installed but the WSL distro wmux opens finds a
+  `claude`, one muted line under that panel says it was found in WSL
+  (<distro>) and that Bots need the Windows version. With WSL as the
+  default shell, one muted line (here, and under the list header once bots
+  exist) says workers run in WSL (<distro>) and use the Claude Code signed
+  in there. When both apply on this screen they are one line: found in WSL
+  (<distro>), Bots also need it installed on Windows, and their workers
+  will then use the one in WSL. Under it the
   repository line of Add bot, with its Checking state and its reason line;
   then one muted line of text links: **Add a team (lead + 4 roles)**, which
   does the same for the five-bot team (no name to type), opens the lead's
