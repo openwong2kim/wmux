@@ -1,0 +1,190 @@
+// The unfocused redraw cap: visible panes the user is not working in hand their
+// output to xterm together on one clock-aligned tick, while the pane the user
+// works in keeps today's timing.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  getQueuedCharCount,
+  isTerminalOutputCapped,
+  noteTerminalInput,
+  releaseCappedTerminalOutput,
+  writeTerminalOutput,
+  __resetTerminalOutputSchedulerForTests,
+  __setUnfocusedRedrawCapHzForTests,
+  type SchedulableTerminal,
+} from '../terminalOutputScheduler';
+
+const TICK = 50; // 20 Hz default
+
+function makeTerminal(): SchedulableTerminal & { writes: Array<{ at: number; data: string }> } {
+  const t = {
+    writes: [] as Array<{ at: number; data: string }>,
+    write(data: string) { t.writes.push({ at: performance.now(), data }); },
+  };
+  return t;
+}
+
+const text = (t: { writes: Array<{ data: string }> }) => t.writes.map((w) => w.data).join('');
+const capped = { foreground: true, capped: true } as const;
+const uncapped = { foreground: true, capped: false } as const;
+
+describe('the unfocused redraw cap', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0, toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    __resetTerminalOutputSchedulerForTests();
+  });
+  afterEach(() => {
+    __resetTerminalOutputSchedulerForTests();
+    vi.useRealTimers();
+  });
+
+  it('hands capped output from several panes over together on the tick', () => {
+    const a = makeTerminal();
+    const b = makeTerminal();
+    const c = makeTerminal();
+    vi.advanceTimersByTime(3);
+    writeTerminalOutput(a, 'a1', capped);
+    vi.advanceTimersByTime(11);
+    writeTerminalOutput(b, 'b1', capped);
+    vi.advanceTimersByTime(20);
+    writeTerminalOutput(c, 'c1', capped);
+    writeTerminalOutput(a, 'a2', capped);
+    expect(isTerminalOutputCapped(a)).toBe(true);
+    vi.advanceTimersByTime(TICK);
+    expect(a.writes).toEqual([{ at: TICK, data: 'a1a2' }]);
+    expect(b.writes).toEqual([{ at: TICK, data: 'b1' }]);
+    expect(c.writes).toEqual([{ at: TICK, data: 'c1' }]);
+  });
+
+  it('hands a streaming capped pane over at most once per tick', () => {
+    const a = makeTerminal();
+    // 200 lines/s, a build log's pace.
+    for (let i = 0; i < 200; i++) {
+      writeTerminalOutput(a, `line ${i}\r\n`, capped);
+      vi.advanceTimersByTime(5);
+    }
+    vi.advanceTimersByTime(TICK);
+    const times = a.writes.map((w) => w.at);
+    expect(times.length).toBeLessThanOrEqual(1000 / TICK + 1);
+    for (const at of times) expect(at % TICK).toBe(0);
+    expect(text(a)).toBe(Array.from({ length: 200 }, (_, i) => `line ${i}\r\n`).join(''));
+  });
+
+  it('leaves the focused pane on its own timing next to capped peers', () => {
+    const focused = makeTerminal();
+    const other = makeTerminal();
+    writeTerminalOutput(other, 'o1', capped);
+    vi.advanceTimersByTime(7);
+    writeTerminalOutput(focused, 'f1', uncapped);
+    vi.advanceTimersByTime(0);
+    // Next task, as before, and the capped pane is not pulled along.
+    expect(focused.writes).toEqual([{ at: 7, data: 'f1' }]);
+    expect(other.writes).toEqual([]);
+    // Typing keeps the direct, synchronous echo path.
+    vi.advanceTimersByTime(3);
+    noteTerminalInput(focused);
+    writeTerminalOutput(focused, 'x', uncapped);
+    expect(focused.writes.at(-1)).toEqual({ at: 10, data: 'x' });
+    vi.advanceTimersByTime(TICK);
+    expect(other.writes).toEqual([{ at: TICK, data: 'o1' }]);
+  });
+
+  it('hands a pane over at once when it becomes uncapped, keeping byte order', () => {
+    const a = makeTerminal();
+    vi.advanceTimersByTime(4);
+    writeTerminalOutput(a, 'one ', capped);
+    writeTerminalOutput(a, 'two ', capped);
+    releaseCappedTerminalOutput(a);
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    vi.advanceTimersByTime(0);
+    expect(a.writes).toEqual([{ at: 4, data: 'one two ' }]);
+
+    // An uncapped write behind a capped backlog drains both, in order, now.
+    vi.advanceTimersByTime(2);
+    writeTerminalOutput(a, 'three ', capped);
+    writeTerminalOutput(a, 'four', uncapped);
+    vi.advanceTimersByTime(0);
+    expect(text(a)).toBe('one two three four');
+    expect(a.writes.at(-1)?.at).toBe(6);
+  });
+
+  it('stops capping a pane typed into within the last second', () => {
+    const a = makeTerminal();
+    writeTerminalOutput(a, 'held', capped);
+    vi.advanceTimersByTime(5);
+    noteTerminalInput(a);
+    // The held output goes ahead of the echo.
+    vi.advanceTimersByTime(0);
+    expect(a.writes).toEqual([{ at: 5, data: 'held' }]);
+    writeTerminalOutput(a, 'e', capped);
+    expect(a.writes.at(-1)).toEqual({ at: 5, data: 'e' });
+    // Past the echo window but within the second: next task, not the tick.
+    vi.advanceTimersByTime(400);
+    writeTerminalOutput(a, 'redraw', capped);
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    vi.advanceTimersByTime(0);
+    expect(a.writes.at(-1)).toEqual({ at: 405, data: 'redraw' });
+    // A second later the pane is capped again.
+    vi.advanceTimersByTime(1000);
+    writeTerminalOutput(a, 'later', capped);
+    expect(isTerminalOutputCapped(a)).toBe(true);
+  });
+
+  it('hands a capped pane\'s terminal query over without waiting for the tick', () => {
+    const a = makeTerminal();
+    vi.advanceTimersByTime(2);
+    writeTerminalOutput(a, 'before ', capped);
+    // A device-status query split across two chunks.
+    writeTerminalOutput(a, '\x1b[', capped);
+    vi.advanceTimersByTime(1);
+    expect(a.writes).toEqual([]);
+    writeTerminalOutput(a, '6n', capped);
+    vi.advanceTimersByTime(0);
+    expect(text(a)).toBe('before \x1b[6n');
+    expect(a.writes.every((w) => w.at === 3)).toBe(true);
+    expect(getQueuedCharCount(a)).toBe(0);
+  });
+
+  it('holds a capped pane\'s DEC 2026 frame and releases it on the tick', () => {
+    const a = makeTerminal();
+    vi.advanceTimersByTime(10);
+    writeTerminalOutput(a, '\x1b[?2026hframe', capped);
+    vi.advanceTimersByTime(TICK);
+    // The frame is still open: held, as for any visible pane.
+    expect(a.writes).toEqual([]);
+    writeTerminalOutput(a, ' body\x1b[?2026l', capped);
+    vi.advanceTimersByTime(0);
+    expect(a.writes).toEqual([]);
+    vi.advanceTimersByTime(TICK);
+    expect(a.writes).toEqual([{ at: 100, data: '\x1b[?2026hframe body\x1b[?2026l' }]);
+  });
+
+  it('puts a flood back on the priority drain rather than piling it up', () => {
+    const a = makeTerminal();
+    const chunk = 'x'.repeat(64 * 1024);
+    for (let i = 0; i < 12; i++) writeTerminalOutput(a, chunk, capped);
+    vi.advanceTimersByTime(TICK);
+    // The tick took its budget; the rest is past the large-backlog mark.
+    expect(isTerminalOutputCapped(a)).toBe(false);
+    vi.advanceTimersByTime(40);
+    expect(getQueuedCharCount(a)).toBe(0);
+    expect(text(a).length).toBe(12 * chunk.length);
+  });
+
+  it('takes its rate from the test setter, and null restores 20 Hz', () => {
+    const a = makeTerminal();
+    __setUnfocusedRedrawCapHzForTests(10);
+    vi.advanceTimersByTime(5);
+    writeTerminalOutput(a, 'slow', capped);
+    vi.advanceTimersByTime(TICK);
+    expect(a.writes).toEqual([]);
+    vi.advanceTimersByTime(TICK);
+    expect(a.writes).toEqual([{ at: 100, data: 'slow' }]);
+
+    __setUnfocusedRedrawCapHzForTests(null);
+    vi.advanceTimersByTime(5);
+    writeTerminalOutput(a, 'default', capped);
+    vi.advanceTimersByTime(TICK);
+    expect(a.writes.at(-1)).toEqual({ at: 150, data: 'default' });
+    expect(() => __setUnfocusedRedrawCapHzForTests(0)).toThrow();
+  });
+});

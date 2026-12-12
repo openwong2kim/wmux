@@ -18,6 +18,11 @@
 //     pane's OWN output flood (e.g. the agent you are watching printing a
 //     torrent) is chunked under the drain budget instead of blocking the
 //     renderer in a single parse.
+//   - Visible pane the user is not working in (capped: not focused, pointed
+//     at, selected in or typed into) → enqueue; every capped pane is handed
+//     over together on one clock-aligned tick (20 Hz by default), so their
+//     repaints share a frame. A completed terminal query still goes over in
+//     the next task.
 //   - Hidden pane → enqueue; drained in the background cadence.
 //   - Drain tick: at most MAX_WRITES_PER_DRAIN hand-offs of CHUNK_CHARS each
 //     under a hard DRAIN_TIME_BUDGET_MS wall-clock budget, priority entries
@@ -81,6 +86,10 @@ interface WriteOptions {
   write?: (data: string) => void;
   /** Diagnostic label for logs (the pane's pty id). */
   ptyId?: string;
+  /** Visible pane the user is not typing in, pointing at or selecting in:
+   *  its output waits for the shared unfocused redraw tick (see
+   *  DEFAULT_UNFOCUSED_REDRAW_CAP_HZ). Absent for callers that never cap. */
+  capped?: boolean;
 }
 
 interface QueuedChunk {
@@ -107,6 +116,9 @@ interface QueueEntry {
    *  the drain loop — they are released (drained once) on the frame's END
    *  marker or the hold safety timeout, never by another terminal's drain. */
   heldForSync: boolean;
+  /** Visible but unfocused: drained only on the unfocused redraw tick (or an
+   *  explicit hand-off), never by the main drain another pane arms. */
+  capped: boolean;
   onWritten?: (chars: number) => void;
   /** Latest mount's custom writer. Retained chunks store only a boolean tag. */
   customWrite?: (data: string) => void;
@@ -193,6 +205,21 @@ const BUSY_SHARED_TICK_MS = 50;
 /** Another visible pane counts as streaming if it queued output this recently. */
 const STREAMING_PEER_WINDOW_MS = 250;
 
+// Unfocused redraw cap. On macOS the GPU process and most renderer cost follow
+// full-window display swaps (one per frame in which any terminal redrew), not
+// bytes: one pane at build-log pace alone drove ~48 swaps/s, and seven
+// streaming panes 30-48/s, because each pane's output reached xterm in its own
+// task and xterm repainted in its own frame. Visible panes the user is not
+// typing in, pointing at or selecting in hand their output to xterm only on
+// this one clock-aligned tick, all in the same task, so their repaints share
+// a frame and the window swaps at most this often on their account. The pane
+// the user works in keeps the paths above.
+const DEFAULT_UNFOCUSED_REDRAW_CAP_HZ = 20;
+let unfocusedRedrawCapMs = 1000 / DEFAULT_UNFOCUSED_REDRAW_CAP_HZ;
+/** A pane typed into this recently is never capped, whatever its focus says:
+ *  echo, IME composition and input-driven redraws must not wait on the tick. */
+const UNCAPPED_AFTER_INPUT_MS = 1000;
+
 const queue = new Map<SchedulableTerminal, QueueEntry>();
 /** Last user-input timestamp per terminal. The interactive window after this
  *  keeps the terminal's foreground output on the direct-write path (echo /
@@ -223,6 +250,8 @@ const syncFrames = new Map<SchedulableTerminal, SyncFrameState>();
  *  drain deletes the entry. */
 const escapeCarry = new Map<SchedulableTerminal, string>();
 let drainTimer: ReturnType<typeof setTimeout> | null = null;
+let cappedDrainTimer: ReturnType<typeof setTimeout> | null = null;
+let cappedDrainDueAt: number | null = null;
 /** When the armed drain fires, on the `now()` clock. */
 let drainDueAt: number | null = null;
 /** One-shot diagnostic latch — see the retention branch in writeTerminalOutput. */
@@ -264,6 +293,14 @@ function now(): number {
  *  don't starve input/switch/paint. */
 export function noteTerminalInput(terminal: SchedulableTerminal): void {
   lastInputAt.set(terminal, now());
+  // The pane is being typed into: what it holds for the unfocused tick goes
+  // now, ahead of the echo, so the echo is not stuck behind it.
+  releaseCappedTerminalOutput(terminal);
+}
+
+function typedIntoRecently(terminal: SchedulableTerminal): boolean {
+  const t = lastInputAt.get(terminal);
+  return t !== undefined && now() - t < UNCAPPED_AFTER_INPUT_MS;
 }
 
 /** True when the user typed into this terminal within the interactive window —
@@ -278,6 +315,13 @@ function withinInteractiveWindow(terminal: SchedulableTerminal): boolean {
  *  just typed into drains at once and alone, so its echo's frame does not wait
  *  on the other panes' batched output. */
 function scheduleForegroundDrain(terminal: SchedulableTerminal): void {
+  if (queue.get(terminal)?.capped) {
+    // Capped panes are not streaming peers: they have their own tick, and
+    // counting them would pull the focused pane onto the shared tick.
+    lastStreamAt.delete(terminal);
+    scheduleCappedDrain();
+    return;
+  }
   const t = now();
   const interactive = withinInteractiveWindow(terminal);
   // Echo is not streaming: a pane being typed into is no one's peer.
@@ -365,7 +409,7 @@ function getOrCreateEntry(
 ): QueueEntry {
   let entry = queue.get(terminal);
   if (!entry) {
-    entry = { terminal, chunks: [], chunkIndex: 0, queuedChars: 0, priority: false, retained: false, heldForSync: false };
+    entry = { terminal, chunks: [], chunkIndex: 0, queuedChars: 0, priority: false, retained: false, heldForSync: false, capped: false };
     queue.set(terminal, entry);
   }
   // Latest registration wins — the hook closure belongs to the current mount.
@@ -473,13 +517,82 @@ function isUndrainable(entry: QueueEntry): boolean {
   return entry.retained || entry.heldForSync;
 }
 
+/** Entries the main drain leaves alone: undrainable ones, and capped ones,
+ *  which wait for the unfocused redraw tick even when another pane's output
+ *  arms the main drain sooner. Explicit hand-offs (an interactive drain, a
+ *  query) still take capped entries. */
+function heldFromMainDrain(entry: QueueEntry): boolean {
+  return isUndrainable(entry) || entry.capped;
+}
+
+/** Arm the unfocused redraw tick at the next multiple of the cap interval on
+ *  the shared clock, so every capped pane, whenever its output arrived, is
+ *  handed over in the same task. */
+function scheduleCappedDrain(): void {
+  const t = now();
+  const delay = unfocusedRedrawCapMs - (t % unfocusedRedrawCapMs);
+  const dueAt = t + delay;
+  if (cappedDrainTimer !== null) {
+    if (cappedDrainDueAt !== null && cappedDrainDueAt <= dueAt) return;
+    clearTimeout(cappedDrainTimer);
+  }
+  cappedDrainDueAt = dueAt;
+  cappedDrainTimer = setTimeout(drainCappedOutput, delay);
+}
+
+/** The unfocused redraw tick. Every capped pane gets one chunk first, so all
+ *  of them land in this frame; more chunks follow under the usual budgets.
+ *  What is left waits for the next tick, unless it has grown into a flood,
+ *  which goes back to the priority drain so it cannot pile up to the cap. */
+function drainCappedOutput(): void {
+  cappedDrainTimer = null;
+  cappedDrainDueAt = null;
+  const entries: QueueEntry[] = [];
+  for (const entry of queue.values()) {
+    if (entry.capped && !isUndrainable(entry) && hasQueuedChunks(entry)) entries.push(entry);
+  }
+  const startedAt = now();
+  let writes = 0;
+  const gone = new Set<QueueEntry>();
+  for (const entry of entries) {
+    if (writeQueuedChunk(entry)) writes += 1;
+    else gone.add(entry);
+  }
+  let progressed = true;
+  while (progressed && writes < PRIORITY_MAX_WRITES_PER_DRAIN && now() - startedAt < DRAIN_TIME_BUDGET_MS) {
+    progressed = false;
+    for (const entry of entries) {
+      if (gone.has(entry) || !hasQueuedChunks(entry)) continue;
+      if (writes >= PRIORITY_MAX_WRITES_PER_DRAIN || now() - startedAt >= DRAIN_TIME_BUDGET_MS) break;
+      if (writeQueuedChunk(entry)) writes += 1;
+      else gone.add(entry);
+      progressed = true;
+    }
+  }
+  let pending = false;
+  for (const entry of entries) {
+    if (queue.get(entry.terminal) !== entry) continue;
+    if (!hasQueuedChunks(entry)) {
+      entry.priority = false;
+      queue.delete(entry.terminal);
+    } else if (entry.queuedChars > LARGE_BACKLOG_CHARS) {
+      entry.capped = false;
+      entry.priority = true;
+      scheduleDrain(PRIORITY_DRAIN_INTERVAL_MS);
+    } else {
+      pending = true;
+    }
+  }
+  if (pending) scheduleCappedDrain();
+}
+
 /** True when some drainable entry justifies the fast drain cadence — either an
  *  explicitly promoted (visible/focused) terminal or one whose backlog has grown
  *  past LARGE_BACKLOG_CHARS. Undrainable entries are skipped on purpose: an
  *  entry that will not be written must not speed up the timer it can't consume. */
 function hasPriorityBacklog(): boolean {
   for (const entry of queue.values()) {
-    if (isUndrainable(entry)) continue; // never drained — must not drive the cadence
+    if (heldFromMainDrain(entry)) continue; // not drained here — must not drive the cadence
     if (entry.priority || entry.queuedChars > LARGE_BACKLOG_CHARS) return true;
   }
   return false;
@@ -489,7 +602,7 @@ function hasPriorityBacklog(): boolean {
  *  sync-held entries sit in the queue for ordering purposes only. */
 function hasDrainableEntries(): boolean {
   for (const entry of queue.values()) {
-    if (!isUndrainable(entry)) return true;
+    if (!heldFromMainDrain(entry)) return true;
   }
   return false;
 }
@@ -501,7 +614,7 @@ function hasDrainableEntries(): boolean {
 function takeNextEntry(): QueueEntry | null {
   let fallback: QueueEntry | null = null;
   for (const entry of queue.values()) {
-    if (isUndrainable(entry)) continue;
+    if (heldFromMainDrain(entry)) continue;
     if (entry.priority) {
       queue.delete(entry.terminal);
       return entry;
@@ -733,6 +846,7 @@ function holdForSyncFrame(
   data: string,
   options: WriteOptions,
   justOpened: boolean,
+  capped: boolean,
 ): void {
   if (justOpened) {
     clearSyncFrame(terminal);
@@ -746,6 +860,7 @@ function holdForSyncFrame(
   entry.retained = false;
   entry.priority = true;
   entry.heldForSync = true;
+  entry.capped = capped;
   entry.chunks.push({ data, customWrite: options.write !== undefined });
   entry.queuedChars += data.length;
   if (entry.queuedChars > MAX_QUEUE_CHARS) {
@@ -766,12 +881,14 @@ function releaseSyncFrame(
   terminal: SchedulableTerminal,
   data: string,
   options: WriteOptions,
+  capped: boolean,
 ): void {
   clearSyncFrame(terminal);
   const entry = getOrCreateEntry(terminal, options);
   entry.retained = false;
   entry.heldForSync = false;
   entry.priority = true;
+  entry.capped = capped;
   entry.chunks.push({ data, customWrite: options.write !== undefined });
   entry.queuedChars += data.length;
   if (entry.queuedChars > MAX_QUEUE_CHARS) {
@@ -796,7 +913,8 @@ export function writeTerminalOutput(
   // Fed before the carry is prepended: the carry is bytes it has already seen.
   // Not fed with hidden bytes a dirty pane drops: xterm never sees those.
   let completed = '';
-  if (options.retainWhenHidden) {
+  // Capped panes need it too: a query they complete must not wait on the tick.
+  if (options.retainWhenHidden || options.capped !== undefined) {
     if (options.foreground || !dirtyTerminals.has(terminal)) {
       // Only completed sequences: a query is flushed once all of it is queued.
       completed = feedQuerySplitter(terminal, data);
@@ -828,6 +946,7 @@ export function writeTerminalOutput(
     clearSyncFrame(terminal);
     const entry = getOrCreateEntry(terminal, options);
     entry.heldForSync = false;
+    entry.capped = false;
     if (!entry.retained) {
       entry.retained = true;
       if (!retentionEngagedLogged) {
@@ -874,6 +993,11 @@ export function writeTerminalOutput(
   // is stale and would later parse an unrelated retained backlog.
   pendingQueryFlushes.delete(terminal);
 
+  // Unfocused redraw cap: never for a pane typed into within the last second.
+  const capped = options.foreground && options.capped === true && !typedIntoRecently(terminal);
+  // A query only xterm can answer goes over in the next task, not on the tick.
+  const queryDue = capped && containsTerminalQuery(completed);
+
   // DEC 2026 synchronized-output coalescing for VISIBLE panes. While a frame is
   // open, hold the pane's chunks out of xterm (no parse, no raster); release
   // once on END so Chromium rasters the completed frame a single time instead
@@ -888,11 +1012,12 @@ export function writeTerminalOutput(
     if (prevOpen || data.includes('\x1b')) {
       const nowOpen = resolveSyncOpen(prevOpen, data);
       if (nowOpen) {
-        holdForSyncFrame(terminal, data, options, !prevOpen);
+        holdForSyncFrame(terminal, data, options, !prevOpen, capped);
         return;
       }
       if (prevOpen) {
-        releaseSyncFrame(terminal, data, options);
+        releaseSyncFrame(terminal, data, options, capped);
+        if (queryDue && queue.has(terminal)) drainInteractiveSoon(terminal);
         return;
       }
     }
@@ -944,9 +1069,12 @@ export function writeTerminalOutput(
   }
 
   if (options.foreground) {
-    entry.priority = true;
+    entry.capped = capped;
+    entry.priority = !capped;
     scheduleForegroundDrain(terminal);
+    if (queryDue) drainInteractiveSoon(terminal);
   } else {
+    entry.capped = false;
     scheduleDrain(
       entry.priority || entry.queuedChars > LARGE_BACKLOG_CHARS
         ? 0
@@ -1004,8 +1132,36 @@ export function promoteTerminalToPriorityDrain(terminal: SchedulableTerminal): v
   if (!hasQueuedChunks(entry)) return;
   pendingQueryFlushes.delete(terminal); // the priority drain delivers the query
   entry.retained = false;
+  entry.capped = false;
   entry.priority = true;
   scheduleDrain(0);
+}
+
+/** The pane became one the user works in (focused, pointed at, selected in,
+ *  typed into): hand over what it held for the unfocused tick in the next
+ *  task instead of at the tick, so focusing never adds latency. Later output
+ *  follows the uncapped paths until the owner caps the pane again. A held
+ *  DEC 2026 frame stays held; its close releases it uncapped. */
+export function releaseCappedTerminalOutput(terminal: SchedulableTerminal): void {
+  const entry = queue.get(terminal);
+  if (!entry || !entry.capped) return;
+  entry.capped = false;
+  if (isUndrainable(entry) || !hasQueuedChunks(entry)) return;
+  entry.priority = true;
+  drainInteractiveSoon(terminal);
+}
+
+/** True while this terminal's queued output waits for the unfocused redraw
+ *  tick (the scheduler's own verdict, recent input included). */
+export function isTerminalOutputCapped(terminal: SchedulableTerminal): boolean {
+  return queue.get(terminal)?.capped === true;
+}
+
+/** Test/measurement only: the unfocused redraw cap in Hz; null restores the
+ *  default. Not a user setting. Takes effect from the next armed tick. */
+export function __setUnfocusedRedrawCapHzForTests(hz: number | null): void {
+  if (hz !== null && !(hz > 0)) throw new Error(`invalid unfocused redraw cap: ${hz}`);
+  unfocusedRedrawCapMs = 1000 / (hz ?? DEFAULT_UNFOCUSED_REDRAW_CAP_HZ);
 }
 
 /** Drop everything queued for this terminal (teardown path — the terminal is
@@ -1077,6 +1233,12 @@ export function __resetTerminalOutputSchedulerForTests(): void {
     drainTimer = null;
   }
   drainDueAt = null;
+  if (cappedDrainTimer !== null) {
+    clearTimeout(cappedDrainTimer);
+    cappedDrainTimer = null;
+  }
+  cappedDrainDueAt = null;
+  unfocusedRedrawCapMs = 1000 / DEFAULT_UNFOCUSED_REDRAW_CAP_HZ;
   if (interactiveDrainTimer !== null) {
     clearTimeout(interactiveDrainTimer);
     interactiveDrainTimer = null;
