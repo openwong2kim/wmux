@@ -13,6 +13,7 @@ import type { AgentSlug } from '../shared/events';
 import {
   claudeComposerEmpty,
   claudeComposerRows,
+  CODEX_CLOSING_RULE,
   CODEX_FOOTER,
   CODEX_SCROLLED_HINT,
   CODEX_SHORTCUT_HINT,
@@ -134,7 +135,12 @@ function readCodex(rows: ChatScreenRows, phase: DeliveryPhase): ComposerRead {
   const from = lastIndex(tail, (row) => /^\s*›(?: |$)/.test(row));
   const firstChrome = from < 0 ? -1 : tail.slice(from + 1).findIndex(isCodexChrome);
   if (firstChrome < 0) return { verdict: codexScreenBlocked(rows) ? 'mode' : 'unknown' };
-  const span = { from, to: from + 1 + firstChrome };
+  let to = from + 1 + firstChrome;
+  // 0.177 closes the composer with a rule right over its footer or hint: chrome, not input.
+  let last = to - 1;
+  while (last > from && !tail[last].trim()) last--;
+  if (last > from && CODEX_CLOSING_RULE.test(tail[last].trim())) to = last;
+  const span = { from, to };
   // An overlay that waits for esc draws under the composer, never in the transcript.
   if (codexScreenBlocked(slice(rows, span.to, rows.length))) return { verdict: 'mode', span };
   // A blank the read could not see, from the prompt row down: no evidence either way.
