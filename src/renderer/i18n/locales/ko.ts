@@ -3449,7 +3449,7 @@ export const ko = {
   'settings.a2aTaskSupervisorNone': "없음",
   'settings.a2aTaskSupervisorWindows': "작업 감독자는 아직 Windows에서 사용할 수 없습니다.",
   'settings.a2aTaskSupervisorFailed': "작업 감독자를 바꾸지 못했습니다: {error}",
-  'settings.a2aTaskSupervisorNotStored': "저장하지 못해 wmux를 종료하면 해제됩니다.",
+  'settings.a2aTaskSupervisorNotStored': "저장하지 못해 wmux를 다시 시작하면 달라질 수 있습니다.",
   'settings.fanoutRequireApproval': '에이전트 fan-out 전에 묻기',
   'settings.fanoutRequireApprovalDesc': '기본 꺼짐: 에이전트가 시작한 fan-out은 확인 없이 실행됩니다 — 한 단계까지, 아래 동시·시간당 한도 이내, 기록 남김. 켜면 모든 파이프/MCP fan-out이 승인을 기다립니다.',
   'settings.fanoutLiveTaskCap': 'fan-out 동시 작업 한도',

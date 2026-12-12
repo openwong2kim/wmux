@@ -67,6 +67,28 @@ async function mount(opts: {
 afterEach(unmount);
 
 describe('task supervisor row (darwin)', () => {
+  it('a row mounted while a change is pending shows main\'s value once it answers', async () => {
+    let held: { workspaceId: string; epoch: number } | null = null;
+    let answer: () => void = () => undefined;
+    const r = await mount({
+      platform: 'darwin',
+      grant: null,
+      get: async () => held,
+      set: (workspaceId) => new Promise((res) => {
+        answer = () => { held = workspaceId ? { workspaceId, epoch: 2 } : null; res({ ok: true, grant: held, persisted: true }); };
+      }),
+    });
+    const s = r.select();
+    act(() => { s.value = 'ws-a'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    // The person leaves the tab and comes back before main answers.
+    unmount();
+    const again = await mount({ platform: 'darwin', grant: null, get: async () => held });
+    expect(again.select().value).toBe('');
+    await act(async () => { answer(); });
+    await settle();
+    expect(again.select().value).toBe('ws-a');
+  });
+
   it('shows the grant and offers None and the open workspaces, not a shadow', async () => {
     const r = await mount({ platform: 'darwin', grant: { workspaceId: 'ws-b', epoch: 1 } });
     expect(r.select().value).toBe('ws-b');

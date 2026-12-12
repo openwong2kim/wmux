@@ -112,6 +112,15 @@ describe('the task supervisor record in the Inbox', () => {
     expect(useStore.getState().settingsInitialTab).toBe('roles');
   });
 
+  it('closes the Inbox when Settings is already the page', async () => {
+    useStore.getState().setAppRoute('settings');
+    useStore.getState().setNotificationPanelVisible(true);
+    press(rowEl(KEY), { key: 'Enter', code: 'Enter' });
+    await settle();
+    expect(useStore.getState().settingsInitialTab).toBe('roles');
+    expect(useStore.getState().notificationPanelVisible).toBe(false);
+  });
+
   it('archives through main, and cannot be snoozed', async () => {
     press(rowEl(KEY), { key: 's', code: 'KeyS' });
     expect(host.textContent).toContain('Only bot items and tasks can be snoozed here.');

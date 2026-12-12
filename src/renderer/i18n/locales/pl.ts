@@ -4017,7 +4017,7 @@ export const pl = {
   'settings.a2aTaskSupervisorNone': "Brak",
   'settings.a2aTaskSupervisorWindows': "Nadzorca zadań nie jest jeszcze dostępny w systemie Windows.",
   'settings.a2aTaskSupervisorFailed': "Nie udało się zmienić nadzorcy zadań: {error}",
-  'settings.a2aTaskSupervisorNotStored': "Nie udało się tego zapisać, więc przestanie obowiązywać po zamknięciu wmux.",
+  'settings.a2aTaskSupervisorNotStored': "Nie udało się tego zapisać, więc po ponownym uruchomieniu wmux może być inaczej.",
   'settings.fanoutRequireApproval': 'Pytaj, zanim agent uruchomi fan-out',
   'settings.fanoutRequireApprovalDesc': 'Domyślnie wyłączone: fan-out uruchomiony przez agenta działa bez pytania — jeden poziom, w granicach poniższych limitów aktywnych i godzinowych, z zapisem w dzienniku. Włączone: każdy fan-out z potoku/MCP czeka na Twoją zgodę.',
   'settings.fanoutLiveTaskCap': 'Limit aktywnych zadań fan-out',

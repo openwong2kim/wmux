@@ -4075,7 +4075,7 @@ export const en = {
   'settings.a2aTaskSupervisorNone': "None",
   'settings.a2aTaskSupervisorWindows': "The task supervisor isn't available on Windows yet.",
   'settings.a2aTaskSupervisorFailed': "Couldn't change the task supervisor: {error}",
-  'settings.a2aTaskSupervisorNotStored': "It could not be saved, so it ends when wmux quits.",
+  'settings.a2aTaskSupervisorNotStored': "It could not be saved, so it may differ after wmux restarts.",
   'settings.fanoutRequireApproval': 'Ask before an agent fans out',
   'settings.fanoutRequireApprovalDesc': 'Off by default: a fan-out an agent starts runs without a prompt — one level deep, within the live and hourly limits below, and logged. On: every pipe/MCP fan-out waits for your approval.',
   'settings.fanoutLiveTaskCap': 'Live fan-out task limit',

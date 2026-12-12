@@ -4146,7 +4146,7 @@ export const zh = {
   'settings.a2aTaskSupervisorNone': "无",
   'settings.a2aTaskSupervisorWindows': "任务监督者暂不支持 Windows。",
   'settings.a2aTaskSupervisorFailed': "无法更改任务监督者：{error}",
-  'settings.a2aTaskSupervisorNotStored': "未能保存，退出 wmux 后失效。",
+  'settings.a2aTaskSupervisorNotStored': "未能保存，重启 wmux 后可能不同。",
   'settings.fanoutRequireApproval': '代理 fan-out 前询问',
   'settings.fanoutRequireApprovalDesc': '默认关闭：代理发起的 fan-out 无需提示即运行——仅一层、不超过下方的同时运行与每小时上限，并记录日志。开启后，每个管道/MCP fan-out 都会等待你的批准。',
   'settings.fanoutLiveTaskCap': 'fan-out 同时任务上限',

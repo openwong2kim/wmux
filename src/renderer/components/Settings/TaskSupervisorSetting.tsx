@@ -13,6 +13,10 @@ import { SettingNote, SettingRow } from './SettingsLayout';
 
 const NONE = '';
 
+// A change still waiting on main, shared across mounts: a row mounted while
+// it runs reads main's value only once it has answered.
+let pendingChange: Promise<unknown> | null = null;
+
 export function TaskSupervisorSetting() {
   const t = useT();
   const api = window.electronAPI?.fanout;
@@ -39,7 +43,9 @@ export function TaskSupervisorSetting() {
   useEffect(() => {
     let live = true;
     const at = changes.current;
-    void api?.getTaskSupervisor?.().then((g) => { if (live && at === changes.current) setGranted(g?.workspaceId ?? null); }, () => undefined);
+    void (pendingChange ?? Promise.resolve())
+      .then(() => api?.getTaskSupervisor?.())
+      .then((g) => { if (live && at === changes.current) setGranted(g?.workspaceId ?? null); }, () => undefined);
     return () => { live = false; };
   }, [api]);
 
@@ -53,8 +59,12 @@ export function TaskSupervisorSetting() {
     setError(null);
     setNotStored(false);
     setGranted(next);
+    const request = api.setTaskSupervisor(next);
+    const settled = request.catch(() => undefined);
+    pendingChange = settled;
+    void settled.then(() => { if (pendingChange === settled) pendingChange = null; });
     try {
-      const res = await api.setTaskSupervisor(next);
+      const res = await request;
       if (res.ok) {
         setGranted(res.grant?.workspaceId ?? null);
         setNotStored(!res.persisted);

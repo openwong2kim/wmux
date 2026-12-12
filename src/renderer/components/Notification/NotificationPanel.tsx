@@ -1139,7 +1139,10 @@ export default function NotificationPanel() {
     // A supervisor record opens where the supervisor is chosen.
     if (entry.source === 'supervisor') {
       if (!entry.read) supervisor.mark([entry.record.id], 'read');
-      useStore.getState().openSettingsTab('roles');
+      const st = useStore.getState();
+      st.openSettingsTab('roles');
+      // With Settings already open the route does not change, so close the Inbox here.
+      st.setNotificationPanelVisible(false);
       return;
     }
     const row = entry.row;
