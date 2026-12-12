@@ -118,6 +118,59 @@ describe('installSecretHook', () => {
   });
 });
 
+// A repository inside WSL, opened through its share: the Linux x bit is set
+// inside the distro, or the hook does not count as installed.
+describe('installSecretHook on a repository inside WSL', () => {
+  const memFs = (files: Record<string, string> = {}) => {
+    const store = new Map(Object.entries(files));
+    return {
+      store,
+      fs: {
+        existsSync: (p: fs.PathLike) => store.has(String(p)),
+        readFileSync: ((p: fs.PathLike) => store.get(String(p)) ?? '') as never,
+        writeFileSync: ((p: fs.PathLike, d: string) => { store.set(String(p), d); }) as never,
+        renameSync: (a: fs.PathLike, b: fs.PathLike) => { store.set(String(b), store.get(String(a)) ?? ''); store.delete(String(a)); },
+        mkdirSync: (() => undefined) as never,
+        chmodSync: () => undefined,
+        unlinkSync: (p: fs.PathLike) => { store.delete(String(p)); },
+      },
+    };
+  };
+  const gitAt = (common: string) => async (args: string[]) => (args[0] === 'config' ? null : `${common}\n`);
+
+  it('sets the x bit inside the distro for both share spellings', async () => {
+    for (const [common, distro] of [['//wsl.localhost/Ubuntu/home/me/r/.git', 'Ubuntu'], ['\\\\wsl$\\Debian-12\\srv\\r\\.git', 'Debian-12']] as const) {
+      const calls: string[][] = [];
+      const m = memFs();
+      const r = await installSecretHook('/x', rt, { git: gitAt(common), fs: m.fs, chmodInWsl: async (d, p) => { calls.push([d, p]); return true; } });
+      expect(r).toMatchObject({ ok: true });
+      expect(calls).toEqual([[distro, `${distro === 'Ubuntu' ? '/home/me/r' : '/srv/r'}/.git/hooks/pre-commit`]]);
+      expect([...m.store.values()].some((v) => v.includes(SECRET_HOOK_MARKER))).toBe(true);
+    }
+  });
+
+  it('is not installed when the x bit cannot be set inside the distro', async () => {
+    const common = '//wsl.localhost/Ubuntu/home/me/r/.git';
+    expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs, chmodInWsl: async () => false })).toMatchObject({ ok: false, reason: 'error' });
+    expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs, chmodInWsl: async () => { throw new Error('no wsl.exe'); } })).toMatchObject({ ok: false, reason: 'error' });
+    expect(await installSecretHook('/x', rt, { git: gitAt(common), fs: memFs().fs })).toMatchObject({ ok: false, reason: 'error' });
+  });
+
+  it('repairs an unchanged hook installed before, and never calls the distro for other repositories', async () => {
+    const hook = '\\\\wsl.localhost\\Ubuntu\\home\\me\\r\\.git\\hooks\\pre-commit';
+    const calls: string[][] = [];
+    const m = memFs({ [hook]: buildPreCommitHook(rt) });
+    const r = await installSecretHook('/x', rt, { git: gitAt('//wsl.localhost/Ubuntu/home/me/r/.git'), fs: m.fs, chmodInWsl: async (d, p) => { calls.push([d, p]); return true; } });
+    expect(r).toMatchObject({ ok: true, updated: false });
+    expect(calls).toEqual([['Ubuntu', '/home/me/r/.git/hooks/pre-commit']]);
+
+    const local: string[][] = [];
+    expect(await installSecretHook(repo, rt, { git: gitPort, chmodInWsl: async (d, p) => { local.push([d, p]); return true; } })).toMatchObject({ ok: true });
+    expect(await installSecretHook(repo, rt, { git: gitPort, chmodInWsl: async (d, p) => { local.push([d, p]); return true; } })).toMatchObject({ ok: true, updated: false });
+    expect(local).toEqual([]);
+  });
+});
+
 describe('turning the automatic install off', () => {
   const USER = '#!/bin/sh\necho "user hook ran" >&2\nexit 0\n';
 

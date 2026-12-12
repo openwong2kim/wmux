@@ -8,6 +8,8 @@ import { HOOK_SPECS } from '../../cli/commands/setupHooks';
 import { parseWslAgentReport, pickReportedAgent } from '../../daemon/wslAgentProcess';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { BASH_INIT } from '../../daemon/shell-integration';
+import { spliceWorkerLaunch } from '../botWorkerMcp';
+import { tokenize } from '../agentResume';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -101,7 +103,7 @@ describe('WSL per-launch Claude integration', () => {
     expect(shim).toContain('"$real" --settings "$wmux_settings" ${mcp_config:+--mcp-config="$mcp_config"} "$@"');
     // A launch that names its own servers (a bot's worker) keeps them alone.
     expect(shim).toContain('mcp_config=${WMUX_WSL_MCP_CONFIG:-}');
-    expect(shim).toContain('case $arg in --) break ;; --strict-mcp-config) mcp_config= ;; esac');
+    expect(shim).toContain('case $arg in --) break ;; --strict-mcp-config) mcp_config= ;; --settings|--settings=*) own_settings=1 ;; esac');
   });
 
   it.skipIf(process.platform === 'win32')('the claude shim leaves its own MCP config out only for a launch whose options say --strict-mcp-config', () => {
@@ -119,6 +121,33 @@ describe('WSL per-launch Claude integration', () => {
     expect(run('--mcp-config=/w.json', '--strict-mcp-config', '--', 'go')).toBe('[--settings][/s.json][--mcp-config=/w.json][--strict-mcp-config][--][go]');
     // The words after -- are the prompt, not options.
     expect(run('--', '--strict-mcp-config')).toBe('[--settings][/s.json][--mcp-config=/m.json][--][--strict-mcp-config]');
+  });
+
+  it.skipIf(process.platform === 'win32')('the claude shim leaves its own --settings out for a launch whose options carry one, so a bot worker starts with exactly one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wsl-shim-')); dirs.push(dir);
+    const bin = path.join(dir, 'bin');
+    const real = path.join(dir, 'real');
+    fs.mkdirSync(bin); fs.mkdirSync(real);
+    fs.writeFileSync(path.join(bin, 'claude'), WSL_CLAUDE_SHIM, { mode: 0o755 });
+    fs.writeFileSync(path.join(real, 'claude'), '#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done\n', { mode: 0o755 });
+    const run = (...args: string[]) => execFileSync('/bin/sh', [path.join(bin, 'claude'), ...args], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}:${real}:/usr/bin:/bin`, WMUX_WSL_BIN: bin, WMUX_WSL_SETTINGS: '/s.json', WMUX_WSL_MCP_CONFIG: '/m.json' },
+    });
+    expect(run('--settings=/w.json', '--', 'go')).toBe('[--mcp-config=/m.json][--settings=/w.json][--][go]');
+    expect(run('--settings', '/w.json', '--strict-mcp-config')).toBe('[--settings][/w.json][--strict-mcp-config]');
+    // After -- it is the prompt: the shim's own settings still come first.
+    expect(run('--', '--settings=/w.json')).toBe('[--settings][/s.json][--mcp-config=/m.json][--][--settings=/w.json]');
+
+    // The line a WSL bot worker types (botWorkerMergeGuard), as the shell splits it.
+    const line = spliceWorkerLaunch('claude --model opus', '/mnt/c/d/worker-settings.json', '/mnt/c/d/worker-mcp.json');
+    expect(line).not.toBeNull();
+    const argv = tokenize(line ?? '').map((t) => t.value);
+    expect(argv[0]).toBe('claude');
+    const out = run(...argv.slice(1));
+    const settings = out.match(/\[--settings(?:=[^\]]*)?\]/g) ?? [];
+    expect(settings).toEqual(['[--settings=/mnt/c/d/worker-settings.json]']);
+    expect(out).not.toContain('[/s.json]');
   });
 
   describe('the usage statusline in a WSL pane', () => {

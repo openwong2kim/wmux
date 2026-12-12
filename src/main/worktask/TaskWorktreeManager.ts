@@ -25,6 +25,7 @@ import * as crypto from 'node:crypto';
 import * as os from 'node:os';
 import { getWmuxHomeDir } from '../../shared/constants';
 import { getExecEnv } from '../../shared/execEnv';
+import { wslShareToLinux } from '../../shared/wslPaths';
 import { originPinFromConfigList, workerGitPreflight } from './workerGit';
 import type { PendingRemovalStore, PendingWorktreeRemoval } from './pendingWorktreeRemovals';
 
@@ -284,6 +285,14 @@ function linkOnTheWay(p: string, rootReal: string): boolean {
     cur = up;
   }
 }
+
+/**
+ * The reason on the lock of a task worktree whose repository is inside WSL.
+ * The worktree's folder is on a Windows drive, which Linux git cannot see, so
+ * a `git worktree prune` run in the distro would drop a live worktree; a
+ * locked one is never pruned. Removal takes off only a lock with this reason.
+ */
+export const WMUX_TASK_LOCK_REASON = 'wmux task worktree';
 
 /**
  * repo 단위 직렬 큐를 갖춘 worktree 매니저. 인스턴스는 프로세스 수명 동안 재사용
@@ -701,6 +710,7 @@ export class TaskWorktreeManager {
       } catch (err) {
         return { ok: false, error: `createWorktree: git worktree add --detach failed: ${(err as Error).message}` };
       }
+      await this.lockInWslRepo(plan.repoRoot, safePath);
       const gitWorktreeDir = await this.worktreeGitDir(safePath);
       try {
         this.onCreated?.(plan.repoRoot);
@@ -709,6 +719,34 @@ export class TaskWorktreeManager {
       }
       return { ok: true, worktreePath: safePath, branch: '', ...(gitWorktreeDir ? { gitWorktreeDir } : {}) };
     });
+  }
+
+  /** Locks a new task worktree when its repository is on a WSL share (see
+   *  WMUX_TASK_LOCK_REASON). A separate `lock` rather than `add --lock`, which
+   *  older git lacks. A lock that fails is logged; the worktree stands. */
+  private async lockInWslRepo(repoRoot: string, worktreePath: string): Promise<void> {
+    if (wslShareToLinux(repoRoot) === null) return;
+    await this.lockAsTask(repoRoot, worktreePath).catch((err: unknown) => {
+      console.warn(`[worktask] the worktree ${worktreePath} was not locked: ${(err as Error).message}`);
+    });
+  }
+
+  private async lockAsTask(repoRoot: string, worktreePath: string): Promise<void> {
+    await this.runGit(['worktree', 'lock', '--reason', WMUX_TASK_LOCK_REASON, worktreePath], repoRoot);
+  }
+
+  /** Unlocks the worktree only when its lock is wmux's own; a lock with any
+   *  other reason stays. True when it was unlocked. */
+  private async unlockIfOurs(repoRoot: string, worktreePath: string): Promise<boolean> {
+    try {
+      const { stdout } = await this.runGit(['rev-parse', '--git-path', 'locked'], worktreePath);
+      const lockFile = path.resolve(worktreePath, stdout.trim());
+      if (fs.readFileSync(lockFile, 'utf8').trim() !== WMUX_TASK_LOCK_REASON) return false;
+      await this.runGit(['worktree', 'unlock', worktreePath], repoRoot);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The new worktree's own git dir (`<common>/worktrees/<id>`), read right
@@ -770,6 +808,7 @@ export class TaskWorktreeManager {
       } catch (err) {
         return { ok: false, error: `createWorktree: git worktree add failed: ${(err as Error).message}` };
       }
+      await this.lockInWslRepo(plan.repoRoot, safePath);
       const gitWorktreeDir = await this.worktreeGitDir(safePath);
       const branchOid = await this.commitOf(`refs/heads/${safeBranch}`, plan.repoRoot);
       try {
@@ -873,10 +912,14 @@ export class TaskWorktreeManager {
       }
 
       let failure: string | null = null;
+      const unlocked = await this.unlockIfOurs(repoRoot, safePath);
       try {
         await this.runGit(['worktree', 'remove', ...(force ? ['--force'] : []), safePath], repoRoot);
       } catch (err) {
         failure = `removeWorktree: git worktree remove failed: ${(err as Error).message}`;
+        // Still a worktree: locked again, as it was. One git already dropped
+        // refuses the lock, which changes nothing.
+        if (unlocked) await this.lockAsTask(repoRoot, safePath).catch(() => undefined);
       }
       if (!fs.existsSync(safePath)) {
         await this.forgetPending(safePath);
@@ -1266,6 +1309,7 @@ export class TaskWorktreeManager {
       } catch (err) {
         return { ok: false, error: `restoreWorktree: git worktree add failed: ${(err as Error).message}` };
       }
+      await this.lockInWslRepo(repoRoot, safePath);
       return { ok: true, worktreePath: safePath, branch: detached ? '' : safeRef };
     });
   }

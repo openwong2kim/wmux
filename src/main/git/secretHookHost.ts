@@ -23,6 +23,9 @@ export const secretHooks = new SecretHookInstaller(runtime, {
   git: (args, cwd) => new Promise((resolve) => {
     execFile('git', args, { cwd, env: getExecEnv(), timeout: 15_000, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
   }),
+  chmodInWsl: (distro, linuxPath) => new Promise((resolve) => {
+    execFile('wsl.exe', ['-d', distro, '--', 'chmod', '+x', linuxPath], { timeout: 15_000, windowsHide: true }, (err) => resolve(!err));
+  }),
 }, filePrefs(path.join(getWmuxHomeDir(), 'secret-hook.json')));
 
 /** Fire-and-forget install for the repository at `cwd`. */
