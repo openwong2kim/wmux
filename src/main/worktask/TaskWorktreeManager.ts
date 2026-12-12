@@ -698,6 +698,18 @@ export class TaskWorktreeManager {
   }
 
   /**
+   * The commit `repoRoot` has checked out, as the base of a task started from
+   * inside another task (#3021): the parent's own HEAD, not origin's default
+   * branch, with resolveCheckout's checks. Its uncommitted changes are not
+   * part of it. Never throws.
+   */
+  async resolveHeadBase(repoRoot: string): Promise<{ oid: string } | { error: string }> {
+    const head = await this.headOf(repoRoot);
+    if (!head) return { error: `could not read the commit checked out in ${repoRoot}` };
+    return this.resolveCheckout(repoRoot, head);
+  }
+
+  /**
    * A worktree checked out DETACHED at `sha` (`git worktree add --detach`):
    * no branch is created, so the task never sits on, or pushes to, the branch
    * it checks. Same lock and path validation as createWorktree; `branch` in
