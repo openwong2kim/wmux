@@ -119,6 +119,12 @@ describe('deliveryPresence: the process tier', () => {
     expect(await deliveryPresence(deps({ ...working, s: { namedSlug: 'codex', programWorking: false } }), 'p', 'codex')).toEqual({ ...FULL, slug: 'codex' });
     // Claude takes a message typed mid-turn.
     expect(await deliveryPresence(deps({ s: { programWorking: true } }), 'p', 'claude')).toEqual(FULL);
+    // A turn that starts while the screen is read still counts.
+    let started = false;
+    const late = deps({ ...working, s: { namedSlug: 'codex' }, frame: async () => { started = true; return codex(); } });
+    const session = late.session;
+    late.session = (id) => { const s = session(id); return s && { ...s, programWorking: started }; };
+    expect(await deliveryPresence(late, 'p', 'codex')).toEqual({ tier: 'none', reason: 'agent-working' });
   });
 
   it('a frame that cannot be read is composer-unknown', async () => {

@@ -130,9 +130,10 @@ export async function deliveryPresence(
       // No known plain prompt: wmux's own pointer line, on the process tier only.
       return tier === 'process' ? pass(tier, slug, 'pointer') : refuse('no-screen-proof');
     }
-    // Typed mid-turn it would stay in the box: held until the turn ends.
-    if (check.phase === 'paste' && session.programWorking === true && HOLDS_INPUT_MID_TURN.has(slug)) return refuse('agent-working');
     const current = await readFrame();
+    // Typed mid-turn it would stay in the box: held until the turn ends. Read
+    // after the awaits above, so a turn that started meanwhile counts.
+    if (check.phase === 'paste' && HOLDS_INPUT_MID_TURN.has(slug) && deps.session(id)?.programWorking === true) return refuse('agent-working');
     const read = readComposer(current, slug, check.phase);
     if (read.verdict === 'mode') return refuse('composer-mode');
     if (read.verdict === 'busy') return refuse('composer-busy');
