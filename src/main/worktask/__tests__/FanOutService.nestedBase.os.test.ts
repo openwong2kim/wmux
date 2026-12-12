@@ -90,7 +90,7 @@ describe('FanOutService — the base of a task started from inside a task (#3021
   it('a nested task branches from the parent worktree\'s HEAD, in the parent\'s repository', async () => {
     const { repo, parentWt, parentHead, originMain } = parentRig();
     expect(parentHead).not.toBe(originMain);
-    const res = await service().start({ ...req, repoPath: parentWt, baseAtCallerHead: true });
+    const res = await service().start({ ...req, repoPath: parentWt, baseAtCallerHead: true, caller: { kind: 'pane', paneId: 'p-parent' } });
     expect(res.tasks[0].ok).toBe(true);
     const childWt = res.tasks[0].worktreePath!;
     expect(git(childWt, 'rev-parse', 'HEAD')).toBe(parentHead);
@@ -99,6 +99,22 @@ describe('FanOutService — the base of a task started from inside a task (#3021
     // The same repository: the child shares the parent's object store.
     const common = (dir: string) => fs.realpathSync(git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
     expect(common(childWt)).toBe(common(repo));
+    // The child's row records that commit as its base, so its changes are
+    // measured from the parent's HEAD and the parent's own unpublished
+    // commits never count as the child's.
+    expect(ledger.get(res.tasks[0].taskId!)?.dispatch?.baseOid).toBe(parentHead);
+  });
+
+  it('a parent in a SHA-256 repository: the child branches from its 64-hex HEAD', async () => {
+    const repo = path.join(root, 'repo256');
+    execFileSync('git', ['init', '-q', '--object-format=sha256', '-b', 'main', repo]);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'init');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    expect(head).toMatch(/^[0-9a-f]{64}$/);
+    const worktrees = new TaskWorktreeManager({ worktreesRoot: path.join(root, 'worktrees') });
+    expect(await worktrees.resolveHeadBase(repo)).toEqual({ oid: head });
   });
 
   it('depth 1 unchanged: without it the task branches from origin\'s default branch, not the checkout', async () => {
