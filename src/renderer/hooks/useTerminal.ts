@@ -77,7 +77,7 @@ import { createDeadInputWatchdog, describeDeclinedKey, readXtermCompositionState
 import { formatModifiers, modifiersOf, sharedModifierPressTracker } from '../terminal/modifierPressTracker';
 import { createStaleMetaNotice, resolveStaleMetaText } from '../terminal/staleMetaKey';
 import { awaitParseBarrier } from '../terminal/parseBarrier';
-import { afterRevealCatchup } from '../terminal/revealCatchup';
+import { afterRevealCatchup, afterShownToRenderer } from '../terminal/revealCatchup';
 import { STALE_REPLAY_INPUT_MODE_RESETS, STALE_REPLAY_ALIVE_SHELL_RESETS, STALE_REPLAY_DISPLAY_RESETS, staleReplayResetLevel } from '../../shared/terminal/staleReplayModeReset';
 import { installShellPromptModeReset, shellPromptModeResetFor } from '../../shared/terminal/shellPromptModeReset';
 import { holdNewXtermReplies } from '../../shared/terminal/replyParity';
@@ -1153,10 +1153,15 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
   // DOM renderer's cell, which the build is about to replace, so the PTY would
   // get a size the pane never shows. Whatever ends the wait fits and sends.
   const revealHoldRef = useRef<object | null>(null);
-  // Set while a reveal's held output is still draining or parsing (the
-  // visibility effect, revealCatchup.ts): no fit runs meanwhile, since the
-  // held bytes were written for the old width. Its end fits.
+  // Set while a reveal's held output is still draining or parsing, or xterm
+  // has not yet been told the revealed pane is on screen (the visibility
+  // effect, revealCatchup.ts): no fit runs meanwhile, since the held bytes
+  // were written for the old width and a paused renderer keeps the old
+  // canvas. Its end fits.
   const revealCatchupRef = useRef<object | null>(null);
+  // Whether xterm has been told the shown pane is on screen since it was last
+  // hidden: until then a reveal's fit waits for it (the visibility effect).
+  const revealShownRef = useRef(isVisible);
   // Set by the main effect: its container-resize fit (runFit) and a reset of
   // its last-sent cache. The hold's release fits through runFit, so the size
   // it sends is the one cached, and resets the cache first: sends dropped
@@ -5312,9 +5317,17 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       let showAfterUpgrade: ((settled?: boolean, refit?: boolean) => void) | null = null;
       let revealHold: object | null = null;
       let paintOnRelease = false;
-      const catchup = catchupTerm ? {} : null;
+      // A pane coming back from hidden (or first shown after mounting hidden)
+      // fits only once xterm has been told it is on screen: until then its
+      // renderer is paused, and a fit leaves the viewport syncing against the
+      // old canvas (afterShownToRenderer). One xterm already knows is shown
+      // (this effect re-run) has nothing to wait for there.
+      let seen = revealShownRef.current;
+      let parsed = !catchupTerm;
+      const catchup = seen && parsed ? null : {};
       if (catchup) revealCatchupRef.current = catchup;
       let cancelCatchup: (() => void) | null = null;
+      let cancelSeen: (() => void) | null = null;
       // The container-resize fit: it caches what it sends and keeps the #1436
       // order on a shrink. The direct fit only before the main effect has run.
       const fitLikeLayout = (): boolean => {
@@ -5469,47 +5482,39 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         // A fit that kept the width fires no resize to paint on.
         coldFrameRevealRef.current?.paint();
       };
-      // Held output: the fit waits for the catch-up's end AND the frame after
-      // the reveal's first. Until the first frame has rendered, xterm still
-      // takes the pane for hidden (its observer is told in a task after that
-      // frame): a resize then leaves its renderer at the old canvas, and on
-      // fewer rows its viewport sync clamps the scroll to that taller canvas,
-      // rows short of the bottom, and takes it for the user scrolling up. A
-      // fit inside the first frame is not enough: the parse can queue that
-      // sync on the same frame, after this callback. A small backlog is parsed
-      // before the first frame, so the end alone came too early.
-      let revealFramed = false;
-      let secondFrame: number | null = null;
-      let catchupEnded = false;
-      // An engine swap replaces the terminal without re-running this effect
-      // (same ptyId), so the end still clears the flag and fits whichever
-      // terminal the pane has now; otherwise every later fit stays skipped.
+      // The fit waits for both: held output parsed (at the width it was
+      // written for) and xterm told the pane is on screen. An engine swap
+      // replaces the terminal without re-running this effect (same ptyId), so
+      // the end still clears the flag and fits whichever terminal the pane
+      // has now; otherwise every later fit stays skipped.
       const endCatchup = (): void => {
+        if (!seen || !parsed) return;
         if (revealCatchupRef.current !== catchup) return;
         revealCatchupRef.current = null;
         fitAfterReveal();
       };
       const id = requestAnimationFrame(() => {
-        if (catchup) {
-          secondFrame = requestAnimationFrame(() => {
-            secondFrame = null;
-            revealFramed = true;
-            if (catchupEnded) endCatchup();
-          });
-          return;
-        }
+        // Waiting: the end repaints and fits, not this frame.
+        if (catchup) return;
         fitAfterReveal();
       });
-      if (catchup && catchupTerm) {
+      if (!seen) {
+        cancelSeen = afterShownToRenderer(containerRef.current, () => {
+          seen = true;
+          revealShownRef.current = true;
+          endCatchup();
+        });
+      }
+      if (catchupTerm) {
         cancelCatchup = afterRevealCatchup(catchupTerm, () => {
-          catchupEnded = true;
-          if (revealFramed) endCatchup();
+          parsed = true;
+          endCatchup();
         });
       }
       return () => {
         cancelAnimationFrame(id);
-        if (secondFrame !== null) cancelAnimationFrame(secondFrame);
         // Hidden again or unmounted mid-catch-up: no fit for it.
+        cancelSeen?.();
         cancelCatchup?.();
         if (catchup && revealCatchupRef.current === catchup) revealCatchupRef.current = null;
         cancelUpgrade?.();
@@ -5517,6 +5522,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         showAfterUpgrade?.();
       };
     }
+    revealShownRef.current = false;
     // Hidden: keep the WebGL context ("A hidden terminal KEEPS its WebGL
     // context", near the top of this file). The pool evicts it if a visible
     // terminal needs the slot, hidden terminals first (setShown above).

@@ -2,7 +2,7 @@
 // it takes), then xterm's parse barrier, then the fit. Cancelled when the pane
 // is hidden again or unmounted.
 import { describe, expect, it, vi } from 'vitest';
-import { afterRevealCatchup, REVEAL_CATCHUP_MAX_WAIT_MS, type RevealCatchupDeps } from '../revealCatchup';
+import { afterRevealCatchup, afterShownToRenderer, REVEAL_CATCHUP_MAX_WAIT_MS, type RevealCatchupDeps } from '../revealCatchup';
 
 function harness(queuedPerFrame: number[]) {
   const frames: Array<() => void> = [];
@@ -78,5 +78,56 @@ describe('afterRevealCatchup', () => {
     h.release();
     await flush();
     expect(done).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('afterShownToRenderer', () => {
+  function observerHarness() {
+    let cb: IntersectionObserverCallback | null = null;
+    const disconnect = vi.fn();
+    class FakeObserver {
+      constructor(c: IntersectionObserverCallback) { cb = c; }
+      observe() { /* told by the test */ }
+      disconnect() { disconnect(); }
+    }
+    const tell = (isIntersecting: boolean) => cb?.([{ isIntersecting, intersectionRatio: isIntersecting ? 1 : 0 } as IntersectionObserverEntry], {} as IntersectionObserver);
+    const deps = { observer: FakeObserver as unknown as typeof IntersectionObserver, nextFrame: vi.fn(() => 1), cancelFrame: vi.fn() };
+    return { deps, tell, disconnect };
+  }
+
+  it('waits through not-on-screen reports, then runs in a task after the one that says shown', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = observerHarness();
+      const done = vi.fn();
+      afterShownToRenderer({} as Element, done, h.deps);
+      h.tell(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(done).not.toHaveBeenCalled();
+      h.tell(true);
+      // Not inside the notification: the other observers are told in it.
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(h.disconnect).toHaveBeenCalled();
+      expect(h.deps.nextFrame).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never runs once cancelled', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = observerHarness();
+      const done = vi.fn();
+      const cancel = afterShownToRenderer({} as Element, done, h.deps);
+      h.tell(true);
+      cancel();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(done).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
