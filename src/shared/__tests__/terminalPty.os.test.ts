@@ -767,6 +767,17 @@ describe('RustPty output coalescing (pumps while output streams)', () => {
     expect(got).toEqual(['a', 'b', 'k', 'c']);
   });
 
+  it('plain streaming with no input still batches: a read every 1 ms for 100 ms takes far fewer pumps', async () => {
+    const native = streamTransport();
+    const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
+    await step(10); native.readChunk.mockClear();
+    for (let n = 0; n < 100; n++) { native.arrive('x'); await step(1); }
+    await step(10);
+    expect(got.join('')).toBe('x'.repeat(100));
+    // About one delivery per COALESCE_MS (4 ms), not one per read.
+    expect(got.length).toBeLessThanOrEqual(30);
+  });
+
   it('an echo that comes back after stream reads, past COALESCE_MS from the input, is still read at once', async () => {
     const native = streamTransport();
     const pty = spawnTerminalPty('sh', [], {}); const got: string[] = []; pty.onData(text => got.push(text));
