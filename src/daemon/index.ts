@@ -10530,6 +10530,8 @@ async function main(): Promise<void> {
   paneJob.enter();
   // Before the first pane: the setting pane-close.json held at start.
   nativePaneStop.setKeep(paneCloseStopper.keepBackgroundProcesses());
+  // #3776: the process that holds each pane's job past a daemon crash.
+  nativePaneStop.startReaper();
 
   // Cache boot ID early (async) so buildState() never needs to block
   await initBootId();

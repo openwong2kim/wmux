@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { createNativePaneStop, type PaneStopNative } from '../nativePaneStop';
+import { createNativePaneStop, packagedReaperExe, reaperExeCandidates, type PaneStopNative } from '../nativePaneStop';
 
 function fake(overrides: Partial<PaneStopNative> = {}) {
   const native: PaneStopNative = {
@@ -50,9 +50,47 @@ describe('createNativePaneStop', () => {
     expect(logs).toEqual([expect.stringMatching(/^warn .*1 pane job\(s\) could not be disarmed/)]);
   });
 
+  it('starts the pane reaper from the binary it is given', () => {
+    const startPaneReaper = vi.fn(() => ({ pid: 42, brokeAway: true }));
+    const logs: string[] = [];
+    const stop = createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => 'C:\\wmux\\resources\\native-hooks\\wmux-native.exe' });
+    stop.startReaper();
+    expect(startPaneReaper).toHaveBeenCalledWith('C:\\wmux\\resources\\native-hooks\\wmux-native.exe');
+    expect(logs).toEqual([expect.stringMatching(/^info .*pane reaper 42 started/)]);
+  });
+
+  it('a reaper left inside a job that refuses breakaway is a warning', () => {
+    const logs: string[] = [];
+    const native = fake({ startPaneReaper: vi.fn(() => ({ pid: 42, brokeAway: false })) });
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => native, reaperExe: () => 'x.exe' }).startReaper();
+    expect(logs).toEqual([expect.stringMatching(/^warn .*refuses breakaway/)]);
+  });
+
+  it('runs without a reaper when there is no binary, no contract, or the start fails', () => {
+    const startPaneReaper = vi.fn(() => { throw new Error('CreateProcessW error 2'); });
+    const logs: string[] = [];
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => null }).startReaper();
+    expect(startPaneReaper).not.toHaveBeenCalled();
+    expect(logs).toEqual([expect.stringMatching(/^info .*no wmux-native/)]);
+    expect(() => createNativePaneStop({ log: () => undefined, platform: 'win32', load: () => fake(), reaperExe: () => 'x.exe' }).startReaper()).not.toThrow();
+    logs.length = 0;
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => 'x.exe' }).startReaper();
+    expect(logs).toEqual([expect.stringMatching(/^warn .*could not start \(CreateProcessW error 2\)/)]);
+  });
+
+  it('the packaged reaper is wmux-native under resources/native-hooks, found from the daemon bundle too', () => {
+    const resources = path.join('C:', 'wmux', 'resources');
+    const exe = path.join(resources, 'native-hooks', 'wmux-native.exe');
+    expect(reaperExeCandidates(path.join(resources, 'daemon-bundle'), resources)).toEqual([exe, exe]);
+    // The daemon runs as node, where process.resourcesPath may be unset.
+    expect(reaperExeCandidates(path.join(resources, 'daemon-bundle'), undefined)).toEqual([exe]);
+    expect(packagedReaperExe(path.join(__dirname, 'no-such-bundle'), undefined)).toBeNull();
+  });
+
   it('the daemon pushes the setting at start and on change, and disarms where a clean exit is decided', () => {
     const src = fs.readFileSync(path.join(__dirname, '../index.ts'), 'utf8');
     expect(src).toMatch(/paneJob\.enter\(\);[\s\S]{0,200}nativePaneStop\.setKeep\(paneCloseStopper\.keepBackgroundProcesses\(\)\)/);
+    expect(src).toMatch(/nativePaneStop\.setKeep\(paneCloseStopper\.keepBackgroundProcesses\(\)\);[\s\S]{0,120}nativePaneStop\.startReaper\(\);/);
     expect(src).toMatch(/paneCloseStopper\.set\(\{ keepBackgroundProcesses: keep \}\);\s*nativePaneStop\.setKeep\(keep\);/);
     const shutdown = src.slice(src.indexOf('async function shutdown('));
     const disarm = shutdown.indexOf('nativePaneStop.disarm()');
