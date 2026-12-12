@@ -92,6 +92,8 @@ describe('TaskAdoptService.adoptNested (#3021)', () => {
     expect(fs.existsSync(path.join(repo, 'src/c.ts'))).toBe(false);
     expect(git(child, 'rev-parse', 'HEAD')).toBe(childHead);
     expect(git(child, 'status', '--porcelain')).toBe(childStatus);
+    // One checked commit is merged, not the child's own commits.
+    expect(() => git(parent, 'merge-base', '--is-ancestor', childHead, 'HEAD')).toThrow();
   });
 
   it('without a recorded base it measures from the merge base, still leaving the parent\'s own commits out', async () => {
@@ -229,5 +231,57 @@ describe('TaskAdoptService.adoptNested (#3021)', () => {
     const after = git(parent, 'rev-parse', 'HEAD');
     expect(await svc().adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead })).toMatchObject({ ok: false, reason: 'empty' });
     expect(git(parent, 'rev-parse', 'HEAD')).toBe(after);
+  });
+
+  it('a branch rewritten after the child started is refused, so its old commits are not taken in as the child\'s', async () => {
+    const { parent, child, parentHead } = rig();
+    write(child, 'src/new.ts', 'n\n');
+    git(parent, 'reset', '-q', '--hard', 'HEAD~1');
+    const res = await svc().adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead, scope: ['src'] });
+    expect(res).toMatchObject({ ok: false, reason: 'needs_rebase' });
+    expect(fs.existsSync(path.join(parent, 'src/new.ts'))).toBe(false);
+  });
+
+  it('a second adopt of new edits to the same file builds on the first', async () => {
+    const { parent, child, parentHead } = rig();
+    write(child, 'src/a.ts', 'one\n');
+    expect((await svc().adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead })).ok).toBe(true);
+    write(child, 'src/a.ts', 'two\n');
+    const second = await svc().adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead });
+    expect(second).toMatchObject({ ok: true, files: ['src/a.ts'] });
+    expect(fs.readFileSync(path.join(parent, 'src/a.ts'), 'utf8')).toBe('two\n');
+  });
+
+  it('a secret the child committed and later removed never reaches the parent\'s history', async () => {
+    const { parent, child, parentHead } = rig();
+    write(child, '.env', 'API_KEY=sk-live-0123456789abcdef0123456789abcdef\n');
+    git(child, 'add', '.');
+    git(child, 'commit', '-qm', 'oops');
+    git(child, 'rm', '-q', '.env');
+    git(child, 'commit', '-qm', 'remove it');
+    write(child, 'src/ok.ts', 'fine\n');
+    expect(await svc().adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead })).toMatchObject({ ok: true, files: ['src/ok.ts'] });
+    expect(git(parent, 'log', '--full-history', '--format=%H', 'HEAD', '--', '.env')).toBe('');
+  });
+
+  it('stops before merging when a pane started a turn meanwhile', async () => {
+    const { parent, child, parentHead } = rig();
+    write(child, 'src/c.ts', 'c\n');
+    const res = await svc().adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead, beforeMerge: async () => 'another agent is mid-turn' });
+    expect(res).toMatchObject({ ok: false, reason: 'busy', error: 'another agent is mid-turn' });
+    expect(git(parent, 'rev-parse', 'HEAD')).toBe(parentHead);
+  });
+
+  it('says so when undoing a failed merge fails too, instead of claiming nothing changed', async () => {
+    const { parent, child, parentHead } = rig();
+    write(child, 'src/c.ts', 'c\n');
+    const failing: AdoptGit = async (args, cwd, env) => {
+      if (args[0] === 'merge' && args[1] === '--no-ff') return { stdout: '', stderr: 'hook refused', code: 1 };
+      if (args[0] === 'merge' && args[1] === '--abort') return { stdout: '', stderr: 'abort failed', code: 128 };
+      return realGit(args, cwd, env);
+    };
+    const res = await new TaskAdoptService({ git: failing }).adoptNested({ taskId: 'wtask-c', worktreePath: child, parentWorktreePath: parent, parentBranch: 'wtask/parent', baseOid: parentHead });
+    expect(res).toMatchObject({ ok: false, reason: 'error' });
+    if (!res.ok) expect(res.error).toMatch(/may be mid-merge/);
   });
 });

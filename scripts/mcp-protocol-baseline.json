@@ -161,7 +161,7 @@
     },
     "commander": {
       "maxListBytes": 60000,
-      "wireResultSha256": "49ba74548db02d28409b4646e6977fcf7d9814768345b37d29ec544fb297c21d",
+      "wireResultSha256": "e908a5b43483434cd97a51e3a043fe1e26670142e0e2795446b0c605b0eac3a4",
       "instructionSha256": "a6ca1e79b13dc33fb5d4ce6478ed5019a111254511cb3fe38c43ad7c4f9715f2",
       "toolNames": [
         "terminal_read",

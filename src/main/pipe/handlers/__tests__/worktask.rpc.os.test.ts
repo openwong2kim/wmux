@@ -1041,6 +1041,7 @@ describe('task.adopt — a task started by another task', () => {
       title: TASK.title,
       baseOid: 'a'.repeat(40),
       scope: ['src'],
+      beforeMerge: expect.any(Function),
     });
   });
 
@@ -1092,6 +1093,28 @@ describe('task.adopt — a task started by another task', () => {
       expect(h.adoptNested).not.toHaveBeenCalled();
       expect(h.adopt).not.toHaveBeenCalled();
     }
+  });
+
+  it('the re-check before the merge reads the panes again', async () => {
+    let status = 'idle';
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ fleet: () => fleet([{ ptyId: 'pty-2', agentStatus: status }])() }) });
+    await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' });
+    const { beforeMerge } = h.adoptNested.mock.calls[0][0] as { beforeMerge: () => Promise<string | null> };
+    expect(await beforeMerge()).toBeNull();
+    status = 'running';
+    expect(await beforeMerge()).toMatch(/in the middle of a turn/);
+  });
+
+  it('a child whose fan-out record is gone is refused rather than read as unrestricted', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: nestedPorts({ scopeOf: () => null }) });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION' } });
+    expect(h.adoptNested).not.toHaveBeenCalled();
+  });
+
+  it('a workspace another PC started adopts into the main checkout as before', async () => {
+    const h = harness({ nestedAdopt: nestedPorts({ ownerOf: () => 'remote-spawn:pc-1', rowOfWorkspace: () => null }) });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: true, targetRepo: '/repo' });
+    expect(h.adoptNested).not.toHaveBeenCalled();
   });
 
   it('a workspace no task started adopts into the main checkout as before', async () => {
