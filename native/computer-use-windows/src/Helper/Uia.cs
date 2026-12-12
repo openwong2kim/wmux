@@ -409,6 +409,7 @@ internal static unsafe class Uia
     /// </summary>
     public static bool? PageHitReaches(IUIAutomationElement* el, double x, double y)
     {
+        const int MaxChildrenPerLevel = 2000, MaxChildReads = 4000;
         var owned = new List<nint>();
         try
         {
@@ -433,18 +434,23 @@ internal static unsafe class Uia
                 return r.right > r.left && r.bottom > r.top && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
             }
             if (Contains(root) != true) return false;
+            // Every child read across the walk counts against one budget (the
+            // same as HitPathReaches's), so a wide page cannot run the walk
+            // past the request timeout.
+            int reads = 0;
             IReadOnlyList<nint>? Children(nint n)
             {
                 var kids = new List<nint>();
                 var child = RawWalker->GetFirstChildElement((IUIAutomationElement*)n);
-                while (child != null && kids.Count < 2000)
+                while (child != null && kids.Count < MaxChildrenPerLevel && reads < MaxChildReads)
                 {
+                    reads++;
                     owned.Add((nint)child);
                     kids.Add((nint)child);
                     child = RawWalker->GetNextSiblingElement(child);
                 }
                 if (child == null) return kids;
-                // Cut short: the last children, looked at first, are missing.
+                // Cut short: some children were not read.
                 Release((nint)child);
                 return null;
             }

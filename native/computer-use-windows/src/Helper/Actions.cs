@@ -829,6 +829,9 @@ internal static unsafe class Actions
                 // the point: post the click there (below), which leaves the
                 // front and the cursor alone, rather than have main raise the
                 // window for a pattern call, or fail on a fully covered page.
+                // The posted click goes to a whole pixel (BackgroundInput
+                // rounds), so the hit test looks at that same pixel.
+                (x, y) = (Math.Round(x), Math.Round(y));
                 if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart))
                 {
                     throw SayIfCameToFront(e, target, frontBefore);

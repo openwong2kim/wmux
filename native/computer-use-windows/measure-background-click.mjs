@@ -93,6 +93,9 @@ document.getElementById('s').addEventListener('click', () => { n.s++; show(); })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const work = mkdtempSync(join(tmpdir(), 'wmux-measure-'));
 const children = [];
+// Read by fail(), which can run before the helper starts.
+let stderrTail = '';
+let helper = null;
 
 function fail(message) {
   console.error(`measure-background-click: FAILED: ${message}`);
@@ -169,13 +172,12 @@ if (!coverHwnd) fail('the cover window never showed');
 
 // --- the helper ------------------------------------------------------------
 
-let stderrTail = '';
 const lines = [];
 let lineWaiter = null;
 let buffer = '';
 let exited = null;
 const [helperCmd, helperArgs] = launcherCommand([exe]);
-const helper = spawn(helperCmd, helperArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+helper = spawn(helperCmd, helperArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 helper.on('error', (e) => fail(`could not start the helper: ${e.message}`));
 helper.on('exit', (code) => { exited = code; if (lineWaiter) lineWaiter(null); });
 helper.stderr.setEncoding('utf8');
@@ -281,6 +283,13 @@ async function measure(browser, pid, win, coverName) {
     const row = { browser, cover: coverName, element: el.kind, trials: 0, landed: 0, wrong: 0, realInput: 0, frontTaken: 0, frontBack: 0, cursorMoved: 0, paths: {} };
     for (let t = 0; t < trials; t++) {
       const front = await cover('front');
+      if (front !== 'front') {
+        // The trial counts only from a known start: the cover in front, so
+        // "front taken" and "front back" read changes from that state.
+        row.paths['cover not in front; skipped'] = (row.paths['cover not in front; skipped'] ?? 0) + 1;
+        console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: cover not in front (${front}); skipped`);
+        continue;
+      }
       await cover('park', 8, 8);
       await sleep(150);
       if (!snap) {

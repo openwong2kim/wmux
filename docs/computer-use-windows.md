@@ -704,11 +704,15 @@ the user had in front gets it back once the action is done (Core
   process's, its frame is on the target window, its parents reach no shown
   window, and the page's hit test puts the element at the point. That hit
   test (`Uia.PageHitReaches`, Core `Background.HitPathReaches`) walks the
-  raw view down from the outermost document the way Chromium hit-tests
-  boxes: at each level the last child in tree order whose frame holds the
-  point. It answers only when it reaches the element or something inside
-  it; an element above it, a failed read or the node budget (4000) counts
-  as no, and the click answers `element_stale` as before, with the message
+  raw view down from the outermost document, after Chromium's approximate
+  hit test: at each level the one child whose frame holds the point. Tree
+  order is not paint order (z-index can lift an earlier sibling above a
+  later one), so two siblings that both hold the point stop it. It answers
+  only when it reaches the element or something inside it; two siblings
+  at the point, a branch without the element, the pixel the click would
+  use (rounded, as the posted click rounds it) outside the element, a
+  failed read or the read budget (4000 child and frame reads in all)
+  counts as no, and the click answers `element_stale` as before, with the message
   that says why and to ask the user to bring the window up. Other presses
   (`setValue`, a click with modifiers, a right or double click) still
   answer `element_stale` there. Keys still work: they bring the window

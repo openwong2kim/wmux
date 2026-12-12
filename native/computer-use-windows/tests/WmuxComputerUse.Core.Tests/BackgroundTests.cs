@@ -838,14 +838,19 @@ public class BackgroundTests
     }
 
     [Fact]
-    public void ALaterSiblingOverTheElementWins()
+    public void SiblingsThatBothHoldThePointProveNothing()
     {
         // A dialog appended to the page covers the button's point.
-        var page = new Node("doc", true,
+        var later = new Node("doc", true,
             new Node("main", true, new Node("button", true)),
             new Node("dialog", true, new Node("ok", true)));
-        Assert.False(Hit(page, "button"));
-        Assert.True(Hit(page, "ok"));
+        Assert.Null(Hit(later, "button"));
+        Assert.Null(Hit(later, "ok"));
+        // An overlay earlier in tree order may be above by z-index.
+        var earlier = new Node("doc", true,
+            new Node("overlay", true),
+            new Node("main", true, new Node("button", true)));
+        Assert.Null(Hit(earlier, "button"));
     }
 
     [Fact]
@@ -854,6 +859,9 @@ public class BackgroundTests
         // The element's frame does not hold the point (it moved).
         var page = new Node("doc", true, new Node("main", true, new Node("button", false)));
         Assert.False(Hit(page, "button"));
+        // The point falls on another branch.
+        var other = new Node("doc", true, new Node("nav", true), new Node("main", false, new Node("button", false)));
+        Assert.False(Hit(other, "button"));
     }
 
     [Fact]
@@ -863,10 +871,10 @@ public class BackgroundTests
         Assert.Null(Background.HitPathReaches(page, page.Kids[2], n => null, n => n.Contains, (a, b) => ReferenceEquals(a, b)));
         Assert.Null(Background.HitPathReaches(page, page.Kids[2], n => n.Kids, n => n.Name == "button" ? null : n.Contains, (a, b) => ReferenceEquals(a, b)));
         Assert.Null(Background.HitPathReaches(page, page.Kids[2], n => n.Kids, n => n.Contains, (a, b) => a.Name == "button" ? null : ReferenceEquals(a, b)));
-        // Children are looked at last first: the button is the first one seen.
-        Assert.True(Hit(page, "button", maxNodes: 1));
-        var later = new Node("doc", true, new Node("button", true), new Node("a", false), new Node("b", false));
-        Assert.Null(Hit(later, "button", maxNodes: 2));
+        // Three children read and three frames read: six.
+        Assert.True(Hit(page, "button", maxNodes: 6));
+        Assert.Null(Hit(page, "button", maxNodes: 5));
+        Assert.Null(Hit(page, "button", maxNodes: 2));
     }
 
     // Only roles whose default action is a press; a list, tree or data item's

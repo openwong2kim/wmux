@@ -528,16 +528,17 @@ public static class Background
         why != PatternRefusal.Other && refuseForeground && !targetInFront && chromiumWindow && !sentDuringAction;
 
     /// <summary>
-    /// Chromium's own approximate hit test (BrowserAccessibility's
-    /// ApproximateHitTest), over any accessibility tree: from `root` down, at
-    /// each level the last child in tree order whose frame contains the
-    /// point (later siblings are painted above earlier ones, so a dialog or
-    /// overlay appended to the page wins over the button under it). True when
-    /// that path passes through `target`, so a click at the point lands on
-    /// it or inside it; false when the path ends without it; null when a read
-    /// failed or the budget ran out, which proves nothing. `root` must
-    /// contain the point (the caller checks). An overlay placed above by
-    /// z-index alone, earlier in tree order, is not seen, as in Chromium.
+    /// An approximate hit test over any accessibility tree, after Chromium's
+    /// own (BrowserAccessibility's ApproximateHitTest): from `root` down, the
+    /// one child whose frame contains the point. True when that path passes
+    /// through `target`, so a click at the point lands on it or inside it;
+    /// false when no child at some level contains the point; null when it
+    /// cannot tell. Tree order is not paint order (z-index can put an earlier
+    /// sibling above a later one), so two or more children of one node that
+    /// both contain the point prove nothing either way: null. So does a failed
+    /// read, the depth limit or the budget: every child read and every frame
+    /// read counts against `maxNodes`. `root` must contain the point (the
+    /// caller checks).
     /// </summary>
     public static bool? HitPathReaches<T>(T root, T target, Func<T, IReadOnlyList<T>?> children, Func<T, bool?> containsPoint,
         Func<T, T, bool?> same, int maxNodes = 4000, int maxDepth = 64)
@@ -553,20 +554,24 @@ public static class Background
             }
             var kids = children(node);
             if (kids == null) return null;
-            bool found = false;
-            for (int i = kids.Count - 1; i >= 0 && !found; i--)
+            seen += kids.Count;
+            if (seen > maxNodes) return null;
+            T? hit = default;
+            int hits = 0;
+            foreach (var kid in kids)
             {
                 if (++seen > maxNodes) return null;
-                switch (containsPoint(kids[i]))
+                switch (containsPoint(kid))
                 {
                     case null: return null;
                     case true:
-                        node = kids[i];
-                        found = true;
+                        if (++hits > 1) return null;
+                        hit = kid;
                         break;
                 }
             }
-            if (!found) return false;
+            if (hits == 0) return false;
+            node = hit!;
         }
         return null;
     }
