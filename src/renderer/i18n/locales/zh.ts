@@ -5860,6 +5860,7 @@ export const zh = {
   'botsPage.onboarding.install': "安装 Claude Code",
   'botsPage.onboarding.unusable': "已安装 Claude Code，但未能启动。请检查安装后再试一次。",
   'botsPage.onboarding.wslClaude': "在 WSL（{distro}）中找到了 Claude Code，但 Bots 需要 Windows 版本。",
+  'botsPage.onboarding.wslClaudeAndWorkers': "在 WSL（{distro}）中找到了 Claude Code。Bots 还需要在 Windows 上安装它；之后它们的工作者会使用 WSL 中的那个。",
   'botsPage.wslWorkers': "工作者在 WSL（{distro}）中运行，并使用在那里登录的 Claude Code。",
   'botsPage.wslWorkersDefault': "工作者在 WSL 中运行，并使用在那里登录的 Claude Code。",
   'botsPage.engineError.notInstalled': "已停止：这台电脑未安装 Claude Code。",

@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { readReadiness } from '../botsEngine';
-import { wslWorkersDistro } from '../BotsPage';
+import { firstScreenWslLines, wslWorkersDistro } from '../BotsPage';
+import { en } from '../../../i18n/locales/en';
 
 describe('readReadiness: wslClaudeDistro', () => {
   it('kept for not installed, with a valid distro name', () => {
@@ -31,5 +32,19 @@ describe('wslWorkersDistro', () => {
     expect(wslWorkersDistro('win32', 'powershell', 'Ubuntu', ['Ubuntu'])).toBeNull();
     expect(wslWorkersDistro('darwin', 'wsl.exe', 'Ubuntu', ['Ubuntu'])).toBeNull();
     expect(wslWorkersDistro(undefined, 'wsl.exe', 'Ubuntu', ['Ubuntu'])).toBeNull();
+  });
+});
+
+describe('firstScreenWslLines', () => {
+  it('found in WSL and workers in WSL: one combined line, no separate workers line', () => {
+    expect(firstScreenWslLines('Ubuntu', 'Ubuntu')).toEqual({ engine: { key: 'botsPage.onboarding.wslClaudeAndWorkers', distro: 'Ubuntu' }, workers: null });
+    expect(firstScreenWslLines('Ubuntu', '')).toEqual({ engine: { key: 'botsPage.onboarding.wslClaudeAndWorkers', distro: 'Ubuntu' }, workers: null });
+    expect((en as Record<string, string>)['botsPage.onboarding.wslClaudeAndWorkers'])
+      .toBe('Claude Code was found in WSL ({distro}). Bots also need it installed on Windows; their workers will then use the one in WSL.');
+  });
+  it('each line as it is when it shows alone', () => {
+    expect(firstScreenWslLines('Ubuntu', null)).toEqual({ engine: { key: 'botsPage.onboarding.wslClaude', distro: 'Ubuntu' }, workers: null });
+    expect(firstScreenWslLines(undefined, 'Debian')).toEqual({ engine: null, workers: 'Debian' });
+    expect(firstScreenWslLines(undefined, null)).toEqual({ engine: null, workers: null });
   });
 });

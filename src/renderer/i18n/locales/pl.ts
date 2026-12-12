@@ -6683,6 +6683,7 @@ export const pl = {
   'botsPage.onboarding.install': "Zainstaluj Claude Code",
   'botsPage.onboarding.unusable': "Claude Code jest zainstalowany, ale nie uruchomił się. Sprawdź instalację, a potem sprawdź ponownie.",
   'botsPage.onboarding.wslClaude': "Claude Code znaleziono w WSL ({distro}), ale Boty potrzebują wersji dla Windows.",
+  'botsPage.onboarding.wslClaudeAndWorkers': "Claude Code znaleziono w WSL ({distro}). Boty potrzebują go też zainstalowanego w Windows; ich wykonawcy będą wtedy używać tego z WSL.",
   'botsPage.wslWorkers': "Wykonawcy działają w WSL ({distro}) i używają zalogowanego tam Claude Code.",
   'botsPage.wslWorkersDefault': "Wykonawcy działają w WSL i używają zalogowanego tam Claude Code.",
   'botsPage.engineError.notInstalled': "Zatrzymany: Claude Code nie jest zainstalowany na tym komputerze.",
