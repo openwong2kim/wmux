@@ -723,6 +723,75 @@ describe('renderPaneScreen reuse', () => {
     expect([copies(), parses]).toEqual([3, 3]);
   });
 
+  it('replays a resize away and back even when the terminal wrote nothing', async () => {
+    const ring = new RingBuffer(4096);
+    const pane = renderablePane({ ringBuffer: ring, ptyProcess: { cols: 80, rows: 6 } });
+    const read = () => renderPaneScreen(() => pane, generateTextSnapshot, { reuse: true });
+    ring.noteGeometry(80, 6);
+    ring.write(Buffer.from('\x1b[?1049h\x1b[Htop\x1b[6;1Hbottom'));
+    const first = await read();
+    expect(first?.rows).toContain('top');
+
+    // The alternate screen has no scrollback. Growing it again cannot
+    // bring back a row the shorter screen scrolled off.
+    ring.noteGeometry(80, 4);
+    ring.noteGeometry(80, 6);
+    const fresh = await renderPaneScreen(() => pane, req => generateTextSnapshot(req));
+    expect(fresh?.rows).toContain('bottom');
+    expect(fresh?.rows).not.toContain('top');
+    expect(fresh?.mark).toBe(first?.mark);
+    const resized = await read();
+    expect(resized).toEqual(fresh);
+    expect(await read()).toBe(resized);
+  });
+
+  it('does not reuse the old frame after the ring was cleared at the same byte count', async () => {
+    const ring = new RingBuffer(4096);
+    ring.write(Buffer.from('prompt'));
+    const pane = renderablePane({ ringBuffer: ring });
+    const read = () => renderPaneScreen(() => pane, generateTextSnapshot, { reuse: true });
+    const before = await read();
+    expect(before?.rows).toContain('prompt');
+    ring.clear();
+    const after = await read();
+    expect(after?.mark).toBe(before?.mark);
+    expect(after?.rows).not.toContain('prompt');
+  });
+
+  it('discards a frame cleared mid-parse even when reuse is off', async () => {
+    const ring = new RingBuffer(4096);
+    ring.write(Buffer.from('prompt'));
+    const pane = renderablePane({ ringBuffer: ring });
+    const pending = renderPaneScreen(() => pane, async () => ({ ok: true, rows: [{ text: 'prompt' }] }));
+    ring.clear();
+    expect(await pending).toBeNull();
+  });
+
+  it('does not join a parse from before a resize round trip or let it replace the new frame', async () => {
+    const ring = new RingBuffer(4096);
+    const pane = renderablePane({ ringBuffer: ring });
+    ring.noteGeometry(80, 24);
+    ring.write(Buffer.from('prompt'));
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let parses = 0;
+    const snapshot = async () => {
+      const n = ++parses;
+      if (n === 1) await held;
+      return { ok: true as const, rows: [{ text: `frame ${n}` }] };
+    };
+    const read = () => renderPaneScreen(() => pane, snapshot, { reuse: true });
+    const pending = read();
+    ring.noteGeometry(80, 16);
+    ring.noteGeometry(80, 24);
+    const next = read();
+    release();
+    expect(await pending).toBeNull();
+    expect((await next)?.rows).toEqual(['frame 2']);
+    expect(await read()).toBe(await next);
+    expect(parses).toBe(2);
+  });
+
   it('parses every time for a caller that does not opt in (a fresh snapshot closure per call)', async () => {
     const { pane, copies } = countingPane();
     for (let i = 0; i < 3; i++) await renderPaneScreen(() => pane, async () => ({ ok: true as const, rows: [{ text: 'x' }] }));

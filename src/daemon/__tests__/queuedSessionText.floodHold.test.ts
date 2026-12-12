@@ -61,6 +61,16 @@ describe('display reads while a pane floods', () => {
     expect(tailReadCounters().fleet.reads).toBe(2);
   });
 
+  it('does not hold a Fleet preview from before a ring clear during a flood', async () => {
+    const s = session();
+    const first = flood(s);
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 0, 'fleet'))).toBe(`frame ${first}`);
+    clock += 100;
+    s.ringBuffer.clear();
+    const next = flood(s);
+    expect(firstRow(await queuedTextTail(table(s), 'pane', 0, 'fleet'))).toBe(`frame ${next}`);
+  });
+
   it('parse once per FLOOD_REFRESH_MS under a steady flood instead of once per poll', async () => {
     const s = session();
     const polls = Math.ceil(FLOOD_REFRESH_MS / 750) + 1; // Fleet polls every 750 ms; the last lands past the window
@@ -108,7 +118,7 @@ describe('holdWhileFlooding', () => {
     const s = session();
     flood(s);
     const keptAt = clock;
-    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}:main`;
+    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}:main:${s.ringBuffer.clearGeneration}`;
     // Nothing written since the kept read: parse (it is a cache hit anyway).
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(false);
     clock += 750;
@@ -128,7 +138,7 @@ describe('holdWhileFlooding', () => {
     const s = session();
     flood(s);
     const keptAt = clock;
-    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}:main`;
+    const keptFence = `${s.ringBuffer.totalBytesWritten}:80x24:${identityTag(s.bridge.outputModes)}:main:${s.ringBuffer.clearGeneration}`;
     clock += 100;
     flood(s);
     expect(holdWhileFlooding(s, keptFence, keptAt, clock)).toBe(true);
