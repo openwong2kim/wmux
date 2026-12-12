@@ -3174,6 +3174,13 @@ no empty reply row or reserved gap under the latest prompt.
   workspace". The `wtask: ` prefix is dropped on screen only. Nesting trusts the task
   record and the fan-out lineage stamp, never the name. Task rows are not
   reorder sources or targets and carry no Ctrl+N hint.
+  A task that a task started (#3021, once fan-out may go deeper than one
+  level) nests under that task's row by the same grammar, one guide further
+  in: `task row › pane row › tasks`, then the task's own trailing group. Each
+  count, `need you` and fold rule above covers every task further down, so a
+  folded group shows a task waiting two levels below it, and the whole tree
+  takes its top-level workspace's slot in the Attention order. At one level
+  nothing here changes.
 - **Provenance:** a task row carries a muted fan-out glyph whose tooltip reads
   `Fanned out by <owner> · <you (GUI) | orchestrator | calling pane> · <time>`.
   In the sidebar the tree itself says who asked (the task sits under the

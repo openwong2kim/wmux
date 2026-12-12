@@ -1,6 +1,6 @@
 // #1481 — fan-out nesting, rollup, default expansion and "finished".
 import { describe, expect, it, vi } from 'vitest';
-import { buildSidebarTree, closedPaneFoldKey, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, splitTasksByPane, taskRollup, withTimeout, ORPHAN_GROUP_KEY } from '../sidebarTree';
+import { buildSidebarTree, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, splitTasksByPane, taskRollup, withTimeout, ORPHAN_GROUP_KEY } from '../sidebarTree';
 import type { FanoutOrigin } from '../../../../shared/fanoutOrigin';
 import type { WorkTask } from '../../../../shared/workTask';
 import type { TaskLink } from '../../../utils/fanoutProvenance';
@@ -237,5 +237,38 @@ describe('withTimeout', () => {
   });
   it('passes a settled value through', async () => {
     await expect(withTimeout(Promise.resolve(3), 1000)).resolves.toBe(3);
+  });
+});
+
+describe('buildSidebarTree — tasks a task started (#3021)', () => {
+  const by = (ownerId: string): TaskLink => ({ ownerId, detached: false });
+
+  it('at depth 1 no task holds tasks', () => {
+    const tree = buildSidebarTree(rows('w', 't1', 't2'), links({ t1: by('w'), t2: by('w') }));
+    expect(tree.top.map((n) => n.id)).toEqual(['w']);
+    expect(tree.taskChildren.size).toBe(0);
+  });
+
+  it('nests each level under the task that started it, whatever order the list is in', () => {
+    const tree = buildSidebarTree(rows('c', 'w', 'b', 'a'), links({ a: by('w'), b: by('a'), c: by('b') }));
+    expect(tree.top.map((n) => n.id)).toEqual(['w']);
+    expect(tree.top[0].taskIds).toEqual(['a']);
+    expect(tree.taskChildren.get('a')).toEqual(['b']);
+    expect(tree.taskChildren.get('b')).toEqual(['c']);
+    expect(descendantTaskIds(tree.taskChildren, ['a'])).toEqual(['b', 'c']);
+  });
+
+  it('a loop of owners stands its first task alone instead of losing the rows', () => {
+    const tree = buildSidebarTree(rows('w', 'a', 'b'), links({ a: by('b'), b: by('a') }));
+    const shown = [...tree.top.map((n) => n.id), ...[...tree.taskChildren.values()].flat()];
+    expect(shown.sort()).toEqual(['a', 'b', 'w']);
+    expect(descendantTaskIds(tree.taskChildren, tree.top.map((n) => n.id)).length).toBeLessThanOrEqual(2);
+  });
+
+  it('a task whose owner is gone keeps its own tasks under it in the orphan group', () => {
+    const tree = buildSidebarTree(rows('a', 'b'), links({ a: by('gone'), b: by('a') }), new Set(['a', 'b']));
+    expect(tree.orphanTaskIds).toEqual(['a']);
+    expect(tree.taskChildren.get('a')).toEqual(['b']);
+    expect(tree.top).toEqual([]);
   });
 });

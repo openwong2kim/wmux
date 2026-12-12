@@ -1,10 +1,11 @@
 // Adapted from MonoCode (hardbeat920/monocode@6bd432ca, src/app/shell/Sidebar.tsx), MIT License, Copyright (c) 2026 Nick
-import { Fragment, useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { Fragment, useState, useCallback, useMemo, useRef, useEffect, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
 import { selectWorkspaceGroupIds, selectWorkspaceIdName } from '../../stores/selectors/workspaceProjections';
 import { useGlanceBoardOrder } from './useGlanceBoardOrder';
-import { buildSidebarTree, ORPHAN_GROUP_KEY, type SidebarTreeNode } from './sidebarTree';
+import { buildSidebarTree, descendantTaskIds, ORPHAN_GROUP_KEY, type SidebarTreeNode } from './sidebarTree';
+import { TaskChildrenContext } from './taskChildrenContext';
 import { selectBotTaskOwners, withoutBotTasks } from './botTasks';
 import { partitionWorkspaceSettle, workspaceSettleGroupOf } from './workspaceSettleGroups';
 import WorkspaceSettleGroup from './WorkspaceSettleGroup';
@@ -156,12 +157,23 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
   // task (see useGlanceBoardOrder).
   const nestedOwnerOf = useCallback((id: string) => {
     const liveIds = new Set(workspaces.map((w) => w.id));
-    const link = resolveTaskLink(missionByPaneGroup[id], fanoutLineage[id], fanoutSpawnOwner[id]);
-    if (!link || link.detached) return undefined;
-    // A task whose owner is gone renders in the "From closed workspace"
-    // group, so it takes no top-level slot either (it lifts no owner).
-    if (!link.ownerId || link.ownerId === id || !liveIds.has(link.ownerId)) return ORPHAN_GROUP_KEY;
-    return link.ownerId;
+    const linkOf = (at: string) => resolveTaskLink(missionByPaneGroup[at], fanoutLineage[at], fanoutSpawnOwner[at]);
+    const first = linkOf(id);
+    if (!first || first.detached) return undefined;
+    // Walk up to the row the whole tree hangs under (#3021): a task a task
+    // started goes where its top-level workspace goes. A task whose owner is
+    // gone renders in the "From closed workspace" group, so it takes no
+    // top-level slot either (it lifts no owner), and neither do its tasks.
+    const seen = new Set<string>([id]);
+    let at = id;
+    for (;;) {
+      const link = linkOf(at);
+      if (!link || link.detached) return at;
+      if (!link.ownerId || link.ownerId === at || !liveIds.has(link.ownerId)) return ORPHAN_GROUP_KEY;
+      if (seen.has(link.ownerId)) return at;
+      seen.add(link.ownerId);
+      at = link.ownerId;
+    }
   }, [workspaces, missionByPaneGroup, fanoutLineage, fanoutSpawnOwner]);
   // Snoozed and settled rows leave the main list for the two groups at its
   // foot BEFORE the glance-board order, so they take no slot there. Pinned
@@ -405,26 +417,71 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
     return () => observer.disconnect();
   }, [treeEl]);
 
-  const renderTask = useCallback((id: string) => (
-    <WorkspaceItem
-      workspaceId={id}
-      isActive={id === shownActiveId}
-      isMultiview={shownGridIds.includes(id)}
-      multiviewGroup={multiviewGroupById.get(id)}
-      index={workspaces.findIndex((w) => w.id === id)}
-      shortcutNumber={workspaceShortcutNumber(numbered.findIndex((w) => w.id === id), numbered.length)}
-      onSelect={setActiveWorkspace}
-      onCtrlSelect={handleCtrlSelect}
-      onRename={renameWorkspace}
-      onClose={handleClose}
-      onArchive={handleArchive}
-      onCopyInfo={handleCopySessionInfo}
-      onDuplicate={duplicateWorkspace}
-      onReorder={reorderWorkspace}
-      taskRow
-      tabStop={id === tabStopId}
-    />
-  ), [tabStopId, shownActiveId, shownGridIds, multiviewGroupById, workspaces, numbered, setActiveWorkspace, handleCtrlSelect, renameWorkspace, handleClose, handleArchive, handleCopySessionInfo, duplicateWorkspace, reorderWorkspace]);
+  // Every task row that holds tasks of its own (#3021), across every part
+  // of the list. Empty at depth 1, where each task row renders as before.
+  const taskChildren = useMemo(() => {
+    const all = new Map<string, readonly string[]>();
+    for (const tree of [trees.pinned, ...trees.groups.map((g) => g.tree), trees.rest, settleTrees.snoozed, settleTrees.settled]) {
+      for (const [id, kids] of tree.taskChildren) all.set(id, kids);
+    }
+    return all;
+  }, [trees, settleTrees]);
+
+  // A task row, and under it the tasks it started (#3021), each one level
+  // further in, filed by the pane that asked as the first level is.
+  const renderTaskAt = useMemo(() => {
+    const byLevel = new Map<number, (id: string) => ReactNode>();
+    const at = (level: number): ((id: string) => ReactNode) => {
+      const cached = byLevel.get(level);
+      if (cached) return cached;
+      const render = (id: string): ReactNode => {
+        const kids = taskChildren.get(id);
+        const row = (
+          <WorkspaceItem
+            workspaceId={id}
+            isActive={id === shownActiveId}
+            isMultiview={shownGridIds.includes(id)}
+            multiviewGroup={multiviewGroupById.get(id)}
+            index={workspaces.findIndex((w) => w.id === id)}
+            shortcutNumber={workspaceShortcutNumber(numbered.findIndex((w) => w.id === id), numbered.length)}
+            onSelect={setActiveWorkspace}
+            onCtrlSelect={handleCtrlSelect}
+            onRename={renameWorkspace}
+            onClose={handleClose}
+            onArchive={handleArchive}
+            onCopyInfo={handleCopySessionInfo}
+            onDuplicate={duplicateWorkspace}
+            onReorder={reorderWorkspace}
+            taskRow
+            taskLevel={level}
+            tabStop={id === tabStopId}
+            nestedTaskIds={kids}
+            renderTask={kids ? at(level + 1) : undefined}
+            onCloseTask={kids ? handleClose : undefined}
+          />
+        );
+        if (!kids) return row;
+        return (
+          <>
+            {row}
+            <ClosedPaneTaskGroup
+              ownerId={id}
+              ownerName={workspaceById.get(id)?.name ?? ''}
+              taskIds={kids}
+              ownerActive={id === activeWorkspaceId}
+              renderTask={at(level + 1)}
+              onCloseWorkspace={handleClose}
+            />
+          </>
+        );
+      };
+      byLevel.set(level, render);
+      return render;
+    };
+    return at;
+  }, [taskChildren, workspaceById, activeWorkspaceId, tabStopId, shownActiveId, shownGridIds, multiviewGroupById, workspaces, numbered, setActiveWorkspace, handleCtrlSelect, renameWorkspace, handleClose, handleArchive, handleCopySessionInfo, duplicateWorkspace, reorderWorkspace]);
+  const renderTask = renderTaskAt(2);
+
 
   // One top-level node: a task row whose owner is filtered out, or a
   // workspace row with its nested tasks. `hideOrderHint` rows (the Snoozed /
@@ -639,6 +696,7 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
           onBlur={onTreeBlur}
           data-sidebar-tree
         >
+        <TaskChildrenContext.Provider value={taskChildren}>
         {trees.pinned.top.map((node) => renderNode(node, trees.pinned.taskIds))}
         {/* #3069 — the user's groups. An empty group is drawn (it was just
             made, or is waiting for rows) unless a filter is narrowing the
@@ -651,7 +709,7 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
             count={groupTree.top.length}
             // A filter shows what it found: a folded group opens while it narrows.
             forceOpen={narrowed}
-            containsActive={!!shownActiveId && groupTree.top.some((n) => n.id === shownActiveId || n.taskIds.includes(shownActiveId))}
+            containsActive={!!shownActiveId && groupTree.top.some((n) => n.id === shownActiveId || n.taskIds.includes(shownActiveId) || descendantTaskIds(taskChildren, n.taskIds).includes(shownActiveId))}
           >
             {groupTree.top.map((node) => renderNode(node, groupTree.taskIds, true))}
           </WorkspaceGroupSection>
@@ -689,6 +747,7 @@ export default function Sidebar({ chrome = 'full' }: { chrome?: 'full' | 'sheet'
             {settleTrees[kind].top.map((node) => renderNode(node, settleTrees[kind].taskIds, true))}
           </WorkspaceSettleGroup>
         ))}
+        </TaskChildrenContext.Provider>
         </div>
 
         {/* Agents started outside wmux whose folder no workspace holds
