@@ -1,7 +1,7 @@
 // Whether Claude Code is installed in WSL, for the Bots not-installed copy.
 
 import { describe, expect, it, vi } from 'vitest';
-import { wslClaudeDistro, type WslClaudeProbeDeps } from '../wslClaudeProbe';
+import { cachedProbe, wslClaudeDistro, type WslClaudeProbeDeps } from '../wslClaudeProbe';
 
 const deps = (over: Partial<WslClaudeProbeDeps> = {}): WslClaudeProbeDeps => ({
   platform: 'win32',
@@ -40,5 +40,32 @@ describe('wslClaudeDistro', () => {
     expect(await wslClaudeDistro(deps({ chosenDistro: () => '-d evil', findClaude }))).toBeNull();
     expect(findClaude).not.toHaveBeenCalled();
     expect(await wslClaudeDistro(deps({ findClaude: async () => 'a b/../c' }))).toBeNull();
+  });
+});
+
+describe('cachedProbe', () => {
+  it('reuses one answer within the TTL, and asks again after it or for another distro', async () => {
+    let t = 0;
+    const probe = vi.fn(async (d: string | null) => d ?? 'Ubuntu');
+    const cached = cachedProbe(probe, () => t, 60_000);
+    expect(await cached(null)).toBe('Ubuntu');
+    t = 59_000;
+    expect(await cached(null)).toBe('Ubuntu');
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(await cached('Debian')).toBe('Debian');
+    expect(probe).toHaveBeenCalledTimes(2);
+    t = 200_000;
+    await cached('Debian');
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+  it('callers while one probe runs share it', async () => {
+    let release!: (v: string | null) => void;
+    const probe = vi.fn(() => new Promise<string | null>((r) => { release = r; }));
+    const cached = cachedProbe(probe, () => 0);
+    const a = cached(null);
+    const b = cached(null);
+    release('Ubuntu');
+    expect(await Promise.all([a, b])).toEqual(['Ubuntu', 'Ubuntu']);
+    expect(probe).toHaveBeenCalledTimes(1);
   });
 });

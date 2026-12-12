@@ -52,11 +52,34 @@ function findClaudeInWsl(distro: string | null): Promise<string | null> {
   });
 }
 
+/** How long one WSL answer is reused. Readiness is asked on every window
+ *  focus and every few seconds while a sign-in is open, and each probe can
+ *  start the WSL VM. */
+export const WSL_CLAUDE_PROBE_TTL_MS = 60_000;
+
+/** One answer per distro choice for `ttlMs`, shared by callers meanwhile. Pure
+ *  apart from `now`. */
+export function cachedProbe(
+  probe: (chosen: string | null) => Promise<string | null>,
+  now: () => number = Date.now,
+  ttlMs: number = WSL_CLAUDE_PROBE_TTL_MS,
+): (chosen: string | null) => Promise<string | null> {
+  let last: { chosen: string | null; at: number; answer: Promise<string | null> } | null = null;
+  return (chosen) => {
+    if (last && last.chosen === chosen && now() - last.at < ttlMs) return last.answer;
+    const answer = probe(chosen);
+    last = { chosen, at: now(), answer };
+    return answer;
+  };
+}
+
+const liveProbe = cachedProbe((chosen) => wslClaudeDistro({
+  platform: process.platform,
+  chosenDistro: () => chosen,
+  findClaude: findClaudeInWsl,
+}));
+
 /** The live probe for this process. */
 export function probeWslClaude(): Promise<string | null> {
-  return wslClaudeDistro({
-    platform: process.platform,
-    chosenDistro: getDefaultWslDistro,
-    findClaude: findClaudeInWsl,
-  });
+  return liveProbe(getDefaultWslDistro());
 }
