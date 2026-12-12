@@ -110,7 +110,7 @@ import { git as runGit } from '../../git/git';
 import type { DaemonClient } from '../../DaemonClient';
 import { hostCwdForPane, type DaemonRpc } from '../../pty/wslCallerCwd';
 import type { FanOutRequest, FanOutService, FanOutTaskResult } from '../../worktask/FanOutService';
-import { getFanOutGuards, launchedAuditTask, lineageDepth, promptDigest, refreshDormantTaskWorkspaces, type FanOutGuards } from '../../worktask/fanoutGuards';
+import { getFanOutGuards, fanoutDepthVerdict, launchedAuditTask, promptDigest, refreshDormantTaskWorkspaces, type FanOutGuards } from '../../worktask/fanoutGuards';
 import { effectiveFanoutDepth, loadFanoutRequireApproval, loadFanoutTasksPerCall, loadFanoutWorkerPermissionMode } from '../../worktask/fanoutWorkerPolicy';
 import { callerPaneRunsBypass, inheritWorkerMode, type FanoutWorkerModeSource } from '../../worktask/fanoutInheritedMode';
 import { workerLaunchFlags, type FanoutWorkerPermissionMode } from '../../../shared/workerLaunch';
@@ -1356,16 +1356,10 @@ export function registerFanOutRpc(
      *  root and its own stored write scope. */
     let nested: { root: string; files: string[] } | null = null;
     try {
-      const guards = guardsOf();
-      const fanoutOwner = guards.fanoutOwnerOf(callerWorkspaceId);
-      const stored = fanoutOwner === null ? null : guards.lineageFieldsOf(callerWorkspaceId);
-      const depth = fanoutOwner === null ? 0 : Math.max(lineageDepth((ws) => guards.fanoutOwnerOf(ws), callerWorkspaceId), stored?.depth ?? 0);
-      const currentDepth = (deps.fanoutDepth ?? effectiveFanoutDepth)();
-      const allowedDepth = stored?.maxDepth !== undefined ? Math.min(stored.maxDepth, currentDepth) : currentDepth;
-      if (fanoutOwner !== null && depth < allowedDepth) {
-        nested = { root: stored?.root ?? guards.lineageRootOf(callerWorkspaceId), files: stored?.files ?? [] };
-      }
-      if (fanoutOwner !== null && depth >= allowedDepth) {
+      const verdict = fanoutDepthVerdict(guardsOf(), callerWorkspaceId, (deps.fanoutDepth ?? effectiveFanoutDepth)());
+      if (verdict.kind === 'nested') nested = { root: verdict.root, files: verdict.files };
+      if (verdict.kind === 'refused') {
+        const { owner: fanoutOwner, depth, allowed: allowedDepth } = verdict;
         depthRefusal = deny(
           'NOT_AUTHORIZED',
           (allowedDepth === 1

@@ -17,6 +17,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join, isAbsolute, normalize, dirname, parse } from 'node:path';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { getFanOutGuards, isNestedFanoutTask } from '../../worktask/fanoutGuards';
 import { git } from '../../git/git';
 import { localSpelling, resolveAccessiblePath } from './fs.handler';
 import { scanRepos } from '../../git/scanRepos';
@@ -493,6 +495,26 @@ function patchPathsSafe(patch: string): boolean {
 }
 
 // diff:applyHunks 구현.
+/**
+ * A task another fan-out task started (#3021) is not applied from here: its
+ * work belongs on the branch of the task that started it, and applying here
+ * would write it into the main checkout. null for any other task, or when
+ * the task has no ledger row. A lineage store that cannot be read refuses.
+ */
+export function nestedApplyRefusal(
+  taskId: string | undefined,
+  rowOf: (taskId: string) => { ownerWorkspaceId: string; dispatch?: { depth?: number } } | null = (id) => getTaskLedger().get(id),
+  ownerOf: (workspaceId: string) => string | null = (ws) => getFanOutGuards().fanoutOwnerOf(ws),
+): DiffApplyResult | null {
+  if (!taskId) return null;
+  try {
+    if (!isNestedFanoutTask(rowOf(taskId), ownerOf)) return null;
+  } catch (err) {
+    return { ok: false, error: `Could not check whether this task was started by another task (${(err as Error).message}).`, code: 'apply' };
+  }
+  return { ok: false, error: 'This task was started by another fan-out task, so its changes are not applied here while fan-out tasks are held to one level.', code: 'apply' };
+}
+
 async function applyHunks(req: DiffApplyRequest, worktreePath: string): Promise<DiffApplyResult> {
   const targetRepoPath = await resolveTargetRepo(worktreePath);
   if (!targetRepoPath) {
@@ -862,6 +884,8 @@ export function registerDiffHandlers(): () => void {
         if (!r || !r.snapshot || !Array.isArray(r.selections)) {
           return { ok: false, error: 'Malformed applyHunks request.', code: 'apply' };
         }
+        const nested = nestedApplyRefusal(r.taskId);
+        if (nested) return nested;
         return applyHunks(r, safeWt);
       },
     ),

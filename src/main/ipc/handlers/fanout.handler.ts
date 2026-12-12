@@ -29,7 +29,8 @@ function asOrchRole(raw: unknown): string {
   return cleaned && (ORCH_ROLES as readonly string[]).includes(cleaned) ? cleaned : '';
 }
 import type { FanOutRequest, FanOutResult, FanOutService } from '../../worktask/FanOutService';
-import { getFanOutGuards, launchedAuditTask, promptDigest } from '../../worktask/fanoutGuards';
+import { fanoutDepthVerdict, getFanOutGuards, launchedAuditTask, promptDigest, type FanOutGuards } from '../../worktask/fanoutGuards';
+import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
 import {
   loadFanoutDepth,
   loadFanoutHourlyTaskCap,
@@ -420,7 +421,32 @@ function inspectFolder(p: string): string {
   }
 }
 
+/**
+ * Why a fan-out started from the dialog in `workspaceId` is refused by its
+ * place in a tree (#3021), or null. The same depth rule as task.fanout.start:
+ * a fan-out task may start one only while its depth is below the limit, and
+ * a lineage store that cannot be read refuses.
+ */
+export function guiFanOutDepthRefusal(
+  workspaceId: string,
+  guards: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf' | 'lineageRootOf'> = getFanOutGuards(),
+  current: number = effectiveFanoutDepth(),
+): string | null {
+  if (!workspaceId) return null;
+  try {
+    const verdict = fanoutDepthVerdict(guards, workspaceId, current);
+    if (verdict.kind !== 'refused') return null;
+    return verdict.allowed === 1
+      ? 'This workspace is a fan-out task. A fan-out task cannot start a fan-out of its own yet: start it from the workspace that started this task.'
+      : `This workspace is a fan-out task ${verdict.depth} levels deep, and fan-out may go ${verdict.allowed} levels deep (Settings › Roles & fan-out): start it from a workspace higher up.`;
+  } catch (err) {
+    return `The fan-out could not check whether this workspace is itself a fan-out task (${(err as Error).message}).`;
+  }
+}
+
 async function runGuiFanOut(service: FanOutService, req: FanOutRequest): Promise<FanOutResult> {
+  const depthRefusal = guiFanOutDepthRefusal(req.verifiedWorkspaceId);
+  if (depthRefusal) return { ok: false, error: depthRefusal, tasks: [] };
   const guards = getFanOutGuards();
   const workerMode = loadFanoutWorkerPermissionMode();
   const base = {
