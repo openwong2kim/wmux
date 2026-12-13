@@ -267,5 +267,14 @@ describe('the task variant (a fan-out task\'s own tasks, #3021)', () => {
     await own.get('task_close')?.({ task_id: 'wtask-1', keepFolder: true });
     expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', ownTasks: true, senderPtyId: 'pty-mine' }, TASK_CLOSE_RPC_TIMEOUT_MS);
   });
+
+  it('a caller that is not a fan-out task reads that no one was asked, not that an approval was declined', async () => {
+    mockSendRpc.mockResolvedValue({ ok: false, reason: 'not-a-task', error: { code: 'NOT_AUTHORIZED', message: 'task_close here is for a fan-out task\'s own tasks' } });
+    for (const name of ['task_adopt', 'task_close']) {
+      const res = await own.get(name)?.({ task_id: 'wtask-1' });
+      expect(res?.content[0].text).toMatch(/^REFUSED \(not-a-task\):.*Next step: no one was asked; this workspace is not a fan-out task/s);
+      expect(res?.content[0].text).not.toMatch(/declined|expired/);
+    }
+  });
 });
 

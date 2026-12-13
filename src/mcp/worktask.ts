@@ -62,6 +62,7 @@ const ADOPT_REFUSAL: RefusalCopy = {
     empty: 'the task produced no changes; read its mission channel before closing it',
     secret: 'the task added a secret file or key; remove it from the task branch (or add it to .gitignore), then adopt again',
     scope: 'the task changed files outside the scope it was started with; have it revert those, then adopt again',
+    'not-a-task': 'no one was asked; this workspace is not a fan-out task, so its tasks are adopted by the orchestrator or in the diff view',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_adopt again',
 };
@@ -71,6 +72,7 @@ const CLOSE_REFUSAL: RefusalCopy = {
   next: {
     unpushed: 'the branch has commits nobody has pushed; harvest with task_pr or task_adopt first',
     unmerged: 'the task has commits not on your branch yet; task_adopt it first',
+    'not-a-task': 'no one was asked; this workspace is not a fan-out task, so its tasks are closed by the orchestrator or from the sidebar',
     dirty: 'the worktree has uncommitted changes; harvest them with task_adopt first',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_close again',

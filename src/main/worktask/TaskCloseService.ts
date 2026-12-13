@@ -26,7 +26,7 @@ import { promisify } from 'node:util';
 import type { TaskWorktreeManager } from './TaskWorktreeManager';
 import { noteWorkTaskClosed } from '../deck/taskLedgerHost';
 import { getExecEnv } from '../../shared/execEnv';
-import { ADOPT_LOG_ARGS, lastAdoptedSnapshot } from './TaskAdoptService';
+import { measureTaskWork } from './TaskAdoptService';
 
 const execFileAsync = promisify(execFile);
 
@@ -231,7 +231,7 @@ export class TaskCloseService {
 
     // A nested task's work goes to the task that started it, not to a remote.
     if (input.mergedInto) {
-      const merged = await this.adoptedInto(input.worktreePath, input.mergedInto, taskId);
+      const merged = await this.nestedWorkOnBranch(input.worktreePath, input.mergedInto, taskId);
       if (merged === null) {
         return { ok: false, taskId, reason: 'error', error: `close: it could not be read whether this task's work is on ${input.mergedInto}, so nothing was removed.` };
       }
@@ -273,17 +273,36 @@ export class TaskCloseService {
     }
     const stopped: { ids: string[] | null } = { ids: null };
     const stopPanesIn = this.stopPanesIn;
+    // A nested task's agent may commit until its panes stop: checked again
+    // after they did, before anything is removed.
+    const mergedInto = input.mergedInto;
+    let unmergedAfterStop = false;
     const removed = await this.worktrees.removeWorktree(
       input.repoRoot,
       input.repoHash,
       input.worktreePath,
-      stopPanesIn
+      stopPanesIn || mergedInto
         ? async (worktreePath) => {
-          const ids = await stopPanesIn(worktreePath);
-          stopped.ids = Array.isArray(ids) ? ids : null;
+          if (stopPanesIn) {
+            const ids = await stopPanesIn(worktreePath);
+            stopped.ids = Array.isArray(ids) ? ids : null;
+          }
+          if (mergedInto && (await this.nestedWorkOnBranch(worktreePath, mergedInto, taskId)) !== true) {
+            unmergedAfterStop = true;
+            throw new Error(`this task has committed work that is not on ${mergedInto} yet`);
+          }
         }
         : undefined,
     );
+    if (!removed.ok && unmergedAfterStop) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'unmerged',
+        error: `close: this task committed work that is not on ${mergedInto} yet while it was being closed — adopt the task (task_adopt) first, then close again.`,
+        preservedWorktree: input.worktreePath,
+      };
+    }
     if (!removed.ok) {
       if (removed.preserved) {
         // dirty 보존 — close 보류(태스크 open 유지, §1 계약).
@@ -413,25 +432,20 @@ export class TaskCloseService {
     }
   }
 
-  /** Whether the worktree's committed work is on `branch`, or null when that
-   *  cannot be read. An adopt merges a snapshot commit of the task's work, not
-   *  its own commits (TaskAdoptService.adoptNested), so: the HEAD has the
-   *  content of the newest snapshot merged for this task there, or, never
-   *  adopted, no commit of its own beyond that branch. */
-  private async adoptedInto(worktreePath: string, branch: string, taskId: string): Promise<boolean | null> {
-    const run = (args: string[]) => execFileAsync('git', args, { cwd: worktreePath, timeout: 15000, env: getExecEnv(), windowsHide: true });
-    try {
-      const { stdout } = await run(['log', ...ADOPT_LOG_ARGS, `refs/heads/${branch}`]);
-      const snapshot = lastAdoptedSnapshot(stdout, taskId);
-      if (!snapshot) {
-        const ahead = await run(['rev-list', '--count', `refs/heads/${branch}..HEAD`]);
-        return parseInt(ahead.stdout.trim(), 10) === 0;
-      }
-      // Exit 0: the same tree; exit 1 (thrown): it changed since the adopt.
-      return await run(['diff', '--quiet', snapshot, 'HEAD']).then(() => true, (err: { code?: unknown }) => (err.code === 1 ? false : null));
-    } catch {
-      return null;
-    }
+  /** Whether a nested task's committed work is on `branch`, or null when that
+   *  cannot be read: true exactly when task.adopt would find nothing to bring
+   *  (measureTaskWork, its own rule), so a close and an adopt never both
+   *  refuse. Uncommitted work is the removal's dirty check. */
+  async nestedWorkOnBranch(worktreePath: string, branch: string, taskId: string): Promise<boolean | null> {
+    const git = (args: string[]) => execFileAsync('git', args, { cwd: worktreePath, timeout: 15000, env: getExecEnv(), windowsHide: true })
+      .then((r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }), (err: { code?: unknown; stdout?: string; stderr?: string }) => ({ code: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout ?? '', stderr: err.stderr ?? String(err) }));
+    const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    const branchHead = (await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])).stdout.trim();
+    const tree = (await git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
+    if (!head || !branchHead || !tree) return null;
+    const measured = await measureTaskWork(git, branchHead, head, tree, taskId);
+    if ('error' in measured) return measured.error === 'no-base' ? false : null;
+    return measured.unadopted.length === 0;
   }
 
   private async aheadOfUpstream(

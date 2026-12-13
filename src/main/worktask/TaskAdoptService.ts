@@ -247,6 +247,38 @@ export function lastAdoptedSnapshot(log: string, taskId: string): string {
   return '';
 }
 
+/** What a task's work brings to a branch, measured the way task.adopt does:
+ *  from what the two share (or the task's newest snapshot adopted there), the
+ *  files the work changed, and of those the ones the branch does not have as
+ *  the work has them. `unadopted` empty = nothing to adopt: task.adopt
+ *  answers `empty`, and a nested task.close takes the work as on the branch.
+ *  `work` is a commit holding `tree`; `git` runs in a repository holding both. */
+export async function measureTaskWork(
+  git: (args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string }>,
+  branchHead: string,
+  work: string,
+  tree: string,
+  taskId: string,
+): Promise<{ base: string; files: string[]; unadopted: string[] } | { error: 'no-base' | 'git'; message: string }> {
+  let base = (await git(['merge-base', branchHead, work])).stdout.trim();
+  if (!base) return { error: 'no-base', message: 'no common commit' };
+  // An earlier adopt of this task already brought its work up to that point:
+  // measure from there, so the next edits build on it.
+  const log = await git(['log', ...ADOPT_LOG_ARGS, branchHead]);
+  const prior = log.code === 0 ? lastAdoptedSnapshot(log.stdout, taskId) : '';
+  if (prior && prior !== base && (await git(['merge-base', '--is-ancestor', base, prior])).code === 0) base = prior;
+  const names = await git(['diff', '--name-only', '--no-renames', '-z', base, tree]);
+  if (names.code !== 0) return { error: 'git', message: `git diff failed: ${names.stderr.trim()}` };
+  const files = names.stdout.split('\0').filter((l) => l.length > 0);
+  if (files.length === 0) return { base, files, unadopted: [] };
+  // Compared without a pathspec, so a large change set never meets an argv
+  // length limit.
+  const differs = await git(['diff', '--name-only', '--no-renames', '-z', branchHead, tree]);
+  if (differs.code !== 0) return { error: 'git', message: `git diff failed: ${differs.stderr.trim()}` };
+  const changed = new Set(differs.stdout.split('\0').filter((l) => l.length > 0));
+  return { base, files, unadopted: files.filter((f) => changed.has(f)) };
+}
+
 export class TaskAdoptService {
   private readonly git: AdoptGit;
   private readonly writePatch: (patch: string) => string;
@@ -429,36 +461,14 @@ export class TaskAdoptService {
         error: `the branch in ${targetRepo} was rewritten after this task started from it, so its work cannot be told apart from the old commits; rebase the task onto that branch, then adopt again`,
       };
     }
-    // What the parent's HEAD and the child's work share: the parent's commits,
-    // and any the child took in from it, are never counted as the child's.
-    let base = (await this.git(['merge-base', parentHead, snapshot], targetRepo)).stdout.trim();
-    if (!base) {
-      return {
-        ok: false,
-        taskId,
-        reason: 'needs_rebase',
-        error: `the task and the branch in ${targetRepo} share no common commit, so its work cannot be merged there`,
-      };
+    const measured = await measureTaskWork((args) => this.git(args, targetRepo), parentHead, snapshot, treeOid, taskId);
+    if ('error' in measured) {
+      return measured.error === 'no-base'
+        ? { ok: false, taskId, reason: 'needs_rebase', error: `the task and the branch in ${targetRepo} share no common commit, so its work cannot be merged there` }
+        : { ok: false, taskId, reason: 'error', error: measured.message };
     }
-    // An earlier adopt of this task already brought its work up to that
-    // point: measure from there, so the next edits build on it.
-    const prior = await this.lastAdopted(targetRepo, parentHead, taskId);
-    if (prior && prior !== base && (await isAncestor(base, prior))) base = prior;
-
-    // ── What the child changed, checked against its scope and for secrets ─
-    const names = await this.git(['diff', '--name-only', '--no-renames', '-z', base, treeOid], targetRepo);
-    if (names.code !== 0) return { ok: false, taskId, reason: 'error', error: `git diff failed: ${names.stderr.trim()}` };
-    const files = names.stdout.split('\0').filter((l) => l.length > 0);
-    // Nothing to bring when the parent already has every changed file as the
-    // child has it. (Compared without a pathspec, so a large change set never
-    // meets an argv length limit.)
-    let same = files.length === 0;
-    if (!same) {
-      const differs = await this.git(['diff', '--name-only', '--no-renames', '-z', parentHead, treeOid], targetRepo);
-      if (differs.code !== 0) return { ok: false, taskId, reason: 'error', error: `git diff failed: ${differs.stderr.trim()}` };
-      const changed = new Set(differs.stdout.split('\0').filter((l) => l.length > 0));
-      same = !files.some((f) => changed.has(f));
-    }
+    const { base, files } = measured;
+    const same = measured.unadopted.length === 0;
     if (same) {
       return { ok: false, taskId, reason: 'empty', error: 'this task has no changes the branch it would be merged onto does not already have, so there is nothing to adopt' };
     }
@@ -538,11 +548,6 @@ export class TaskAdoptService {
 
   /** The second parent of the latest adopt merge of `taskId` on the
    *  branch's first-parent line (its subject ends with the task id), or ''. */
-  private async lastAdopted(repo: string, head: string, taskId: string): Promise<string> {
-    const log = await this.git(['log', ...ADOPT_LOG_ARGS, head], repo);
-    return log.code === 0 ? lastAdoptedSnapshot(log.stdout, taskId) : '';
-  }
-
   private async applyInto(
     taskId: string,
     worktreePath: string,

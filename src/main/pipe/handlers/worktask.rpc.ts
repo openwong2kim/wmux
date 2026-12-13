@@ -72,6 +72,8 @@ import type { TaskPrService } from '../../worktask/TaskPrService';
 import type { TaskAdoptService } from '../../worktask/TaskAdoptService';
 import type { TaskGateRunner } from '../../worktask/TaskGateRunner';
 import { defaultNestedParentPorts, resolveNestedParent, type NestedParentPorts } from '../../worktask/nestedParent';
+import { REMOTE_SPAWN_LINEAGE_PREFIX } from '../../../shared/a2aSpawn';
+import { EXECUTE_SEND_MAIN_TIMEOUT_MS } from '../../../shared/executeApprovalBounds';
 
 const execFileAsync = promisify(execFile);
 
@@ -121,10 +123,11 @@ export const TASK_GIT_LOG_DEFAULT = 20;
  *  commit subject, so a crafted message cannot break the parse. */
 const LOG_SEP = '\u001f';
 
-/** How long the detached approval hop may hang before the call is answered as
- *  denied. Matches the fan-out gate; the renderer dialog auto-denies sooner
- *  (30 s), so this only bounds a bridge that never answers at all. */
-export const TASK_APPROVAL_TIMEOUT_MS = 45_000;
+/** How long main waits for the user's answer to a task prompt. The prompt
+ *  decides first: 30 s once on screen, and never past
+ *  EXECUTE_APPROVAL_HARD_CAP_MS from when it was queued (the renderer's
+ *  requestTaskApproval), so this only bounds a bridge that never answers. */
+export const TASK_APPROVAL_TIMEOUT_MS = EXECUTE_SEND_MAIN_TIMEOUT_MS;
 
 /** The destructive half of this surface — the two methods that raise a prompt.
  *  `action` is what the dialog names, so it uses the user-facing vocabulary
@@ -395,6 +398,23 @@ async function nestedAdoptPlan(
 function ownTasksCall(params: Record<string, unknown>): boolean {
   return params['ownTasks'] === true;
 }
+
+/** Whether `workspaceId` is a fan-out task of this PC while tasks may nest
+ *  (resolveNestedParent's own test, without needing its parent's branch). */
+function isFanoutTaskWorkspace(ports: Pick<NestedParentPorts, 'enabled' | 'ownerOf'>, workspaceId: string): boolean {
+  if (!ports.enabled()) return false;
+  try {
+    const owner = ports.ownerOf(workspaceId);
+    return owner !== null && !owner.startsWith(REMOTE_SPAWN_LINEAGE_PREFIX);
+  } catch {
+    return false;
+  }
+}
+
+/** The refusal of an ownTasks call from a workspace that is not a fan-out
+ *  task, with its own `reason` so the tool's hint fits it (no prompt was
+ *  asked, so nothing was declined). */
+const notATask = (action: string) => ({ ...deny('NOT_AUTHORIZED', OWN_TASKS_ONLY(action)), reason: 'not-a-task' as const });
 
 const OWN_TASKS_ONLY = (action: string): string =>
   `task_${action} here is for a fan-out task's own tasks, and this workspace is not a fan-out task (or tasks may not nest at the current fan-out depth): the orchestrator, or the diff view, does it`;
@@ -840,7 +860,7 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     const nested = await nestedAdoptPlan(deps, owned.workspaceId, task.id, ctx?.commanderWorkspace ? '' : typeof params['senderPtyId'] === 'string' ? params['senderPtyId'].trim() : '');
     // The task variant of the tool (a fan-out task's own tasks): never the
     // main checkout.
-    if (!nested && ownTasksCall(params)) return deny('NOT_AUTHORIZED', OWN_TASKS_ONLY('adopt'));
+    if (!nested && ownTasksCall(params)) return notATask('adopt');
     if (nested) {
       if ('code' in nested) return deny(nested.code, nested.message);
       return deps.adopt.adoptNested({
@@ -877,8 +897,11 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     const { task, workspaceId } = owned;
     const keepFolder = (params as { keepFolder?: unknown }).keepFolder === true;
     // A fan-out task closing a task it started: that task never pushes, so
-    // its commits must be on the caller's branch instead (task.adopt).
-    const parent = await resolveNestedParent({ ...defaultNestedParentPorts, ...deps.nestedAdopt }, {
+    // its commits must be on the caller's branch instead (task.adopt). A
+    // close that keeps the folder checks nothing and removes nothing, so it
+    // needs no live branch of the caller: only that the caller is a task.
+    const ports = { ...defaultNestedParentPorts, ...deps.nestedAdopt };
+    const parent = keepFolder ? null : await resolveNestedParent(ports, {
       parentWorkspaceId: workspaceId,
       childTaskId: task.id,
       action: 'close',
@@ -887,7 +910,22 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
       fileExists: deps.fileExists,
     });
     if (parent && 'code' in parent) return deny(parent.code, parent.message);
-    if (!parent && ownTasksCall(params)) return deny('NOT_AUTHORIZED', OWN_TASKS_ONLY('close'));
+    if (ownTasksCall(params) && !(keepFolder ? isFanoutTaskWorkspace(ports, workspaceId) : parent)) {
+      return notATask('close');
+    }
+    // A close that would be refused for work not on the caller's branch is
+    // refused before anyone is asked.
+    if (parent && task.worktreePath && fileExists(task.worktreePath)) {
+      const onBranch = await deps.close.nestedWorkOnBranch(task.worktreePath, parent.parentBranch, task.id);
+      if (onBranch === false) {
+        return {
+          ok: false as const,
+          taskId: task.id,
+          reason: 'unmerged' as const,
+          error: `close: this task has committed work that is not on ${parent.parentBranch} yet — adopt the task (task_adopt) first, then close again.`,
+        };
+      }
+    }
 
     // Asked BEFORE the ordering contract starts, so a denial leaves the task
     // exactly as it was — TaskCloseService's first step is the unpushed check,
