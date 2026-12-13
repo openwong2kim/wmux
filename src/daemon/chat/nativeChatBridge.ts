@@ -5,7 +5,7 @@ import { agentAliveVerdict } from '../canonicalAgent';
 import { isBrainPty } from '../../shared/constants';
 import type { AgentStatus } from '../../shared/types';
 import type { ChatSkillCatalog } from '../../shared/transcript/chatSkills';
-import type { TerminalLaunchAgent } from '../../shared/transcript/terminalChat';
+import { isTerminalLaunchAgent, type TerminalLaunchAgent } from '../../shared/transcript/terminalChat';
 import type { ChatInterruptResult, ChatSendResult, ClaudeRewindResult, TranscriptPage, TranscriptStatus } from '../../shared/transcript/turnEvents';
 import type { AgentLaunchOptions } from '../web/agentLaunch';
 import { buildAgentLaunch } from '../web/agentLaunch';
@@ -529,7 +529,7 @@ export function createChatBridge<P extends ChatPane>(deps: NativeChatBridgeDeps<
     const cached = installedCache.get(key);
     if (cached && cached.until > now()) return cached.agents;
     const agents = deps.installedAgents(env).then(
-      options => options.map(option => option.agent).filter((agent): agent is TerminalLaunchAgent => agent === 'claude' || agent === 'codex'),
+      options => options.map(option => option.agent).filter(isTerminalLaunchAgent),
       () => [] as TerminalLaunchAgent[]);
     if (installedCache.size >= 16) installedCache.clear();
     installedCache.set(key, { until: now() + 5000, agents });
