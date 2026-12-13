@@ -4,6 +4,7 @@
 import { parseTerminalPrompt } from '../../daemon/approvals/terminalPromptParse';
 import { screenReaderKeyRow } from '../../daemon/approvals/screenReaderKeyRow';
 import { readFolderTrustScreen } from '../../daemon/approvals/approvalKeystrokes';
+import { trustPattern } from '../../shared/screenRules/trustPrompt';
 
 export interface ScreenApproval {
   text: string;
@@ -20,7 +21,7 @@ export function claudeScreenApproval(rows: readonly string[]): ScreenApproval | 
   // Unnumbered Yes/No choices, `No, exit` first. A narrow pane wraps the
   // question, so its fixed start is also the text: a resize is no new dialog.
   const trust = 'Quick safety check:';
-  if (choiceDialog(rows, /^Quick safety check:/, /^Enter to confirm · Esc to cancel$/)) return { text: trust, message: 'Project trust prompt' };
+  if (choiceDialog(rows, trustPattern('claude.screen.question'), trustPattern('claude.screen.footer'))) return { text: trust, message: 'Project trust prompt' };
   // Claude Code's screen-reader layout ends every dialog with a key row and
   // draws no cursor (screenReaderKeyRow). Its trust dialog is read like the
   // input guard reads it; any other dialog there owns the keys too, whether
@@ -104,8 +105,7 @@ function choiceDialog(rows: readonly string[], question: RegExp, footer: RegExp,
 }
 
 export function agyScreenApproval(rows: readonly string[]): ScreenApproval | null {
-  const text = choiceDialog(rows, /^Do\s+you\s+trust\s+the\s+contents\s+of\s+this\s+project\?$/,
-    /^(?:↑\/↓|↑↓)\s+Navigate\s*[·•]\s*enter\s+Confirm$/i);
+  const text = choiceDialog(rows, trustPattern('agy.screen.question'), trustPattern('agy.screen.footer'));
   return text ? { text, message: 'Project trust prompt' } : null;
 }
 
@@ -144,8 +144,7 @@ function piSelectorRows(rows: readonly string[]): string[] {
 
 /** Pi 1.4.0 project-trust selector (live capture): one `→` choice, then a key footer. */
 export function piScreenApproval(rows: readonly string[]): ScreenApproval | null {
-  const text = choiceDialog(piSelectorRows(rows), /^Trust project folder\?$/,
-    /^↑↓ navigate\s+enter select\s+escape\/ctrl\+c cancel$/, PI_TRUST_CHOICES);
+  const text = choiceDialog(piSelectorRows(rows), trustPattern('pi.screen.question'), trustPattern('pi.screen.footer'), PI_TRUST_CHOICES);
   return text ? { text, message: 'Project trust prompt' } : null;
 }
 
@@ -183,7 +182,7 @@ export function codexScreenApproval(rows: readonly string[]): ScreenApproval | n
   if (text) return { text, message: 'Approval requested' };
   // The question row's fixed start is the text: its wrap changes with the width.
   const trust = 'Trust this folder?';
-  return choiceDialog(rows, /^Trust this folder\?(?:$| Codex\b)/, /^enter continue · esc back$/, CODEX_TRUST_CHOICES)
+  return choiceDialog(rows, trustPattern('codex.screen.question'), trustPattern('codex.screen.footer'), CODEX_TRUST_CHOICES)
     ? { text: trust, message: 'Directory trust prompt' } : null;
 }
 

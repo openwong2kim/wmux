@@ -19,6 +19,7 @@ import {
   SCAN_TAIL_GATE, type LineScanHandle,
 } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
+import { trustPattern } from '../../shared/screenRules/trustPrompt';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -286,7 +287,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // footer, so the gate is closed and no line pattern reads it; its choices
     // are unnumbered (`❯ No, exit`). Read from the grid once process identity
     // has seeded the profile: the question, then the key footer, its last row.
-    approvalReady: { question: /Is\s*this\s*a\s*project\s*you\s*created\s*or\s*one\s*you\s*trust\?/, end: /Enter\s*to\s*confirm\s*·\s*Esc\s*to\s*cancel/, shared: true },
+    approvalReady: { question: trustPattern('claude.ready.question'), end: trustPattern('claude.ready.end'), shared: true },
     // \s* — Claude Code TUI는 배너 "Claude Code"를 셀 단위 커서 이동으로 그려,
     // ANSI strip 후 "Claude"와 "Code" 사이 공백이 사라진 "ClaudeCode"가 된다.
     // 공백을 선택적으로 둬야 daemon mode에서도 gate가 매칭된다(핵심 race 원인).
@@ -431,7 +432,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // codex-0.162.1-trust-120x40.json) draws the trust screen in the alternate
     // screen with CUP only, no CR/LF, so no line pattern below sees it. Read
     // from the grid once process identity has seeded the profile.
-    approvalReady: { question: /Trust\s*this\s*folder\?\s*Codex\s*can/, end: /enter\s*continue\s*·\s*esc\s*back/, shared: true },
+    approvalReady: { question: trustPattern('codex.ready.question'), end: trustPattern('codex.ready.end'), shared: true },
     // The trust-prompt phrase is part of the gate because on a first boot in
     // an untrusted directory Codex shows it BEFORE the "OpenAI Codex" banner
     // — with the banner-only gate the trust pattern below could never fire.
@@ -471,14 +472,14 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // Startup trust prompt. Line continues with explanatory text after
       // the question mark ("Working with untrusted contents comes with
       // higher risk..."), so only the start is anchored.
-      { regex: /^\s*Do you trust the contents of this directory\?/,     status: 'awaiting_input', message: 'Directory trust prompt' },
+      { regex: trustPattern('codex.line.contents'),     status: 'awaiting_input', message: 'Directory trust prompt' },
       // codex-cli 0.157's wording ("Folder access" / "Trust this folder?" /
       // "› 1. Trust and continue"): the question has its own row. 0.162.1
       // goes on with the explanation on the same row ("Trust this folder?
       // Codex can read, …", a narrow pane may wrap after `Codex`). Only that
       // sentence: Kimi Code CLI asks the bare question too, and this must
       // claim no more of it than before.
-      { regex: /^\s*Trust\s*this\s*folder\?(?:\s*Codex(?:\s*can|\s*$)|\s*$)/, status: 'awaiting_input', message: 'Directory trust prompt' },
+      { regex: trustPattern('codex.line.folder'), status: 'awaiting_input', message: 'Directory trust prompt' },
     ],
   },
 
@@ -525,7 +526,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     approvalReady: {
       question: /Allow\s*execution\s*of:|Apply\s*this\s*change\?/,
       end: /Waiting\s*for\s*user\s*confirmation\.\.\.(?!\s*\()/,
-      also: [{ question: /Do[\s│]*you[\s│]*trust[\s│]*this[\s│]*folder\?/, end: /3\.[\s│]*Don/ }],
+      also: [{ question: trustPattern('qwen.ready.question'), end: trustPattern('qwen.ready.end') }],
     },
     gate: /Qwen\s*Code\s*\(v\d|Qwen - /,
     chrome: isQwenChrome,
@@ -569,8 +570,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // box puts its border between the question's words.
     approvalScreen: folderTrustScreenApproval,
     approvalReady: {
-      question: /Do[\s│]*you[\s│]*trust[\s│]*the[\s│]*files[\s│]*in[\s│]*this[\s│]*folder\?/,
-      end: /3\.[\s│]*Don/,
+      question: trustPattern('gemini.ready.question'),
+      end: trustPattern('gemini.ready.end'),
     },
     patterns: [
       { regex: /^gemini>\s*$/,                   status: 'waiting',   message: 'Waiting for input' },
@@ -597,7 +598,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     chrome: isAntigravityChrome,
     completeChromeRow: true,
     patterns: [
-      { regex: /^\s*Do\s*you\s*trust\s*the\s*contents\s*of\s*this\s*project\?/, status: 'awaiting_input', message: 'Project trust prompt' },
+      { regex: trustPattern('agy.line.question'), status: 'awaiting_input', message: 'Project trust prompt' },
       { regex: /^\s*esc\s*to\s*cancel/,                                        status: 'running',        message: 'Working' },
       { regex: /^\s*\?\s*for\s*shortcuts/,                                     status: 'waiting',        message: 'Ready for input' },
       // A request refused for quota. Error forms only: the model picker shows
@@ -652,7 +653,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     approvalScreen: piScreenApproval,
     // The question, then the key footer that is the selector's last row (a
     // narrow pane wraps `cancel`).
-    approvalReady: { question: /Trust\s*project\s*folder\?/, end: /escape\/ctrl\+c\s*cancel/ },
+    approvalReady: { question: trustPattern('pi.ready.question'), end: trustPattern('pi.ready.end') },
     gate: /π - /,
     chrome: isPiChrome,
     patterns: [],
@@ -1174,9 +1175,9 @@ function isCodexChrome(line: string): boolean {
   if (SOURCE_LINE_RE.test(stripped)) return false;
   const v = visibleChrome(stripped);
   return /^>_\s*OpenAI\s*Codex\b/.test(v)
-    || /^Do\s*you\s*trust\s*the\s*contents\s*of\s*this\s*directory\?/.test(v)
+    || trustPattern('codex.chrome.contents').test(v)
     // 0.162.1 explains on the same row; the bare question is also Kimi's.
-    || /^Trust\s*this\s*folder\?(?:\s*Codex(?:\s*can|$)|$)/.test(v);
+    || trustPattern('codex.chrome.folder').test(v);
 }
 
 /**
