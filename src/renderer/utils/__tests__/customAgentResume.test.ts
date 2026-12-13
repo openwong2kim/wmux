@@ -12,7 +12,9 @@ function deps(over: Partial<CustomAgentResumeDeps> = {}) {
     readAgents: vi.fn(async () => ({ agents: [tern], extensions: ext })),
     askApproval: vi.fn(async () => 'approved' as const),
     create: vi.fn(async () => { order.push('create'); return { id: 'pty-new', cwd: '/w' }; }),
-    addTab: vi.fn(() => { order.push('addTab'); }),
+    addTab: vi.fn(() => { order.push('addTab'); return true; }),
+    disposeNew: vi.fn(() => { order.push('disposeNew'); }),
+    waitForAgent: vi.fn(async () => { order.push('waitForAgent'); return true; }),
     closeShell: vi.fn(() => { order.push('closeShell'); }),
     ...over,
   };
@@ -22,13 +24,33 @@ function deps(over: Partial<CustomAgentResumeDeps> = {}) {
 const offer = { stem: 'tern', workspaceId: 'ws-1', cwd: '/w' };
 
 describe('resumeCustomAgent', () => {
-  it('creates the picker line with its definition, then adds the tab, and only then closes the shell', async () => {
+  it('creates the picker line with its definition, adds the tab, and closes the shell only once the agent runs there', async () => {
     const { d, order } = deps();
-    expect(await resumeCustomAgent(offer, d)).toEqual({ ok: true, ptyId: 'pty-new' });
+    expect(await resumeCustomAgent(offer, d)).toEqual({ ok: true, ptyId: 'pty-new', shellClosed: true });
     expect(d.create).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'ws-1', cwd: '/w', initialCommand: 'tern chat --resume', customAgent: tern, customAgentResume: true,
     }));
-    expect(order).toEqual(['create', 'addTab', 'closeShell']);
+    expect(d.waitForAgent).toHaveBeenCalledWith('pty-new', 'tern');
+    expect(order).toEqual(['create', 'addTab', 'waitForAgent', 'closeShell']);
+  });
+
+  it('keeps the shell when the agent is never seen in the new tab (its line refused when typed)', async () => {
+    const { d } = deps({ waitForAgent: vi.fn(async () => false) });
+    expect(await resumeCustomAgent(offer, d)).toEqual({ ok: true, ptyId: 'pty-new', shellClosed: false });
+    expect(d.closeShell).not.toHaveBeenCalled();
+  });
+
+  it('a tab that was not taken (the pane went meanwhile) ends the new pty and keeps the shell', async () => {
+    const { d, order } = deps({ addTab: vi.fn(() => false) });
+    expect(await resumeCustomAgent(offer, d)).toMatchObject({ ok: false, reason: 'failed' });
+    expect(order).toEqual(['create', 'disposeNew']);
+    expect(d.closeShell).not.toHaveBeenCalled();
+  });
+
+  it('a WSL pane\'s resume starts in the same distro (its shell and the live pane)', async () => {
+    const { d } = deps();
+    await resumeCustomAgent({ ...offer, shell: 'wsl.exe', wslFrom: 'pty-1' }, d);
+    expect(d.create).toHaveBeenCalledWith(expect.objectContaining({ shell: 'wsl.exe', wslFrom: 'pty-1' }));
   });
 
   it('a refused, cancelled or failed create leaves the shell as it was', async () => {

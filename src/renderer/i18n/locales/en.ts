@@ -4281,7 +4281,7 @@ export const en = {
   'settings.customAgentsProcessNames': 'Process names',
   'settings.customAgentsProcessNamesDesc': 'What wmux looks for to tell the agent is running. Defaults to the command\'s name.',
   'settings.customAgentsPicker': 'Session picker flag',
-  'settings.customAgentsPickerDesc': 'The flag that opens the agent\'s own list of past sessions, such as --resume. After a restart, a pane that ran it offers to open that list. Empty: no resume. Changing this asks you to allow the agent again.',
+  'settings.customAgentsPickerDesc': 'The flag that opens the agent\'s own list of past sessions, such as --resume. After a restart, a pane that ran it offers to open that list, when "Show in the agent pickers" is on too. Empty: no resume. Changing this asks you to allow the agent again.',
   'settings.customAgentsIssue.process-invalid': '"{process}" is not a program name. Use a name without folders.',
   'settings.customAgentsIssue.process-count': 'Process names must be a list of at most {max} program names.',
   'settings.customAgentsIssue.process-known': '"{process}" is an agent wmux already knows by that process.',

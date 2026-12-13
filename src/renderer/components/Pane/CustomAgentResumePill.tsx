@@ -12,6 +12,34 @@ import { customAgentPickerAvailable } from '../../../shared/customAgents';
 import { resumeCustomAgent } from '../../utils/customAgentResume';
 import { withPaneShellThen } from '../../utils/paneShell';
 import { withWorkspaceProfile, type PtyCreateOptions } from '../../utils/ptyCreateOptions';
+import { isWslShellPath } from '../../../shared/wslDistro';
+import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
+
+/** How long a resume waits to see its agent in the new tab before it keeps
+ *  the recovered shell beside it instead of closing it. */
+const AGENT_SEEN_WAIT_MS = 30_000;
+const AGENT_SEEN_POLL_MS = 1_000;
+
+/** Whether `stem` runs in `ptyId` (the daemon's process tracker), until it
+ *  does, the pty is gone from the list, or the wait runs out. */
+async function waitForCustomAgent(ptyId: string, stem: string): Promise<boolean> {
+  const until = Date.now() + AGENT_SEEN_WAIT_MS;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, AGENT_SEEN_POLL_MS));
+    const rows = await window.electronAPI.pty.list().catch(() => null);
+    if (!rows) continue;
+    const row = rows.find((r) => r.id === ptyId);
+    if (!row) return false;
+    if (row.customAgentLive === stem) return true;
+  }
+  return false;
+}
+
+/** Whether some tab of the workspace holds `ptyId`. */
+function tabHolds(workspaceId: string, ptyId: string): boolean {
+  const ws = useStore.getState().workspaces.find((w) => w.id === workspaceId);
+  return !!ws && getWorkspaceLeafPanes(ws).some((leaf) => leaf.surfaces.some((s) => s.ptyId === ptyId));
+}
 
 interface Props {
   paneId: string;
@@ -19,9 +47,11 @@ interface Props {
   surfaceId: string;
   ptyId: string;
   cwd?: string;
+  /** The recovered tab's shell, so the new tab runs in the same one. */
+  shell?: string;
 }
 
-export function CustomAgentResumePill({ paneId, workspaceId, surfaceId, ptyId, cwd }: Props) {
+export function CustomAgentResumePill({ paneId, workspaceId, surfaceId, ptyId, cwd, shell }: Props) {
   const t = useT();
   const hint = useStore((s) => s.resumeCustomHintByPtyId[ptyId]);
   const live = useStore((s) => s.agentAliveByPtyId[ptyId] === true || s.commandRunningByPtyId[ptyId] === true);
@@ -41,12 +71,28 @@ export function CustomAgentResumePill({ paneId, workspaceId, surfaceId, ptyId, c
     setBusy(true);
     const state = useStore.getState();
     const profile = state.workspaces.find((w) => w.id === workspaceId)?.profile;
-    const result = await resumeCustomAgent({ stem: hint.stem, workspaceId, ...(cwd ? { cwd } : {}) }, {
+    const offer = {
+      stem: hint.stem,
+      workspaceId,
+      ...(cwd ? { cwd } : {}),
+      // A WSL pane's new tab starts in the same distro, as the same user
+      // (main reads both off the live pane). Any other tab takes the
+      // workspace's shell, as a new tab does.
+      ...(shell && isWslShellPath(shell) ? { shell, wslFrom: ptyId } : {}),
+    };
+    const result = await resumeCustomAgent(offer, {
       readAgents: async () => window.electronAPI?.fanout?.getCustomAgents?.(),
       askApproval: async (stem) => window.electronAPI?.fanout?.askCustomAgentApproval?.(stem),
-      create: (options: PtyCreateOptions) => withPaneShellThen(options, profile, state.defaultShell,
-        (shellOptions) => window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, profile)) as Promise<{ id: string; cwd?: string }>),
-      addTab: (newPtyId, name, newCwd) => useStore.getState().addSurface(paneId, newPtyId, name, newCwd, workspaceId),
+      create: (options: PtyCreateOptions) => withPaneShellThen(options, profile, state.defaultShell, async (shellOptions) => {
+        const made = await (window.electronAPI.pty.create(withWorkspaceProfile(shellOptions, profile)) as Promise<{ id: string; cwd?: string }>);
+        return { ...made, ...(shellOptions.shell ? { shell: shellOptions.shell } : {}) };
+      }),
+      addTab: (newPtyId, newShell, newCwd) => {
+        useStore.getState().addSurface(paneId, newPtyId, newShell, newCwd, workspaceId);
+        return tabHolds(workspaceId, newPtyId);
+      },
+      disposeNew: (newPtyId) => window.electronAPI.pty.dispose(newPtyId),
+      waitForAgent: waitForCustomAgent,
       closeShell: () => {
         window.electronAPI.pty.dispose(ptyId);
         useStore.getState().closeSurface(paneId, surfaceId, workspaceId);

@@ -9,7 +9,9 @@ import { customAgentLaunchLine, findCustomAgent, type CustomAgent, type CustomAg
 import type { PtyCreateOptions } from './ptyCreateOptions';
 
 export type CustomAgentResumeResult =
-  | { ok: true; ptyId: string }
+  /** `shellClosed` false: the agent was not seen in the new tab in time, so
+   *  the recovered shell is kept beside it. */
+  | { ok: true; ptyId: string; shellClosed: boolean }
   | { ok: false; reason: 'unavailable' | 'cancelled' | 'failed'; error?: string };
 
 /** What the resume needs from the app; the real one by default (injected in tests). */
@@ -18,9 +20,14 @@ export interface CustomAgentResumeDeps {
   readAgents(): Promise<{ agents?: CustomAgent[]; extensions?: Record<string, CustomAgentExtension> } | undefined>;
   askApproval(stem: string): Promise<'approved' | 'needs-approval' | null | undefined>;
   /** Create the pane's new pty; throws when main refuses it. */
-  create(options: PtyCreateOptions): Promise<{ id: string; cwd?: string }>;
-  /** Show the created pty as a new tab of the pane. */
-  addTab(ptyId: string, name: string, cwd: string): void;
+  create(options: PtyCreateOptions): Promise<{ id: string; cwd?: string; shell?: string }>;
+  /** Show the created pty as a new tab of the pane; false when the pane is gone. */
+  addTab(ptyId: string, shell: string, cwd: string): boolean;
+  /** End a created pty no tab took. */
+  disposeNew(ptyId: string): void;
+  /** Resolves true once `stem` is seen running in `ptyId`; false when that
+   *  pty ends or the wait runs out. */
+  waitForAgent(ptyId: string, stem: string): Promise<boolean>;
   /** Close the recovered shell's tab and end its pty. */
   closeShell(): void;
 }
@@ -32,7 +39,7 @@ export function customAgentResumeLine(agent: CustomAgent, extension: CustomAgent
 }
 
 export async function resumeCustomAgent(
-  offer: { stem: string; workspaceId: string; cwd?: string },
+  offer: { stem: string; workspaceId: string; cwd?: string; shell?: string; wslFrom?: string },
   deps: CustomAgentResumeDeps,
 ): Promise<CustomAgentResumeResult> {
   const fresh = await deps.readAgents().catch(() => undefined);
@@ -45,11 +52,14 @@ export async function resumeCustomAgent(
   // changed one; anything but a yes starts nothing.
   const answer = await deps.askApproval(offer.stem).catch(() => null);
   if (answer !== 'approved') return { ok: false, reason: 'cancelled' };
-  let created: { id: string; cwd?: string };
+  let created: { id: string; cwd?: string; shell?: string };
   try {
     created = await deps.create({
       workspaceId: offer.workspaceId,
       ...(offer.cwd ? { cwd: offer.cwd } : {}),
+      // The recovered pane's own shell (a WSL pane's distro and user too).
+      ...(offer.shell ? { shell: offer.shell } : {}),
+      ...(offer.wslFrom ? { wslFrom: offer.wslFrom } : {}),
       spawnKind: 'user-shell',
       initialCommand: line,
       customAgent: agent,
@@ -59,7 +69,13 @@ export async function resumeCustomAgent(
     return { ok: false, reason: 'failed', error: err instanceof Error ? err.message : String(err) };
   }
   if (!created || typeof created.id !== 'string' || !created.id) return { ok: false, reason: 'failed' };
-  deps.addTab(created.id, agent.name, created.cwd || offer.cwd || '');
-  deps.closeShell();
-  return { ok: true, ptyId: created.id };
+  if (!deps.addTab(created.id, created.shell || offer.shell || '', created.cwd || offer.cwd || '')) {
+    deps.disposeNew(created.id);
+    return { ok: false, reason: 'failed' };
+  }
+  // main checks the line again when it types it, so the shell goes only once
+  // the agent itself runs in the new tab.
+  const seen = await deps.waitForAgent(created.id, offer.stem).catch(() => false);
+  if (seen) deps.closeShell();
+  return { ok: true, ptyId: created.id, shellClosed: seen };
 }

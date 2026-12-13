@@ -1317,6 +1317,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
           surfaceId={pane.activeSurfaceId}
           ptyId={activeSurfacePtyId}
           cwd={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd || workspace.metadata?.cwd || undefined}
+          shell={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.shell || undefined}
         />
       )}
       {/* #1464 — the reboot-recovery resume pill gets its own row under the

@@ -3655,7 +3655,7 @@ export const ko = {
   'settings.customAgentsProcessNames': '프로세스 이름',
   'settings.customAgentsProcessNamesDesc': 'wmux가 에이전트 실행 여부를 판단할 때 찾는 이름입니다. 비우면 명령 이름을 씁니다.',
   'settings.customAgentsPicker': '세션 선택 플래그',
-  'settings.customAgentsPickerDesc': '에이전트의 지난 세션 목록을 여는 플래그입니다(예: --resume). 재시작 후 이 에이전트를 실행하던 판에서 그 목록을 열 수 있습니다. 비워 두면 이어서 열기가 없습니다. 바꾸면 에이전트 허용을 다시 묻습니다.',
+  'settings.customAgentsPickerDesc': '에이전트의 지난 세션 목록을 여는 플래그입니다(예: --resume). "에이전트 선택기에 표시"도 켜져 있으면, 재시작 후 이 에이전트를 실행하던 판에서 그 목록을 열 수 있습니다. 비워 두면 이어서 열기가 없습니다. 바꾸면 에이전트 허용을 다시 묻습니다.',
   'settings.customAgentsIssue.process-invalid': '"{process}"은(는) 프로그램 이름이 아닙니다. 폴더 없이 쓰세요.',
   'settings.customAgentsIssue.process-count': '프로세스 이름은 프로그램 이름 목록으로, 최대 {max}개까지 쓸 수 있습니다.',
   'settings.customAgentsIssue.process-known': '"{process}"은(는) wmux가 이미 그 프로세스로 아는 에이전트입니다.',

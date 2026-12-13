@@ -33,3 +33,15 @@ export function customResumeOffer(meta: {
   if (meta.lastDetectedAgent && (meta.lastDetectedAgentEvidence?.at ?? 0) > last.at) return undefined;
   return { stem: last.stem, name: last.name };
 }
+
+/**
+ * A registry agent started in the pane after its custom one: that agent is
+ * now the one a restart offers, so the custom record goes. Its own name may
+ * keep an older time stamp (a repeat of the same agent does not renew it), so
+ * the order cannot be read off the stamps alone. True when something changed.
+ */
+export function forgetCustomAgentOnRegistryStart(meta: { lastCustomAgent?: LastCustomAgent }): boolean {
+  if (!meta.lastCustomAgent) return false;
+  delete meta.lastCustomAgent;
+  return true;
+}

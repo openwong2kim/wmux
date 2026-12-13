@@ -18,7 +18,7 @@ import { ChatCancelReceiptStore } from './chat/ChatCancelReceiptStore';
 import { ChatQueueStore } from './chat/ChatQueue';
 import { createChatBridge, type NativeChatBridge } from './chat/nativeChatBridge';
 import {captureCodexRelayResume, codexRelayResumeCommand} from './web/codexRelayResume';
-import { customResumeOffer, type CustomResumeOffer } from './customAgentResume';
+import { customResumeOffer, forgetCustomAgentOnRegistryStart, type CustomResumeOffer } from './customAgentResume';
 import { persistCodexThreadOwner, invalidateCodexThreadOwner, trackCodexPaneOwnerCleanup } from './web/codexThreadOwner';
 import { codexCdOperand, recoverCodexPane, withCodexRemote } from './web/recoverCodexPane';
 import { CodexRelayUnavailableError } from './web/codexTuiRelay';
@@ -3890,6 +3890,10 @@ function registerRpcHandlers(
         ? customOffer
         : undefined;
       if (resumeCustomAgent) Object.assign(base, { resumeCustomAgent });
+      // The custom agent running in the pane now, by stem: a resume closes the
+      // recovered shell only once its agent is seen here.
+      const customLive = agentProcessTracker.customAgentFor(s.id);
+      if (customLive) Object.assign(base, { customAgentLive: customLive.stem });
       if (!resumeAgent) spendContinue(sessionManager, stateWriter, s.id);
       const withRuntime = base.supervision
         ? { ...base, supervisionRuntime: paneSupervisor.getRuntime(s.id) }
@@ -6266,6 +6270,9 @@ function registerRpcHandlers(
           recoveredAgentShellIds.delete(sessionId);
           recoveredResumeBindings.delete(sessionId);
           spendContinue(sessionManager, stateWriter, sessionId);
+          recoveredCustomAgents.delete(sessionId);
+          // A registry agent now runs after the pane's custom one.
+          if (forgetCustomAgentOnRegistryStart(managed.meta)) stateWriter.saveImmediate(buildState(sessionManager));
         }
         const wslTarget = managed.meta.wslTarget;
         if (!wslTarget) {
@@ -11846,9 +11853,15 @@ async function main(): Promise<void> {
       recoveredAgentShellIds.delete(sessionId);
       recoveredResumeBindings.delete(sessionId);
       spendContinue(sessionManager, stateWriter, sessionId);
+      recoveredCustomAgents.delete(sessionId);
     }
     const managed = sessionManager.getSession(sessionId);
     if (!managed) return;
+    // A registry agent started after the pane's custom one: a restart offers
+    // that agent, not the custom one's picker.
+    if (state.alive && state.slug && forgetCustomAgentOnRegistryStart(managed.meta)) {
+      stateWriter.saveImmediate(buildState(sessionManager));
+    }
     if (state.alive) sessionManager.confirmAgent(sessionId);
     // A slugless pick (a `tail -f`, an unknown child) that dies while the
     // screen names an agent: arm() skipped probing while that pick read

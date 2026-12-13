@@ -2178,6 +2178,8 @@ export function registerPTYHandlers(
         // A pane recovered this boot whose last agent was a custom one (stem
         // and name only): its session picker may be offered.
         resumeCustomAgent?: { stem?: unknown; name?: unknown };
+        // The custom agent running in the pane now (its stem).
+        customAgentLive?: unknown;
         // X6 ③ — the captured resume binding (origin id + cwd + permission mode),
         // surfaced alongside resumeAgent (recovery-only, cwd-matched) for the pill.
         args?: string[];
@@ -2251,6 +2253,7 @@ export function registerPTYHandlers(
           ...(s.resumeAgent ? { resumeAgent: s.resumeAgent } : {}),
           ...(s.resumeAgent && typeof s.resumeAgentOnScreen === 'boolean' ? { resumeAgentOnScreen: s.resumeAgentOnScreen } : {}),
           ...(s.resumeAgent && s.resumeWasRunning === true ? { resumeWasRunning: true } : {}),
+          ...(typeof s.customAgentLive === 'string' ? { customAgentLive: s.customAgentLive } : {}),
           ...(!s.resumeAgent && typeof s.resumeCustomAgent?.stem === 'string' && typeof s.resumeCustomAgent?.name === 'string'
             ? { resumeCustomAgent: { stem: s.resumeCustomAgent.stem, name: s.resumeCustomAgent.name } }
             : {}),

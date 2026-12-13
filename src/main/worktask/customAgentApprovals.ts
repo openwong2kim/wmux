@@ -346,8 +346,11 @@ function startsWithWords(line: string, launch: string): boolean {
   return want.every((w, i) => words[first + i] === w);
 }
 
-/** Whether `line` is exactly `want`, word for word: nothing before it, nothing after. */
+/** Whether `line` is exactly `want`, word for word: nothing before it, nothing
+ *  after, and no line break or other control character anywhere in it. */
 function sameWords(line: string, want: string): boolean {
+  // eslint-disable-next-line no-control-regex -- C0 and DEL: a line break would run a second command
+  if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(line)) return false;
   const words = line.trim().split(/\s+/);
   const wanted = want.trim().split(/\s+/);
   return words.length === wanted.length && wanted.every((w, i) => words[i] === w);

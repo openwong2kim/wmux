@@ -4334,7 +4334,7 @@ export const zh = {
   "settings.customAgentsProcessNames": "进程名",
   "settings.customAgentsProcessNamesDesc": "wmux 用来判断智能体正在运行的进程。默认为命令的名称。",
   "settings.customAgentsPicker": "会话选择参数",
-  "settings.customAgentsPickerDesc": "打开该代理过往会话列表的参数，例如 --resume。重启后，运行过它的窗格会提供打开该列表的选项。留空：不提供恢复。更改后会再次请求允许该代理。",
+  "settings.customAgentsPickerDesc": "打开该代理过往会话列表的参数，例如 --resume。若同时开启“在智能体选择器中显示”，重启后运行过它的窗格会提供打开该列表的选项。留空：不提供恢复。更改后会再次请求允许该代理。",
   "settings.customAgentsIssue.process-invalid": "「{process}」不是程序名。请使用不带文件夹的名称。",
   "settings.customAgentsIssue.process-count": "进程名必须是最多 {max} 个程序名的列表。",
   "settings.customAgentsIssue.process-known": "「{process}」是 wmux 已通过该进程认识的智能体。",

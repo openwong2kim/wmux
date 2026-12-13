@@ -319,6 +319,9 @@ describe('a resume: the agent\'s own session picker, after a restart', () => {
     expect(resume(`${MODEL_ENV_MARKER}m tern chat --resume`)).toThrow(/PTY_CREATE/);
     expect(resume('tern chat')).toThrow(/session picker line/);
     expect(resume('tern chat --continue')).toThrow(/session picker line/);
+    // A line break would run a second command.
+    expect(resume('tern\nchat --resume')).toThrow(/session picker line/);
+    expect(resume('tern chat\r--resume')).toThrow(/session picker line/);
     // A resume never comes without the definition it was built from.
     expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat --resume', customAgentResume: true })).toThrow(/without its definition/);
     // An ordinary launch keeps its own rule (flags and a prompt after the line).

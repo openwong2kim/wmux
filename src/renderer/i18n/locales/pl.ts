@@ -4223,7 +4223,7 @@ export const pl = {
   'settings.customAgentsProcessNames': 'Nazwy procesów',
   'settings.customAgentsProcessNamesDesc': 'Po tych nazwach wmux poznaje, że agent działa. Domyślnie nazwa polecenia.',
   'settings.customAgentsPicker': 'Flaga wyboru sesji',
-  'settings.customAgentsPickerDesc': 'Flaga otwierająca listę poprzednich sesji agenta, np. --resume. Po restarcie panel, w którym działał, zaproponuje otwarcie tej listy. Puste: bez wznawiania. Zmiana tego pola ponownie prosi o zezwolenie na agenta.',
+  'settings.customAgentsPickerDesc': 'Flaga otwierająca listę poprzednich sesji agenta, np. --resume. Gdy włączone jest też „Pokazuj w wyborze agentów”, po restarcie panel, w którym działał, zaproponuje otwarcie tej listy. Puste: bez wznawiania. Zmiana tego pola ponownie prosi o zezwolenie na agenta.',
   'settings.customAgentsIssue.process-invalid': '"{process}" nie jest nazwą programu. Podaj nazwę bez folderów.',
   'settings.customAgentsIssue.process-count': 'Nazwy procesów muszą być listą najwyżej {max} nazw programów.',
   'settings.customAgentsIssue.process-known': '"{process}" to proces agenta, którego wmux już zna.',

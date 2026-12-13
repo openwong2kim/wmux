@@ -94,9 +94,10 @@ offers **Open Tern's sessions**:
 - That exact line is the only one allowed. Anything added before or after it is
   refused.
 - If the agent changed since you allowed it, the dialog asks first.
-- The recovered shell closes only once the new tab is open. If you cancel, or
-  the line is refused or fails to start, the shell and its scrollback stay as
-  they were.
+- The recovered shell closes only once the agent is running in the new tab. If
+  you cancel, or the line is refused or fails to start, the shell and its
+  scrollback stay as they were; if the agent isn't seen within 30 seconds, the
+  shell stays beside the new tab.
 - Typing in the pane, or **×**, dismisses the offer.
 
 No offer appears for an agent that was removed, is hidden from the pickers or
