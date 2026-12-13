@@ -285,6 +285,20 @@ export class SessionManager {
     }
   }
 
+  /** The persisted Settings › Git safety "Fix cycles before asking you",
+   *  read at boot so the saved cap holds before the renderer restores; null
+   *  when none is saved. */
+  readPrFixCycleCap(): number | null {
+    try {
+      const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
+        validate: SessionManager.isSessionData,
+      });
+      return typeof loaded?.prFixCycleCap === 'number' ? loaded.prFixCycleCap : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The persisted Settings › Show pull request status choice, read at
    *  boot so a saved "off" holds before the renderer restores; null when
    *  none is saved. */

@@ -96,6 +96,7 @@ import { setDefaultWslDistro, enumerateWslDistros } from '../pty/defaultWslDistr
 import { setDefaultShellMirror } from '../pty/defaultShellMirror';
 import { setSecretGuardEnabled } from '../git/secretGuardSetting';
 import { setPrStatusEnabled } from '../metadata/prStatusSetting';
+import { setPrFixCycleCap } from '../metadata/prFixCycleSetting';
 import { setSpellcheckEnabled } from '../spellcheckSetting';
 import { updateUnreadBadge } from '../tray';
 import { updateTaskbarState } from '../taskbarStatus';
@@ -401,6 +402,11 @@ export function registerAllHandlers(
   ipcMain.removeAllListeners(IPC.PR_STATUS_ENABLED);
   ipcMain.on(IPC.PR_STATUS_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => {
     setPrStatusEnabled(enabled !== false);
+    prCiTodosSettingChanged();
+  });
+  ipcMain.removeAllListeners(IPC.PR_FIX_CYCLE_CAP);
+  ipcMain.on(IPC.PR_FIX_CYCLE_CAP, (_event: Electron.IpcMainEvent, cap: unknown) => {
+    setPrFixCycleCap(cap);
     prCiTodosSettingChanged();
   });
   ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
@@ -752,6 +758,7 @@ export function registerAllHandlers(
     ipcMain.removeAllListeners(IPC.SETTINGS_DEFAULT_SHELL);
     ipcMain.removeAllListeners(IPC.SECRET_GUARD_ENABLED);
     ipcMain.removeAllListeners(IPC.PR_STATUS_ENABLED);
+    ipcMain.removeAllListeners(IPC.PR_FIX_CYCLE_CAP);
     ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
     ipcMain.removeAllListeners(IPC.WINDOW_HIDE);
     ipcMain.removeAllListeners(IPC.WINDOW_FLASH_FRAME);

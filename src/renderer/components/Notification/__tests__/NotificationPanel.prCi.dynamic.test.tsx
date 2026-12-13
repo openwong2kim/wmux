@@ -32,6 +32,8 @@ let changed: (() => void) | null;
 const openExternal = vi.fn(async () => undefined);
 const metadata = {
   prCiTodos: vi.fn(async () => todos),
+  prCiTodoResume: vi.fn(async () => true),
+  prCiTodoDismiss: vi.fn(async () => true),
   onPrCiTodosChanged: vi.fn((cb: () => void) => { changed = cb; return () => { changed = null; }; }),
 };
 const factory = {
@@ -48,6 +50,8 @@ beforeEach(async () => {
   todos = [todo()];
   changed = null;
   openExternal.mockClear();
+  metadata.prCiTodoResume.mockClear();
+  metadata.prCiTodoDismiss.mockClear();
   vi.stubGlobal('electronAPI', { factory, metadata, shell: { openExternal }, rooms: { onEvent: () => () => undefined } });
   useStore.setState((s) => {
     s.locale = 'en';
@@ -96,5 +100,60 @@ describe('a failing required check in the Inbox', () => {
     await act(async () => { changed?.(); });
     await settle();
     expect(item()).toBeNull();
+  });
+
+  describe('past the fix-cycle cap', () => {
+    const showPaused = async (over: Partial<PrCiTodo> = {}) => {
+      todos = [todo({ cycles: 3, nudgesPaused: true, ...over })];
+      await act(async () => { changed?.(); });
+      await settle();
+    };
+
+    it('says the agent is no longer nudged, and offers Resume nudges and Dismiss', async () => {
+      await showPaused();
+      expect(item()?.textContent).toContain('#7 · Failing pushes in a row: 3 · the agent is no longer nudged · test (macos), lint');
+      expect(item()?.querySelector('[data-inbox-ci-resume]')?.getAttribute('title')).toContain('only starts the count over');
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-resume]')?.click(); });
+      expect(metadata.prCiTodoResume).toHaveBeenCalledWith(URL_A);
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-dismiss]')?.click(); });
+      expect(metadata.prCiTodoDismiss).toHaveBeenCalledWith(URL_A);
+    });
+
+    it('with no pane showing the PR: no Go to pane, and opening the row opens the pull request', async () => {
+      await showPaused({ ptyId: '', failing: [] });
+      expect(item()?.querySelector('[data-inbox-ci-pane]')).toBeNull();
+      expect(item()?.textContent).toContain('#7 · Failing pushes in a row: 3');
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-row]')?.click(); });
+      expect(openExternal).toHaveBeenCalledWith(URL_A);
+    });
+
+    it('with no pane, names no workspace, even one with a browser surface (an empty pty id)', async () => {
+      const browserWs = {
+        id: 'ws-2', name: 'Docs', activePaneId: 'pane-2',
+        rootPane: { type: 'leaf', id: 'pane-2', activeSurfaceId: 'surf-2', surfaces: [{ id: 'surf-2', ptyId: '', title: 'web', shell: '', cwd: '' }] },
+      } as unknown as Workspace;
+      useStore.setState((s) => { s.workspaces = [browserWs, workspace]; });
+      await showPaused({ ptyId: '' });
+      expect(item()?.querySelector('[data-inbox-row]')?.textContent).toContain('pane · CI failing');
+      expect(item()?.querySelector('[data-inbox-row]')?.textContent).not.toContain('Docs');
+    });
+
+    it('Dismiss: once the row leaves, focus goes to Close (no other row), not the page', async () => {
+      await showPaused();
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-dismiss]')?.focus(); });
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-dismiss]')?.click(); });
+      todos = [];
+      await act(async () => { changed?.(); });
+      await settle();
+      await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(undefined))); });
+      expect(item()).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.closest('[data-inbox-key]')).toBeNull();
+    });
+
+    it('a to-do under the cap has neither button', () => {
+      expect(item()?.querySelector('[data-inbox-ci-resume]')).toBeNull();
+      expect(item()?.querySelector('[data-inbox-ci-dismiss]')).toBeNull();
+    });
   });
 });

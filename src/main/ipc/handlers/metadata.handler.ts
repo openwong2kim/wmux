@@ -18,6 +18,12 @@ import { findWorkspaceIdForPty } from '../../pipe/handlers/hooks.rpc';
 import { sendToRenderer } from '../../pipe/handlers/_bridge';
 import { PrCiRouter } from '../../metadata/PrCiRouter';
 import { PrCiTodos } from '../../metadata/PrCiTodos';
+import { PrFixCycles, routeCiFailing } from '../../metadata/PrFixCycles';
+import { prFixCycleCap } from '../../metadata/prFixCycleSetting';
+import { dispatchNotification } from '../../notification/dispatchNotification';
+import type { PrCiEmit } from '../../metadata/PrCiRouter';
+import { getWmuxDir } from '../../../daemon/config';
+import path from 'node:path';
 import { ghPrReviewService } from '../../github/GhPrReviewService';
 import { prUrlParts } from '../../../shared/prDragRef';
 import { isMainWindowSender } from '../mainWindowSender';
@@ -41,6 +47,10 @@ let prReviewRouter: PrReviewRouter | null = null;
 // state beside the edge-triggered router). Null until registered.
 let prCiTodos: PrCiTodos | null = null;
 let notifyPrCiTodos: () => void = () => undefined;
+// Red heads in a row per PR, and the cap that pauses the owner's nudges
+// (#1904). Fed every reading, so green, merged or closed resets a count
+// whichever pane or tick saw it. Null until registered.
+let prFixCycles: PrFixCycles | null = null;
 
 /** "Show pull request status" changed: the Inbox lists the to-dos again
  *  (none while it is off). */
@@ -85,6 +95,7 @@ export function currentPrOfPty(ptyId: string): { number: number; url: string } |
  * workspace. The router is edge-triggered per pane, so it never double-emits.
  */
 export function notePrCiObservation(ptyId: string, pr: PrStatus | null): void {
+  prFixCycles?.observe(ptyId, pr);
   void prCiRouter?.note(ptyId, pr);
 }
 
@@ -371,6 +382,8 @@ export async function runMetadataPollTick(
     // With "Show pull request status" off no PR was looked up: a null here is
     // not "the PR is gone", so the routers keep what they last knew.
     if (prStatusEnabled()) {
+      // Before the router: a reading that resets the count lands before a red edge counts.
+      prFixCycles?.observe(ptyId, payload.pr ?? null);
       void prCiRouter?.note(ptyId, payload.pr ?? null);
       // A null from a failed lookup is not "no PR": the to-do stays as it was.
       if (prCiTodos && (payload.pr || !(payload.cwd && payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch)))) {
@@ -423,6 +436,7 @@ export async function runHiddenPrTick(now: number = Date.now()): Promise<void> {
     const known = prByPty.get(ptyId);
     if (!pr || !known || pr.number !== known.number || pr.url !== known.url) continue;
     if (pr.state === 'merged' || pr.state === 'closed') hiddenPrSettled.add(ptyId);
+    prFixCycles?.observe(ptyId, pr);
     void prCiRouter?.note(ptyId, pr);
     prCiTodos?.note(ptyId, pr);
     if (feedReview) void prReviewRouter?.note(ptyId, cwd, pr);
@@ -466,34 +480,87 @@ export function registerMetadataHandlers(
       ...(e.headSha ? { headSha: e.headSha } : {}),
       ...(e.episode ? { episode: e.episode } : {}),
     });
-  prCiRouter = new PrCiRouter(
-    resolvePtyWorkspace,
-    (e) => {
-      eventBus.emit({
-        type: 'pr.ci',
-        workspaceId: e.workspaceId,
-        ptyId: e.ptyId,
-        prNumber: e.prNumber,
-        url: e.url,
-        checks: 'failing',
-      });
-      toOwner('pr.ci_failed', e);
-    },
-    (e) => toOwner('pr.checks_passed', e),
-  );
+  // A red reading's nudge: the bus event a brain workspace reads, and the
+  // owner pane's line. Past the fix-cycle cap neither happens (PrFixCycles).
+  const nudgeCiFailed = (e: PrCiEmit): void => {
+    eventBus.emit({
+      type: 'pr.ci',
+      workspaceId: e.workspaceId,
+      ptyId: e.ptyId,
+      prNumber: e.prNumber,
+      url: e.url,
+      checks: 'failing',
+    });
+    toOwner('pr.ci_failed', e);
+  };
+  // The last red reading per PR, for "Resume nudges" to nudge once.
+  const lastCiFailed = new Map<string, PrCiEmit>();
   notifyPrCiTodos = () => {
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send(IPC.PR_CI_TODOS_CHANGED);
   };
+  prFixCycles = new PrFixCycles({
+    file: path.join(getWmuxDir(), 'pr-fix-cycles.json'),
+    cap: prFixCycleCap,
+    enabled: prStatusEnabled,
+    changed: () => notifyPrCiTodos(),
+    log: (message) => console.warn(message),
+  });
+  const fixCycles = prFixCycles;
+  prCiRouter = new PrCiRouter(
+    resolvePtyWorkspace,
+    (e) => {
+      // A reply that lands after this registration was torn down (a daemon
+      // reconnect registers again) must not count into, or write, the store.
+      if (prFixCycles !== fixCycles) return;
+      lastCiFailed.set(e.url, e);
+      if (lastCiFailed.size > 200) lastCiFailed.delete(lastCiFailed.keys().next().value as string);
+      routeCiFailing(fixCycles, e, {
+        nudge: nudgeCiFailed,
+        // No pane line: the owner is asked, once per head.
+        escalate: (x) => {
+          const cycles = fixCycles.state(x.url)?.cycles ?? prFixCycleCap();
+          dispatchNotification(getWindow(), x.ptyId, {
+            title: `PR #${x.prNumber} is still failing`,
+            body: `Failing pushes in a row: ${cycles}. wmux no longer tells the agent about it; it is in your Inbox.`,
+            type: 'warning',
+            category: 'system',
+            workspaceId: x.workspaceId,
+          });
+        },
+      });
+    },
+    (e) => toOwner('pr.checks_passed', e),
+  );
   prCiTodos = new PrCiTodos(
     ({ ptyId, url, number, headSha }) => readRequiredFailing(cwdMap.get(ptyId), url, number, headSha),
     () => notifyPrCiTodos(),
     prStatusEnabled,
+    Date.now,
+    fixCycles,
   );
   ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
   ipcMain.handle(IPC.PR_CI_TODOS_LIST, wrapHandler(IPC.PR_CI_TODOS_LIST, async (event) => {
     if (!isMainWindowSender(event, getWindow())) return [];
     return prCiTodos?.list() ?? [];
+  }));
+  // "Resume nudges": the count starts over and the owner is nudged once
+  // about the current red head, with the usual line. "Dismiss": the count
+  // starts over, no nudge.
+  ipcMain.removeHandler(IPC.PR_CI_TODO_RESUME);
+  ipcMain.handle(IPC.PR_CI_TODO_RESUME, wrapHandler(IPC.PR_CI_TODO_RESUME, async (event, url: unknown) => {
+    if (!isMainWindowSender(event, getWindow()) || typeof url !== 'string') return false;
+    const paused = fixCycles.resume(url);
+    if (!paused) return false;
+    // Only for the head that paused it, while this session saw it red.
+    const last = lastCiFailed.get(url);
+    if (last && last.headSha === paused.headSha) nudgeCiFailed(last);
+    return true;
+  }));
+  ipcMain.removeHandler(IPC.PR_CI_TODO_DISMISS);
+  ipcMain.handle(IPC.PR_CI_TODO_DISMISS, wrapHandler(IPC.PR_CI_TODO_DISMISS, async (event, url: unknown) => {
+    if (!isMainWindowSender(event, getWindow()) || typeof url !== 'string') return false;
+    return fixCycles.dismiss(url);
   }));
   // Slice 2: new review comments on a pane's PR → `pr.review`. Rides the
   // GhPrService caches (30 s list TTL + updatedAt-keyed detail), throttled
@@ -649,6 +716,10 @@ export function registerMetadataHandlers(
     ipcMain.removeHandler(IPC.METADATA_SET);
     ipcMain.removeHandler(IPC.METADATA_SET_ROLE);
     ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
+    ipcMain.removeHandler(IPC.PR_CI_TODO_RESUME);
+    ipcMain.removeHandler(IPC.PR_CI_TODO_DISMISS);
+    prFixCycles?.flush();
+    prFixCycles = null;
     prCiTodos = null;
     notifyPrCiTodos = () => undefined;
   };

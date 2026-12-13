@@ -8,13 +8,20 @@
 //   with isRequired) on first sight and again every few minutes while it
 //   stays red, and a head with no failing required check lists no to-do;
 // - green checks, a merged or closed PR, another branch or PR, or a closed
-//   pane takes the pane off; a to-do with no pane left goes;
+//   pane takes the pane off; a to-do with no pane left goes, unless its PR's
+//   nudges are paused (PrFixCycles): that one stays, with its cycle count,
+//   until you resume the nudges or dismiss it;
 // - a failed PR lookup changes nothing (the poll does not call `note`);
 // - with "Show pull request status" off, nothing is listed.
 // Never throws into the poll.
 
 import { PR_CI_TODO_CHECKS_MAX, prCiTodoKey, type PrCiTodo } from '../../shared/prCiTodo';
 import type { PrStatus } from '../../shared/types';
+import type { PrFixCycles } from './PrFixCycles';
+
+/** The fix-cycle counts the to-dos show (PrFixCycles), and where a head's
+ *  failing required checks are kept for a paused PR no pane shows. */
+export type FixCycleView = Pick<PrFixCycles, 'state' | 'paused' | 'noteFailing'>;
 
 /** The failing required check names on the PR's head: an empty list when
  *  none fails, null when they could not be read. */
@@ -51,6 +58,7 @@ export class PrCiTodos {
     private readonly changed: () => void,
     private readonly enabled: () => boolean,
     private readonly now: () => number = Date.now,
+    private readonly cycles: FixCycleView | null = null,
   ) {}
 
   /** One pane's PR as the poll read it (null: the pane shows no PR). */
@@ -89,8 +97,22 @@ export class PrCiTodos {
     if (!this.enabled()) return [];
     const out: PrCiTodo[] = [];
     for (const [key, h] of this.heads) {
-      if (!h.failing || h.failing.length === 0 || h.panes.length === 0) continue;
-      out.push({ key, prNumber: h.prNumber, url: h.url, headSha: h.headSha, failing: [...h.failing], ptyId: h.panes[0], at: h.at });
+      if (h.panes.length === 0) continue;
+      const counted = this.cycles?.state(h.url);
+      // A paused PR is listed even before its failing checks are read.
+      if (!counted?.paused && (!h.failing || h.failing.length === 0)) continue;
+      out.push({
+        key, prNumber: h.prNumber, url: h.url, headSha: h.headSha, failing: [...(h.failing ?? [])], ptyId: h.panes[0], at: h.at,
+        ...(counted ? { cycles: counted.cycles, nudgesPaused: counted.paused } : {}),
+      });
+    }
+    // Paused, and no pane shows it red now: still listed until resumed or dismissed.
+    for (const p of this.cycles?.paused() ?? []) {
+      if (out.some((t) => t.url === p.url)) continue;
+      out.push({
+        key: prCiTodoKey(p.url, p.headSha), prNumber: p.prNumber, url: p.url, headSha: p.headSha, failing: p.failing,
+        ptyId: '', at: p.at, cycles: p.cycles, nudgesPaused: true,
+      });
     }
     return out.sort((a, b) => a.at - b.at);
   }
@@ -124,7 +146,11 @@ export class PrCiTodos {
       head.readAt = this.now();
       if (this.heads.get(key) !== head) return;
       const before = head.failing;
-      if (names) head.failing = [...new Set(names)].slice(0, PR_CI_TODO_CHECKS_MAX);
+      if (names) {
+        head.failing = [...new Set(names)].slice(0, PR_CI_TODO_CHECKS_MAX);
+        // The same read serves a paused PR's to-do once no pane shows it.
+        this.cycles?.noteFailing(head.url, head.headSha, head.failing);
+      }
       if ((before?.length ?? 0) > 0 || (head.failing?.length ?? 0) > 0) {
         if (before?.join('\0') !== head.failing?.join('\0')) this.changed();
       }

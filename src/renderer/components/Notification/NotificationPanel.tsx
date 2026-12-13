@@ -329,9 +329,13 @@ export interface InboxLabels {
   snoozeFor: string;
   snoozeCancel: string;
   snoozeChoices: Readonly<Record<SnoozeChoice, string>>;
-  /** A failing-checks to-do's two actions. */
+  /** A failing-checks to-do's actions; the last two only on a PR whose nudges are paused. */
   goToPane?: string;
   openPullRequest?: string;
+  resumeNudges?: string;
+  /** Resume nudges' tooltip: what it does when this session saw no red head. */
+  resumeNudgesHint?: string;
+  dismissCi?: string;
 }
 
 export interface NotificationPanelViewProps {
@@ -373,8 +377,9 @@ export interface NotificationPanelViewProps {
   onSnoozeCancel?: () => void;
   onBulkSnooze?: () => void;
   onUnsnooze?: (key: string) => void;
-  /** A failing-checks to-do's actions: go to the pane, or open the PR. */
-  onCiAction?: (entry: InboxEntry, action: 'pane' | 'pr') => void;
+  /** A failing-checks to-do's actions: go to the pane, open the PR, or (paused
+   *  nudges) resume the agent's nudges or dismiss the to-do. */
+  onCiAction?: (entry: InboxEntry, action: 'pane' | 'pr' | 'resume' | 'dismiss') => void;
   /** How each bot or A2A row reads, by key. */
   inboxDisplay?: Readonly<Record<string, InboxRowDisplay>>;
   inboxLabels?: InboxLabels;
@@ -572,8 +577,16 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         {row}
         {entry.source === 'ci' && !entry.gone && inboxLabels?.goToPane && inboxLabels.openPullRequest && onCiAction && (
           <div className="flex flex-wrap gap-1 px-4 pb-2 pl-[42px]" data-inbox-ci-actions>
-            <Button variant="ghost" size="sm" data-inbox-ci-pane onClick={() => onCiAction(entry, 'pane')}>{inboxLabels.goToPane}</Button>
+            {entry.ci.ptyId && (
+              <Button variant="ghost" size="sm" data-inbox-ci-pane onClick={() => onCiAction(entry, 'pane')}>{inboxLabels.goToPane}</Button>
+            )}
             <Button variant="ghost" size="sm" data-inbox-ci-pr onClick={() => onCiAction(entry, 'pr')}>{inboxLabels.openPullRequest}</Button>
+            {entry.ci.nudgesPaused && inboxLabels.resumeNudges && (
+              <Button variant="ghost" size="sm" data-inbox-ci-resume title={inboxLabels.resumeNudgesHint} onClick={() => onCiAction(entry, 'resume')}>{inboxLabels.resumeNudges}</Button>
+            )}
+            {entry.ci.nudgesPaused && inboxLabels.dismissCi && (
+              <Button variant="ghost" size="sm" data-inbox-ci-dismiss onClick={() => onCiAction(entry, 'dismiss')}>{inboxLabels.dismissCi}</Button>
+            )}
           </div>
         )}
         {snoozingKey === entry.key && snoozeChoices()}
@@ -861,11 +874,16 @@ export default function NotificationPanel() {
         };
       } else if (e.source === 'ci') {
         const ci = e.ci;
-        const ws = workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId));
+        // A paused PR no pane shows has no pty; an empty id would match any
+        // browser or board surface.
+        const ws = ci.ptyId ? workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId)) : undefined;
         // Check names come from the repository's workflows: one plain line.
+        const checks = ci.failing.length > 0 ? ` · ${untrustedLine(ci.failing.join(', '))}` : '';
+        const paused = ci.nudgesPaused ? ` · ${t('inbox.ci.paused', { count: ci.cycles ?? 0 })}` : '';
         out[e.key] = {
           title: `${ws?.name ?? t('inbox.ci.pane')} · ${t('inbox.kind.ci')}`,
-          body: e.gone ? t('inbox.gone') : untrustedLine(`#${ci.prNumber} · ${ci.failing.join(', ')}`),
+          // The pause goes before the check names: the body is one clamped line.
+          body: e.gone ? t('inbox.gone') : `#${ci.prNumber}${paused}${checks}`,
         };
       } else if (e.source === 'supervisor') {
         const r = e.record;
@@ -947,6 +965,21 @@ export default function NotificationPanel() {
       (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
     });
   }, [snoozingKey, listed, selection, inbox, orderedKeys]);
+  // Resume nudges or Dismiss removes the button that had focus: once the list
+  // shows the result, focus goes to the row (if it stays), the next row, or Close.
+  const ciFocusRef = useRef<{ key: string; next?: string } | null>(null);
+  useEffect(() => {
+    const pending = ciFocusRef.current;
+    if (!pending) return;
+    const item = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-inbox-key]') ?? [])].find((el) => el.dataset.inboxKey === pending.key);
+    if (item?.querySelector('[data-inbox-ci-resume]')) return;
+    ciFocusRef.current = null;
+    requestAnimationFrame(() => {
+      const row = (item ? rowFocusTarget(listRef.current, pending.key) : null)
+        ?? (pending.next ? rowFocusTarget(listRef.current, pending.next) : null);
+      (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
+    });
+  }, [listed]);
   const dropPicks = useCallback((): boolean => {
     if (selection.keys().size === 0) return false;
     selection.clear();
@@ -1154,6 +1187,8 @@ export default function NotificationPanel() {
     // Only a to-do lingers once it leaves: opening news keeps it.
     if (entry.todo) setOpened(entry);
     if (entry.source === 'ci') {
+      // A paused PR no pane shows: its pull request is where to look.
+      if (!entry.ci.ptyId) { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }
       focusNotificationTarget(() => useStore.getState(), { ptyId: entry.ci.ptyId });
       return;
     }
@@ -1246,6 +1281,13 @@ export default function NotificationPanel() {
       onCiAction={(entry, action) => {
         if (entry.source !== 'ci') return;
         if (action === 'pr') { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }
+        if (action === 'resume' || action === 'dismiss') {
+          const at = orderedKeys.indexOf(entry.key);
+          ciFocusRef.current = { key: entry.key, next: at < 0 ? undefined : orderedKeys[at + 1] ?? orderedKeys[at - 1] };
+          const api = window.electronAPI?.metadata;
+          void (action === 'resume' ? api?.prCiTodoResume?.(entry.ci.url) : api?.prCiTodoDismiss?.(entry.ci.url));
+          return;
+        }
         handleEntryOpen(entry);
       }}
       inboxDisplay={inboxDisplay}
@@ -1271,6 +1313,9 @@ export default function NotificationPanel() {
         },
         goToPane: t('notification.security.goToPane'),
         openPullRequest: t('inbox.ci.openPullRequest'),
+        resumeNudges: t('inbox.ci.resume'),
+        resumeNudgesHint: t('inbox.ci.resumeHint'),
+        dismissCi: t('inbox.ci.dismiss'),
       }}
       picks={picks}
       note={note}

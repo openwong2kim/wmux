@@ -121,6 +121,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'checkupdate', tab: 'general', labelKey: 'settings.checkUpdate', synonyms: 'update now latest release' },
   { id: 'secretguard', tab: 'general', labelKey: 'settings.secretGuard', descKey: 'settings.secretGuardDesc', synonyms: 'git secret password key token env commit push pr 비밀번호 키' },
   { id: 'prstatus', tab: 'general', labelKey: 'settings.prStatus', descKey: 'settings.prStatusDesc', synonyms: 'pull request pr github gh status network 풀 리퀘스트' },
+  { id: 'prfixcyclecap', tab: 'general', labelKey: 'settings.prFixCycleCap', descKey: 'settings.prFixCycleCapDesc', synonyms: 'pull request pr ci checks failing red fix push nudge agent limit cap inbox 풀 리퀘스트 실패 수정 알림 제한' },
   { id: 'siblingcollision', tab: 'general', labelKey: 'settings.siblingCollision', descKey: 'settings.siblingCollisionDesc', synonyms: 'git worktree sibling conflict merge same file fan-out 충돌 워크트리 같은 파일 머지' },
   { id: 'siblingcollisioninterval', tab: 'general', labelKey: 'settings.siblingCollisionInterval', descKey: 'settings.siblingCollisionIntervalDesc', synonyms: 'git worktree conflict check interval minutes 충돌 확인 간격 분' },
   { id: 'startup', tab: 'general', labelKey: 'settings.startup', synonyms: 'autostart boot login launch 시작', platform: ['win32', 'darwin'] },

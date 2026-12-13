@@ -25,6 +25,14 @@ describe('PrCiRouter — edge-triggered CI failure', () => {
     ]);
   });
 
+  it('fires again on a new red head read red-to-red (the pending in between unpolled), not on the same head', async () => {
+    const { router, emits } = mk();
+    await router.note('p1', pr('failing', { headSha: 'aaaaaaa' }));
+    await router.note('p1', pr('failing', { headSha: 'aaaaaaa' }));
+    await router.note('p1', pr('failing', { headSha: 'bbbbbbb' }));
+    expect(emits.map((e) => e.headSha)).toEqual(['aaaaaaa', 'bbbbbbb']);
+  });
+
   it('does NOT re-fire while it stays red', async () => {
     const { router, emits } = mk();
     await router.note('ptyA', pr('failing'));

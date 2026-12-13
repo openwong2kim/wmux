@@ -1,4 +1,5 @@
 import { TerminalEngineSetting } from './TerminalEngineSetting';
+import { PR_FIX_CYCLE_CAP_MAX, PR_FIX_CYCLE_CAP_MIN } from '../../../shared/prFixCycleCap';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, normalizeFanoutAccountPoolSettings, type FanoutAccountPoolSettings } from '../../../shared/fanoutAccountPool';
 import { QuickCommandsSection } from './QuickCommandsSection';
 import { SecretHookSetting } from './SecretHookSetting';
@@ -440,17 +441,20 @@ function SettingNumberInput({
   min,
   max,
   label,
+  disabled,
 }: {
   value: number;
   onChange: (v: number) => void;
   min: number;
   max: number;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <Input
       type="number"
       aria-label={label}
+      disabled={disabled}
       value={value}
       min={min}
       max={max}
@@ -1693,6 +1697,12 @@ function TabGeneral() {
     storeSetPrStatus(enabled);
     window.electronAPI.settings.setPrStatusEnabled(enabled);
   };
+  const prFixCycleCap = useStore((s) => s.prFixCycleCap);
+  const storeSetPrFixCycleCap = useStore((s) => s.setPrFixCycleCap);
+  const setPrFixCycleCap = (cap: number) => {
+    storeSetPrFixCycleCap(cap);
+    window.electronAPI.settings.setPrFixCycleCap(cap);
+  };
   const spellcheckEnabled = useStore((s) => s.spellcheckEnabled);
   const storeSetSpellcheck = useStore((s) => s.setSpellcheckEnabled);
   const setSpellcheckEnabled = (enabled: boolean) => {
@@ -1747,6 +1757,16 @@ function TabGeneral() {
         <CredentialEnvSetting />
         <SettingRow id="prstatus" label={t('settings.prStatus')} description={t('settings.prStatusDesc')}>
           <Toggle checked={prStatusEnabled} onChange={setPrStatusEnabled} label={t('settings.prStatus')} />
+        </SettingRow>
+        <SettingRow id="prfixcyclecap" label={t('settings.prFixCycleCap')} description={t('settings.prFixCycleCapDesc')}>
+          <SettingNumberInput
+            label={t('settings.prFixCycleCap')}
+            value={prFixCycleCap}
+            onChange={setPrFixCycleCap}
+            min={PR_FIX_CYCLE_CAP_MIN}
+            max={PR_FIX_CYCLE_CAP_MAX}
+            disabled={!prStatusEnabled}
+          />
         </SettingRow>
         <SettingRow id="siblingcollision" label={t('settings.siblingCollision')} description={t('settings.siblingCollisionDesc')}>
           <Toggle checked={siblingCollisionWatch} onChange={setSiblingCollisionWatch} label={t('settings.siblingCollision')} />
