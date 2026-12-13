@@ -81,7 +81,7 @@ import {
 } from '../../utils/shortcutRebind';
 import KeyConflictConfirm from '../shared/KeyConflictConfirm';
 import { CLAUDE_EFFORT_LEVELS } from '../../../shared/claudeModels';
-import { agentRow, type AgentSlug } from '../../../shared/agentIdentity';
+import { agentRow, ROLE_PICKER_AGENTS } from '../../../shared/agentIdentity';
 import { PROMPT_CACHE_TTL_AGENTS, PROMPT_CACHE_TTL_DEFAULT_MINUTES, PROMPT_CACHE_TTL_MAX_MINUTES } from '../FleetView/promptCacheWarmth';
 import {
   agyEffortOf,
@@ -717,7 +717,7 @@ function disposeWorkspacePtys(ws: Workspace) {
 // task folder is pre-trusted by main (main/agents/agyTrust). A curated, ORDERED
 // picker subset, so it is a literal list rather than derived from the registry;
 // `satisfies` rejects any entry that is not a registry slug.
-const ROLE_BINDING_AGENTS = ['claude', 'codex', 'opencode', 'gemini', 'agy'] as const satisfies readonly AgentSlug[];
+const ROLE_BINDING_AGENTS = ROLE_PICKER_AGENTS;
 
 // Model ids and CLI args are machine evidence, so the free-text fields are mono.
 const ROLE_BINDING_FIELD_CLASS = 'settings-input font-mono';
