@@ -3,6 +3,7 @@ import type { ChatSendResult } from '../../shared/transcript/turnEvents';
 import { claudeSurveyOver, screenBlocksChatSend, titleShowsRunningTurn } from './chatScreenGate';
 import { quoteImagePathForPty } from '../../shared/imagePaste';
 import { UNKNOWN_CELL } from '../sessionTextReplay';
+import { promptPattern } from '../../shared/screenRules/promptReady';
 
 /**
  * Screen rows, optionally with a dim-blanked copy of each row (same indexes),
@@ -176,7 +177,7 @@ function codexSubmit(text: string, deps: ChatDeliveryDeps): CodexSubmit {
 }
 
 /** The rule under Claude's prompt row (and over it, unlabeled). */
-const claudeRule = (row: string | undefined): boolean => !!row && /^─{8,}$/.test(row);
+const claudeRule = (row: string | undefined): boolean => !!row && promptPattern('claude.composer.rule').test(row);
 /**
  * The rule over Claude's prompt row (`rows` raw, `at` the prompt row, `below`
  * the rule under it). Once a session is named (`/rename`, or a title Claude
@@ -192,7 +193,7 @@ function claudeTopRule(rows: readonly string[], at: number, below: number): bool
   if (row === undefined) return false;
   if (claudeRule(row.trim())) return true;
   const top = row.trimEnd();
-  return /^─{8,} \S(?:.*\S)? ─+$/.test(top) && /^❯/.test(rows[at]) && top.length === rows[below]?.trim().length;
+  return promptPattern('claude.composer.labeledRule').test(top) && promptPattern('claude.composer.promptStart').test(rows[at]) && top.length === rows[below]?.trim().length;
 }
 
 /** Claude Code 2.1 TUI: the prompt row between the two rules, with nothing typed.
@@ -202,16 +203,16 @@ export function claudeComposerEmpty(rows: ChatScreenRows | null): boolean {
   if (!rows || screenBlocksChatSend(rows)) return false;
   const tail = rows.map(row => row.trim());
   let at = -1;
-  tail.forEach((row, index) => { if (/^❯(?:\s|$)/.test(row)) at = index; });
+  tail.forEach((row, index) => { if (promptPattern('claude.composer.prompt').test(row)) at = index; });
   // A fresh session dims a suggestion into the empty prompt: `❯ Try "…"`.
-  const empty = /^❯(?: Try "[^"]*")?$/.test(tail[at] ?? '') || /^❯$/.test(rows.undimmed?.[at]?.trim() ?? '');
+  const empty = promptPattern('claude.composer.empty').test(tail[at] ?? '') || promptPattern('claude.composer.emptyUndimmed').test(rows.undimmed?.[at]?.trim() ?? '');
   return at > 0 && empty && claudeTopRule(rows, at, at + 1) && claudeRule(tail[at + 1]) && !unseenFrom(rows, at - 1);
 }
 
 /** The last row that is Claude's prompt row (`❯`), or -1. */
 function claudePromptRow(rows: readonly string[]): number {
   let at = -1;
-  rows.forEach((row, index) => { if (/^❯(?:\s|$)/.test(row.trim())) at = index; });
+  rows.forEach((row, index) => { if (promptPattern('claude.composer.prompt').test(row.trim())) at = index; });
   return at;
 }
 
@@ -231,7 +232,7 @@ export const UNSEEN_INPUT_CHAT_DETAIL =
 export function claudeComposerUnseen(rows: ChatScreenRows | null): boolean {
   if (!rows || !claudeComposerVisible(rows)) return false;
   let at = -1;
-  rows.forEach((row, index) => { if (/^❯(?:\s|$)/.test(row.trim())) at = index; });
+  rows.forEach((row, index) => { if (promptPattern('claude.composer.prompt').test(row.trim())) at = index; });
   return at > 0 && unseenFrom(rows, at - 1);
 }
 
@@ -240,7 +241,7 @@ export function claudeComposerVisible(rows: ChatScreenRows | null): boolean {
   if (!rows || screenBlocksChatSend(rows)) return false;
   const tail = rows.map(row => row.trim());
   let at = -1;
-  tail.forEach((row, index) => { if (/^❯(?:\s|$)/.test(row)) at = index; });
+  tail.forEach((row, index) => { if (promptPattern('claude.composer.prompt').test(row)) at = index; });
   return at > 0 && claudeTopRule(rows, at, at + 1) && claudeRule(tail[at + 1]);
 }
 
@@ -253,11 +254,11 @@ export function claudeComposerRows(rows: ChatScreenRows | null): { rows: string[
   if (!rows || screenBlocksChatSend(rows)) return null;
   const tail = rows.map(row => row.trim());
   let at = -1;
-  tail.forEach((row, index) => { if (/^❯(?:\s|$)/.test(row)) at = index; });
+  tail.forEach((row, index) => { if (promptPattern('claude.composer.prompt').test(row)) at = index; });
   if (at <= 0) return null;
   const end = tail.findIndex((row, index) => index > at && claudeRule(row));
   // Continuation rows are indented under the `❯`; anything else is not the composer.
-  if (end < 0 || !claudeTopRule(rows, at, end) || rows.slice(at + 1, end).some(row => !/^\s{2}/.test(row) && row.trim())) return null;
+  if (end < 0 || !claudeTopRule(rows, at, end) || rows.slice(at + 1, end).some(row => !promptPattern('claude.composer.continuation').test(row) && row.trim())) return null;
   // Rows the read could not see wholly are no composer it can show.
   if (unseenFrom(rows, at - 1)) return null;
   const width = tail[at - 1].length;
@@ -300,7 +301,7 @@ export function claudeComposerShows(shown: { rows: readonly string[]; width: num
 export function codexComposerVisible(rows: ChatScreenRows | null): boolean {
   if (!rows || codexScreenBlocked(rows)) return false;
   const tail = rows.map(row => row.trimEnd());
-  const prompts = tail.flatMap((row, index) => /^\s*› /.test(row) || /^\s*›$/.test(row) ? [index] : []);
+  const prompts = tail.flatMap((row, index) => promptPattern('codex.composer.prompt').test(row) || promptPattern('codex.composer.bare').test(row) ? [index] : []);
   const at = prompts.at(-1);
   if (at === undefined) return false;
   return tail.slice(at + 1).some(row => CODEX_FOOTER.test(row) || CODEX_SHORTCUT_HINT.test(row) || CODEX_SCROLLED_HINT.test(row));
@@ -315,24 +316,24 @@ export function codexComposerVisible(rows: ChatScreenRows | null): boolean {
  */
 export function isCodexClosingRule(row: string, above: string | undefined): boolean {
   const rule = row.trimEnd();
-  return /^─{8,}$/.test(rule) && above?.trimEnd() === rule;
+  return promptPattern('codex.composer.closingRule').test(rule) && above?.trimEnd() === rule;
 }
 
 /** Codex's model/cwd footer under the composer: `GPT-6.1-Sol low · ~/work`. */
-export const CODEX_FOOTER = /^\s*\S.+ · (?:[A-Za-z]:[\\/]|\/|~)/;
+export const CODEX_FOOTER = promptPattern('codex.composer.footer');
 /** The shortcut hint Codex draws under its footer: `? for shortcuts` (0.157),
  * then `← for agents · ? for shortcuts` (0.158; `--no-daemon` drops the
  * agents part), which a narrow pane cuts (`? for shortcut` beside a
  * right-aligned `⚠ N warning(s) · f2 to view` badge, `? for shortcu` at 30
  * columns on 0.163). */
-export const CODEX_SHORTCUT_HINT = /^\s*(?:← for agents · )?\? for shortcu(?:ts?)?(?:\s+⚠\s*\d+ warnings? · f2 to view)?$/;
+export const CODEX_SHORTCUT_HINT = promptPattern('codex.composer.shortcutHint');
 /** The hint Codex 0.162 draws in place of CODEX_SHORTCUT_HINT while its
  * transcript is scrolled back and new output arrived: `New activity · enter/esc
  * latest`, with ` · ? shortcuts` when the pane is wide enough. The `enter/`
  * form is drawn only over an empty composer (a draft turns it into `esc
  * latest`), and Enter then still submits a pasted prompt (captured live on
  * 0.162.1 at 40x27, 2026-10-13). */
-export const CODEX_SCROLLED_HINT = /^\s*New activity · enter\/esc latest(?: · \? shortcuts?)?(?:\s+⚠\s*\d+ warnings? · f2 to view)?$/;
+export const CODEX_SCROLLED_HINT = promptPattern('codex.composer.scrolledHint');
 
 /** Codex 0.156–0.163 TUI; positive evidence, not an absence-of-errors heuristic.
  * Match only the bottom composer with its own model/cwd footer. 0.157 adds a
@@ -345,14 +346,14 @@ export const CODEX_SCROLLED_HINT = /^\s*New activity · enter\/esc latest(?: · 
 export function codexComposerEmpty(rows: ChatScreenRows | null): boolean {
   if (!rows || codexScreenBlocked(rows)) return false;
   const tail = rows.map(row => row.trimEnd());
-  const prompts = tail.flatMap((row, index) => /^\s*› /.test(row) ? [index] : []);
+  const prompts = tail.flatMap((row, index) => promptPattern('codex.composer.prompt').test(row) ? [index] : []);
   const at = prompts.at(-1);
   if (at === undefined || unseenFrom(rows, at)) return false;
   // The placeholder's words prove nothing on their own (a draft can hold
   // them); with the dim-blanked copy, only a bare `›` there is empty.
   const empty = rows.undimmed
-    ? /^\s*›$/.test(rows.undimmed[at]?.trimEnd() ?? '')
-    : /^\s*› Ask Codex to do anything\s*$/.test(tail[at]);
+    ? promptPattern('codex.composer.bare').test(rows.undimmed[at]?.trimEnd() ?? '')
+    : promptPattern('codex.composer.placeholder').test(tail[at]);
   if (!empty) return false;
   const after = tail.slice(at + 1).filter(row => row.trim());
   const isHint = (row: string) => CODEX_SHORTCUT_HINT.test(row) || CODEX_SCROLLED_HINT.test(row);

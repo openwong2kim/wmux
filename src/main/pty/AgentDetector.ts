@@ -20,6 +20,7 @@ import {
 } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 import { trustPattern } from '../../shared/screenRules/trustPrompt';
+import { promptPattern } from '../../shared/screenRules/promptReady';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -417,7 +418,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     chrome: isAiderChrome,
     completeChromeRow: true,
     patterns: [
-      { regex: /^aider>\s*$/,                    status: 'waiting',   message: 'Waiting for input' },
+      { regex: promptPattern('aider.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
       { regex: /Applied edit to/,                status: 'complete',  message: 'Edit applied' },
     ],
   },
@@ -448,7 +449,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // primary approval signal anyway.
     gate: /OpenAI\s*Codex|Do you trust the contents of this directory|Trust\s*this\s*folder\?/,
     patterns: [
-      { regex: /^codex>\s*$/,                    status: 'waiting',   message: 'Waiting for input' },
+      { regex: promptPattern('codex.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
       // Approval prompts — clean-room transcribed from a live Codex CLI
       // 0.145.0 TUI session on 2026-07-17 (NOT copied from any third-party
       // detection ruleset; see plans/notification-overhaul-2026-07-15.md
@@ -574,7 +575,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
       end: trustPattern('gemini.ready.end'),
     },
     patterns: [
-      { regex: /^gemini>\s*$/,                   status: 'waiting',   message: 'Waiting for input' },
+      { regex: promptPattern('gemini.line.prompt'),                   status: 'waiting',   message: 'Waiting for input' },
     ],
   },
 
@@ -630,7 +631,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     gate: /OpenCode|OC \|/,
     chrome: isOpenCodeChrome,
     patterns: [
-      { regex: /^opencode>\s*$/,                 status: 'waiting',   message: 'Waiting for input' },
+      { regex: promptPattern('opencode.line.prompt'),                 status: 'waiting',   message: 'Waiting for input' },
     ],
   },
 
@@ -668,7 +669,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     chrome: isCopilotChrome,
     completeChromeRow: true,
     patterns: [
-      { regex: /^copilot>\s*$/,                  status: 'waiting',   message: 'Waiting for input' },
+      { regex: promptPattern('copilot.line.prompt'),                  status: 'waiting',   message: 'Waiting for input' },
     ],
   },
 
