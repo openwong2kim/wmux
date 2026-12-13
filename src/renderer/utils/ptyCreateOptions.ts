@@ -2,13 +2,16 @@ import type { SpawnKind } from '../../shared/spawnKind';
 import type { DeadPaneRecovery } from '../../shared/ptyRecovery';
 import type { FanoutOrigin } from '../../shared/fanoutOrigin';
 import { applyRoleBinding, type RoleBinding, type WmuxTools } from '../../shared/orchestratorRole';
-import type { CustomAgent } from '../../shared/customAgents';
+import { findCustomAgent, type CustomAgent } from '../../shared/customAgents';
 import { commandLauncherStem } from '../../shared/fanoutPreset';
 import { isLinuxCwd } from '../../shared/wslTarget';
 import { wslShareToLinux } from '../../shared/wslPaths';
 import { isWslShellPath } from '../../shared/wslDistro';
 
 export interface PtyCreateOptions {
+  /** The custom agent definition the launch line was built from: main lets
+   *  the line through only when it is the one the person allowed. */
+  customAgent?: CustomAgent;
   /** A role binding's wmux MCP tool level; main splices the flags into
    *  initialCommand (it knows where the bundle lives) and drops the hint. */
   wmuxTools?: { tools: WmuxTools; role?: string };
@@ -287,6 +290,13 @@ export function withRoleBinding<T extends PtyCreateOptions>(
     // to carry a note (unlike input.send, which reports `enforcedModel` back to
     // the caller), so the rewrite would otherwise be invisible.
     console.log('[wmux:role-binding] seed command rewritten', { role, field, before, after: command });
+  }
+  // A line built for one of the operator's custom agents says which
+  // definition it was built from (main checks it is the allowed one).
+  const custom = binding.agent ? findCustomAgent(binding.agent, customAgents) : undefined;
+  if (custom && next.initialCommand !== undefined && next.initialCommand !== options.initialCommand) {
+    next.customAgent = custom;
+    touched = true;
   }
   const launch = next.initialCommand;
   if (binding.tools && binding.agent && launch && commandLauncherStem(launch) === binding.agent) {

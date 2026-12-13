@@ -27,14 +27,16 @@ import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import {
   customAgentApprovalText,
   customAgentLaunchLine,
+  customAgentProcessNames,
   customAgentStem,
   findCustomAgent,
+  normalizeCustomAgent,
   normalizeCustomAgentsReport,
   type CustomAgent,
   type CustomAgentExtension,
 } from '../../shared/customAgents';
 import type { SecretCrypto } from '../factory/secretStore';
-import { getCustomAgentsPath, loadCustomAgentsReport } from './customAgents';
+import { getCustomAgentsPath, loadCustomAgentsReport, noteCustomAgentStems, seenCustomAgentStems } from './customAgents';
 
 export const CUSTOM_AGENT_APPROVALS_FILE = 'custom-agent-approvals.sealed';
 
@@ -45,6 +47,15 @@ export interface CustomAgentApprovalPrompt {
   line: string;
   /** `<line> <picker>`, when the agent has a session picker. */
   resumeLine?: string;
+  /** Every other field the approval covers, so none is allowed unseen. */
+  promptFlag?: string;
+  modelFlag?: string;
+  /** Typed whenever a preset row runs it unattended. */
+  unattendedFlags?: string;
+  /** The process names its panes are labelled by. */
+  processNames: string[];
+  titleSpinner: boolean;
+  showInPickers: boolean;
   platform: string;
 }
 
@@ -80,8 +91,6 @@ export class CustomAgentApprovals {
   private declined = new Set<string>();
   /** The sealed file could not be written this session: approvals made now last for it only. */
   private storeFailed = false;
-  /** Stems listed by the last read that could be trusted, this session. */
-  private lastListed = new Set<string>();
   private readonly platform: string;
 
   constructor(private readonly deps: CustomAgentApprovalDeps) {
@@ -145,6 +154,12 @@ export class CustomAgentApprovals {
         name: agent.name,
         line,
         ...(extension?.resume ? { resumeLine: `${line} ${extension.resume.picker}` } : {}),
+        ...(agent.promptFlag ? { promptFlag: agent.promptFlag } : {}),
+        ...(agent.modelFlag ? { modelFlag: agent.modelFlag } : {}),
+        ...(agent.unattendedFlags ? { unattendedFlags: agent.unattendedFlags } : {}),
+        processNames: customAgentProcessNames(agent),
+        titleSpinner: extension?.titleSpinner === true,
+        showInPickers: extension?.showInPickers === true,
         platform: this.platform,
       });
       if (allowed !== true) {
@@ -180,14 +195,8 @@ export class CustomAgentApprovals {
   private report(): ReturnType<typeof loadCustomAgentsReport> {
     const report = loadCustomAgentsReport(this.deps.dir);
     // An unreadable or missing file lists nothing: that is not a deletion.
-    if (report.unreadable || report.absent) {
-      // Nothing read yet this session: the stems the last save replaced (its
-      // backup) still name custom agents.
-      if (this.lastListed.size === 0) this.lastListed = backupStems(this.deps.dir);
-      return report;
-    }
+    if (report.unreadable || report.absent) return report;
     const listed = new Set(report.agents.map((a) => customAgentStem(a)));
-    this.lastListed = listed;
     let changed = false;
     for (const [stem, fp] of this.approved) {
       if (fp !== REMOVED && !listed.has(stem)) { this.approved.set(stem, REMOVED); changed = true; }
@@ -197,28 +206,52 @@ export class CustomAgentApprovals {
   }
 
   /**
-   * Whether a launch of the custom agent `stem` may go ahead now, typing
-   * `line` when given. Not a custom agent: ok with no agent. A listed,
-   * approved one: ok, when `line` starts with exactly its launch line. A listed
-   * one not approved: refused, and its dialog opened (not awaited) unless the
-   * person cancelled it this session. A deleted one: refused as removed.
+   * Whether a launch of `stem` may go ahead now. A stem wmux has known as a
+   * custom agent's this session (any read listed it, its backup did, or it has
+   * an approval or a tombstone) passes only while it is listed now and that
+   * definition is allowed; any other stem is not a custom agent and passes.
+   * - `definition`: what the caller built the line from (a renderer's copy);
+   *   it must be the allowed definition itself, or the line typed is not the
+   *   one that was allowed.
+   * - `line`: the line typed; it must start with the allowed launch line.
+   * A listed one not allowed opens its dialog (not awaited) unless the person
+   * cancelled it this session.
    */
-  check(stem: string, line?: string): CustomAgentLaunchVerdict {
+  check(stem: string, opts: { line?: string; definition?: unknown } = {}): CustomAgentLaunchVerdict {
     const key = stem.toLowerCase();
     const report = this.report();
     const agent = findCustomAgent(key, report.agents);
-    // Without a list to trust, every stem wmux knew as a custom agent (by an
-    // approval or a tombstone, or listed earlier this session) is refused.
-    if (!agent && (report.unreadable || report.absent) && (this.approved.has(key) || this.lastListed.has(key))) {
-      return { ok: false, reason: 'needs-approval', name: key, error: `custom-agents.json cannot be read; the custom agent "${key}" is not started` };
-    }
+    const known = seenCustomAgentStems().has(key) || this.approved.has(key);
     if (!agent) {
-      if (this.approved.get(key) !== REMOVED) return { ok: true };
+      if (!known && opts.definition === undefined) return { ok: true };
+      if (report.unreadable || report.absent) {
+        return { ok: false, reason: 'needs-approval', name: key, error: `custom-agents.json cannot be read; the custom agent "${key}" is not started` };
+      }
       return { ok: false, reason: 'removed', name: key, error: `the custom agent "${key}" was removed; it is not started` };
     }
     const extension = report.extensions?.[customAgentStem(agent)];
-    if (this.state(agent, extension) === 'approved') {
-      if (line === undefined || startsWithWords(line, customAgentLaunchLine(agent))) return { ok: true, agent };
+    if (this.state(agent, extension) !== 'approved') {
+      if (!this.declined.has(this.fingerprint(agent, extension))) void this.request(agent, extension);
+      return {
+        ok: false,
+        reason: 'needs-approval',
+        name: agent.name,
+        error: `the custom agent "${agent.name}" has not been allowed to start; allow it in Settings › Roles & fan-out › Custom agents`,
+      };
+    }
+    if (opts.definition !== undefined) {
+      const given = normalizeCustomAgent(opts.definition, { platform: this.platform });
+      if (!given.ok || customAgentStem(given.agent) !== customAgentStem(agent)
+        || this.fingerprint(given.agent, extension) !== this.fingerprint(agent, extension)) {
+        return {
+          ok: false,
+          reason: 'needs-approval',
+          name: agent.name,
+          error: `the launch was built from a definition of "${agent.name}" that is not the one allowed; nothing is started`,
+        };
+      }
+    }
+    if (opts.line !== undefined && !startsWithWords(opts.line, customAgentLaunchLine(agent))) {
       return {
         ok: false,
         reason: 'needs-approval',
@@ -226,13 +259,7 @@ export class CustomAgentApprovals {
         error: `the line does not start the custom agent "${agent.name}" the way it was allowed to start`,
       };
     }
-    if (!this.declined.has(this.fingerprint(agent, extension))) void this.request(agent, extension);
-    return {
-      ok: false,
-      reason: 'needs-approval',
-      name: agent.name,
-      error: `the custom agent "${agent.name}" has not been allowed to start; allow it in Settings › Roles & fan-out › Custom agents`,
-    };
+    return { ok: true, agent };
   }
 
   /** The stems in the file with their state, for Settings. */
@@ -251,14 +278,13 @@ export class CustomAgentApprovals {
   }
 }
 
-/** The stems in the backup a save leaves (`custom-agents.json.bak`); none when it cannot be read. */
-function backupStems(dir: string): Set<string> {
+/** The agents in the backup a save leaves (`custom-agents.json.bak`); none when it cannot be read. */
+function backupAgents(dir: string): CustomAgent[] {
   try {
-    const text = fs.readFileSync(`${getCustomAgentsPath(dir)}.bak`, 'utf8');
-    const raw = JSON.parse(text) as { agents?: unknown };
-    return new Set(normalizeCustomAgentsReport(raw?.agents).agents.map((a) => customAgentStem(a)));
+    const raw = JSON.parse(fs.readFileSync(`${getCustomAgentsPath(dir)}.bak`, 'utf8')) as { agents?: unknown };
+    return normalizeCustomAgentsReport(raw?.agents).agents;
   } catch {
-    return new Set();
+    return [];
   }
 }
 
@@ -276,7 +302,9 @@ let instance: CustomAgentApprovals | null = null;
 export function initCustomAgentApprovals(deps: CustomAgentApprovalDeps): CustomAgentApprovals {
   instance = new CustomAgentApprovals(deps);
   instance.loadAtBoot();
-  // The list at boot is the first one trusted.
+  // The agents the last save replaced are custom agents' too, should the
+  // file be unreadable now.
+  noteCustomAgentStems(backupAgents(deps.dir));
   instance.states();
   return instance;
 }
@@ -290,8 +318,8 @@ export function setCustomAgentApprovalsForTest(next: CustomAgentApprovals | null
  * The launch check every custom launch path calls. Before boot set it up (a
  * CLI, a test), a custom agent is never started: the check fails closed.
  */
-export function customAgentLaunchCheck(stem: string, opts: { line?: string; dir?: string } = {}): CustomAgentLaunchVerdict {
-  if (instance) return instance.check(stem, opts.line);
+export function customAgentLaunchCheck(stem: string, opts: { line?: string; definition?: unknown; dir?: string } = {}): CustomAgentLaunchVerdict {
+  if (instance) return instance.check(stem, opts);
   const report = loadCustomAgentsReport(opts.dir);
   // Which stems are custom agents cannot be told from an unreadable file.
   if (report.unreadable) return { ok: false, reason: 'needs-approval', name: stem, error: 'custom-agents.json cannot be read; no custom agent is started' };

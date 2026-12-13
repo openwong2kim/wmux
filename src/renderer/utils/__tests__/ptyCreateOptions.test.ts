@@ -83,6 +83,17 @@ describe('withRoleBinding (D2)', () => {
   });
 });
 
+describe('withRoleBinding and custom agents', () => {
+  it('a line built for a custom agent carries the definition it was built from', () => {
+    const tern = { name: 'Tern', command: 'tern', args: 'chat', modelFlag: '--model' };
+    const out = withRoleBinding({ initialCommand: 'tern chat' }, { agent: 'tern', model: 'm1' }, 'Builder', undefined, [tern]);
+    expect(out.initialCommand).toBe('tern chat --model m1');
+    expect(out.customAgent).toEqual(tern);
+    // A registry agent's line carries none.
+    expect(withRoleBinding({ initialCommand: 'claude' }, { agent: 'claude', model: 'opus' }, 'Builder', undefined, [tern]).customAgent).toBeUndefined();
+  });
+});
+
 describe('withDefaultShell', () => {
   it('leaves a WSL share folder without the default shell, so the folder picks WSL; a named shell stays', () => {
     const share = '\\\\wsl.localhost\\Ubuntu\\home\\me';

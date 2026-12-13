@@ -215,6 +215,9 @@ type PtyCreateOptions = {
   surfaceId?: string;
   env?: Record<string, string>;
   initialCommand?: string;
+  /** The custom agent definition `initialCommand` was built from (the
+   *  renderer's copy): checked against the allowed one, then dropped. */
+  customAgent?: unknown;
   /** Env for the typed launch line's command only, never the pane's (launchEnv.ts). */
   launchEnv?: Record<string, string>;
   exec?: string;
@@ -391,11 +394,13 @@ function withPoolAccount(options: PtyCreateOptions | undefined, daemon: boolean,
 
 /** Throws when the create's line or supervised unit starts a custom agent
  *  that is not allowed to start (customAgentLaunchCheck). */
-export function customAgentCreateRefusal(options: Pick<PtyCreateOptions, 'initialCommand' | 'exec'> | undefined): void {
+export function customAgentCreateRefusal(options: Pick<PtyCreateOptions, 'initialCommand' | 'exec' | 'customAgent'> | undefined): void {
   const line = options?.initialCommand;
   const lineStem = launchLineStem(line);
+  const definition = options?.customAgent;
+  if (definition !== undefined && !lineStem) throw new Error('PTY_CREATE: a custom agent definition came with no launch line');
   if (lineStem) {
-    const verdict = customAgentLaunchCheck(lineStem, { line });
+    const verdict = customAgentLaunchCheck(lineStem, { line, ...(definition !== undefined ? { definition } : {}) });
     if (!verdict.ok) throw new Error(`PTY_CREATE: ${verdict.error}`);
   }
   // A supervised unit is restarted by the daemon on its own, with no check
@@ -413,6 +418,10 @@ async function stageCreate(options: PtyCreateOptions | undefined, botWorker: Bot
   // (customAgentApprovals.ts). Every line a pane is created with comes here,
   // whoever built it: a role binding, a fan-out row, a respawn or a relaunch.
   customAgentCreateRefusal(options);
+  if (options && 'customAgent' in options) {
+    options = { ...options };
+    delete options.customAgent;
+  }
   // A person's pane opted into the worker fence (paneFence.ts). Never a bot
   // worker's, which has its own; the flag itself goes no further.
   const paneFenced = !botWorker && options?.workerFence === true;
@@ -1134,6 +1143,7 @@ export function registerPTYHandlers(
       // The launcher as the caller gave it (staging may wrap the line): the
       // startup write checks it again, as the line is typed later.
       const customLaunchStem = launchLineStem(options?.initialCommand);
+      const customLaunchDefinition = options?.customAgent;
       let staged: Awaited<ReturnType<typeof stageCreate>>;
       try {
         staged = await stageCreate(options, botWorker, gateway?.launch, poolPinned, createPlace);
@@ -1438,7 +1448,7 @@ export function registerPTYHandlers(
         }
         // A custom agent deleted, changed or no longer allowed since the
         // create: nothing is typed, and the pane goes.
-        const still = customLaunchStem ? customAgentLaunchCheck(customLaunchStem) : undefined;
+        const still = customLaunchStem ? customAgentLaunchCheck(customLaunchStem, customLaunchDefinition !== undefined ? { definition: customLaunchDefinition } : {}) : undefined;
         if (still && !still.ok) {
           console.warn(`[pty:create] ${sessionId}: ${still.error}; the launch line is not typed`);
           void daemonClient.rpc('daemon.destroySession', { id: sessionId }).catch(() => undefined);
@@ -1569,6 +1579,7 @@ export function registerPTYHandlers(
       // Named by the caller or the pool, not by a rotated launch (which stageCreate may add).
       const namedAccount = pool.options?.accountId;
       const customLaunchStem = launchLineStem(pool.options?.initialCommand);
+      const customLaunchDefinition = pool.options?.customAgent;
       const staged = await stageCreate(pool.options, botWorker, undefined, pool.pinned, localPlace);
       options = staged.options;
       // #3266 — as on the daemon path: the account this create names, resolved
@@ -1687,7 +1698,7 @@ export function registerPTYHandlers(
               ptyManager.dispose(instance.id);
               return;
             }
-            const still = customLaunchStem ? customAgentLaunchCheck(customLaunchStem) : undefined;
+            const still = customLaunchStem ? customAgentLaunchCheck(customLaunchStem, customLaunchDefinition !== undefined ? { definition: customLaunchDefinition } : {}) : undefined;
             if (still && !still.ok) {
               console.warn(`[pty:create] ${instance.id}: ${still.error}; the launch line is not typed`);
               ptyManager.dispose(instance.id);

@@ -45,8 +45,30 @@ type CustomAgentsReport = {
  *  the list on every line typed into a role-bound pane. */
 const cache = new Map<string, { mtimeMs: number; size: number; report: CustomAgentsReport }>();
 
+/**
+ * Every stem any read listed this session, in any folder: it only grows. A
+ * stem here is a custom agent's for the rest of the session, whatever the file
+ * says later (customAgentApprovals.ts).
+ */
+const seenStems = new Set<string>();
+
+export function seenCustomAgentStems(): ReadonlySet<string> {
+  return seenStems;
+}
+
+/** Record stems as custom agents' for the session (a backup's, read at boot). */
+export function noteCustomAgentStems(agents: readonly CustomAgent[]): void {
+  for (const a of agents) seenStems.add(customAgentStem(a));
+}
+
 /** The custom agents in force plus what could not be kept (shown in Settings). */
 export function loadCustomAgentsReport(dir?: string): CustomAgentsReport {
+  const report = readCustomAgentsReport(dir);
+  noteCustomAgentStems(report.agents);
+  return report;
+}
+
+function readCustomAgentsReport(dir?: string): CustomAgentsReport {
   const p = getCustomAgentsPath(dir);
   let stat: fs.Stats;
   try {

@@ -42,7 +42,7 @@ import { promptHash } from '../../../shared/promptHash';
 import { applyRoleBinding, type InjectedLaunchOptions, type RoleBinding } from '../../../shared/orchestratorRole';
 import { loadCustomAgents } from '../../worktask/customAgents';
 import { customAgentLaunchCheck } from '../../worktask/customAgentApprovals';
-import { findCustomAgent } from '../../../shared/customAgents';
+import { customAgentStem, findCustomAgent } from '../../../shared/customAgents';
 import type { FreshContextReply } from '../../../shared/freshContext';
 import type { SessionStartReceipt } from '../../../shared/hooks/HookSignalRouter';
 import {
@@ -2288,33 +2288,35 @@ export function registerInputRpc(
       params['submit'] === true && params['raw'] !== true && !NON_COMMAND_CHARS.test(safeText);
     // A new task needs the binding too, for its fresh-context step (#1680).
     const binding = rewritable || newTask ? await bindingFor(ptyId) : undefined;
-    // A role bound to one of the operator's custom agents launches it only once
-    // the person allowed that agent (customAgentApprovals.ts).
-    if (rewritable && binding?.agent && findCustomAgent(binding.agent, loadCustomAgents())) {
-      // Checked on the line the rewrite would type: an allowed agent passes
-      // only on its own launch line. A line the rewrite leaves alone is the
-      // caller's own.
-      const rewritten = applyRoleBinding(safeText, binding, { customAgents: loadCustomAgents() });
-      const bound = rewritten.changed ? customAgentLaunchCheck(binding.agent, { line: rewritten.command }) : { ok: true as const };
-      if (!bound.ok) throw new Error(`input.send: ${bound.error}.${NOTHING_SENT}`);
-    }
     if (rewritable && binding) {
+      // The operator's custom agents, read once for the rewrite and its check.
+      const customAgents = loadCustomAgents();
+      let rewrite: ReturnType<typeof applyRoleBinding> | undefined;
       try {
         // A role bound to one of the operator's custom agents: its launch is
         // an agent launch too, with the model flag the operator gave it.
-        const rewrite = applyRoleBinding(safeText, binding, { customAgents: loadCustomAgents() });
-        if (rewrite.changed) {
-          safeText = rewrite.command;
-          // Report the model ONLY when the flag was actually injected —
-          // args-only rewrites leave whatever model the line already names.
-          if (rewrite.modelInjected) enforcedModel = binding.model;
-          // Same rule for effort / skip permissions: only what was spliced in.
-          enforcedOptions = rewrite.optionsInjected;
-        }
-        if (rewrite.note) enforcementNote = rewrite.note;
+        rewrite = applyRoleBinding(safeText, binding, { customAgents });
       } catch {
         // fail-open — enforcement is best-effort at the input layer.
       }
+      // A launch of a custom agent goes out only once the person allowed it
+      // (customAgentApprovals.ts), checked on the line the rewrite types and
+      // the definition it was built from. A line the rewrite leaves alone is
+      // the caller's own.
+      const custom = binding.agent ? findCustomAgent(binding.agent, customAgents) : undefined;
+      if (custom && rewrite?.changed) {
+        const bound = customAgentLaunchCheck(customAgentStem(custom), { line: rewrite.command, definition: custom });
+        if (!bound.ok) throw new Error(`input.send: ${bound.error}.${NOTHING_SENT}`);
+      }
+      if (rewrite?.changed) {
+        safeText = rewrite.command;
+        // Report the model ONLY when the flag was actually injected —
+        // args-only rewrites leave whatever model the line already names.
+        if (rewrite.modelInjected) enforcedModel = binding.model;
+        // Same rule for effort / skip permissions: only what was spliced in.
+        enforcedOptions = rewrite.optionsInjected;
+      }
+      if (rewrite?.note) enforcementNote = rewrite.note;
     }
 
     // Route one chunk to the local PTYManager, else the daemon. Shared by the

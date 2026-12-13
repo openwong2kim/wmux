@@ -3031,7 +3031,16 @@ app.on('ready', async () => {
           prompt.line,
           ...(prompt.resumeLine ? ['', 'and this one to resume it:', '', prompt.resumeLine] : []),
           '',
-          'Only allow it if you added this agent yourself. If it changes, wmux asks again.',
+          'It may also add:',
+          `  the prompt after: ${prompt.promptFlag ?? '(no flag; the prompt is positional)'}`,
+          `  a model after: ${prompt.modelFlag ?? '(no model flag)'}`,
+          `  when a preset runs it unattended: ${prompt.unattendedFlags ?? '(never unattended)'}`,
+          '',
+          `Panes running ${prompt.processNames.join(', ')} are labelled as this agent.`,
+          ...(prompt.titleSpinner ? ['Its window title spinner is read as its working state.'] : []),
+          ...(prompt.showInPickers ? ['It is offered in the agent pickers.'] : []),
+          '',
+          'Only allow it if you added this agent yourself. If any of this changes, wmux asks again.',
         ].join('\n'),
       };
       const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);

@@ -70,7 +70,9 @@ describe('custom agent approvals', () => {
     // A second launch while the dialog is open opens no second dialog.
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'needs-approval' });
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask.mock.calls[0][0]).toEqual({ name: 'Tern', line: 'tern chat', platform: 'darwin' });
+    expect(ask.mock.calls[0][0]).toEqual({
+      name: 'Tern', line: 'tern chat', processNames: ['tern'], titleSpinner: false, showInPickers: false, platform: 'darwin',
+    });
     allow(true);
     await flush();
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: true, agent: { name: 'Tern' } });
@@ -132,14 +134,59 @@ describe('custom agent approvals', () => {
     ask.mockClear();
     writeFile([]);
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'removed' });
-    // Never allowed: deleting it leaves nothing behind, and the word is a plain command again.
-    expect(customAgentLaunchCheck('gull')).toEqual({ ok: true });
+    // Never allowed, but listed this session: still a custom agent's stem, refused.
+    expect(customAgentLaunchCheck('gull')).toMatchObject({ ok: false, reason: 'removed' });
     expect(ask).not.toHaveBeenCalled();
     // The tombstone outlives a restart.
     expect(make(false).approvals.states()).toEqual({});
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'removed' });
     writeFile([tern]);
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'needs-approval' });
+  });
+
+  it('the dialog shows every field the approval covers', async () => {
+    writeFile([{ ...tern, promptFlag: '-p', modelFlag: '--model', unattendedFlags: '--yes --no-ask', processNames: ['tern', 'tern-core'] }],
+      { tern: { titleSpinner: true, showInPickers: true, resume: { picker: '--resume' } } });
+    const { approvals, ask } = make(true);
+    await approvals.requestByStem('tern');
+    expect(ask.mock.calls[0][0]).toEqual({
+      name: 'Tern', line: 'tern chat', resumeLine: 'tern chat --resume', promptFlag: '-p', modelFlag: '--model',
+      unattendedFlags: '--yes --no-ask', processNames: ['tern', 'tern-core'], titleSpinner: true, showInPickers: true, platform: 'darwin',
+    });
+  });
+
+  it('a launch built from a stale copy of the definition is refused: a removed agent, or a flag swapped since', async () => {
+    writeFile([{ ...tern, modelFlag: '--model' }]);
+    const { approvals } = make(true);
+    await approvals.requestByStem('tern');
+    const allowed = { ...tern, modelFlag: '--model' };
+    expect(customAgentLaunchCheck('tern', { line: 'tern chat --model m', definition: allowed })).toMatchObject({ ok: true });
+    // The renderer still holds --llm; the file (and the approval) say --model.
+    expect(customAgentLaunchCheck('tern', { line: 'tern chat --llm m', definition: { ...tern, modelFlag: '--llm' } }))
+      .toMatchObject({ ok: false });
+    // A stale unattended flag, typed by a preset row.
+    expect(customAgentLaunchCheck('tern', { line: 'tern chat --yolo', definition: { ...allowed, unattendedFlags: '--yolo' } }))
+      .toMatchObject({ ok: false });
+    // Removed from the file; the renderer copy still has it.
+    writeFile([]);
+    expect(customAgentLaunchCheck('tern', { line: 'tern chat', definition: allowed })).toMatchObject({ ok: false });
+    // A definition for a stem the file never listed is refused too.
+    expect(customAgentLaunchCheck('wren', { line: 'wren', definition: { name: 'Wren', command: 'wren' } })).toMatchObject({ ok: false });
+  });
+
+  it('a stem read only by Settings (not by a launch check) is known for the session', () => {
+    writeFile([{ name: 'Kite', command: 'kite' }]);
+    // What FANOUT_CUSTOM_AGENTS_GET returns, read straight from the loader.
+    expect(loadCustomAgentsReport(dir).agents.map((a) => a.name)).toEqual(['Kite']);
+    writeFile([]);
+    make(true);
+    expect(customAgentLaunchCheck('kite')).toMatchObject({ ok: false, reason: 'removed' });
+  });
+
+  it('with no custom agents at all, a missing file refuses nothing', () => {
+    make(true);
+    expect(customAgentLaunchCheck('npm')).toEqual({ ok: true });
+    expect(customAgentLaunchCheck('claude')).toEqual({ ok: true });
   });
 
   it('a cancelled dialog is not reopened by later launches, only from Settings', async () => {

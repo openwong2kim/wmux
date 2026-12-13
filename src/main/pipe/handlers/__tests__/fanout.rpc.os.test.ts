@@ -2502,6 +2502,14 @@ describe('task.fanout.start — custom agent approval', () => {
     expect(h.start).not.toHaveBeenCalled();
   });
 
+  it('a role bound to a custom agent not allowed starts nothing: refused before any task is created', async () => {
+    customGate.agents = [{ name: 'Tern', command: 'tern' }];
+    const h = setup({ approval: { approved: true, outcome: 'approved', roleBindings: { Builder: { agent: 'tern' } } } });
+    await h.call(goodParams({ titles: ['a'], roles: ['Builder'] }));
+    await h.flush();
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
   it('starts it once allowed', async () => {
     customGate.agents = [{ name: 'Tern', command: 'tern' }];
     customGate.allowed.add('tern');
