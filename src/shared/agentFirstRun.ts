@@ -56,6 +56,7 @@
 import { looksLikeApprovalPrompt, readFolderTrustScreen } from '../daemon/approvals/approvalKeystrokes';
 import { showsScreenReaderKeyRow } from '../daemon/approvals/screenReaderKeyRow';
 import { CODEX_TRUST_HEADLINE, TRUST_HEADLINE } from './folderTrustWording';
+import { promptPattern } from './screenRules/promptReady';
 
 /**
  * Opt-out. `off` / `0` / `false` (case-insensitive) turns off BOTH the env
@@ -458,7 +459,7 @@ export async function clearFirstRunPrompts(
 
 /** The composer Gemini CLI and Qwen Code draw once they take a prompt (live
  *  captures; a narrow pane wraps it, inside a box's borders). */
-const TRUST_WATCH_READY = /Type\s+your\s+message\s+or\s+@path/;
+const TRUST_WATCH_READY = promptPattern('gemini.watch.composer');
 
 /** How long the trust-only watch reads: its dialog can be drawn well after
  *  launch (a slow install or auth step first). */
