@@ -9,7 +9,7 @@
 // normal shell output. False positives are worse than missed detections.
 
 import { CRITICAL_PATTERNS, matchesCriticalPattern } from '../../shared/criticalPatterns';
-import { CodexUsageLimitLineScanner, UsageLimitHeadScanner, isAgyUsageLimitLine, isGeminiUsageLimitLine } from '../../shared/usageLimit';
+import { CodexUsageLimitLineScanner, UsageLimitHeadScanner, isAgyUsageLimitLine, isGeminiUsageLimitLine, type ScreenUsageLimitProvider } from '../../shared/usageLimit';
 import { CodexProviderWaitScanner, type ProviderWait } from '../../shared/providerWait';
 import type { AgentStatus } from '../../shared/types';
 import type { AgentSlug } from '../../shared/agentIdentity';
@@ -107,7 +107,7 @@ type CriticalEventCallback = (event: CriticalEvent) => void;
 /** A usage-limit row on screen (shared/usageLimit). An update repeats the
  *  detection with the reset time a wrapped following row supplied. */
 export interface UsageLimitLineEvent {
-  provider: 'codex' | 'gemini' | 'agy';
+  provider: ScreenUsageLimitProvider;
   resetsAt?: number;
   message?: string;
 }

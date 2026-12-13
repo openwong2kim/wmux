@@ -218,7 +218,7 @@ describe("the daemon's screen-limit wiring", () => {
 
   it('takes each provider row only on a pane verified as that agent', () => {
     const handler = src.slice(src.indexOf("sessionManager.on('session:usageLimit'"), src.indexOf("sessionManager.on('session:inputSubmitted'"));
-    expect(handler).toContain("provider: 'codex' | 'gemini' | 'agy'");
+    expect(handler).toContain('provider: ScreenUsageLimitProvider');
     expect(handler).toContain('agentDisplayToSlug(state.agentName) !== payload.event.provider || !state.agentVerified) return;');
   });
 });

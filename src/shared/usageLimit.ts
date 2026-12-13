@@ -11,7 +11,13 @@
 // gate and the renderer for display. Sending a continue message after the reset
 // is opt-in only — `autoResume` is never true unless someone set it.
 
-export type UsageLimitProvider = 'claude' | 'codex' | 'gemini' | 'agy';
+import type { AgentSlugWith, AgentSlugWithValue } from './agentIdentity';
+
+/** The agents whose pane can be held at a usage limit: the registry rows with
+ *  `usageLimit`. */
+export type UsageLimitProvider = AgentSlugWith<'usageLimit'>;
+/** Those whose limit is read off the screen (`usageLimit: 'screen'`). */
+export type ScreenUsageLimitProvider = AgentSlugWithValue<'usageLimit', 'screen'>;
 
 /** One held pane. Plain data: crosses daemon → main → renderer unchanged. */
 export interface PaneUsageLimit {

@@ -387,7 +387,7 @@ import { classifyShell } from './shell-integration';
 import { loadUsageReserveHolds, takeUsageReserveHolds, usageReserveHoldAt } from './usageReserveHolds';
 import { UsageLimitRegistry } from './usageLimit/UsageLimitRegistry';
 import type { SessionPromptScheduleResult } from '../shared/sessionPromptSchedule';
-import { claudeUsageLimitFromStopFailure, USAGE_LIMIT_CONTINUE_PROMPT, type PaneUsageLimitPatch } from '../shared/usageLimit';
+import { claudeUsageLimitFromStopFailure, USAGE_LIMIT_CONTINUE_PROMPT, type PaneUsageLimitPatch, type ScreenUsageLimitProvider } from '../shared/usageLimit';
 import type { ProviderWait } from '../shared/providerWait';
 import { chatAgentStatus, confirmedStopAt, transcriptTurnEnd, transcriptTurnState } from './transcript/chatAgentStatus';
 import { chatDriverAgentState } from './chat/v2/agentState';
@@ -7304,7 +7304,7 @@ function registerRpcHandlers(
     return leases.release({ name: params['name'], ptyId, rev: params['rev'], force: params['force'] });
   });
   pipeServer.onRpc(LEASE_RPC.list, async (params) => leases.list(params['name']));
-  sessionManager.on('session:usageLimit', (payload: { sessionId: string; event: { provider: 'codex' | 'gemini' | 'agy'; resetsAt?: number; message?: string } }) => {
+  sessionManager.on('session:usageLimit', (payload: { sessionId: string; event: { provider: ScreenUsageLimitProvider; resetsAt?: number; message?: string } }) => {
     // Only while that agent itself (Codex, Gemini CLI, agy) is the pane's
     // verified agent: the detector's gate outlives the process, and a shell
     // printing the same row (cat, a paste) after it exited is not a limit.
