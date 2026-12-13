@@ -15,7 +15,7 @@ vi.mock('../wmux-client', () => ({
 }));
 
 import { sendRpc } from '../wmux-client';
-import { GATE_RUN_RPC_TIMEOUT_MS, registerWorktaskTools } from '../worktask';
+import { GATE_RUN_RPC_TIMEOUT_MS, TASK_CLOSE_RPC_TIMEOUT_MS, registerOwnTaskTools, registerWorktaskTools } from '../worktask';
 
 const mockSendRpc = sendRpc as unknown as ReturnType<typeof vi.fn>;
 
@@ -71,17 +71,20 @@ describe('the wire call', () => {
   it.each([
     ['task_gate_cancel', 'task.gate.cancel'],
     ['task_adopt', 'task.adopt'],
-    ['task_close', 'task.close'],
     ['task_pr', 'task.pr'],
   ])('%s sends %s with the verified ptyId and camelCase taskId', async (tool, method) => {
     await tools.get(tool)?.({ task_id: 'wtask-1' });
     expect(mockSendRpc).toHaveBeenCalledWith(method, { taskId: 'wtask-1', senderPtyId: 'pty-mine' });
   });
 
-  it('task_gate_run waits long enough for a queued gate and its steps; the others keep the default deadline', async () => {
+  it('task_gate_run waits long enough for a queued gate and its steps; task_close for the user\'s answer; the others keep the default deadline', async () => {
     await tools.get('task_gate_run')?.({ task_id: 'wtask-1' });
     expect(mockSendRpc).toHaveBeenLastCalledWith('task.gate.run', { taskId: 'wtask-1', senderPtyId: 'pty-mine' }, GATE_RUN_RPC_TIMEOUT_MS);
     await tools.get('task_close')?.({ task_id: 'wtask-1' });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', senderPtyId: 'pty-mine' }, TASK_CLOSE_RPC_TIMEOUT_MS);
+    // Longer than main's 45 s wait for the answer.
+    expect(TASK_CLOSE_RPC_TIMEOUT_MS).toBeGreaterThan(45_000);
+    await tools.get('task_adopt')?.({ task_id: 'wtask-1' });
     expect(mockSendRpc.mock.calls.at(-1)).toHaveLength(2);
   });
 
@@ -90,7 +93,7 @@ describe('the wire call', () => {
   it('task_close takes no keep-folder input and never sends keepFolder', async () => {
     expect(Object.keys(shapes.get('task_close') ?? {})).toEqual(['task_id']);
     await tools.get('task_close')?.({ task_id: 'wtask-1', keep_folder: true, keepFolder: true });
-    expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', senderPtyId: 'pty-mine' });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', senderPtyId: 'pty-mine' }, TASK_CLOSE_RPC_TIMEOUT_MS);
   });
 
   it('resolves identity BEFORE reading the ptyId (a cold getter answers empty)', async () => {
@@ -245,3 +248,33 @@ describe('a refusal cannot be read as a success', () => {
     expect(res?.content).toHaveLength(1);
   });
 });
+
+describe('the task variant (a fan-out task\'s own tasks, #3021)', () => {
+  const own = new Map<string, ToolHandler>();
+  const ownShapes = new Map<string, Record<string, unknown>>();
+  registerOwnTaskTools({
+    tool: (name: string, _d: string, schema: Record<string, unknown>, handler: ToolHandler) => {
+      own.set(name, handler);
+      ownShapes.set(name, schema);
+    },
+  } as never, { getSenderPtyId: () => 'pty-mine', resolveWorkspaceId: async () => 'ws-mine' });
+
+  it('registers task_adopt and task_close taking only a task id, and marks every call ownTasks', async () => {
+    expect([...own.keys()].sort()).toEqual(['task_adopt', 'task_close']);
+    for (const name of own.keys()) expect(Object.keys(ownShapes.get(name) ?? {})).toEqual(['task_id']);
+    await own.get('task_adopt')?.({ task_id: 'wtask-1', commit: true });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.adopt', { taskId: 'wtask-1', ownTasks: true, senderPtyId: 'pty-mine' });
+    await own.get('task_close')?.({ task_id: 'wtask-1', keepFolder: true });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', ownTasks: true, senderPtyId: 'pty-mine' }, TASK_CLOSE_RPC_TIMEOUT_MS);
+  });
+
+  it('a caller that is not a fan-out task reads that no one was asked, not that an approval was declined', async () => {
+    mockSendRpc.mockResolvedValue({ ok: false, reason: 'not-a-task', error: { code: 'NOT_AUTHORIZED', message: 'task_close here is for a fan-out task\'s own tasks' } });
+    for (const name of ['task_adopt', 'task_close']) {
+      const res = await own.get(name)?.({ task_id: 'wtask-1' });
+      expect(res?.content[0].text).toMatch(/^REFUSED \(not-a-task\):.*Next step: no one was asked; this workspace is not a fan-out task/s);
+      expect(res?.content[0].text).not.toMatch(/declined|expired/);
+    }
+  });
+});
+

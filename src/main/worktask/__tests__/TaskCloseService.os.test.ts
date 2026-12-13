@@ -10,6 +10,7 @@ import { TaskCloseService } from '../TaskCloseService';
 import type { CloseDaemonPort } from '../TaskCloseService';
 import { TaskWorktreeManager } from '../TaskWorktreeManager';
 import { PendingWorktreeRemovals } from '../pendingWorktreeRemovals';
+import { measureTaskWork } from '../TaskAdoptService';
 
 let repoRoot: string;
 let wtBase: string;
@@ -478,3 +479,129 @@ describe('a close that keeps the folder (#2388)', () => {
     expect(store.get(left)).not.toBeNull();
   });
 });
+
+describe('a task another task started (#3021): its commits must be on that task\'s branch', () => {
+  it('refuses while a commit is not on the branch, and closes once it was merged there (even with a remote it never pushed to)', async () => {
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-child');
+    const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-close-remote-'));
+    git(['init', '-q', '--bare'], remoteDir);
+    git(['remote', 'add', 'origin', remoteDir], repoRoot);
+    git(['branch', 'wtask/parent'], repoRoot);
+    fs.writeFileSync(path.join(worktreePath, 'child.txt'), 'work\n');
+    git(['add', '.'], worktreePath);
+    git(['commit', '-q', '-m', 'child work'], worktreePath);
+
+    const { port, calls } = makeDaemon();
+    const svc = new TaskCloseService({ daemon: port, worktrees: mgr });
+    const input = { taskId: 'wtask-n', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/parent' };
+    const refused = await svc.closeTask(input);
+    expect(refused).toMatchObject({ ok: false, reason: 'unmerged' });
+    expect(calls).toHaveLength(0);
+    expect(fs.existsSync(worktreePath)).toBe(true);
+
+    // The parent adopted it the way task.adopt does: one snapshot commit of
+    // the task's work, merged with an "adopt: … (<task id>)" subject.
+    const adoptInto = () => {
+      const tree = git(['rev-parse', 'HEAD^{tree}'], worktreePath).trim();
+      const base = git(['merge-base', 'wtask/parent', 'HEAD'], worktreePath).trim();
+      const snap = git(['commit-tree', tree, '-p', base, '-m', 'wtask-n: its work since base'], repoRoot).trim();
+      git(['checkout', '-q', 'wtask/parent'], repoRoot);
+      git(['merge', '-q', '--no-ff', '-m', 'adopt: Child (wtask-n)', snap], repoRoot);
+      git(['checkout', '-q', 'main'], repoRoot);
+    };
+    adoptInto();
+    // More work committed after the adopt is not on the branch.
+    fs.writeFileSync(path.join(worktreePath, 'more.txt'), 'more\n');
+    git(['add', '.'], worktreePath);
+    git(['commit', '-q', '-m', 'more'], worktreePath);
+    expect(await svc.closeTask(input)).toMatchObject({ ok: false, reason: 'unmerged' });
+    adoptInto();
+    expect(await svc.closeTask(input)).toMatchObject({ ok: true });
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+  });
+
+  it('a branch that cannot be read refuses and removes nothing', async () => {
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-missing');
+    const svc = new TaskCloseService({ daemon: makeDaemon().port, worktrees: mgr });
+    const res = await svc.closeTask({ taskId: 'wtask-m', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/gone' });
+    expect(res).toMatchObject({ ok: false, reason: 'error' });
+    expect(fs.existsSync(worktreePath)).toBe(true);
+  });
+});
+
+describe('a nested close and task.adopt agree (#3021 review)', () => {
+  /** Adopt as task.adopt does: a snapshot of the work, merged onto the branch. */
+  function adopt(worktreePath: string, taskId: string, branch = 'wtask/parent'): void {
+    const tree = git(['rev-parse', 'HEAD^{tree}'], worktreePath).trim();
+    const base = git(['merge-base', branch, 'HEAD'], worktreePath).trim();
+    const snap = git(['commit-tree', tree, '-p', base, '-m', `${taskId}: its work since base`], repoRoot).trim();
+    git(['checkout', '-q', branch], repoRoot);
+    git(['merge', '-q', '--no-ff', '-m', `adopt: Child (${taskId})`, snap], repoRoot);
+    git(['checkout', '-q', 'main'], repoRoot);
+  }
+  function commit(dir: string, file: string, text: string): void {
+    fs.writeFileSync(path.join(dir, file), text);
+    git(['add', '.'], dir);
+    git(['commit', '-q', '-m', file], dir);
+  }
+  /** What task.adopt would answer for this worktree right now. */
+  async function adoptWouldBeEmpty(worktreePath: string, taskId: string): Promise<boolean> {
+    const run = async (args: string[]) => {
+      try {
+        return { code: 0, stdout: execFileSync('git', args, { cwd: worktreePath }).toString(), stderr: '' };
+      } catch (err) {
+        return { code: 1, stdout: String((err as { stdout?: Buffer }).stdout ?? ''), stderr: '' };
+      }
+    };
+    const m = await measureTaskWork(run, git(['rev-parse', 'wtask/parent'], repoRoot).trim(), git(['rev-parse', 'HEAD'], worktreePath).trim(), git(['rev-parse', 'HEAD^{tree}'], worktreePath).trim(), taskId);
+    if ('error' in m) throw new Error(m.message);
+    return m.unadopted.length === 0;
+  }
+
+  it('after an adopt, a child that merged the branch (a sibling\'s work, or the parent\'s own) closes, and adopt agrees there is nothing left', async () => {
+    git(['branch', 'wtask/parent'], repoRoot);
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-merged');
+    commit(worktreePath, 'mine.txt', 'mine\n');
+    adopt(worktreePath, 'wtask-x');
+    // The branch moves on: a sibling's adopted work and the parent's own commit.
+    git(['checkout', '-q', 'wtask/parent'], repoRoot);
+    fs.writeFileSync(path.join(repoRoot, 'sibling.txt'), 'sibling\n');
+    git(['add', '.'], repoRoot);
+    git(['commit', '-q', '-m', 'sibling'], repoRoot);
+    git(['checkout', '-q', 'main'], repoRoot);
+    git(['merge', '-q', '--no-edit', 'wtask/parent'], worktreePath);
+    expect(await adoptWouldBeEmpty(worktreePath, 'wtask-x')).toBe(true);
+    const svc = new TaskCloseService({ daemon: makeDaemon().port, worktrees: mgr });
+    expect(await svc.closeTask({ taskId: 'wtask-x', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/parent' })).toMatchObject({ ok: true });
+  });
+
+  it('a child never adopted whose only commit is a merge of the branch closes', async () => {
+    git(['branch', 'wtask/parent'], repoRoot);
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-only-merge');
+    git(['checkout', '-q', 'wtask/parent'], repoRoot);
+    fs.writeFileSync(path.join(repoRoot, 'p.txt'), 'p\n');
+    git(['add', '.'], repoRoot);
+    git(['commit', '-q', '-m', 'p'], repoRoot);
+    git(['checkout', '-q', 'main'], repoRoot);
+    git(['merge', '-q', '--no-ff', '--no-edit', 'wtask/parent'], worktreePath);
+    expect(await adoptWouldBeEmpty(worktreePath, 'wtask-y')).toBe(true);
+    const svc = new TaskCloseService({ daemon: makeDaemon().port, worktrees: mgr });
+    expect(await svc.closeTask({ taskId: 'wtask-y', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/parent' })).toMatchObject({ ok: true });
+  });
+
+  it('work the child commits while its panes are being stopped is caught after they stop, and nothing is removed', async () => {
+    git(['branch', 'wtask/parent'], repoRoot);
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-late');
+    commit(worktreePath, 'mine.txt', 'mine\n');
+    adopt(worktreePath, 'wtask-z');
+    const { port, calls } = makeDaemon();
+    // The agent's last commit lands as its pane is stopped.
+    const svc = new TaskCloseService({ daemon: port, worktrees: mgr, stopPanesIn: async (p) => { commit(p, 'late.txt', 'late\n'); return []; } });
+    expect(await svc.closeTask({ taskId: 'wtask-z', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/parent' }))
+      .toMatchObject({ ok: false, reason: 'unmerged', preservedWorktree: worktreePath });
+    expect(calls).toHaveLength(0);
+    expect(fs.existsSync(path.join(worktreePath, 'late.txt'))).toBe(true);
+  });
+});
+

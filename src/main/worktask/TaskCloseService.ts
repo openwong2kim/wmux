@@ -26,6 +26,7 @@ import { promisify } from 'node:util';
 import type { TaskWorktreeManager } from './TaskWorktreeManager';
 import { noteWorkTaskClosed } from '../deck/taskLedgerHost';
 import { getExecEnv } from '../../shared/execEnv';
+import { measureTaskWork } from './TaskAdoptService';
 
 const execFileAsync = promisify(execFile);
 
@@ -51,6 +52,10 @@ export interface CloseTaskInput {
    *  of a close that keeps refusing. The folder is `worktreePath`, or
    *  `leftoverPath`. */
   keepFolder?: boolean;
+  /** A task another fan-out task started (#3021): it never pushes, so its
+   *  commits must be on this branch of the task that started it (task.adopt)
+   *  instead of on a remote. */
+  mergedInto?: string;
 }
 
 export type CloseTaskResult =
@@ -62,7 +67,7 @@ export type CloseTaskResult =
       ok: false;
       taskId: string;
       /** 'unpushed' = 미push 커밋 경고(진행 안 함) / 'dirty' = 보존 + close 보류 / 'error' = 기타 */
-      reason: 'unpushed' | 'dirty' | 'error';
+      reason: 'unpushed' | 'unmerged' | 'dirty' | 'error';
       error: string;
       /** dirty 보존 시 등재 경로. */
       preservedWorktree?: string;
@@ -224,9 +229,24 @@ export class TaskCloseService {
       };
     }
 
+    // A nested task's work goes to the task that started it, not to a remote.
+    if (input.mergedInto) {
+      const merged = await this.nestedWorkOnBranch(input.worktreePath, input.mergedInto, taskId);
+      if (merged === null) {
+        return { ok: false, taskId, reason: 'error', error: `close: it could not be read whether this task's work is on ${input.mergedInto}, so nothing was removed.` };
+      }
+      if (!merged) {
+        return {
+          ok: false,
+          taskId,
+          reason: 'unmerged',
+          error: `close: this task has committed work that is not on ${input.mergedInto} yet — adopt the task (task_adopt) first, then close again.`,
+        };
+      }
+    }
     // ⓪ upstream/ahead 검사(CX3): 커밋됐지만 push 안 된 산출물이 있으면 진행 중단.
     // task_push sets no upstream: a HEAD that is the commit it last published counts as pushed.
-    const ahead = (await this.headIsPushed(taskId, input.worktreePath)) ? { kind: 'clean' as const } : await this.aheadOfUpstream(input.worktreePath);
+    const ahead = input.mergedInto || (await this.headIsPushed(taskId, input.worktreePath)) ? { kind: 'clean' as const } : await this.aheadOfUpstream(input.worktreePath);
     if (ahead.kind === 'ahead') {
       return {
         ok: false,
@@ -253,17 +273,36 @@ export class TaskCloseService {
     }
     const stopped: { ids: string[] | null } = { ids: null };
     const stopPanesIn = this.stopPanesIn;
+    // A nested task's agent may commit until its panes stop: checked again
+    // after they did, before anything is removed.
+    const mergedInto = input.mergedInto;
+    let unmergedAfterStop = false;
     const removed = await this.worktrees.removeWorktree(
       input.repoRoot,
       input.repoHash,
       input.worktreePath,
-      stopPanesIn
+      stopPanesIn || mergedInto
         ? async (worktreePath) => {
-          const ids = await stopPanesIn(worktreePath);
-          stopped.ids = Array.isArray(ids) ? ids : null;
+          if (stopPanesIn) {
+            const ids = await stopPanesIn(worktreePath);
+            stopped.ids = Array.isArray(ids) ? ids : null;
+          }
+          if (mergedInto && (await this.nestedWorkOnBranch(worktreePath, mergedInto, taskId)) !== true) {
+            unmergedAfterStop = true;
+            throw new Error(`this task has committed work that is not on ${mergedInto} yet`);
+          }
         }
         : undefined,
     );
+    if (!removed.ok && unmergedAfterStop) {
+      return {
+        ok: false,
+        taskId,
+        reason: 'unmerged',
+        error: `close: this task committed work that is not on ${mergedInto} yet while it was being closed — adopt the task (task_adopt) first, then close again.`,
+        preservedWorktree: input.worktreePath,
+      };
+    }
     if (!removed.ok) {
       if (removed.preserved) {
         // dirty 보존 — close 보류(태스크 open 유지, §1 계약).
@@ -391,6 +430,22 @@ export class TaskCloseService {
     } catch {
       return false;
     }
+  }
+
+  /** Whether a nested task's committed work is on `branch`, or null when that
+   *  cannot be read: true exactly when task.adopt would find nothing to bring
+   *  (measureTaskWork, its own rule), so a close and an adopt never both
+   *  refuse. Uncommitted work is the removal's dirty check. */
+  async nestedWorkOnBranch(worktreePath: string, branch: string, taskId: string): Promise<boolean | null> {
+    const git = (args: string[]) => execFileAsync('git', args, { cwd: worktreePath, timeout: 15000, env: getExecEnv(), windowsHide: true })
+      .then((r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }), (err: { code?: unknown; stdout?: string; stderr?: string }) => ({ code: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout ?? '', stderr: err.stderr ?? String(err) }));
+    const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    const branchHead = (await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])).stdout.trim();
+    const tree = (await git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
+    if (!head || !branchHead || !tree) return null;
+    const measured = await measureTaskWork(git, branchHead, head, tree, taskId);
+    if ('error' in measured) return measured.error === 'no-base' ? false : null;
+    return measured.unadopted.length === 0;
   }
 
   private async aheadOfUpstream(

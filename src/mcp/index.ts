@@ -61,7 +61,7 @@ import { registerLedgerUpdateTool, registerLedgerListTool, registerLedgerBrainUp
 import { registerLeaseTool } from './leases';
 import { registerHistorySearchTool } from './historySearch';
 import { registerTaskFetchTool, registerTaskPushTool } from './taskPush';
-import { registerWorktaskTools } from './worktask';
+import { registerOwnTaskTools, registerWorktaskTools } from './worktask';
 import { registerGitTools } from './git';
 import { registerPaneLifecycleTools } from './paneLifecycle';
 import { classifyPaneRef, resolvePaneIdRef, resolvePaneRef, resolvePtyRef, resolveWritePtyRef, type PaneNameRpc } from './paneTarget';
@@ -2608,6 +2608,11 @@ registerTaskPushTool(server, {
 });
 // task_fetch: origin fetched by main into the worker's task repository.
 registerTaskFetchTool(server, {
+  getSenderPtyId: () => verifiedPtyId(),
+  resolveWorkspaceId: requireWorkspaceId,
+});
+// task_adopt / task_close for a fan-out task's own tasks (src/mcp/worktask.ts).
+registerOwnTaskTools(server, {
   getSenderPtyId: () => verifiedPtyId(),
   resolveWorkspaceId: requireWorkspaceId,
 });

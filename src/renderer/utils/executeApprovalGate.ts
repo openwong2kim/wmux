@@ -296,5 +296,9 @@ export function requestTaskApproval(input: {
       },
     },
     false,
+    // Main waits EXECUTE_SEND_MAIN_TIMEOUT_MS for the answer
+    // (worktask.rpc TASK_APPROVAL_TIMEOUT_MS): a prompt queued behind another
+    // must not count down past it, or its Approve would reach nobody.
+    EXECUTE_APPROVAL_HARD_CAP_MS,
   );
 }

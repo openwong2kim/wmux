@@ -181,7 +181,7 @@ export function registerFanOutTools(server: McpServer, deps: FanOutToolDeps): vo
       // tools/list does not contain. Every profile can see the mission channels
       // themselves, which is the same answer.
       'Returns { status: "accepted", ownerWorkspaceId } immediately. ownerWorkspaceId (and its deprecated alias workspaceId) is YOUR workspace, never a task\'s — never close it; each task\'s own workspaceId is in the completed poll\'s result.tasks[]. Poll with the SAME idempotency_key, or watch your channel list for the mission channels. ' +
-      'No approval prompt unless the user turned it on, or the caller is itself a task and no live cap is set (unanswered: denied/timeout). A task fans out again only while the user\'s fan-out depth allows its level: its tasks branch from its checkout, and it merges their wtask/ branches with git instead of them pushing. A live or hourly cap the user set refuses it. ' +
+      'No approval prompt unless the user turned it on, or the caller is itself a task and no live cap is set (unanswered: denied/timeout). A task fans out again only while the user\'s fan-out depth allows its level: its tasks branch from its checkout, and it takes their work with task_adopt instead of them pushing. A live or hourly cap the user set refuses it. ' +
       'Repository and owner come from your verified identity: fan-out runs in YOUR repository and is refused without it. A preset may skip the worktree (each task gets its own folder). ' +
       'An accept or completed poll may carry `warnings` (also as WARNING lines): it ran, but its reports may not reach you or the tasks did not start from a fresh origin commit — act on it.',
     deps.remotePc ? { ...FANOUT_START_SHAPE, ...FANOUT_REMOTE_SHAPE } : FANOUT_START_SHAPE,

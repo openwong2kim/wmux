@@ -12,6 +12,7 @@ import {
   pauseApprovalCountdown,
   requestExecuteApproval,
   requestFanOutApproval,
+  requestTaskApproval,
 } from '../executeApprovalGate';
 import {
   EXECUTE_APPROVAL_HARD_CAP_MS,
@@ -306,3 +307,28 @@ describe('execute approval bounds (#1462)', () => {
     );
   });
 });
+
+describe('requestTaskApproval — a close or PR prompt (#3021 review)', () => {
+  beforeEach(resetGate);
+
+  it('a task prompt shown late counts down only what main still waits for', async () => {
+    vi.useFakeTimers();
+    try {
+      const first = requestExecuteApproval({ ...INPUT, taskId: 'task-1' });
+      const close = requestTaskApproval({ workspaceId: 'ws-to', taskId: 'wtask-1', title: 't', branch: 'b', worktreePath: '/w', action: 'close', effect: 'remove' });
+      const [firstId, closeId] = useStore.getState().pendingExecuteApprovalOrder;
+      beginApprovalCountdown(firstId);
+      await vi.advanceTimersByTimeAsync(20_000);
+      resolveExecuteApproval(firstId, true);
+      await first;
+      beginApprovalCountdown(closeId);
+      // What the dialog counts down is what decides: the cap, not a fresh 30 s.
+      expect(useStore.getState().pendingExecuteApprovals[closeId].expiresAt).toBe(Date.now() + (EXECUTE_APPROVAL_HARD_CAP_MS - 20_000));
+      await vi.advanceTimersByTimeAsync(EXECUTE_APPROVAL_HARD_CAP_MS - 20_000);
+      await expect(close).resolves.toEqual({ approved: false, outcome: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+

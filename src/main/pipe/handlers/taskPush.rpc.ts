@@ -125,7 +125,7 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
   const resolveWorkerTask = async (
     method: string, params: Record<string, unknown>, ctx: RpcContext | undefined,
     words: { worker: string; branch: string; repo: string },
-    opts: { recordedRepo?: boolean } = {},
+    opts: { recordedRepo?: boolean; refuseRow?: (row: LedgerEntry) => Resolved | null } = {},
   ): Promise<Resolved> => {
     if (ctx?.origin !== 'local') return deny('NOT_AUTHORIZED', `${method} is local-origin only`);
     if (ctx?.commanderWorkspace || ctx?.bot) {
@@ -151,6 +151,10 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
     }
     if (!row) return deny('NOT_FOUND', `${method}: no open task belongs to your workspace`);
     const own = row;
+    // A refusal that depends on the row alone comes before the record's
+    // checkout, origin and folder: it holds whatever shape the origin has.
+    const refused = opts.refuseRow?.(own);
+    if (refused) return refused;
     if (row.dispatch?.checkout) {
       return deny('FAILED_PRECONDITION', `${method}: this task is a detached checkout of one commit; it has no branch ${words.branch}`);
     }
@@ -194,28 +198,30 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
     return { ok: true, row: own, task: { branch: task.branch, worktreePath: task.worktreePath }, dir, gitCommonDir, gitWorktreeDir, ...(expectedRepoKey ? { expectedRepoKey } : {}), pin };
   };
 
+  // A task two or more levels down hands its work to its parent, which
+  // adopts it; only a task of a human-owned workspace publishes its branch
+  // (#3021). The level its ledger row records always counts; the lineage is
+  // read while tasks may nest or a nested task is still recorded.
+  const nestedPushRefusal = (row: LedgerEntry): Resolved | null => {
+    let level = row.dispatch?.depth ?? 0;
+    if (level < 2 && (deps.nestedTasks ?? (() => nestingInEffect()))()) {
+      try {
+        level = taskLevelOf(row, deps.guards ?? getFanOutGuards());
+      } catch (err) {
+        return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
+      }
+    }
+    if (level >= 2) {
+      return deny('FAILED_PRECONDITION', `task.push: this task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through its parent: record your result with ledger_update and let the parent adopt it`);
+    }
+    return null;
+  };
+
   router.register('task.push', async (params, ctx?: RpcContext) => {
     // task_push applies the same remote and ref checks as task_fetch: the
     // origin main recorded for the task.
-    const r = await resolveWorkerTask('task.push', params, ctx, { worker: 'pushes its branch', branch: 'to publish', repo: 'to push to' }, { recordedRepo: true });
+    const r = await resolveWorkerTask('task.push', params, ctx, { worker: 'pushes its branch', branch: 'to publish', repo: 'to push to' }, { recordedRepo: true, refuseRow: nestedPushRefusal });
     if (!r.ok) return r;
-    // A task two or more levels down hands its work to its parent, which
-    // adopts it; only a task of a human-owned workspace publishes its branch
-    // (#3021). The level its ledger row records always counts; the lineage
-    // is read while tasks may nest or a nested task is still recorded.
-    {
-      let level = r.row.dispatch?.depth ?? 0;
-      if (level < 2 && (deps.nestedTasks ?? (() => nestingInEffect()))()) {
-        try {
-          level = taskLevelOf(r.row, deps.guards ?? getFanOutGuards());
-        } catch (err) {
-          return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
-        }
-      }
-      if (level >= 2) {
-        return deny('FAILED_PRECONDITION', `task.push: this task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through its parent: record your result with ledger_update and let the parent adopt it`);
-      }
-    }
     // Main's own record of what was published: the no-changes check reads it
     // (factory/noChangesCheck.ts) and answers `unknown` while this push is
     // under way. Marked in the same tick as the check below, so no

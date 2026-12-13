@@ -81,6 +81,9 @@ export const CORE_TOOL_SURFACE: readonly string[] = [
   'ledger_update',
   'task_push',
   'task_fetch',
+  // A fan-out task's own tasks (#3021); main refuses any other caller.
+  'task_adopt',
+  'task_close',
   'lease',
   'wmux_search_history',
   // Scheduled runs: draft-only propose + redacted reads.

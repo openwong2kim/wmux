@@ -20,12 +20,12 @@ function guardsFor(owners: Record<string, string>, depths: Record<string, number
   };
 }
 
-function setup(opts: { nested?: boolean; guards?: ReturnType<typeof guardsFor>; dispatchDepth?: number }) {
+function setup(opts: { nested?: boolean; guards?: ReturnType<typeof guardsFor>; dispatchDepth?: number; localOrigin?: boolean }) {
   const handlers = new Map<string, Handler>();
   const push = vi.fn(async (i: { branch: string }) => ({ ok: true as const, branch: i.branch, remote: 'origin' as const, head: 'abc', output: '' }));
   const row = {
     id: 'wtask-1', ownerWorkspaceId: 'ws-parent', taskWorkspaceId: 'ws-task', status: 'working',
-    dispatch: { origin: { kind: 'pane' }, repoKey: 'github.com/acme/app', gitCommonDir: '/r/.git', ...(opts.dispatchDepth !== undefined ? { depth: opts.dispatchDepth } : {}) },
+    dispatch: { origin: { kind: 'pane' }, ...(opts.localOrigin ? {} : { repoKey: 'github.com/acme/app' }), gitCommonDir: '/r/.git', ...(opts.dispatchDepth !== undefined ? { depth: opts.dispatchDepth } : {}) },
   };
   registerTaskPushRpc({ register: (m: string, h: Handler) => handlers.set(m, h) } as never, {
     getWindow: () => null,
@@ -55,6 +55,18 @@ describe('task.push — a nested task (#3021 PR2)', () => {
       ok: false,
       error: { code: 'FAILED_PRECONDITION', message: expect.stringMatching(/2 levels down.*reaches the repository through its parent/) },
     });
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it('gets the parent refusal even when its origin is a local path (no repo key recorded)', async () => {
+    const h = setup({ nested: true, guards: guardsFor(DEPTH_2), localOrigin: true });
+    expect(await h.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({
+      ok: false,
+      error: { code: 'FAILED_PRECONDITION', message: expect.stringMatching(/reaches the repository through its parent/) },
+    });
+    // A task one level down with that origin keeps the origin refusal.
+    const top = setup({ nested: true, guards: guardsFor({ 'ws-task': 'ws-root' }, { 'ws-task': 1 }), dispatchDepth: 1, localOrigin: true });
+    expect(await top.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/recorded no origin/) } });
     expect(h.push).not.toHaveBeenCalled();
   });
 

@@ -92,6 +92,8 @@ function harness(opts?: {
   /** #3021 nested adopt reads. Default: the caller is a workspace no task
    *  started, so nothing reads a real lineage store. */
   nestedAdopt?: Partial<NestedAdoptPorts>;
+  /** A nested task's work is on the caller's branch (TaskCloseService). */
+  workOnBranch?: boolean | null;
 }): Harness {
   const handlers = new Map<string, Handler>();
   const router = { register: (m: string, h: Handler) => handlers.set(m, h) } as unknown as RpcRouter;
@@ -148,7 +150,7 @@ function harness(opts?: {
     callerCwd: opts?.surfaceCwd === undefined ? callerCwd : undefined,
     platform: opts?.platform,
     getWindow: () => null,
-    close: { closeTask } as unknown as TaskCloseService,
+    close: { closeTask, nestedWorkOnBranch: vi.fn(async () => opts?.workOnBranch ?? true) } as unknown as TaskCloseService,
     pr: { createPr } as unknown as TaskPrService,
     adopt: { adopt, adoptNested } as unknown as TaskAdoptService,
     gate: { run: gateRun, cancel: gateCancel } as unknown as TaskGateRunner,
@@ -1123,3 +1125,76 @@ describe('task.adopt — a task started by another task', () => {
     expect(h.adoptNested).not.toHaveBeenCalled();
   });
 });
+
+// #3021 — the task variant of task_adopt / task_close (ownTasks: true), in
+// every agent pane's profile: a fan-out task's own tasks only.
+describe('task_adopt / task_close for a fan-out task\'s own tasks', () => {
+  const PARENT = { id: 'wtask-parent', title: 'parent', status: 'open' as const, branch: 'wtask/parent', worktreePath: '/wt/parent' };
+  const taskPorts = (): Partial<NestedAdoptPorts> => ({
+    enabled: () => true,
+    ownerOf: (ws) => (ws === CALLER_WS ? 'ws-root' : null),
+    scopeOf: () => [],
+    rowOf: (id) => (id === TASK.id ? { id, taskWorkspaceId: 'ws-child', ownerWorkspaceId: CALLER_WS, dispatch: { origin: { kind: 'pane' } } } : null),
+    rowOfWorkspace: (ws) => (ws === CALLER_WS ? { id: PARENT.id, taskWorkspaceId: CALLER_WS, ownerWorkspaceId: 'ws-root' } : null),
+    fleet: () => ({ workspaceId: CALLER_WS, ts: Date.now(), panes: [] }) as never,
+  });
+
+  it('a pane whose workspace is not a fan-out task is refused, before any prompt, and nothing lands', async () => {
+    const h = harness();
+    for (const method of ['task.adopt', 'task.close']) {
+      const res = await h.call(method, { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true });
+      expect(res).toMatchObject({ ok: false, reason: 'not-a-task', error: { code: 'NOT_AUTHORIZED', message: expect.stringMatching(/not a fan-out task/) } });
+    }
+    expect(h.adopt).not.toHaveBeenCalled();
+    expect(h.closeTask).not.toHaveBeenCalled();
+    expect(h.requestApproval).not.toHaveBeenCalled();
+  });
+
+  it('a fan-out task adopts onto its own branch and closes with its tasks\' commits checked against that branch', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: taskPorts() });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: true, targetRepo: '/wt/parent' });
+    expect(h.adopt).not.toHaveBeenCalled();
+    expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: true });
+    expect(h.requestApproval).toHaveBeenCalledTimes(1);
+    expect(h.closeTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK.id, mergedInto: PARENT.branch }));
+    // The prompt names what the close checks for this caller.
+    expect(h.requestApproval).toHaveBeenCalledWith(expect.objectContaining({ action: 'close', effect: expect.stringContaining(`its work is not on ${PARENT.branch}`) }));
+  });
+
+  it('a close whose task\'s work is not on the caller\'s branch is refused before anyone is asked', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: taskPorts(), workOnBranch: false });
+    expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: false, reason: 'unmerged' });
+    expect(h.requestApproval).not.toHaveBeenCalled();
+    expect(h.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('a close that keeps the folder needs no live branch of the caller, only that it is a task', async () => {
+    // The caller's own task was closed (kept folder): no branch to land on.
+    const closedParent = { ...PARENT, status: 'closed' as const };
+    const h = harness({ tasks: [TASK, closedParent], nestedAdopt: taskPorts() });
+    expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION' } });
+    expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true, keepFolder: true })).toMatchObject({ ok: true });
+    expect(h.closeTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK.id, keepFolder: true }));
+    // Not a task: still refused, before the prompt.
+    const plain = harness();
+    expect(await plain.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true, keepFolder: true })).toMatchObject({ ok: false, error: { code: 'NOT_AUTHORIZED' } });
+    expect(plain.requestApproval).not.toHaveBeenCalled();
+  });
+
+  it('a task it did not start (a sibling, or one two levels down) is not found', async () => {
+    // The list is owner-scoped: neither appears in the caller's own tasks.
+    const h = harness({ tasks: [PARENT], nestedAdopt: taskPorts() });
+    for (const method of ['task.adopt', 'task.close']) {
+      expect(await h.call(method, { taskId: 'wtask-grandchild', senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    }
+    expect(h.adoptNested).not.toHaveBeenCalled();
+    expect(h.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('the orchestrator\'s close of its own task is unchanged: no branch to be merged into', async () => {
+    const h = harness();
+    await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1' });
+    expect(h.closeTask).toHaveBeenCalledWith(expect.not.objectContaining({ mergedInto: expect.anything() }));
+  });
+});
+

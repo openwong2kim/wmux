@@ -74,7 +74,7 @@ describe('commander surface manifest invariants', () => {
 // must agree on that second list too.
 const baseline = JSON.parse(
   readFileSync(path.join(__dirname, '..', '..', '..', 'scripts', 'mcp-protocol-baseline.json'), 'utf8'),
-) as { profiles: Record<string, { toolNames: string[] }> };
+) as { profiles: Record<string, { toolNames: string[] }>; botProfiles: Record<string, { toolNames: string[] }> };
 
 describe('commander-only lane invariants (COMMANDER_ONLY_TOOLS)', () => {
   it('is disjoint from the filtered commander surface, core and full — except the declared variants', () => {
@@ -161,9 +161,18 @@ describe('commander-only lane invariants (COMMANDER_ONLY_TOOLS)', () => {
       expect(sources.includes(`'${name}'`), `${name} is not registered in src/mcp`).toBe(true);
       expect(baseline.profiles.commander.toolNames).toContain(name);
       // Commander-only means commander-only: a pane agent has no task of its
-      // own to gate, adopt, close or PR.
-      expect(baseline.profiles.full.toolNames).not.toContain(name);
-      expect(baseline.profiles.core.toolNames).not.toContain(name);
+      // own to gate or PR. task_adopt / task_close are variants: a fan-out
+      // task's own tasks, in every agent pane's profile (#3021).
+      const variant = COMMANDER_VARIANT_TOOLS.includes(name);
+      expect(baseline.profiles.full.toolNames.includes(name)).toBe(variant);
+      expect(baseline.profiles.core.toolNames.includes(name)).toBe(variant);
+      // A bot's surface never lists the task variant (#3021).
+      const bots = Object.entries(baseline.botProfiles);
+      expect(bots.length).toBeGreaterThan(0);
+      for (const [bot, cfg] of bots) {
+        expect(cfg.toolNames.length, bot).toBeGreaterThan(0);
+        expect(cfg.toolNames, bot).not.toContain(name);
+      }
     }
   });
 

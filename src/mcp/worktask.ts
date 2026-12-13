@@ -62,6 +62,7 @@ const ADOPT_REFUSAL: RefusalCopy = {
     empty: 'the task produced no changes; read its mission channel before closing it',
     secret: 'the task added a secret file or key; remove it from the task branch (or add it to .gitignore), then adopt again',
     scope: 'the task changed files outside the scope it was started with; have it revert those, then adopt again',
+    'not-a-task': 'no one was asked; this workspace is not a fan-out task, so its tasks are adopted by the orchestrator or in the diff view',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_adopt again',
 };
@@ -70,6 +71,8 @@ const CLOSE_REFUSAL: RefusalCopy = {
   nothing: 'Nothing was closed; the worktree is intact.',
   next: {
     unpushed: 'the branch has commits nobody has pushed; harvest with task_pr or task_adopt first',
+    unmerged: 'the task has commits not on your branch yet; task_adopt it first',
+    'not-a-task': 'no one was asked; this workspace is not a fan-out task, so its tasks are closed by the orchestrator or from the sidebar',
     dirty: 'the worktree has uncommitted changes; harvest them with task_adopt first',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_close again',
@@ -139,6 +142,10 @@ function refusalHeader(result: unknown, copy: RefusalCopy): string | null {
  *  step up to 15 minutes. The default RPC deadline (10 s) answered a transport
  *  error while the gate went on running. */
 export const GATE_RUN_RPC_TIMEOUT_MS = 60 * 60_000;
+/** task.close asks the user first and main waits up to 45 s for the answer
+ *  (TASK_APPROVAL_TIMEOUT_MS), then removes the worktree: the default 10 s
+ *  gave up on any answer slower than that while the close went on. */
+export const TASK_CLOSE_RPC_TIMEOUT_MS = 2 * 60_000;
 
 async function callTask(
   method: string,
@@ -230,7 +237,7 @@ export function registerWorktaskTools(server: McpServer, deps: WorktaskToolDeps)
     'Close a task and remove its git worktree. Destructive and deliberately picky: it refuses ({ reason: "unpushed" }) while the branch has commits nobody has pushed, and refuses ({ reason: "dirty" }, preserving the worktree) while there are uncommitted changes — so a close never silently destroys work. ' +
       'Harvest first (task_adopt, or task_pr), then close. Only tasks your own workspace owns can be closed.',
     { task_id: TASK_ID },
-    async ({ task_id }) => callTask('task.close', { taskId: task_id }, deps, CLOSE_REFUSAL),
+    async ({ task_id }) => callTask('task.close', { taskId: task_id }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
   );
 
   server.tool(
@@ -246,5 +253,29 @@ export function registerWorktaskTools(server: McpServer, deps: WorktaskToolDeps)
     },
     async ({ task_id, body }) =>
       callTask('task.pr', { taskId: task_id, ...(body !== undefined ? { body } : {}) }, deps, PR_REFUSAL),
+  );
+}
+
+/**
+ * task_adopt / task_close for a fan-out task's own tasks (#3021), in every
+ * agent pane's profile (full, core; never a bot's). The commander profile
+ * drops these and registers its own (COMMANDER_VARIANT_TOOLS). Main refuses
+ * them unless the caller's workspace is itself a fan-out task, and lists only
+ * the tasks it started, so a sibling or a task two levels down is not found.
+ */
+export function registerOwnTaskTools(server: McpServer, deps: WorktaskToolDeps): void {
+  const id = z.string().min(1).describe('A task you started (wtask-…).');
+  server.tool(
+    'task_adopt',
+    'Fan-out task only: merge one of YOUR tasks onto your branch. Nothing is pushed.',
+    { task_id: id },
+    async ({ task_id }) => callTask('task.adopt', { taskId: task_id, ownTasks: true }, deps, ADOPT_REFUSAL),
+  );
+
+  server.tool(
+    'task_close',
+    'Fan-out task only: close one of YOUR tasks and remove its worktree (asks the user). Adopt it first.',
+    { task_id: id },
+    async ({ task_id }) => callTask('task.close', { taskId: task_id, ownTasks: true }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
   );
 }

@@ -91,6 +91,14 @@ const packageJson = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8'));
 //   with each description cut to a few words. as_supervisor, workspace_ids
 //   and all_workspaces are how the one workspace a person picks in Settings
 //   lists and cancels other workspaces' tasks. Commander stays.
+//   full: 85000 -> 86000 and core: 54000 -> 55000 (task_adopt / task_close
+//   for a fan-out task's own tasks, #3021, 2026-12-13). Full measured 85,223
+//   bytes with them and core 54,066, each over by less than the two tools
+//   (about +560 bytes, some 140 tokens per full or core client), with one
+//   line of description each and a flat task_id schema. They are how a task
+//   that fanned out takes its tasks' work onto its own branch and closes
+//   them; without them its children could only be harvested by a human.
+//   Commander and the bot surfaces do not list them and stay as they are.
 //   core: 49000 -> 50000 (fanout_bring_back, #3368). Core measured about
 //   48,790 bytes before it and 49,311 with it (the shortened tool, ~520
 //   bytes). fanout_start's remote shape and remote_spawn are already in core,
