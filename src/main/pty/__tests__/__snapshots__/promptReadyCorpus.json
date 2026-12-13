@@ -1,0 +1,6788 @@
+{
+ "folder-trust/claude-folder-trust-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/claude-folder-trust-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/codex-folder-trust-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "awaiting_input",
+     "message": "Directory trust prompt"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/codex-folder-trust-22x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "awaiting_input",
+     "message": "Directory trust prompt"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/codex-folder-trust-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "awaiting_input",
+     "message": "Directory trust prompt"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-18x60.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-22x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-answered-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-ctrlc-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-ctrlc-18x60.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-ctrlc-22x60.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/gemini-folder-trust-full-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-18x60.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-22x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-27x50.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-28x50.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-29x50.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "folder-trust/qwen-folder-trust-full-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-next-01-q1-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-next-02-toggle1-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-next-03-on-next-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-next-04-q2-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-next-05-review-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-next-06-answered-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 80
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    20
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-one-multi-01-initial-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-one-multi-02-toggle2-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-one-multi-03-on-submit-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-one-multi-04-review-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.288/claude-ask-one-multi-05-answered-2.1.288.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 80
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    20
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-ask-short-01-initial-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-ask-wrap-desc-01-initial-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-ask-wrap-en-01-initial-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-ask-wrap-en-02-answered-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 80
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    26
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-ask-wrap-ko-01-initial-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-ask-wrap-review-01-review-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-read-01-initial-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-read-02-long-narrow-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-webfetch-01-initial-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-webfetch-02-narrow-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.292/claude-webfetch-03-long-gutter-2.1.292.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.293/claude-bash-tip-01-initial-2.1.293.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.293/claude-bash-tip-02-narrow-2.1.293.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.294/claude-powershell-01-initial-2.1.294.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.294/claude-powershell-02-narrow-2.1.294.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.294/claude-powershell-03-gutter-reason-2.1.294.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.294/claude-write-create-01-2.1.294.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Edit approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-dismissed-01-esc-80x24-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 80
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    20
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-named-01-session-label-80x24-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-short-01-whole-44x17-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-short-02-rule-cut-44x16-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-short-03-tabs-cut-44x15-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-short-04-question-first-44x14-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-short-05-options-scrolled-44x13-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-short-06-question-cut-44x12-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-ask-single-01-whole-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-auto-deny-01-whole-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-auto-deny-02-tick-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-auto-deny-03-narrow-60x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-auto-deny-04-narrow-40x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-auto-deny-05-fullscreen-100x18-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-auto-deny-06-top-cut-100x14-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-cd-vcs-01-whole-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-cd-vcs-02-fullscreen-100x16-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-cd-vcs-03-fullscreen-100x14-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-compound-01-whole-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-compound-02-narrow-60x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-compound-03-fullscreen-100x16-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-compound-04-title-cut-100x16-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-unsandboxed-01-whole-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-unsandboxed-02-narrow-60x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-bash-unsandboxed-03-fullscreen-100x16-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-webfetch-01-initial-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-websearch-01-initial-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-websearch-02-narrow-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-websearch-03-narrow50-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-websearch-04-long-domains-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.296/claude-websearch-05-initial-100x30-2.1.296.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.306/claude-bash-subagent-safety-01-whole-129x43-2.1.306.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.308/claude-ask-ring-cut-01-pipe-lost-100x30-2.1.308.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-01-initial-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-02-after-digit2-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-03-answered-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 57
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    36
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-narrow-01-initial-40x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-synthetic-01-divider31-57x38.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-two-01-initial-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-two-02-after-digit2-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-two-03-after-enter-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-two-04-review-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-two-05-answered-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 57
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    36
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-two-06-no-preview-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-wrap-01-initial-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.311/claude-ask-preview-wrap-02-after-down-57x40-2.1.311.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.325/claude-ask-single-01-open-80x24-2.1.325.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.325/claude-ask-single-02-digit2-80x24-2.1.325.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 80
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    21
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.325/claude-bash-ask-rule-01-80x24-2.1.325.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.325/claude-plan-exit-01-80x24-2.1.325.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-2.1.325/claude-trust-folder-01-80x24-2.1.325.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "terminal-prompts/claude-ask-multi-01-q1.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-02-q2.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-03-toggle1.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-04-cheese-basil.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-05-submit-screen.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-06-other-toggled.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-07-other-text.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-08-submit-row.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-09-review.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-multi-10-answered.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    37
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-other-01-after-digit4.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-other-02-after-paste.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-single-01-initial.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-single-02-after-down.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-ask-single-03-after-digit3.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [
+     "make the button blue"
+    ],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    37
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-bash-boxed-01.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-bash-boxed-02-short.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-bash-long-01.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-bash-long-02-top-cut-100x16.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-bash-long-03-top-cut-80x11.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-bypass-warning-menu.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-edit-01.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Edit approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-01-initial.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-02-after-digit3.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-03-feedback-typed.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-04-replanned.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-05-digit2-approved.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Edit approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-06-bypass-row.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-plan-07-empty-feedback.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    37
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-write-01-create.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Edit approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-write-02-tab-amend.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Edit approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/claude-write-03-no-rejected.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/codex-approval-exec-01.json": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "awaiting_input",
+     "message": "Command approval requested"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/codex-approval-patch-01.json": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "awaiting_input",
+     "message": "Edit approval requested"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/codex-login-menu.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/opencode-permission-bash-01.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "terminal-prompts/opencode-permission-bash-02-rejected.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-ask-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-ask-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-ask-answered-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-ask-typed2-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-askmulti-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-bash-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-bash-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-bash-answered-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-bash-typed1-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-edit-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-edit-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-trust-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "screen-reader/claude-sr-trust-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "screen-reader/claude-sr-trust-answered-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-trust-typed-y-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "screen-reader/claude-sr-write-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-write-60x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "screen-reader/claude-sr-write-declined-100x30.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/claude-code-2.1.310-trust-120x40.json#trust": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "pty/codex-0.162.1-trust-120x40.json#trust": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "awaiting_input",
+     "message": "Directory trust prompt"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "pty/pi-1.4.0-capture.json#startup": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    36
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/pi-1.4.0-capture.json#working": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/pi-1.4.0-capture.json#replyEnd": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/pi-1.4.0-capture.json#tool": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    36
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/pi-1.4.0-capture.json#trust": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/pi-1.4.0-capture.json#trustNarrow": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/qwen-code-0.26.1-120x40.json#start": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    11
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-120x40.json#working": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "running",
+     "message": "Working"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    17
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-120x40.json#turnDone": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    18
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-120x40.json#approval": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/qwen-code-0.26.1-120x40.json#afterApproval": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    35
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30-dialogs.json#shellCut": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30-dialogs.json#edit": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#start": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    10
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#working": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "running",
+     "message": "Working"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    20
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#turnDone": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    20
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#writeApproval": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#afterApproval": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    26
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#shellApprovalMidSession": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "pty/qwen-code-0.26.1-60x30.json#afterEsc": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": [
+    {
+     "agent": "Qwen Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ]
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    27
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "synthetic/agy-project-trust": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
+   },
+   "reads": 1
+  }
+ },
+ "running-turn/claude-thinking": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    6
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/claude-tool": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    7
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/claude-streaming": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    11
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/claude-interrupted": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    6
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/claude-starting": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    6
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/codex-working": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/codex-streaming": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/codex-interrupted": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/claude-done": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "waiting",
+     "message": "Ready for input"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 100
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    7
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "running-turn/codex-done": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "codex-0177/empty-composer": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": [
+    27
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "codex-0177/idle": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": [
+    26
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "codex-0177/turn-start": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": [
+    26
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-empty": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-empty-bare": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-suggestion": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-suggestion-undimmed": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-typed": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [
+     "hello there"
+    ],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-typed-undimmed": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [
+     "hello there"
+    ],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-draft-two-rows": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": {
+    "rows": [
+     "first line",
+     "second line"
+    ],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-draft-unindented": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-labeled-rule": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 43
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-labeled-rule-wrong-width": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-short-rule": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-no-rule-below": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-prompt-in-output": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    3
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-unseen-row": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": true,
+   "claudeUnseen": false,
+   "claudeVisible": true,
+   "claudeRows": {
+    "rows": [],
+    "width": 40
+   },
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/claude-prompt-no-space": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": [
+    2
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-placeholder": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-placeholder-padded": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-draft": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-draft-undimmed-empty": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-bare-prompt": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-windows-footer": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-footer-blank-hint-only": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-hint-cut": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-hint-warning": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-scrolled-hint": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-scrolled-hint-draft": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-two-prompts": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-no-footer": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-closing-rule": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": true,
+   "closingRules": [
+    1
+   ]
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/codex-closing-rule-indented": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": true,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/gemini-composer": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "synthetic/gemini-composer-wrapped": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 1
+  }
+ },
+ "synthetic/gemini-composer-cut": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:aider>": {
+  "lines": {
+   "aider": [
+    {
+     "agent": "Aider",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:codex>": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:gemini>": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [
+    {
+     "agent": "Gemini CLI",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:opencode>": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [
+    {
+     "agent": "OpenCode",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:copilot>": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [
+    {
+     "agent": "GitHub Copilot CLI",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:codex> ": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:codex>x": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line: codex>": {
+  "lines": {
+   "aider": [],
+   "codex": [
+    {
+     "agent": "Codex CLI",
+     "status": "waiting",
+     "message": "Waiting for input"
+    }
+   ],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:codex >": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "synthetic/line:>": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ }
+}
