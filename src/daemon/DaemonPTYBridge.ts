@@ -1253,6 +1253,9 @@ export class DaemonPTYBridge extends EventEmitter {
     const running = slug
       ? titleShowsRunningTurn({ title: this.lastTitle, at: this.lastTitleAt }, slug, Date.now())
       : customTitleShowsRunning(this.lastTitle, this.lastTitleAt, Date.now());
+    // A custom agent has no other end-of-turn signal: a turn its prompt
+    // opened is the spinner's to end too, unless its own reports own it.
+    if (running && custom && this.turnOpen && !this.programStatusSeen) this.spinnerOpenedTurn = true;
     if (!running) {
       if (this.spinnerOpenedTurn && this.turnOpen && !this.awaitingHuman) this.endSpinnerTurn();
       return;
@@ -1900,8 +1903,21 @@ export class DaemonPTYBridge extends EventEmitter {
    *  reports stop driving the pane, and a turn its title opened ends. */
   noteCustomAgentEnded(): void {
     this.flushPendingDetection();
-    if (isCustomProgramKey(this.programAgentSlug) && this.programStatusSeen) this.endProgramStatusEpisode();
-    if (!this.trackedAgent?.slug && this.spinnerOpenedTurn && this.turnOpen && !this.awaitingHuman) this.endSpinnerTurn();
+    const reported = isCustomProgramKey(this.programAgentSlug) && this.programStatusSeen;
+    if (reported) this.endProgramStatusEpisode();
+    // Its turn goes with it (one it reported, or one its title held), so an
+    // agent that replaces it starts its own.
+    if (!this.trackedAgent?.slug && this.turnOpen && (reported || this.spinnerOpenedTurn)) this.endSpinnerTurn();
+  }
+
+  /** A custom agent became live in the pane: a report it wrote before the
+   *  tracker named it (its boot `blocked`, say) applies now, as a registry
+   *  agent's does on its launch edge. */
+  noteCustomAgentStarted(): void {
+    this.flushPendingDetection();
+    if (this.programStatusSeen || !this.paneCustomAgent()) return;
+    const stored = this.programStatus.root();
+    if (stored && stored.updatedAt > this.programEpisodeEndAt) this.applyStoredProgramStatus(stored);
   }
 
   /** The custom agent the tracker watches alive in the pane, when no registry agent is. */

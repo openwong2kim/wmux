@@ -1010,6 +1010,7 @@ export class AgentProcessTracker {
   private customNames: (() => ReadonlyMap<string, string>) | undefined;
   private customSpecs: (() => ReadonlyMap<string, CustomAgentSpec>) | undefined;
   private customExitListener: ((sessionId: string) => void) | undefined;
+  private customStartListener: ((sessionId: string) => void) | undefined;
   /** In-flight probe per session — coalesces the hook-storm case (a claude
    *  turn can fire several hooks back-to-back) into one enumeration. */
   private readonly inFlight = new Set<string>();
@@ -1155,6 +1156,11 @@ export class AgentProcessTracker {
     this.customExitListener = listener;
   }
 
+  /** Told when a custom agent becomes live in the pane (after its label is set). */
+  setCustomAgentStartListener(listener: (sessionId: string) => void): void {
+    this.customStartListener = listener;
+  }
+
   /** The custom agents' definitions by process name (CustomAgentNames.specs). */
   setCustomAgentSpecs(specs: () => ReadonlyMap<string, CustomAgentSpec>): void {
     this.customSpecs = specs;
@@ -1175,6 +1181,7 @@ export class AgentProcessTracker {
     }
     this.customLabels.set(sessionId, next);
     if (prev) this.customExitListener?.(sessionId);
+    this.customStartListener?.(sessionId);
     this.watcher.watch(key, next.pid, () => {
       if (this.customLabels.get(sessionId)?.pid !== next.pid) return;
       this.customLabels.delete(sessionId);

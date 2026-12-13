@@ -11511,6 +11511,7 @@ async function main(): Promise<void> {
   };
   for (const session of sessionManager.listSessions()) installCustomAgentSource(session.id);
   agentProcessTracker.setCustomAgentExitListener((id) => sessionManager.getSession(id)?.bridge.noteCustomAgentEnded());
+  agentProcessTracker.setCustomAgentStartListener((id) => sessionManager.getSession(id)?.bridge.noteCustomAgentStarted());
   sessionManager.on('session:created', (payload: { session: { id: string } }) => installCustomAgentSource(payload.session.id));
   // Whether a session is a WSL pane whose agent is live right now, for main's
   // browser-identity check of a WSL pane (Windows cannot walk Linux processes,

@@ -117,6 +117,38 @@ describe('DaemonPTYBridge — a custom agent\'s own status', () => {
     expect(bridge.getAgentStatus()).toBe('idle');
   });
 
+  it('a turn its prompt opened ends when its spinner frame drops', () => {
+    custom = { name: 'Tern', titleSpinner: true };
+    bridge.noteInput('go\r');
+    feed('thinking\r\n');
+    expect(bridge.isTurnOpen()).toBe(true);
+    spin(10, 100);
+    expect(bridge.getAgentStatus()).toBe('running');
+    feed(title('tern'));
+    vi.advanceTimersByTime(4_000);
+    expect(bridge.isTurnOpen()).toBe(false);
+  });
+
+  it('a replaced custom agent takes the turn it reported with it', () => {
+    custom = { name: 'Tern', titleSpinner: false };
+    bridge.noteInput('go\r');
+    feed(report('state=working'));
+    expect(bridge.isTurnOpen()).toBe(true);
+    custom = { name: 'Gull', titleSpinner: false };
+    bridge.noteCustomAgentEnded();
+    expect(bridge.isTurnOpen()).toBe(false);
+    expect(bridge.isProgramStatusDriving()).toBe(false);
+  });
+
+  it('a report written before the tracker named the agent applies once it does', () => {
+    feed(report('state=blocked:kind=permission'));
+    expect(bridge.isProgramStatusDriving()).toBe(false);
+    custom = { name: 'Tern', titleSpinner: false };
+    bridge.noteCustomAgentStarted();
+    expect(bridge.isProgramStatusDriving()).toBe(true);
+    expect(bridge.getAgentStatus()).toBe('awaiting_input');
+  });
+
   it('never makes a custom agent a registry slug', () => {
     expect(AGENT_SLUG_SET.size).toBe(AGENT_IDENTITIES.length);
     expect(AGENT_SLUG_SET.has('tern')).toBe(false);
