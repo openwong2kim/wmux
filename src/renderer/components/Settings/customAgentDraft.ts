@@ -30,6 +30,9 @@ export interface CustomAgentDraft {
   showInPickers: boolean;
   /** Its window title shows a spinner while it works (the `titleSpinner` extension). */
   titleSpinner: boolean;
+  /** The flag that opens its own session picker (the `resume.picker`
+   *  extension); empty = none, and a recovered pane offers no resume. */
+  picker: string;
 }
 
 /** Room for the most process names validation allows, each at its longest,
@@ -37,13 +40,14 @@ export interface CustomAgentDraft {
 export const PROCESS_NAMES_FIELD_MAX = CUSTOM_AGENT_PROCESS_NAMES_MAX * CUSTOM_AGENT_STEM_MAX + (CUSTOM_AGENT_PROCESS_NAMES_MAX - 1) * 2;
 
 export function emptyCustomAgentDraft(): CustomAgentDraft {
-  return { name: '', command: '', args: '', promptFlag: '', modelFlag: '', unattendedFlags: '', processNames: '', showInPickers: false, titleSpinner: false };
+  return { name: '', command: '', args: '', promptFlag: '', modelFlag: '', unattendedFlags: '', processNames: '', showInPickers: false, titleSpinner: false, picker: '' };
 }
 
 export function draftFromCustomAgent(agent: CustomAgent, extension?: CustomAgentExtension): CustomAgentDraft {
   return {
     showInPickers: extension?.showInPickers === true,
     titleSpinner: extension?.titleSpinner === true,
+    picker: extension?.resume?.picker ?? '',
     name: agent.name,
     command: agent.command,
     args: agent.args ?? '',
@@ -146,8 +150,8 @@ export function applyCustomAgentDraft(
 
 /**
  * The extensions to save with `next`, by stem: every listed agent's as they
- * were, with the edited agent's toggles from its draft (under its new stem,
- * keeping the fields Settings does not edit, such as a session picker).
+ * were, with the edited agent's toggles and session picker from its draft
+ * (under its new stem, keeping any field Settings does not edit).
  */
 export function extensionsForSave(
   current: Readonly<Record<string, CustomAgentExtension>>,
@@ -164,8 +168,12 @@ export function extensionsForSave(
     const base: CustomAgentExtension = { ...(edited.previousStem ? current[edited.previousStem] : undefined) };
     delete base.showInPickers;
     delete base.titleSpinner;
+    delete base.resume;
     if (edited.draft.showInPickers) base.showInPickers = true;
     if (edited.draft.titleSpinner) base.titleSpinner = true;
+    // main validates it (plain words, as the other flags).
+    const picker = edited.draft.picker.trim().split(/\s+/).filter(Boolean).join(' ');
+    if (picker) base.resume = { picker };
     if (edited.previousStem && edited.previousStem !== stem) delete out[edited.previousStem];
     if (next.some((a) => customAgentStem(a) === stem)) {
       if (Object.keys(base).length > 0) out[stem] = base;

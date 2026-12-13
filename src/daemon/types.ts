@@ -169,6 +169,12 @@ export interface DaemonSession {
    */
   lastDetectedAgentEvidence?: { source: 'hook' | 'process' | 'screen'; at: number };
   /**
+   * The operator's custom agent last seen starting in this pane (stem, name,
+   * when). Persisted like lastDetectedAgent, so a pane recovered after a
+   * restart can offer that agent's session picker (customAgentResume.ts).
+   */
+  lastCustomAgent?: { stem: string; name: string; at: number };
+  /**
    * X6 ③ resume-by-id: the captured handle on this pane's agent conversation
    * (origin session id + cwd + last permission mode), set live from the claude
    * hook via daemon.setResumeBinding and persisted IMMEDIATELY (saveImmediate —

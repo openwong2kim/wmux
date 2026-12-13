@@ -55,14 +55,14 @@ describe('CustomAgentNames', () => {
       extensions: { tern: { titleSpinner: true }, gull: { showInPickers: true }, ghost: { titleSpinner: true } },
     }), 'utf8');
     expect([...names.specs()]).toEqual([
-      ['tern', { name: 'Tern', titleSpinner: true }],
-      ['tern-core', { name: 'Tern', titleSpinner: true }],
-      ['gull', { name: 'Gull', titleSpinner: false }],
+      ['tern', { name: 'Tern', titleSpinner: true, stem: 'tern' }],
+      ['tern-core', { name: 'Tern', titleSpinner: true, stem: 'tern' }],
+      ['gull', { name: 'Gull', titleSpinner: false, stem: 'gull' }],
     ]);
     // An older file with no extensions: no spinner, the labels as before.
     write([{ name: 'Tern', command: TERN_COMMAND }]);
     now += 2_000;
-    expect([...names.specs()]).toEqual([['tern', { name: 'Tern', titleSpinner: false }]]);
+    expect([...names.specs()]).toEqual([['tern', { name: 'Tern', titleSpinner: false, stem: 'tern' }]]);
     expect([...names.names()]).toEqual([['tern', 'Tern']]);
   });
 });

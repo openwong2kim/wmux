@@ -2050,7 +2050,10 @@ export default function AppLayout() {
         const agentAliveSnapshot: Record<string, boolean> = {};
         // #2408: an agent sighted on a recovered pane; on screen hides its pill.
         const onScreenSnapshot: Record<string, boolean> = {};
+        // A recovered pane whose last agent was a custom one.
+        const customResumeSnapshot: Record<string, { stem: string; name: string }> = {};
         for (const s of sessions) {
+          if (s.resumeCustomAgent) customResumeSnapshot[s.id] = s.resumeCustomAgent;
           if (s.supervision) snapshot[s.id] = s.supervision;
           if (s.resumeAgent) resumeSnapshot[s.id] = s.resumeAgent as AgentSlug;
           if (s.resumeAgentOnScreen !== undefined) onScreenSnapshot[s.id] = s.resumeAgentOnScreen;
@@ -2061,6 +2064,7 @@ export default function AppLayout() {
         applyProcessExits(agentAliveSnapshot, requestedAt);
         useStore.getState().hydrateSupervision(snapshot);
         useStore.getState().hydrateResume(resumeSnapshot);
+        useStore.getState().hydrateResumeCustom(customResumeSnapshot);
         useStore.getState().hydrateResumeBindings(resumeBindingSnapshot);
         useStore.getState().hydrateCommandRunning(commandRunningSnapshot);
         useStore.getState().hydrateAgentAlive(agentAliveSnapshot);
@@ -2178,7 +2182,10 @@ export default function AppLayout() {
         // back once the agent leaves the screen. Not a hint: a consumed pill
         // stays consumed.
         const onScreenSnapshot: Record<string, boolean> = {};
+        // The daemon stops listing a custom offer once that agent runs again.
+        const customResumeSnapshot: Record<string, { stem: string; name: string }> = {};
         for (const s of sessions) {
+          if (s.resumeCustomAgent) customResumeSnapshot[s.id] = s.resumeCustomAgent;
           if (s.resumeBinding) snapshot[s.id] = s.resumeBinding;
           if (s.commandRunning !== undefined) cmdSnapshot[s.id] = s.commandRunning;
           if (s.agentProcessAlive !== undefined) agentAliveSnapshot[s.id] = s.agentProcessAlive;
@@ -2189,6 +2196,7 @@ export default function AppLayout() {
         useStore.getState().hydrateCommandRunning(cmdSnapshot);
         useStore.getState().hydrateAgentAlive(agentAliveSnapshot);
         useStore.getState().hydrateResumeAgentOnScreen(onScreenSnapshot);
+        useStore.getState().hydrateResumeCustom(customResumeSnapshot);
         clearSurfaceAgentsKnownGone(agentAliveSnapshot, cmdSnapshot, requestedAt);
         // An agent relaunched after boot (the Resume pill) is attributed by
         // the daemon seconds later; this tick is what brings its row back.

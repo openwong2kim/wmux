@@ -72,6 +72,16 @@ export interface ResumeSlice {
   /** The daemon went away: every pane is ready again only once its reattached pipe sends data (#3028). */
   forgetPtyReady: () => void;
 
+  /**
+   * A recovered pane whose last agent was one of the operator's custom agents
+   * (stem and name): its session picker may be offered. Spent and cleared the
+   * same way the registry hint is (resumeConsumedByPtyId).
+   */
+  resumeCustomHintByPtyId: Record<string, { stem: string; name: string }>;
+
+  /** Replace the custom hints from a `pty.list` snapshot, skipping consumed ptys. */
+  hydrateResumeCustom: (snapshot: Record<string, { stem: string; name: string }>) => void;
+
   /** Offer a resume for a recovered agent pane. */
   setResumeHint: (ptyId: string, agent: AgentSlug) => void;
 
@@ -152,6 +162,7 @@ export const createResumeSlice: StateCreator<
   ResumeSlice
 > = (set, get) => ({
   resumeHintByPtyId: {},
+  resumeCustomHintByPtyId: {},
   resumeConsumedByPtyId: {},
   resumeBindingByPtyId: {},
   commandRunningByPtyId: {},
@@ -228,6 +239,10 @@ export const createResumeSlice: StateCreator<
       delete draft.resumeHintByPtyId[ptyId];
       draft.resumeConsumedByPtyId[ptyId] = true;
     }
+    if (draft.resumeCustomHintByPtyId[ptyId]) {
+      delete draft.resumeCustomHintByPtyId[ptyId];
+      draft.resumeConsumedByPtyId[ptyId] = true;
+    }
     if (draft.resumeBindingByPtyId[ptyId]) delete draft.resumeBindingByPtyId[ptyId];
     if (draft.deadPaneRecoveryOfferByPtyId[ptyId]) delete draft.deadPaneRecoveryOfferByPtyId[ptyId];
   }),
@@ -245,7 +260,15 @@ export const createResumeSlice: StateCreator<
 
   resetResumeOffers: () => set((draft: StoreState) => {
     draft.resumeHintByPtyId = {};
+    draft.resumeCustomHintByPtyId = {};
     draft.resumeConsumedByPtyId = {};
+  }),
+
+  hydrateResumeCustom: (snapshot) => set((draft: StoreState) => {
+    draft.resumeCustomHintByPtyId = {};
+    for (const [ptyId, offer] of Object.entries(snapshot)) {
+      if (!draft.resumeConsumedByPtyId[ptyId]) draft.resumeCustomHintByPtyId[ptyId] = { stem: offer.stem, name: offer.name };
+    }
   }),
 
   hydrateResumeBindings: (snapshot) => set((draft: StoreState) => {

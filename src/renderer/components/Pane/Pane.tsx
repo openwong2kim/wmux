@@ -41,6 +41,7 @@ import { isTerminalKindSurfaceType, isTerminalSurfaceType, isWorkSurfaceType, pi
 import { isPlainTerminalPane } from './paneCorners';
 import { AUTO_RESUME_AGENTS } from '../../stores/selectors/surfaceShown';
 import WorkTabs from './WorkTabs';
+import { CustomAgentResumePill } from './CustomAgentResumePill';
 import { usePaneEdgeDrop, type PaneBodyDropProps } from './paneEdgeDrop';
 import { TabDragShields } from './TabDragShields';
 import { TerminalsParkedContext } from './terminalsParked';
@@ -1307,6 +1308,18 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         </>
       )}
       </div>
+      {/* A recovered pane whose last agent was one of the operator's custom
+          agents: its session picker, opened in a new tab (CustomAgentResumePill). */}
+      {!resumeHint && !supervision && activeSurfacePtyId && pane.activeSurfaceId && !chatV2OwnsPane && (
+        <CustomAgentResumePill
+          paneId={pane.id}
+          workspaceId={workspace.id}
+          surfaceId={pane.activeSurfaceId}
+          ptyId={activeSurfacePtyId}
+          cwd={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd || workspace.metadata?.cwd || undefined}
+          shell={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.shell || undefined}
+        />
+      )}
       {/* #1464 — the reboot-recovery resume pill gets its own row under the
           tab strip while the offer stands. It used to float over the pane
           top-left, covering the tab title and the first terminal row (the

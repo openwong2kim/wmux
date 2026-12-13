@@ -1675,6 +1675,8 @@ export const en = {
   // #1946 — no saved conversation is bound to the pane: the pill opens the
   // agent's session picker instead of guessing the newest conversation.
   'resume.pickLabel': 'Pick a {agent} session',
+  'resume.customLabel': 'Open {agent}\'s sessions',
+  'resume.customTooltip': 'Opens {agent}\'s own session list in a new tab, then closes this shell. Allowed agents only; a changed one asks first.',
   'resume.pickTooltip': 'Choose which conversation to resume in this pane',
   'resume.pickerNote': 'No saved conversation is bound to this pane, so this opens the session picker for this folder instead of guessing: other panes may share the folder. Choose the conversation there. No permission-bypass flag is added.',
   // The conversation's folder is gone (a removed worktree): the pane names it
@@ -4278,6 +4280,8 @@ export const en = {
   'settings.customAgentsNoLabel': 'Its name is an agent wmux knows, so its panes are not labelled with it',
   'settings.customAgentsProcessNames': 'Process names',
   'settings.customAgentsProcessNamesDesc': 'What wmux looks for to tell the agent is running. Defaults to the command\'s name.',
+  'settings.customAgentsPicker': 'Session picker flag',
+  'settings.customAgentsPickerDesc': 'The flag that opens the agent\'s own list of past sessions, such as --resume. After a restart, a pane that ran it offers to open that list, when "Show in the agent pickers" is on too. Empty: no resume. Changing this asks you to allow the agent again.',
   'settings.customAgentsIssue.process-invalid': '"{process}" is not a program name. Use a name without folders.',
   'settings.customAgentsIssue.process-count': 'Process names must be a list of at most {max} program names.',
   'settings.customAgentsIssue.process-known': '"{process}" is an agent wmux already knows by that process.',

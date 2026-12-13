@@ -16,6 +16,8 @@ export interface CustomAgentSpec {
   name: string;
   /** Its window title shows a spinner while it works (the file's `extensions`). */
   titleSpinner: boolean;
+  /** Its stem in the file (customAgentStem): what a resume names it by. */
+  stem: string;
 }
 
 /** How long one read of the file answers: a labelled pane asks on every
@@ -53,10 +55,11 @@ export class CustomAgentNames {
     for (const agent of report.agents) {
       // Named like a registry agent: it launches, but its name never labels a pane.
       if (!customAgentLabelAllowed(agent.name)) continue;
-      const titleSpinner = report.extensions?.[customAgentStem(agent)]?.titleSpinner === true;
+      const stem = customAgentStem(agent);
+      const titleSpinner = report.extensions?.[stem]?.titleSpinner === true;
       for (const name of customAgentProcessNames(agent)) {
         names.set(name, agent.name);
-        specs.set(name, { name: agent.name, titleSpinner });
+        specs.set(name, { name: agent.name, titleSpinner, stem });
       }
     }
     this.built = { report, names, specs, at: this.now() };

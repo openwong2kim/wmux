@@ -64,3 +64,16 @@ describe('extensionsForSave', () => {
   });
 });
 
+describe('the session picker field', () => {
+  const tern = { name: 'Tern', command: 'tern' };
+  it('reads the picker into the draft and saves it back as resume.picker, or drops it when emptied', () => {
+    const current = { tern: { resume: { picker: '--resume' }, showInPickers: true as const } };
+    const draft = draftFromCustomAgent(tern, current.tern);
+    expect(draft.picker).toBe('--resume');
+    expect(extensionsForSave(current, [tern], { previousStem: 'tern', draft: { ...draft, picker: '  --sessions   list ' } }))
+      .toEqual({ tern: { resume: { picker: '--sessions list' }, showInPickers: true } });
+    expect(extensionsForSave(current, [tern], { previousStem: 'tern', draft: { ...draft, picker: '' } }))
+      .toEqual({ tern: { showInPickers: true } });
+  });
+});
+

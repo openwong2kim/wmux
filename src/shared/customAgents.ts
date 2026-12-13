@@ -15,10 +15,13 @@
 //
 // The daemon's process tracker knows a running custom agent by its process
 // names (the Command's name unless the operator lists others) and labels the
-// pane with its name. That label is all it gets: the agent never becomes a
-// registry slug, so resume, hooks, transcripts and recovery never see it.
+// pane with its name. The agent never becomes a registry slug, so hooks,
+// transcripts and the registry agents' resume never see it. What it gets is
+// opt-in: its own status reports (OSC 7501) and title spinner, and after a
+// restart its own session picker (src/renderer/utils/customAgentResume.ts).
 //
-// What it is NOT given: no screen status, approval cards, hooks or resume, and
+// What it is NOT given: no screen-read status, approval cards, hooks or
+// exact-session resume, and
 // never an implicit unattended or permission flag. Its unattended flags are
 // exactly what the operator typed, added only when a preset row turns
 // Unattended on; an empty field means fan-out does not offer Unattended.
@@ -591,6 +594,8 @@ export interface CustomAgentPickerEntry {
   stem: string;
   name: string;
   state: CustomAgentPickerState;
+  /** It has a session picker (`resume.picker`): a recovered pane can resume it. */
+  picker?: true;
 }
 
 /** Whether a pick may go ahead (possibly after the dialog). */
