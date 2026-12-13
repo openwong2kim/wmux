@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { gradeChecks } from '../prChecksGrade';
-import { PR_SETTLE_SCHEDULE_MS, PR_SETTLE_WATCH_MAX, PrSettleWatch } from '../PrSettleWatch';
-import { reportTexts, startPrGrading } from '../prGradeHost';
+import { PR_SETTLE_RECORD_TRIES, PR_SETTLE_SCHEDULE_MS, PR_SETTLE_WATCH_MAX, PrSettleWatch } from '../PrSettleWatch';
+import { reportTexts, startPrGrading, trustedPrHost } from '../prGradeHost';
 import { extractPrUrls } from '../../../shared/prDragRef';
 import type { ChecksGrade } from '../prChecksGrade';
 import type { LedgerEntry, LedgerPrGrade } from '../../../shared/ledger';
@@ -43,19 +43,28 @@ describe('extractPrUrls / reportTexts', () => {
     expect(extractPrUrls(['http://github.com/a/b/pull/1', undefined])).toEqual([]);
   });
 
-  it('reads the transition summary and the evidence summary, item summaries, outputs and locations', () => {
-    const entry = { evidence: { summary: 's', items: [
+  it('reads the summary and evidence this write supplied: summary, item summaries, outputs and locations', () => {
+    const report = { summary: 'done', evidence: { summary: 's', items: [
       { kind: 'command' as const, status: 'passed' as const, summary: 'i1', command: 'gh pr view', output: 'o1' },
       { kind: 'artifact' as const, status: 'verified' as const, summary: 'i2', location: 'l2' },
     ] } };
-    expect(reportTexts(entry, 'done')).toEqual(['done', 's', 'i1', 'o1', 'i2', 'l2']);
+    expect(reportTexts(report)).toEqual(['done', 's', 'i1', 'o1', 'i2', 'l2']);
+    expect(reportTexts(undefined)).toEqual([]);
   });
 
-  it('drops the last word of a summary the ledger cut, which may be a cut URL', () => {
-    const cut = `${'x '.repeat(1022)}https://github.com/a/b/pull/12`;
-    expect(Buffer.byteLength(cut)).toBeGreaterThanOrEqual(2044);
-    expect(extractPrUrls(reportTexts({}, cut))).toEqual([]);
-    expect(extractPrUrls(reportTexts({}, 'short https://github.com/a/b/pull/12'))).toEqual(['https://github.com/a/b/pull/12']);
+  it('drops the last word of a summary the ledger cut only, which may be a cut URL', () => {
+    const long = `${'x '.repeat(1022)}https://github.com/a/b/pull/12`;
+    expect(extractPrUrls(reportTexts({ summary: long, summaryCut: true }))).toEqual([]);
+    // Long but whole: its URL counts.
+    expect(extractPrUrls(reportTexts({ summary: long }))).toEqual(['https://github.com/a/b/pull/12']);
+  });
+
+  it('trusts github.com and the host of the task\'s own repository only', () => {
+    const task = { dispatch: { origin: { kind: 'pane' as const }, repoKey: 'ghe.corp.example/acme/app' } };
+    expect(trustedPrHost('https://github.com/acme/app/pull/1', {})).toBe(true);
+    expect(trustedPrHost('https://ghe.corp.example/acme/app/pull/1', task)).toBe(true);
+    expect(trustedPrHost('https://ghe.corp.example/acme/app/pull/1', {})).toBe(false);
+    expect(trustedPrHost('https://attacker.example/a/b/pull/1', task)).toBe(false);
   });
 });
 
@@ -185,8 +194,8 @@ describe('startPrGrading', () => {
   } as LedgerEntry);
 
   it('grades the PRs of a report only, records them, sends a red one to the Inbox and tells the Bots page', async () => {
-    let listener: ((t: { entry: LedgerEntry; to: LedgerEntry['status']; summary?: string }) => void) | null = null;
-    const recordPrGrade = vi.fn(async () => row({ dispatch: { origin: { kind: 'bot', botId: 'b1' } } }));
+    let listener: ((t: { entry: LedgerEntry; to: LedgerEntry['status']; summary?: string; report?: { summary?: string } }) => void) | null = null;
+    const recordPrGrade = vi.fn(async () => ({ entry: row({ dispatch: { origin: { kind: 'bot', botId: 'b1' } } }), changed: true }));
     const red = vi.fn();
     const botTaskChanged = vi.fn();
     const laneFacts = vi.fn(async () => ({ ok: true as const, value: { ...facts([check('lint', 'fail')]), number: 42 } as never }));
@@ -194,9 +203,12 @@ describe('startPrGrading', () => {
       onTransition: (fn) => { listener = fn; return () => { listener = null; }; },
       recordPrGrade, laneFacts, enabled: () => true, red, botTaskChanged, notRed: vi.fn(), rows: () => [],
     });
-    listener!({ entry: row(), to: 'working', summary: `${URL1}` });
+    listener!({ entry: row(), to: 'working', report: { summary: `${URL1}` } });
+    // A report that supplied nothing: the row's older summary is not read.
+    listener!({ entry: row(), to: 'review_requested', summary: `PR ${URL1}`, report: {} });
+    listener!({ entry: row(), to: 'review_requested', report: { summary: 'PR https://attacker.example/a/b/pull/1' } });
     expect(laneFacts).not.toHaveBeenCalled();
-    listener!({ entry: row(), to: 'review_requested', summary: `PR ${URL1}` });
+    listener!({ entry: row(), to: 'review_requested', report: { summary: `PR ${URL1}` } });
     await vi.waitFor(() => expect(red).toHaveBeenCalledWith({ url: URL1, prNumber: 42, headSha: HEAD, failing: ['lint'], taskTitle: 'Fix login' }), { timeout: 5_000 });
     expect(laneFacts).toHaveBeenCalledWith('github.com/acme/app', 42);
     expect(recordPrGrade).toHaveBeenCalledWith('wtask-1', URL1, expect.objectContaining({ grade: 'red' }));
@@ -211,7 +223,7 @@ describe('startPrGrading', () => {
     const pend = (at: number) => ({ [URL1]: { prNumber: 42, headSha: HEAD, grade: 'pending' as const, at } });
     const stop = startPrGrading({
       onTransition: () => () => undefined,
-      recordPrGrade: vi.fn(async () => row()),
+      recordPrGrade: vi.fn(async () => ({ entry: row(), changed: true })),
       laneFacts, enabled: () => true, red: vi.fn(), botTaskChanged: vi.fn(), notRed,
       now: () => 3 * 60 * 60_000,
       rows: () => [row({ id: 'wtask-1', prGrades: pend(2 * 60 * 60_000) }), row({ id: 'wtask-2', prGrades: pend(0) })],
@@ -219,5 +231,64 @@ describe('startPrGrading', () => {
     await vi.waitFor(() => expect(notRed).toHaveBeenCalledWith(URL1), { timeout: 5_000 });
     expect(laneFacts).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it('a grade the ledger already held (a repeat) does not bring a dismissed to-do back', async () => {
+    let listener: ((t: { entry: LedgerEntry; to: LedgerEntry['status']; report?: { summary?: string } }) => void) | null = null;
+    const red = vi.fn();
+    const recordPrGrade = vi.fn(async () => ({ entry: row(), changed: false }));
+    const laneFacts = vi.fn(async () => ({ ok: true as const, value: { ...facts([check('lint', 'fail')]), number: 42 } as never }));
+    const stop = startPrGrading({
+      onTransition: (fn) => { listener = fn; return () => undefined; },
+      recordPrGrade, laneFacts, enabled: () => true, red, botTaskChanged: vi.fn(), notRed: vi.fn(), rows: () => [],
+    });
+    listener!({ entry: row(), to: 'completed', report: { summary: URL1 } });
+    await vi.waitFor(() => expect(recordPrGrade).toHaveBeenCalled(), { timeout: 5_000 });
+    expect(red).not.toHaveBeenCalled();
+    stop();
+  });
+});
+
+describe('PrSettleWatch resume, last read and retries', () => {
+  it('a resumed watch runs the rest of its schedule only', async () => {
+    const r = rig([pending]);
+    // First pending 115 min ago: one read at 120 min, then unsettled.
+    r.watch.watch('t1', URL1, -115 * 60_000);
+    const fired: number[] = [];
+    let at: number | null;
+    while ((at = await r.run()) !== null) fired.push(at);
+    expect(fired).toEqual([5 * 60_000]);
+    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['unsettled']);
+  });
+
+  it('a failed last read after a pending grade records unsettled', async () => {
+    const reads: Array<ChecksGrade | null> = [pending, ...Array(PR_SETTLE_SCHEDULE_MS.length - 2).fill(pending), null, null];
+    const r = rig(reads);
+    r.watch.watch('t1', URL1);
+    while ((await r.run()) !== null) { /* drain */ }
+    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['pending', 'unsettled']);
+  });
+
+  it('a grade the ledger failed to keep is tried again, then given up', async () => {
+    let clock = 0;
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const record = vi.fn(async () => { throw new Error('disk full'); });
+    const watch = new PrSettleWatch({
+      read: async () => ({ grade: 'red', headSha: HEAD, failing: ['lint'] }),
+      record, enabled: () => true, now: () => clock,
+      setTimer: (fn, ms) => { const t = { at: clock + ms, fn }; timers.push(t); return t; },
+      clearTimer: (t) => { timers.splice(timers.indexOf(t as never), 1); },
+    });
+    watch.watch('t1', URL1);
+    for (let i = 0; i < 6 && timers.length > 0; i++) {
+      timers.sort((a, b) => a.at - b.at);
+      const t = timers.shift()!;
+      clock = t.at;
+      t.fn();
+      await new Promise((res) => setTimeout(res, 0));
+      await new Promise((res) => setTimeout(res, 0));
+    }
+    expect(record).toHaveBeenCalledTimes(PR_SETTLE_RECORD_TRIES);
+    expect(timers).toHaveLength(0);
   });
 });

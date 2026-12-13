@@ -4,9 +4,12 @@
 // main reads the checks of each PR the report names and keeps the grade on
 // the row (TaskLedger.recordPrGrade). It never refuses or slows the report:
 // the listener only starts a watch (PrSettleWatch), and the reads run later.
-// - PRs come from that transition's summary and the row's evidence (summary,
-//   and each item's summary, output, location), at most LEDGER_PR_GRADES_MAX;
-//   never from earlier reports;
+// - PRs come from what that write itself supplied (LedgerTransition.report:
+//   its summary, and its evidence's summary and each item's summary, output,
+//   location), at most LEDGER_PR_GRADES_MAX; never from what the row kept
+//   from an earlier report;
+// - only on github.com or the host of the task's own repository (its
+//   dispatch's repo key): report text never picks the host gh is asked;
 // - on only while "Show pull request status" is on (checked here and before
 //   every read);
 // - a red grade becomes an Inbox to-do (PrCiTodos.noteGraded), and a later
@@ -22,11 +25,12 @@ import { extractPrUrls, prUrlParts } from '../../shared/prDragRef';
 import type { PrLaneFacts, PrReviewRead } from '../../shared/prReview';
 import { gradeChecks, type ChecksGrade } from './prChecksGrade';
 import { PR_SETTLE_SCHEDULE_MS, PrSettleWatch } from './PrSettleWatch';
-import { LEDGER_SUMMARY_MAX_BYTES } from '../../daemon/ledger/TaskLedger';
+import type { LedgerTransition } from '../../daemon/ledger/TaskLedger';
+import { normalizeRepoKey } from '../../shared/repoKey';
 
 export interface PrGradeHostDeps {
-  onTransition(listener: (t: { entry: LedgerEntry; to: LedgerStatus; summary?: string }) => void): () => void;
-  recordPrGrade(id: string, url: string, grade: LedgerPrGrade): Promise<LedgerEntry | null>;
+  onTransition(listener: (t: { entry: LedgerEntry; to: LedgerStatus; report?: LedgerTransitionReport }) => void): () => void;
+  recordPrGrade(id: string, url: string, grade: LedgerPrGrade): Promise<{ entry: LedgerEntry; changed: boolean } | null>;
   laneFacts(key: string, number: number): Promise<PrReviewRead<PrLaneFacts>>;
   enabled(): boolean;
   /** A red grade: the PR's failing checks, for the Inbox. */
@@ -41,13 +45,15 @@ export interface PrGradeHostDeps {
   log?: (message: string) => void;
 }
 
+export type LedgerTransitionReport = NonNullable<LedgerTransition['report']>;
+
 /** The texts of a report the PRs are taken from. Pure. */
-export function reportTexts(entry: Pick<LedgerEntry, 'evidence'>, summary: string | undefined): string[] {
-  const ev = entry.evidence;
+export function reportTexts(report: LedgerTransitionReport | undefined): string[] {
+  const ev = report?.evidence;
   const out: string[] = [];
-  // The ledger cuts a long summary at LEDGER_SUMMARY_MAX_BYTES: its last word
-  // may be a cut URL (…/pull/12 of …/pull/1234), so a full one drops it.
-  if (summary) out.push(Buffer.byteLength(summary, 'utf8') >= LEDGER_SUMMARY_MAX_BYTES - 4 ? summary.replace(/\S*$/, '') : summary);
+  const summary = report?.summary;
+  // A summary the ledger cut: its last word may be a cut URL (…/pull/12 of …/pull/1234).
+  if (summary) out.push(report?.summaryCut ? summary.replace(/\S*$/, '') : summary);
   if (ev?.summary) out.push(ev.summary);
   for (const item of ev?.items ?? []) {
     out.push(item.summary);
@@ -68,6 +74,13 @@ export async function readChecksGrade(
   return gradeChecks(read.value);
 }
 
+/** github.com, or the host of the task's own repository. Pure. */
+export function trustedPrHost(url: string, entry: Pick<LedgerEntry, 'dispatch'>): boolean {
+  const host = prUrlParts(url)?.host.toLowerCase();
+  if (!host) return false;
+  return host === 'github.com' || host === normalizeRepoKey(entry.dispatch?.repoKey)?.split('/')[0];
+}
+
 /** Start grading; returns the stop (quit, or the handler registering again). */
 export function startPrGrading(deps: PrGradeHostDeps): () => void {
   const watch = new PrSettleWatch({
@@ -75,8 +88,12 @@ export function startPrGrading(deps: PrGradeHostDeps): () => void {
     enabled: deps.enabled,
     log: deps.log,
     record: async (taskId, url, grade) => {
-      const row = await deps.recordPrGrade(taskId, url, grade);
-      if (!row) return false;
+      const kept = await deps.recordPrGrade(taskId, url, grade);
+      if (!kept) return false;
+      // A repeat (a task joining, or a completion after its report) changes
+      // nothing: a dismissed to-do is not brought back.
+      if (!kept.changed) return true;
+      const row = kept.entry;
       if (grade.grade !== 'red') deps.notRed(url);
       else deps.red({ url, prNumber: grade.prNumber, headSha: grade.headSha, failing: grade.failing ?? [], taskTitle: row.title });
       if (row.dispatch?.origin.kind === 'bot') deps.botTaskChanged();
@@ -87,14 +104,17 @@ export function startPrGrading(deps: PrGradeHostDeps): () => void {
   if (deps.enabled()) {
     for (const row of deps.rows()) {
       for (const [url, g] of Object.entries(row.prGrades ?? {})) {
-        if (g.grade === 'pending' && now() - g.at < PR_SETTLE_SCHEDULE_MS[PR_SETTLE_SCHEDULE_MS.length - 1]) watch.watch(row.id, url);
+        // The rest of its window only, from when it was first seen pending.
+        if (g.grade === 'pending' && now() - g.at < PR_SETTLE_SCHEDULE_MS[PR_SETTLE_SCHEDULE_MS.length - 1] && trustedPrHost(url, row)) watch.watch(row.id, url, g.at);
       }
     }
   }
   const off = deps.onTransition((t) => {
     if (t.to !== 'review_requested' && t.to !== 'completed') return;
     if (!deps.enabled()) return;
-    for (const url of extractPrUrls(reportTexts(t.entry, t.summary), LEDGER_PR_GRADES_MAX)) watch.watch(t.entry.id, url);
+    for (const url of extractPrUrls(reportTexts(t.report), LEDGER_PR_GRADES_MAX)) {
+      if (trustedPrHost(url, t.entry)) watch.watch(t.entry.id, url);
+    }
   });
   return () => {
     off();

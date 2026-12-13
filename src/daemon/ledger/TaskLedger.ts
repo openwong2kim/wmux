@@ -118,6 +118,10 @@ export interface LedgerTransition {
   summary?: string;
   /** Present when `completed` was forced past a missing/failing gate. */
   forcedReason?: string;
+  /** What this write itself supplied (not what the row kept from an earlier
+   *  one): its summary as stored, `summaryCut` when the ledger cut it at
+   *  LEDGER_SUMMARY_MAX_BYTES, and its evidence as graded. */
+  report?: { summary?: string; summaryCut?: true; evidence?: CompletionEvidence };
 }
 
 export interface LedgerRegisterInput {
@@ -746,10 +750,8 @@ export class TaskLedger {
         forcedReason = truncateHead(this.redact(reason), LEDGER_SUMMARY_MAX_BYTES);
       }
     }
-    const given =
-      typeof input.summary === 'string' && input.summary.trim().length > 0
-        ? truncateHead(this.redact(input.summary.trim()), LEDGER_SUMMARY_MAX_BYTES)
-        : undefined;
+    const givenFull = typeof input.summary === 'string' && input.summary.trim().length > 0 ? this.redact(input.summary.trim()) : undefined;
+    const given = givenFull !== undefined ? truncateHead(givenFull, LEDGER_SUMMARY_MAX_BYTES) : undefined;
     const base = given ?? entry.summary;
     const summary =
       forcedReason !== undefined
@@ -813,6 +815,10 @@ export class TaskLedger {
       by: input.actor,
       ...(updated.summary !== undefined ? { summary: updated.summary } : {}),
       ...(forcedReason !== undefined ? { forcedReason: this.redact(forcedReason) } : {}),
+      report: {
+        ...(given !== undefined ? { summary: given, ...(given.length < (givenFull ?? given).length ? { summaryCut: true as const } : {}) } : {}),
+        ...(input.evidence !== undefined && updated.evidence ? { evidence: updated.evidence } : {}),
+      },
     });
     return { ok: true, entry: updated };
   }
@@ -1042,26 +1048,28 @@ export class TaskLedger {
 
   /** A PR's grade for a task, recorded by main after the task's report
    *  (main/metadata/prGradeHost.ts). Written only when it differs from the
-   *  one kept (grade, head or failing names): a repeat keeps the first `at`.
+   *  one kept (grade, head or failing names): a repeat keeps the first `at`
+   *  (`changed` false). The grade passes the ledger's secret redactor first.
    *  No status change, no rev bump, no transition event. Resolves with the
    *  row afterwards (unchanged on a repeat), or null for an unknown row, a
    *  grade that is not one, or a row already holding LEDGER_PR_GRADES_MAX
    *  other PRs. */
-  recordPrGrade(id: string, url: string, grade: LedgerPrGrade): Promise<LedgerEntry | null> {
+  recordPrGrade(id: string, url: string, grade: LedgerPrGrade): Promise<{ entry: LedgerEntry; changed: boolean } | null> {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
       if (!entry || !PR_GRADE_URL_RE.test(url)) return null;
-      const next = copyPrGradeOne(grade);
+      // Check names are repository text: redacted before they are cut or kept.
+      const next = copyPrGradeOne(this.redact(grade));
       if (!next) return null;
       const kept = entry.prGrades ?? {};
       const before = kept[url];
       if (!before && Object.keys(kept).length >= LEDGER_PR_GRADES_MAX) return null;
       if (before && before.grade === next.grade && before.headSha === next.headSha
-        && (before.failing ?? []).join('\0') === (next.failing ?? []).join('\0')) return entry;
+        && (before.failing ?? []).join('\0') === (next.failing ?? []).join('\0')) return { entry, changed: false };
       const updated: LedgerEntry = { ...entry, prGrades: { ...kept, [url]: next } };
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
-      return updated;
+      return { entry: updated, changed: true };
     });
   }
 

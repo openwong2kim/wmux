@@ -14,7 +14,12 @@
 // - "Show pull request status" off (read before every read) ends every watch
 //   without recording anything;
 // - one read in flight per PR; a failed read records nothing and the next
-//   read is at the next step;
+//   read is at the next step, but a failed last read after a pending grade
+//   records `unsettled` on that grade;
+// - a watch resumed at start (`since`: when its grade was first pending)
+//   runs only the rest of its schedule;
+// - a grade the ledger failed to keep is tried again, up to
+//   PR_SETTLE_RECORD_TRIES times, PR_SETTLE_RECORD_RETRY_MS apart;
 // - timers are unref'd, and dispose() (quit) clears them.
 
 import type { LedgerPrGrade } from '../../shared/ledger';
@@ -28,6 +33,8 @@ export const PR_SETTLE_SCHEDULE_MS: readonly number[] = [
   45 * M, 60 * M, 75 * M, 90 * M, 105 * M, 120 * M,
 ];
 export const PR_SETTLE_WATCH_MAX = 20;
+export const PR_SETTLE_RECORD_TRIES = 3;
+export const PR_SETTLE_RECORD_RETRY_MS = 30_000;
 
 export interface PrSettleWatchDeps {
   /** The PR's checks as one grade, or null when the read failed. */
@@ -61,6 +68,7 @@ export class PrSettleWatch {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
   private disposed = false;
+  private readonly retries = new Set<unknown>();
 
   constructor(private readonly deps: PrSettleWatchDeps) {
     this.now = deps.now ?? Date.now;
@@ -72,8 +80,9 @@ export class PrSettleWatch {
     this.clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
   }
 
-  /** Grade `url` for `taskId` until its checks settle. */
-  watch(taskId: string, url: string): void {
+  /** Grade `url` for `taskId` until its checks settle; `since` resumes a
+   *  watch that started then (the rest of the schedule only). */
+  watch(taskId: string, url: string, since?: number): void {
     if (this.disposed || !this.deps.enabled()) return;
     const running = this.watches.get(url);
     if (running) {
@@ -83,7 +92,11 @@ export class PrSettleWatch {
       return;
     }
     const once = this.followed() >= PR_SETTLE_WATCH_MAX;
-    const w: Watch = { url, tasks: new Set([taskId]), startedAt: this.now(), step: 0, timer: null, reading: false, last: null, once };
+    const startedAt = since !== undefined && since <= this.now() ? since : this.now();
+    const elapsed = this.now() - startedAt;
+    const next = PR_SETTLE_SCHEDULE_MS.findIndex((ms) => ms >= elapsed);
+    const step = next < 0 ? PR_SETTLE_SCHEDULE_MS.length - 1 : next;
+    const w: Watch = { url, tasks: new Set([taskId]), startedAt, step, timer: null, reading: false, last: null, once };
     this.watches.set(url, w);
     this.schedule(w);
   }
@@ -96,6 +109,8 @@ export class PrSettleWatch {
   dispose(): void {
     this.disposed = true;
     for (const w of this.watches.values()) this.end(w);
+    for (const t of this.retries) this.clearTimer(t);
+    this.retries.clear();
   }
 
   private followed(): number {
@@ -141,16 +156,32 @@ export class PrSettleWatch {
       }
       if (SETTLED.has(grade)) return this.end(w);
     }
-    if (lastStep) return this.end(w);
+    if (lastStep) {
+      // The last read failed: a pending grade did not settle in time.
+      if (!read && w.last?.grade === 'pending') {
+        w.last = { ...w.last, grade: 'unsettled', at: this.now() };
+        for (const taskId of [...w.tasks]) this.tell(w, taskId, w.last);
+      }
+      return this.end(w);
+    }
     w.step += 1;
     this.schedule(w);
   }
 
-  private tell(w: Watch, taskId: string, grade: LedgerPrGrade): void {
-    void this.deps.record(taskId, w.url, grade).catch(() => true).then((kept) => {
+  private tell(w: Watch, taskId: string, grade: LedgerPrGrade, tries = 1): void {
+    void this.deps.record(taskId, w.url, grade).then((kept) => {
       if (kept || this.watches.get(w.url) !== w) return;
       w.tasks.delete(taskId);
       if (w.tasks.size === 0) this.end(w);
+    }, (err: unknown) => {
+      this.deps.log?.(`[pr-grade] record ${w.url} for ${taskId} failed: ${String(err)}`);
+      // Kept even if the watch ended meanwhile (a settled grade ends it at once).
+      if (this.disposed || tries >= PR_SETTLE_RECORD_TRIES) return;
+      const t = this.setTimer(() => {
+        this.retries.delete(t);
+        if (!this.disposed) this.tell(w, taskId, grade, tries + 1);
+      }, PR_SETTLE_RECORD_RETRY_MS);
+      this.retries.add(t);
     });
   }
 
