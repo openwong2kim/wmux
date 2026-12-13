@@ -43,9 +43,10 @@ export const NATIVE_HOOKS_MARKER = 'wmux-managed: native-hooks';
  */
 /**
  * Sources outside core/wmux-native that its main.rs includes by `#[path]`,
- * relative to the crate (the pane reaper's stop, shared with the terminal core).
+ * relative to the crate (the pane reaper's protocol and stop, shared with the
+ * terminal core).
  */
-export const NATIVE_HOOKS_SHARED_SOURCES = ['../wmux-term/src/pane_stop_plan.rs', '../wmux-term/src/pane_stop_win.rs'];
+export const NATIVE_HOOKS_SHARED_SOURCES = ['../wmux-term/src/pane_reaper_protocol.rs', '../wmux-term/src/pane_stop_plan.rs', '../wmux-term/src/pane_stop_win.rs'];
 
 export function nativeHooksSourceHash(root) {
   const crate = path.join(root, 'core', 'wmux-native');

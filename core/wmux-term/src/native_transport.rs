@@ -148,6 +148,20 @@ pub fn start_pane_reaper(exe: String) -> Result<PaneReaperStarted> {
     }
 }
 
+/// The running pane reaper's pid, without starting one (pane-reaper-v1):
+/// null when none runs. Windows only; null elsewhere.
+#[napi(catch_unwind)]
+pub fn pane_reaper_pid() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        crate::pane_reaper_win::running_pid()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[napi(catch_unwind)]
 pub fn native_transport_worker_count() -> u32 {
     ACTIVE_WORKERS.load(Ordering::Acquire)

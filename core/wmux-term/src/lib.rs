@@ -184,6 +184,13 @@ mod pane_stop_win;
     not(target_arch = "wasm32")
 ))]
 mod pane_reaper_win;
+#[cfg(all(
+    windows,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod pane_reaper_protocol;
 
 // The AgentDetector's row scan and hint tail (`line-scan-v2`). Its tests run with native-core.
 #[cfg(feature = "native-core")]

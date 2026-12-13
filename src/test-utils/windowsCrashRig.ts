@@ -75,6 +75,13 @@ export interface FakeDaemon {
   reaper: { pid: number; brokeAway: boolean; inDaemonJob: boolean | null; inAnyJob: boolean | null } | null;
   /** A clean exit's disarm: the fake daemon's job limit, then disarmPaneJobs(). */
   disarm(): Promise<void>;
+  /**
+   * A fakePaneDaemon.cjs command (keep, stall, reaper); its answer.
+   * keep: the keep setting on. stall: suspend the reaper and flood its input,
+   * answering the ms the sends took. reaper: the running reaper's pid, 0
+   * when none runs; it never starts one.
+   */
+  command(name: 'keep' | 'stall' | 'reaper'): Promise<string>;
   /** TerminateProcess on the fake daemon: a crash, or a force-stop. */
   crash(): void;
 }
@@ -102,16 +109,28 @@ export async function startFakeDaemon(
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (text: string) => { out += text; });
   await waitFor(() => out.includes('\n'), 15_000, 'the fake daemon reports its pane');
-  const line = JSON.parse(out.slice(0, out.indexOf('\n'))) as Omit<FakeDaemon, 'disarm' | 'crash'>;
+  const line = JSON.parse(out.slice(0, out.indexOf('\n'))) as Omit<FakeDaemon, 'disarm' | 'command' | 'crash'>;
   record(line.shell);
   if (line.host) record(line.host);
   if (line.reaper) record(line.reaper.pid);
+  let answered = out.indexOf('\n') + 1;
+  const ask = async (name: string): Promise<string> => {
+    child.stdin.write(`${name}\n`);
+    let answer = '';
+    await waitFor(() => {
+      const at = out.indexOf(`${name} `, answered);
+      const end = at < 0 ? -1 : out.indexOf('\n', at);
+      if (end < 0) return false;
+      answer = out.slice(at + name.length + 1, end);
+      answered = end + 1;
+      return true;
+    }, 15_000, `the fake daemon answers ${name}`);
+    return answer;
+  };
   return {
     ...line,
-    disarm: async () => {
-      child.stdin.write('disarm\n');
-      await waitFor(() => out.includes('disarmed\n'), 10_000, 'the fake daemon disarms');
-    },
+    disarm: async () => { await ask('disarm'); },
+    command: ask,
     crash: () => child.kill(),
   };
 }
