@@ -811,8 +811,8 @@ public class BackgroundTests
         // Every refusal ActionRefusal gives is one, and no target-state refusal is.
         var requests = new BackgroundRequest[]
         {
-            new(InputAction.Scroll, Horizontal: true), new(InputAction.Click, Button: 1), new(InputAction.Click, Modifiers: 1),
-            new(InputAction.Click, ClickCount: 2), new(InputAction.Hotkey, Modifiers: 1), new(InputAction.Type, Text: "a\tb"),
+            new(InputAction.Scroll, Horizontal: true), new(InputAction.Click, Button: 2), new(InputAction.Click, Modifiers: 1),
+            new(InputAction.Click, ClickCount: 4), new(InputAction.Hotkey, Modifiers: 1), new(InputAction.Type, Text: "a\tb"),
         };
         var fromAction = requests.Select(Background.ActionRefusal).ToHashSet();
         foreach (var r in Enum.GetValues<BackgroundRefusal>())
