@@ -203,6 +203,18 @@ describe('removeAgentIntegrations', () => {
     expect(statusLines[1].detail).toMatch(/is back/);
   });
 
+  it("a commented Qwen settings file wmux never wrote is left as is and fails nothing, a broken one holding wmux's entry still does", () => {
+    const jsonc = '{\n  // mine\n  "model": { "name": "qwen3-coder" }\n}\n';
+    write(at('.qwen', 'settings.json'), jsonc);
+    const report = run();
+    expect(report.ok).toBe(true);
+    // Neither the MCP server nor the hook commands were there.
+    expect(report.items.filter((i) => i.path === at('.qwen', 'settings.json')).map((i) => i.outcome)).toEqual(['not-present', 'not-present']);
+    expect(fs.readFileSync(at('.qwen', 'settings.json'), 'utf8')).toBe(jsonc);
+    write(at('.qwen', 'settings.json'), '{\n  // mine\n  "mcpServers": { "wmux": { "command": "node" } }\n}\n');
+    expect(run().items.find((i) => i.agent === 'Qwen Code' && i.item === 'MCP server')?.outcome).toBe('failed');
+  });
+
   it('a second run changes nothing and finds nothing', () => {
     installEverything();
     expect(run().ok).toBe(true);

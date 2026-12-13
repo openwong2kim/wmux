@@ -194,10 +194,16 @@ function mcpEntryBelongsToOtherCopy(named: string, opts: RemoveAgentIntegrations
 function removeMcpEntry(target: McpTarget, opts: RemoveAgentIntegrationsOptions): Result {
   const configPath = target.configPath(opts.home);
   let parsed: Record<string, unknown>;
+  let text = '';
   try {
-    parsed = parseConfig(fs.readFileSync(configPath, 'utf8'), target.format);
+    text = fs.readFileSync(configPath, 'utf8');
+    parsed = parseConfig(text, target.format);
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? NOT_PRESENT : CORRUPT;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return NOT_PRESENT;
+    // A JSON settings file wmux cannot parse (Qwen's and Gemini's accept
+    // comments) is broken to wmux only when it names wmux's server key:
+    // otherwise wmux never wrote there, and an uninstall must not fail on it.
+    return target.format !== 'json' || text.includes(`"${WMUX_SERVER_KEY}"`) ? CORRUPT : NOT_PRESENT;
   }
   const entry = getMcpServerEntry(parsed, target.format, WMUX_SERVER_KEY);
   if (!entry) return NOT_PRESENT;

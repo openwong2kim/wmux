@@ -97,6 +97,12 @@ describe('qwen hook install', () => {
     expect(outcome.manualLines).toHaveLength(EVENTS.length);
     expect(outcome.manualLines?.[0]).toContain('"SessionStart"');
     expect(fs.readFileSync(settingsFile(), 'utf8')).toBe(jsonc);
+    // wmux never wrote there: not wmux's to call broken.
+    expect(statusCompatHooks('qwen', paths).config).toBe('absent');
+    expect(removeCompatHooks('qwen', paths)).toMatchObject({ ok: true, removed: false, before: 'absent' });
+    expect(fs.readFileSync(settingsFile(), 'utf8')).toBe(jsonc);
+    // A commented file holding wmux's command is one wmux cannot clean up.
+    write('{\n  // mine\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \\"/x/wmux-hooks-bridge.mjs\\" qwen Stop", "name": "wmux" }] }] }\n}\n');
     expect(statusCompatHooks('qwen', paths).config).toBe('malformed');
   });
 

@@ -6,10 +6,16 @@
 // its own into a directory the CLI scans, so no user settings file is ever
 // parsed or rewritten, and uninstall is deleting that file. The `owned-module`
 // strategy (Oh My Pi) is the same, with a shipped extension module as the file.
-// Two strategies edit a file of the user's instead, because the CLI reads hooks
-// from nowhere else: `toml-hooks` (jcode's config.toml) and `settings-hooks-key`
-// (Qwen Code's settings.json). Both change only the entries wmux wrote, and
-// leave a file they cannot edit safely alone, printing the lines to add.
+// Two strategies are the exception: they edit a file of the user's, because the
+// CLI reads user hooks from nowhere else, and only when the user runs
+// `wmux setup-hooks --agent <flavour>`:
+// - `toml-hooks`: jcode's ~/.jcode/config.toml;
+// - `settings-hooks-key`: the `hooks` key of Qwen Code's ~/.qwen/settings.json
+//   (only rows with `wired: true`; Gemini CLI's stays without an installer).
+// Both add and remove only the entries wmux wrote (Qwen: command hooks named
+// `wmux` running the shared bridge for `qwen`), keep everything else, and leave
+// a file they cannot edit safely (comments, unparsable) alone, printing the
+// lines to add instead.
 //
 // Idempotent by construction: install refreshes only a file whose every entry
 // runs the shared bridge for this flavour (the ownership proof), reports
@@ -260,7 +266,10 @@ function inspectSettingsHooksConfig(flavourId: CompatHookFlavourId, configPath: 
   // An unquotable bridge path writes nothing, so nothing can be current.
   const leafFor = settingsLeafFor(flavourId, bridgePath) ?? (() => ({}));
   const states = inspectJsonHooks(read.text, install.register, leafFor, settingsOwned(flavourId));
-  if (!states) return 'malformed';
+  // A file wmux cannot parse (Qwen accepts comments) is malformed to wmux
+  // only when it names the bridge: otherwise wmux never wrote there, and
+  // uninstall or status must not call the user's own settings broken.
+  if (!states) return read.text?.includes(SHARED_HOOKS_BRIDGE_BASENAME) ? 'malformed' : 'absent';
   const values = Object.values(states);
   if (values.every((v) => v === 'current')) return 'current';
   if (values.every((v) => v === 'absent')) return 'absent';
