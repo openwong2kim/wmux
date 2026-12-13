@@ -1815,6 +1815,7 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
       taskCount,
       messagePreview: previewWithRoles,
       requireApproval: params.requireApproval !== false,
+      taskAsk: params.taskAsk === true,
     });
     if (verdict.outcome === 'auto') {
       useStore.getState().pushToast({

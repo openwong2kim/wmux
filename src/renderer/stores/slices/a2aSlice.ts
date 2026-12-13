@@ -68,7 +68,7 @@ export interface PendingExecuteApproval {
    * workspace") misdescribes a fan-out, which spawns into N NEW worktree
    * workspaces.
    */
-  fanout?: { taskCount: number; repoPath: string };
+  fanout?: { taskCount: number; repoPath: string; taskAsk?: true };
   /**
    * Present when the prompt is a task-lifecycle action from the pipe/MCP
    * surface (task.close / task.pr). Same queue, same timer, same

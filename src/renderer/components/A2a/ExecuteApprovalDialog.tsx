@@ -205,7 +205,7 @@ export default function ExecuteApprovalDialog() {
           // toggle is scoped to A2A background execution and neither rides
           // it, so offering it here would promise something it does not do.
           <p className="m-0 text-[11px] text-[var(--text-sub)]">
-            {t(task ? 'approval.taskAutoApproveHint' : 'approval.fanoutAutoApproveHint')}
+            {t(task ? 'approval.taskAutoApproveHint' : fanout?.taskAsk ? 'approval.fanoutTaskAskHint' : 'approval.fanoutAutoApproveHint')}
           </p>
         ) : (
           <label className="flex items-center gap-2 text-[13px] text-[var(--text-sub)] cursor-pointer">

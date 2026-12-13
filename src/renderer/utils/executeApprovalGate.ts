@@ -32,7 +32,8 @@ interface ApprovalInput {
   cwd: string | null;
   /** Set by the fan-out path so the dialog describes what actually happens
    *  (N new worktree workspaces, not one spawn in this workspace). */
-  fanout?: { taskCount: number; repoPath: string };
+  /** taskAsk: asked because a task started it with no live limit set. */
+  fanout?: { taskCount: number; repoPath: string; taskAsk?: true };
   /** Set by the task-lifecycle path (task.close / task.pr), for the same
    *  reason `fanout` exists: neither spawns anything, so the execute copy
    *  would describe an action the user is not being asked about. */
@@ -240,6 +241,7 @@ export function requestFanOutApproval(input: {
   taskCount: number;
   messagePreview: string;
   requireApproval: boolean;
+  taskAsk?: boolean;
 }): Promise<{ approved: boolean; outcome: ApprovalOutcome }> {
   if (!input.requireApproval) {
     return Promise.resolve({ approved: true, outcome: 'auto' });
@@ -251,7 +253,7 @@ export function requestFanOutApproval(input: {
       receiverWorkspaceId: input.workspaceId,
       messagePreview: input.messagePreview,
       cwd: input.repoPath || null,
-      fanout: { taskCount: input.taskCount, repoPath: input.repoPath },
+      fanout: { taskCount: input.taskCount, repoPath: input.repoPath, ...(input.taskAsk ? { taskAsk: true as const } : {}) },
     },
     false,
   );

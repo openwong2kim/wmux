@@ -36,7 +36,9 @@
 // caps at their old defaults (8 live, 24 per hour), and ownerAnswers off; that
 // is logged once. A missing file has no
 // caps (no limit). A file written before the caps were optional reads those
-// old defaults as unset; see `taskCapsVersion`.
+// old defaults as unset; see `taskCapsVersion`. A depth of 2 or 3 stored
+// before tasks could start tasks of their own reads as 1 once; see
+// `depthVersion`.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -85,9 +87,31 @@ interface FanoutPolicy {
    * and never again (a cap the owner then sets to 8 or 24 stays).
    */
   taskCapsVersion: typeof TASK_CAPS_VERSION;
+  /**
+   * DEPTH_VERSION once the depth was stored while tasks could start tasks of
+   * their own. A depth above 1 in a file without it was chosen when that
+   * setting did nothing on this PC, so it reads as 1 (#3021); every write
+   * carries the version, so that happens once and a depth set later stays.
+   */
+  depthVersion: typeof DEPTH_VERSION;
+  /** The depth that reset replaced, for its one-line notice in Settings;
+   *  kept until Settings has shown it or the owner sets the depth. */
+  depthResetFrom?: number;
 }
 
 const TASK_CAPS_VERSION = 2;
+const DEPTH_VERSION = 1;
+
+/** A stored depth, and what it replaced when a file from before
+ *  DEPTH_VERSION held a depth above 1. */
+function storedDepth(raw: Record<string, unknown>): { fanoutDepth: number; depthResetFrom?: number } {
+  const depth = clampFanoutDepth(raw.fanoutDepth);
+  if (raw.depthVersion !== DEPTH_VERSION && depth > DEFAULT_FANOUT_DEPTH) {
+    return { fanoutDepth: DEFAULT_FANOUT_DEPTH, depthResetFrom: depth };
+  }
+  const from = raw.depthResetFrom === undefined ? undefined : clampFanoutDepth(raw.depthResetFrom);
+  return { fanoutDepth: depth, ...(from !== undefined && from > DEFAULT_FANOUT_DEPTH ? { depthResetFrom: from } : {}) };
+}
 
 /** A stored cap: the old default in a file from before the caps were optional is unset. */
 function storedCap(raw: Record<string, unknown>, key: 'liveTaskCap' | 'hourlyTaskCap', legacyDefault: number, clamp: (v: unknown) => number | null): number | null {
@@ -116,6 +140,7 @@ function loadPolicy(dir?: string): FanoutPolicy {
       fanoutDepth: DEFAULT_FANOUT_DEPTH,
       ownerAnswers: DEFAULT_FANOUT_OWNER_ANSWERS,
       taskCapsVersion: TASK_CAPS_VERSION,
+      depthVersion: DEPTH_VERSION,
     };
   }
   try {
@@ -132,9 +157,10 @@ function loadPolicy(dir?: string): FanoutPolicy {
       liveTaskCap: storedCap(raw, 'liveTaskCap', LEGACY_FANOUT_LIVE_TASK_CAP, clampFanoutLiveTaskCap),
       hourlyTaskCap: storedCap(raw, 'hourlyTaskCap', LEGACY_FANOUT_HOURLY_TASK_CAP, clampFanoutHourlyTaskCap),
       tasksPerCall: clampFanoutTasksPerCall(raw.tasksPerCall),
-      fanoutDepth: clampFanoutDepth(raw.fanoutDepth),
+      ...storedDepth(raw),
       ownerAnswers: isFanoutOwnerAnswers(raw.ownerAnswers) ? raw.ownerAnswers : DEFAULT_FANOUT_OWNER_ANSWERS,
       taskCapsVersion: TASK_CAPS_VERSION,
+      depthVersion: DEPTH_VERSION,
     };
     unreadableLogged = false;
     return policy;
@@ -154,8 +180,25 @@ function loadPolicy(dir?: string): FanoutPolicy {
       fanoutDepth: DEFAULT_FANOUT_DEPTH,
       ownerAnswers: 'off',
       taskCapsVersion: TASK_CAPS_VERSION,
+      depthVersion: DEPTH_VERSION,
     };
   }
+}
+
+/** Every write of the policy file, one at a time: each reads the file when
+ *  its turn comes, so two writes (a setting saved while the reset notice is
+ *  cleared) never commit a copy read before the other landed. */
+let policyWrites: Promise<unknown> = Promise.resolve();
+
+/** Read the policy, change it (`null`: write nothing) and write it, after
+ *  every write queued before this one. */
+function updatePolicy(dir: string | undefined, change: (p: FanoutPolicy) => FanoutPolicy | null): Promise<void> {
+  const run = policyWrites.then(async () => {
+    const next = change(loadPolicy(dir));
+    if (next) await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), next);
+  });
+  policyWrites = run.catch(() => undefined);
+  return run;
 }
 
 /** The worker permission mode in force. */
@@ -175,7 +218,7 @@ export async function setFanoutWorkerPermissionMode(
   dir?: string,
 ): Promise<FanoutWorkerPermissionMode> {
   if (!isFanoutWorkerPermissionMode(mode)) return loadFanoutWorkerPermissionMode(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), permissionMode: mode });
+  await updatePolicy(dir, (p) => ({ ...p, permissionMode: mode }));
   return mode;
 }
 
@@ -187,14 +230,14 @@ export function loadFanoutTrustAgyFolders(dir?: string): boolean {
 /** Persist the agy trust switch. Only a literal boolean writes. */
 export async function setFanoutTrustAgyFolders(value: unknown, dir?: string): Promise<boolean> {
   if (typeof value !== 'boolean') return loadFanoutTrustAgyFolders(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), trustAgyFolders: value });
+  await updatePolicy(dir, (p) => ({ ...p, trustAgyFolders: value }));
   return value;
 }
 
 /** Persist the approval switch. Only a literal boolean writes. */
 export async function setFanoutRequireApproval(value: unknown, dir?: string): Promise<boolean> {
   if (typeof value !== 'boolean') return loadFanoutRequireApproval(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), requireApproval: value });
+  await updatePolicy(dir, (p) => ({ ...p, requireApproval: value }));
   return value;
 }
 
@@ -213,7 +256,7 @@ export function loadFanoutHourlyTaskCap(dir?: string): number | null {
 export async function setFanoutLiveTaskCap(value: unknown, dir?: string): Promise<number | null> {
   if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) return loadFanoutLiveTaskCap(dir);
   const cap = clampFanoutLiveTaskCap(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), liveTaskCap: cap });
+  await updatePolicy(dir, (p) => ({ ...p, liveTaskCap: cap }));
   return cap;
 }
 
@@ -222,7 +265,7 @@ export async function setFanoutLiveTaskCap(value: unknown, dir?: string): Promis
 export async function setFanoutHourlyTaskCap(value: unknown, dir?: string): Promise<number | null> {
   if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) return loadFanoutHourlyTaskCap(dir);
   const cap = clampFanoutHourlyTaskCap(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), hourlyTaskCap: cap });
+  await updatePolicy(dir, (p) => ({ ...p, hourlyTaskCap: cap }));
   return cap;
 }
 
@@ -236,7 +279,7 @@ export function loadFanoutTasksPerCall(dir?: string): number {
 export async function setFanoutTasksPerCall(value: unknown, dir?: string): Promise<number> {
   if (typeof value !== 'number' || !Number.isFinite(value)) return loadFanoutTasksPerCall(dir);
   const n = clampFanoutTasksPerCall(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), tasksPerCall: n });
+  await updatePolicy(dir, (p) => ({ ...p, tasksPerCall: n }));
   return n;
 }
 
@@ -246,13 +289,11 @@ export function loadFanoutDepth(dir?: string): number {
 }
 
 /**
- * The depth a fan-out task on this PC is held to: 1 for now, whatever the
- * setting says, until its tasks can fan out end to end (#3021: lineage, reply
- * routing, the parent's branch). Only the fan-out check reads it; remote
- * starts and Settings keep reading the setting itself (loadFanoutDepth).
+ * The depth a fan-out task on this PC is held to: the owner's setting
+ * (#3021). The fan-out checks read it through here, so a test can hold it.
  */
 export function effectiveFanoutDepth(): number {
-  return 1;
+  return loadFanoutDepth();
 }
 
 /**
@@ -267,12 +308,33 @@ export function fanoutSubtreeLiveBudget(): number {
   return FANOUT_SUBTREE_LIVE_BUDGET;
 }
 
+/** The depth a stored 2 or 3 was reset from (see `depthVersion`), or null
+ *  when there is nothing to tell the owner. Read only: the notice stays until
+ *  Settings has shown it (`ackFanoutDepthResetFrom`). */
+export function loadFanoutDepthResetFrom(dir?: string): number | null {
+  return loadPolicy(dir).depthResetFrom ?? null;
+}
+
+/** Settings showed the notice for `from`: write the reset down and clear it.
+ *  A notice that changed meanwhile (or is gone) is left as it is. */
+export async function ackFanoutDepthResetFrom(from: unknown, dir?: string): Promise<void> {
+  if (typeof from !== 'number') return;
+  await updatePolicy(dir, (p) => {
+    if (p.depthResetFrom !== from) return null;
+    const { depthResetFrom: _shown, ...policy } = p;
+    return policy;
+  });
+}
+
 /** Persist the depth, clamped to its bounds. Only a finite number writes;
- *  returns the value now in force. */
+ *  returns the value now in force. Clears the reset notice. */
 export async function setFanoutDepth(value: unknown, dir?: string): Promise<number> {
   if (typeof value !== 'number' || !Number.isFinite(value)) return loadFanoutDepth(dir);
   const n = clampFanoutDepth(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), fanoutDepth: n });
+  await updatePolicy(dir, (p) => {
+    const { depthResetFrom: _notice, ...policy } = p;
+    return { ...policy, fanoutDepth: n };
+  });
   return n;
 }
 
@@ -286,6 +348,6 @@ export function loadFanoutOwnerAnswers(dir?: string): FanoutOwnerAnswers {
  *  now in force. */
 export async function setFanoutOwnerAnswers(value: unknown, dir?: string): Promise<FanoutOwnerAnswers> {
   if (!isFanoutOwnerAnswers(value)) return loadFanoutOwnerAnswers(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), ownerAnswers: value });
+  await updatePolicy(dir, (p) => ({ ...p, ownerAnswers: value }));
   return value;
 }

@@ -102,7 +102,12 @@ const EXPLICIT: Record<string, unknown> = {
   daemon: { onConnected: () => () => undefined },
   firstRun: { check: resolved({ status: { claudeFound: true, mcpRegistered: true } }) },
   quickCommands: { list: resolved({ revision: 'r1', commands: [] }) },
-  fanout: { getWorkerPermissionMode: resolved('auto'), getRequireApproval: resolved(false) },
+  fanout: {
+    getWorkerPermissionMode: resolved('auto'),
+    getRequireApproval: resolved(false),
+    getDepthResetNotice: () => depthNotice.read ?? Promise.resolve(depthNotice.value),
+    ackDepthResetNotice: (from: number) => { depthNotice.acks.push(from); return Promise.resolve(); },
+  },
   web: { deviceList: resolved({ devices: [] }) },
   browser: {
     getAllowPrivateNetwork: () =>
@@ -143,6 +148,9 @@ function withFallback(obj: Record<string, unknown>, path: string): unknown {
     },
   });
 }
+
+/** Main's depth reset notice: `read` holds a pending answer when set. */
+const depthNotice: { value: number | null; read: Promise<number | null> | null; acks: number[] } = { value: null, read: null, acks: [] };
 
 let container: HTMLDivElement;
 let root: Root;
@@ -562,5 +570,23 @@ describe('one MCP state on the Claude Code tab', () => {
     await flush();
     // The setup card and the MCP servers list each re-read.
     expect(mcpChecks - before).toBe(2);
+  });
+
+  it('roles › the depth reset notice is cleared in main only once Settings showed it', async () => {
+    depthNotice.value = 3;
+    let answer: (v: number | null) => void = () => undefined;
+    depthNotice.read = new Promise((r) => { answer = r; });
+    await openTab('roles');
+    // Left before main answered: nothing shown, nothing cleared.
+    await openTab('general');
+    answer(3);
+    await flush();
+    expect(depthNotice.acks).toEqual([]);
+    depthNotice.read = null;
+    await openTab('roles');
+    expect(container.querySelector('[data-testid="fanout-depth-reset-notice"]')?.textContent).toContain('3');
+    expect(depthNotice.acks).toEqual([3]);
+    depthNotice.value = null;
+    depthNotice.acks = [];
   });
 });

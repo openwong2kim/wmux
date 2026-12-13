@@ -41,6 +41,8 @@ import {
   loadFanoutTrustAgyFolders,
   loadFanoutWorkerPermissionMode,
   setFanoutDepth,
+  loadFanoutDepthResetFrom,
+  ackFanoutDepthResetFrom,
   setFanoutHourlyTaskCap,
   setFanoutLiveTaskCap,
   setFanoutOwnerAnswers,
@@ -241,6 +243,19 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     IPC.FANOUT_DEPTH_SET,
     wrapHandler(IPC.FANOUT_DEPTH_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutDepth(value),
+    )),
+  );
+  // The reset notice: read without clearing it, then cleared once Settings showed it.
+  ipcMain.removeHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_GET);
+  ipcMain.handle(
+    IPC.FANOUT_DEPTH_RESET_NOTICE_GET,
+    wrapHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_GET, mainWindowOnly(getWindow, async () => loadFanoutDepthResetFrom())),
+  );
+  ipcMain.removeHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_ACK);
+  ipcMain.handle(
+    IPC.FANOUT_DEPTH_RESET_NOTICE_ACK,
+    wrapHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_ACK, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, from: unknown) =>
+      ackFanoutDepthResetFrom(from),
     )),
   );
 
