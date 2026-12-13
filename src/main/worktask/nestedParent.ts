@@ -11,10 +11,9 @@ import type { FleetSnapshot } from '../../shared/workspaceMirror';
 import type { LedgerEntry } from '../../shared/ledger';
 import { REMOTE_SPAWN_LINEAGE_PREFIX } from '../../shared/a2aSpawn';
 import { DEFAULT_MAX_SNAPSHOT_AGE_MS, isOutstandingWorkerPane } from '../deck/stopGate';
-import { getFanOutGuards } from './fanoutGuards';
+import { getFanOutGuards, nestingInEffect } from './fanoutGuards';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
-import { effectiveFanoutDepth } from './fanoutWorkerPolicy';
 
 type Row = Pick<LedgerEntry, 'id' | 'taskWorkspaceId' | 'ownerWorkspaceId' | 'dispatch'>;
 
@@ -48,7 +47,7 @@ export interface NestedParentPorts {
 }
 
 export const defaultNestedParentPorts: NestedParentPorts = {
-  enabled: () => effectiveFanoutDepth() > 1,
+  enabled: () => nestingInEffect(),
   ownerOf: (ws) => getFanOutGuards().fanoutOwnerOf(ws),
   scopeOf: (ws) => {
     const fields = getFanOutGuards().lineageFieldsOf(ws);

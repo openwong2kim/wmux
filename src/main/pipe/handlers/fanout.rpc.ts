@@ -1398,6 +1398,9 @@ export function registerFanOutRpc(
         return deny('NOT_AUTHORIZED', 'tasks on another PC reply to a pane, so only an agent in a pane can start them');
       }
       if (depthRefusal) return depthRefusal;
+      // Tasks on another PC are started from a workspace nobody started; a
+      // fan-out task's own tasks stay on this PC, in its tree (#3021).
+      if (nested) return deny('NOT_AUTHORIZED', 'a fan-out task cannot start tasks on another PC: start them from the workspace at the top of its tree');
       const pc = typeof params['pc'] === 'string' ? params['pc'].trim() : '';
       const root = typeof params['root'] === 'string' ? params['root'].trim() : '';
       const sub = typeof params['sub'] === 'string' ? params['sub'].trim() : '';

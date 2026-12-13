@@ -435,7 +435,10 @@ export function guiFanOutDepthRefusal(
   if (!workspaceId) return null;
   try {
     const verdict = fanoutDepthVerdict(guards, workspaceId, current);
-    if (verdict.kind !== 'refused') return null;
+    if (verdict.kind === 'root') return null;
+    // A task's own fan-out is started by its agent (task_fanout), which books
+    // it in its tree; the dialog starts a fan-out of a workspace nobody started.
+    if (verdict.kind === 'nested') return 'This workspace is a fan-out task. Its agent can start tasks of its own; the dialog starts a fan-out only from a workspace no task started.';
     return verdict.allowed === 1
       ? 'This workspace is a fan-out task. A fan-out task cannot start a fan-out of its own yet: start it from the workspace that started this task.'
       : `This workspace is a fan-out task ${verdict.depth} levels deep, and fan-out may go ${verdict.allowed} levels deep (Settings › Roles & fan-out): start it from a workspace higher up.`;

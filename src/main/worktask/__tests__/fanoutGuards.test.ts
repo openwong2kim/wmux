@@ -16,6 +16,8 @@ import {
   FanOutGuards,
   launchedAuditTask,
   lineageDepth,
+  nestingInEffect,
+  taskLevelOf,
   liveCapMessage,
   promptDigest,
   setFanOutGuardsForTests,
@@ -603,5 +605,30 @@ describe('a fan-out to another PC', () => {
     expect(full.ok === false && full.message).toMatch(/per rolling hour/);
     // A local fan-out sees the hour the remote ones took.
     expect(g.reserve('local', 1).ok).toBe(false);
+  });
+});
+
+describe('nesting in effect (#3021)', () => {
+  it('holds while a nested task is recorded, though the setting was lowered to 1', () => {
+    const g = guards(tmpDir());
+    g.markTask('ws-task', 'ws-root');
+    expect(nestingInEffect(g, () => 1)).toBe(false);
+    expect(nestingInEffect(g, () => 2)).toBe(true);
+    g.markTask('ws-child', 'ws-task');
+    expect(g.hasNestedTask()).toBe(true);
+    expect(nestingInEffect(g, () => 1)).toBe(true);
+    expect(taskLevelOf({ taskWorkspaceId: 'ws-child' }, g)).toBe(2);
+  });
+
+  it('an unreadable store answers by the depth in force alone', () => {
+    const broken = { hasNestedTask: () => { throw new Error('store unreadable'); } };
+    expect(nestingInEffect(broken, () => 1)).toBe(false);
+    expect(nestingInEffect(broken, () => 2)).toBe(true);
+  });
+
+  it("a pane another PC started is stamped as starting nothing here", () => {
+    const g = guards(tmpDir());
+    g.markTask('ws-remote', 'remote-spawn:11111111-1111-4111-8111-111111111111');
+    expect(g.lineageFieldsOf('ws-remote')).toMatchObject({ depth: 1, maxDepth: 1 });
   });
 });

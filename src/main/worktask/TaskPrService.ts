@@ -49,6 +49,35 @@ import { GLAB_ENV, glabLoginHint, glabPrService, type GlabPrService } from '../g
 import { scanCommits, secretRefusal, spawnGitLines, type GitLines } from '../git/secretScan';
 import { secretGuardEnabled } from '../git/secretGuardSetting';
 import type { SecretFinding } from '../../shared/secretGuard';
+import { getTaskLedger } from '../deck/taskLedgerHost';
+import { getFanOutGuards, nestingInEffect, taskLevelOf } from './fanoutGuards';
+
+/** Why `row` may not publish: a task two or more levels down its fan-out tree. */
+export function nestedRefusalOf(
+  row: { taskWorkspaceId: string; dispatch?: { depth?: number } } | null | undefined,
+  nested: () => boolean = () => nestingInEffect(),
+  levelOf: (r: { taskWorkspaceId: string; dispatch?: { depth?: number } }) => number = (r) => taskLevelOf(r, getFanOutGuards()),
+): string | null {
+  if (!row) return null;
+  // The level the ledger row records always counts; the lineage is read
+  // while tasks may nest or a nested task is still recorded.
+  let level = row.dispatch?.depth ?? 0;
+  if (level < 2 && nested()) {
+    try {
+      level = levelOf(row);
+    } catch (err) {
+      return `The fan-out records could not be read, so it is not known whether this task's work goes through the task that started it (${(err as Error).message}).`;
+    }
+  }
+  return level >= 2
+    ? `This task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through that task: adopt it there instead of opening a pull request from it.`
+    : null;
+}
+
+/** The hosted check, by task id. */
+function hostedNestedRefusal(taskId: string): string | null {
+  return nestedRefusalOf(getTaskLedger().get(taskId));
+}
 
 const GH_TIMEOUT_MS = 20_000;
 const GIT_TIMEOUT_MS = 60_000;
@@ -78,6 +107,10 @@ export type PrExec = (
 
 export interface TaskPrServiceOptions {
   daemon: PrDaemonPort;
+  /** Why this task's branch is not published from here (a task another task
+   *  started hands its work to that task, #3021), or null. Default: read from
+   *  the task ledger and the fan-out lineage. */
+  nestedRefusal?: (taskId: string) => string | null;
   cache?: PrCachePort;
   exec?: PrExec;
   glab?: PrGlabPort;
@@ -131,6 +164,7 @@ export class TaskPrService {
   private readonly glab: PrGlabPort;
   private readonly scanGit: (cwd: string) => GitLines;
   private readonly secretGuard: () => boolean;
+  private readonly nestedRefusal: (taskId: string) => string | null;
 
   constructor(opts: TaskPrServiceOptions) {
     this.daemon = opts.daemon;
@@ -139,6 +173,7 @@ export class TaskPrService {
     this.glab = opts.glab ?? glabPrService;
     this.scanGit = opts.scanGit ?? ((cwd) => spawnGitLines(cwd));
     this.secretGuard = opts.secretGuard ?? secretGuardEnabled;
+    this.nestedRefusal = opts.nestedRefusal ?? hostedNestedRefusal;
   }
 
   /** The Git page's push check on the branch's commits origin lacks; null to go ahead. */
@@ -203,6 +238,8 @@ export class TaskPrService {
   async createPr(input: CreatePrInput): Promise<CreatePrResult> {
     const { worktreePath, branch, title } = input;
     const body = input.body && input.body.length > 0 ? input.body : `wmux fan-out task: ${title}`;
+    const nested = this.nestedRefusal(input.taskId);
+    if (nested) return { ok: false, reason: 'error', error: nested };
 
     const badBranch = await this.branchRefusal(worktreePath, branch);
     if (badBranch) return badBranch;

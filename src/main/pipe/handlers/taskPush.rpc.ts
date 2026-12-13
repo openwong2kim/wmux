@@ -47,8 +47,7 @@ import { fetchTaskRefs } from '../../worktask/taskFetch';
 import { reclaimedWorkerOfPane } from '../../factory/workerReclaim';
 import type { ReclaimedWorker } from '../../factory/workerReclaim';
 import type { LedgerEntry } from '../../../shared/ledger';
-import { getFanOutGuards, lineageDepth, type FanOutGuards } from '../../worktask/fanoutGuards';
-import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
+import { getFanOutGuards, nestingInEffect, taskLevelOf, type FanOutGuards } from '../../worktask/fanoutGuards';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -85,16 +84,6 @@ export interface TaskPushRpcDeps {
   /** The lineage store a nested task's level is read from (default: the
    *  hosted one). */
   guards?: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf'>;
-}
-
-/** A task's level in its fan-out tree (1 = a task of a human-owned
- *  workspace): the largest of what its ledger row records, what its stamp
- *  records and the walk up its owners. Throws when the lineage store cannot
- *  be read. */
-function taskLevel(row: Pick<LedgerEntry, 'taskWorkspaceId' | 'dispatch'>, guards: Pick<FanOutGuards, 'fanoutOwnerOf' | 'lineageFieldsOf'>): number {
-  const walked = lineageDepth((ws) => guards.fanoutOwnerOf(ws), row.taskWorkspaceId);
-  const stamped = guards.lineageFieldsOf(row.taskWorkspaceId)?.depth ?? 0;
-  return Math.max(walked, stamped, row.dispatch?.depth ?? 0);
 }
 
 function deny(code: string, message: string): { ok: false; error: { code: string; message: string } } {
@@ -212,13 +201,16 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
     if (!r.ok) return r;
     // A task two or more levels down hands its work to its parent, which
     // adopts it; only a task of a human-owned workspace publishes its branch
-    // (#3021). Read only while tasks may nest, so nothing changes at depth 1.
-    if ((deps.nestedTasks ?? (() => effectiveFanoutDepth() > 1))()) {
-      let level: number;
-      try {
-        level = taskLevel(r.row, deps.guards ?? getFanOutGuards());
-      } catch (err) {
-        return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
+    // (#3021). The level its ledger row records always counts; the lineage
+    // is read while tasks may nest or a nested task is still recorded.
+    {
+      let level = r.row.dispatch?.depth ?? 0;
+      if (level < 2 && (deps.nestedTasks ?? (() => nestingInEffect()))()) {
+        try {
+          level = taskLevelOf(r.row, deps.guards ?? getFanOutGuards());
+        } catch (err) {
+          return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
+        }
       }
       if (level >= 2) {
         return deny('FAILED_PRECONDITION', `task.push: this task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through its parent: record your result with ledger_update and let the parent adopt it`);
