@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { goToNextPaneNeedingYou } from '../../utils/goToNextPaneNeedingYou';
 import { useStore } from '../../stores';
 import { selectWorkspaceIdName } from '../../stores/selectors/workspaceProjections';
 import PaletteItem, { type PaletteItemData, type PaletteCategory } from './PaletteItem';
@@ -396,6 +397,11 @@ export default function CommandPalette() {
         label: t('palette.cmd.openFleetView'),
         shortcut: 'toggleFleetView',
         action: () => { useStore.getState().setFleetViewVisible(true); setVisible(false); },
+      },
+      {
+        label: t('palette.cmd.nextNeedingYou'),
+        shortcut: 'nextNeedingYou',
+        action: () => { setVisible(false); goToNextPaneNeedingYou(); },
       },
       {
         // The keyboard route to fan-out (see openMultiTask). This command does

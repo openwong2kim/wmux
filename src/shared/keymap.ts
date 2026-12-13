@@ -54,7 +54,7 @@ export const SHORTCUT_ACTION_IDS = [
   'prevPc', 'nextPc', 'thisPc',
   'workspace1', 'workspace2', 'workspace3', 'workspace4', 'workspace5',
   'workspace6', 'workspace7', 'workspace8', 'workspace9',
-  'closeWorkspace', 'jumpToUnread',
+  'closeWorkspace', 'jumpToUnread', 'nextNeedingYou',
   'nextSurface', 'prevSurface', 'nextPane', 'prevPane',
   'focusUp', 'focusDown', 'focusLeft', 'focusRight',
   'focusUpAlt', 'focusDownAlt', 'focusLeftAlt', 'focusRightAlt',
@@ -172,6 +172,9 @@ export const WMUX_KEYMAP: readonly KeymapEntry[] = [
   { action: 'workspace9', combo: 'Ctrl+9', descriptionKey: 'settings.sc.lastWorkspace' },
   { action: 'closeWorkspace', combo: 'Ctrl+Shift+W', descriptionKey: 'settings.sc.closeWorkspace' },
   { action: 'jumpToUnread', combo: 'Ctrl+Shift+U', descriptionKey: 'settings.sc.jumpToUnread' },
+  // The next pane waiting on you (a prompt, a blocked agent, an unread turn
+  // end), across workspaces; again to cycle. Y is free in every family.
+  { action: 'nextNeedingYou', combo: 'Ctrl+Shift+Y', descriptionKey: 'settings.sc.nextNeedingYou' },
 
   // Computers in the PC rail, as Alt+Up/Down cycles workspaces. Claimed only
   // while a computer is paired: with none, or with a custom keybinding on the

@@ -24,6 +24,7 @@ import { mentionKeyClaim } from '../utils/agentMention';
 import { OPEN_MENTION_PICKER_EVENT } from '../utils/agentMentionInsert';
 import { isChatV2Covering } from '../components/ChatV2/coverage';
 import { showWorkspaces } from '../utils/showWorkspaces';
+import { goToNextPaneNeedingYou } from '../utils/goToNextPaneNeedingYou';
 import { toggleFileTreePanel } from '../components/FileTree/fileTreeToggle';
 import { refuseWorkspaceClose } from '../components/Moa/moaHqGuard';
 import { selectShortcutWorkspaces } from '../components/Sidebar/workspaceFilter';
@@ -596,6 +597,7 @@ export function useKeyboard() {
           state.markRead(latest.id);
         }
       },
+      nextNeedingYou: () => { goToNextPaneNeedingYou(); },
       nextSurface: () => {
         const ws = activeWorkspace();
         if (ws) store.getState().nextSurface(ws.activePaneId);
