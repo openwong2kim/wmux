@@ -375,11 +375,13 @@ function planSteps(opts: RemoveAgentIntegrationsOptions): Step[] {
 
   const compatPaths = resolveCompatHookPaths(home, opts.startDir, env);
   for (const id of COMPAT_HOOK_FLAVOUR_IDS) {
-    const strategy = COMPAT_HOOK_FLAVOURS[id].install?.strategy;
-    if (strategy !== 'owned-file' && strategy !== 'owned-module' && strategy !== 'toml-hooks') continue;
+    const install = COMPAT_HOOK_FLAVOURS[id].install;
+    const strategy = install?.strategy;
+    if (strategy !== 'owned-file' && strategy !== 'owned-module' && strategy !== 'toml-hooks'
+      && !(install?.strategy === 'settings-hooks-key' && install.wired)) continue;
     const file = compatHookConfigPath(id, compatPaths) ?? '';
     // removeCompatHooks deletes a module only when its first line is wmux's marker.
-    steps.push({ agent: agentRow(id)?.display ?? id, item: strategy === 'owned-module' ? 'extension module' : strategy === 'toml-hooks' ? 'hook commands' : 'hook file', path: file, sharedSlot: true, run: () => removeOwnedHookFile(id, opts) });
+    steps.push({ agent: agentRow(id)?.display ?? id, item: strategy === 'owned-module' ? 'extension module' : strategy === 'toml-hooks' || strategy === 'settings-hooks-key' ? 'hook commands' : 'hook file', path: file, sharedSlot: true, run: () => removeOwnedHookFile(id, opts) });
   }
 
   // The list entry first: OpenCode fails to load a listed plugin that is gone.

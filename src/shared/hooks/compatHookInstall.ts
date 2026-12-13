@@ -6,6 +6,10 @@
 // its own into a directory the CLI scans, so no user settings file is ever
 // parsed or rewritten, and uninstall is deleting that file. The `owned-module`
 // strategy (Oh My Pi) is the same, with a shipped extension module as the file.
+// Two strategies edit a file of the user's instead, because the CLI reads hooks
+// from nowhere else: `toml-hooks` (jcode's config.toml) and `settings-hooks-key`
+// (Qwen Code's settings.json). Both change only the entries wmux wrote, and
+// leave a file they cannot edit safely alone, printing the lines to add.
 //
 // Idempotent by construction: install refreshes only a file whose every entry
 // runs the shared bridge for this flavour (the ownership proof), reports
@@ -25,6 +29,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { writeJsonAtomic, writeTextAtomic } from '../settingsFile';
 import { inspectTomlHooks, planTomlHooksInstall, planTomlHooksRemove, type TomlHookPlan } from './tomlHookEntries';
+import { inspectJsonHooks, jsonHookLeaf, planJsonHooksInstall, planJsonHooksRemove, type JsonHookPlan } from './jsonHookEntries';
 import {
   expectationKey,
   prepareProbedNative,
@@ -48,6 +53,7 @@ import {
   SHARED_HOOKS_BRIDGE_BASENAME,
   SHARED_HOOKS_BRIDGE_MARKER,
   compatHookExecArgs,
+  compatHookShellCommand,
   nativeHooksBasename,
   type CompatHookFlavourId,
 } from './hookFlavours';
@@ -112,7 +118,8 @@ export function resolveCompatHookConfigDir(
   env: Readonly<Record<string, string | undefined>>,
 ): CompatHookConfigDir | null {
   const install = COMPAT_HOOK_FLAVOURS[flavourId].install;
-  if (!install || install.strategy === 'settings-hooks-key') return null;
+  // A settings file wmux has not been cleared to edit (Gemini CLI) has none.
+  if (!install || (install.strategy === 'settings-hooks-key' && !install.wired)) return null;
   const override = install.configDirEnv ? env[install.configDirEnv]?.trim() : undefined;
   if (override) return { dir: path.resolve(override), source: 'env' };
   return { dir: path.join(home, ...install.configDir), source: 'home' };
@@ -206,7 +213,7 @@ export function compatHookConfigPath(
 ): string | null {
   const install = COMPAT_HOOK_FLAVOURS[flavourId].install;
   const configDir = paths.configDirs[flavourId];
-  if (!install || install.strategy === 'settings-hooks-key' || !configDir) return null;
+  if (!install || !configDir || (install.strategy === 'settings-hooks-key' && !install.wired)) return null;
   return path.join(configDir.dir, ...install.file);
 }
 
@@ -220,6 +227,60 @@ function compatHookModuleSpec(
   if (install?.strategy !== 'owned-module' || !destinationPath) return null;
   return { sourcePath: paths.moduleSources?.[flavourId] ?? null, destinationPath, ownershipMarkers: [install.marker] };
 }
+
+// ----- settings-hooks-key (Qwen Code) ---------------------------------------
+
+type SettingsHooksInstall = Extract<NonNullable<(typeof COMPAT_HOOK_FLAVOURS)[CompatHookFlavourId]['install']>, { strategy: 'settings-hooks-key' }>;
+
+function settingsHooksInstall(flavourId: CompatHookFlavourId): SettingsHooksInstall | null {
+  const install = COMPAT_HOOK_FLAVOURS[flavourId].install;
+  return install?.strategy === 'settings-hooks-key' ? install : null;
+}
+
+/** wmux's leaf for each event, or null when the bridge path has no quoting
+ *  that survives every shell the CLI may use (compatHookShellCommand). */
+function settingsLeafFor(flavourId: CompatHookFlavourId, bridgePath: string): ((event: string) => Record<string, unknown>) | null {
+  const install = settingsHooksInstall(flavourId) as SettingsHooksInstall;
+  if (install.register.some((event) => compatHookShellCommand(bridgePath, flavourId, event) === null)) return null;
+  return (event) => jsonHookLeaf(compatHookShellCommand(bridgePath, flavourId, event) as string, install.timeout);
+}
+
+/** wmux's command is exactly the form compatHookShellCommand writes, for the
+ *  shared bridge at any path, this flavour and one event name. */
+function settingsOwned(flavourId: CompatHookFlavourId): (command: string) => boolean {
+  const bridge = SHARED_HOOKS_BRIDGE_BASENAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^node "[^"\\r\\n]*[\\\\/]${bridge}" ${flavourId} [A-Za-z]+$`);
+  return (command) => re.test(command);
+}
+
+function inspectSettingsHooksConfig(flavourId: CompatHookFlavourId, configPath: string, bridgePath: string): CompatHookConfigState {
+  const install = settingsHooksInstall(flavourId) as SettingsHooksInstall;
+  const read = readOptionalText(configPath);
+  if ('error' in read) return 'malformed';
+  // An unquotable bridge path writes nothing, so nothing can be current.
+  const leafFor = settingsLeafFor(flavourId, bridgePath) ?? (() => ({}));
+  const states = inspectJsonHooks(read.text, install.register, leafFor, settingsOwned(flavourId));
+  if (!states) return 'malformed';
+  const values = Object.values(states);
+  if (values.every((v) => v === 'current')) return 'current';
+  if (values.every((v) => v === 'absent')) return 'absent';
+  return 'stale';
+}
+
+/** Apply a plan: write the edit, or report the lines to add by hand. */
+function applyJsonPlan(configPath: string, plan: JsonHookPlan): { written: boolean; manualLines: readonly string[] | null; error: string | null } {
+  if (plan.kind === 'manual') return { written: false, manualLines: plan.lines, error: null };
+  if (plan.kind === 'malformed' || plan.text === null) return { written: false, manualLines: null, error: null };
+  try {
+    writeTextAtomic(configPath, plan.text, { keepBom: true });
+  } catch (error) {
+    return { written: false, manualLines: null, error: String(error) };
+  }
+  return { written: true, manualLines: null, error: null };
+}
+
+/** A settings-hooks-key entry runs `node` on the shared bridge. */
+const SETTINGS_RUNS_NODE = 'hooks run `node <bridge>` through the CLI\'s shell';
 
 // ----- toml-hooks (jcode) ---------------------------------------------------
 
@@ -457,6 +518,7 @@ export function inspectCompatHookConfig(
 ): { state: CompatHookConfigState; configPath: string | null } {
   const configPath = compatHookConfigPath(flavourId, paths);
   if (!configPath) return { state: 'unsupported', configPath: null };
+  if (settingsHooksInstall(flavourId)) return { state: inspectSettingsHooksConfig(flavourId, configPath, bridgePath), configPath };
   const toml = tomlHooksInstall(flavourId);
   if (toml) {
     const entry = path.join(path.dirname(bridgePath), toml.entryBasename);
@@ -624,6 +686,26 @@ export async function installCompatHooks(
     const bridge: LifecycleAssetInstallOutcome = { ...inspectLifecycleAsset(paths.bridge), action: 'none' };
     return { ...stopped, ok: false, bridge, before: 'unsupported', error: null };
   }
+  const settings = settingsHooksInstall(flavourId);
+  if (settings) {
+    const before = inspectCompatHookConfig(flavourId, paths, bridgeDest).state;
+    const leafFor = settingsLeafFor(flavourId, bridgeDest);
+    const read = readOptionalText(configPath);
+    const unchanged = { ...stopped, ok: false, before };
+    if (!leafFor) return { ...unchanged, bridge: { ...inspectLifecycleAsset(paths.bridge), action: 'none' }, error: `no safe command line for ${bridgeDest}` };
+    if ('error' in read) return { ...unchanged, bridge: { ...inspectLifecycleAsset(paths.bridge), action: 'none' }, error: read.error };
+    const plan = planJsonHooksInstall(read.text, settings.register, leafFor, settingsOwned(flavourId));
+    if (plan.kind === 'manual') {
+      // The user's file stays as it is: nothing is copied either.
+      return { ...unchanged, bridge: { ...inspectLifecycleAsset(paths.bridge), action: 'none' }, error: null, manualLines: plan.lines };
+    }
+    const bridge = installLifecycleAsset(paths.bridge);
+    if (bridge.state !== 'current') return { ...unchanged, bridge, error: bridge.error };
+    const base = { ...stopped, nativeSummary: SETTINGS_RUNS_NODE, bridge, before };
+    const applied = applyJsonPlan(configPath, plan);
+    if (applied.error) return { ...base, ok: false, error: applied.error };
+    return { ...base, ok: true, action: applied.written ? (before === 'absent' ? 'installed' : 'refreshed') : 'none', error: null };
+  }
   // A file wmux will not touch is decided before anything is copied or run;
   // ownership does not depend on which command form the entries use.
   const { state: owned } = inspectCompatHookConfig(flavourId, paths, bridgeDest);
@@ -699,6 +781,14 @@ export function removeCompatHooks(flavourId: CompatHookFlavourId, paths: CompatH
   if (before !== 'current' && before !== 'stale') {
     return { ...base, ok: before !== 'unsupported', removed: false, error: null };
   }
+  const settings = settingsHooksInstall(flavourId);
+  if (settings) {
+    // Only wmux's leaves leave the file; the user's hooks and keys stay.
+    const read = readOptionalText(configPath as string);
+    if ('error' in read) return { ...base, ok: false, removed: false, error: read.error };
+    const applied = applyJsonPlan(configPath as string, planJsonHooksRemove(read.text, settings.register, settingsOwned(flavourId)));
+    return { ...base, ok: !applied.error, removed: applied.written, error: applied.error };
+  }
   const install = tomlHooksInstall(flavourId);
   if (install) {
     // Only wmux's commands leave the file; the entry point copy stays, like
@@ -758,7 +848,9 @@ export function statusCompatHooks(flavourId: CompatHookFlavourId, paths: CompatH
     verified: COMPAT_HOOK_FLAVOURS[flavourId].verified,
     bridge: inspectLifecycleAsset(paths.bridge),
     native,
-    nativeSummary: tomlHooksInstall(flavourId)
+    nativeSummary: settingsHooksInstall(flavourId)
+      ? SETTINGS_RUNS_NODE
+      : tomlHooksInstall(flavourId)
       ? TOML_RUNS_NODE
       : compatHookModuleSpec(flavourId, paths)
       ? MODULE_RUNS_NODE
