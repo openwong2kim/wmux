@@ -20,8 +20,8 @@ import { isEscapeChunk } from '../shared/hooks/interruptKeystroke';
 import { stripPassiveInput } from '../shared/terminal/passiveInput';
 import { ShellMarkIngress } from '../shared/terminal/shellMarkIngress';
 import { kittyChunkAsLegacy } from '../shared/kittyKeyEvents';
-import { titleShowsFinishedTurn, titleShowsRunningTurn, type TitleEvidence } from './transcript/chatScreenGate';
-import { AWAITING_TITLE, CLAUDE_IDLE_TITLE, CLAUDE_RUNNING_TITLE, CLAUDE_RUNNING_TITLE_OSC, RUNNING_TITLE } from '../shared/agentTitleRules';
+import { TITLE_FRESH_MS, titleShowsFinishedTurn, titleShowsRunningTurn, type TitleEvidence } from './transcript/chatScreenGate';
+import { AWAITING_TITLE, CLAUDE_IDLE_TITLE, CLAUDE_RUNNING_TITLE, CLAUDE_RUNNING_TITLE_OSC, CUSTOM_RUNNING_TITLE, RUNNING_TITLE } from '../shared/agentTitleRules';
 import { agentDisplayToSlug, agentRow, isAgentSlug } from '../shared/agentIdentity';
 import type { AgentSignal } from '../shared/hooks/signal-types';
 import { canSeedHookIdentity, DETECTOR_IDENTITY_HOOK_MAX_AGE_MS } from '../shared/hooks/detectorIdentity';
@@ -313,6 +313,9 @@ export class DaemonPTYBridge extends EventEmitter {
   private programStatusSeen = false;
   /** The tracked agent the program's reports were accepted for. */
   private programAgentSlug: string | null = null;
+  /** The operator's custom agent the process tracker watches alive in this
+   *  pane, from its definition (AgentProcessTracker.customAgentFor). */
+  private customAgentSource: (() => { name: string; titleSpinner: boolean } | undefined) | null = null;
   /** Hands a silent `working` pane back to the heuristics (see armProgramQuietCheck). */
   private programQuietTimer: ReturnType<typeof setTimeout> | null = null;
   /** No output and no report for this long while `working`: the program is hung, not working. */
@@ -1238,11 +1241,22 @@ export class DaemonPTYBridge extends EventEmitter {
     // The program's own word outranks its title: the spinner may only agree.
     if (this.programStatusSeen && !this.programWorking()) return;
     const slug = this.trackedAgent?.alive ? this.trackedAgent.slug : undefined;
+    // A custom agent whose definition says its title spins, alive in the
+    // pane: its frame counts as a registry agent's does. Any other program's
+    // title (a shell that prints the same bytes) counts for nothing.
+    const custom = slug ? undefined : this.paneCustomAgent();
     // Before any turn evidence the title still counts: `codex "<prompt>"`
     // (Fan-out's launch) submits its first turn itself, with no keystroke
     // reaching the bridge. endSpinnerTurn settles such a turn as a boot.
-    if (!slug || !agentRow(slug)?.titleRunning || this.hookSeen) return;
-    if (!titleShowsRunningTurn({ title: this.lastTitle, at: this.lastTitleAt }, slug, Date.now())) {
+    if (slug ? !agentRow(slug)?.titleRunning : !custom?.titleSpinner) return;
+    if (this.hookSeen) return;
+    const running = slug
+      ? titleShowsRunningTurn({ title: this.lastTitle, at: this.lastTitleAt }, slug, Date.now())
+      : customTitleShowsRunning(this.lastTitle, this.lastTitleAt, Date.now());
+    // A custom agent has no other end-of-turn signal: a turn its prompt
+    // opened is the spinner's to end too, unless its own reports own it.
+    if (running && custom && this.turnOpen && !this.programStatusSeen) this.spinnerOpenedTurn = true;
+    if (!running) {
       if (this.spinnerOpenedTurn && this.turnOpen && !this.awaitingHuman) this.endSpinnerTurn();
       return;
     }
@@ -1761,7 +1775,13 @@ export class DaemonPTYBridge extends EventEmitter {
    */
   private paneAgent(): { slug: string; name: string } | null {
     const slug = this.trackedAgent?.alive ? this.trackedAgent.slug : undefined;
-    if (!slug) return null;
+    if (!slug) {
+      // One of the operator's custom agents, alive in the pane: its own
+      // reports drive it. Keyed apart from every registry slug, so no
+      // registry capability (title turns, Esc confirmation) applies to it.
+      const custom = this.paneCustomAgent();
+      return custom ? { slug: customProgramKey(custom.name), name: custom.name } : null;
+    }
     const screen = this.agentDetector?.getLastAgent();
     const name = screen && agentDisplayToSlug(screen) === slug ? screen : agentRow(slug)?.display;
     return name ? { slug, name } : null;
@@ -1873,6 +1893,39 @@ export class DaemonPTYBridge extends EventEmitter {
   }
 
   /** The host supplies a parsed live viewport with output/geometry fences. */
+  /** Where the custom agent alive in this pane is read from (daemon/index.ts). */
+  setCustomAgentSource(source: () => { name: string; titleSpinner: boolean } | undefined): void {
+    this.flushPendingDetection();
+    this.customAgentSource = source;
+  }
+
+  /** The custom agent that ran in the pane exited (or was replaced): its
+   *  reports stop driving the pane, and a turn its title opened ends. */
+  noteCustomAgentEnded(): void {
+    this.flushPendingDetection();
+    const reported = isCustomProgramKey(this.programAgentSlug) && this.programStatusSeen;
+    if (reported) this.endProgramStatusEpisode();
+    // Its turn goes with it (one it reported, or one its title held), so an
+    // agent that replaces it starts its own.
+    if (!this.trackedAgent?.slug && this.turnOpen && (reported || this.spinnerOpenedTurn)) this.endSpinnerTurn();
+  }
+
+  /** A custom agent became live in the pane: a report it wrote before the
+   *  tracker named it (its boot `blocked`, say) applies now, as a registry
+   *  agent's does on its launch edge. */
+  noteCustomAgentStarted(): void {
+    this.flushPendingDetection();
+    if (this.programStatusSeen || !this.paneCustomAgent()) return;
+    const stored = this.programStatus.root();
+    if (stored && stored.updatedAt > this.programEpisodeEndAt) this.applyStoredProgramStatus(stored);
+  }
+
+  /** The custom agent the tracker watches alive in the pane, when no registry agent is. */
+  private paneCustomAgent(): { name: string; titleSpinner: boolean } | undefined {
+    if (this.trackedAgent?.alive && this.trackedAgent.slug) return undefined;
+    return this.customAgentSource?.() ?? undefined;
+  }
+
   setApprovalScreenReader(reader: ApprovalScreenReader): void {
     this.flushPendingDetection();
     this.approvalScreenReader = reader;
@@ -2667,7 +2720,10 @@ export class DaemonPTYBridge extends EventEmitter {
       // the screen still counts: one the program does not report must not go
       // unseen.
       // The screen names another agent: the reporting one is gone.
-      if (this.programStatusSeen && agentDisplayToSlug(agentEvent.agent) !== this.programAgentSlug) this.endProgramStatusEpisode();
+      // A custom agent's episode: only a registry agent the screen names ends it.
+      if (this.programStatusSeen && (isCustomProgramKey(this.programAgentSlug)
+        ? !!agentDisplayToSlug(agentEvent.agent)
+        : agentDisplayToSlug(agentEvent.agent) !== this.programAgentSlug)) this.endProgramStatusEpisode();
       if (this.programMutesScreen(agentEvent.status)) return;
       const wasSettled = this.explicitTerminalStatus;
       // The question line of a box the agent's title (noteTitleAwaitingHuman)
@@ -3340,4 +3396,18 @@ export class DaemonPTYBridge extends EventEmitter {
 
     this.removeAllListeners();
   }
+}
+
+/** The program-status key of a custom agent: apart from every registry slug. */
+function customProgramKey(name: string): string {
+  return `custom:${name}`;
+}
+
+function isCustomProgramKey(key: string | null): boolean {
+  return !!key && key.startsWith('custom:');
+}
+
+/** A custom agent's spinner title, set recently (TITLE_FRESH_MS). */
+function customTitleShowsRunning(title: string, at: number, now: number): boolean {
+  return at > 0 && now - at <= TITLE_FRESH_MS && CUSTOM_RUNNING_TITLE.test(title);
 }

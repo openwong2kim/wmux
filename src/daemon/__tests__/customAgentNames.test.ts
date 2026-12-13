@@ -46,4 +46,24 @@ describe('CustomAgentNames', () => {
     later();
     expect(names.names().size).toBe(0);
   });
+
+  it('carries the title spinner flag from the file\'s extensions, by stem', () => {
+    let now = 0;
+    const names = new CustomAgentNames(dir, () => now);
+    fs.writeFileSync(path.join(dir, 'custom-agents.json'), JSON.stringify({
+      agents: [{ name: 'Tern', command: TERN_COMMAND, processNames: ['tern', 'tern-core'] }, { name: 'Gull', command: 'gull' }],
+      extensions: { tern: { titleSpinner: true }, gull: { showInPickers: true }, ghost: { titleSpinner: true } },
+    }), 'utf8');
+    expect([...names.specs()]).toEqual([
+      ['tern', { name: 'Tern', titleSpinner: true }],
+      ['tern-core', { name: 'Tern', titleSpinner: true }],
+      ['gull', { name: 'Gull', titleSpinner: false }],
+    ]);
+    // An older file with no extensions: no spinner, the labels as before.
+    write([{ name: 'Tern', command: TERN_COMMAND }]);
+    now += 2_000;
+    expect([...names.specs()]).toEqual([['tern', { name: 'Tern', titleSpinner: false }]]);
+    expect([...names.names()]).toEqual([['tern', 'Tern']]);
+  });
 });
+

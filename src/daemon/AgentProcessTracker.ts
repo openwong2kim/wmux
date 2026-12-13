@@ -46,6 +46,7 @@
  * or failed probes back off for ARM_BACKOFF_MS so a chatty banner cannot
  * re-run `ps` per event.
  */
+import type { CustomAgentSpec } from './customAgentNames';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
@@ -1007,6 +1008,9 @@ export class AgentProcessTracker {
    *  becomes or replaces the pane's tracked agent. */
   private readonly customLabels = new Map<string, { pid: number; name: string }>();
   private customNames: (() => ReadonlyMap<string, string>) | undefined;
+  private customSpecs: (() => ReadonlyMap<string, CustomAgentSpec>) | undefined;
+  private customExitListener: ((sessionId: string) => void) | undefined;
+  private customStartListener: ((sessionId: string) => void) | undefined;
   /** In-flight probe per session — coalesces the hook-storm case (a claude
    *  turn can fire several hooks back-to-back) into one enumeration. */
   private readonly inFlight = new Set<string>();
@@ -1139,6 +1143,29 @@ export class AgentProcessTracker {
     return label ? this.customNames?.().get(label.name) : undefined;
   }
 
+  /** What the definition of the custom agent alive in the pane says (its
+   *  name, whether its title spins), or undefined. Only while the tracker
+   *  watches that process alive: the label goes when it exits. */
+  customAgentFor(sessionId: string): CustomAgentSpec | undefined {
+    const label = this.customLabels.get(sessionId);
+    return label ? this.customSpecs?.().get(label.name) : undefined;
+  }
+
+  /** Told when the custom agent the pane ran exits or is replaced. */
+  setCustomAgentExitListener(listener: (sessionId: string) => void): void {
+    this.customExitListener = listener;
+  }
+
+  /** Told when a custom agent becomes live in the pane (after its label is set). */
+  setCustomAgentStartListener(listener: (sessionId: string) => void): void {
+    this.customStartListener = listener;
+  }
+
+  /** The custom agents' definitions by process name (CustomAgentNames.specs). */
+  setCustomAgentSpecs(specs: () => ReadonlyMap<string, CustomAgentSpec>): void {
+    this.customSpecs = specs;
+  }
+
   /** Re-read the pane's custom agent from a fresh listing of its tree. */
   private noteCustomLabel(sessionId: string, entries: ReadonlyArray<ProcessTreeEntry>, shellPid: number): void {
     const names = this.customNames?.();
@@ -1149,11 +1176,16 @@ export class AgentProcessTracker {
     if (prev) this.watcher.unwatch(key);
     if (!next) {
       this.customLabels.delete(sessionId);
+      if (prev) this.customExitListener?.(sessionId);
       return;
     }
     this.customLabels.set(sessionId, next);
+    if (prev) this.customExitListener?.(sessionId);
+    this.customStartListener?.(sessionId);
     this.watcher.watch(key, next.pid, () => {
-      if (this.customLabels.get(sessionId)?.pid === next.pid) this.customLabels.delete(sessionId);
+      if (this.customLabels.get(sessionId)?.pid !== next.pid) return;
+      this.customLabels.delete(sessionId);
+      this.customExitListener?.(sessionId);
     });
   }
 

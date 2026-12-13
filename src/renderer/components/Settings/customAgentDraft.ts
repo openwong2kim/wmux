@@ -11,6 +11,7 @@ import {
   customAgentStem,
   validateCustomAgents,
   type CustomAgent,
+  type CustomAgentExtension,
   type CustomAgentIssue,
 } from '../../../shared/customAgents';
 import type { FanoutPreset } from '../../../shared/fanoutPreset';
@@ -25,6 +26,10 @@ export interface CustomAgentDraft {
   unattendedFlags: string;
   /** Space- or comma-separated; empty = the Command's own name. */
   processNames: string;
+  /** Offered in the agent pickers (the `showInPickers` extension). */
+  showInPickers: boolean;
+  /** Its window title shows a spinner while it works (the `titleSpinner` extension). */
+  titleSpinner: boolean;
 }
 
 /** Room for the most process names validation allows, each at its longest,
@@ -32,11 +37,13 @@ export interface CustomAgentDraft {
 export const PROCESS_NAMES_FIELD_MAX = CUSTOM_AGENT_PROCESS_NAMES_MAX * CUSTOM_AGENT_STEM_MAX + (CUSTOM_AGENT_PROCESS_NAMES_MAX - 1) * 2;
 
 export function emptyCustomAgentDraft(): CustomAgentDraft {
-  return { name: '', command: '', args: '', promptFlag: '', modelFlag: '', unattendedFlags: '', processNames: '' };
+  return { name: '', command: '', args: '', promptFlag: '', modelFlag: '', unattendedFlags: '', processNames: '', showInPickers: false, titleSpinner: false };
 }
 
-export function draftFromCustomAgent(agent: CustomAgent): CustomAgentDraft {
+export function draftFromCustomAgent(agent: CustomAgent, extension?: CustomAgentExtension): CustomAgentDraft {
   return {
+    showInPickers: extension?.showInPickers === true,
+    titleSpinner: extension?.titleSpinner === true,
     name: agent.name,
     command: agent.command,
     args: agent.args ?? '',
@@ -135,4 +142,35 @@ export function applyCustomAgentDraft(
     }
   }
   return { ok: true, next: v.agents };
+}
+
+/**
+ * The extensions to save with `next`, by stem: every listed agent's as they
+ * were, with the edited agent's toggles from its draft (under its new stem,
+ * keeping the fields Settings does not edit, such as a session picker).
+ */
+export function extensionsForSave(
+  current: Readonly<Record<string, CustomAgentExtension>>,
+  next: readonly CustomAgent[],
+  edited?: { previousStem?: string; draft: CustomAgentDraft },
+): Record<string, CustomAgentExtension> {
+  const out: Record<string, CustomAgentExtension> = {};
+  for (const agent of next) {
+    const stem = customAgentStem(agent);
+    if (current[stem]) out[stem] = { ...current[stem] };
+  }
+  if (edited) {
+    const stem = customAgentStem({ command: edited.draft.command.trim() });
+    const base: CustomAgentExtension = { ...(edited.previousStem ? current[edited.previousStem] : undefined) };
+    delete base.showInPickers;
+    delete base.titleSpinner;
+    if (edited.draft.showInPickers) base.showInPickers = true;
+    if (edited.draft.titleSpinner) base.titleSpinner = true;
+    if (edited.previousStem && edited.previousStem !== stem) delete out[edited.previousStem];
+    if (next.some((a) => customAgentStem(a) === stem)) {
+      if (Object.keys(base).length > 0) out[stem] = base;
+      else delete out[stem];
+    }
+  }
+  return out;
 }

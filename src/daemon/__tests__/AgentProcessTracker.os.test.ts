@@ -884,6 +884,25 @@ describe('AgentProcessTracker', () => {
     expect(tracker.customAgentNameFor('s1')).toBeUndefined();
   });
 
+  it('gives the bridge the definition of the custom agent alive in the pane, and says when it exits', async () => {
+    const watcher = makeWatcher();
+    const table = [entry(200, SHELL, 'tern')];
+    const tracker = new AgentProcessTracker(watcher, async () => table);
+    const exits: string[] = [];
+    tracker.setCustomAgentNames(() => new Map([['tern', 'Tern']]));
+    tracker.setCustomAgentSpecs(() => new Map([['tern', { name: 'Tern', titleSpinner: true }]]));
+    tracker.setCustomAgentExitListener((id) => exits.push(id));
+    const starts: string[] = [];
+    tracker.setCustomAgentStartListener((id) => starts.push(id));
+    tracker.armIfAgent('s1', SHELL);
+    await flush();
+    expect(tracker.customAgentFor('s1')).toEqual({ name: 'Tern', titleSpinner: true });
+    expect(starts).toEqual(['s1']);
+    watcher.watches.get('custom-agent:s1')?.onDead();
+    expect(tracker.customAgentFor('s1')).toBeUndefined();
+    expect(exits).toEqual(['s1']);
+  });
+
   it('tracks the registry agent a custom wrapper starts, and keeps the wrapper label after it exits', async () => {
     const watcher = makeWatcher();
     // Both at the first probe: the wrapper and its agent.
