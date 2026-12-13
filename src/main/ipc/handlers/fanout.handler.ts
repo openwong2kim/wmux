@@ -41,7 +41,8 @@ import {
   loadFanoutTrustAgyFolders,
   loadFanoutWorkerPermissionMode,
   setFanoutDepth,
-  takeFanoutDepthResetFrom,
+  loadFanoutDepthResetFrom,
+  ackFanoutDepthResetFrom,
   setFanoutHourlyTaskCap,
   setFanoutLiveTaskCap,
   setFanoutOwnerAnswers,
@@ -244,10 +245,18 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
       setFanoutDepth(value),
     )),
   );
-  ipcMain.removeHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE);
+  // The reset notice: read without clearing it, then cleared once Settings showed it.
+  ipcMain.removeHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_GET);
   ipcMain.handle(
-    IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE,
-    wrapHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE, mainWindowOnly(getWindow, async () => takeFanoutDepthResetFrom())),
+    IPC.FANOUT_DEPTH_RESET_NOTICE_GET,
+    wrapHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_GET, mainWindowOnly(getWindow, async () => loadFanoutDepthResetFrom())),
+  );
+  ipcMain.removeHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_ACK);
+  ipcMain.handle(
+    IPC.FANOUT_DEPTH_RESET_NOTICE_ACK,
+    wrapHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_ACK, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, from: unknown) =>
+      ackFanoutDepthResetFrom(from),
+    )),
   );
 
   // The worker fence's off switch, per workspace (workerFencePolicy.ts).

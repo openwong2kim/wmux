@@ -23,7 +23,8 @@ import {
   setFanoutRequireApproval,
   setFanoutTrustAgyFolders,
   setFanoutWorkerPermissionMode,
-  takeFanoutDepthResetFrom,
+  loadFanoutDepthResetFrom,
+  ackFanoutDepthResetFrom,
 } from '../fanoutWorkerPolicy';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-fanout-policy-'));
@@ -148,25 +149,45 @@ describe('fan-out policy store', () => {
     // Another setting's write keeps the reset and its notice.
     await setFanoutRequireApproval(true, dir);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ fanoutDepth: 1, depthVersion: 1, depthResetFrom: 3 });
-    expect(await takeFanoutDepthResetFrom(dir)).toBe(3);
-    expect(await takeFanoutDepthResetFrom(dir)).toBeNull();
+    // Read without clearing: a Settings mount that never showed it leaves it.
+    expect(loadFanoutDepthResetFrom(dir)).toBe(3);
+    expect(loadFanoutDepthResetFrom(dir)).toBe(3);
+    // An acknowledgement of another value clears nothing; the shown one does.
+    await ackFanoutDepthResetFrom(2, dir);
+    expect(loadFanoutDepthResetFrom(dir)).toBe(3);
+    await ackFanoutDepthResetFrom(3, dir);
+    expect(loadFanoutDepthResetFrom(dir)).toBeNull();
     expect(loadFanoutDepth(dir)).toBe(1);
     // A depth set afterwards stays across a restart (a fresh read).
     expect(await setFanoutDepth(2, dir)).toBe(2);
     expect(loadFanoutDepth(dir)).toBe(2);
-    expect(await takeFanoutDepthResetFrom(dir)).toBeNull();
+    expect(loadFanoutDepthResetFrom(dir)).toBeNull();
+  });
+
+  it('policy writes run one at a time: a notice cleared while a setting is saved keeps both', async () => {
+    const dir = tmp();
+    const file = getFanoutWorkerPolicyPath(dir);
+    fs.writeFileSync(file, JSON.stringify({ fanoutDepth: 3, requireApproval: false, taskCapsVersion: 2 }), 'utf8');
+    // Both start before either write lands.
+    await Promise.all([ackFanoutDepthResetFrom(3, dir), setFanoutRequireApproval(true, dir), setFanoutTasksPerCall(5, dir)]);
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(stored.depthResetFrom).toBeUndefined();
+    expect(stored).toMatchObject({ requireApproval: true, tasksPerCall: 5, fanoutDepth: 1 });
   });
 
   it('no reset notice without a file, for a stored 1, or while the file cannot be read (nothing written)', async () => {
     const dir = tmp();
     const file = getFanoutWorkerPolicyPath(dir);
-    expect(await takeFanoutDepthResetFrom(dir)).toBeNull();
+    await ackFanoutDepthResetFrom(3, dir);
+    expect(loadFanoutDepthResetFrom(dir)).toBeNull();
     expect(fs.existsSync(file)).toBe(false);
     fs.writeFileSync(file, JSON.stringify({ fanoutDepth: 1 }), 'utf8');
-    expect(await takeFanoutDepthResetFrom(dir)).toBeNull();
+    await ackFanoutDepthResetFrom(3, dir);
+    expect(loadFanoutDepthResetFrom(dir)).toBeNull();
     fs.writeFileSync(file, '{ torn', 'utf8');
     expect(loadFanoutDepth(dir)).toBe(1);
-    expect(await takeFanoutDepthResetFrom(dir)).toBeNull();
+    await ackFanoutDepthResetFrom(3, dir);
+    expect(loadFanoutDepthResetFrom(dir)).toBeNull();
     expect(fs.readFileSync(file, 'utf8')).toBe('{ torn');
   });
 

@@ -2313,6 +2313,11 @@ function FanoutWorkersSection() {
   const [fanoutDepth, setFanoutDepthState] = useState(DEFAULT_FANOUT_DEPTH);
   // The depth a stored 2 or 3 was reset from on upgrade, told once.
   const [depthResetFrom, setDepthResetFrom] = useState<number | null>(null);
+  // Shown: now main may clear it (a mount that never showed it leaves it).
+  useEffect(() => {
+    if (depthResetFrom === null) return;
+    void window.electronAPI?.fanout?.ackDepthResetNotice?.(depthResetFrom)?.catch(() => undefined);
+  }, [depthResetFrom]);
   // One saver per field, made once: each pairs its field with its own setter
   // and getter (window.electronAPI is read when a save runs).
   const [savers] = useState(() => ({
@@ -2388,7 +2393,8 @@ function FanoutWorkersSection() {
         if (!cancelled && isFanoutNumber(v)) { setFanoutDepthState(v); savers.depth.confirm(v); }
       })
       .catch(() => undefined);
-    window.electronAPI?.fanout?.takeDepthResetNotice?.()
+    // Read only: a mount cancelled before it answers leaves the notice for the next visit.
+    window.electronAPI?.fanout?.getDepthResetNotice?.()
       .then((v) => {
         if (!cancelled && isFanoutNumber(v)) setDepthResetFrom(v);
       })

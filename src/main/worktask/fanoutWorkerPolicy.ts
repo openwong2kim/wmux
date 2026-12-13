@@ -185,6 +185,22 @@ function loadPolicy(dir?: string): FanoutPolicy {
   }
 }
 
+/** Every write of the policy file, one at a time: each reads the file when
+ *  its turn comes, so two writes (a setting saved while the reset notice is
+ *  cleared) never commit a copy read before the other landed. */
+let policyWrites: Promise<unknown> = Promise.resolve();
+
+/** Read the policy, change it (`null`: write nothing) and write it, after
+ *  every write queued before this one. */
+function updatePolicy(dir: string | undefined, change: (p: FanoutPolicy) => FanoutPolicy | null): Promise<void> {
+  const run = policyWrites.then(async () => {
+    const next = change(loadPolicy(dir));
+    if (next) await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), next);
+  });
+  policyWrites = run.catch(() => undefined);
+  return run;
+}
+
 /** The worker permission mode in force. */
 export function loadFanoutWorkerPermissionMode(dir?: string): FanoutWorkerPermissionMode {
   return loadPolicy(dir).permissionMode;
@@ -202,7 +218,7 @@ export async function setFanoutWorkerPermissionMode(
   dir?: string,
 ): Promise<FanoutWorkerPermissionMode> {
   if (!isFanoutWorkerPermissionMode(mode)) return loadFanoutWorkerPermissionMode(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), permissionMode: mode });
+  await updatePolicy(dir, (p) => ({ ...p, permissionMode: mode }));
   return mode;
 }
 
@@ -214,14 +230,14 @@ export function loadFanoutTrustAgyFolders(dir?: string): boolean {
 /** Persist the agy trust switch. Only a literal boolean writes. */
 export async function setFanoutTrustAgyFolders(value: unknown, dir?: string): Promise<boolean> {
   if (typeof value !== 'boolean') return loadFanoutTrustAgyFolders(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), trustAgyFolders: value });
+  await updatePolicy(dir, (p) => ({ ...p, trustAgyFolders: value }));
   return value;
 }
 
 /** Persist the approval switch. Only a literal boolean writes. */
 export async function setFanoutRequireApproval(value: unknown, dir?: string): Promise<boolean> {
   if (typeof value !== 'boolean') return loadFanoutRequireApproval(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), requireApproval: value });
+  await updatePolicy(dir, (p) => ({ ...p, requireApproval: value }));
   return value;
 }
 
@@ -240,7 +256,7 @@ export function loadFanoutHourlyTaskCap(dir?: string): number | null {
 export async function setFanoutLiveTaskCap(value: unknown, dir?: string): Promise<number | null> {
   if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) return loadFanoutLiveTaskCap(dir);
   const cap = clampFanoutLiveTaskCap(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), liveTaskCap: cap });
+  await updatePolicy(dir, (p) => ({ ...p, liveTaskCap: cap }));
   return cap;
 }
 
@@ -249,7 +265,7 @@ export async function setFanoutLiveTaskCap(value: unknown, dir?: string): Promis
 export async function setFanoutHourlyTaskCap(value: unknown, dir?: string): Promise<number | null> {
   if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) return loadFanoutHourlyTaskCap(dir);
   const cap = clampFanoutHourlyTaskCap(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), hourlyTaskCap: cap });
+  await updatePolicy(dir, (p) => ({ ...p, hourlyTaskCap: cap }));
   return cap;
 }
 
@@ -263,7 +279,7 @@ export function loadFanoutTasksPerCall(dir?: string): number {
 export async function setFanoutTasksPerCall(value: unknown, dir?: string): Promise<number> {
   if (typeof value !== 'number' || !Number.isFinite(value)) return loadFanoutTasksPerCall(dir);
   const n = clampFanoutTasksPerCall(value);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), tasksPerCall: n });
+  await updatePolicy(dir, (p) => ({ ...p, tasksPerCall: n }));
   return n;
 }
 
@@ -293,13 +309,21 @@ export function fanoutSubtreeLiveBudget(): number {
 }
 
 /** The depth a stored 2 or 3 was reset from (see `depthVersion`), or null
- *  when there is nothing to tell the owner. Told once: reading it writes the
- *  reset down and clears the notice. */
-export async function takeFanoutDepthResetFrom(dir?: string): Promise<number | null> {
-  const { depthResetFrom, ...policy } = loadPolicy(dir);
-  if (depthResetFrom === undefined) return null;
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), policy);
-  return depthResetFrom;
+ *  when there is nothing to tell the owner. Read only: the notice stays until
+ *  Settings has shown it (`ackFanoutDepthResetFrom`). */
+export function loadFanoutDepthResetFrom(dir?: string): number | null {
+  return loadPolicy(dir).depthResetFrom ?? null;
+}
+
+/** Settings showed the notice for `from`: write the reset down and clear it.
+ *  A notice that changed meanwhile (or is gone) is left as it is. */
+export async function ackFanoutDepthResetFrom(from: unknown, dir?: string): Promise<void> {
+  if (typeof from !== 'number') return;
+  await updatePolicy(dir, (p) => {
+    if (p.depthResetFrom !== from) return null;
+    const { depthResetFrom: _shown, ...policy } = p;
+    return policy;
+  });
 }
 
 /** Persist the depth, clamped to its bounds. Only a finite number writes;
@@ -307,8 +331,10 @@ export async function takeFanoutDepthResetFrom(dir?: string): Promise<number | n
 export async function setFanoutDepth(value: unknown, dir?: string): Promise<number> {
   if (typeof value !== 'number' || !Number.isFinite(value)) return loadFanoutDepth(dir);
   const n = clampFanoutDepth(value);
-  const { depthResetFrom: _notice, ...policy } = loadPolicy(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...policy, fanoutDepth: n });
+  await updatePolicy(dir, (p) => {
+    const { depthResetFrom: _notice, ...policy } = p;
+    return { ...policy, fanoutDepth: n };
+  });
   return n;
 }
 
@@ -322,6 +348,6 @@ export function loadFanoutOwnerAnswers(dir?: string): FanoutOwnerAnswers {
  *  now in force. */
 export async function setFanoutOwnerAnswers(value: unknown, dir?: string): Promise<FanoutOwnerAnswers> {
   if (!isFanoutOwnerAnswers(value)) return loadFanoutOwnerAnswers(dir);
-  await atomicWriteJSON(getFanoutWorkerPolicyPath(dir), { ...loadPolicy(dir), ownerAnswers: value });
+  await updatePolicy(dir, (p) => ({ ...p, ownerAnswers: value }));
   return value;
 }
