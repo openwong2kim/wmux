@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { writeFileAtomic } from './atomicWrite';
 import type { SurfaceProfile } from '../../../shared/tokenUsage/profileTypes';
+import { QUOTA_PROVIDERS } from '../../../shared/tokenUsage/quotaTypes';
 
 export interface RemovedHookEntry {
   id: string;
@@ -33,7 +34,7 @@ function isValidProfile(item: unknown): item is SurfaceProfile {
   if (trimmedName.length < 1 || trimmedName.length > 40) return false;
   if (typeof p.createdAt !== 'number' || !Number.isFinite(p.createdAt)) return false;
   if (!p.providers || typeof p.providers !== 'object' || Array.isArray(p.providers)) return false;
-  const validProviders = new Set(['claude', 'codex', 'agy']);
+  const validProviders = new Set<string>(QUOTA_PROVIDERS);
   for (const [k, v] of Object.entries(p.providers as Record<string, unknown>)) {
     if (!validProviders.has(k)) return false;
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;

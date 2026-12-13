@@ -24,6 +24,7 @@ import {
 } from '../writers';
 import { SurfacesStore } from '../safeWrite/surfacesStore';
 import { assertValidProviders, validateProfileName } from './profileValidation';
+import { QUOTA_PROVIDERS } from '../../../shared/tokenUsage/quotaTypes';
 
 export interface ProfileServiceOptions {
   deps?: WriterDeps;
@@ -65,7 +66,7 @@ export async function saveProfile(
   const targetProviders =
     providers && providers.length > 0
       ? assertValidProviders(providers)
-      : (['claude', 'codex', 'agy'] as SurfaceProviderId[]);
+      : [...QUOTA_PROVIDERS];
 
   const store = getStore(options);
   if (store.profiles.getByName(trimmedName)) {

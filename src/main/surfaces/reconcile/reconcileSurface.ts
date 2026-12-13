@@ -4,6 +4,7 @@ import type { ProviderInventory, SurfaceProviderId } from '../../../shared/token
 import { readInventory as defaultReadInventory, type InventoryDeps } from '../inventory';
 import { SurfacesStore } from '../safeWrite/surfacesStore';
 import type { SurfaceDriftedItem, SurfaceReconcileResult } from './types';
+import { QUOTA_PROVIDERS } from '../../../shared/tokenUsage/quotaTypes';
 
 export interface ReconcileDeps {
   inventoryDeps?: Partial<InventoryDeps>;
@@ -15,7 +16,7 @@ export interface ReconcileDeps {
   ) => Promise<ProviderInventory>;
 }
 
-const VALID_PROVIDERS: readonly SurfaceProviderId[] = ['claude', 'codex', 'agy'] as const;
+const VALID_PROVIDERS: readonly SurfaceProviderId[] = QUOTA_PROVIDERS;
 
 export async function reconcileSurface(
   provider: SurfaceProviderId,

@@ -10,7 +10,9 @@
 // usage API, Codex from the limits it records in each account's session
 // files. Pure: no I/O, the caller passes the clock.
 
-export type QuotaProvider = 'claude' | 'codex' | 'agy';
+import type { QuotaProviderId } from './tokenUsage/quotaTypes';
+
+export type QuotaProvider = QuotaProviderId;
 
 export interface QuotaWindowReading {
   /** Fraction of the window still available, 0..1. */
