@@ -11,7 +11,8 @@
 //   front taken the browser had the foreground at any moment after the click
 //   front back  the covering window had the foreground again 900 ms later
 //   cursor      the cursor moved at all after the click
-//   popup       a new window of the browser showed above the cover (a menu)
+//   popup       a new window of the browser, other than the page's, showed
+//               above the cover (its menu)
 //
 // The covering window is tools/CoverWatch: it takes the front before each
 // click and samples the foreground window and the cursor every millisecond.
@@ -65,7 +66,9 @@ const BROWSERS = {
 // point: a click there that the page gives the overlay counts as wrong.
 // wmuxZeta handles its context menu (as an Electron app with its own menu
 // does); wmuxIota does not, so the browser shows its own menu, which the
-// trial then closes. wmuxTheta counts only a click whose detail is 3.
+// trial then tries to close. A menu left open takes the next clicks, so
+// wmuxIota runs last, after both covers. wmuxTheta counts only a click whose
+// detail is 3.
 const LEFT = { button: 'left', clickCount: 1 };
 const ELEMENTS = [
   { key: 'a', name: 'wmuxAlpha', kind: 'button', click: LEFT },
@@ -287,7 +290,7 @@ async function snapshot(pid, windowId) {
 
 const rows = [];
 
-async function measure(browser, pid, win, coverName) {
+async function measure(browser, pid, win, coverName, elements) {
   const target = { pid: win.pid, windowId: win.id };
   const b = win.bounds;
   // partial: the page's left part, where the elements are, with a strip of the
@@ -300,7 +303,8 @@ async function measure(browser, pid, win, coverName) {
   await cover('front');
   await sleep(1500); // Chromium's occlusion tracking settles
   let snap = null;
-  for (const el of ELEMENTS) {
+  const pageHex = Number(win.id).toString(16);
+  for (const el of elements) {
     const row = { browser, cover: coverName, element: el.kind, trials: 0, landed: 0, wrong: 0, realInput: 0, frontTaken: 0, frontBack: 0, cursorMoved: 0, popup: 0, paths: {} };
     for (let t = 0; t < trials; t++) {
       const front = await cover('front');
@@ -361,7 +365,8 @@ async function measure(browser, pid, win, coverName) {
       const frontTaken = seenFg.some((f) => Number(f[3]) === win.pid || f[2] !== coverHwnd);
       const lastFg = seenFg[seenFg.length - 1][2];
       // A window of the browser that showed above the cover (its menu).
-      const popup = events.filter((l) => l.startsWith('above ')).some((l) => aboveOf(l).some((w) => !aboveAtMark.has(w) && Number(w.split(':')[1]) === win.pid));
+      const popupOf = (l) => aboveOf(l).filter((w) => !aboveAtMark.has(w) && Number(w.split(':')[1]) === win.pid && w.split(':')[0] !== pageHex);
+      const popup = events.filter((l) => l.startsWith('above ')).some((l) => popupOf(l).length > 0);
       row.trials++;
       if (after > before) row.landed++;
       if (wrong) row.wrong++;
@@ -373,10 +378,18 @@ async function measure(browser, pid, win, coverName) {
       row.paths[path] = (row.paths[path] ?? 0) + 1;
       console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: ${path}; landed ${after > before}; wrong ${wrong}; front taken ${frontTaken}; popup ${popup}`);
       if (el.closeMenu) {
-        // Close the browser's own menu: Escape to whatever has the front,
-        // then the cover takes the front again for the next trial.
+        // Close the browser's own menu: Escape posted to its other windows
+        // and WM_CANCELMODE to the page's, then Escape to whatever has the
+        // front. Whether one is still up is logged for the next trial.
+        await cover('dismiss', win.pid, pageHex);
         await cover('esc');
-        await sleep(300);
+        await sleep(400);
+        const still = coverLines().filter((l) => l.startsWith('above ')).pop();
+        const left = still ? popupOf(still) : [];
+        if (left.length) {
+          row.paths['menu still open after the trial'] = (row.paths['menu still open after the trial'] ?? 0) + 1;
+          console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: menu still open (${left.join(' ')})`);
+        }
       }
     }
     row.line = snap?.index[el.key]?.line;
@@ -401,7 +414,8 @@ for (const browser of browsers) {
     console.error(`[measure] ${browser}: no page window; skipped`);
     continue;
   }
-  for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName);
+  for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName, ELEMENTS.filter((el) => !el.closeMenu));
+  for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName, ELEMENTS.filter((el) => el.closeMenu));
   for (const p of new Set([pid, win.pid])) {
     try { process.kill(p); } catch { /* gone */ }
   }
