@@ -2311,6 +2311,8 @@ function FanoutWorkersSection() {
   const [taskRetentionDays, setTaskRetentionDaysState] = useState<number | null>(null);
   const [tasksPerCall, setTasksPerCallState] = useState(DEFAULT_FANOUT_TASKS_PER_CALL);
   const [fanoutDepth, setFanoutDepthState] = useState(DEFAULT_FANOUT_DEPTH);
+  // The depth a stored 2 or 3 was reset from on upgrade, told once.
+  const [depthResetFrom, setDepthResetFrom] = useState<number | null>(null);
   // One saver per field, made once: each pairs its field with its own setter
   // and getter (window.electronAPI is read when a save runs).
   const [savers] = useState(() => ({
@@ -2384,6 +2386,11 @@ function FanoutWorkersSection() {
     window.electronAPI?.fanout?.getDepth?.()
       .then((v) => {
         if (!cancelled && isFanoutNumber(v)) { setFanoutDepthState(v); savers.depth.confirm(v); }
+      })
+      .catch(() => undefined);
+    window.electronAPI?.fanout?.takeDepthResetNotice?.()
+      .then((v) => {
+        if (!cancelled && isFanoutNumber(v)) setDepthResetFrom(v);
       })
       .catch(() => undefined);
     window.electronAPI?.fanout?.getTrustAgyFolders?.()
@@ -2541,6 +2548,11 @@ function FanoutWorkersSection() {
           required
         />
       </SettingRow>
+      {depthResetFrom !== null && (
+        <SettingNote role="status" data-testid="fanout-depth-reset-notice">
+          {t('settings.fanoutDepthResetNotice', { from: depthResetFrom })}
+        </SettingNote>
+      )}
       <SettingRow
         id="fanoutlivecap"
         label={t('settings.fanoutLiveTaskCap')}

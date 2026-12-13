@@ -958,6 +958,7 @@ const electronAPI = {
     setTasksPerCall: (value: number) => ipcRenderer.invoke(IPC.FANOUT_TASKS_PER_CALL_SET, value) as Promise<number>,
     getDepth: () => ipcRenderer.invoke(IPC.FANOUT_DEPTH_GET) as Promise<number>,
     setDepth: (value: number) => ipcRenderer.invoke(IPC.FANOUT_DEPTH_SET, value) as Promise<number>,
+    takeDepthResetNotice: () => ipcRenderer.invoke(IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE) as Promise<number | null>,
     getTrustAgyFolders: () => ipcRenderer.invoke(IPC.FANOUT_TRUST_AGY_FOLDERS_GET) as Promise<boolean>,
     setTrustAgyFolders: (value: boolean) =>
       ipcRenderer.invoke(IPC.FANOUT_TRUST_AGY_FOLDERS_SET, value) as Promise<boolean>,

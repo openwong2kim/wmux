@@ -41,6 +41,7 @@ import {
   loadFanoutTrustAgyFolders,
   loadFanoutWorkerPermissionMode,
   setFanoutDepth,
+  takeFanoutDepthResetFrom,
   setFanoutHourlyTaskCap,
   setFanoutLiveTaskCap,
   setFanoutOwnerAnswers,
@@ -242,6 +243,11 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     wrapHandler(IPC.FANOUT_DEPTH_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
       setFanoutDepth(value),
     )),
+  );
+  ipcMain.removeHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE);
+  ipcMain.handle(
+    IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE,
+    wrapHandler(IPC.FANOUT_DEPTH_RESET_NOTICE_TAKE, mainWindowOnly(getWindow, async () => takeFanoutDepthResetFrom())),
   );
 
   // The worker fence's off switch, per workspace (workerFencePolicy.ts).
