@@ -21,6 +21,7 @@ import {
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 import { trustPattern } from '../../shared/screenRules/trustPrompt';
 import { promptPattern } from '../../shared/screenRules/promptReady';
+import { spinnerPattern } from '../../shared/screenRules/spinner';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -539,7 +540,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     patterns: [
       { regex: /(?<=^[⠀-⣿]\s*)Waiting\s*for\s*user\s*confirmation\.\.\.$/,         status: 'awaiting_input', message: 'Approval requested', frameTail: true },
       // Only the fixed tail, so the ticking counters do not re-emit each frame.
-      { regex: /(?<=\(\d+[smh]\b[^()]*)·\s*esc\s*to\s*cancel\)$/,                           status: 'running',        message: 'Working' },
+      { regex: spinnerPattern('qwen.line.running'),                           status: 'running',        message: 'Working' },
       // The five approval modes' labels, each captured live.
       { regex: /^(?:⏸ Ask permissions|Auto mode|auto-accept edits|plan mode|YOLO mode) \(shift \+ tab to cycle\)$/, status: 'waiting', message: 'Ready for input' },
     ],
@@ -600,7 +601,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     completeChromeRow: true,
     patterns: [
       { regex: trustPattern('agy.line.question'), status: 'awaiting_input', message: 'Project trust prompt' },
-      { regex: /^\s*esc\s*to\s*cancel/,                                        status: 'running',        message: 'Working' },
+      { regex: spinnerPattern('agy.line.running'),                                        status: 'running',        message: 'Working' },
       { regex: /^\s*\?\s*for\s*shortcuts/,                                     status: 'waiting',        message: 'Ready for input' },
       // A request refused for quota. Error forms only: the model picker shows
       // "Quota available" / "Quota exhausted" labels in normal use. Pane status

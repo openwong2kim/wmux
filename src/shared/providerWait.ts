@@ -17,6 +17,8 @@
 //   - the row reads "<header> (<elapsed> • esc to interrupt)".
 // The row gives no time of the next try.
 
+import { spinnerPattern } from './screenRules/spinner';
+
 export interface ProviderWait {
   provider: 'codex';
   /** The try Codex is on, and how many it allows; absent while it waits for the network. */
@@ -38,7 +40,7 @@ const MESSAGE_MAX = 160;
 const RECONNECT_ROW = /^(?:\S\s+)?(?:Reconnecting\.\.\.|(Server is busy), reconnecting)\s+(?:(\d+)\/(\d+)|waiting for network)\s+\(\d/;
 // Any other live status row (a header, its timer and the interrupt hint):
 // Codex is working again. The hint keeps transcript rows out.
-const STATUS_ROW = /^(?:\S\s+)?[^()]{1,80}\s\((?:\d+h\s+)?(?:\d+m\s+)?\d+s\s+•[^)]*\bto interrupt\)/;
+const STATUS_ROW = spinnerPattern('codex.wait.running');
 const DETAILS_ROW = /^└\s*(.+)$/;
 // The turn's error cell: the retries are over and the turn ended.
 const ERROR_CELL = /^■\s/;
