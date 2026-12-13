@@ -346,9 +346,10 @@ navigates through it.
 - **Inbox (the notification panel, 2026-12-09).** Ctrl+I, its tooltip and
   its palette command call it Inbox. It lists live to-dos beside
   notifications: a bot's open questions, plans, proposals, approvals and
-  requests, an access request (people a bot did not let ask it), and A2A
+  requests, an access request (people a bot did not let ask it), A2A
   tasks waiting on input (not one another host sent, not
-  a channel mention). Pending security notices stay pinned on top, then:
+  a channel mention), and a failing required check on a pane's pull
+  request. Pending security notices stay pinned on top, then:
   - **Needs you:** the to-dos. They are answered where they wait, never
     read, archived or picked here. One opened and since answered stays,
     muted, as "No longer needs you." until the panel closes.
@@ -364,6 +365,12 @@ navigates through it.
     Outside text (a guest-started card, a look's suggestion) is plain
     text, never a link, with a muted `outside` after the headline. No
     colour beyond the unread dot.
+  - **Failing required check:** a to-do, one per PR head, while the
+    pull request status setting is on: `<workspace> · CI failing` over
+    `#<n> · <check>, <check>` (the check names as one plain line), a
+    warning icon, and Go to pane and Open pull request as ghost buttons
+    under the row; Enter goes to the pane. It leaves when the checks go
+    green, the PR closes or no pane shows it. No colour; the icon is muted.
   - **Task supervisor record:** news, one per supervisor call
     that canceled anything, kept by main apart from notifications, so no
     workspace or category mute and no agent action hides it. The bot row's

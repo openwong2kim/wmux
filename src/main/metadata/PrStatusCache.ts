@@ -155,6 +155,13 @@ export class PrStatusCache {
     return { pr: null, failed: gone || this.cache.get(cacheKey(cwd, branch))?.failed === true };
   }
 
+  /** Whether the last lookup for this checkout failed (gh missing, network,
+   *  auth) rather than finding no PR: a null from `get` then says nothing. */
+  lookupFailed(cwd: string, branch: string): boolean {
+    if (this.ghMissingAt !== null && this.now() - this.ghMissingAt < TTL_MS) return true;
+    return this.cache.get(cacheKey(cwd, branch))?.failed === true;
+  }
+
   /** Drop a single cache entry (used when the branch changes so the next poll refetches). */
   invalidate(cwd: string, branch: string): void {
     this.cache.delete(cacheKey(cwd, branch));

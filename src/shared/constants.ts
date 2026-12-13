@@ -127,6 +127,9 @@ export const IPC = {
   // P2 — one-shot renderer→main pull of all current pane labels (paneId → label)
   // to seed the volatile paneLabel mirror on mount (hydrate emits no events).
   METADATA_SNAPSHOT: 'metadata:snapshot',
+  /** The failing required checks on the panes' PRs (Inbox to-dos): list, and main's "changed". */
+  PR_CI_TODOS_LIST: 'metadata:prCiTodos:list',
+  PR_CI_TODOS_CHANGED: 'metadata:prCiTodos:changed',
   // P2 — renderer GUI pane rename → MetadataStore.set (the only non-MCP writer).
   METADATA_SET: 'metadata:set',
   // Renderer Fleet dropdown → set a pane's operator-assigned orchestrator role

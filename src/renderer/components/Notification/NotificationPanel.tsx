@@ -18,7 +18,7 @@ import Checkbox from '../ui/Checkbox';
 import { IconBell, IconChevron, IconOrgChart, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import {
-  a2aEntries, a2aQuestion, botEntries, botKindKey, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
+  a2aEntries, a2aQuestion, botEntries, botKindKey, ciEntries, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
   supervisorEntries, untrustedLine,
   type InboxBulkOp, type InboxEntry,
 } from './inboxModel';
@@ -26,6 +26,7 @@ import { createInboxSelection, useInboxPicks } from './inboxSelection';
 import { useInboxKeyboard } from './useInboxKeyboard';
 import { useInboxRows } from './useInboxRows';
 import { useSupervisorRecords } from './useSupervisorRecords';
+import { usePrCiTodos } from './usePrCiTodos';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
 
@@ -328,6 +329,9 @@ export interface InboxLabels {
   snoozeFor: string;
   snoozeCancel: string;
   snoozeChoices: Readonly<Record<SnoozeChoice, string>>;
+  /** A failing-checks to-do's two actions. */
+  goToPane?: string;
+  openPullRequest?: string;
 }
 
 export interface NotificationPanelViewProps {
@@ -369,6 +373,8 @@ export interface NotificationPanelViewProps {
   onSnoozeCancel?: () => void;
   onBulkSnooze?: () => void;
   onUnsnooze?: (key: string) => void;
+  /** A failing-checks to-do's actions: go to the pane, or open the PR. */
+  onCiAction?: (entry: InboxEntry, action: 'pane' | 'pr') => void;
   /** How each bot or A2A row reads, by key. */
   inboxDisplay?: Readonly<Record<string, InboxRowDisplay>>;
   inboxLabels?: InboxLabels;
@@ -409,7 +415,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
     securityNotices, securityHeadingLabel = '', securityGoToPaneLabel = '', securityAckLabel = '',
     onSecurityGoToPane, onSecurityAcknowledge,
     inboxDisplay, inboxLabels, picks, note, onEntryOpen, onPick, onBulk, onListKeyDown,
-    snoozedOpen = false, onToggleSnoozed, snoozingKey = null, onSnoozeChoice, onSnoozeCancel, onBulkSnooze, onUnsnooze,
+    snoozedOpen = false, onToggleSnoozed, snoozingKey = null, onSnoozeChoice, onSnoozeCancel, onBulkSnooze, onUnsnooze, onCiAction,
     firstUnreadRef, markAllReadBtnRef, closeBtnRef, listRef, onListScroll, panelRef,
   } = props;
 
@@ -501,7 +507,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           className={`${ROW_CLASS} ${dim ? 'opacity-60' : ''}`}
           // A row with its snooze choices or Unsnooze under it: the divider
           // goes under those (the wrapper's), so they read as this row's.
-          style={snoozingKey === entry.key || entry.snoozed ? undefined : HAIRLINE}
+          style={snoozingKey === entry.key || entry.snoozed || entry.source === 'ci' ? undefined : HAIRLINE}
           onClick={() => onEntryOpen?.(entry)}
           onKeyDown={(e) => {
             // Enter that confirms an IME candidate is not an open.
@@ -514,7 +520,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         >
           <div className="flex items-start gap-2.5">
             <span className="wmux-inbox-icon mt-[3px] shrink-0 text-[var(--text-sub)]" aria-hidden="true">
-              {entry.source === 'a2a' ? <IconUsers size={13} /> : entry.source === 'supervisor' ? <IconOrgChart size={13} /> : <IconRobot size={13} />}
+              {entry.source === 'a2a' ? <IconUsers size={13} /> : entry.source === 'supervisor' ? <IconOrgChart size={13} /> : entry.source === 'ci' ? <IconWarning size={13} /> : <IconRobot size={13} />}
             </span>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between">
@@ -540,7 +546,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       );
     }
     return (
-      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`} style={entry.source !== 'notification' && (snoozingKey === entry.key || entry.snoozed) ? HAIRLINE : undefined}>
+      <div key={entry.key} data-inbox-key={entry.key} className={`wmux-inbox-item relative${picked ? ' is-picked' : ''}`} style={entry.source !== 'notification' && (snoozingKey === entry.key || entry.snoozed || entry.source === 'ci') ? HAIRLINE : undefined}>
         {pickable && (
           // Out of the tab order: the row is the stop, and X picks it. The
           // wrapper places it over the row's icon (the box itself is
@@ -564,6 +570,12 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           </span>
         )}
         {row}
+        {entry.source === 'ci' && !entry.gone && inboxLabels?.goToPane && inboxLabels.openPullRequest && onCiAction && (
+          <div className="flex flex-wrap gap-1 px-4 pb-2 pl-[42px]" data-inbox-ci-actions>
+            <Button variant="ghost" size="sm" data-inbox-ci-pane onClick={() => onCiAction(entry, 'pane')}>{inboxLabels.goToPane}</Button>
+            <Button variant="ghost" size="sm" data-inbox-ci-pr onClick={() => onCiAction(entry, 'pr')}>{inboxLabels.openPullRequest}</Button>
+          </div>
+        )}
         {snoozingKey === entry.key && snoozeChoices()}
         {entry.snoozed && inboxLabels && onUnsnooze && (
           <div className="px-4 pb-2 pl-[42px]">
@@ -770,12 +782,14 @@ export default function NotificationPanel() {
   // ─── The Inbox's rows ──────────────────────────────────────────────────────
   const inbox = useInboxRows(notificationPanelVisible);
   const supervisor = useSupervisorRecords(notificationPanelVisible);
+  const ciTodos = usePrCiTodos(notificationPanelVisible);
   const entries = useMemo<InboxEntry[]>(() => [
     ...sorted.map(notificationEntry),
     ...botEntries(inbox.rows),
     ...a2aEntries(a2aTasks, inbox.marks, Date.now(), isChannelMentionTask),
     ...supervisorEntries(supervisor.records),
-  ], [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records]);
+    ...ciEntries(ciTodos),
+  ], [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records, ciTodos]);
   // Each row keeps the group it had when the visit saw it (orderInboxRows),
   // so reading one never moves it out from under the keyboard.
   const ranksRef = useRef<InboxRanks>(NO_INBOX_RANKS);
@@ -845,6 +859,14 @@ export default function NotificationPanel() {
           body: e.gone ? t('inbox.gone') : a2aQuestion(e.task) || e.task.metadata.title,
           ...(e.snoozed ? { label: snoozedLabel(e.key) } : {}),
         };
+      } else if (e.source === 'ci') {
+        const ci = e.ci;
+        const ws = workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId));
+        // Check names come from the repository's workflows: one plain line.
+        out[e.key] = {
+          title: `${ws?.name ?? t('inbox.ci.pane')} · ${t('inbox.kind.ci')}`,
+          body: e.gone ? t('inbox.gone') : untrustedLine(`#${ci.prNumber} · ${ci.failing.join(', ')}`),
+        };
       } else if (e.source === 'supervisor') {
         const r = e.record;
         // The reason is the supervisor's own words: one plain, cut line.
@@ -856,7 +878,7 @@ export default function NotificationPanel() {
       }
     }
     return out;
-  }, [groups, actors, t, locale, inbox.marks]);
+  }, [groups, actors, t, locale, inbox.marks, workspaces]);
 
   const entryOf = useCallback((key: string) => listed.find((e) => e.key === key), [listed]);
   const toggleRead = useCallback((key: string) => {
@@ -1131,6 +1153,10 @@ export default function NotificationPanel() {
     if (entry.source === 'notification') { handleNotifClick(entry.notif); return; }
     // Only a to-do lingers once it leaves: opening news keeps it.
     if (entry.todo) setOpened(entry);
+    if (entry.source === 'ci') {
+      focusNotificationTarget(() => useStore.getState(), { ptyId: entry.ci.ptyId });
+      return;
+    }
     if (entry.source === 'a2a') {
       const to = entry.task.metadata.to;
       focusNotificationTarget(() => useStore.getState(), { workspaceId: to.workspaceId, surfaceId: to.surfaceId ?? null });
@@ -1217,6 +1243,11 @@ export default function NotificationPanel() {
       onSnoozeCancel={cancelSnooze}
       onBulkSnooze={() => setSnoozingKey(BULK_SNOOZE)}
       onUnsnooze={(key) => inbox.mark([{ key, op: 'unsnooze' }])}
+      onCiAction={(entry, action) => {
+        if (entry.source !== 'ci') return;
+        if (action === 'pr') { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }
+        handleEntryOpen(entry);
+      }}
       inboxDisplay={inboxDisplay}
       inboxLabels={{
         needsYou: t('inbox.group.needsYou'),
@@ -1238,6 +1269,8 @@ export default function NotificationPanel() {
           week: t('git.wt.snooze.week'),
           change: t('git.wt.snooze.change'),
         },
+        goToPane: t('notification.security.goToPane'),
+        openPullRequest: t('inbox.ci.openPullRequest'),
       }}
       picks={picks}
       note={note}
