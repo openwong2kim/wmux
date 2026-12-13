@@ -795,6 +795,14 @@ const electronAPI = {
     // (MetadataStore.hydrate emits no events).
     snapshot: () =>
       ipcRenderer.invoke(IPC.METADATA_SNAPSHOT) as Promise<Array<{ paneId: string; label: string; role: string }>>,
+    /** The failing required checks on the panes' PRs (Inbox to-dos). */
+    prCiTodos: () =>
+      ipcRenderer.invoke(IPC.PR_CI_TODOS_LIST) as Promise<import('../shared/prCiTodo').PrCiTodo[]>,
+    onPrCiTodosChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(IPC.PR_CI_TODOS_CHANGED, listener);
+      return () => { ipcRenderer.removeListener(IPC.PR_CI_TODOS_CHANGED, listener); };
+    },
     // P2 GUI pane rename. Routes through MetadataStore (the sole label authority)
     // so the change persists + relays back to every renderer via METADATA_UPDATE.
     // A label that breaks the pane label policy resolves { ok: false, code }.

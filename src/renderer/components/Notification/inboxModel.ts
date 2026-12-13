@@ -10,6 +10,8 @@
 //   to-dos and bot news, with the owner's marks applied;
 // - A2A tasks waiting on input (a2aSlice): to-dos, the renderer's own
 //   source; main keeps only their marks (`a2a:` keys).
+// - failing required checks on a pane's PR (main/metadata/PrCiTodos.ts):
+//   to-dos, one per PR head;
 // - task supervisor records (main/a2a/taskSupervisorInbox.ts): news, with
 //   their own `read`, kept by main apart from notifications so no mute or
 //   agent action hides one.
@@ -17,6 +19,7 @@
 // or picked here, and it leaves once its source closes it.
 import type { Notification, Task } from '../../../shared/types';
 import type { TaskSupervisorInboxRecord } from '../../../shared/a2aTaskSupervisor';
+import type { PrCiTodo } from '../../../shared/prCiTodo';
 import {
   INBOX_LIMITS, inboxKey, inboxMarkState,
   type InboxMark, type InboxMarkPatch, type InboxRow,
@@ -37,7 +40,8 @@ export type InboxEntry =
   | (EntryBase & { source: 'notification'; notif: Notification })
   | (EntryBase & { source: 'bot'; row: InboxRow })
   | (EntryBase & { source: 'a2a'; task: Task; sig: string })
-  | (EntryBase & { source: 'supervisor'; record: TaskSupervisorInboxRecord });
+  | (EntryBase & { source: 'supervisor'; record: TaskSupervisorInboxRecord })
+  | (EntryBase & { source: 'ci'; ci: PrCiTodo });
 
 export const notifKey = (id: string): string => `notif:${id}`;
 
@@ -50,6 +54,14 @@ export const supervisorKey = (id: string): string => `supervisor:${id}`;
 /** Task supervisor records: news, read as main keeps them. */
 export function supervisorEntries(records: readonly TaskSupervisorInboxRecord[]): InboxEntry[] {
   return records.map((record) => ({ source: 'supervisor', key: supervisorKey(record.id), todo: false, read: record.read, at: record.at, record }));
+}
+
+export const ciKey = (key: string): string => `ci:${key}`;
+
+/** Failing required checks on a pane's PR: to-dos, one per PR head, that
+ *  leave once the checks go green, the PR closes or no pane shows it. */
+export function ciEntries(todos: readonly PrCiTodo[]): InboxEntry[] {
+  return todos.map((ci) => ({ source: 'ci', key: ciKey(ci.key), todo: true, read: false, at: ci.at, ci }));
 }
 
 /** The longest untrusted text a row shows (a supervisor's reason). */

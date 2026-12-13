@@ -33,7 +33,7 @@ import { registerPTYHandlers } from './handlers/pty.handler';
 // autosave overwrites the previous scrollback files on disk.
 import { registerShellHandlers } from './handlers/shell.handler';
 import { registerFontHandlers } from './handlers/fonts.handler';
-import { getCwd, registerMetadataHandlers } from './handlers/metadata.handler';
+import { getCwd, prCiTodosSettingChanged, registerMetadataHandlers } from './handlers/metadata.handler';
 import { startLocalContextWatch } from '../metadata/localContextWatch';
 import { registerClipboardHandlers } from './handlers/clipboard.handler';
 import { registerAgentModelsHandlers } from './handlers/agentModels.handler';
@@ -399,7 +399,10 @@ export function registerAllHandlers(
   ipcMain.removeAllListeners(IPC.SECRET_GUARD_ENABLED);
   ipcMain.on(IPC.SECRET_GUARD_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setSecretGuardEnabled(enabled !== false));
   ipcMain.removeAllListeners(IPC.PR_STATUS_ENABLED);
-  ipcMain.on(IPC.PR_STATUS_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setPrStatusEnabled(enabled !== false));
+  ipcMain.on(IPC.PR_STATUS_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => {
+    setPrStatusEnabled(enabled !== false);
+    prCiTodosSettingChanged();
+  });
   ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
   ipcMain.on(IPC.SPELLCHECK_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setSpellcheckEnabled(enabled !== false));
 

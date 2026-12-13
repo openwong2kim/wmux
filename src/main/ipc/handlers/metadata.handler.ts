@@ -17,6 +17,10 @@ import { eventBus } from '../../events/EventBus';
 import { findWorkspaceIdForPty } from '../../pipe/handlers/hooks.rpc';
 import { sendToRenderer } from '../../pipe/handlers/_bridge';
 import { PrCiRouter } from '../../metadata/PrCiRouter';
+import { PrCiTodos } from '../../metadata/PrCiTodos';
+import { ghPrReviewService } from '../../github/GhPrReviewService';
+import { prUrlParts } from '../../../shared/prDragRef';
+import { isMainWindowSender } from '../mainWindowSender';
 import { PrReviewRouter } from '../../metadata/PrReviewRouter';
 import { ghPrService } from '../../github/GhPrService';
 import { publishPrOwnerEvent } from '../../deck/prOwnerNotify';
@@ -33,6 +37,28 @@ import { idleRiseTracker } from '../../usage/idleRise';
 // that don't wire them.
 let prCiRouter: PrCiRouter | null = null;
 let prReviewRouter: PrReviewRouter | null = null;
+// The failing required checks on the panes' PRs, as Inbox to-dos (level
+// state beside the edge-triggered router). Null until registered.
+let prCiTodos: PrCiTodos | null = null;
+let notifyPrCiTodos: () => void = () => undefined;
+
+/** "Show pull request status" changed: the Inbox lists the to-dos again
+ *  (none while it is off). */
+export function prCiTodosSettingChanged(): void {
+  notifyPrCiTodos();
+}
+
+/** The failing required checks on one PR head: the merge lane's read, which
+ *  has `isRequired`. Null when it could not be read, or read another head. */
+async function readRequiredFailing(cwd: string | undefined, url: string, number: number, headSha: string): Promise<string[] | null> {
+  const parts = prUrlParts(url);
+  if (!cwd || !parts || parts.number !== number) return null;
+  const read = await ghPrReviewService.laneFacts(cwd, `${parts.host}/${parts.owner}/${parts.repo}`, number);
+  if (!read.ok) return null;
+  const facts = read.value;
+  if (facts.headRefOid !== headSha || facts.checksHeadOid !== headSha) return null;
+  return facts.checks.filter((c) => c.isRequired === true && (c.bucket === 'fail' || c.bucket === 'cancel')).map((c) => c.name);
+}
 // The PR each pane's checkout showed on the last poll tick. The PR owner
 // nudge re-checks it right before a write (main/deck/fanoutCallerSubmit.ts):
 // a pane that has since moved to another branch is not told about the old PR.
@@ -314,6 +340,7 @@ export async function runMetadataPollTick(
       portsMap.delete(ptyId);
       prCiRouter?.forget(ptyId);
       prReviewRouter?.forget(ptyId);
+      prCiTodos?.forget(ptyId);
       prByPty.delete(ptyId);
       continue;
     }
@@ -345,6 +372,10 @@ export async function runMetadataPollTick(
     // not "the PR is gone", so the routers keep what they last knew.
     if (prStatusEnabled()) {
       void prCiRouter?.note(ptyId, payload.pr ?? null);
+      // A null from a failed lookup is not "no PR": the to-do stays as it was.
+      if (prCiTodos && (payload.pr || !(payload.cwd && payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch)))) {
+        prCiTodos.note(ptyId, payload.pr ?? null);
+      }
       if (payload.cwd) void prReviewRouter?.note(ptyId, payload.cwd, payload.pr ?? null);
     }
     const serialized = JSON.stringify(payload);
@@ -393,6 +424,7 @@ export async function runHiddenPrTick(now: number = Date.now()): Promise<void> {
     if (!pr || !known || pr.number !== known.number || pr.url !== known.url) continue;
     if (pr.state === 'merged' || pr.state === 'closed') hiddenPrSettled.add(ptyId);
     void prCiRouter?.note(ptyId, pr);
+    prCiTodos?.note(ptyId, pr);
     if (feedReview) void prReviewRouter?.note(ptyId, cwd, pr);
   }
 }
@@ -449,6 +481,20 @@ export function registerMetadataHandlers(
     },
     (e) => toOwner('pr.checks_passed', e),
   );
+  notifyPrCiTodos = () => {
+    const win = getWindow();
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.PR_CI_TODOS_CHANGED);
+  };
+  prCiTodos = new PrCiTodos(
+    ({ ptyId, url, number, headSha }) => readRequiredFailing(cwdMap.get(ptyId), url, number, headSha),
+    () => notifyPrCiTodos(),
+    prStatusEnabled,
+  );
+  ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
+  ipcMain.handle(IPC.PR_CI_TODOS_LIST, wrapHandler(IPC.PR_CI_TODOS_LIST, async (event) => {
+    if (!isMainWindowSender(event, getWindow())) return [];
+    return prCiTodos?.list() ?? [];
+  }));
   // Slice 2: new review comments on a pane's PR → `pr.review`. Rides the
   // GhPrService caches (30 s list TTL + updatedAt-keyed detail), throttled
   // per pane inside the router.
@@ -602,6 +648,9 @@ export function registerMetadataHandlers(
     ipcMain.removeHandler(IPC.METADATA_SNAPSHOT);
     ipcMain.removeHandler(IPC.METADATA_SET);
     ipcMain.removeHandler(IPC.METADATA_SET_ROLE);
+    ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
+    prCiTodos = null;
+    notifyPrCiTodos = () => undefined;
   };
 }
 
@@ -616,6 +665,7 @@ export function updateCwd(ptyId: string, cwd: string): void {
 export function removeCwd(ptyId: string): void {
   cwdMap.delete(ptyId);
   prCiRouter?.forget(ptyId);
+  prCiTodos?.forget(ptyId);
   invalidatePrProof(ptyId);
 }
 
