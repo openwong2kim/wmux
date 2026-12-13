@@ -372,7 +372,7 @@ navigates through it.
     under the row; Enter goes to the pane. It leaves when the checks go
     green, the PR closes or no pane shows it. No colour; the icon is muted.
     Past the fix-cycle cap (Settings › Git safety "Fix cycles before
-    asking you") the body line adds ` · Red on <n> pushes in a row · the
+    asking you") the body line adds ` · Failing pushes in a row: <n> · the
     agent is no longer nudged`, and Resume nudges and Dismiss join the
     ghost buttons (Resume nudges' tooltip says it nudges once only about a
     failing push wmux saw this session, else it just restarts the count).

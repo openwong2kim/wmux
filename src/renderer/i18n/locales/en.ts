@@ -1204,7 +1204,7 @@ export const en = {
   'inbox.kind.ci': 'CI failing',
   'inbox.ci.pane': 'pane',
   'inbox.ci.openPullRequest': 'Open pull request',
-  'inbox.ci.paused': 'Red on {count} pushes in a row · the agent is no longer nudged',
+  'inbox.ci.paused': 'Failing pushes in a row: {count} · the agent is no longer nudged',
   'inbox.ci.resume': 'Resume nudges',
   'inbox.ci.resumeHint': 'Starts the count over and tells the agent once about this failing push. If wmux has not seen it fail since it started, it only starts the count over.',
   'inbox.ci.dismiss': 'Dismiss',
