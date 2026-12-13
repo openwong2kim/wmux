@@ -234,6 +234,19 @@ export function parsePorcelainZ(stdout: string): { status: string; path: string 
   return out;
 }
 
+/** The log read that finds a task's adopts on a branch (newest first). */
+export const ADOPT_LOG_ARGS = ['--first-parent', '--merges', '-n', '500', '--format=%P%x1f%s'] as const;
+
+/** From that log: the snapshot commit the task's newest adopt merged (the
+ *  adopt merge's second parent), or '' when it was never adopted there. */
+export function lastAdoptedSnapshot(log: string, taskId: string): string {
+  for (const line of log.split('\n')) {
+    const [parents = '', subject = ''] = line.split('\x1f');
+    if (subject.startsWith('adopt: ') && subject.endsWith(`(${taskId})`)) return parents.split(' ')[1] ?? '';
+  }
+  return '';
+}
+
 export class TaskAdoptService {
   private readonly git: AdoptGit;
   private readonly writePatch: (patch: string) => string;
@@ -526,13 +539,8 @@ export class TaskAdoptService {
   /** The second parent of the latest adopt merge of `taskId` on the
    *  branch's first-parent line (its subject ends with the task id), or ''. */
   private async lastAdopted(repo: string, head: string, taskId: string): Promise<string> {
-    const log = await this.git(['log', '--first-parent', '--merges', '-n', '500', '--format=%P%x1f%s', head], repo);
-    if (log.code !== 0) return '';
-    for (const line of log.stdout.split('\n')) {
-      const [parents = '', subject = ''] = line.split('\x1f');
-      if (subject.startsWith('adopt: ') && subject.endsWith(`(${taskId})`)) return parents.split(' ')[1] ?? '';
-    }
-    return '';
+    const log = await this.git(['log', ...ADOPT_LOG_ARGS, head], repo);
+    return log.code === 0 ? lastAdoptedSnapshot(log.stdout, taskId) : '';
   }
 
   private async applyInto(

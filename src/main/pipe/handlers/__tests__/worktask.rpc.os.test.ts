@@ -1155,6 +1155,8 @@ describe('task_adopt / task_close for a fan-out task\'s own tasks', () => {
     expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: true });
     expect(h.requestApproval).toHaveBeenCalledTimes(1);
     expect(h.closeTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK.id, mergedInto: PARENT.branch }));
+    // The prompt names what the close checks for this caller.
+    expect(h.requestApproval).toHaveBeenCalledWith(expect.objectContaining({ action: 'close', effect: expect.stringContaining(`its work is not on ${PARENT.branch}`) }));
   });
 
   it('a task it did not start (a sibling, or one two levels down) is not found', async () => {

@@ -899,7 +899,9 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
       keepFolder
         ? `close the task and keep its folder${task.worktreePath ? ` at ${task.worktreePath}` : ''} on disk as it is`
         : task.worktreePath
-          ? `remove the worktree at ${task.worktreePath} and close the task (refused if the branch is dirty or has unpushed commits)`
+          ? parent
+            ? `remove the worktree at ${task.worktreePath} and close the task (refused if it is dirty or its work is not on ${parent.parentBranch})`
+            : `remove the worktree at ${task.worktreePath} and close the task (refused if the branch is dirty or has unpushed commits)`
           : 'close the task (it has no worktree on disk)',
     );
     if (refused) return refused;

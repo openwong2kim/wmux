@@ -494,14 +494,27 @@ describe('a task another task started (#3021): its commits must be on that task\
     const svc = new TaskCloseService({ daemon: port, worktrees: mgr });
     const input = { taskId: 'wtask-n', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/parent' };
     const refused = await svc.closeTask(input);
-    expect(refused).toMatchObject({ ok: false, reason: 'unmerged', aheadCount: 1 });
+    expect(refused).toMatchObject({ ok: false, reason: 'unmerged' });
     expect(calls).toHaveLength(0);
     expect(fs.existsSync(worktreePath)).toBe(true);
 
-    // The parent adopted it: its branch now holds the commit.
-    git(['checkout', '-q', 'wtask/parent'], repoRoot);
-    git(['merge', '-q', '--no-ff', '-m', 'adopt', 'wtask/nested-child'], repoRoot);
-    git(['checkout', '-q', 'main'], repoRoot);
+    // The parent adopted it the way task.adopt does: one snapshot commit of
+    // the task's work, merged with an "adopt: … (<task id>)" subject.
+    const adoptInto = () => {
+      const tree = git(['rev-parse', 'HEAD^{tree}'], worktreePath).trim();
+      const base = git(['merge-base', 'wtask/parent', 'HEAD'], worktreePath).trim();
+      const snap = git(['commit-tree', tree, '-p', base, '-m', 'wtask-n: its work since base'], repoRoot).trim();
+      git(['checkout', '-q', 'wtask/parent'], repoRoot);
+      git(['merge', '-q', '--no-ff', '-m', 'adopt: Child (wtask-n)', snap], repoRoot);
+      git(['checkout', '-q', 'main'], repoRoot);
+    };
+    adoptInto();
+    // More work committed after the adopt is not on the branch.
+    fs.writeFileSync(path.join(worktreePath, 'more.txt'), 'more\n');
+    git(['add', '.'], worktreePath);
+    git(['commit', '-q', '-m', 'more'], worktreePath);
+    expect(await svc.closeTask(input)).toMatchObject({ ok: false, reason: 'unmerged' });
+    adoptInto();
     expect(await svc.closeTask(input)).toMatchObject({ ok: true });
     expect(fs.existsSync(worktreePath)).toBe(false);
     fs.rmSync(remoteDir, { recursive: true, force: true });

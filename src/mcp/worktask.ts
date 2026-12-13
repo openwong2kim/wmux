@@ -140,6 +140,10 @@ function refusalHeader(result: unknown, copy: RefusalCopy): string | null {
  *  step up to 15 minutes. The default RPC deadline (10 s) answered a transport
  *  error while the gate went on running. */
 export const GATE_RUN_RPC_TIMEOUT_MS = 60 * 60_000;
+/** task.close asks the user first and main waits up to 45 s for the answer
+ *  (TASK_APPROVAL_TIMEOUT_MS), then removes the worktree: the default 10 s
+ *  gave up on any answer slower than that while the close went on. */
+export const TASK_CLOSE_RPC_TIMEOUT_MS = 2 * 60_000;
 
 async function callTask(
   method: string,
@@ -231,7 +235,7 @@ export function registerWorktaskTools(server: McpServer, deps: WorktaskToolDeps)
     'Close a task and remove its git worktree. Destructive and deliberately picky: it refuses ({ reason: "unpushed" }) while the branch has commits nobody has pushed, and refuses ({ reason: "dirty" }, preserving the worktree) while there are uncommitted changes — so a close never silently destroys work. ' +
       'Harvest first (task_adopt, or task_pr), then close. Only tasks your own workspace owns can be closed.',
     { task_id: TASK_ID },
-    async ({ task_id }) => callTask('task.close', { taskId: task_id }, deps, CLOSE_REFUSAL),
+    async ({ task_id }) => callTask('task.close', { taskId: task_id }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
   );
 
   server.tool(
@@ -270,6 +274,6 @@ export function registerOwnTaskTools(server: McpServer, deps: WorktaskToolDeps):
     'task_close',
     'Fan-out task only: close one of YOUR tasks and remove its worktree (asks the user). Adopt it first.',
     { task_id: id },
-    async ({ task_id }) => callTask('task.close', { taskId: task_id, ownTasks: true }, deps, CLOSE_REFUSAL),
+    async ({ task_id }) => callTask('task.close', { taskId: task_id, ownTasks: true }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
   );
 }

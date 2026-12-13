@@ -26,6 +26,7 @@ import { promisify } from 'node:util';
 import type { TaskWorktreeManager } from './TaskWorktreeManager';
 import { noteWorkTaskClosed } from '../deck/taskLedgerHost';
 import { getExecEnv } from '../../shared/execEnv';
+import { ADOPT_LOG_ARGS, lastAdoptedSnapshot } from './TaskAdoptService';
 
 const execFileAsync = promisify(execFile);
 
@@ -230,17 +231,16 @@ export class TaskCloseService {
 
     // A nested task's work goes to the task that started it, not to a remote.
     if (input.mergedInto) {
-      const unmerged = await this.notMergedInto(input.worktreePath, input.mergedInto);
-      if (unmerged === null) {
-        return { ok: false, taskId, reason: 'error', error: `close: it could not be read whether this task's commits are on ${input.mergedInto}, so nothing was removed.` };
+      const merged = await this.adoptedInto(input.worktreePath, input.mergedInto, taskId);
+      if (merged === null) {
+        return { ok: false, taskId, reason: 'error', error: `close: it could not be read whether this task's work is on ${input.mergedInto}, so nothing was removed.` };
       }
-      if (unmerged > 0) {
+      if (!merged) {
         return {
           ok: false,
           taskId,
           reason: 'unmerged',
-          error: `close: ${unmerged} commit(s) are not on ${input.mergedInto} yet — adopt the task (task_adopt) first, then close again.`,
-          aheadCount: unmerged,
+          error: `close: this task has committed work that is not on ${input.mergedInto} yet — adopt the task (task_adopt) first, then close again.`,
         };
       }
     }
@@ -413,16 +413,22 @@ export class TaskCloseService {
     }
   }
 
-  /** Commits of the worktree's HEAD not on `branch`, or null when unreadable. */
-  private async notMergedInto(worktreePath: string, branch: string): Promise<number | null> {
+  /** Whether the worktree's committed work is on `branch`, or null when that
+   *  cannot be read. An adopt merges a snapshot commit of the task's work, not
+   *  its own commits (TaskAdoptService.adoptNested), so: the HEAD has the
+   *  content of the newest snapshot merged for this task there, or, never
+   *  adopted, no commit of its own beyond that branch. */
+  private async adoptedInto(worktreePath: string, branch: string, taskId: string): Promise<boolean | null> {
+    const run = (args: string[]) => execFileAsync('git', args, { cwd: worktreePath, timeout: 15000, env: getExecEnv(), windowsHide: true });
     try {
-      const { stdout } = await execFileAsync(
-        'git',
-        ['rev-list', '--count', `refs/heads/${branch}..HEAD`],
-        { cwd: worktreePath, timeout: 15000, env: getExecEnv(), windowsHide: true },
-      );
-      const n = parseInt(stdout.trim(), 10);
-      return Number.isFinite(n) ? n : null;
+      const { stdout } = await run(['log', ...ADOPT_LOG_ARGS, `refs/heads/${branch}`]);
+      const snapshot = lastAdoptedSnapshot(stdout, taskId);
+      if (!snapshot) {
+        const ahead = await run(['rev-list', '--count', `refs/heads/${branch}..HEAD`]);
+        return parseInt(ahead.stdout.trim(), 10) === 0;
+      }
+      // Exit 0: the same tree; exit 1 (thrown): it changed since the adopt.
+      return await run(['diff', '--quiet', snapshot, 'HEAD']).then(() => true, (err: { code?: unknown }) => (err.code === 1 ? false : null));
     } catch {
       return null;
     }
