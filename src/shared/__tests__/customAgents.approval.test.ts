@@ -1,3 +1,5 @@
+// @wmux-lane unit
+// "win32" here is only a platform argument to pure validators: no file, process or shell is touched.
 // What a custom agent may be made of, now that its launch is gated by an
 // approval: nothing in it can carry a control byte into the pane, its line
 // is the same bytes on every pane shell, the fields added later live outside
