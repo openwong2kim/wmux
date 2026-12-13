@@ -6,6 +6,8 @@
 // its own into a directory the CLI scans, so no user settings file is ever
 // parsed or rewritten, and uninstall is deleting that file. The `owned-module`
 // strategy (Oh My Pi) is the same, with a shipped extension module as the file.
+// The `owned-groups-file` strategy (Grok) is the same, in Claude Code's group
+// shape with a shell command line.
 // Two strategies are the exception: they edit a file of the user's, because the
 // CLI reads user hooks from nowhere else, and only when the user runs
 // `wmux setup-hooks --agent <flavour>`:
@@ -126,7 +128,9 @@ export function resolveCompatHookConfigDir(
   const install = COMPAT_HOOK_FLAVOURS[flavourId].install;
   // A settings file wmux has not been cleared to edit (Gemini CLI) has none.
   if (!install || (install.strategy === 'settings-hooks-key' && !install.wired)) return null;
-  const override = install.configDirEnv ? env[install.configDirEnv]?.trim() : undefined;
+  const raw = install.configDirEnv ? env[install.configDirEnv] : undefined;
+  // Grok takes $GROK_HOME verbatim when non-empty (xai-dirs); the others trim.
+  const override = install.strategy === 'owned-groups-file' ? raw || undefined : raw?.trim();
   if (override) return { dir: path.resolve(override), source: 'env' };
   return { dir: path.join(home, ...install.configDir), source: 'home' };
 }
@@ -338,6 +342,75 @@ function settingsHooksOff(flavourId: CompatHookFlavourId, configPath: string | n
 
 /** A settings-hooks-key entry runs `node` on the shared bridge. */
 const SETTINGS_RUNS_NODE = 'hooks run `node <bridge>` through the CLI\'s shell';
+
+// ----- owned-groups-file (Grok) --------------------------------------------
+
+type GroupsInstall = Extract<NonNullable<(typeof COMPAT_HOOK_FLAVOURS)[CompatHookFlavourId]['install']>, { strategy: 'owned-groups-file' }>;
+
+function groupsInstall(flavourId: CompatHookFlavourId): GroupsInstall | null {
+  const install = COMPAT_HOOK_FLAVOURS[flavourId].install;
+  return install?.strategy === 'owned-groups-file' ? install : null;
+}
+
+type GroupsLeaf = { type: 'command'; command: string; timeout: number };
+
+/** wmux's whole file for an owned-groups-file flavour: one group per event,
+ *  one command each, or null when the bridge path has no quoting that
+ *  survives every shell (compatHookShellCommand). */
+export function buildOwnedGroupsFile(
+  flavourId: CompatHookFlavourId,
+  bridgePath: string,
+): { hooks: Record<string, Array<{ hooks: GroupsLeaf[] }>> } | null {
+  const install = groupsInstall(flavourId);
+  if (!install) throw new Error(`flavour ${flavourId} has no owned-groups-file installer`);
+  const hooks: Record<string, Array<{ hooks: GroupsLeaf[] }>> = {};
+  for (const event of install.register) {
+    const command = compatHookShellCommand(bridgePath, flavourId, event);
+    if (command === null) return null;
+    hooks[event] = [{ hooks: [{ type: 'command', command, timeout: install.timeoutSec }] }];
+  }
+  return { hooks };
+}
+
+/** True when the file holds only `hooks`, every group only `hooks` (no
+ *  matcher), and every leaf is exactly wmux's (`type`, `command`, `timeout`
+ *  and nothing else, wmux's timeout, a command running the shared bridge for
+ *  this flavour from any path). Anything else is the user's: one changed or
+ *  foreign entry makes the whole file foreign, so a field the user added is
+ *  never dropped by a refresh or deleted by remove. */
+function isOwnedGroupsFile(parsed: unknown, flavourId: CompatHookFlavourId): boolean {
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(parsed) || Object.keys(parsed).some((k) => k !== 'hooks') || !isObj(parsed.hooks)) return false;
+  const owned = settingsOwned(flavourId);
+  const timeoutSec = (groupsInstall(flavourId) as GroupsInstall).timeoutSec;
+  let leaves = 0;
+  for (const groups of Object.values(parsed.hooks)) {
+    if (!Array.isArray(groups)) return false;
+    for (const group of groups) {
+      if (!isObj(group) || Object.keys(group).some((k) => k !== 'hooks') || !Array.isArray(group.hooks)) return false;
+      for (const leaf of group.hooks) {
+        if (!isObj(leaf) || Object.keys(leaf).some((k) => k !== 'type' && k !== 'command' && k !== 'timeout')) return false;
+        if (leaf.type !== 'command' || typeof leaf.command !== 'string' || !owned(leaf.command) || leaf.timeout !== timeoutSec) return false;
+        leaves++;
+      }
+    }
+  }
+  return leaves > 0;
+}
+
+function inspectGroupsConfig(flavourId: CompatHookFlavourId, configPath: string, bridgePath: string): CompatHookConfigState {
+  const read = readOptionalText(configPath);
+  if ('error' in read) return 'malformed';
+  if (read.text === null) return 'absent';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(read.text, safeReviver);
+  } catch {
+    return 'malformed';
+  }
+  if (!isOwnedGroupsFile(parsed, flavourId)) return 'foreign';
+  return JSON.stringify(parsed) === JSON.stringify(buildOwnedGroupsFile(flavourId, bridgePath)) ? 'current' : 'stale';
+}
 
 // ----- toml-hooks (jcode) ---------------------------------------------------
 
@@ -576,6 +649,7 @@ export function inspectCompatHookConfig(
   const configPath = compatHookConfigPath(flavourId, paths);
   if (!configPath) return { state: 'unsupported', configPath: null };
   if (settingsHooksInstall(flavourId)) return { state: inspectSettingsHooksConfig(flavourId, configPath, bridgePath), configPath };
+  if (groupsInstall(flavourId)) return { state: inspectGroupsConfig(flavourId, configPath, bridgePath), configPath };
   const toml = tomlHooksInstall(flavourId);
   if (toml) {
     const entry = path.join(path.dirname(bridgePath), toml.entryBasename);
@@ -775,6 +849,23 @@ export async function installCompatHooks(
     const hooksOff = settingsHooksOff(flavourId, configPath);
     return { ...base, ok: true, action: applied.written ? (before === 'absent' ? 'installed' : 'refreshed') : 'none', error: null, ...(hooksOff ? { hooksOff } : {}) };
   }
+  if (groupsInstall(flavourId)) {
+    const { state: before } = inspectCompatHookConfig(flavourId, paths, bridgeDest);
+    const unchanged = { ...stopped, ok: false, before };
+    if (before === 'foreign' || before === 'malformed') return { ...unchanged, bridge: { ...inspectLifecycleAsset(paths.bridge), action: 'none' }, error: null };
+    const file = buildOwnedGroupsFile(flavourId, bridgeDest);
+    if (!file) return { ...unchanged, bridge: { ...inspectLifecycleAsset(paths.bridge), action: 'none' }, error: `no safe command line for ${bridgeDest}` };
+    const bridge = installLifecycleAsset(paths.bridge);
+    if (bridge.state !== 'current') return { ...unchanged, bridge, error: bridge.error };
+    const base = { ...stopped, nativeSummary: SETTINGS_RUNS_NODE, bridge, before };
+    if (before === 'current') return { ...base, ok: true, error: null };
+    try {
+      writeJsonAtomic(configPath, file);
+    } catch (error) {
+      return { ...base, ok: false, error: String(error) };
+    }
+    return { ...base, ok: true, action: before === 'absent' ? 'installed' : 'refreshed', error: null };
+  }
   // A file wmux will not touch is decided before anything is copied or run;
   // ownership does not depend on which command form the entries use.
   const { state: owned } = inspectCompatHookConfig(flavourId, paths, bridgeDest);
@@ -922,7 +1013,7 @@ export function statusCompatHooks(flavourId: CompatHookFlavourId, paths: CompatH
     verified: COMPAT_HOOK_FLAVOURS[flavourId].verified,
     bridge: inspectLifecycleAsset(paths.bridge),
     native,
-    nativeSummary: settingsHooksInstall(flavourId)
+    nativeSummary: settingsHooksInstall(flavourId) || groupsInstall(flavourId)
       ? SETTINGS_RUNS_NODE
       : tomlHooksInstall(flavourId)
       ? TOML_RUNS_NODE

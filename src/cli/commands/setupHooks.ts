@@ -132,6 +132,14 @@ OTHER AGENTS (opt-in; touches only that CLI's hook config)
                    "hooks.enabled") is false, Gemini runs no hooks; wmux says so
                    and leaves the switch to you. Set up from Gemini CLI's
                    documentation; not yet checked against a running Gemini CLI.
+  --agent grok     The same for Grok: wmux writes its own
+                   ~/.grok/hooks/wmux.json ($GROK_HOME/hooks/wmux.json when
+                   GROK_HOME is set) and never edits your other hook files.
+                   While it is installed, wmux's Claude Code hooks (which Grok
+                   also runs) stay quiet in Grok, so a Grok pane reports as
+                   Grok. Hooks load on grok 1.0.0+; an Esc-cancelled turn
+                   reports done only on 1.0.3+. Set up from Grok's source and
+                   documentation; not yet checked against a running Grok.
   --reprobe        With --agent, on install: run the native hook bridge's
                    check again for a build already recorded as failing it (or
                    passing it). If the copy cannot be started at all (a home
@@ -2442,7 +2450,7 @@ async function handleCompatAgentHooks(
   const wired = flavours.COMPAT_HOOK_FLAVOUR_IDS.filter((id) => {
     const install = flavours.COMPAT_HOOK_FLAVOURS[id].install;
     const strategy = install?.strategy;
-    return strategy === 'owned-file' || strategy === 'owned-module' || strategy === 'toml-hooks'
+    return strategy === 'owned-file' || strategy === 'owned-groups-file' || strategy === 'owned-module' || strategy === 'toml-hooks'
       || (install?.strategy === 'settings-hooks-key' && install.wired);
   });
   if (!flavours.isCompatHookFlavourId(flavour) || !wired.includes(flavour)) {
@@ -2485,6 +2493,8 @@ async function handleCompatAgentHooks(
       if (outcome.verified === 'docs') {
         console.log(`${flavour} hooks follow the CLI's published docs; wmux has not yet seen this CLI load them.`);
       }
+      const versionNote = flavours.COMPAT_HOOK_FLAVOURS[flavour].versionNote;
+      if (versionNote) console.log(`${flavour} hooks: ${versionNote}.`);
       if (outcome.hooksOff) console.warn(`${flavour} hooks are turned off in ${outcome.configPath} ("${outcome.hooksOff}" is false); wmux leaves that switch to you.`);
     }
     return;

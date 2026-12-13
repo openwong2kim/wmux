@@ -168,6 +168,46 @@ describe('buildHookEnvelope — qwen flavour', () => {
   });
 });
 
+// Grok payloads as grok-build's event.rs builds them (2bdd1d6): a camelCase
+// envelope (hookEventName as snake_case, sessionId, cwd, workspaceRoot) and,
+// from 1.0.12, Claude's aliases (hook_event_name in PascalCase, session_id).
+describe('buildHookEnvelope — grok flavour', () => {
+  const camel = (event: string) => ({
+    hookEventName: event.replace(/[A-Z]/g, (c, i) => (i ? '_' : '') + c.toLowerCase()),
+    sessionId: 'gk-1', cwd: '/k', workspaceRoot: '/k', timestamp: '2026-12-14T00:00:00Z',
+  });
+  const withAliases = (event: string) => ({ ...camel(event), hook_event_name: event, session_id: 'gk-1' });
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    ['SessionStart', { source: 'startup', modelId: 'grok-4' }, 'agent.session_start'],
+    ['UserPromptSubmit', { prompt: 'SECRET' }, 'agent.user_prompt_submit'],
+    ['Stop', { stopHookActive: false }, 'agent.stop'],
+    ['StopFailure', { error: 'rate_limit', errorDetails: 'SECRET' }, 'agent.stop_failure'],
+    ['StopCancelled', { cancelledBy: 'user', reason: 'esc' }, 'agent.stop'],
+    ['Notification', { notificationType: 'permission_prompt', message: 'SECRET', level: 'info' }, 'agent.awaiting_input'],
+    ['SessionEnd', { reason: 'exit' }, 'agent.session_end'],
+  ];
+
+  it.each([['camelCase only (before 1.0.12)', camel], ['with the snake_case aliases', withAliases]] as const)(
+    'maps every registered event with the session for resume, %s, and carries no content',
+    (_label, base) => {
+      for (const [event, extra, kind] of cases) {
+        const envelope = buildHookEnvelope('grok', { ...base(event), ...extra }, { env, now: 1, event });
+        expect(envelope, event).toMatchObject({ kind, agent: 'grok', agentSessionId: 'gk-1', cwd: '/k' });
+        expect(JSON.stringify(envelope), event).not.toContain('SECRET');
+      }
+    },
+  );
+
+  it('treats only a permission_prompt notification as awaiting input, and maps no per-tool event', () => {
+    const build = (event: string, extra: Record<string, unknown> = {}) => buildHookEnvelope('grok', { ...withAliases(event), ...extra }, { env, now: 1, event });
+    expect(build('Notification', { notificationType: 'elicitation_dialog' })).toBeNull();
+    expect(build('Notification', { notification_type: 'permission_prompt' })).toBeNull();
+    for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied', 'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact']) {
+      expect(build(event), event).toBeNull();
+    }
+  });
+});
+
 describe('buildHookEnvelope — rules every flavour inherits', () => {
   const flavours = Object.keys(FLAVOURS);
   const firstEvent = (flavour: string) => Object.keys(FLAVOURS[flavour as keyof typeof FLAVOURS].events)[0];

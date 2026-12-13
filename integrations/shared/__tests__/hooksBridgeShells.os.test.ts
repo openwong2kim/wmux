@@ -262,6 +262,51 @@ describe('gemini: the settings.json entries wmux writes, end to end', () => {
   }
 });
 
+describe('grok: the hook file wmux writes, end to end', () => {
+  // Each command `wmux setup-hooks --agent grok` writes into
+  // ~/.grok/hooks/wmux.json, run through a host shell (Grok runs a command
+  // with a space through `sh -c`) with the camelCase payload grok-build's
+  // event.rs builds, without the 1.0.12 snake_case aliases (no live Grok:
+  // this stands in for it). The home has a space.
+  const common = { sessionId: 'gk-7', workspaceRoot: '/k', timestamp: '2026-12-14T00:00:00Z' };
+  const payloads: Record<string, [Record<string, unknown>, string]> = {
+    SessionStart: [{ source: 'startup' }, 'agent.session_start'],
+    UserPromptSubmit: [{ prompt: 'SECRET' }, 'agent.user_prompt_submit'],
+    Stop: [{ stopHookActive: false }, 'agent.stop'],
+    StopFailure: [{ error: 'rate_limit', errorDetails: 'SECRET' }, 'agent.stop_failure'],
+    StopCancelled: [{ cancelledBy: 'user', reason: 'esc' }, 'agent.stop'],
+    Notification: [{ notificationType: 'permission_prompt', message: 'SECRET' }, 'agent.awaiting_input'],
+    SessionEnd: [{ reason: 'exit' }, 'agent.session_end'],
+  };
+  let commands: Record<string, string>;
+  beforeAll(async () => {
+    const paths = resolveCompatHookPaths(home, REPO_ROOT, {});
+    expect((await installCompatHooks('grok', { ...paths, nativeHooks: null })).ok).toBe(true);
+    const file = JSON.parse(fs.readFileSync(path.join(home, '.grok', 'hooks', 'wmux.json'), 'utf8'));
+    commands = Object.fromEntries(Object.entries(file.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>)
+      .map(([event, groups]) => [event, groups[0].hooks[0].command]));
+    expect(Object.keys(commands)).toEqual(Object.keys(payloads));
+  });
+
+  const shells: Array<[string, string | null, (cmd: string) => string[], { verbatim?: boolean }]> = [
+    ['bash -c', BASH, (cmd) => ['-c', cmd], {}],
+    ['PowerShell 5.1', POWERSHELL, (cmd) => ['-NoProfile', '-NonInteractive', '-Command', cmd], {}],
+    ['cmd.exe /d /s /c', CMD, (cmd) => ['/d', '/s', '/c', `"${cmd}"`], { verbatim: true }],
+  ];
+  for (const [name, shell, argv, opts] of shells) {
+    it.skipIf(!have(shell))(`every event reaches wmux under ${name}, with no content`, async () => {
+      for (const [event, [extra, kind]] of Object.entries(payloads)) {
+        const ptyId = `grok-${name.split(' ')[0]}-${event}`;
+        const payload = { ...common, cwd: home, hookEventName: event.toLowerCase(), ...extra };
+        const result = await run(shell as string, argv(commands[event]), ptyId, payload, opts);
+        expect(result, event).toMatchObject({ code: 0, stdout: '' });
+        expect(signalFor(ptyId)?.params, event).toMatchObject({ kind, agent: 'grok', agentSessionId: 'gk-7', cwd: home });
+        expect(JSON.stringify(signalFor(ptyId)), event).not.toContain('SECRET');
+      }
+    }, 60_000);
+  }
+});
+
 describe.skipIf(WINDOWS_TMP_NOT_BARE)('kiro through the shared bridge, installed layout', () => {
   // The Kiro entry point copied NEXT TO the shared bridge, as the Kiro README
   // tells an operator to place them, and run with the exact command line the

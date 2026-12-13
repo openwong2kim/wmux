@@ -12,7 +12,7 @@ import { getMcpTarget } from '../../../shared/mcpTargets';
 import { stripBom } from '../../../shared/stripBom';
 import { readSourceText } from '../../../test-utils/sourceText';
 import { registerCodexHooks, registerCodexNotify, registerTarget } from '../../../shared/mcpRegistration';
-import { buildOwnedHookFile } from '../../../shared/hooks/compatHookInstall';
+import { buildOwnedGroupsFile, buildOwnedHookFile } from '../../../shared/hooks/compatHookInstall';
 import { openCodeTerminalChatIntegration } from '../../../shared/openCodeTerminalChatIntegration';
 import { installAgyQuotaSensor } from '../../../main/quota/installAgyQuotaSensor';
 import { FANOUT_WORKER_ALLOWED_TOOLS } from '../../../shared/workerLaunch';
@@ -26,7 +26,7 @@ import {
   type WmuxCopy,
 } from '../uninstallIntegrations';
 
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'WMUX_DATA_SUFFIX', 'WMUX_MCP_REGISTER_EXTERNAL', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'PI_CODING_AGENT_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME'];
+const ENV_KEYS = ['HOME', 'USERPROFILE', 'WMUX_DATA_SUFFIX', 'WMUX_MCP_REGISTER_EXTERNAL', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'PI_CODING_AGENT_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'GROK_HOME'];
 const REPO = path.resolve(__dirname, '..', '..', '..', '..');
 let saved: Record<string, string | undefined>;
 let home: string;
@@ -114,6 +114,8 @@ function installEverything(): { accountSettings: string } {
   installStatusline(statuslinePaths([{ label: 'work', settingsPath: accountSettings }]), { force: true });
 
   write(at('.copilot', 'hooks', 'wmux.json'), JSON.stringify(buildOwnedHookFile('copilot', at('.wmux', 'hooks', 'wmux-hooks-bridge.mjs'))));
+  write(at('.grok', 'hooks', 'wmux.json'), JSON.stringify(buildOwnedGroupsFile('grok', at('.wmux', 'hooks', 'wmux-hooks-bridge.mjs'))));
+  write(at('.grok', 'hooks', 'mine.json'), '{"hooks":{}}\n');
   write(at('.omp', 'agent', 'extensions', 'wmux.js'), '// wmux-managed: omp-extension\nexport default () => {};\n');
   write(at('.omp', 'agent', 'extensions', 'mine.js'), 'export default () => {};\n');
   write(at('.jcode', 'config.toml'), '# my jcode config\n[hooks]\nturn_end = ["~/bin/notify", "node \\"/x/.wmux/hooks/wmux-jcode-bridge.mjs\\""] # mine\nsession_start = ["node \\"/x/.wmux/hooks/wmux-jcode-bridge.mjs\\""]\n');
@@ -186,6 +188,8 @@ describe('removeAgentIntegrations', () => {
     expect(readJson(at('.gemini', 'config', 'mcp_config.json')).mcpServers).toBeUndefined();
     expect(readJson(at('.gemini', 'antigravity-cli', 'settings.json')).statusLine).toBeUndefined();
     expect(fs.existsSync(at('.copilot', 'hooks', 'wmux.json'))).toBe(false);
+    expect(fs.existsSync(at('.grok', 'hooks', 'wmux.json'))).toBe(false);
+    expect(fs.readFileSync(at('.grok', 'hooks', 'mine.json'), 'utf8')).toBe('{"hooks":{}}\n');
     expect(fs.existsSync(at('.omp', 'agent', 'extensions', 'wmux.js'))).toBe(false);
     expect(fs.existsSync(at('.omp', 'agent', 'extensions', 'mine.js'))).toBe(true);
     expect(fs.readFileSync(at('.jcode', 'config.toml'), 'utf8')).toBe('# my jcode config\n[hooks]\nturn_end = ["~/bin/notify"] # mine\n');

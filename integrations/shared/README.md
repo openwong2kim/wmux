@@ -118,6 +118,20 @@ same merge, refresh, remove and "not plain JSON" rules as Qwen apply. This is
 set up from Gemini CLI's source and documentation and has not been checked
 against a running Gemini CLI.
 
+`wmux setup-hooks --agent grok` writes wmux's own `~/.grok/hooks/wmux.json`
+(`$GROK_HOME/hooks/wmux.json` when `GROK_HOME` is set); Grok loads every
+`*.json` there. The file is in Claude Code's shape, one group per event with
+one command, `{"type": "command", "command": "node \"<bridge>\" grok <Event>", "timeout": 5}`
+(seconds), for `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`,
+`StopCancelled`, `Notification` and `SessionEnd`. Your other files there are
+never read or written. A `wmux.json` with anything but wmux's commands in it,
+or with a field added to one of them, is left alone, and `--remove` deletes the file only when it is wmux's. Hooks load
+on grok 1.0.0+; an Esc-cancelled turn reports done only on 1.0.3+ (where
+`StopCancelled` exists). The payload is camelCase (`sessionId`), with Claude's
+snake_case aliases from 1.0.12, so the bridge reads both. This is set up from
+Grok's source and documentation and has not been checked against a running
+Grok.
+
 Kiro hooks are set up by hand (see `integrations/kiro/README.md`). A shell-form command (`node "<path>" <flavour> <Event>`) starts
 with a bare `node` because PowerShell cannot run a line that begins with a quoted
 token (#1882). Both forms are tested under PowerShell 5.1, cmd and Git Bash in
@@ -138,6 +152,7 @@ not yet seen working.
 | Kiro CLI 2.x (`kiro`) | [2.x hooks](https://kiro.dev/docs/cli/2x-reference/#hooks) | An agent config, `~/.kiro/agents/<name>.json` | camelCase: `agentSpawn`, `userPromptSubmit`, `preToolUse`, `postToolUse`, `stop` | No session id / `cwd` | `command` (shell) | **Shared bridge, flavour `kiro`** (moved from its own bridge; same envelopes). Manual install, see `integrations/kiro/README.md`. Live, 2.15.1. |
 | Kiro, unified hooks | [hooks](https://kiro.dev/docs/hooks/) | `.kiro/hooks/*.json` | `PromptSubmit`/`promptSubmit`, `AgentStop`/`agentStop`, `SessionStart`, `SessionEnd`, `preToolUse`, … | Not documented | Not documented | Not supported yet. The stdin fields are not documented. |
 | Cursor CLI (`cursor-agent`) | [hooks](https://cursor.com/docs/agent/hooks) | `~/.cursor/hooks.json`, `.cursor/hooks.json` | camelCase: `sessionStart`, `beforeSubmitPrompt`, `stop`, `sessionEnd`, `preToolUse`, … | `conversation_id` on every event, `session_id` on session events / `workspace_roots`, no `cwd` | `command` (shell) | In the registry (launch, session picker), but no hooks: the hooks documented here are the desktop app's, and no document says which hook file the `cursor-agent` CLI loads. Cursor also loads Claude Code hooks from `~/.claude/settings.json` (see below). |
+| Grok (`grok`) | [hooks](https://docs.grok.com/build/features/hooks); source in [grok-build](https://github.com/xai-org/grok-build) (`crates/codegen/xai-grok-hooks`) | `~/.grok/hooks/*.json` (`$GROK_HOME/hooks`), `<project>/.grok/hooks/*.json` (needs `/hooks-trust`); also reads `~/.claude/settings.json` and `~/.cursor/hooks.json` | Claude's names plus `StopCancelled`, `PermissionDenied`, `PostCompact`, … | `sessionId` / `cwd` (camelCase; `session_id` too from 1.0.12) | `command`: one with a space runs through `sh -c` (Windows: Grok's own shell pick) | **Shared bridge, flavour `grok`**: `UserPromptSubmit` → working, `Stop` / `StopCancelled` → done, `StopFailure` → failed turn, `Notification` with `notificationType: "permission_prompt"` → waiting. Installed by `wmux setup-hooks --agent grok` as its own file. Docs only. |
 | Oh My Pi (`omp`) | [hooks](https://omp.sh/docs/hooks); extension API in `@oh-my-pi/pi-coding-agent` (`src/extensibility/extensions/types.ts`) | Extension modules, `~/.omp/agent/extensions/*.{ts,js}` | omp's own: `session_start`, `before_agent_start`, `agent_end`, `tool_approval_requested`, `tool_approval_resolved`, `session_shutdown`, … | The module passes `ctx.sessionManager.getSessionId()` / `ctx.cwd` as `session_id` / `cwd` | `node`, spawned by the module with no shell | **Shared bridge, flavour `omp`**, through wmux's extension module. Opt-in installer (honours `PI_CODING_AGENT_DIR`). Live, 19.2.1 on macOS (print mode). |
 | Qwen Code (`qwen`) | [hooks](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md) | `~/.qwen/settings.json` `hooks`, `.qwen/settings.json` | Claude's names, plus extras (`PostToolBatch`, `TodoCreated`, …) | `session_id` / `cwd` | `command`, with `"shell": "bash" \| "powershell"` | **Shared bridge, flavour `qwen`**: `SessionStart`, `UserPromptSubmit` → working, `Stop` → done, `StopFailure` → failed turn, `PermissionRequest` → waiting. Installed by `wmux setup-hooks --agent qwen` into `~/.qwen/settings.json`. Docs only. |
 
@@ -148,6 +163,14 @@ GitHub Copilot CLI reads a repository's `.claude/settings.json`. If wmux's
 Claude Code hooks are configured there, those CLIs run the **Claude** bridge,
 which reports `agent: "claude"` for a pane that is not running Claude. Not
 fixed here; it is the same class of problem as #1823.
+
+Grok runs `~/.claude/settings.json` hooks too, by default. Every hook Grok
+runs has `GROK_HOOK_EVENT` set, so while wmux's Grok file
+(`~/.grok/hooks/wmux.json` under the OS home directory, or under a non-empty
+`$GROK_HOME`, taken verbatim) holds a command running the shared bridge for
+`grok`, the Claude bridge exits 0 at once for such a run: no signal, no permission gate, no output, and
+the pane is reported by the `grok` flavour only. Without that file, a Grok pane
+runs wmux's Claude hooks as before, and they are its only hook signals.
 
 ### Measured on a live CLI
 

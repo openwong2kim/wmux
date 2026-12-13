@@ -383,7 +383,7 @@ function planSteps(opts: RemoveAgentIntegrationsOptions): Step[] {
   for (const id of COMPAT_HOOK_FLAVOUR_IDS) {
     const install = COMPAT_HOOK_FLAVOURS[id].install;
     const strategy = install?.strategy;
-    if (strategy !== 'owned-file' && strategy !== 'owned-module' && strategy !== 'toml-hooks'
+    if (strategy !== 'owned-file' && strategy !== 'owned-groups-file' && strategy !== 'owned-module' && strategy !== 'toml-hooks'
       && !(install?.strategy === 'settings-hooks-key' && install.wired)) continue;
     const file = compatHookConfigPath(id, compatPaths) ?? '';
     // removeCompatHooks deletes a module only when its first line is wmux's marker.

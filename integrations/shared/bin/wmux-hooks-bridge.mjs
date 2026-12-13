@@ -195,6 +195,26 @@ export const FLAVOURS = {
     logFile: 'jcode-hooks.log',
     requestPrefix: 'jcode-hook',
   },
+  // Grok's terminal agent (grok-build), ~/.grok/hooks/*.json. PascalCase keys,
+  // a camelCase payload (sessionId, notificationType) with Claude's
+  // snake_case aliases from 1.0.12. Documented, not yet measured on a live CLI.
+  grok: {
+    agent: 'grok',
+    events: {
+      SessionStart: { kind: 'agent.session_start' },
+      UserPromptSubmit: { kind: 'agent.user_prompt_submit' },
+      Stop: { kind: 'agent.stop' },
+      StopFailure: { kind: 'agent.stop_failure' },
+      StopCancelled: { kind: 'agent.stop' },
+      Notification: { kind: 'agent.awaiting_input', when: { field: 'notificationType', equals: 'permission_prompt' } },
+      SessionEnd: { kind: 'agent.session_end' },
+    },
+    sessionIdFields: ['session_id', 'sessionId'],
+    cwdFields: ['cwd'],
+    sourceField: 'source',
+    logFile: 'grok-hooks.log',
+    requestPrefix: 'grok-hook',
+  },
 };
 
 // A SessionStart `source` (read from the flavour's `sourceField`) is forwarded

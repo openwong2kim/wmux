@@ -389,6 +389,44 @@ fn str_is(payload: Option<&Json>, key: &str, value: &str) -> bool {
     str_prop(payload, key).is_some_and(|s| *s == js(value))
 }
 
+/// grokRunsWmuxHooks: a run Grok started (GROK_HOOK_EVENT) while wmux's own
+/// Grok hook file ($GROK_HOME verbatim when non-empty, else <os home>/.grok,
+/// then hooks/wmux.json) parses and still runs the shared bridge for grok.
+/// That file reports the pane, so this run does nothing at all.
+const GROK_WMUX_COMMAND: &str = "wmux-hooks-bridge.mjs\" grok ";
+
+fn grok_runs_wmux_hooks() -> bool {
+    if env_set("GROK_HOOK_EVENT").is_none() {
+        return false;
+    }
+    let grok_home = paths::env("GROK_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(&paths::os_homedir()).join(".grok"));
+    let Ok(text) = std::fs::read_to_string(grok_home.join("hooks").join("wmux.json")) else {
+        return false;
+    };
+    let Ok(file) = js::parse(&js(&text)) else {
+        return false;
+    };
+    let Some(Json::Obj(events)) = file.get("hooks") else {
+        return false;
+    };
+    let mark = js(GROK_WMUX_COMMAND);
+    let runs_bridge = |leaf: &Json| {
+        leaf.get("command")
+            .and_then(Json::as_str)
+            .is_some_and(|c| c.windows(mark.len()).any(|w| w == mark.as_slice()))
+    };
+    events.iter().any(|(_, groups)| match groups {
+        Json::Arr(groups) => groups.iter().any(|group| match group.get("hooks") {
+            Some(Json::Arr(leaves)) => leaves.iter().any(runs_bridge),
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
 /// `process.env.X` when set and not empty.
 fn env_set(name: &str) -> Option<JsStr> {
     paths::env_js(name).filter(|v| !v.is_empty())
@@ -465,6 +503,9 @@ fn hand_over(
         }
     }
 
+    if grok_runs_wmux_hooks() {
+        return None;
+    }
     let hook = event.map(|e| js::lossy(e)).unwrap_or_default();
     let Some(kind) = kind_of(&hook) else {
         let argv = argv.iter().map(|a| Json::Str(a.clone())).collect();
