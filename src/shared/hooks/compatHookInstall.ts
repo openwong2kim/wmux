@@ -288,9 +288,35 @@ function applyJsonPlan(configPath: string, plan: JsonHookPlan): { written: boole
   return { written: true, manualLines: null, error: null };
 }
 
+/** JSON text with `//` and block comments and trailing commas taken out
+ *  (strings left intact), for READING a settings file the CLI accepts with
+ *  comments. Never used to write one back. */
+function withoutJsonComments(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 1;
+    } else {
+      out += c;
+    }
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
+}
+
 /** The first of the flavour's off switches set to `false` in its settings
- *  file, as a dotted path (`hooksConfig.enabled`), or null. Read only: wmux
- *  never flips the user's switch. */
+ *  file, as a dotted path (`hooksConfig.enabled`), or null. Comments are
+ *  tolerated, since the CLI accepts them. Read only: wmux never flips the
+ *  user's switch. */
 function settingsHooksOff(flavourId: CompatHookFlavourId, configPath: string | null): string | null {
   const install = settingsHooksInstall(flavourId);
   if (!install || !configPath || install.offSwitches.length === 0) return null;
@@ -298,7 +324,7 @@ function settingsHooksOff(flavourId: CompatHookFlavourId, configPath: string | n
   if ('error' in read || read.text === null) return null;
   let root: unknown;
   try {
-    root = JSON.parse(read.text, safeReviver);
+    root = JSON.parse(withoutJsonComments(read.text), safeReviver);
   } catch {
     return null;
   }
@@ -734,8 +760,12 @@ export async function installCompatHooks(
     }
     const plan = planJsonHooksInstall(read.text, settings.register, leafFor, settingsOwned(flavourId), settings.nonEventKeys);
     if (plan.kind === 'manual') {
-      // The user's file stays as it is: nothing is copied either.
-      return { ...unchanged, bridge: { ...inspectLifecycleAsset(paths.bridge), action: 'none' }, error: null, manualLines: plan.lines };
+      // The user's file stays as it is. The bridge the printed entries run is
+      // still copied into wmux's own folder, so pasting them works.
+      const bridge = installLifecycleAsset(paths.bridge);
+      if (bridge.state !== 'current') return { ...unchanged, bridge, error: bridge.error };
+      const hooksOff = settingsHooksOff(flavourId, configPath);
+      return { ...unchanged, bridge, error: null, manualLines: plan.lines, ...(hooksOff ? { hooksOff } : {}) };
     }
     const bridge = installLifecycleAsset(paths.bridge);
     if (bridge.state !== 'current') return { ...unchanged, bridge, error: bridge.error };

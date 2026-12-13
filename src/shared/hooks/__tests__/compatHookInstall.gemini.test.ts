@@ -111,14 +111,16 @@ describe('gemini hook install', () => {
     expect(statusCompatHooks('gemini', paths).hooksOff).toBeUndefined();
   });
 
-  it('leaves a file with comments alone and prints the entries to add', async () => {
-    const jsonc = '{\n  // mine\n  "theme": "dark"\n}\n';
+  it('leaves a file with comments alone, prints the entries to add, and copies the bridge they run', async () => {
+    const jsonc = '{\n  // mine\n  "theme": "dark",\n  /* off for now */ "hooksConfig": { "enabled": false, },\n  "url": "http://x//y"\n}\n';
     write(jsonc);
     const outcome = await installCompatHooks('gemini', paths);
-    expect(outcome).toMatchObject({ ok: false, action: 'none' });
+    expect(outcome).toMatchObject({ ok: false, action: 'none', hooksOff: 'hooksConfig.enabled' });
     expect(outcome.manualLines).toHaveLength(EVENTS.length);
+    expect(outcome.manualLines?.[0]).toContain(paths.bridge.destinationPath);
+    expect(fs.existsSync(paths.bridge.destinationPath)).toBe(true);
     expect(fs.readFileSync(settingsFile(), 'utf8')).toBe(jsonc);
-    expect(statusCompatHooks('gemini', paths).config).toBe('absent');
+    expect(statusCompatHooks('gemini', paths)).toMatchObject({ config: 'absent', hooksOff: 'hooksConfig.enabled' });
   });
 
   it('never claims a user hook that only names the bridge, or one for another flavour', async () => {
