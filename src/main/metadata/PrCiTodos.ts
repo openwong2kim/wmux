@@ -3,10 +3,10 @@
 // PrCiRouter fires once on the red edge; a to-do is level state, so this
 // keeps its own record, fed on every poll observation of every pane:
 // - one to-do per PR head (`url@head`), however many panes show the PR;
-// - a pane whose PR is open with failing checks owns its head's to-do; on the
-//   first sight of a red head the required checks are read once (`lookup`,
-//   the merge lane's GraphQL read with isRequired), and a head with no
-//   failing required check gets no to-do;
+// - a pane whose PR is open with failing checks owns its head's to-do; a red
+//   head's required checks are read (`lookup`, the merge lane's GraphQL read
+//   with isRequired) on first sight and again every few minutes while it
+//   stays red, and a head with no failing required check lists no to-do;
 // - green checks, a merged or closed PR, another branch or PR, or a closed
 //   pane takes the pane off; a to-do with no pane left goes;
 // - a failed PR lookup changes nothing (the poll does not call `note`);
@@ -22,9 +22,9 @@ export type RequiredFailingLookup = (pr: { ptyId: string; url: string; number: n
 
 /** A red head whose required checks could not be read is read again after this. */
 export const PR_CI_LOOKUP_RETRY_MS = 60_000;
-/** A red head with no failing required check is read again after this: a
- *  required check can still fail on the same head. */
-export const PR_CI_CLEAN_RECHECK_MS = 5 * 60_000;
+/** A red head that was read is read again after this, while it stays red:
+ *  a required check can still fail, or a re-run pass, on the same head. */
+export const PR_CI_RECHECK_MS = 5 * 60_000;
 const MAX_TODOS = 100;
 
 interface Head {
@@ -109,7 +109,7 @@ export class PrCiTodos {
     if (head.reading) return;
     const now = this.now();
     if (head.readAt !== undefined) {
-      const wait = head.failing === undefined ? PR_CI_LOOKUP_RETRY_MS : head.failing.length === 0 ? PR_CI_CLEAN_RECHECK_MS : Infinity;
+      const wait = head.failing === undefined ? PR_CI_LOOKUP_RETRY_MS : PR_CI_RECHECK_MS;
       if (now - head.readAt < wait) return;
     }
     head.reading = true;
@@ -123,10 +123,11 @@ export class PrCiTodos {
       head.reading = false;
       head.readAt = this.now();
       if (this.heads.get(key) !== head) return;
-      const before = head.failing?.length ?? 0;
+      const before = head.failing;
       if (names) head.failing = [...new Set(names)].slice(0, PR_CI_TODO_CHECKS_MAX);
-      const after = head.failing?.length ?? 0;
-      if (before > 0 || after > 0) this.changed();
+      if ((before?.length ?? 0) > 0 || (head.failing?.length ?? 0) > 0) {
+        if (before?.join('\0') !== head.failing?.join('\0')) this.changed();
+      }
     });
   }
 

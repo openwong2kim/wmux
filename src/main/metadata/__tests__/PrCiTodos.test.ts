@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PR_CI_LOOKUP_RETRY_MS, PrCiTodos, type RequiredFailingLookup } from '../PrCiTodos';
+import { PR_CI_LOOKUP_RETRY_MS, PR_CI_RECHECK_MS, PrCiTodos, type RequiredFailingLookup } from '../PrCiTodos';
 import type { PrStatus } from '../../../shared/types';
 
 const URL_A = 'https://github.com/o/r/pull/7';
@@ -111,6 +111,34 @@ describe('PrCiTodos', () => {
   it('a lookup that throws adds nothing and never reaches the poll', async () => {
     const { todos } = make(() => { throw new Error('gh'); });
     expect(() => todos.note('p1', pr())).not.toThrow();
+    await flush();
+    expect(todos.list()).toEqual([]);
+  });
+
+  it('reads a red head again while it stays red: a re-run that passes leaves, a new failure joins', async () => {
+    let now = 1000;
+    const lookup = vi.fn<RequiredFailingLookup>(async () => ['test']);
+    const { todos, changed } = make(lookup, { now: () => now });
+    todos.note('p1', pr());
+    await flush();
+    expect(todos.list()[0].failing).toEqual(['test']);
+    // Within the interval: no new read.
+    now += PR_CI_RECHECK_MS - 1;
+    todos.note('p1', pr());
+    await flush();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    // A non-required check keeps the rollup red; a required one joins.
+    now += 1;
+    lookup.mockResolvedValueOnce(['test', 'build']);
+    changed.mockClear();
+    todos.note('p1', pr());
+    await flush();
+    expect(todos.list()[0].failing).toEqual(['test', 'build']);
+    expect(changed).toHaveBeenCalledTimes(1);
+    // The required ones are re-run and pass: the to-do leaves.
+    now += PR_CI_RECHECK_MS;
+    lookup.mockResolvedValueOnce([]);
+    todos.note('p1', pr());
     await flush();
     expect(todos.list()).toEqual([]);
   });
