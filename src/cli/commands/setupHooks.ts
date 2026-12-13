@@ -118,6 +118,13 @@ OTHER AGENTS (opt-in; touches only that CLI's hook config)
                    [hooks] in ~/.jcode/config.toml ($JCODE_HOME/config.toml
                    when set), next to your own. A file it cannot edit without
                    losing comments is left alone, and the lines are printed.
+  --agent qwen     The same for Qwen Code: wmux adds one hook named "wmux"
+                   to the SessionStart, UserPromptSubmit, Stop, StopFailure and
+                   PermissionRequest keys of "hooks" in ~/.qwen/settings.json,
+                   next to your own, and --remove takes out only those. A file
+                   that is not plain JSON (comments, trailing commas) is left
+                   alone, and the entries are printed. Set up from Qwen Code's
+                   documentation; not yet checked against a running Qwen Code.
   --reprobe        With --agent, on install: run the native hook bridge's
                    check again for a build already recorded as failing it (or
                    passing it). If the copy cannot be started at all (a home
@@ -2426,8 +2433,10 @@ async function handleCompatAgentHooks(
   const installer = await import('../../shared/hooks/compatHookInstall');
   const flavour = args[agentIndex + 1];
   const wired = flavours.COMPAT_HOOK_FLAVOUR_IDS.filter((id) => {
-    const strategy = flavours.COMPAT_HOOK_FLAVOURS[id].install?.strategy;
-    return strategy === 'owned-file' || strategy === 'owned-module' || strategy === 'toml-hooks';
+    const install = flavours.COMPAT_HOOK_FLAVOURS[id].install;
+    const strategy = install?.strategy;
+    return strategy === 'owned-file' || strategy === 'owned-module' || strategy === 'toml-hooks'
+      || (install?.strategy === 'settings-hooks-key' && install.wired);
   });
   if (!flavours.isCompatHookFlavourId(flavour) || !wired.includes(flavour)) {
     console.error(
@@ -2480,7 +2489,7 @@ async function handleCompatAgentHooks(
       console.warn(`${flavour} hooks: ${outcome.configPath} could not be edited safely; left untouched. In its [hooks] table:`);
       for (const line of outcome.manualLines) console.warn(`  ${line}`);
     } else if (outcome.removed) {
-      console.log(`${flavour} hooks: removed ${flavours.COMPAT_HOOK_FLAVOURS[flavour].install?.strategy === 'toml-hooks' ? "wmux's commands from " : ''}${outcome.configPath}`);
+      console.log(`${flavour} hooks: removed ${['toml-hooks', 'settings-hooks-key'].includes(flavours.COMPAT_HOOK_FLAVOURS[flavour].install?.strategy ?? '') ? "wmux's commands from " : ''}${outcome.configPath}`);
     } else if (outcome.before === 'foreign' || outcome.before === 'malformed') {
       console.warn(`${flavour} hooks: ${outcome.configPath} is not wmux's (${outcome.before}); left untouched`);
     } else {
@@ -2495,12 +2504,15 @@ async function handleCompatAgentHooks(
   } else {
     printAssetInstall('shared hooks bridge', outcome.bridge);
     if (outcome.nativeSummary) console.log(outcome.nativeSummary);
-    if (outcome.before === 'foreign' || outcome.before === 'malformed') {
-      console.warn(`${flavour} hooks: ${outcome.configPath} is not wmux's (${outcome.before}); left untouched`);
-    } else if (outcome.manualLines) {
+    if (outcome.manualLines) {
       // Never rewrite a file whose comments or layout an edit would lose.
-      console.warn(`${flavour} hooks: ${outcome.configPath} could not be edited safely; nothing written. Set these in its [hooks] table, keeping your own commands in each array:`);
+      const where = flavours.COMPAT_HOOK_FLAVOURS[flavour].install?.strategy === 'settings-hooks-key'
+        ? 'Add these under its "hooks" key, keeping your own entries in each array:'
+        : 'Set these in its [hooks] table, keeping your own commands in each array:';
+      console.warn(`${flavour} hooks: ${outcome.configPath} could not be edited safely; nothing written. ${where}`);
       for (const line of outcome.manualLines) console.warn(`  ${line}`);
+    } else if (outcome.before === 'foreign' || outcome.before === 'malformed') {
+      console.warn(`${flavour} hooks: ${outcome.configPath} is not wmux's (${outcome.before}); left untouched`);
     } else if (outcome.action === 'none' && outcome.ok) {
       console.log(`${flavour} hooks: already written (${outcome.configPath})`);
     } else if (outcome.ok) {

@@ -87,9 +87,23 @@ omp continues on its own, are skipped, and so are approval events in a
 session with no UI (omp denies those at once). Outside a wmux pane it does nothing.
 A module at that path without the marker is left alone.
 
-Only Copilot and omp are installed this way. Kiro hooks are set up by hand (see
-`integrations/kiro/README.md`), and wmux installs no hooks for Gemini or Qwen;
-those keep whatever command you wrote. A shell-form command (`node "<path>" <flavour> <Event>`) starts
+`wmux setup-hooks --agent qwen` (with `--status` or `--remove`) is the one
+installer that edits a file you also edit, because Qwen Code reads user hooks
+only from the `hooks` key of `~/.qwen/settings.json` ("User hooks load
+regardless of folder trust"). To each of `SessionStart`, `UserPromptSubmit`,
+`Stop`, `StopFailure` and `PermissionRequest` it adds one group holding one
+hook, `{"type": "command", "command": "node \"<bridge>\" qwen <Event>", "name": "wmux", "timeout": 5}`
+(seconds, Qwen's unit). Your other keys, hooks and groups stay as they were; the
+file is written back as two-space JSON. A re-run with nothing to change writes
+nothing, and a moved bridge is refreshed in place. `--remove` takes out only
+the hooks named `wmux` that run the shared bridge for `qwen`, and the `hooks`
+key if nothing else is left in it. A file that is not plain JSON (comments,
+trailing commas) or whose `hooks` is not an object of arrays is never
+rewritten: install prints the entries to add instead. This is set up from
+Qwen Code's documentation and has not been checked against a running Qwen Code.
+
+Kiro hooks are set up by hand (see `integrations/kiro/README.md`), and wmux
+installs no hooks for Gemini; it keeps whatever command you wrote. A shell-form command (`node "<path>" <flavour> <Event>`) starts
 with a bare `node` because PowerShell cannot run a line that begins with a quoted
 token (#1882). Both forms are tested under PowerShell 5.1, cmd and Git Bash in
 `__tests__/hooksBridgeShells.os.test.ts`.
@@ -110,7 +124,7 @@ not yet seen working.
 | Kiro, unified hooks | [hooks](https://kiro.dev/docs/hooks/) | `.kiro/hooks/*.json` | `PromptSubmit`/`promptSubmit`, `AgentStop`/`agentStop`, `SessionStart`, `SessionEnd`, `preToolUse`, … | Not documented | Not documented | Not supported yet. The stdin fields are not documented. |
 | Cursor CLI (no slug) | [hooks](https://cursor.com/docs/agent/hooks) | `~/.cursor/hooks.json`, `.cursor/hooks.json` | camelCase: `sessionStart`, `beforeSubmitPrompt`, `stop`, `sessionEnd`, `preToolUse`, … | `conversation_id` on every event, `session_id` on session events / `workspace_roots`, no `cwd` | `command` (shell) | Not in the registry. Cursor also loads Claude Code hooks from `~/.claude/settings.json` (see below). |
 | Oh My Pi (`omp`) | [hooks](https://omp.sh/docs/hooks); extension API in `@oh-my-pi/pi-coding-agent` (`src/extensibility/extensions/types.ts`) | Extension modules, `~/.omp/agent/extensions/*.{ts,js}` | omp's own: `session_start`, `before_agent_start`, `agent_end`, `tool_approval_requested`, `tool_approval_resolved`, `session_shutdown`, … | The module passes `ctx.sessionManager.getSessionId()` / `ctx.cwd` as `session_id` / `cwd` | `node`, spawned by the module with no shell | **Shared bridge, flavour `omp`**, through wmux's extension module. Opt-in installer (honours `PI_CODING_AGENT_DIR`). Live, 19.2.1 on macOS (print mode). |
-| Qwen Code (no slug) | [hooks](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md) | `~/.qwen/settings.json` `hooks`, `.qwen/settings.json` | Claude's names, plus extras (`PostToolBatch`, `TodoCreated`, …) | `session_id` / `cwd` | `command`, with `"shell": "bash" \| "powershell"` | Not in the registry. Would be a flavour row identical to Claude's names. |
+| Qwen Code (`qwen`) | [hooks](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md) | `~/.qwen/settings.json` `hooks`, `.qwen/settings.json` | Claude's names, plus extras (`PostToolBatch`, `TodoCreated`, …) | `session_id` / `cwd` | `command`, with `"shell": "bash" \| "powershell"` | **Shared bridge, flavour `qwen`**: `SessionStart`, `UserPromptSubmit` → working, `Stop` → done, `StopFailure` → failed turn, `PermissionRequest` → waiting. Installed by `wmux setup-hooks --agent qwen` into `~/.qwen/settings.json`. Docs only. |
 
 ### Known cross-tool risk
 

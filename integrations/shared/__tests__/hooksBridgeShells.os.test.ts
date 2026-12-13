@@ -178,6 +178,47 @@ describe('shell form under every host shell', () => {
   }, 60_000);
 });
 
+describe('qwen: the settings.json entries wmux writes, end to end', () => {
+  // Each command `wmux setup-hooks --agent qwen` writes into ~/.qwen/settings.json,
+  // run through a host shell with the payload Qwen Code's hooks.md documents for
+  // that event (no live Qwen Code: this stands in for it). The home has a space.
+  const common = { session_id: 'qw-7', transcript_path: 't.jsonl', timestamp: '2026-12-13T00:00:00Z', permission_mode: 'default' };
+  const payloads: Record<string, [Record<string, unknown>, string]> = {
+    SessionStart: [{ source: 'startup', model: 'qwen3-coder' }, 'agent.session_start'],
+    UserPromptSubmit: [{ prompt: 'SECRET' }, 'agent.user_prompt_submit'],
+    Stop: [{ stop_hook_active: false, last_assistant_message: 'SECRET' }, 'agent.stop'],
+    StopFailure: [{ error: 'rate_limit', last_assistant_message: 'SECRET' }, 'agent.stop_failure'],
+    PermissionRequest: [{ tool_name: 'run_shell_command', tool_input: { command: 'SECRET' } }, 'agent.awaiting_input'],
+  };
+  let commands: Record<string, string>;
+  beforeAll(async () => {
+    const paths = resolveCompatHookPaths(home, REPO_ROOT, {});
+    expect((await installCompatHooks('qwen', { ...paths, nativeHooks: null })).ok).toBe(true);
+    const settings = JSON.parse(fs.readFileSync(path.join(home, '.qwen', 'settings.json'), 'utf8'));
+    commands = Object.fromEntries(Object.entries(settings.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>)
+      .map(([event, groups]) => [event, groups[0].hooks[0].command]));
+    expect(Object.keys(commands)).toEqual(Object.keys(payloads));
+  });
+
+  const shells: Array<[string, string | null, (cmd: string) => string[], { verbatim?: boolean }]> = [
+    ['bash -c', BASH, (cmd) => ['-c', cmd], {}],
+    ['PowerShell 5.1', POWERSHELL, (cmd) => ['-NoProfile', '-NonInteractive', '-Command', cmd], {}],
+    ['cmd.exe /d /s /c', CMD, (cmd) => ['/d', '/s', '/c', `"${cmd}"`], { verbatim: true }],
+  ];
+  for (const [name, shell, argv, opts] of shells) {
+    it.skipIf(!have(shell))(`every event reaches wmux under ${name}, with no content`, async () => {
+      for (const [event, [extra, kind]] of Object.entries(payloads)) {
+        const ptyId = `qwen-${name.split(' ')[0]}-${event}`;
+        const payload = { ...common, cwd: home, hook_event_name: event, ...extra };
+        const result = await run(shell as string, argv(commands[event]), ptyId, payload, opts);
+        expect(result, event).toMatchObject({ code: 0, stdout: '' });
+        expect(signalFor(ptyId)?.params, event).toMatchObject({ kind, agent: 'qwen', agentSessionId: 'qw-7', cwd: home });
+        expect(JSON.stringify(signalFor(ptyId)), event).not.toContain('SECRET');
+      }
+    }, 60_000);
+  }
+});
+
 describe.skipIf(WINDOWS_TMP_NOT_BARE)('kiro through the shared bridge, installed layout', () => {
   // The Kiro entry point copied NEXT TO the shared bridge, as the Kiro README
   // tells an operator to place them, and run with the exact command line the

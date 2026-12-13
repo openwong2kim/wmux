@@ -114,6 +114,41 @@ describe('buildHookEnvelope — gemini flavour', () => {
   });
 });
 
+// Qwen Code payloads as its hooks.md documents them: the common fields
+// (session_id, transcript_path, cwd, hook_event_name, timestamp,
+// permission_mode) plus each event's own, content fields included.
+describe('buildHookEnvelope — qwen flavour', () => {
+  const common = {
+    session_id: 'qw-1', transcript_path: '/h/.qwen/t.jsonl', cwd: '/q',
+    timestamp: '2026-12-13T00:00:00Z', permission_mode: 'default',
+  };
+  const build = (payload: Record<string, unknown>) => buildHookEnvelope('qwen', { ...common, ...payload }, { env, now: 1 });
+
+  it('maps the documented lifecycle events to the pane states, with the session for resume', () => {
+    expect(build({ hook_event_name: 'SessionStart', source: 'startup', model: 'qwen3-coder' })).toMatchObject({
+      kind: 'agent.session_start', agent: 'qwen', agentSessionId: 'qw-1', cwd: '/q',
+    });
+    expect(build({ hook_event_name: 'UserPromptSubmit', prompt: 'SECRET' })?.kind).toBe('agent.user_prompt_submit');
+    expect(build({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'SECRET' })?.kind).toBe('agent.stop');
+    expect(build({ hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: 'SECRET' })?.kind).toBe('agent.stop_failure');
+    expect(build({ hook_event_name: 'PermissionRequest', tool_name: 'run_shell_command', tool_input: { command: 'SECRET' } })?.kind)
+      .toBe('agent.awaiting_input');
+  });
+
+  it('carries none of the prompt, the reply or the tool input', () => {
+    for (const event of ['UserPromptSubmit', 'Stop', 'PermissionRequest']) {
+      const out = JSON.stringify(build({ hook_event_name: event, prompt: 'SECRET', last_assistant_message: 'SECRET', tool_input: { c: 'SECRET' } }));
+      expect(out, event).not.toContain('SECRET');
+    }
+  });
+
+  it('never maps the per-tool-call events', () => {
+    for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'SubagentStart', 'SubagentStop', 'PreCompact']) {
+      expect(build({ hook_event_name: event }), event).toBeNull();
+    }
+  });
+});
+
 describe('buildHookEnvelope — rules every flavour inherits', () => {
   const flavours = Object.keys(FLAVOURS);
   const firstEvent = (flavour: string) => Object.keys(FLAVOURS[flavour as keyof typeof FLAVOURS].events)[0];

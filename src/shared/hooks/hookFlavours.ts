@@ -116,14 +116,24 @@ export type CompatHookInstall =
     readonly marker: string;
   }
   | {
+    /** The CLI reads hooks only from the `hooks` key of its user settings
+     *  file, so wmux merges one group per event there, each leaf named
+     *  `wmux` and running the shared bridge (compatHookInstall.ts). The
+     *  user's other keys and hooks stay; a file wmux cannot parse as plain
+     *  JSON is left alone and the entries to add are printed instead. */
     readonly strategy: 'settings-hooks-key';
-    readonly userFile: readonly string[];
+    readonly configDir: readonly string[];
+    readonly configDirEnv: string | null;
+    /** The settings file, as path segments under the config directory. */
+    readonly file: readonly string[];
     readonly register: readonly string[];
-    /** `shell`: a command line run by the CLI's shell (PowerShell on Windows). */
+    /** A command line run by the CLI's shell (PowerShell on Windows): see
+     *  compatHookShellCommand. */
     readonly commandForm: 'shell';
-    readonly timeoutMs: number;
-    /** False until a live CLI has been seen loading and firing the entry. */
-    readonly wired: false;
+    /** The hook timeout, in the CLI's own unit. */
+    readonly timeout: number;
+    /** Whether `wmux setup-hooks --agent` offers it. */
+    readonly wired: boolean;
   };
 
 export interface CompatHookFlavour {
@@ -251,10 +261,13 @@ export const COMPAT_HOOK_FLAVOURS: Readonly<Record<CompatHookFlavourId, CompatHo
     ],
     install: {
       strategy: 'settings-hooks-key',
-      userFile: ['.gemini', 'settings.json'],
+      configDir: ['.gemini'],
+      configDirEnv: null,
+      file: ['settings.json'],
       register: ['SessionStart', 'BeforeAgent', 'AfterAgent', 'Notification'],
       commandForm: 'shell',
-      timeoutMs: 5000,
+      // Milliseconds (hooks reference: `timeout`, default 60000).
+      timeout: 5000,
       wired: false,
     },
   },
@@ -281,11 +294,16 @@ export const COMPAT_HOOK_FLAVOURS: Readonly<Record<CompatHookFlavourId, CompatHo
     ],
     install: {
       strategy: 'settings-hooks-key',
-      userFile: ['.qwen', 'settings.json'],
+      // hooks.md: user hooks in ~/.qwen/settings.json, which "load regardless
+      // of folder trust"; project ones need approval.
+      configDir: ['.qwen'],
+      configDirEnv: null,
+      file: ['settings.json'],
       register: ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'PermissionRequest'],
       commandForm: 'shell',
-      timeoutMs: 5000,
-      wired: false,
+      // Seconds ("`timeout` is in seconds for command ... hooks", default 60).
+      timeout: 5,
+      wired: true,
     },
   },
   omp: {
