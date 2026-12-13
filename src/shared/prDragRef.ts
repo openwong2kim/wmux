@@ -42,3 +42,20 @@ export function parsePrDragRef(raw: string): PrDragRef | null {
   if (!p || o.host !== p.host || o.owner !== p.owner || o.repo !== p.repo || o.number !== p.number) return null;
   return { ...p, title: o.title.slice(0, ISSUE_REF_TITLE_MAX), url: o.url };
 }
+
+const PR_URL_IN_TEXT_RE = /https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,9}(?![\w/])/gi;
+
+/** The PR web URLs written in `texts`, in order of first appearance, without
+ *  repeats, at most `max`. A URL followed by more path (…/pull/7/files) or
+ *  by more digits is not counted. */
+export function extractPrUrls(texts: readonly (string | undefined)[], max = 5): string[] {
+  const out: string[] = [];
+  for (const text of texts) {
+    if (typeof text !== 'string') continue;
+    for (const m of text.matchAll(PR_URL_IN_TEXT_RE)) {
+      if (out.length >= max) return out;
+      if (prUrlParts(m[0]) && !out.includes(m[0])) out.push(m[0]);
+    }
+  }
+  return out;
+}

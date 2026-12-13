@@ -154,6 +154,8 @@ export interface BotTreeRow {
   verification?: BotTaskView['verification'];
   /** Its task's calls to capped connections (BotTaskView.connectorCalls). */
   connectorCalls?: BotTaskView['connectorCalls'];
+  /** Its task's reported PRs' checks (BotTaskView.prGrades). */
+  prGrades?: BotTaskView['prGrades'];
 }
 
 /** A group chat the owner made (shared/botGroup.ts). */
@@ -497,6 +499,7 @@ export function botWorkerTree(
   // worker runs (the rail shows it whatever the worker does).
   const verificationOf = (taskId: string | undefined) => (taskId ? tasks.find((task) => task.taskId === taskId)?.verification : undefined);
   const callsOf = (taskId: string | undefined) => (taskId ? tasks.find((task) => task.taskId === taskId)?.connectorCalls : undefined);
+  const gradesOf = (taskId: string | undefined) => (taskId ? tasks.find((task) => task.taskId === taskId)?.prGrades : undefined);
   const out: BotTreeRow[] = workers.map((w) => ({
     workspaceId: w.workspaceId,
     title: w.name,
@@ -508,6 +511,7 @@ export function botWorkerTree(
     ...(w.needsInput && w.summary ? { summary: w.summary } : {}),
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
+    ...(gradesOf(w.taskId) ? { prGrades: gradesOf(w.taskId) } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
   const ended = tasks
@@ -529,6 +533,7 @@ export function botWorkerTree(
       ...(task.folder === 'kept_dirty' ? { folderKept: true } : {}),
       ...(task.verification ? { verification: task.verification } : {}),
       ...(task.connectorCalls ? { connectorCalls: task.connectorCalls } : {}),
+      ...(task.prGrades ? { prGrades: task.prGrades } : {}),
     });
   }
   const others: BotTreeRow[] = [];

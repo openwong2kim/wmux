@@ -16,7 +16,7 @@ import type { AgentStatus } from '../../../shared/types';
 import { FOCUS_RING } from '../focusRing';
 import { IconChevron, IconFanOut, IconGitBranch } from '../icons';
 import { StatusMarkView } from '../Sidebar/AgentMarks';
-import type { BotTaskView } from '../../../shared/botTask';
+import { shownPrGrade, type BotTaskView } from '../../../shared/botTask';
 import type { BotTreeRow } from './botsModel';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -53,6 +53,24 @@ export function TaskConnectorCalls({ calls, t, className, prefix = '' }: { calls
   const label = connectorCallsLabel(calls, t);
   if (!label || !calls) return null;
   return <span data-bots-task-connector-calls={calls.some((c) => c.reached) ? 'reached' : 'counting'} title={label} className={className}>{`${prefix}${label}`}</span>;
+}
+
+/** The checks of a task's reported PRs, one phrase each: "PR #42: checks
+ *  passed", "PR #42: checks failed: lint". Null for none. Pure. */
+export function prGradesLabel(grades: BotTaskView['prGrades'], now: number, t: T): string | null {
+  if (!grades || grades.length === 0) return null;
+  return grades.map((g) => {
+    const shown = shownPrGrade(g, now);
+    if (shown === 'red' && g.failing?.length) return t('botsPage.task.prGrade.redNamed', { number: g.prNumber, names: g.failing.join(', ') });
+    return t(`botsPage.task.prGrade.${shown}`, { number: g.prNumber });
+  }).join(' · ');
+}
+
+/** The reported PRs' checks as one muted line: main's reading, not the agent's. */
+export function TaskPrGrades({ grades, t, className }: { grades: BotTaskView['prGrades']; t: T; className: string }) {
+  const label = prGradesLabel(grades, Date.now(), t);
+  if (!label || !grades) return null;
+  return <span data-bots-task-pr-grades={grades.map((g) => shownPrGrade(g, Date.now())).join(' ')} title={label} className={className}>{label}</span>;
 }
 
 /** The Sidebar's status mark for a tree row's state. */
@@ -93,7 +111,7 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
   const state = treeRowState(row, t);
   // The row's name carries the call count too: the line under it is not
   // part of the button's label.
-  const label = [treeRowLabel(row, t), connectorCallsLabel(row.connectorCalls, t)].filter(Boolean).join(' · ');
+  const label = [treeRowLabel(row, t), connectorCallsLabel(row.connectorCalls, t), prGradesLabel(row.prGrades, Date.now(), t)].filter(Boolean).join(' · ');
   const needsYou = row.state === 'needsYou';
   return (
     <button
@@ -125,6 +143,8 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
         <TaskVerification verification={row.verification} t={t} className="mt-0.5 block truncate text-[11px] text-[var(--accent-yellow)]" />
         {/* Its capped connections' calls, a neutral record. */}
         <TaskConnectorCalls calls={row.connectorCalls} t={t} className="mt-0.5 block truncate text-[11px] text-[var(--text-muted)]" />
+        {/* Its reported PRs' checks, as main read them after the report. */}
+        <TaskPrGrades grades={row.prGrades} t={t} className="mt-0.5 block truncate text-[11px] text-[var(--text-muted)]" />
         {/* A neutral note, not an error: the folder waits for its changes. */}
         {row.folderKept && (
           <span data-bots-worker-folder-kept className="mt-0.5 block truncate text-[11px] text-[var(--text-muted)]">{t('botsPage.worker.folderKept')}</span>

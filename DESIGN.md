@@ -381,6 +381,14 @@ navigates through it.
     the PR, and even after that PR merges or closes (its checks going green
     ends it): then Go to pane is not shown, and Enter opens the pull
     request. Still no colour.
+    A PR a task's report named that main graded red after the report
+    (done means green) is the same to-do with no pane: `<task title> ·
+    CI failing` over `#<n> · <check>, <check>`, with Open pull request and
+    Dismiss. It leaves on Dismiss, when a later grade of that PR is not
+    red, or when a pane shows that PR not red, on another head, merged or
+    closed; a pane's own to-do of the PR stands for it. No fix cycle is
+    counted for it, and it is not kept across a restart (the task's row
+    keeps the grade).
   - **Task supervisor record:** news, one per supervisor call
     that canceled anything, kept by main apart from notifications, so no
     workspace or category mute and no agent action hides it. The bot row's
@@ -1045,6 +1053,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   row, the rail's task row (after " · ") and its work item's row: "image-gen:
   12/20 calls", then "image-gen: limit reached (20 calls)" once a call was
   refused. No colour: it is a record, not a warning.
+- **Reported PR checks line (2026-12-13):** a bot task whose report named
+  a PR shows, on its worker tree row, one muted 11px line with main's own
+  reading of that PR's checks after the report: "PR #42: checks passed",
+  "checks running", "checks failed: lint, unit", "no checks", "checks did
+  not settle" (still running after 2 h, or wmux quit while it watched) or
+  "closed before its checks settled"; several PRs join with " · ". No
+  colour: a failing one is also an Inbox to-do. Fleet shows no such line:
+  no task-ledger fact reaches a Fleet row.
 - **Look around (2026-12-07):** a bot that looks around on a schedule
   (shared/botLookAround.ts) shows it in two places, both in the existing
   grammar. On its settings page, in Work, a row group in the 140px-label

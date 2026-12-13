@@ -17,7 +17,7 @@
 // `cancelled`. A task that waits for an agent slot before its worker starts
 // (main/factory/agentSlots.ts) has no ledger row yet: `waiting_slot`.
 
-import type { LedgerEntry, LedgerGateResult, LedgerStatus } from './ledger';
+import type { LedgerEntry, LedgerGateResult, LedgerPrGradeValue, LedgerStatus } from './ledger';
 
 export type BotTaskStage =
   | 'working'
@@ -77,7 +77,29 @@ export interface BotTaskView {
   /** Its calls to each connection with a Max calls per task (the ledger
    *  row's connectorCalls), each with its connection's name. */
   connectorCalls?: BotTaskConnectorCalls[];
+  /** The checks of the PRs its report named, as main graded them after the
+   *  report (the ledger row's prGrades). */
+  prGrades?: BotTaskPrGrade[];
   updatedAt: number;
+}
+
+/** One reported PR's checks (BotTaskView.prGrades). */
+export interface BotTaskPrGrade {
+  prNumber: number;
+  grade: LedgerPrGradeValue;
+  /** Red only: the failing check names (repository text). */
+  failing?: string[];
+  at: number;
+}
+
+/** A pending grade older than this was not followed to the end (wmux quit
+ *  while it watched): it reads as unsettled. The watch's last read is at 2 h
+ *  (main/metadata/PrSettleWatch.ts). */
+export const PR_GRADE_PENDING_STALE_MS = 2 * 60 * 60_000 + 15 * 60_000;
+
+/** The grade to show at `now`. Pure. */
+export function shownPrGrade(g: Pick<BotTaskPrGrade, 'grade' | 'at'>, now: number): LedgerPrGradeValue {
+  return g.grade === 'pending' && now - g.at > PR_GRADE_PENDING_STALE_MS ? 'unsettled' : g.grade;
 }
 
 /** One capped connection's calls in a task (BotTaskView.connectorCalls). */

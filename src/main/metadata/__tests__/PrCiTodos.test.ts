@@ -173,3 +173,37 @@ describe('PrCiTodos', () => {
     });
   });
 });
+
+describe('PrCiTodos graded (a task report\'s PR graded red)', () => {
+  const graded = { url: URL_A, prNumber: 7, headSha: 'aaaaaaa', failing: ['lint'], taskTitle: 'Fix login' };
+
+  it('lists a pane-less row until Dismiss; a pane row of the PR stands for it', async () => {
+    const { todos, changed } = make(async () => ['unit']);
+    todos.noteGraded(graded);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(todos.list()).toEqual([{ key: `${URL_A}@aaaaaaa`, prNumber: 7, url: URL_A, headSha: 'aaaaaaa', failing: ['lint'], ptyId: '', at: 1000, reportedBy: 'Fix login' }]);
+    // The same grade again changes nothing.
+    todos.noteGraded(graded);
+    expect(changed).toHaveBeenCalledTimes(1);
+    todos.note('p1', pr());
+    await flush();
+    expect(todos.list()).toEqual([expect.objectContaining({ ptyId: 'p1', failing: ['unit'] })]);
+    expect(todos.list()[0].reportedBy).toBeUndefined();
+    expect(todos.dismissGraded(URL_A)).toBe(true);
+    expect(todos.dismissGraded(URL_A)).toBe(false);
+  });
+
+  it('goes when a pane shows the PR green, on another head, or merged; nothing while switched off', () => {
+    let on = true;
+    const { todos } = make(async () => [], { enabled: () => on });
+    for (const seen of [pr({ checks: 'passing' }), pr({ headSha: 'bbbbbbb' }), pr({ state: 'merged' })]) {
+      todos.noteGraded(graded);
+      todos.note('p1', seen);
+      expect(todos.list().some((t) => t.reportedBy)).toBe(false);
+      todos.forget('p1');
+    }
+    todos.noteGraded(graded);
+    on = false;
+    expect(todos.list()).toEqual([]);
+  });
+});

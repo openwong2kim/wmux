@@ -12,6 +12,10 @@
 //   nudges are paused (PrFixCycles): that one stays, with its cycle count,
 //   until you resume the nudges or dismiss it;
 // - a failed PR lookup changes nothing (the poll does not call `note`);
+// - a task's report whose PR main graded red (prGradeHost) lists that head
+//   too, with no pane (`noteGraded`; no fix cycle counted): it goes when a
+//   pane shows the PR on another head, not red, merged or closed, or on
+//   Dismiss;
 // - with "Show pull request status" off, nothing is listed.
 // Never throws into the poll.
 
@@ -33,6 +37,15 @@ export const PR_CI_LOOKUP_RETRY_MS = 60_000;
  *  a required check can still fail, or a re-run pass, on the same head. */
 export const PR_CI_RECHECK_MS = 5 * 60_000;
 const MAX_TODOS = 100;
+const MAX_GRADED = 50;
+
+interface Graded {
+  prNumber: number;
+  headSha: string;
+  failing: string[];
+  taskTitle: string;
+  at: number;
+}
 
 interface Head {
   url: string;
@@ -51,6 +64,8 @@ export class PrCiTodos {
   private heads = new Map<string, Head>();
   /** The head key each pane shows red, if any. */
   private byPane = new Map<string, string>();
+  /** Red grades of reported PRs, by PR URL. */
+  private graded = new Map<string, Graded>();
 
   constructor(
     private readonly lookup: RequiredFailingLookup,
@@ -67,6 +82,11 @@ export class PrCiTodos {
       ? prCiTodoKey(pr.url, pr.headSha) : null;
     const before = this.byPane.get(ptyId);
     let dirty = false;
+    const g = pr?.url ? this.graded.get(pr.url) : undefined;
+    if (pr && g && (pr.headSha !== g.headSha || pr.checks !== 'failing' || (pr.state !== 'open' && pr.state !== 'draft'))) {
+      this.graded.delete(pr.url);
+      dirty = true;
+    }
     if (before && before !== red) dirty = this.drop(ptyId, before) || dirty;
     if (red && pr && pr.headSha) {
       this.byPane.set(ptyId, red);
@@ -85,6 +105,27 @@ export class PrCiTodos {
       this.byPane.delete(ptyId);
     }
     if (dirty) this.changed();
+  }
+
+  /** A task's reported PR, graded red by main: listed until a pane shows it
+   *  otherwise, or Dismiss. A newer head replaces an older one. */
+  noteGraded(pr: { url: string; prNumber: number; headSha: string; failing: string[]; taskTitle: string }): void {
+    const before = this.graded.get(pr.url);
+    if (before && before.headSha === pr.headSha && before.failing.join('\0') === pr.failing.join('\0')) return;
+    this.graded.delete(pr.url);
+    this.graded.set(pr.url, {
+      prNumber: pr.prNumber, headSha: pr.headSha, failing: pr.failing.slice(0, PR_CI_TODO_CHECKS_MAX),
+      taskTitle: pr.taskTitle, at: before?.headSha === pr.headSha ? before.at : this.now(),
+    });
+    while (this.graded.size > MAX_GRADED) this.graded.delete(this.graded.keys().next().value as string);
+    this.changed();
+  }
+
+  /** Dismiss a graded PR's to-do: true when there was one. */
+  dismissGraded(url: string): boolean {
+    if (!this.graded.delete(url)) return false;
+    this.changed();
+    return true;
   }
 
   /** The pane closed or moved to another checkout. */
@@ -112,6 +153,14 @@ export class PrCiTodos {
       out.push({
         key: prCiTodoKey(p.url, p.headSha), prNumber: p.prNumber, url: p.url, headSha: p.headSha, failing: p.failing,
         ptyId: '', at: p.at, cycles: p.cycles, nudgesPaused: true,
+      });
+    }
+    // Graded red from a task's report: a pane or paused row of the PR stands for it.
+    for (const [url, g] of this.graded) {
+      if (out.some((t) => t.url === url)) continue;
+      out.push({
+        key: prCiTodoKey(url, g.headSha), prNumber: g.prNumber, url, headSha: g.headSha, failing: [...g.failing],
+        ptyId: '', at: g.at, reportedBy: g.taskTitle,
       });
     }
     return out.sort((a, b) => a.at - b.at);

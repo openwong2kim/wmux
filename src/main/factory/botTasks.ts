@@ -86,6 +86,8 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     : undefined;
   const connectorCalls = Object.values(row.connectorCalls ?? {})
     .map((c) => ({ name: c.name, calls: c.calls, limit: c.limit, ...(c.reached ? { reached: true as const } : {}) }));
+  const prGrades = Object.values(row.prGrades ?? {})
+    .map((g) => ({ prNumber: g.prNumber, grade: g.grade, ...(g.failing ? { failing: [...g.failing] } : {}), at: g.at }));
   return {
     taskId: row.id,
     taskWorkspaceId: row.taskWorkspaceId,
@@ -100,6 +102,7 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     ...(summary ? { summary } : {}),
     ...(verification ? { verification } : {}),
     ...(connectorCalls.length > 0 ? { connectorCalls } : {}),
+    ...(prGrades.length > 0 ? { prGrades } : {}),
     updatedAt: row.updatedAt,
   };
 }

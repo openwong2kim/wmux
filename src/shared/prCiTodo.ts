@@ -3,7 +3,8 @@
 // main keeps them (main/metadata/PrCiTodos.ts) from the metadata poll's PR
 // status; the Inbox lists them under Needs you until the checks go green, the
 // PR closes or no pane shows it any more. A PR whose nudges are paused
-// (PrFixCycles) stays until you resume them or dismiss it.
+// (PrFixCycles) stays until you resume them or dismiss it, and so does a PR
+// a task's report named that main graded red.
 
 /** The most failing check names one to-do carries. */
 export const PR_CI_TODO_CHECKS_MAX = 20;
@@ -26,6 +27,10 @@ export interface PrCiTodo {
   /** The fix-cycle cap was reached: the agent is no longer nudged, and the
    *  to-do stays until you resume the nudges or dismiss it. */
   nudgesPaused?: boolean;
+  /** Listed because main graded the PR red after a task's report named it
+   *  (main/metadata/prGradeHost.ts): that task's title. No pane; Dismiss
+   *  takes it off. */
+  reportedBy?: string;
 }
 
 export const prCiTodoKey = (url: string, headSha: string): string => `${url}@${headSha}`;

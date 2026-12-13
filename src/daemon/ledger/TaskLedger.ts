@@ -63,6 +63,9 @@ import {
   type LedgerActor,
   type LedgerCompletion,
   type LedgerConnectorCalls,
+  LEDGER_PR_GRADES_MAX,
+  LEDGER_PR_GRADE_FAILING_MAX,
+  type LedgerPrGrade,
   type LedgerDispatch,
   type LedgerEntry,
   type LedgerGateResult,
@@ -455,6 +458,46 @@ function withCheckedCalls(e: LedgerEntry): LedgerEntry {
   const connectorCalls = copyConnectorCalls(e.connectorCalls);
   if (connectorCalls) return { ...e, connectorCalls };
   const { connectorCalls: _dropped, ...rest } = e;
+  return rest;
+}
+
+const PR_GRADE_VALUES = new Set(['green', 'red', 'pending', 'none', 'unsettled', 'closed']);
+const PR_GRADE_URL_RE = /^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,9}$/i;
+const PR_GRADE_SHA_RE = /^[0-9a-f]{7,64}$/i;
+
+/** One PR grade as it may be stored, or null. */
+function copyPrGradeOne(v: unknown): LedgerPrGrade | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.prNumber !== 'number' || !Number.isInteger(o.prNumber) || o.prNumber < 1) return null;
+  if (typeof o.headSha !== 'string' || !PR_GRADE_SHA_RE.test(o.headSha)) return null;
+  if (typeof o.grade !== 'string' || !PR_GRADE_VALUES.has(o.grade)) return null;
+  if (typeof o.at !== 'number' || !Number.isFinite(o.at) || o.at < 0) return null;
+  const failing = o.grade === 'red' && Array.isArray(o.failing)
+    ? o.failing.filter((n): n is string => typeof n === 'string' && n.length > 0).map((n) => n.slice(0, 200)).slice(0, LEDGER_PR_GRADE_FAILING_MAX)
+    : [];
+  return { prNumber: o.prNumber, headSha: o.headSha, grade: o.grade as LedgerPrGrade['grade'], ...(failing.length > 0 ? { failing } : {}), at: o.at };
+}
+
+/** A task's PR grades as they may be stored (by PR URL), or null when none is readable. */
+export function copyPrGrades(v: unknown): Record<string, LedgerPrGrade> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: Record<string, LedgerPrGrade> = {};
+  for (const [url, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (Object.keys(out).length >= LEDGER_PR_GRADES_MAX) break;
+    if (!PR_GRADE_URL_RE.test(url)) continue;
+    const one = copyPrGradeOne(raw);
+    if (one) out[url] = one;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** A loaded row with its `prGrades` checked: an unreadable one is dropped, the row kept. */
+function withCheckedPrGrades(e: LedgerEntry): LedgerEntry {
+  if (e.prGrades === undefined) return e;
+  const prGrades = copyPrGrades(e.prGrades);
+  if (prGrades) return { ...e, prGrades };
+  const { prGrades: _dropped, ...rest } = e;
   return rest;
 }
 
@@ -997,6 +1040,31 @@ export class TaskLedger {
     });
   }
 
+  /** A PR's grade for a task, recorded by main after the task's report
+   *  (main/metadata/prGradeHost.ts). Written only when it differs from the
+   *  one kept (grade, head or failing names): a repeat keeps the first `at`.
+   *  No status change, no rev bump, no transition event. Resolves with the
+   *  row afterwards (unchanged on a repeat), or null for an unknown row, a
+   *  grade that is not one, or a row already holding LEDGER_PR_GRADES_MAX
+   *  other PRs. */
+  recordPrGrade(id: string, url: string, grade: LedgerPrGrade): Promise<LedgerEntry | null> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry || !PR_GRADE_URL_RE.test(url)) return null;
+      const next = copyPrGradeOne(grade);
+      if (!next) return null;
+      const kept = entry.prGrades ?? {};
+      const before = kept[url];
+      if (!before && Object.keys(kept).length >= LEDGER_PR_GRADES_MAX) return null;
+      if (before && before.grade === next.grade && before.headSha === next.headSha
+        && (before.failing ?? []).join('\0') === (next.failing ?? []).join('\0')) return entry;
+      const updated: LedgerEntry = { ...entry, prGrades: { ...kept, [url]: next } };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return updated;
+    });
+  }
+
   /** WorkTask closed or detached: force-terminate the entry (`cancelled`)
    *  unless it already reached `completed`. Returns the resulting entry, or
    *  null for an unknown id; the previous entry when the write failed. */
@@ -1204,14 +1272,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedCalls(withCheckedRemote(e)));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedCalls(withCheckedRemote(e)));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         return;
