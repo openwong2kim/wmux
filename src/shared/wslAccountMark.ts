@@ -6,9 +6,10 @@
 
 import { PANE_ACCOUNT_ENV_KEY } from './phonePaneAccount';
 import { isValidWslDistroName } from './wslDistro';
+import type { AccountStoreVendor } from './agentIdentity';
 
 export type AccountEnvKey = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME';
-export type AccountVendor = 'claude' | 'codex';
+export type AccountVendor = AccountStoreVendor;
 
 /**
  * Set by a spawn path on a pane's env: the account variables (comma-separated)

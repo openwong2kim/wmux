@@ -1073,6 +1073,29 @@ export function agentSlugsWith<K extends keyof AgentIdentityRow>(key: K): AgentS
   return AGENT_ROWS.filter((a) => a[key] !== undefined).map((a) => a.slug as AgentSlugWith<K>);
 }
 
+/** {@link AgentSlugWith} for one value of the capability: the slugs whose row
+ *  sets `key` to `value`. */
+export type AgentSlugWithValue<K extends keyof AgentIdentityRow, V extends NonNullable<AgentIdentityRow[K]>> =
+  Extract<(typeof AGENT_IDENTITIES)[number], { readonly [P in K]: V }>['slug'];
+
+/** The slugs whose row sets capability `key` to `value`, in table order. */
+export function agentSlugsWithValue<K extends keyof AgentIdentityRow, V extends NonNullable<AgentIdentityRow[K]>>(
+  key: K,
+  value: V,
+): AgentSlugWithValue<K, V>[] {
+  return AGENT_ROWS.filter((a) => a[key] === value).map((a) => a.slug as AgentSlugWithValue<K, V>);
+}
+
+/** The agents with an account store: several signed-in accounts, each in its
+ *  own config folder (`accounts: 'account-store'`). */
+export type AccountStoreVendor = AgentSlugWithValue<'accounts', 'account-store'>;
+export const ACCOUNT_STORE_VENDORS: readonly AccountStoreVendor[] = agentSlugsWithValue('accounts', 'account-store');
+
+/** Narrow an untrusted string to an account-store agent. */
+export function isAccountStoreVendor(value: unknown): value is AccountStoreVendor {
+  return typeof value === 'string' && (ACCOUNT_STORE_VENDORS as readonly string[]).includes(value);
+}
+
 /** The stem a pane types to launch this agent (the slug unless the row says otherwise). */
 export function agentLauncherStem(row: AgentIdentityRow): string {
   return row.launcher ?? row.slug;

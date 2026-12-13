@@ -18,8 +18,9 @@ import { getWorkspaceLeafPanes } from '../../shared/paneUtils';
 import { isShadowWorkspaceId } from '../../shared/pcRail';
 import { resolveStartupCwd, withWorkspaceProfile } from './ptyCreateOptions';
 import { withPaneShell } from './paneShell';
+import type { AccountStoreVendor } from '../../shared/agentIdentity';
 
-export type LoginVendor = 'claude' | 'codex';
+export type LoginVendor = AccountStoreVendor;
 
 export interface AccountLoginRequest {
   vendor: LoginVendor;
