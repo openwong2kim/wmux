@@ -966,10 +966,13 @@ node native\computer-use-windows\probe.mjs <exe> getAppState '{"app":"notepad","
     the focused control of the covering app do not change. `scroll` down
     then up over a multiline `Edit` or raw `RichEdit` control of a covered
     window comes back `delivery: "background"` and `verified`, with the
-    same pointer, front window and focus. A right click, a double click,
-    `scroll` over Chrome or Electron, `scroll` left or right and a
-    `hotkey` with modifiers come back `delivery: "foreground"` (real
-    input, as before). The helper's stderr
+    same pointer, front window and focus. A right click and a double or
+    triple click on the covered Chrome or Electron window also come back
+    `delivery: "background"`, with the same pointer, front window and
+    focus; on covered Notepad they come back `delivery: "foreground"`.
+    A middle click, `scroll` over Chrome or Electron, `scroll` left or
+    right and a `hotkey` with modifiers come back `delivery: "foreground"`
+    (real input, as before). The helper's stderr
     names why a click or typing that could have been posted was not.
 
 ### 4. Explorer windows
