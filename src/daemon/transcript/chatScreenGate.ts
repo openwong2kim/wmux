@@ -2,6 +2,7 @@ import { looksLikeApprovalPrompt } from '../approvals/approvalKeystrokes';
 import { parseTerminalPrompt } from '../approvals/terminalPromptParse';
 import { screenReaderKeyRow, showsScreenReaderKeyRow } from '../approvals/screenReaderKeyRow';
 import { CLAUDE_IDLE_TITLE, CODEX_RUNNING_TITLE, RUNNING_TITLE } from '../../shared/agentTitleRules';
+import { spinnerPattern } from '../../shared/screenRules/spinner';
 import type { ProgramState } from '../programStatus';
 
 /**
@@ -69,9 +70,9 @@ export function claudeSurveyOver(rows: readonly string[], promptRow: number): bo
  * The finished-turn summary (`✻ Worked for 12s`) has no `…(` and never matches.
  * Claude Code does not draw `esc to interrupt` (#935).
  */
-const CLAUDE_RUNNING_ROW = /^[✻✶✳✢✽] ?\S[^(]*… ?\((?:[^)]*[\s(·])?(?:\d+[hms]\b|[\d.]+k? tokens\b)/;
+const CLAUDE_RUNNING_ROW = spinnerPattern('claude.gate.running');
 /** Codex's status row, e.g. `• Working (1s • esc to interrupt)`. */
-const CODEX_RUNNING_ROW = /^•\s.*\besc to interrupt\)\s*$/i;
+const CODEX_RUNNING_ROW = spinnerPattern('codex.gate.running');
 
 /**
  * Positive evidence, on the grid itself, that the agent's turn is running
@@ -122,7 +123,7 @@ export function titleShowsFinishedTurn(title: TitleEvidence | null | undefined, 
  * ~180 ms in the capture before the title turns `✳`). The turn is over by
  * then; an ESC would only cut the hooks short.
  */
-const CLAUDE_STOP_HOOK_ROW = /\brunning Stop hooks?\b/;
+const CLAUDE_STOP_HOOK_ROW = spinnerPattern('claude.gate.stopHook');
 
 export function screenShowsTurnEnding(rows: readonly string[] | null, slug: string): boolean {
   return slug === 'claude' && !!rows && rows.some((row) => CLAUDE_STOP_HOOK_ROW.test(row));
