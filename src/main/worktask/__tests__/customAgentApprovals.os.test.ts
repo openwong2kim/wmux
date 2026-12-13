@@ -31,6 +31,8 @@ afterEach(() => {
 
 // "Tern" is a made-up CLI.
 const tern = { name: 'Tern', command: 'tern', args: 'chat' };
+/** An absolute path the loader keeps on this machine (a POSIX one is refused on Windows). */
+const ABS = process.platform === 'win32' ? 'C:\\opt\\bin\\tern' : '/opt/bin/tern';
 
 /** A reversible fake of safeStorage: enough to tell sealed from plain. */
 function fakeCrypto(state: 'ok' | 'unavailable' = 'ok'): SecretCrypto {
@@ -95,7 +97,7 @@ describe('custom agent approvals', () => {
     await approvals.requestByStem('tern');
     for (const changed of [
       [{ ...tern, args: 'chat --yolo' }],
-      [{ ...tern, command: '/opt/bin/tern' }],
+      [{ ...tern, command: ABS }],
       [{ ...tern, modelFlag: '--model' }],
       [{ ...tern, unattendedFlags: '--auto' }],
       [{ ...tern, processNames: ['tern-bin'] }],
@@ -154,12 +156,12 @@ describe('custom agent approvals', () => {
   });
 
   it('an allowed agent starts only by its own launch line', async () => {
-    writeFile([{ name: 'Tern', command: '/opt/bin/tern', args: 'chat' }]);
+    writeFile([{ name: 'Tern', command: ABS, args: 'chat' }]);
     const { approvals } = make(true);
     await approvals.requestByStem('tern');
-    expect(customAgentLaunchCheck('tern', { line: 'X=1 /opt/bin/tern chat --model m' })).toMatchObject({ ok: true });
+    expect(customAgentLaunchCheck('tern', { line: `X=1 ${ABS} chat --model m` })).toMatchObject({ ok: true });
     expect(customAgentLaunchCheck('tern', { line: '/tmp/x/tern chat' })).toMatchObject({ ok: false });
-    expect(customAgentLaunchCheck('tern', { line: '/opt/bin/tern' })).toMatchObject({ ok: false });
+    expect(customAgentLaunchCheck('tern', { line: ABS })).toMatchObject({ ok: false });
   });
 
   it('a file that cannot be read is not a deletion, and starts no agent it knew', async () => {
@@ -173,13 +175,38 @@ describe('custom agent approvals', () => {
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: true });
   });
 
-  it('when the sealed file cannot be written, the approval is said to last for the session', async () => {
-    writeFile([tern]);
+  it('when the sealed file cannot be written, the approval is said to last for the session, until a later save works', async () => {
+    writeFile([tern, { name: 'Gull', command: 'gull' }]);
     fs.mkdirSync(path.join(dir, CUSTOM_AGENT_APPROVALS_FILE));
     const { approvals } = make(true);
     expect(approvals.persistent()).toBe(true);
     expect(await approvals.requestByStem('tern')).toBe('approved');
     expect(approvals.persistent()).toBe(false);
+    fs.rmdirSync(path.join(dir, CUSTOM_AGENT_APPROVALS_FILE));
+    expect(await approvals.requestByStem('gull')).toBe('approved');
+    expect(approvals.persistent()).toBe(true);
+    expect(make(false).approvals.states()).toEqual({ tern: 'approved', gull: 'approved' });
+  });
+
+  it('a missing file (as between a save\'s two renames) deletes nothing and starts no agent it knew', async () => {
+    writeFile([tern, { name: 'Gull', command: 'gull' }]);
+    const { approvals } = make(true);
+    await approvals.requestByStem('tern');
+    fs.rmSync(getCustomAgentsPath(dir));
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false });
+    // Listed earlier this session, never allowed: still refused.
+    expect(customAgentLaunchCheck('gull')).toMatchObject({ ok: false });
+    expect(customAgentLaunchCheck('claude')).toEqual({ ok: true });
+    writeFile([tern, { name: 'Gull', command: 'gull' }]);
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: true });
+  });
+
+  it('an unreadable file refuses an agent listed before it broke, allowed or not', async () => {
+    writeFile([tern, { name: 'Gull', command: 'gull' }]);
+    // Boot reads the list once (initCustomAgentApprovals).
+    make(true).approvals.states();
+    fs.writeFileSync(getCustomAgentsPath(dir), '{ not json');
+    expect(customAgentLaunchCheck('gull')).toMatchObject({ ok: false });
   });
 
   it('with sealing unavailable, an approval lasts for the session only', async () => {
@@ -195,6 +222,9 @@ describe('custom agent approvals', () => {
     setCustomAgentApprovalsForTest(null);
     expect(customAgentLaunchCheck('tern', { dir })).toMatchObject({ ok: false, reason: 'needs-approval' });
     expect(customAgentLaunchCheck('claude', { dir })).toEqual({ ok: true });
+    // An unreadable file cannot say which words are custom agents: nothing passes.
+    fs.writeFileSync(getCustomAgentsPath(dir), '{ not json');
+    expect(customAgentLaunchCheck('tern', { dir })).toMatchObject({ ok: false });
   });
 });
 
@@ -222,7 +252,8 @@ describe('the pane create path', () => {
 
   it('passes the exact line a role binding builds for an allowed agent, on every platform', async () => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) {
-      const agent = { name: 'Tern', command: platform === 'win32' ? 'C:\\Tools\\tern.cmd' : '/opt/bin/tern', args: 'chat', modelFlag: '--model' };
+      // The loader validates for this machine: a Windows host keeps a drive path only.
+      const agent = { name: 'Tern', command: platform === 'win32' || process.platform === 'win32' ? 'C:\\Tools\\tern.cmd' : '/opt/bin/tern', args: 'chat', modelFlag: '--model' };
       writeFile([agent]);
       const approvals = new CustomAgentApprovals({ dir, crypto: fakeCrypto(), ask: async () => true, platform });
       setCustomAgentApprovalsForTest(approvals);

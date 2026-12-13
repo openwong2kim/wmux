@@ -34,6 +34,9 @@ type CustomAgentsReport = {
   agents: CustomAgent[];
   dropped: CustomAgentDropped[];
   unreadable?: true;
+  /** No file was there when read. A save replaces the file by renaming, so
+   *  this can be the moment between two renames: never read as a deletion. */
+  absent?: true;
   /** Per-agent extensions by stem (the file's top-level `extensions`). */
   extensions?: Record<string, CustomAgentExtension>;
 };
@@ -52,7 +55,7 @@ export function loadCustomAgentsReport(dir?: string): CustomAgentsReport {
     cache.delete(p);
     // Only a missing file is no custom agents; one that cannot be read now is
     // unreadable, never read as every agent deleted.
-    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { agents: [], dropped: [] } : { agents: [], dropped: [], unreadable: true };
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { agents: [], dropped: [], absent: true } : { agents: [], dropped: [], unreadable: true };
   }
   const hit = cache.get(p);
   if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.report;
@@ -61,7 +64,7 @@ export function loadCustomAgentsReport(dir?: string): CustomAgentsReport {
     read = readCapped(p);
   } catch (err) {
     cache.delete(p);
-    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { agents: [], dropped: [] } : { agents: [], dropped: [], unreadable: true };
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { agents: [], dropped: [], absent: true } : { agents: [], dropped: [], unreadable: true };
   }
   let report: CustomAgentsReport;
   try {

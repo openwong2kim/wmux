@@ -79,6 +79,8 @@ export class CustomAgentApprovals {
   private declined = new Set<string>();
   /** The sealed file could not be written this session: approvals made now last for it only. */
   private storeFailed = false;
+  /** Stems listed by the last read that could be trusted, this session. */
+  private lastListed = new Set<string>();
   private readonly platform: string;
 
   constructor(private readonly deps: CustomAgentApprovalDeps) {
@@ -166,6 +168,7 @@ export class CustomAgentApprovals {
     try {
       const text = JSON.stringify({ version: 1, approved: Object.fromEntries(this.approved) });
       fs.writeFileSync(this.sealedPath, this.deps.crypto.encrypt(text).toString('base64'), { mode: 0o600 });
+      this.storeFailed = false;
     } catch (err) {
       this.storeFailed = true;
       this.deps.log?.(`custom agents: the approval could not be stored (${String(err)}); it lasts for this session`);
@@ -175,9 +178,10 @@ export class CustomAgentApprovals {
   /** The file's list; an approval whose agent left it becomes a tombstone. */
   private report(): ReturnType<typeof loadCustomAgentsReport> {
     const report = loadCustomAgentsReport(this.deps.dir);
-    // An unreadable file lists nothing: that is not a deletion.
-    if (report.unreadable) return report;
+    // An unreadable or missing file lists nothing: that is not a deletion.
+    if (report.unreadable || report.absent) return report;
     const listed = new Set(report.agents.map((a) => customAgentStem(a)));
+    this.lastListed = listed;
     let changed = false;
     for (const [stem, fp] of this.approved) {
       if (fp !== REMOVED && !listed.has(stem)) { this.approved.set(stem, REMOVED); changed = true; }
@@ -197,7 +201,9 @@ export class CustomAgentApprovals {
     const key = stem.toLowerCase();
     const report = this.report();
     const agent = findCustomAgent(key, report.agents);
-    if (!agent && report.unreadable && this.approved.has(key)) {
+    // Without a list to trust, every stem wmux knew as a custom agent (by an
+    // approval or a tombstone, or listed earlier this session) is refused.
+    if (!agent && (report.unreadable || report.absent) && (this.approved.has(key) || this.lastListed.has(key))) {
       return { ok: false, reason: 'needs-approval', name: key, error: `custom-agents.json cannot be read; the custom agent "${key}" is not started` };
     }
     if (!agent) {
@@ -253,6 +259,8 @@ let instance: CustomAgentApprovals | null = null;
 export function initCustomAgentApprovals(deps: CustomAgentApprovalDeps): CustomAgentApprovals {
   instance = new CustomAgentApprovals(deps);
   instance.loadAtBoot();
+  // The list at boot is the first one trusted.
+  instance.states();
   return instance;
 }
 
@@ -267,8 +275,10 @@ export function setCustomAgentApprovalsForTest(next: CustomAgentApprovals | null
  */
 export function customAgentLaunchCheck(stem: string, opts: { line?: string; dir?: string } = {}): CustomAgentLaunchVerdict {
   if (instance) return instance.check(stem, opts.line);
-  const dir = opts.dir;
-  const agent = findCustomAgent(stem.toLowerCase(), loadCustomAgentsReport(dir).agents);
+  const report = loadCustomAgentsReport(opts.dir);
+  // Which stems are custom agents cannot be told from an unreadable file.
+  if (report.unreadable) return { ok: false, reason: 'needs-approval', name: stem, error: 'custom-agents.json cannot be read; no custom agent is started' };
+  const agent = findCustomAgent(stem.toLowerCase(), report.agents);
   if (!agent) return { ok: true };
   return { ok: false, reason: 'needs-approval', name: agent.name, error: `the custom agent "${agent.name}" has not been allowed to start` };
 }
