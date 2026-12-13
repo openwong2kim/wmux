@@ -50,6 +50,14 @@ public class BackgroundTests
         { "middle button", Normal, LeftClick with { Button = 2 }, Win32Edit, BackgroundRefusal.Button },
         { "click with modifiers", Normal, LeftClick with { Modifiers = 1 }, Win32Edit, BackgroundRefusal.Modifiers },
         { "double click", Normal, LeftClick with { ClickCount = 2 }, Win32Edit, BackgroundRefusal.MultiClick },
+        { "triple click on a button", Normal, LeftClick with { ClickCount = 3 }, new Receiver("Button", InTargetProcess: true), BackgroundRefusal.UnsupportedFramework },
+        { "right click on an Edit", Normal, LeftClick with { Button = 1 }, Win32Edit, BackgroundRefusal.Button },
+        { "middle click on Chromium", Normal, LeftClick with { Button = 2 }, Chromium, BackgroundRefusal.Button },
+        { "right double click on Chromium", Normal, LeftClick with { Button = 1, ClickCount = 2 }, Chromium, BackgroundRefusal.MultiClick },
+        { "four clicks on Chromium", Normal, LeftClick with { ClickCount = 4 }, Chromium, BackgroundRefusal.MultiClick },
+        { "right click with modifiers on Chromium", Normal, LeftClick with { Button = 1, Modifiers = 1 }, Chromium, BackgroundRefusal.Modifiers },
+        { "right click on Chromium under a popup", Normal, LeftClick with { Button = 1 }, Chromium with { PopupAtPoint = true }, BackgroundRefusal.PopupAtPoint },
+        { "double click on Chromium at another DPI", Normal, LeftClick with { ClickCount = 2 }, Chromium with { WindowDpi = 120 }, BackgroundRefusal.DpiMismatch },
         { "horizontal scroll", Normal, new(InputAction.Scroll, Horizontal: true), Win32Edit, BackgroundRefusal.Scroll },
         { "scroll over Chromium", Normal, new(InputAction.Scroll), Chromium, BackgroundRefusal.WheelUnsupported },
         { "scroll over a button", Normal, new(InputAction.Scroll), new Receiver("Button", InTargetProcess: true), BackgroundRefusal.UnsupportedFramework },
@@ -113,8 +121,9 @@ public class BackgroundTests
     }
 
     [Theory]
-    [InlineData(InputAction.Click, 1, 1, 0, BackgroundRefusal.Button)]
-    [InlineData(InputAction.Click, 0, 2, 0, BackgroundRefusal.MultiClick)]
+    [InlineData(InputAction.Click, 2, 1, 0, BackgroundRefusal.Button)]
+    [InlineData(InputAction.Click, 1, 2, 0, BackgroundRefusal.MultiClick)]
+    [InlineData(InputAction.Click, 0, 4, 0, BackgroundRefusal.MultiClick)]
     [InlineData(InputAction.Click, 0, 1, 1, BackgroundRefusal.Modifiers)]
     [InlineData(InputAction.Hotkey, 0, 1, 2, BackgroundRefusal.Chord)]
     public void WhatTheActionAsksForIsDecidedBeforeAnyWindowState(InputAction action, int button, int clicks, int modifiers, BackgroundRefusal reason)
@@ -124,6 +133,54 @@ public class BackgroundTests
         var request = new BackgroundRequest(action, button, clicks, modifiers);
         Assert.Equal(reason, Background.ActionRefusal(request));
         Assert.Equal(reason, Background.Plan(Normal with { Iconic = true }, request, null).Refusal);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(0, 2)]
+    [InlineData(0, 3)]
+    public void ARightOrMultiClickIsPostedOnlyToAChromiumWindow(int button, int clicks)
+    {
+        var request = LeftClick with { Button = button, ClickCount = clicks };
+        Assert.Equal(BackgroundRefusal.None, Background.ActionRefusal(request));
+        foreach (var chromium in new[] { Chromium, new Receiver("Chrome_WidgetWin_1", InTargetProcess: true) })
+        {
+            var plan = Background.Plan(Normal, request, chromium);
+            Assert.False(plan.Refused);
+            Assert.True(plan.ClickFirst);
+            Assert.False(plan.Keys);
+        }
+        var other = Background.Plan(Normal, request, Win32Edit with { Multiline = true });
+        Assert.Equal(button == 1 ? BackgroundRefusal.Button : BackgroundRefusal.MultiClick, other.Refusal);
+        // The window's own refusals still come first.
+        Assert.Equal(BackgroundRefusal.Minimized, Background.Plan(Normal with { Iconic = true }, request, Chromium).Refusal);
+    }
+
+    [Fact]
+    public void ClicksArePostedAsWindowsSendsThem()
+    {
+        uint[] Msgs(int button, int count) => Background.Click(3, 4, button, count).Select(m => m.Msg).ToArray();
+        Assert.Equal([Background.WmMouseMove, Background.WmLButtonDown, Background.WmLButtonUp], Msgs(0, 1));
+        Assert.Equal([Background.WmMouseMove, Background.WmLButtonDown, Background.WmLButtonUp, Background.WmLButtonDblClk, Background.WmLButtonUp], Msgs(0, 2));
+        Assert.Equal([Background.WmMouseMove, Background.WmLButtonDown, Background.WmLButtonUp, Background.WmLButtonDblClk, Background.WmLButtonUp,
+            Background.WmLButtonDown, Background.WmLButtonUp], Msgs(0, 3));
+        Assert.Equal([Background.WmMouseMove, Background.WmRButtonDown, Background.WmRButtonUp], Msgs(1, 1));
+        var right = Background.Click(3, 4, 1, 1);
+        Assert.Equal(Background.MkRButton, right[1].WParam);
+        Assert.Equal((nuint)0, right[2].WParam);
+        Assert.All(right, m => Assert.Equal(Background.PointLParam(3, 4), m.LParam));
+        Assert.All(Background.Click(3, 4, 0, 3).Where(m => m.Msg is Background.WmLButtonDown or Background.WmLButtonDblClk), m => Assert.Equal(Background.MkLButton, m.WParam));
+        Assert.Equal(Background.Click(3, 4), Background.Click(3, 4, 0, 1));
+    }
+
+    [Fact]
+    public void AnUpThatFailedAfterADoubleClickOrRightDownIsRepaired()
+    {
+        var dbl = Background.Click(5, 5, 0, 2);
+        Assert.Equal([Background.WmLButtonUp, Background.WmCancelMode], Background.Repair(dbl, 4).Select(m => m.Msg));
+        var right = Background.Click(5, 5, 1, 1);
+        Assert.Equal([Background.WmRButtonUp, Background.WmCancelMode], Background.Repair(right, 2).Select(m => m.Msg));
+        Assert.Empty(Background.Repair(right, 1));
     }
 
     [Fact]

@@ -247,9 +247,19 @@ section); that result says `delivery: "foreground"`. A posted one says
     Invoke, Toggle, SelectionItem, ExpandCollapse) found no pattern. Under
     `refuse`, a ladder pattern other than DoDefaultAction on a target that
     is not in front answers `needs_foreground` instead (see below).
-    Right and middle buttons, double and triple clicks, and modifiers go the
-    real way: posted messages carry no keyboard state, and the rest was not
-    measured.
+    A right click and a double or triple left click (with or without an
+    index; an index goes straight to them, no ladder) are posted only to a
+    Chromium or Electron window (`Chrome_RenderWidgetHostHWND`,
+    `Chrome_WidgetWin_*`; Core `Background.ClickNeedsChromium`), as Windows
+    sends a real one: `WM_RBUTTONDOWN` and `WM_RBUTTONUP`; for a double click
+    a down, an up, `WM_LBUTTONDBLCLK` and an up; a triple click adds a
+    third down and up. Any other window goes the real way: common controls
+    build a double click from the user's real cursor and clock and open a
+    context menu at the real cursor. A page that shows the browser's own
+    context menu shows it over whatever covers the window; the side-effect
+    check below reports a menu that took the front. The middle button, a
+    right double click and modifiers go the real way: posted messages carry
+    no keyboard state, and the rest was not measured.
   - `type` with an index: the field's focus is read, the field is clicked
     (posted), and before any key is posted it must report keyboard focus
     (it is the system's focused element, or its UIA `HasKeyboardFocus` is

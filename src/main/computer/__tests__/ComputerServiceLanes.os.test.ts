@@ -164,14 +164,16 @@ async function withinDeadline<T>(p: Promise<T>, ms = 5_000): Promise<T> {
 /**
  * Per helper OS, an action foregroundCertain sends with `allow` (the lease up
  * front): a chord on Windows, a right click on macOS (where a chord goes with
- * `refuse` and the helper decides).
+ * `refuse` and the helper decides). `realClick` is such a click: the middle
+ * button on Windows (where a right click goes with `refuse`: the helper posts
+ * it to a Chromium window), a right click on macOS.
  */
-const HELPER_OSES: Array<{ os: HelperHello['os']; fg: (snapshotId: string) => ControlParams }> = [
-  { os: 'win32', fg: (snapshotId) => ({ action: 'hotkey', snapshotId, keys: ['ctrl', 's'] }) },
-  { os: 'darwin', fg: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'right' }) },
+const HELPER_OSES: Array<{ os: HelperHello['os']; fg: (snapshotId: string) => ControlParams; realClick: (snapshotId: string) => ControlParams & { button: 'middle' | 'right' } }> = [
+  { os: 'win32', fg: (snapshotId) => ({ action: 'hotkey', snapshotId, keys: ['ctrl', 's'] }), realClick: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'middle' }) },
+  { os: 'darwin', fg: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'right' }), realClick: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'right' }) },
 ];
 
-describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg }) => {
+describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg, realClick }) => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   });
@@ -233,7 +235,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
     expect((await background).disposition).toBe('delivered_unverified');
 
     const before = controlCalls.length;
-    const busy = await service.control(AGENT_B, { action: 'click', snapshotId: b.snapshotId, index: 0, button: 'right' }).catch((e: unknown) => e);
+    const busy = await service.control(AGENT_B, realClick(b.snapshotId)).catch((e: unknown) => e);
     expect(busy).toBeInstanceOf(ComputerError);
     expect((busy as ComputerError).code).toBe('input_busy');
     expect((busy as ComputerError).disposition).toBe('not_delivered');
@@ -461,7 +463,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
     const chord = service.control(AGENT_A, fg(a.snapshotId));
     await settle();
     advance(16_000);
-    const early = await service.control(AGENT_B, { action: 'click', snapshotId: d.snapshotId, index: 0, button: 'right' }).catch((e: unknown) => e);
+    const early = await service.control(AGENT_B, realClick(d.snapshotId)).catch((e: unknown) => e);
     expect((early as ComputerError).code).toBe('input_busy');
     expect((early as ComputerError).disposition).toBe('not_delivered');
     advance(4_000);
@@ -469,11 +471,11 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
     await withinDeadline(chord);
     advance(INPUT_LOCK_IDLE_MS);
     const fresh = await service.getAppState(AGENT_B, { app: 'Paint' });
-    expect((await service.control(AGENT_B, { action: 'click', snapshotId: fresh.snapshotId, index: 0, button: 'right' }).catch((e: unknown) => e) as ComputerError).code).toBe('input_busy');
+    expect((await service.control(AGENT_B, realClick(fresh.snapshotId)).catch((e: unknown) => e) as ComputerError).code).toBe('input_busy');
     advance(1);
-    const late = service.control(AGENT_B, { action: 'click', snapshotId: fresh.snapshotId, index: 0, button: 'right' });
+    const late = service.control(AGENT_B, realClick(fresh.snapshotId));
     await settle();
-    expect(controlCalls.at(-1)?.params.button).toBe('right');
+    expect(controlCalls.at(-1)?.params.button).toBe(realClick('').button);
     done(oldest(pending), 'foreground');
     expect((await withinDeadline(late)).delivery).toBe('foreground');
   });
@@ -502,7 +504,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
     advance(INPUT_LOCK_IDLE_MS + 1);
     const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
     const before = controlCalls.length;
-    const busy = service.control(AGENT_B, { action: 'click', snapshotId: b.snapshotId, index: 0, button: 'right' }).catch((e: unknown) => e);
+    const busy = service.control(AGENT_B, realClick(b.snapshotId)).catch((e: unknown) => e);
     await settle();
     expect(controlCalls.length).toBe(before);
     expect(((await withinDeadline(busy)) as ComputerError).code).toBe('input_busy');
@@ -590,6 +592,8 @@ describe('ComputerService input lanes: accessibility actions on a Windows helper
   // Actions the Windows helper may keep in the background, depending on the target.
   const HELPER_DECIDES: Array<{ name: string; params: (snapshotId: string) => ControlParams }> = [
     { name: 'an index click', params: (snapshotId) => ({ action: 'click', snapshotId, index: 0 }) },
+    { name: 'a right click', params: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'right' }) },
+    { name: 'a double click', params: (snapshotId) => ({ action: 'click', snapshotId, index: 0, clickCount: 2 }) },
     { name: 'setValue', params: (snapshotId) => ({ action: 'setValue', snapshotId, index: 0, value: 'v' }) },
     { name: 'a vertical scroll', params: (snapshotId) => ({ action: 'scroll', snapshotId, index: 0, direction: 'up' }) },
   ];

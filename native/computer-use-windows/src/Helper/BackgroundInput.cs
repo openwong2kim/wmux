@@ -64,7 +64,12 @@ internal static unsafe class BackgroundInput
 
     // MARK: Actions
 
-    /// <summary>A single left click with no modifiers, posted; anything else is refused before posting.</summary>
+    /// <summary>
+    /// A click with no modifiers, posted: a single left click, or a right
+    /// click or a double or triple left click to a Chromium or Electron
+    /// window (Background.ClickNeedsChromium); anything else is refused
+    /// before posting.
+    /// </summary>
     public static BackgroundOutcome Click(ControlTarget target, double x, double y, int button, int count, int modifiers)
     {
         var request = new BackgroundRequest(InputAction.Click, button, count, modifiers);
@@ -74,7 +79,7 @@ internal static unsafe class BackgroundInput
         Target? at = Background.WindowRefusal(window) == BackgroundRefusal.None ? AtPoint(target, x, y, secrecy: false) : null;
         var plan = Background.Plan(window, request, at?.Info);
         return Run(plan, target, (x, y),
-            click: () => Post(at!.Value, Background.Click(at.Value.ClientX, at.Value.ClientY)),
+            click: () => Post(at!.Value, Background.Click(at.Value.ClientX, at.Value.ClientY, button, count)),
             keys: null, readBack: () => false);
     }
 
