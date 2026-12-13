@@ -15,7 +15,7 @@ import Button from '../components/ui/Button';
 import Select from '../components/ui/Select';
 import SegmentedControl from '../components/ui/SegmentedControl';
 import { agentValue, composerKeyAction, customChoiceUsable, initialWorkspace, parseAgentValue, type ComposerChoice } from './composerModel';
-import { customAgentPickerAvailable } from '../../shared/customAgents';
+import { customAgentPickerAvailable, mergeCustomAgentPickers } from '../../shared/customAgents';
 import { customAgentPickerLabel, customAgentPickerReason } from '../components/customAgentPickerCopy';
 
 const CHOICE_KEY = 'wmux.quickLaunch.choice';
@@ -81,7 +81,11 @@ export default function QuickLaunchComposer() {
     }
     applyTheme(next);
     const remembered = loadChoice();
-    setCtx(next);
+    // A custom agent shown before and gone now stays, unavailable, with why.
+    setCtx((prev) => ({
+      ...next,
+      customAgents: mergeCustomAgentPickers(prev?.customAgents ?? [], next.customAgents ?? [], next.customAgentsUnreadable === true),
+    }));
     setWorkspaceId((current) =>
       initialWorkspace(next.workspaces, current ?? remembered.workspaceId, next.activeWorkspaceId),
     );

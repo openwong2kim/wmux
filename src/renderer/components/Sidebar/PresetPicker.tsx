@@ -150,7 +150,12 @@ export default function PresetPicker({ onClose, anchorStyle }: PresetPickerProps
       askApproval: async (s) => window.electronAPI?.fanout?.askCustomAgentApproval?.(s),
       spawn: async (params) => (await handleRpcMethod('fanout.spawnWorkspace', params)) as { workspaceId?: string; error?: string },
     });
-    if (result.ok || result.reason === 'cancelled') return;
+    // Opened from Fleet's "New agent" too: the person lands on the new workspace.
+    if (result.ok) {
+      showWorkspaces(useStore.getState());
+      return;
+    }
+    if (result.reason === 'cancelled') return;
     useStore.getState().pushToast({
       level: 'error',
       message: result.reason === 'no-folder' ? t('customAgentPicker.noFolder') : result.reason === 'unavailable' ? t('customAgentPicker.reasonRemoved') : t('customAgentPicker.failed', { error: result.error ?? '' }),
@@ -440,6 +445,7 @@ export default function PresetPicker({ onClose, anchorStyle }: PresetPickerProps
                 disabled={!available}
                 aria-disabled={!available}
                 title={customAgentPickerReason(t, entry)}
+                aria-label={customAgentPickerLabel(t, entry)}
                 onClick={() => void pickCustomAgent(entry.stem)}
                 data-custom-agent={entry.stem}
                 data-state={entry.state}

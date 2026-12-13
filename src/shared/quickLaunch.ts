@@ -51,6 +51,8 @@ export interface QuickLaunchContext {
   agents: { stem: string; label: string }[];
   /** The operator's custom agents offered in the pickers (main's list). */
   customAgents?: CustomAgentPickerEntry[];
+  /** custom-agents.json could not be read: the entries shown before stay, unavailable. */
+  customAgentsUnreadable?: boolean;
   /** The main window's theme id, so the panel matches it. */
   theme?: string;
   /** Only for the `custom` theme: its colours (CustomThemeColors). */

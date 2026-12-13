@@ -46,4 +46,13 @@ describe('FanOutDialog and custom agents', () => {
     // Not an option of anything the dialog submits.
     expect(container.querySelector('option[value="tern"]')).toBeNull();
   });
+
+  it('a removed entry says why, then the fan-out rule', async () => {
+    await act(async () => {
+      useStore.setState({ customAgentPickers: [{ stem: 'kite', name: 'Kite', state: 'removed' }] });
+    });
+    // The refresh on open keeps Kite (shown before) as removed beside Tern.
+    const kite = container.querySelector('[data-custom-agent="kite"]');
+    expect(kite?.getAttribute('title')).toMatch(/removed in Settings.*preset row only/);
+  });
 });

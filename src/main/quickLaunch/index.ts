@@ -204,6 +204,12 @@ export async function quickLaunchCustomAgent(stem: string): Promise<{ agent: Cus
   return { agent };
 }
 
+/** The custom agents offered in the pickers, and whether the file could be read. */
+function quickLaunchCustomPickers(): Pick<QuickLaunchContext, 'customAgents' | 'customAgentsUnreadable'> {
+  const read = customAgentApprovals()?.pickers() ?? { entries: [], unreadable: false };
+  return { customAgents: read.entries, ...(read.unreadable ? { customAgentsUnreadable: true } : {}) };
+}
+
 export function initQuickLaunch(deps: {
   getMainWindow: GetWindow;
   fanOutService: FanOutService;
@@ -291,7 +297,7 @@ export function initQuickLaunch(deps: {
     return {
       ...context,
       ...quickLaunchAgentOptions(),
-      customAgents: customAgentApprovals()?.pickers().entries ?? [],
+      ...quickLaunchCustomPickers(),
       accelerator: readQuickLaunchConfig().accelerator,
     };
   });

@@ -31,11 +31,11 @@ export async function launchCustomAgentFromPicker(stem: string, deps: CustomAgen
     await refreshCustomAgentPickers().catch(() => undefined);
     return { ok: false, reason: 'unavailable' };
   }
-  if (entry.state === 'ask') {
-    const answer = await deps.askApproval(stem).catch(() => null);
-    await refreshCustomAgentPickers().catch(() => undefined);
-    if (answer !== 'approved') return { ok: false, reason: 'cancelled' };
-  }
+  // Asked every pick: main answers at once for the allowed definition, and
+  // opens its dialog when the definition changed since the list was read.
+  const answer = await deps.askApproval(stem).catch(() => null);
+  if (entry.state === 'ask' || answer !== 'approved') await refreshCustomAgentPickers().catch(() => undefined);
+  if (answer !== 'approved') return { ok: false, reason: 'cancelled' };
   const active = store.workspaces.find((w) => w.id === store.activeWorkspaceId);
   const cwd = active?.metadata?.cwd;
   if (!cwd) return { ok: false, reason: 'no-folder' };

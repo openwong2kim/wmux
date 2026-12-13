@@ -20,6 +20,8 @@ import { ORCH_ROLES, promptFlagForLauncher } from '../../../shared/orchestratorR
 import { promptArgumentPreview } from '../../../shared/promptFileArgument';
 import { useT } from '../../hooks/useT';
 import { useCustomAgentPickers } from '../../hooks/useCustomAgentPickers';
+import { customAgentPickerReason } from '../customAgentPickerCopy';
+import { customAgentPickerAvailable } from '../../../shared/customAgents';
 import { t } from '../../i18n';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
@@ -435,7 +437,11 @@ export default function FanOutDialog({ onClose, workspaceId, align = 'left' }: F
         <div className="mb-2 text-[11px] text-[var(--text-muted)]" data-testid="fanout-custom-agents">
           <span>{t('customAgentPicker.group')}: </span>
           {customPickers.map((entry, i) => (
-            <span key={entry.stem} aria-disabled="true" title={t('customAgentPicker.fanoutDisabled')} data-custom-agent={entry.stem} data-state={entry.state}>
+            <span
+              key={entry.stem}
+              aria-disabled="true"
+              // Removed or unreadable: why, then the fan-out rule.
+              title={customAgentPickerAvailable(entry) ? t('customAgentPicker.fanoutDisabled') : `${customAgentPickerReason(t, entry)}. ${t('customAgentPicker.fanoutDisabled')}`} data-custom-agent={entry.stem} data-state={entry.state}>
               {i > 0 ? ', ' : ''}{entry.name}
             </span>
           ))}

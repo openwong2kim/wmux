@@ -42,7 +42,8 @@ describe('launchCustomAgentFromPicker', () => {
   it('opens a workspace whose launch carries main\'s definition, and types nothing itself', async () => {
     const d = deps();
     expect(await launchCustomAgentFromPicker('tern', d)).toEqual({ ok: true, workspaceId: 'ws-new' });
-    expect(d.askApproval).not.toHaveBeenCalled();
+    // Asked every pick; main answers at once for the allowed definition.
+    expect(d.askApproval).toHaveBeenCalledWith('tern');
     expect(d.spawn).toHaveBeenCalledWith(expect.objectContaining({
       cwd: '/repo',
       initialCommand: 'tern chat',
@@ -62,6 +63,12 @@ describe('launchCustomAgentFromPicker', () => {
     const allowed = deps('approved');
     expect(await launchCustomAgentFromPicker('tern', allowed)).toMatchObject({ ok: true });
     expect(allowed.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('one allowed when the list was read but changed since asks again; a cancel starts nothing', async () => {
+    const changed = deps('needs-approval');
+    expect(await launchCustomAgentFromPicker('tern', changed)).toEqual({ ok: false, reason: 'cancelled' });
+    expect(changed.spawn).not.toHaveBeenCalled();
   });
 
   it('a removed one, or one main no longer lists, starts nothing and asks nothing', async () => {
