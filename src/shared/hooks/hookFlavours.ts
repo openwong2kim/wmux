@@ -32,7 +32,7 @@ import type { AgentSignalKind } from './signal-types';
 
 /** Every flavour the shared bridge serves. A subset of the registry's
  *  `AgentHooksFlavour`, which also names the bespoke bridges. */
-export type CompatHookFlavourId = Extract<AgentHooksFlavour, 'kiro' | 'copilot' | 'gemini' | 'qwen' | 'omp' | 'jcode'>;
+export type CompatHookFlavourId = Extract<AgentHooksFlavour, 'kiro' | 'copilot' | 'gemini' | 'qwen' | 'omp' | 'jcode' | 'grok'>;
 
 /** One dialect event → one wmux signal kind, optionally only when a payload
  *  field equals a value. */
@@ -116,6 +116,22 @@ export type CompatHookInstall =
     readonly marker: string;
   }
   | {
+    /** `owned-groups-file`: like `owned-file`, a file of wmux's own in a
+     *  directory the CLI loads every `*.json` of, but in Claude Code's shape:
+     *  `{"hooks": {"<Event>": [{"hooks": [{"type": "command", "command",
+     *  "timeout"}]}]}}`, the command a shell line (compatHookShellCommand).
+     *  Install is create-or-refresh, uninstall is delete; a file whose every
+     *  command is not the shared bridge for this flavour is foreign and left
+     *  alone. */
+    readonly strategy: 'owned-groups-file';
+    readonly configDir: readonly string[];
+    readonly configDirEnv: string | null;
+    readonly file: readonly string[];
+    readonly register: readonly string[];
+    readonly commandForm: 'shell';
+    readonly timeoutSec: number;
+  }
+  | {
     /** The CLI reads hooks only from the `hooks` key of its user settings
      *  file, so wmux merges one group per event there, each leaf named
      *  `wmux` and running the shared bridge (compatHookInstall.ts). The
@@ -165,6 +181,9 @@ export interface CompatHookFlavour {
   readonly configLocations: readonly string[];
   /** How wmux installs its entry, or null when installation stays manual. */
   readonly install: CompatHookInstall | null;
+  /** Which CLI versions load the installed hooks, said by `setup-hooks
+   *  --status`, when that is worth knowing. */
+  readonly versionNote?: string;
 }
 
 /** Basename of the shared bridge, in the bundle and under ~/.wmux/hooks/. */
@@ -407,6 +426,53 @@ export const COMPAT_HOOK_FLAVOURS: Readonly<Record<CompatHookFlavourId, CompatHo
       entrySource: ['integrations', 'jcode', 'bin', 'wmux-jcode-bridge.mjs'],
       marker: 'wmux-managed: jcode-hooks-bridge',
     },
+  },
+  grok: {
+    id: 'grok',
+    agent: 'grok',
+    docs: [
+      'https://docs.grok.com/build/features/hooks',
+      // xai-org/grok-build at 2bdd1d6: crates/codegen/xai-grok-hooks/src/
+      // event.rs (events, payload), discovery.rs and config.rs (files),
+      // runner/command.rs (how a command runs).
+      'https://github.com/xai-org/grok-build',
+    ],
+    verified: 'docs',
+    // PascalCase keys (the Claude names; Grok's own aliases also load). The
+    // payload is camelCase (`sessionId`, `notificationType`); from 1.0.12 it
+    // also carries Claude's snake_case aliases (`session_id`), so both are read.
+    events: {
+      SessionStart: { kind: 'agent.session_start' },
+      UserPromptSubmit: { kind: 'agent.user_prompt_submit' },
+      Stop: { kind: 'agent.stop' },
+      StopFailure: { kind: 'agent.stop_failure' },
+      // A turn cancelled with Esc (1.0.3 and later). Settles the pane as done.
+      StopCancelled: { kind: 'agent.stop' },
+      // dispatch_permission_prompt_notification (acp_session_impl/updates.rs).
+      Notification: { kind: 'agent.awaiting_input', when: { field: 'notificationType', equals: 'permission_prompt' } },
+      SessionEnd: { kind: 'agent.session_end' },
+    },
+    sessionIdFields: ['session_id', 'sessionId'],
+    cwdFields: ['cwd'],
+    sourceField: 'source',
+    configLocations: [
+      '~/.grok/hooks/*.json (user; $GROK_HOME/hooks when GROK_HOME is set)',
+      '<project>/.grok/hooks/*.json (project; needs /hooks-trust)',
+      '~/.claude/settings.json and ~/.cursor/hooks.json `hooks` (read as well)',
+    ],
+    install: {
+      strategy: 'owned-groups-file',
+      // xai-dirs: `$GROK_HOME` verbatim when non-empty, else ~/.grok.
+      configDir: ['.grok'],
+      configDirEnv: 'GROK_HOME',
+      file: ['hooks', 'wmux.json'],
+      register: ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'StopCancelled', 'Notification', 'SessionEnd'],
+      // A command with a space runs through `sh -c` (Windows: Grok's own
+      // shell pick), so the shell form compatHookShellCommand writes.
+      commandForm: 'shell',
+      timeoutSec: 5,
+    },
+    versionNote: 'hooks load on grok 1.0.0+; an Esc-cancelled turn reports done only on 1.0.3+',
   },
 };
 

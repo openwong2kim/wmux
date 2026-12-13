@@ -52,7 +52,7 @@
  * agent, and its status comes from the screen only. The shared hook path
  * (`src/shared/hooks/hookFlavours.ts`, #1904 item 2) serves a subset of these.
  */
-export type AgentHooksFlavour = 'claude' | 'openclaude' | 'codex' | 'opencode' | 'kiro' | 'gemini' | 'copilot' | 'qwen' | 'omp' | 'jcode';
+export type AgentHooksFlavour = 'claude' | 'openclaude' | 'codex' | 'opencode' | 'kiro' | 'gemini' | 'copilot' | 'qwen' | 'omp' | 'jcode' | 'grok';
 
 /**
  * The family of terminal dialogs an agent draws: Claude Code's permission
@@ -554,6 +554,7 @@ export const AGENT_IDENTITIES = [
     // approves all. `default` asks.
     askMode: { flags: '--permission-mode default', replaces: { flags: ['--permission-mode'], switches: ['--always-approve'] } },
     detect: 'screen',
+    hooks: 'grok',
     setup: {
       binary: 'grok',
       // Both installers put it in ~/.grok/bin (install.sh BIN_DIR; the

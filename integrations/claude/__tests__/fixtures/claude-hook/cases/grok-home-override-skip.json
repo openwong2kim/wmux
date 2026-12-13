@@ -1,0 +1,44 @@
+{
+  "description": "With GROK_HOME set, wmux's Grok hook file is looked for under it.",
+  "files": {
+    "elsewhere/grok/hooks/wmux.json": "{}\n"
+  },
+  "env": {
+    "WMUX_PTY_ID": "pty-1",
+    "GROK_HOOK_EVENT": "Stop",
+    "GROK_HOME": "<home>/elsewhere/grok"
+  },
+  "endpoints": {
+    "daemon": {
+      "mode": "reply",
+      "lines": [
+        {
+          "id": "$ID",
+          "ok": true,
+          "result": {
+            "ok": true
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "Stop"
+      ],
+      "stdin": "{\"session_id\":\"s1\",\"cwd\":\"/work/repo\"}"
+    }
+  ],
+  "expect": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "",
+        "log": [],
+        "requests": {}
+      }
+    ]
+  }
+}

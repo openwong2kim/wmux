@@ -389,6 +389,20 @@ fn str_is(payload: Option<&Json>, key: &str, value: &str) -> bool {
     str_prop(payload, key).is_some_and(|s| *s == js(value))
 }
 
+/// grokRunsWmuxHooks: a run Grok started (GROK_HOOK_EVENT) while wmux's own
+/// Grok hook file ($GROK_HOME, else <home>/.grok, then hooks/wmux.json)
+/// exists. That file reports the pane, so this run does nothing at all.
+fn grok_runs_wmux_hooks() -> bool {
+    if env_set("GROK_HOOK_EVENT").is_none() {
+        return false;
+    }
+    let grok_home = paths::env("GROK_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(&paths::home_dir()).join(".grok"));
+    grok_home.join("hooks").join("wmux.json").exists()
+}
+
 /// `process.env.X` when set and not empty.
 fn env_set(name: &str) -> Option<JsStr> {
     paths::env_js(name).filter(|v| !v.is_empty())
@@ -465,6 +479,9 @@ fn hand_over(
         }
     }
 
+    if grok_runs_wmux_hooks() {
+        return None;
+    }
     let hook = event.map(|e| js::lossy(e)).unwrap_or_default();
     let Some(kind) = kind_of(&hook) else {
         let argv = argv.iter().map(|a| Json::Str(a.clone())).collect();

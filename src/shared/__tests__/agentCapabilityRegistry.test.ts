@@ -63,7 +63,7 @@ describe('agent registry rows', () => {
   it('declares the hook dialects agreed with the shared hook path', () => {
     expect(Object.fromEntries(AGENTS.map((s) => [s, agentHooksFlavour(s)]))).toEqual({
       claude: 'claude', codex: 'codex', gemini: 'gemini', aider: undefined, opencode: 'opencode',
-      copilot: 'copilot', openclaude: 'openclaude', kiro: 'kiro', grok: undefined, agy: undefined,
+      copilot: 'copilot', openclaude: 'openclaude', kiro: 'kiro', grok: 'grok', agy: undefined,
     });
   });
 });

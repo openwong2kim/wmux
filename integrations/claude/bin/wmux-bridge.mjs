@@ -1177,10 +1177,24 @@ const GATE_PERMISSION_TIMEOUT_MS = 130_000;
 
 // ----- Main ---------------------------------------------------------------
 
+/**
+ * Grok also runs the hooks in Claude Code's settings files, and every hook it
+ * runs has GROK_HOOK_EVENT set. When `wmux setup-hooks --agent grok` has
+ * written Grok's own file ($GROK_HOME, else ~/.grok, then hooks/wmux.json),
+ * that file reports the pane, so this bridge does nothing at all for Grok:
+ * no signal, no gate, no output. Without it, the run goes on as before.
+ */
+function grokRunsWmuxHooks() {
+  if (!process.env.GROK_HOOK_EVENT) return false;
+  const grokHome = process.env.GROK_HOME || join(getHomeDir(), '.grok');
+  return existsSync(join(grokHome, 'hooks', 'wmux.json'));
+}
+
 async function main() {
   // The run's first moment: an Interrupt's envelope carries it as the
   // interrupt's time (see `ts` below).
   const startedAt = Date.now();
+  if (grokRunsWmuxHooks()) return; // exit 0, nothing written
   const hookName = process.argv[2];
   // Second argv token. `--gate` is the orchestrator Stop hook (exit-2-on-block);
   // `--permission-gate` is the PreToolUse permission gate (JSON permissionDecision).

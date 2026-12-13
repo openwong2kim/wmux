@@ -1,0 +1,73 @@
+{
+  "description": "A run Grok started (GROK_HOOK_EVENT) while wmux's own ~/.grok/hooks/wmux.json exists does nothing: no signal, no gate, no stdin read, no log.",
+  "files": {
+    ".grok/hooks/wmux.json": "{}\n"
+  },
+  "env": {
+    "WMUX_PTY_ID": "pty-1",
+    "GROK_HOOK_EVENT": "Stop",
+    "CLAUDE_CODE_ENTRYPOINT": "cli"
+  },
+  "endpoints": {
+    "daemon": {
+      "mode": "reply",
+      "lines": [
+        {
+          "id": "$ID",
+          "ok": true,
+          "result": {
+            "ok": true
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "Stop"
+      ],
+      "stdin": "{\"session_id\":\"s1\",\"cwd\":\"/work/repo\"}"
+    },
+    {
+      "argv": [
+        "UserPromptSubmit"
+      ],
+      "stdin": "{\"session_id\":\"s1\",\"cwd\":\"/work/repo\",\"prompt\":\"hi\"}"
+    },
+    {
+      "argv": [
+        "PreToolUse",
+        "--permission-gate"
+      ],
+      "stdin": {
+        "hold": true
+      }
+    }
+  ],
+  "expect": {
+    "steps": [
+      {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "",
+        "log": [],
+        "requests": {}
+      },
+      {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "",
+        "log": [],
+        "requests": {}
+      },
+      {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": "",
+        "log": [],
+        "requests": {}
+      }
+    ]
+  }
+}
