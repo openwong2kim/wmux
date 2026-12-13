@@ -201,6 +201,16 @@ describe('custom agent approvals', () => {
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: true });
   });
 
+  it('a file already unreadable at startup still refuses the agents its last save listed', async () => {
+    expect(await saveCustomAgents([tern], new Map(), dir)).toMatchObject({ ok: true });
+    expect(await saveCustomAgents([tern, { name: 'Gull', command: 'gull' }], new Map(), dir)).toMatchObject({ ok: true });
+    fs.writeFileSync(getCustomAgentsPath(dir), '{ not json');
+    make(true).approvals.states();
+    // In the backup (the list before the last save), never allowed.
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false });
+    expect(customAgentLaunchCheck('claude')).toEqual({ ok: true });
+  });
+
   it('an unreadable file refuses an agent listed before it broke, allowed or not', async () => {
     writeFile([tern, { name: 'Gull', command: 'gull' }]);
     // Boot reads the list once (initCustomAgentApprovals).

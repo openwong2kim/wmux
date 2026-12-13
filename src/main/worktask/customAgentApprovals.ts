@@ -29,11 +29,12 @@ import {
   customAgentLaunchLine,
   customAgentStem,
   findCustomAgent,
+  normalizeCustomAgentsReport,
   type CustomAgent,
   type CustomAgentExtension,
 } from '../../shared/customAgents';
 import type { SecretCrypto } from '../factory/secretStore';
-import { loadCustomAgentsReport } from './customAgents';
+import { getCustomAgentsPath, loadCustomAgentsReport } from './customAgents';
 
 export const CUSTOM_AGENT_APPROVALS_FILE = 'custom-agent-approvals.sealed';
 
@@ -179,7 +180,12 @@ export class CustomAgentApprovals {
   private report(): ReturnType<typeof loadCustomAgentsReport> {
     const report = loadCustomAgentsReport(this.deps.dir);
     // An unreadable or missing file lists nothing: that is not a deletion.
-    if (report.unreadable || report.absent) return report;
+    if (report.unreadable || report.absent) {
+      // Nothing read yet this session: the stems the last save replaced (its
+      // backup) still name custom agents.
+      if (this.lastListed.size === 0) this.lastListed = backupStems(this.deps.dir);
+      return report;
+    }
     const listed = new Set(report.agents.map((a) => customAgentStem(a)));
     this.lastListed = listed;
     let changed = false;
@@ -242,6 +248,17 @@ export class CustomAgentApprovals {
     const agent = findCustomAgent(stem.toLowerCase(), report.agents);
     if (!agent) return null;
     return this.request(agent, report.extensions?.[customAgentStem(agent)]);
+  }
+}
+
+/** The stems in the backup a save leaves (`custom-agents.json.bak`); none when it cannot be read. */
+function backupStems(dir: string): Set<string> {
+  try {
+    const text = fs.readFileSync(`${getCustomAgentsPath(dir)}.bak`, 'utf8');
+    const raw = JSON.parse(text) as { agents?: unknown };
+    return new Set(normalizeCustomAgentsReport(raw?.agents).agents.map((a) => customAgentStem(a)));
+  } catch {
+    return new Set();
   }
 }
 
