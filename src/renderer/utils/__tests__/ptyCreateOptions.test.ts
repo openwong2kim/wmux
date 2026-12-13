@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { wslShareToLinux } from '../../../shared/wslPaths';
-import { resolveRespawnCwd, resolveStartupCwd, shouldHealSurfaceCwd, withDefaultShell, withWorkspaceProfile, withRoleBinding } from '../ptyCreateOptions';
+import { resolveRespawnCwd, resolveStartupCwd, shouldHealSurfaceCwd, withDefaultShell, withWorkspaceProfile, withRoleBinding, type PtyCreateOptions } from '../ptyCreateOptions';
 
 describe('withRoleBinding (D2)', () => {
   const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -86,11 +86,11 @@ describe('withRoleBinding (D2)', () => {
 describe('withRoleBinding and custom agents', () => {
   it('a line built for a custom agent carries the definition it was built from', () => {
     const tern = { name: 'Tern', command: 'tern', args: 'chat', modelFlag: '--model' };
-    const out = withRoleBinding({ initialCommand: 'tern chat' }, { agent: 'tern', model: 'm1' }, 'Builder', undefined, [tern]);
+    const out = withRoleBinding<PtyCreateOptions>({ initialCommand: 'tern chat' }, { agent: 'tern', model: 'm1' }, 'Builder', undefined, [tern]);
     expect(out.initialCommand).toBe('tern chat --model m1');
     expect(out.customAgent).toEqual(tern);
     // A registry agent's line carries none.
-    expect(withRoleBinding({ initialCommand: 'claude' }, { agent: 'claude', model: 'opus' }, 'Builder', undefined, [tern]).customAgent).toBeUndefined();
+    expect(withRoleBinding<PtyCreateOptions>({ initialCommand: 'claude' }, { agent: 'claude', model: 'opus' }, 'Builder', undefined, [tern]).customAgent).toBeUndefined();
   });
 });
 
