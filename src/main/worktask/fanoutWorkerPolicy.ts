@@ -273,13 +273,11 @@ export function loadFanoutDepth(dir?: string): number {
 }
 
 /**
- * The depth a fan-out task on this PC is held to: 1 for now, whatever the
- * setting says, until its tasks can fan out end to end (#3021: lineage, reply
- * routing, the parent's branch). Only the fan-out check reads it; remote
- * starts and Settings keep reading the setting itself (loadFanoutDepth).
+ * The depth a fan-out task on this PC is held to: the owner's setting
+ * (#3021). The fan-out checks read it through here, so a test can hold it.
  */
 export function effectiveFanoutDepth(): number {
-  return 1;
+  return loadFanoutDepth();
 }
 
 /**

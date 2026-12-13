@@ -1584,18 +1584,20 @@ describe('task.fanout.start — depth-1', () => {
     expect(err.message).toMatch(/2 levels deep .*may go 2 levels deep \(Settings › Roles & fan-out\)/);
   });
 
-  it('a fan-out task stays at one level whatever the depth setting says, for now', async () => {
+  it('the depth setting governs a fan-out task\'s own fan-out', async () => {
     await setFanoutDepth(3);
     const g = guardsIn(tmp());
     g.markTask(CALLER_WS, 'ws-brain');
     const h = setup({ guards: g });
-    const err = errorOf(await h.call(goodParams({ idempotencyKey: 'clamped' })));
+    expect(await h.call(goodParams({ idempotencyKey: 'at-3' }))).toMatchObject({ ok: true, status: 'accepted' });
+    await setFanoutDepth(1);
+    const g1 = guardsIn(tmp());
+    g1.markTask(CALLER_WS, 'ws-brain');
+    const h1 = setup({ guards: g1 });
+    const err = errorOf(await h1.call(goodParams({ idempotencyKey: 'at-1' })));
     expect(err.code).toBe('NOT_AUTHORIZED');
     expect(err.message).toMatch(/one level deep/);
-    expect(h.start).not.toHaveBeenCalled();
-    // A workspace no task started still fans out.
-    const free = setup({ guards: guardsIn(tmp()) });
-    expect(await free.call(goodParams({ idempotencyKey: 'root' }))).toMatchObject({ ok: true, status: 'accepted' });
+    expect(h1.start).not.toHaveBeenCalled();
   });
 
   it('a fan-out started while depth 2 was allowed is still polled and cancelled after the setting drops to 1; a new one is refused', async () => {
@@ -1690,6 +1692,47 @@ describe('task.fanout.start — nested fan-out lineage (only above depth 1)', ()
     const booked = g.reservedTasks();
     expect(booked).toHaveLength(2);
     expect(booked.every((u) => u.root === 'ws-root')).toBe(true);
+  });
+
+  it('a nested start with a live cap set asks only when the approval switch is on', async () => {
+    const capGuards = () => new FanOutGuards({ dir: capped(tmp()), ledgerTaskOwner: () => null, depthSetting: () => 3, countLiveTasks: () => 0 });
+    const off = capGuards();
+    off.markTask(CALLER_WS, 'ws-root');
+    const quiet = setup({ guards: off, fanoutDepth: () => 3, requireApproval: false, approval: 'hang' });
+    expect(await quiet.call(goodParams({ idempotencyKey: 'cap-off' }))).toMatchObject({ ok: true, status: 'accepted' });
+    await quiet.flush();
+    expect(quiet.requireApprovalSent()).toBe(false);
+    const on = capGuards();
+    on.markTask(CALLER_WS, 'ws-root');
+    const asks = setup({ guards: on, fanoutDepth: () => 3, requireApproval: true, approval: 'hang' });
+    expect(await asks.call(goodParams({ idempotencyKey: 'cap-on' }))).toMatchObject({ ok: true, status: 'accepted' });
+    await asks.flush();
+    expect(asks.requireApprovalSent()).toBe(true);
+  });
+
+  it('an unanswered nested prompt times out to denied and frees its booking', async () => {
+    const g = treeGuards(3);
+    g.markTask(CALLER_WS, 'ws-root');
+    const h = setup({ guards: g, fanoutDepth: () => 3, requireApproval: false, approval: { approved: false, outcome: 'timeout' } });
+    await h.call(goodParams({ idempotencyKey: 'nested-timeout' }));
+    await h.flush();
+    expect(await h.call(goodParams({ idempotencyKey: 'nested-timeout' }))).toMatchObject({ status: 'denied', reason: 'timeout' });
+    expect(h.start).not.toHaveBeenCalled();
+    expect(g.reservedTasks()).toEqual([]);
+  });
+
+  it('after a main restart, a running tree is still held to the depth it recorded', async () => {
+    const dir = tmp();
+    const before = new FanOutGuards({ dir, ledgerTaskOwner: () => null, depthSetting: () => 2, countLiveTasks: () => 0 });
+    before.markTask('ws-brain', 'ws-root');
+    before.markTask(CALLER_WS, 'ws-brain');
+    // A new process reads the same store, with the setting raised meanwhile.
+    const after = new FanOutGuards({ dir, ledgerTaskOwner: () => null, depthSetting: () => 3, countLiveTasks: () => 0 });
+    const h = setup({ guards: after, fanoutDepth: () => 3 });
+    const err = errorOf(await h.call(goodParams({ idempotencyKey: 'restart' })));
+    expect(err.code).toBe('NOT_AUTHORIZED');
+    expect(err.message).toMatch(/may go 2 levels deep/);
+    expect(h.start).not.toHaveBeenCalled();
   });
 
   it('the tree budget refuses a nested start past 16 tasks with no caps set, and never a root start', async () => {
