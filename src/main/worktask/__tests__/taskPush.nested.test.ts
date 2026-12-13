@@ -85,12 +85,32 @@ describe('task.push — depth 1 unchanged (#3021 PR2)', () => {
     expect(h.push).toHaveBeenCalledTimes(1);
   });
 
-  it('at today\'s settings even a task two levels down pushes, and the lineage store is never read', async () => {
-    const guards = guardsFor(DEPTH_2);
-    const h = setup({ guards, dispatchDepth: 2 });
+  it('at today\'s settings a task one level down pushes, and the lineage store is never read', async () => {
+    const guards = guardsFor({ 'ws-task': 'ws-root' });
+    const h = setup({ nested: false, guards, dispatchDepth: 1 });
     expect(await h.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: true, branch: 'wtask/one' });
     expect(h.push).toHaveBeenCalledTimes(1);
     expect(guards.fanoutOwnerOf).not.toHaveBeenCalled();
     expect(guards.lineageFieldsOf).not.toHaveBeenCalled();
+  });
+});
+
+describe('task.push — the level its row records always counts (#3021)', () => {
+  it('a row recording level 2 is refused while no nested stamp is left, without reading the lineage', async () => {
+    const guards = guardsFor({});
+    const h = setup({ nested: false, guards, dispatchDepth: 2 });
+    expect(await h.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: false, error: { code: 'FAILED_PRECONDITION', message: expect.stringMatching(/2 levels down/) } });
+    expect(h.push).not.toHaveBeenCalled();
+    expect(guards.fanoutOwnerOf).not.toHaveBeenCalled();
+  });
+
+  it('a row recording level 2 is refused while the lineage store cannot be read', async () => {
+    const guards = guardsFor(DEPTH_2);
+    guards.fanoutOwnerOf.mockImplementation(() => {
+      throw new Error('torn');
+    });
+    const h = setup({ nested: false, guards, dispatchDepth: 2 });
+    expect(await h.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/2 levels down/) } });
+    expect(h.push).not.toHaveBeenCalled();
   });
 });

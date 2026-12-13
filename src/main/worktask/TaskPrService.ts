@@ -52,20 +52,31 @@ import type { SecretFinding } from '../../shared/secretGuard';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getFanOutGuards, nestingInEffect, taskLevelOf } from './fanoutGuards';
 
-/** The hosted check: a task two or more levels down its fan-out tree. */
-function hostedNestedRefusal(taskId: string): string | null {
-  if (!nestingInEffect()) return null;
-  const row = getTaskLedger().get(taskId);
+/** Why `row` may not publish: a task two or more levels down its fan-out tree. */
+export function nestedRefusalOf(
+  row: { taskWorkspaceId: string; dispatch?: { depth?: number } } | null | undefined,
+  nested: () => boolean = () => nestingInEffect(),
+  levelOf: (r: { taskWorkspaceId: string; dispatch?: { depth?: number } }) => number = (r) => taskLevelOf(r, getFanOutGuards()),
+): string | null {
   if (!row) return null;
-  let level: number;
-  try {
-    level = taskLevelOf(row, getFanOutGuards());
-  } catch (err) {
-    return `The fan-out records could not be read, so it is not known whether this task's work goes through the task that started it (${(err as Error).message}).`;
+  // The level the ledger row records always counts; the lineage is read
+  // while tasks may nest or a nested task is still recorded.
+  let level = row.dispatch?.depth ?? 0;
+  if (level < 2 && nested()) {
+    try {
+      level = levelOf(row);
+    } catch (err) {
+      return `The fan-out records could not be read, so it is not known whether this task's work goes through the task that started it (${(err as Error).message}).`;
+    }
   }
   return level >= 2
     ? `This task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through that task: adopt it there instead of opening a pull request from it.`
     : null;
+}
+
+/** The hosted check, by task id. */
+function hostedNestedRefusal(taskId: string): string | null {
+  return nestedRefusalOf(getTaskLedger().get(taskId));
 }
 
 const GH_TIMEOUT_MS = 20_000;

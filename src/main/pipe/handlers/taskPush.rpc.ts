@@ -201,13 +201,16 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
     if (!r.ok) return r;
     // A task two or more levels down hands its work to its parent, which
     // adopts it; only a task of a human-owned workspace publishes its branch
-    // (#3021). Read while tasks may nest or a nested task is still recorded.
-    if ((deps.nestedTasks ?? (() => nestingInEffect()))()) {
-      let level: number;
-      try {
-        level = taskLevelOf(r.row, deps.guards ?? getFanOutGuards());
-      } catch (err) {
-        return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
+    // (#3021). The level its ledger row records always counts; the lineage
+    // is read while tasks may nest or a nested task is still recorded.
+    {
+      let level = r.row.dispatch?.depth ?? 0;
+      if (level < 2 && (deps.nestedTasks ?? (() => nestingInEffect()))()) {
+        try {
+          level = taskLevelOf(r.row, deps.guards ?? getFanOutGuards());
+        } catch (err) {
+          return deny('FAILED_PRECONDITION', `task.push: the fan-out lineage store could not be read, so it is not known whether this task's work goes through a parent task (${(err as Error).message})`);
+        }
       }
       if (level >= 2) {
         return deny('FAILED_PRECONDITION', `task.push: this task was started by another task (${level} levels down its fan-out tree), so its work reaches the repository through its parent: record your result with ledger_update and let the parent adopt it`);

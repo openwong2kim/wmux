@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TaskPrService, type PrExec, type CreatePrInput } from '../TaskPrService';
+import { TaskPrService, nestedRefusalOf, type PrExec, type CreatePrInput } from '../TaskPrService';
 import { execWithInput } from '../../github/execWithInput';
 import { spawnGitLines, type GitLines } from '../../git/secretScan';
 import { GlabPrService } from '../../github/GlabPrService';
@@ -110,6 +110,26 @@ describe('a task another task started (#3021)', () => {
     if (!res.ok) expect(res.error).toMatch(/started by another task/);
     expect(calls.length).toBe(0);
     expect(daemonCalls.length).toBe(0);
+  });
+});
+
+describe('nestedRefusalOf — the level a row records always counts (#3021)', () => {
+  const lineageThrows = () => {
+    throw new Error('torn');
+  };
+  it('refuses a row recording level 2 without reading the lineage, whatever the setting', () => {
+    const levelOf = vi.fn(lineageThrows);
+    expect(nestedRefusalOf({ taskWorkspaceId: 'ws-t', dispatch: { depth: 2 } }, () => false, levelOf)).toMatch(/2 levels down/);
+    expect(nestedRefusalOf({ taskWorkspaceId: 'ws-t', dispatch: { depth: 2 } }, () => true, levelOf)).toMatch(/2 levels down/);
+    expect(levelOf).not.toHaveBeenCalled();
+  });
+  it('reads the lineage for a row recording level 1 only while nesting is in effect', () => {
+    const levelOf = vi.fn(() => 2);
+    expect(nestedRefusalOf({ taskWorkspaceId: 'ws-t', dispatch: { depth: 1 } }, () => false, levelOf)).toBeNull();
+    expect(levelOf).not.toHaveBeenCalled();
+    expect(nestedRefusalOf({ taskWorkspaceId: 'ws-t' }, () => true, levelOf)).toMatch(/2 levels down/);
+    expect(nestedRefusalOf({ taskWorkspaceId: 'ws-t' }, () => true, lineageThrows)).toMatch(/could not be read/);
+    expect(nestedRefusalOf(undefined, () => true, levelOf)).toBeNull();
   });
 });
 
