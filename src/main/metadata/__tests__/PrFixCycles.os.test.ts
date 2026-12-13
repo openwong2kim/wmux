@@ -68,16 +68,47 @@ describe('PrFixCycles', () => {
   it('green, merged or closed resets the count, also after a reload', () => {
     for (const reading of [pr({ checks: 'passing' }), pr({ state: 'merged' }), pr({ state: 'closed' })]) {
       const file = tmpFile();
-      const one = make({ cap: 2, file }).cycles;
+      const one = make({ cap: 3, file }).cycles;
       one.decide(URL, 7, 'a');
       one.decide(URL, 7, 'b');
       one.flush();
-      const two = make({ cap: 2, file }).cycles;
+      const two = make({ cap: 3, file }).cycles;
       two.observe('pty-1', reading);
       expect(two.state(URL)).toBeUndefined();
       two.flush();
-      expect(make({ cap: 2, file }).cycles.state(URL)).toBeUndefined();
+      expect(make({ cap: 3, file }).cycles.state(URL)).toBeUndefined();
     }
+  });
+
+  it('a paused PR that merges or closes stays listed until resumed or dismissed; green ends it', () => {
+    for (const reading of [pr({ state: 'merged' }), pr({ state: 'closed' })]) {
+      const { cycles } = make({ cap: 1 });
+      cycles.decide(URL, 7, 'a');
+      cycles.observe('pty-1', reading);
+      expect(cycles.paused()).toHaveLength(1);
+    }
+    const { cycles } = make({ cap: 1 });
+    cycles.decide(URL, 7, 'a');
+    cycles.observe('pty-1', pr({ checks: 'passing' }));
+    expect(cycles.paused()).toEqual([]);
+  });
+
+  it('a head nudged before the pause stays quiet when read red again (a force-push back to it)', () => {
+    const { cycles } = make({ cap: 2 });
+    expect(cycles.decide(URL, 7, 'a').verdict).toBe('nudge');
+    expect(cycles.decide(URL, 7, 'b').verdict).toBe('escalate');
+    expect(cycles.decide(URL, 7, 'a')).toEqual({ verdict: 'quiet', fresh: false });
+  });
+
+  it('a failed write stays dirty and is tried again', () => {
+    const write = vi.fn().mockImplementationOnce(() => { throw new Error('EIO'); });
+    const cycles = new PrFixCycles({ file: '/nonexistent/pr-fix-cycles.json', cap: () => 3, enabled: () => true, write });
+    cycles.decide(URL, 7, 'a');
+    cycles.flush();
+    cycles.flush();
+    expect(write).toHaveBeenCalledTimes(2);
+    cycles.flush();
+    expect(write).toHaveBeenCalledTimes(2);
   });
 
   it('a pending reading (a new push) or a failed lookup changes nothing', () => {

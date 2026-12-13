@@ -130,7 +130,8 @@ export class PrFixCycles {
     if (!this.opts.enabled() || cap === 0 || !headSha) return { verdict: 'nudge', fresh: true };
     let entry = this.prs.get(url);
     const saved = entry?.verdicts[headSha];
-    if (saved) return { verdict: saved, fresh: false };
+    // A head nudged before the pause (a force-push back to it) stays quiet now.
+    if (saved) return { verdict: saved === 'nudge' && entry?.paused && cap > 0 ? 'quiet' : saved, fresh: false };
     if (!entry) {
       entry = { prNumber, cycles: 0, verdicts: {}, paused: false, headSha, failing: [], updatedAt: this.now() };
       this.prs.set(url, entry);
@@ -156,12 +157,15 @@ export class PrFixCycles {
     return { verdict, fresh: true };
   }
 
-  /** Any poll reading of a pane's PR: green, merged or closed resets its count. */
+  /** Any poll reading of a pane's PR: green, merged or closed resets its count.
+   *  A paused PR that merges or closes stays paused, listed until you resume
+   *  or dismiss it; green ends it, since its checks no longer fail. */
   observe(_ptyId: string, pr: PrStatus | null): void {
     if (!pr || !this.opts.enabled()) return;
     if (pr.checks !== 'passing' && pr.state !== 'merged' && pr.state !== 'closed') return;
     const entry = this.prs.get(pr.url);
     if (!entry) return;
+    if (entry.paused && pr.checks !== 'passing') return;
     this.prs.delete(pr.url);
     this.save();
     if (entry.paused) this.opts.changed?.();
@@ -220,12 +224,13 @@ export class PrFixCycles {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     if (!this.opts.file || !this.dirty) return;
-    this.dirty = false;
     const prs: Record<string, Entry> = {};
     for (const [url, e] of this.prs) prs[url] = e;
     const body: FileShape = { version: 1, prs };
     try {
       (this.opts.write ?? writeFileAtomic)(this.opts.file, `${JSON.stringify(body)}\n`);
+      // Only a write that landed is clean: a failed one is tried again.
+      this.dirty = false;
     } catch (err) {
       this.opts.log?.(`[pr-fix-cycles] save failed: ${err instanceof Error ? err.message : String(err)}`);
     }

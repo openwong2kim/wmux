@@ -101,6 +101,21 @@ describe('the fix-cycle cap in the failing sink', () => {
     expect(ownerEvent).toHaveBeenCalledTimes(2);
   });
 
+  it('a router reply that lands after a re-registration touches neither store nor nudges', () => {
+    const stale = routers[0].failing;
+    dispose();
+    dispose = registerMetadataHandlers(mgr, () => win, { localPtyOwnership: false });
+    vi.clearAllMocks();
+    stale(red('a'));
+    stale(red('b'));
+    expect(prCiEmits()).toBe(0);
+    expect(ownerEvent).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    // The live registration still counts from zero: its first red head nudges.
+    routers[routers.length - 1].failing(red('a'));
+    expect(ownerEvent).toHaveBeenCalledTimes(1);
+  });
+
   it('Dismiss starts the count over without a nudge', async () => {
     const failing = routers[0].failing;
     failing(red('a'));

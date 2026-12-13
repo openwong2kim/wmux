@@ -874,7 +874,9 @@ export default function NotificationPanel() {
         };
       } else if (e.source === 'ci') {
         const ci = e.ci;
-        const ws = workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId));
+        // A paused PR no pane shows has no pty; an empty id would match any
+        // browser or board surface.
+        const ws = ci.ptyId ? workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId)) : undefined;
         // Check names come from the repository's workflows: one plain line.
         const checks = ci.failing.length > 0 ? ` · ${untrustedLine(ci.failing.join(', '))}` : '';
         const paused = ci.nudgesPaused ? ` · ${t('inbox.ci.paused', { count: ci.cycles ?? 0 })}` : '';
@@ -963,6 +965,21 @@ export default function NotificationPanel() {
       (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
     });
   }, [snoozingKey, listed, selection, inbox, orderedKeys]);
+  // Resume nudges or Dismiss removes the button that had focus: once the list
+  // shows the result, focus goes to the row (if it stays), the next row, or Close.
+  const ciFocusRef = useRef<{ key: string; next?: string } | null>(null);
+  useEffect(() => {
+    const pending = ciFocusRef.current;
+    if (!pending) return;
+    const item = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-inbox-key]') ?? [])].find((el) => el.dataset.inboxKey === pending.key);
+    if (item?.querySelector('[data-inbox-ci-resume]')) return;
+    ciFocusRef.current = null;
+    requestAnimationFrame(() => {
+      const row = (item ? rowFocusTarget(listRef.current, pending.key) : null)
+        ?? (pending.next ? rowFocusTarget(listRef.current, pending.next) : null);
+      (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
+    });
+  }, [listed]);
   const dropPicks = useCallback((): boolean => {
     if (selection.keys().size === 0) return false;
     selection.clear();
@@ -1264,8 +1281,13 @@ export default function NotificationPanel() {
       onCiAction={(entry, action) => {
         if (entry.source !== 'ci') return;
         if (action === 'pr') { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }
-        if (action === 'resume') { void window.electronAPI?.metadata?.prCiTodoResume?.(entry.ci.url); return; }
-        if (action === 'dismiss') { void window.electronAPI?.metadata?.prCiTodoDismiss?.(entry.ci.url); return; }
+        if (action === 'resume' || action === 'dismiss') {
+          const at = orderedKeys.indexOf(entry.key);
+          ciFocusRef.current = { key: entry.key, next: at < 0 ? undefined : orderedKeys[at + 1] ?? orderedKeys[at - 1] };
+          const api = window.electronAPI?.metadata;
+          void (action === 'resume' ? api?.prCiTodoResume?.(entry.ci.url) : api?.prCiTodoDismiss?.(entry.ci.url));
+          return;
+        }
         handleEntryOpen(entry);
       }}
       inboxDisplay={inboxDisplay}

@@ -127,6 +127,30 @@ describe('a failing required check in the Inbox', () => {
       expect(openExternal).toHaveBeenCalledWith(URL_A);
     });
 
+    it('with no pane, names no workspace, even one with a browser surface (an empty pty id)', async () => {
+      const browserWs = {
+        id: 'ws-2', name: 'Docs', activePaneId: 'pane-2',
+        rootPane: { type: 'leaf', id: 'pane-2', activeSurfaceId: 'surf-2', surfaces: [{ id: 'surf-2', ptyId: '', title: 'web', shell: '', cwd: '' }] },
+      } as unknown as Workspace;
+      useStore.setState((s) => { s.workspaces = [browserWs, workspace]; });
+      await showPaused({ ptyId: '' });
+      expect(item()?.querySelector('[data-inbox-row]')?.textContent).toContain('pane · CI failing');
+      expect(item()?.querySelector('[data-inbox-row]')?.textContent).not.toContain('Docs');
+    });
+
+    it('Dismiss: once the row leaves, focus goes to Close (no other row), not the page', async () => {
+      await showPaused();
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-dismiss]')?.focus(); });
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-dismiss]')?.click(); });
+      todos = [];
+      await act(async () => { changed?.(); });
+      await settle();
+      await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(undefined))); });
+      expect(item()).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.closest('[data-inbox-key]')).toBeNull();
+    });
+
     it('a to-do under the cap has neither button', () => {
       expect(item()?.querySelector('[data-inbox-ci-resume]')).toBeNull();
       expect(item()?.querySelector('[data-inbox-ci-dismiss]')).toBeNull();

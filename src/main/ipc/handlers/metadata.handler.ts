@@ -510,6 +510,9 @@ export function registerMetadataHandlers(
   prCiRouter = new PrCiRouter(
     resolvePtyWorkspace,
     (e) => {
+      // A reply that lands after this registration was torn down (a daemon
+      // reconnect registers again) must not count into, or write, the store.
+      if (prFixCycles !== fixCycles) return;
       lastCiFailed.set(e.url, e);
       if (lastCiFailed.size > 200) lastCiFailed.delete(lastCiFailed.keys().next().value as string);
       routeCiFailing(fixCycles, e, {

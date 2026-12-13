@@ -45,7 +45,7 @@ export class PrCiRouter {
    *  The PR number is part of the edge (CodeRabbit, PR #496): a pane that jumps
    *  straight from failing PR A to failing PR B is a NEW red PR and must fire,
    *  even though the checks state never left 'failing'. */
-  private last = new Map<string, { checks: Checks; prNumber: number | null }>();
+  private last = new Map<string, { checks: Checks; prNumber: number | null; headSha?: string }>();
   private transitions = 0;
 
   constructor(
@@ -73,8 +73,12 @@ export class PrCiRouter {
     const prev = prevEntry?.checks ?? 'none';
     // Write the new state FIRST (sync) so a concurrent/next tick sees 'failing'
     // and does not re-fire while the async resolve below is in flight.
-    this.last.set(ptyId, { checks: next, prNumber: nextNumber });
+    this.last.set(ptyId, { checks: next, prNumber: nextNumber, ...(pr?.headSha ? { headSha: pr.headSha } : {}) });
     const samePr = prevEntry !== undefined && prevEntry.prNumber === nextNumber;
+    // A push that fails again can be read red-to-red when the pending reading
+    // in between was never polled (the PR status cache holds one for minutes):
+    // a different known head is a new failure.
+    const sameHead = !pr?.headSha || !prevEntry?.headSha || prevEntry.headSha === pr.headSha;
     if (
       next === 'passing' && samePr && (prev === 'pending' || prev === 'failing')
       && this.emitPassed && pr && pr.url && (pr.state === 'open' || pr.state === 'draft')
@@ -92,7 +96,7 @@ export class PrCiRouter {
       } catch { /* never disrupt the poll */ }
       return;
     }
-    if (next !== 'failing' || (prev === 'failing' && samePr)) return;
+    if (next !== 'failing' || (prev === 'failing' && samePr && sameHead)) return;
     // A red PR needs a number + url to be actionable; the poll only ever yields
     // checks alongside a real PR, but guard anyway.
     if (!pr || typeof pr.number !== 'number' || !pr.url) return;
