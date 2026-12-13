@@ -780,6 +780,22 @@ This is one hosted session with a test page; an app on a user's desktop
 (Electron apps such as wmux itself, VS Code, several monitors or scales)
 is not covered by it.
 
+The second stage added right, double and triple clicks to the page. Same
+runner, six clicks per row, Chrome and Edge alike, left 70% and whole window
+alike (Edge, whole window, double click: 1/6 landed before):
+
+| Element | Before | After |
+| --- | --- | --- |
+| right click, page's own menu | 6/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+| double click | 0/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+| triple click | 1/6 to 3/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+| right click, browser's menu | 6/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+
+A right click the page does not handle opens the browser's own context menu,
+which shows above the covering window whichever way the click went. The
+measurement closes it after each trial; an agent that only wanted the page's
+`contextmenu` event leaves it open.
+
 ## Agent overlay
 
 Every agent that drives an app gets its own marker, drawn in the colour main
