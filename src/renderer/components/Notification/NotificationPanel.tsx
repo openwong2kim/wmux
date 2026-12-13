@@ -333,6 +333,8 @@ export interface InboxLabels {
   goToPane?: string;
   openPullRequest?: string;
   resumeNudges?: string;
+  /** Resume nudges' tooltip: what it does when this session saw no red head. */
+  resumeNudgesHint?: string;
   dismissCi?: string;
 }
 
@@ -580,7 +582,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
             )}
             <Button variant="ghost" size="sm" data-inbox-ci-pr onClick={() => onCiAction(entry, 'pr')}>{inboxLabels.openPullRequest}</Button>
             {entry.ci.nudgesPaused && inboxLabels.resumeNudges && (
-              <Button variant="ghost" size="sm" data-inbox-ci-resume onClick={() => onCiAction(entry, 'resume')}>{inboxLabels.resumeNudges}</Button>
+              <Button variant="ghost" size="sm" data-inbox-ci-resume title={inboxLabels.resumeNudgesHint} onClick={() => onCiAction(entry, 'resume')}>{inboxLabels.resumeNudges}</Button>
             )}
             {entry.ci.nudgesPaused && inboxLabels.dismissCi && (
               <Button variant="ghost" size="sm" data-inbox-ci-dismiss onClick={() => onCiAction(entry, 'dismiss')}>{inboxLabels.dismissCi}</Button>
@@ -1289,6 +1291,7 @@ export default function NotificationPanel() {
         goToPane: t('notification.security.goToPane'),
         openPullRequest: t('inbox.ci.openPullRequest'),
         resumeNudges: t('inbox.ci.resume'),
+        resumeNudgesHint: t('inbox.ci.resumeHint'),
         dismissCi: t('inbox.ci.dismiss'),
       }}
       picks={picks}

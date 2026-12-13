@@ -374,9 +374,11 @@ navigates through it.
     Past the fix-cycle cap (Settings › Git safety "Fix cycles before
     asking you") the body line adds ` · Red on <n> pushes in a row · the
     agent is no longer nudged`, and Resume nudges and Dismiss join the
-    ghost buttons. That to-do stays until one of them is used, even with no
-    pane showing the PR: then Go to pane is not shown, and Enter opens the
-    pull request. Still no colour.
+    ghost buttons (Resume nudges' tooltip says it nudges once only about a
+    failing push wmux saw this session, else it just restarts the count).
+    That to-do stays until one of them is used, even with no pane showing
+    the PR, and even after that PR merges: then Go to pane is not shown, and
+    Enter opens the pull request. Still no colour.
   - **Task supervisor record:** news, one per supervisor call
     that canceled anything, kept by main apart from notifications, so no
     workspace or category mute and no agent action hides it. The bot row's

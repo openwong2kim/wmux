@@ -918,6 +918,7 @@ export const ko = {
   'inbox.ci.openPullRequest': '풀 리퀘스트 열기',
   'inbox.ci.paused': '{count}번 연속 실패 · 에이전트에게 더 알리지 않음',
   'inbox.ci.resume': '다시 알리기',
+  'inbox.ci.resumeHint': '횟수를 처음부터 다시 세고, 이 실패한 푸시를 에이전트에게 한 번 알립니다. wmux가 시작된 뒤 이 실패를 보지 못했다면 횟수만 다시 셉니다.',
   'inbox.ci.dismiss': '닫기',
   'inbox.supervisor.canceled': "{count}개 취소: {workspaces}",
   'inbox.keys.title': "수신함",

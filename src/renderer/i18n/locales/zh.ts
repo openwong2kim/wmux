@@ -772,6 +772,7 @@ export const zh = {
   'inbox.ci.openPullRequest': '打开拉取请求',
   'inbox.ci.paused': '连续 {count} 次推送失败 · 不再提醒代理',
   'inbox.ci.resume': '恢复提醒',
+  'inbox.ci.resumeHint': '重新开始计数，并就这次失败的推送提醒代理一次。如果 wmux 启动后没见过这次失败，则只重新计数。',
   'inbox.ci.dismiss': '关闭',
   'inbox.supervisor.canceled': "已取消 {count} 个：{workspaces}",
   'inbox.keys.title': "收件箱",

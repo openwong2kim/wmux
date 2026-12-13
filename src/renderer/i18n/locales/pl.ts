@@ -1166,6 +1166,7 @@ export const pl = {
   'inbox.ci.openPullRequest': 'Otwórz pull request',
   'inbox.ci.paused': 'Błąd przy {count} kolejnych pushach · agent nie jest już powiadamiany',
   'inbox.ci.resume': 'Wznów powiadomienia',
+  'inbox.ci.resumeHint': 'Liczy od nowa i raz informuje agenta o tym nieudanym pushu. Jeśli wmux nie widział tego błędu od uruchomienia, tylko liczy od nowa.',
   'inbox.ci.dismiss': 'Odrzuć',
   'inbox.supervisor.canceled': "Anulowano {count}: {workspaces}",
   'inbox.keys.title': "Skrzynka",
