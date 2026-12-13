@@ -26,13 +26,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicReadJSONSync, atomicWriteJSON } from '../../daemon/util/atomicWrite';
-import type { AgentSlug } from '../../shared/agentIdentity';
+import { ACCOUNT_STORE_VENDORS, isAccountStoreVendor, type AccountStoreVendor } from '../../shared/agentIdentity';
 import { normalizeAccountGroup } from '../../shared/accountGroup';
 
-// TODO(#1904): the registry rows with `accounts: 'account-store'`. Not derived
-// yet: the store's config-dir handling (CLAUDE_CONFIG_DIR / CODEX_HOME) is
-// per-vendor code, so a new member needs that code before the type can open.
-export type Vendor = Extract<AgentSlug, 'claude' | 'codex'>;
+/** The registry rows with `accounts: 'account-store'`. Each one's config-dir
+ *  variable is listed in VENDOR_ENV_KEY, so a new member does not compile
+ *  until it has one. */
+export type Vendor = AccountStoreVendor;
 
 export interface Account {
   id: string;
@@ -74,7 +74,7 @@ export function getAccountsPath(dir: string = getWmuxDir()): string {
 }
 
 function isVendor(v: unknown): v is Vendor {
-  return v === 'claude' || v === 'codex';
+  return isAccountStoreVendor(v);
 }
 
 /** Keys that would pollute Object.prototype if used to index a plain object.
@@ -156,7 +156,7 @@ function sanitizeFile(raw: unknown, knownWorkspaceIds?: ReadonlySet<string>): Ac
       if (knownWorkspaceIds && !knownWorkspaceIds.has(wsId)) continue;
       if (!perVendor || typeof perVendor !== 'object') continue;
       const entry: Partial<Record<Vendor, string>> = {};
-      for (const vendor of ['claude', 'codex'] as const) {
+      for (const vendor of ACCOUNT_STORE_VENDORS) {
         const accId = (perVendor as Record<string, unknown>)[vendor];
         // Keep only a reference whose account exists AND matches this vendor slot.
         if (typeof accId === 'string' && accountVendor.get(accId) === vendor) entry[vendor] = accId;
@@ -453,7 +453,7 @@ export class AccountStore {
       const affected: string[] = [];
       for (const [wsId, perVendor] of Object.entries(file.bindings)) {
         let touched = false;
-        for (const vendor of ['claude', 'codex'] as const) {
+        for (const vendor of ACCOUNT_STORE_VENDORS) {
           if (perVendor[vendor] === id) {
             delete perVendor[vendor];
             touched = true;

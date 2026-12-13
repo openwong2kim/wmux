@@ -8,7 +8,9 @@
  * account binding is not changed.
  */
 
-export type PaneAccountVendor = 'claude' | 'codex';
+import type { AccountStoreVendor } from './agentIdentity';
+
+export type PaneAccountVendor = AccountStoreVendor;
 
 export interface HandoffFrom {
   /** The pane the work is handed off from (`/api/sessions` id). */

@@ -31,8 +31,9 @@ import {
   type PendingLogin,
 } from '../../utils/accountLogin';
 import type { WslAccountStatus } from '../../../main/account/wslAccountState';
+import { ACCOUNT_STORE_VENDORS, type AccountStoreVendor } from '../../../shared/agentIdentity';
 
-type Vendor = 'claude' | 'codex';
+type Vendor = AccountStoreVendor;
 type AccountRow = AccountListRow;
 
 /** The vault entry a Claude account signs in with, and how its value starts. */
@@ -651,7 +652,7 @@ export function AccountsSection(): React.ReactElement | null {
     const ids = membersOf(m);
     const moved = rows.filter((r) => ids.includes(r.id));
     const names = new Set<string>();
-    for (const vendor of ['claude', 'codex'] as const) {
+    for (const vendor of ACCOUNT_STORE_VENDORS) {
       const movedHere = moved.filter((r) => r.vendor === vendor);
       const key = (list: AccountRow[]) => list.map((r) => r.id).sort().join('|');
       const before = rows.filter((r) => r.vendor === vendor && accountGroupOf(r) === m.from);

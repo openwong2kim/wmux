@@ -16,8 +16,9 @@ import {
   accountSignInMark, beginSwitch, endSwitch, isAlready, isSkip, noteContinuedBeside, NOT_SIGNED_IN, paneWslMap, subscribeSwitchRunning,
   switchRunning, switchWorkspacePanes, tallySwitch, wasContinuedBeside, workspaceContinuePanes, workspaceRunsInWsl,
 } from './switchWorkspacePanes';
+import { ACCOUNT_STORE_VENDORS, type AccountStoreVendor } from '../../../shared/agentIdentity';
 
-type Vendor = 'claude' | 'codex';
+type Vendor = AccountStoreVendor;
 type AccountRow = Account & { status: CredentialStatus; tokenSignIn?: { createdAt: number; usable: boolean } };
 
 /** The workspace's terminal panes, and which of them run in WSL now (a fresh read of the daemon's list). */
@@ -63,7 +64,7 @@ export default function WorkspaceAccountMenu({
   const continuePaneLines = useStore((s) => {
     const ws = s.workspaces.find((w) => w.id === workspaceId);
     if (!ws) return '';
-    return (['claude', 'codex'] as const)
+    return ACCOUNT_STORE_VENDORS
       .flatMap((v) => workspaceContinuePanes(ws, s.surfaceAgent, v).map((p) => `${v} ${p.ptyId}`)).join('\n');
   });
 
@@ -172,7 +173,7 @@ export default function WorkspaceAccountMenu({
 
   return (
     <>
-      {(['claude', 'codex'] as const).map((vendor) => {
+      {ACCOUNT_STORE_VENDORS.map((vendor) => {
         const vendorRows = rows.filter((r) => r.vendor === vendor);
         if (vendorRows.length === 0) return null;
         const boundId = bindings[vendor];

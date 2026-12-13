@@ -311,3 +311,14 @@ describe('AccountStore groups (account-groups.json)', () => {
     expect(groups).toEqual({ version: 1, groups: { [b.id]: 'Work' } });
   });
 });
+
+describe('the vendors an account can be added for', () => {
+  it('accepts claude and codex and refuses every other agent or string', async () => {
+    for (const vendor of ['claude', 'codex'] as const) {
+      await expect(store.addAccount({ name: `ok ${vendor}`, vendor, configDir: mkConfigDir(`v-${vendor}`) })).resolves.toMatchObject({ vendor });
+    }
+    for (const vendor of ['agy', 'gemini', 'opencode', 'constructor', 'Claude', '']) {
+      await expect(store.addAccount({ name: `no ${vendor}`, vendor: vendor as never, configDir: mkConfigDir(`n-${vendor || 'empty'}`) })).rejects.toThrow('invalid vendor');
+    }
+  });
+});
