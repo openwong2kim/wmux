@@ -49,6 +49,10 @@
 // exact half-loop this file exists to finish. The prompt is the control
 // instead; see the note on COMMANDER_TEARDOWN_DENY in commanderSurface.ts.
 
+import { defaultOwnTasksPorts, describeOwnTasks, openOwnTasks, type OwnOpenTask, type OwnTasksPorts } from '../../worktask/openOwnTasks';
+import { loadFanoutNestedClose } from '../../worktask/fanoutWorkerPolicy';
+import { notifyOrphanedTasks } from '../../deck/fanoutCallerNotify';
+import type { FanoutNestedClose } from '../../../shared/workerLaunch';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -223,6 +227,14 @@ export interface WorktaskRpcDeps {
   /** Injected for tests; defaults to the hosted lineage, ledger and
    *  workspace mirror (#3021 nested adopt). */
   nestedAdopt?: Partial<NestedAdoptPorts>;
+  /** Injected for tests; defaults to the hosted ledger and nesting setting
+   *  (the open tasks a closing task started, openOwnTasks.ts). */
+  ownTasks?: Partial<Omit<OwnTasksPorts, 'listTasks'>>;
+  /** Injected for tests; defaults to the fan-out policy file's setting. */
+  nestedClose?: () => FanoutNestedClose;
+  /** Injected for tests; defaults to the caller nudge (a task left running
+   *  after the task that started it closed). */
+  notifyOrphaned?: (closedTaskWorkspaceId: string, left: readonly OwnOpenTask[]) => void;
 }
 
 /** What a nested task's adopt reads (#3021); see worktask/nestedParent. */
@@ -896,6 +908,8 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     if (!('task' in owned)) return deny(owned.code, owned.message);
     const { task, workspaceId } = owned;
     const keepFolder = (params as { keepFolder?: unknown }).keepFolder === true;
+    // `children: "close"`: close the tasks this task started first (#3021).
+    const closeChildren = (params as { children?: unknown }).children === 'close';
     // A fan-out task closing a task it started: that task never pushes, so
     // its commits must be on the caller's branch instead (task.adopt). A
     // close that keeps the folder checks nothing and removes nothing, so it
@@ -927,23 +941,150 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
       }
     }
 
+    // The tasks this task started that are still open (#3021): once it
+    // closes they have no branch to land on. An agent's close is refused
+    // with their list, unless it asks to close them too or the owner set
+    // such closes to leave them running.
+    const own = await openOwnTasks(ownTasksPorts, task.id);
+    if ('code' in own) {
+      return deny(own.code, `close: the tasks this task started could not be listed, so it is not closed (${own.message})`);
+    }
+    const leaveMode = !closeChildren && (deps.nestedClose ?? loadFanoutNestedClose)() === 'leave';
+    if (own.tasks.length > 0 && !closeChildren && !leaveMode) return openTasksRefusal(task.id, own.tasks);
+    if (closeChildren && own.tasks.some((t) => t.remote)) {
+      return {
+        ok: false as const,
+        taskId: task.id,
+        reason: 'open-tasks' as const,
+        error: `close: some of the tasks this task started run on another PC (${describeOwnTasks(own.tasks.filter((t) => t.remote))}); close those there first. Nothing was closed.`,
+      };
+    }
+    const cascading = closeChildren && own.tasks.length > 0;
+
     // Asked BEFORE the ordering contract starts, so a denial leaves the task
     // exactly as it was — TaskCloseService's first step is the unpushed check,
     // and after that the worktree removal is under way.
+    const ownTasksNote = cascading ? ` (closing the ${own.tasks.length} task${own.tasks.length === 1 ? '' : 's'} it started first)` : '';
     const refused = await approve(
       'close',
       workspaceId,
       task,
-      keepFolder
+      (keepFolder
         ? `close the task and keep its folder${task.worktreePath ? ` at ${task.worktreePath}` : ''} on disk as it is`
         : task.worktreePath
           ? parent
             ? `remove the worktree at ${task.worktreePath} and close the task (refused if it is dirty or its work is not on ${parent.parentBranch})`
             : `remove the worktree at ${task.worktreePath} and close the task (refused if the branch is dirty or has unpushed commits)`
-          : 'close the task (it has no worktree on disk)',
+          : 'close the task (it has no worktree on disk)') + ownTasksNote,
     );
     if (refused) return refused;
 
+    if (cascading) {
+      // Deepest first, each through every check its own close has; the first
+      // one that does not close stops here and this task stays open.
+      for (const child of own.tasks) {
+        const done = await closeOwnTask(child);
+        if (!done.ok) {
+          return {
+            ok: false as const,
+            taskId: task.id,
+            reason: 'children-stopped' as const,
+            error: `close: its task "${child.task.title}" (${child.task.id}) was not closed (${done.error}); this task stays open.`,
+          };
+        }
+      }
+    }
+
+    // Listed again, whatever the first list held: a task started while the
+    // question was open, or while its tasks closed, keeps this one open,
+    // unless such closes leave tasks running.
+    const again = await openOwnTasks(ownTasksPorts, task.id);
+    if (!('tasks' in again)) {
+      return cascading
+        ? { ok: false as const, taskId: task.id, reason: 'children-stopped' as const, error: `close: the tasks this task started could not be listed again after they closed (${again.message}); this task stays open.` }
+        : deny(again.code, `close: the tasks this task started could not be listed, so it is not closed (${again.message})`);
+    }
+    if (again.tasks.length > 0 && !leaveMode) {
+      return cascading
+        ? { ok: false as const, taskId: task.id, reason: 'children-stopped' as const, error: `close: this task started ${describeOwnTasks(again.tasks)} while its tasks were closing; this task stays open.` }
+        : openTasksRefusal(task.id, again.tasks);
+    }
+
+    const result = await closeNow(task, workspaceId, parent, keepFolder);
+    if ((result as { ok?: unknown }).ok !== true) {
+      // Its tasks closed, but this one did not: say so, so the refusal does
+      // not read as if nothing changed.
+      if (cascading) {
+        const failed = result as { reason?: unknown; error?: unknown };
+        return {
+          ...result,
+          ok: false as const,
+          reason: 'children-stopped' as const,
+          parentReason: failed.reason,
+          error: `close: its ${own.tasks.length} task${own.tasks.length === 1 ? '' : 's'} closed, but this task did not (${typeof failed.error === 'string' ? failed.error : String(failed.reason ?? 'refused')}).`,
+        };
+      }
+      return result;
+    }
+    if (leaveMode) {
+      // Read after the close: the ones it left running, including any started
+      // since the first list.
+      const left = await openOwnTasks(ownTasksPorts, task.id).catch(() => null);
+      const row = ownTasksPorts.rowOf(task.id);
+      if (left && 'tasks' in left && left.tasks.length > 0 && row?.taskWorkspaceId) {
+        (deps.notifyOrphaned ?? notifyOrphanedTasks)(row.taskWorkspaceId, left.tasks);
+      }
+    }
+    return result;
+  });
+
+  /** The refusal for a close that would leave tasks it started open. */
+  const openTasksRefusal = (taskId: string, tasks: readonly OwnOpenTask[]) => {
+    const one = tasks.length === 1;
+    return {
+      ok: false as const,
+      taskId,
+      reason: 'open-tasks' as const,
+      error: `close: this task started ${tasks.length} task${one ? '' : 's'} that ${one ? 'is' : 'are'} still open: ${describeOwnTasks(tasks)}. Adopt ${one ? 'its' : 'their'} work if needed and close ${one ? 'it' : 'each one'} first, or close again with children: "close" to close ${one ? 'it' : 'them'} with this task.`,
+    };
+  };
+
+  /** The ports the open-task read uses: the daemon's task list, the hosted rest. */
+  const ownTasksPorts: OwnTasksPorts = {
+    ...defaultOwnTasksPorts,
+    ...deps.ownTasks,
+    listTasks: (owner) => listMissions(deps.daemon, owner),
+  };
+
+  /** Close one task the closing task started, through every check its own
+   *  close has: its work on its parent's branch, then TaskCloseService's. */
+  const closeOwnTask = async (child: OwnOpenTask): Promise<{ ok: true } | { ok: false; error: string }> => {
+    // Its own tasks closed before it (deepest first): one started since keeps it open.
+    const below = await openOwnTasks(ownTasksPorts, child.task.id);
+    if (!('tasks' in below)) return { ok: false, error: `its tasks could not be listed (${below.message})` };
+    if (below.tasks.length > 0) return { ok: false, error: `it started ${describeOwnTasks(below.tasks)} meanwhile` };
+    const ports = { ...defaultNestedParentPorts, ...deps.nestedAdopt };
+    const parent = await resolveNestedParent(ports, {
+      parentWorkspaceId: child.ownerWorkspaceId,
+      childTaskId: child.task.id,
+      action: 'close',
+      readOnly: true,
+      listTasks: (owner) => listMissions(deps.daemon, owner),
+      fileExists: deps.fileExists,
+    });
+    if (parent && 'code' in parent) return { ok: false, error: parent.message };
+    if (parent && child.task.worktreePath && fileExists(child.task.worktreePath)) {
+      const onBranch = await deps.close.nestedWorkOnBranch(child.task.worktreePath, parent.parentBranch, child.task.id);
+      if (onBranch === false) return { ok: false, error: `its committed work is not on ${parent.parentBranch} yet; adopt it first` };
+    }
+    const result = (await closeNow(child.task, child.ownerWorkspaceId, parent, false)) as { ok?: unknown; error?: unknown; reason?: unknown };
+    if (result.ok === true) return { ok: true };
+    return { ok: false, error: typeof result.error === 'string' ? result.error : String(result.reason ?? 'refused') };
+  };
+
+  /** The close itself, once every check passed (the order contract is
+   *  TaskCloseService's). */
+  const closeNow = async (task: ProjectionTask, workspaceId: string, parent: { parentBranch: string } | null, keepFolder: boolean) => {
     // Close and keep folder (#2388): the task closes, its folder stays.
     if (keepFolder) {
       return deps.close.closeTask({ taskId: task.id, verifiedWorkspaceId: workspaceId, keepFolder: true, ...(task.worktreePath ? { leftoverPath: task.worktreePath } : {}) });
@@ -969,7 +1110,7 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
       worktreePath: task.worktreePath,
       metaDir: metaDirForWorktree(task.worktreePath),
     });
-  });
+  };
 
   // ── task.pr ──────────────────────────────────────────────────────────
   register('task.pr', async (params, ctx?: RpcContext) => {

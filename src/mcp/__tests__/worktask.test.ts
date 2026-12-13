@@ -91,9 +91,14 @@ describe('the wire call', () => {
   // #2388: Close and keep folder is the owner's control; a bot cannot ask
   // for it, so task_close neither takes nor forwards it.
   it('task_close takes no keep-folder input and never sends keepFolder', async () => {
-    expect(Object.keys(shapes.get('task_close') ?? {})).toEqual(['task_id']);
+    expect(Object.keys(shapes.get('task_close') ?? {})).toEqual(['task_id', 'children']);
     await tools.get('task_close')?.({ task_id: 'wtask-1', keep_folder: true, keepFolder: true });
     expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', senderPtyId: 'pty-mine' }, TASK_CLOSE_RPC_TIMEOUT_MS);
+  });
+
+  it('task_close passes children: "close" on, and only that (#3021)', async () => {
+    await tools.get('task_close')?.({ task_id: 'wtask-1', children: 'close' });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.close', { taskId: 'wtask-1', children: 'close', senderPtyId: 'pty-mine' }, TASK_CLOSE_RPC_TIMEOUT_MS);
   });
 
   it('resolves identity BEFORE reading the ptyId (a cold getter answers empty)', async () => {
@@ -259,9 +264,10 @@ describe('the task variant (a fan-out task\'s own tasks, #3021)', () => {
     },
   } as never, { getSenderPtyId: () => 'pty-mine', resolveWorkspaceId: async () => 'ws-mine' });
 
-  it('registers task_adopt and task_close taking only a task id, and marks every call ownTasks', async () => {
+  it('registers task_adopt (a task id) and task_close (a task id, and children), and marks every call ownTasks', async () => {
     expect([...own.keys()].sort()).toEqual(['task_adopt', 'task_close']);
-    for (const name of own.keys()) expect(Object.keys(ownShapes.get(name) ?? {})).toEqual(['task_id']);
+    expect(Object.keys(ownShapes.get('task_adopt') ?? {})).toEqual(['task_id']);
+    expect(Object.keys(ownShapes.get('task_close') ?? {})).toEqual(['task_id', 'children']);
     await own.get('task_adopt')?.({ task_id: 'wtask-1', commit: true });
     expect(mockSendRpc).toHaveBeenLastCalledWith('task.adopt', { taskId: 'wtask-1', ownTasks: true, senderPtyId: 'pty-mine' });
     await own.get('task_close')?.({ task_id: 'wtask-1', keepFolder: true });

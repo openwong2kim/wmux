@@ -4113,6 +4113,8 @@ export const en = {
   'settings.fanoutTasksPerCallDesc': "How many tasks one fan-out may start (1–64, default 8). A fan-out with more is refused.",
   'settings.fanoutDepth': "Fan-out depth",
   'settings.fanoutDepthDesc': "How many levels deep fan-out may go (1–3, default 1). At 2 or 3, a fan-out task may start tasks of its own; they branch from its checkout, and their work reaches the repository only through it. A running tree keeps the depth it started with, or a lower one set later. An agent another PC started cannot start more here.",
+  'settings.fanoutNestedCloseLeave': 'Let an agent close a task whose own tasks are still open',
+  'settings.fanoutNestedCloseLeaveDesc': 'Off (default): an agent\'s close of such a task is refused with the list of its open tasks; it closes or adopts them first, or asks to close them too. On: the task closes and its tasks keep running. Your own close from the app is never refused.',
   'settings.fanoutDepthResetNotice': "Fan-out depth is back at 1 (it was {from}). Raise it again to allow more levels.",
   'settings.fanoutTrustAgyFolders': 'Trust agy fan-out task folders automatically',
   'settings.workerFence': 'Fence bot workers in this workspace',
@@ -5951,6 +5953,9 @@ export const en = {
   'worktask.cleanup.closeFailed': 'close failed: {error}',
   'worktask.keepFolder.action': 'Close and keep folder',
   'worktask.keepFolder.done': 'Task closed. Its folder was kept at {path}.',
+  'worktask.closeOpenTasksConfirm': 'Open tasks they started keep running: {count}.',
+  'worktask.closeOpenTasksLeft': 'Tasks it started are still open and keep running: {count}. Adopt or close them.',
+  'worktask.closeOpenTasksUnlisted': 'The task closed, but the tasks it started could not be listed. Check for tasks still running.',
   // C-4 — what to do about a close that failed on a worktree holding work.
   'worktask.cleanup.commitAndClose': 'Commit & close',
   'worktask.cleanup.openWorktree': 'Open worktree',

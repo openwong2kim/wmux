@@ -983,6 +983,10 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FANOUT_OWNER_ANSWERS_GET) as Promise<import('../shared/workerLaunch').FanoutOwnerAnswers>,
     setOwnerAnswers: (value: import('../shared/workerLaunch').FanoutOwnerAnswers) =>
       ipcRenderer.invoke(IPC.FANOUT_OWNER_ANSWERS_SET, value) as Promise<import('../shared/workerLaunch').FanoutOwnerAnswers>,
+    getNestedClose: () =>
+      ipcRenderer.invoke(IPC.FANOUT_NESTED_CLOSE_GET) as Promise<import('../shared/workerLaunch').FanoutNestedClose>,
+    setNestedClose: (value: import('../shared/workerLaunch').FanoutNestedClose) =>
+      ipcRenderer.invoke(IPC.FANOUT_NESTED_CLOSE_SET, value) as Promise<import('../shared/workerLaunch').FanoutNestedClose>,
     getWorkerFenceOff: (workspaceId: string) => ipcRenderer.invoke(IPC.WORKER_FENCE_OFF_GET, workspaceId) as Promise<boolean>,
     setWorkerFenceOff: (workspaceId: string, off: boolean) =>
       ipcRenderer.invoke(IPC.WORKER_FENCE_OFF_SET, workspaceId, off) as Promise<boolean>,

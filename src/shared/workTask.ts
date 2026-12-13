@@ -299,7 +299,9 @@ export const WORKTASK_META_FILENAME = 'task.json';
 export type CloseTaskResultWire =
   /** `keptFolder`: the task closed and its folder stays on disk at this path
    *  (the owner chose Close and keep folder, or its repository is gone). */
-  | { ok: true; taskId: string; archivePending: boolean; unmaterialized?: boolean; keptFolder?: string }
+  /** `openTasksLeft`: tasks this task started that were still open and keep
+   *  running (#3021); `openTasksUnlisted`: they could not be listed. */
+  | { ok: true; taskId: string; archivePending: boolean; unmaterialized?: boolean; keptFolder?: string; openTasksLeft?: number; openTasksUnlisted?: true }
   | {
       ok: false;
       taskId: string;

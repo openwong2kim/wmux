@@ -40,3 +40,13 @@ describe('fan-out caller nudge template', () => {
     expect(fanoutShortIdsInNudge('[wmux] PR #12: CI failed — gh pr checks 12')).toEqual([]);
   });
 });
+
+describe('a task left open when the task that started it closed (#3021)', () => {
+  it('builds a line the checks accept, naming the task', () => {
+    const line = buildFanoutCallerNudge([{ taskId: 'wtask-1765-abcd1234', kind: 'tree.orphaned' }]);
+    expect(line).toBe('[wmux] fan-out task abcd1234 still open after the task that started it closed — channel_mission_list');
+    expect(isFanoutCallerNudge(line)).toBe(true);
+    expect(fanoutShortIdsInNudge(line)).toEqual(['abcd1234']);
+  });
+});
+

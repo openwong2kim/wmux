@@ -20,6 +20,9 @@ import {
   setFanoutHourlyTaskCap,
   setFanoutLiveTaskCap,
   setFanoutOwnerAnswers,
+  loadFanoutNestedClose,
+  readFanoutNestedClose,
+  setFanoutNestedClose,
   setFanoutRequireApproval,
   setFanoutTrustAgyFolders,
   setFanoutWorkerPermissionMode,
@@ -211,3 +214,23 @@ describe('fan-out policy store', () => {
     expect([loadFanoutLiveTaskCap(dir), loadFanoutHourlyTaskCap(dir)]).toEqual([8, 30]);
   });
 });
+
+describe('the nested close setting (#3021)', () => {
+  it('refuses by default, stores only its two values, and an unreadable file refuses', async () => {
+    const dir = tmp();
+    expect(loadFanoutNestedClose(dir)).toBe('refuse');
+    expect(await setFanoutNestedClose('close', dir)).toBe('refuse');
+    expect(await setFanoutNestedClose('leave', dir)).toBe('leave');
+    expect(loadFanoutNestedClose(dir)).toBe('leave');
+    fs.writeFileSync(path.join(dir, 'fanout-worker-policy.json'), '{ not json');
+    expect(loadFanoutNestedClose(dir)).toBe('refuse');
+  });
+
+  it('a read made while a change is being written answers with that change', async () => {
+    const dir = tmp();
+    const writing = setFanoutNestedClose('leave', dir);
+    expect(await readFanoutNestedClose(dir)).toBe('leave');
+    await writing;
+  });
+});
+

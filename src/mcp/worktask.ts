@@ -46,6 +46,8 @@ const TASK_ID = z
  */
 interface RefusalCopy {
   nothing: string;
+  /** In place of `nothing` for a reason after which something did change. */
+  nothingFor?: Record<string, string>;
   next: Record<string, string>;
   fallback: string;
 }
@@ -74,9 +76,17 @@ const CLOSE_REFUSAL: RefusalCopy = {
     unmerged: 'the task has commits not on your branch yet; task_adopt it first',
     'not-a-task': 'no one was asked; this workspace is not a fan-out task, so its tasks are closed by the orchestrator or from the sidebar',
     dirty: 'the worktree has uncommitted changes; harvest them with task_adopt first',
+    'open-tasks': 'adopt the work of the tasks it started if needed and close each one first, or call task_close again with children: "close"',
+    'children-stopped': 'deal with the task named above (adopt it, or fix what refused), then call task_close again',
+  },
+  nothingFor: {
+    'children-stopped': 'This task is still open; its tasks closed before the stop stay closed.',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_close again',
 };
+
+/** `children: "close"`: close the tasks the task started first (#3021). */
+const CHILDREN = z.enum(['close']).optional().describe('"close": first close the tasks this task started, deepest first; any refusal stops it and the task stays open.');
 
 const PR_REFUSAL: RefusalCopy = {
   nothing: 'No pull request was opened.',
@@ -125,7 +135,7 @@ function refusalHeader(result: unknown, copy: RefusalCopy): string | null {
         ? errObj.message.trim()
         : 'the server refused the call (no message)';
   const next = copy.next[reason] ?? GATE_NEXT[reason] ?? copy.fallback;
-  return `REFUSED (${reason}): ${error}\n${copy.nothing} Next step: ${next}`;
+  return `REFUSED (${reason}): ${error}\n${copy.nothingFor?.[reason] ?? copy.nothing} Next step: ${next}`;
 }
 
 /**
@@ -236,8 +246,8 @@ export function registerWorktaskTools(server: McpServer, deps: WorktaskToolDeps)
     'task_close',
     'Close a task and remove its git worktree. Destructive and deliberately picky: it refuses ({ reason: "unpushed" }) while the branch has commits nobody has pushed, and refuses ({ reason: "dirty" }, preserving the worktree) while there are uncommitted changes — so a close never silently destroys work. ' +
       'Harvest first (task_adopt, or task_pr), then close. Only tasks your own workspace owns can be closed.',
-    { task_id: TASK_ID },
-    async ({ task_id }) => callTask('task.close', { taskId: task_id }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
+    { task_id: TASK_ID, children: CHILDREN },
+    async ({ task_id, children }) => callTask('task.close', { taskId: task_id, ...(children ? { children } : {}) }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
   );
 
   server.tool(
@@ -275,7 +285,7 @@ export function registerOwnTaskTools(server: McpServer, deps: WorktaskToolDeps):
   server.tool(
     'task_close',
     'Fan-out task only: close one of YOUR tasks and remove its worktree (asks the user). Adopt it first.',
-    { task_id: id },
-    async ({ task_id }) => callTask('task.close', { taskId: task_id, ownTasks: true }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
+    { task_id: id, children: CHILDREN },
+    async ({ task_id, children }) => callTask('task.close', { taskId: task_id, ownTasks: true, ...(children ? { children } : {}) }, deps, CLOSE_REFUSAL, TASK_CLOSE_RPC_TIMEOUT_MS),
   );
 }

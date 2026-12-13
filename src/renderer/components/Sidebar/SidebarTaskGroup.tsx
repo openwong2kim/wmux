@@ -33,7 +33,8 @@ import { useTaskChildren } from './taskChildrenContext';
 import { isTaskReadyForReview } from '../../stores/selectors/reviewQueue';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { refuseWorkspaceClose } from '../Moa/moaHqGuard';
-import { keepFolderAction, keptFolderMessage, workspaceBusy } from '../WorkTask/closeKeepFolder';
+import { keepFolderAction, keptFolderMessage, openTasksLeftMessage, workspaceBusy } from '../WorkTask/closeKeepFolder';
+import { openOwnTaskCountNow } from '../../utils/openOwnTaskCount';
 
 /**
  * An owner's tasks split by requesting pane (see selectOwnerPaneTaskSplit:
@@ -211,6 +212,8 @@ function TaskGroupMenu({ ownerKey, finishedIds, nameOf, toReview = 0, groupName,
             closed += 1;
             const keptAt = keptFolderMessage(res, t);
             if (keptAt) keptFolders.push(keptAt);
+            const left = openTasksLeftMessage(res, t);
+            if (left) kept.push({ line: `${name}: ${left}` });
           } else if (res.reason === 'dirty') {
             kept.push({ line: `${name}: ${t('worktask.cleanup.preserved')}`, action: keepFolder });
           } else if (res.reason === 'unpushed') {
@@ -310,9 +313,14 @@ function TaskGroupMenu({ ownerKey, finishedIds, nameOf, toReview = 0, groupName,
           anchor={confirmAnchor}
           title={t('sidebar.tasks.closeFinishedConfirm', { count: confirmIds.length })}
           terminalCount={confirmIds.length}
-          detail={() => paneCount > 0
-            ? `${t('sidebar.tasks.closeFinishedDetail')} ${t('sidebar.tasks.closeFinishedPanes', { count: paneCount })}`
-            : t('sidebar.tasks.closeFinishedDetail')}
+          detail={() => {
+            const base = paneCount > 0
+              ? `${t('sidebar.tasks.closeFinishedDetail')} ${t('sidebar.tasks.closeFinishedPanes', { count: paneCount })}`
+              : t('sidebar.tasks.closeFinishedDetail');
+            // #3021: tasks the listed ones started keep running after this close.
+            const open = openOwnTaskCountNow(useStore.getState(), confirmIds);
+            return open > 0 ? `${base} ${t('worktask.closeOpenTasksConfirm', { count: open })}` : base;
+          }}
           items={confirmIds.map(nameOf)}
           cancelLabel={t('workspace.closeCancel')}
           confirmLabel={t('sidebar.tasks.closeFinishedYes')}

@@ -13,7 +13,10 @@ export type FanoutCallerKind =
   | 'ledger.failed'
   // wmux itself moved the row to input_required: the worker's agent never
   // started (#1919) or is frozen on a first-run screen.
-  | 'ledger.input_required';
+  | 'ledger.input_required'
+  // The task that started it was closed while it was still open (#3021):
+  // it has no branch to land on until someone decides.
+  | 'tree.orphaned';
 
 export const FANOUT_CALLER_KINDS: readonly FanoutCallerKind[] = [
   'agent.stop',
@@ -21,6 +24,7 @@ export const FANOUT_CALLER_KINDS: readonly FanoutCallerKind[] = [
   'ledger.review_requested',
   'ledger.failed',
   'ledger.input_required',
+  'tree.orphaned',
 ];
 
 export function isFanoutCallerKind(v: unknown): v is FanoutCallerKind {
@@ -30,6 +34,7 @@ export function isFanoutCallerKind(v: unknown): v is FanoutCallerKind {
 /** Most severe first: a task with several pending kinds is told the first. */
 const SEVERITY: readonly FanoutCallerKind[] = [
   'ledger.failed',
+  'tree.orphaned',
   'agent.stop_failure',
   'ledger.input_required',
   'ledger.review_requested',
@@ -46,6 +51,7 @@ const PHRASE: Record<FanoutCallerKind, string> = {
   'ledger.input_required': 'needs input',
   'ledger.review_requested': 'ready for review',
   'agent.stop': 'updated',
+  'tree.orphaned': 'still open after the task that started it closed',
 };
 
 const LISTED_IDS = 4;
