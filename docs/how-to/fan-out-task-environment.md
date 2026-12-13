@@ -126,7 +126,8 @@ to hand their work to.
 
 - **An agent's close** of such a task (`task_close`) is refused. The refusal
   names the open tasks and gives the ways out:
-  - close or adopt each of those tasks first; or
+  - adopt their work if needed, then close each of those tasks (adopting a
+    task does not close it); or
   - call `task_close` again with `children: "close"`, which closes them first,
     deepest first, each with every check its own close has. If any of them is
     refused (for example, work not adopted yet), the close stops there and the

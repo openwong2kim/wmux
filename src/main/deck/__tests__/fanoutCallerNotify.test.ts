@@ -433,7 +433,8 @@ describe('notifyOrphanedTasks (#3021)', () => {
     ], {
       send: (p) => { sent.push(p); return true; },
       lineageOf: (ws) => stamps[ws] as never,
-      isWorkspaceOpen: (ws) => ws !== 'ws-a',
+      // The closed task's workspace still reads open while it goes.
+      isWorkspaceOpen: () => true,
       nestedRouting: () => true,
     });
     expect(told).toBe(1);

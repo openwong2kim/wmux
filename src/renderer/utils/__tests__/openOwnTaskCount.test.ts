@@ -16,4 +16,10 @@ describe('openOwnTaskCount', () => {
     expect(openOwnTaskCount(inputs, ['ws-a', 'ws-b'])).toBe(1);
     expect(openOwnTaskCount(inputs, ['ws-c'])).toBe(0);
   });
+
+  it('does not count a closed task, but counts the open ones it started', () => {
+    const closedB = { ...inputs, missionByPaneGroup: { ...(inputs.missionByPaneGroup as Record<string, unknown>), 'ws-b': { owner: { verifiedWorkspaceId: 'ws-a' }, status: 'closed' } } as never };
+    expect(openOwnTaskCount(closedB, ['ws-a'])).toBe(1);
+  });
 });
+

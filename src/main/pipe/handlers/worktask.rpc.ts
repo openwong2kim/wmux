@@ -949,15 +949,8 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     if ('code' in own) {
       return deny(own.code, `close: the tasks this task started could not be listed, so it is not closed (${own.message})`);
     }
-    const leaveRunning = own.tasks.length > 0 && !closeChildren && (deps.nestedClose ?? loadFanoutNestedClose)() === 'leave';
-    if (own.tasks.length > 0 && !closeChildren && !leaveRunning) {
-      return {
-        ok: false as const,
-        taskId: task.id,
-        reason: 'open-tasks' as const,
-        error: `close: this task started ${own.tasks.length} task${own.tasks.length === 1 ? '' : 's'} that ${own.tasks.length === 1 ? 'is' : 'are'} still open: ${describeOwnTasks(own.tasks)}. Close or adopt ${own.tasks.length === 1 ? 'it' : 'them'} first, or close again with children: "close" to close ${own.tasks.length === 1 ? 'it' : 'them'} with this task.`,
-      };
-    }
+    const leaveMode = !closeChildren && (deps.nestedClose ?? loadFanoutNestedClose)() === 'leave';
+    if (own.tasks.length > 0 && !closeChildren && !leaveMode) return openTasksRefusal(task.id, own.tasks);
     if (closeChildren && own.tasks.some((t) => t.remote)) {
       return {
         ok: false as const,
@@ -1000,27 +993,61 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
           };
         }
       }
-      // Listed again: a task started while these closed keeps this one open.
-      const again = await openOwnTasks(ownTasksPorts, task.id);
-      if (!('tasks' in again) || again.tasks.length > 0) {
-        return {
-          ok: false as const,
-          taskId: task.id,
-          reason: 'children-stopped' as const,
-          error: 'tasks' in again
-            ? `close: this task started ${describeOwnTasks(again.tasks)} while its tasks were closing; this task stays open.`
-            : `close: the tasks this task started could not be listed again after they closed (${again.message}); this task stays open.`,
-        };
-      }
+    }
+
+    // Listed again, whatever the first list held: a task started while the
+    // question was open, or while its tasks closed, keeps this one open,
+    // unless such closes leave tasks running.
+    const again = await openOwnTasks(ownTasksPorts, task.id);
+    if (!('tasks' in again)) {
+      return cascading
+        ? { ok: false as const, taskId: task.id, reason: 'children-stopped' as const, error: `close: the tasks this task started could not be listed again after they closed (${again.message}); this task stays open.` }
+        : deny(again.code, `close: the tasks this task started could not be listed, so it is not closed (${again.message})`);
+    }
+    if (again.tasks.length > 0 && !leaveMode) {
+      return cascading
+        ? { ok: false as const, taskId: task.id, reason: 'children-stopped' as const, error: `close: this task started ${describeOwnTasks(again.tasks)} while its tasks were closing; this task stays open.` }
+        : openTasksRefusal(task.id, again.tasks);
     }
 
     const result = await closeNow(task, workspaceId, parent, keepFolder);
-    if (leaveRunning && (result as { ok?: unknown }).ok === true) {
+    if ((result as { ok?: unknown }).ok !== true) {
+      // Its tasks closed, but this one did not: say so, so the refusal does
+      // not read as if nothing changed.
+      if (cascading) {
+        const failed = result as { reason?: unknown; error?: unknown };
+        return {
+          ...result,
+          ok: false as const,
+          reason: 'children-stopped' as const,
+          parentReason: failed.reason,
+          error: `close: its ${own.tasks.length} task${own.tasks.length === 1 ? '' : 's'} closed, but this task did not (${typeof failed.error === 'string' ? failed.error : String(failed.reason ?? 'refused')}).`,
+        };
+      }
+      return result;
+    }
+    if (leaveMode) {
+      // Read after the close: the ones it left running, including any started
+      // since the first list.
+      const left = await openOwnTasks(ownTasksPorts, task.id).catch(() => null);
       const row = ownTasksPorts.rowOf(task.id);
-      if (row?.taskWorkspaceId) (deps.notifyOrphaned ?? notifyOrphanedTasks)(row.taskWorkspaceId, own.tasks);
+      if (left && 'tasks' in left && left.tasks.length > 0 && row?.taskWorkspaceId) {
+        (deps.notifyOrphaned ?? notifyOrphanedTasks)(row.taskWorkspaceId, left.tasks);
+      }
     }
     return result;
   });
+
+  /** The refusal for a close that would leave tasks it started open. */
+  const openTasksRefusal = (taskId: string, tasks: readonly OwnOpenTask[]) => {
+    const one = tasks.length === 1;
+    return {
+      ok: false as const,
+      taskId,
+      reason: 'open-tasks' as const,
+      error: `close: this task started ${tasks.length} task${one ? '' : 's'} that ${one ? 'is' : 'are'} still open: ${describeOwnTasks(tasks)}. Adopt ${one ? 'its' : 'their'} work if needed and close ${one ? 'it' : 'each one'} first, or close again with children: "close" to close ${one ? 'it' : 'them'} with this task.`,
+    };
+  };
 
   /** The ports the open-task read uses: the daemon's task list, the hosted rest. */
   const ownTasksPorts: OwnTasksPorts = {
@@ -1032,6 +1059,10 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
   /** Close one task the closing task started, through every check its own
    *  close has: its work on its parent's branch, then TaskCloseService's. */
   const closeOwnTask = async (child: OwnOpenTask): Promise<{ ok: true } | { ok: false; error: string }> => {
+    // Its own tasks closed before it (deepest first): one started since keeps it open.
+    const below = await openOwnTasks(ownTasksPorts, child.task.id);
+    if (!('tasks' in below)) return { ok: false, error: `its tasks could not be listed (${below.message})` };
+    if (below.tasks.length > 0) return { ok: false, error: `it started ${describeOwnTasks(below.tasks)} meanwhile` };
     const ports = { ...defaultNestedParentPorts, ...deps.nestedAdopt };
     const parent = await resolveNestedParent(ports, {
       parentWorkspaceId: child.ownerWorkspaceId,

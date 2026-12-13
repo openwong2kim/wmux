@@ -21,6 +21,7 @@ import {
   setFanoutLiveTaskCap,
   setFanoutOwnerAnswers,
   loadFanoutNestedClose,
+  readFanoutNestedClose,
   setFanoutNestedClose,
   setFanoutRequireApproval,
   setFanoutTrustAgyFolders,
@@ -223,6 +224,13 @@ describe('the nested close setting (#3021)', () => {
     expect(loadFanoutNestedClose(dir)).toBe('leave');
     fs.writeFileSync(path.join(dir, 'fanout-worker-policy.json'), '{ not json');
     expect(loadFanoutNestedClose(dir)).toBe('refuse');
+  });
+
+  it('a read made while a change is being written answers with that change', async () => {
+    const dir = tmp();
+    const writing = setFanoutNestedClose('leave', dir);
+    expect(await readFanoutNestedClose(dir)).toBe('leave');
+    await writing;
   });
 });
 

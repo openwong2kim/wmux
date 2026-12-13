@@ -42,7 +42,7 @@ import {
   loadFanoutWorkerPermissionMode,
   setFanoutDepth,
   loadFanoutDepthResetFrom,
-  loadFanoutNestedClose,
+  readFanoutNestedClose,
   setFanoutNestedClose,
   ackFanoutDepthResetFrom,
   setFanoutHourlyTaskCap,
@@ -319,7 +319,7 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_NESTED_CLOSE_GET);
   ipcMain.handle(
     IPC.FANOUT_NESTED_CLOSE_GET,
-    wrapHandler(IPC.FANOUT_NESTED_CLOSE_GET, async () => loadFanoutNestedClose()),
+    wrapHandler(IPC.FANOUT_NESTED_CLOSE_GET, async () => readFanoutNestedClose()),
   );
   ipcMain.removeHandler(IPC.FANOUT_NESTED_CLOSE_SET);
   ipcMain.handle(

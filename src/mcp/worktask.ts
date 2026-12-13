@@ -76,7 +76,7 @@ const CLOSE_REFUSAL: RefusalCopy = {
     unmerged: 'the task has commits not on your branch yet; task_adopt it first',
     'not-a-task': 'no one was asked; this workspace is not a fan-out task, so its tasks are closed by the orchestrator or from the sidebar',
     dirty: 'the worktree has uncommitted changes; harvest them with task_adopt first',
-    'open-tasks': 'close or adopt the tasks it started first, or call task_close again with children: "close"',
+    'open-tasks': 'adopt the work of the tasks it started if needed and close each one first, or call task_close again with children: "close"',
     'children-stopped': 'deal with the task named above (adopt it, or fix what refused), then call task_close again',
   },
   nothingFor: {

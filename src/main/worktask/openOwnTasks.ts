@@ -60,14 +60,14 @@ export async function openOwnTasks(ports: OwnTasksPorts, taskId: string): Promis
       const listed = await ports.listTasks(owner);
       if (!('tasks' in listed)) return listed;
       for (const task of listed.tasks) {
-        if (task.status !== 'open') continue;
         if (seen.has(task.id)) {
           return { code: 'FAILED_PRECONDITION', message: `the task tree below this task lists ${task.id} twice, so its tasks could not be listed` };
         }
         seen.add(task.id);
         const row = ports.rowOf(task.id);
         const remote = row?.remote !== undefined && row?.remote !== null;
-        out.push({ task, ownerWorkspaceId: owner, ...(row?.taskWorkspaceId ? { taskWorkspaceId: row.taskWorkspaceId } : {}), level, remote });
+        // A closed task's own tasks may still be open: walked, not listed.
+        if (task.status === 'open') out.push({ task, ownerWorkspaceId: owner, ...(row?.taskWorkspaceId ? { taskWorkspaceId: row.taskWorkspaceId } : {}), level, remote });
         if (!remote && row?.taskWorkspaceId) next.push(row.taskWorkspaceId);
       }
     }

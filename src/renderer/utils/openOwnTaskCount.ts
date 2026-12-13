@@ -31,7 +31,9 @@ export function openOwnTaskCount(inputs: OpenOwnTaskInputs, ids: readonly string
       if (seen.has(kid)) continue;
       seen.add(kid);
       stack.push(kid);
-      if (!closing.has(kid)) count += 1;
+      // A closed task is not counted; its open ones below still are.
+      const mission = inputs.missionByPaneGroup[kid];
+      if (!closing.has(kid) && (!mission || mission.status === 'open')) count += 1;
     }
   }
   return count;

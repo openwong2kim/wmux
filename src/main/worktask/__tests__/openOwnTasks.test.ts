@@ -44,4 +44,11 @@ describe('openOwnTasks', () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ task: task(`t${i}`), ownerWorkspaceId: 'ws-a', level: 1, remote: i === 0 }));
     expect(describeOwnTasks(many)).toBe('"lane t0" (t0, on another PC), "lane t1" (t1), "lane t2" (t2), "lane t3" (t3), "lane t4" (t4) and 2 more');
   });
+
+  it('walks through a closed task to the open ones it started', async () => {
+    const closedB: Record<string, ReturnType<typeof task>[]> = { ...lists, 'ws-a': [task('b', 'closed')] };
+    const res = await openOwnTasks(ports({ listTasks: async (owner) => ({ tasks: closedB[owner] ?? [] }) }), 'a');
+    expect('tasks' in res && res.tasks.map((t) => t.task.id)).toEqual(['c']);
+  });
 });
+

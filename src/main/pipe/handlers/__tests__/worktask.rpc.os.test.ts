@@ -1317,5 +1317,62 @@ describe('task.close — a task that started tasks of its own', () => {
     expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: true });
     expect(h.closeTask).toHaveBeenCalledTimes(1);
   });
+
+  it('a task started while the question was open keeps the task open, even when there were none before', async () => {
+    const lists: Record<string, Array<Record<string, unknown>>> = { [CALLER_WS]: [{ ...TASK }], 'ws-a': [] };
+    const h = harness({
+      tasksByOwner: lists,
+      ownTasks: ownTasks(),
+      nestedClose: () => 'refuse',
+      requestApproval: async () => { lists['ws-a'].push({ ...B }); return 'approved'; },
+    });
+    const res = await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1' });
+    expect(res).toMatchObject({ ok: false, reason: 'open-tasks' });
+    expect(String(res.error)).toContain('wtask-b');
+    expect(h.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('a task in the cascade that started one meanwhile stops it there', async () => {
+    const lists = tree();
+    const h = harness({
+      tasksByOwner: lists,
+      ownTasks: ownTasks({ 'wtask-d': { taskWorkspaceId: 'ws-d' } }),
+      nestedClose: () => 'refuse',
+      requestApproval: async () => { lists['ws-b'].push({ id: 'wtask-d', title: 'lane d', status: 'open', worktreePath: '/wt/d' }); return 'approved'; },
+    });
+    closing(h, lists);
+    const res = await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', children: 'close' });
+    expect(res).toMatchObject({ ok: false, reason: 'children-stopped' });
+    expect(String(res.error)).toContain('wtask-d');
+    // The deepest one in the first list (C) closed; D was listed after it, so
+    // B stops before closing and A stays open.
+    expect(h.closeTask.mock.calls.map(([a]) => (a as { taskId: string }).taskId)).toEqual([C.id]);
+  });
+
+  it('when its tasks closed but the task itself is refused, the refusal says its tasks closed', async () => {
+    const lists = tree();
+    const h = harness({ tasksByOwner: lists, ownTasks: ownTasks(), nestedClose: () => 'refuse' });
+    h.closeTask.mockImplementation(async ({ taskId }: { taskId: string }) => {
+      for (const list of Object.values(lists)) for (const t of list) if (t.id === taskId) t.status = 'closed';
+      return taskId === TASK.id ? { ok: false, taskId, reason: 'dirty', error: 'preserved' } : { ok: true, taskId, archivePending: false };
+    });
+    const res = await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', children: 'close' });
+    expect(res).toMatchObject({ ok: false, reason: 'children-stopped', parentReason: 'dirty' });
+    expect(String(res.error)).toContain('2 tasks closed');
+  });
+
+  it('leave-running tells about the tasks still open after the close, including one started meanwhile', async () => {
+    const notifyOrphaned = vi.fn();
+    const lists: Record<string, Array<Record<string, unknown>>> = { [CALLER_WS]: [{ ...TASK }], 'ws-a': [] };
+    const h = harness({
+      tasksByOwner: lists,
+      ownTasks: ownTasks(),
+      nestedClose: () => 'leave',
+      notifyOrphaned,
+      requestApproval: async () => { lists['ws-a'].push({ ...B }); return 'approved'; },
+    });
+    expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1' })).toMatchObject({ ok: true });
+    expect(notifyOrphaned).toHaveBeenCalledWith('ws-a', [expect.objectContaining({ task: expect.objectContaining({ id: B.id }) })]);
+  });
 });
 

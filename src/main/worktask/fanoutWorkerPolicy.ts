@@ -365,6 +365,13 @@ export function loadFanoutNestedClose(dir?: string): FanoutNestedClose {
   return loadPolicy(dir).nestedClose;
 }
 
+/** The same, once every write queued before this read has landed: what
+ *  Settings shows after it was changed a moment ago. */
+export async function readFanoutNestedClose(dir?: string): Promise<FanoutNestedClose> {
+  await policyWrites;
+  return loadFanoutNestedClose(dir);
+}
+
 /** Persist it. Only a known value writes; returns the value now in force. */
 export async function setFanoutNestedClose(value: unknown, dir?: string): Promise<FanoutNestedClose> {
   if (!isFanoutNestedClose(value)) return loadFanoutNestedClose(dir);

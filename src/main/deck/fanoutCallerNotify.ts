@@ -1,8 +1,7 @@
 // ─── Fan-out worker event → the pane that started the fan-out ───────────────
 //
-// routeWorkerEventToOwner parks a worker event when the owner workspace has no
-// brain (mode 'off', the default), so a pane agent that ran fanout_start was
-// never told its workers finished. This is the accelerator beside that park:
+// With no brain on the owner workspace (mode 'off', the default), a pane agent
+// that ran fanout_start was never told its workers finished. This tells it:
 // it hands the renderer a pointer — owner workspace, task, kind, seq, and the
 // requester's stable pane/surface ids from the lineage stamp — and the
 // renderer has one fixed line written into that pane if it can prove the pane
@@ -172,10 +171,13 @@ export function notifyOrphanedTasks(
 ): number {
   const send = ports.send ?? hostedSend;
   if (!send) return 0;
+  // The closed task's workspace may still be open while it goes: never told there.
+  const isOpen = ports.isWorkspaceOpen ?? defaultIsWorkspaceOpen;
+  const isWorkspaceOpen = (ws: string) => (ws === closedTaskWorkspaceId ? false : isOpen(ws));
   let told = 0;
   for (const child of left) {
     if (child.ownerWorkspaceId !== closedTaskWorkspaceId || !child.taskWorkspaceId) continue;
-    if (notifyFanoutCaller(closedTaskWorkspaceId, child.taskWorkspaceId, child.task.id, 'tree.orphaned', Date.now(), { ...ports, send })) told += 1;
+    if (notifyFanoutCaller(closedTaskWorkspaceId, child.taskWorkspaceId, child.task.id, 'tree.orphaned', Date.now(), { ...ports, send, isWorkspaceOpen })) told += 1;
   }
   return told;
 }
