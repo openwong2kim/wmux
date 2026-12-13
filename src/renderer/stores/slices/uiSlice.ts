@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import { PR_FIX_CYCLE_CAP_DEFAULT, clampPrFixCycleCap } from '../../../shared/prFixCycleCap';
 import type { StoreState } from '../index';
 import { sanitizeClaudeEffort } from '../../../shared/claudeModels';
 import {
@@ -1095,6 +1096,9 @@ export interface UISlice {
    *  main runs no `gh pr view` (main/metadata/prStatusSetting.ts). */
   prStatusEnabled: boolean;
   setPrStatusEnabled: (enabled: boolean) => void;
+  /** Settings › Git safety "Fix cycles before asking you" (#1904): 0 = no cap. */
+  prFixCycleCap: number;
+  setPrFixCycleCap: (cap: number) => void;
   /** Settings › Language and updates "Spell check"; on by default
    *  (main/spellcheckSetting.ts). */
   spellcheckEnabled: boolean;
@@ -2650,6 +2654,10 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   prStatusEnabled: true,
   setPrStatusEnabled: (enabled) => set((state) => {
     state.prStatusEnabled = enabled;
+  }),
+  prFixCycleCap: PR_FIX_CYCLE_CAP_DEFAULT,
+  setPrFixCycleCap: (cap) => set((state) => {
+    state.prFixCycleCap = clampPrFixCycleCap(cap);
   }),
   spellcheckEnabled: true,
   setSpellcheckEnabled: (enabled) => set((state) => {

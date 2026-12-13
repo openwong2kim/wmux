@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PR_CI_LOOKUP_RETRY_MS, PR_CI_RECHECK_MS, PrCiTodos, type RequiredFailingLookup } from '../PrCiTodos';
 import type { PrStatus } from '../../../shared/types';
+import { PrFixCycles } from '../PrFixCycles';
 
 const URL_A = 'https://github.com/o/r/pull/7';
 const pr = (over: Partial<PrStatus> = {}): PrStatus => ({
@@ -141,5 +142,34 @@ describe('PrCiTodos', () => {
     todos.note('p1', pr());
     await flush();
     expect(todos.list()).toEqual([]);
+  });
+
+  describe('with the fix-cycle count', () => {
+    function withCycles(lookup: RequiredFailingLookup, cap = 1) {
+      const changed = vi.fn();
+      const cycles = new PrFixCycles({ file: null, cap: () => cap, enabled: () => true });
+      const todos = new PrCiTodos(lookup, changed, () => true, () => 1000, cycles);
+      return { todos, cycles };
+    }
+
+    it('shows the count and the pause on the head\'s to-do, and keeps the read failing checks for it', async () => {
+      const { todos, cycles } = withCycles(async () => ['test']);
+      cycles.decide(URL_A, 7, 'aaaaaaa');
+      todos.note('p1', pr());
+      await flush();
+      expect(todos.list()).toEqual([expect.objectContaining({ failing: ['test'], ptyId: 'p1', cycles: 1, nudgesPaused: true })]);
+      expect(cycles.paused()[0].failing).toEqual(['test']);
+    });
+
+    it('lists a paused PR even before its checks are read, and after no pane shows it', async () => {
+      const { todos, cycles } = withCycles(async () => null);
+      cycles.decide(URL_A, 7, 'aaaaaaa');
+      todos.note('p1', pr());
+      expect(todos.list()).toEqual([expect.objectContaining({ ptyId: 'p1', nudgesPaused: true, failing: [] })]);
+      todos.forget('p1');
+      expect(todos.list()).toEqual([expect.objectContaining({ key: `${URL_A}@aaaaaaa`, ptyId: '', nudgesPaused: true, cycles: 1 })]);
+      cycles.dismiss(URL_A);
+      expect(todos.list()).toEqual([]);
+    });
   });
 });

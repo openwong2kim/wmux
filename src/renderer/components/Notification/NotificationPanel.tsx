@@ -329,9 +329,11 @@ export interface InboxLabels {
   snoozeFor: string;
   snoozeCancel: string;
   snoozeChoices: Readonly<Record<SnoozeChoice, string>>;
-  /** A failing-checks to-do's two actions. */
+  /** A failing-checks to-do's actions; the last two only on a PR whose nudges are paused. */
   goToPane?: string;
   openPullRequest?: string;
+  resumeNudges?: string;
+  dismissCi?: string;
 }
 
 export interface NotificationPanelViewProps {
@@ -373,8 +375,9 @@ export interface NotificationPanelViewProps {
   onSnoozeCancel?: () => void;
   onBulkSnooze?: () => void;
   onUnsnooze?: (key: string) => void;
-  /** A failing-checks to-do's actions: go to the pane, or open the PR. */
-  onCiAction?: (entry: InboxEntry, action: 'pane' | 'pr') => void;
+  /** A failing-checks to-do's actions: go to the pane, open the PR, or (paused
+   *  nudges) resume the agent's nudges or dismiss the to-do. */
+  onCiAction?: (entry: InboxEntry, action: 'pane' | 'pr' | 'resume' | 'dismiss') => void;
   /** How each bot or A2A row reads, by key. */
   inboxDisplay?: Readonly<Record<string, InboxRowDisplay>>;
   inboxLabels?: InboxLabels;
@@ -572,8 +575,16 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         {row}
         {entry.source === 'ci' && !entry.gone && inboxLabels?.goToPane && inboxLabels.openPullRequest && onCiAction && (
           <div className="flex flex-wrap gap-1 px-4 pb-2 pl-[42px]" data-inbox-ci-actions>
-            <Button variant="ghost" size="sm" data-inbox-ci-pane onClick={() => onCiAction(entry, 'pane')}>{inboxLabels.goToPane}</Button>
+            {entry.ci.ptyId && (
+              <Button variant="ghost" size="sm" data-inbox-ci-pane onClick={() => onCiAction(entry, 'pane')}>{inboxLabels.goToPane}</Button>
+            )}
             <Button variant="ghost" size="sm" data-inbox-ci-pr onClick={() => onCiAction(entry, 'pr')}>{inboxLabels.openPullRequest}</Button>
+            {entry.ci.nudgesPaused && inboxLabels.resumeNudges && (
+              <Button variant="ghost" size="sm" data-inbox-ci-resume onClick={() => onCiAction(entry, 'resume')}>{inboxLabels.resumeNudges}</Button>
+            )}
+            {entry.ci.nudgesPaused && inboxLabels.dismissCi && (
+              <Button variant="ghost" size="sm" data-inbox-ci-dismiss onClick={() => onCiAction(entry, 'dismiss')}>{inboxLabels.dismissCi}</Button>
+            )}
           </div>
         )}
         {snoozingKey === entry.key && snoozeChoices()}
@@ -863,9 +874,11 @@ export default function NotificationPanel() {
         const ci = e.ci;
         const ws = workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId));
         // Check names come from the repository's workflows: one plain line.
+        const checks = ci.failing.length > 0 ? ` · ${ci.failing.join(', ')}` : '';
+        const paused = ci.nudgesPaused ? ` · ${t('inbox.ci.paused', { count: ci.cycles ?? 0 })}` : '';
         out[e.key] = {
           title: `${ws?.name ?? t('inbox.ci.pane')} · ${t('inbox.kind.ci')}`,
-          body: e.gone ? t('inbox.gone') : untrustedLine(`#${ci.prNumber} · ${ci.failing.join(', ')}`),
+          body: e.gone ? t('inbox.gone') : `${untrustedLine(`#${ci.prNumber}${checks}`)}${paused}`,
         };
       } else if (e.source === 'supervisor') {
         const r = e.record;
@@ -1154,6 +1167,8 @@ export default function NotificationPanel() {
     // Only a to-do lingers once it leaves: opening news keeps it.
     if (entry.todo) setOpened(entry);
     if (entry.source === 'ci') {
+      // A paused PR no pane shows: its pull request is where to look.
+      if (!entry.ci.ptyId) { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }
       focusNotificationTarget(() => useStore.getState(), { ptyId: entry.ci.ptyId });
       return;
     }
@@ -1246,6 +1261,8 @@ export default function NotificationPanel() {
       onCiAction={(entry, action) => {
         if (entry.source !== 'ci') return;
         if (action === 'pr') { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }
+        if (action === 'resume') { void window.electronAPI?.metadata?.prCiTodoResume?.(entry.ci.url); return; }
+        if (action === 'dismiss') { void window.electronAPI?.metadata?.prCiTodoDismiss?.(entry.ci.url); return; }
         handleEntryOpen(entry);
       }}
       inboxDisplay={inboxDisplay}
@@ -1271,6 +1288,8 @@ export default function NotificationPanel() {
         },
         goToPane: t('notification.security.goToPane'),
         openPullRequest: t('inbox.ci.openPullRequest'),
+        resumeNudges: t('inbox.ci.resume'),
+        dismissCi: t('inbox.ci.dismiss'),
       }}
       picks={picks}
       note={note}

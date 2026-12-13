@@ -130,6 +130,9 @@ export const IPC = {
   /** The failing required checks on the panes' PRs (Inbox to-dos): list, and main's "changed". */
   PR_CI_TODOS_LIST: 'metadata:prCiTodos:list',
   PR_CI_TODOS_CHANGED: 'metadata:prCiTodos:changed',
+  /** A paused PR's to-do (fix-cycle cap, #1904): resume its nudges, or dismiss it. */
+  PR_CI_TODO_RESUME: 'metadata:prCiTodos:resume',
+  PR_CI_TODO_DISMISS: 'metadata:prCiTodos:dismiss',
   // P2 — renderer GUI pane rename → MetadataStore.set (the only non-MCP writer).
   METADATA_SET: 'metadata:set',
   // Renderer Fleet dropdown → set a pane's operator-assigned orchestrator role
@@ -439,6 +442,7 @@ export const IPC = {
   // Settings › Git safety "Show pull request status", mirrored to main
   // (main/metadata/prStatusSetting.ts), which runs `gh pr view`.
   PR_STATUS_ENABLED: 'settings:pr-status-enabled',
+  PR_FIX_CYCLE_CAP: 'settings:pr-fix-cycle-cap',
   // Settings › Language and updates "Spell check" (main/spellcheckSetting.ts).
   SPELLCHECK_ENABLED: 'settings:spellcheck-enabled',
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',

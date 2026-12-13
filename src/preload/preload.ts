@@ -671,6 +671,7 @@ const electronAPI = {
     setAutoUpdateEnabled: (enabled: boolean) => ipcRenderer.send(IPC.AUTO_UPDATE_ENABLED, enabled),
     setSecretGuardEnabled: (enabled: boolean) => ipcRenderer.send(IPC.SECRET_GUARD_ENABLED, enabled),
     setPrStatusEnabled: (enabled: boolean) => ipcRenderer.send(IPC.PR_STATUS_ENABLED, enabled),
+    setPrFixCycleCap: (cap: number) => ipcRenderer.send(IPC.PR_FIX_CYCLE_CAP, cap),
     setSpellcheckEnabled: (enabled: boolean) => ipcRenderer.send(IPC.SPELLCHECK_ENABLED, enabled),
     // #1103 — null clears the choice (back to wsl.exe's system default).
     setDefaultWslDistro: (distro: string | null) => ipcRenderer.send(IPC.SETTINGS_DEFAULT_WSL_DISTRO, distro),
@@ -798,6 +799,9 @@ const electronAPI = {
     /** The failing required checks on the panes' PRs (Inbox to-dos). */
     prCiTodos: () =>
       ipcRenderer.invoke(IPC.PR_CI_TODOS_LIST) as Promise<import('../shared/prCiTodo').PrCiTodo[]>,
+    /** A paused PR's to-do: resume the agent's nudges (one nudge now), or dismiss it. */
+    prCiTodoResume: (url: string) => ipcRenderer.invoke(IPC.PR_CI_TODO_RESUME, url) as Promise<boolean>,
+    prCiTodoDismiss: (url: string) => ipcRenderer.invoke(IPC.PR_CI_TODO_DISMISS, url) as Promise<boolean>,
     onPrCiTodosChanged: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on(IPC.PR_CI_TODOS_CHANGED, listener);

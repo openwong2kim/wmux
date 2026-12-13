@@ -1217,6 +1217,8 @@ export interface SessionData {
   secretGuardEnabled?: boolean;
   /** Settings › Git safety "Show pull request status"; absent = on. */
   prStatusEnabled?: boolean;
+  /** Settings › Git safety "Fix cycles before asking you" (#1904): 0 = no cap. */
+  prFixCycleCap?: number;
   /** Settings › Language and updates "Spell check"; absent = on. */
   spellcheckEnabled?: boolean;
   /** Settings › General: mark panes whose sibling worktrees touch the same file. Absent = on. */
