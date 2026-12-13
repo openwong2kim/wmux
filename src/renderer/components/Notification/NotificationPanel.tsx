@@ -876,11 +876,12 @@ export default function NotificationPanel() {
         const ci = e.ci;
         const ws = workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, ci.ptyId));
         // Check names come from the repository's workflows: one plain line.
-        const checks = ci.failing.length > 0 ? ` · ${ci.failing.join(', ')}` : '';
+        const checks = ci.failing.length > 0 ? ` · ${untrustedLine(ci.failing.join(', '))}` : '';
         const paused = ci.nudgesPaused ? ` · ${t('inbox.ci.paused', { count: ci.cycles ?? 0 })}` : '';
         out[e.key] = {
           title: `${ws?.name ?? t('inbox.ci.pane')} · ${t('inbox.kind.ci')}`,
-          body: e.gone ? t('inbox.gone') : `${untrustedLine(`#${ci.prNumber}${checks}`)}${paused}`,
+          // The pause goes before the check names: the body is one clamped line.
+          body: e.gone ? t('inbox.gone') : `#${ci.prNumber}${paused}${checks}`,
         };
       } else if (e.source === 'supervisor') {
         const r = e.record;

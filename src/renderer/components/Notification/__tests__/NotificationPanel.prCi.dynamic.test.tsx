@@ -111,7 +111,7 @@ describe('a failing required check in the Inbox', () => {
 
     it('says the agent is no longer nudged, and offers Resume nudges and Dismiss', async () => {
       await showPaused();
-      expect(item()?.textContent).toContain('#7 · test (macos), lint · Failing pushes in a row: 3 · the agent is no longer nudged');
+      expect(item()?.textContent).toContain('#7 · Failing pushes in a row: 3 · the agent is no longer nudged · test (macos), lint');
       expect(item()?.querySelector('[data-inbox-ci-resume]')?.getAttribute('title')).toContain('only starts the count over');
       act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-resume]')?.click(); });
       expect(metadata.prCiTodoResume).toHaveBeenCalledWith(URL_A);
