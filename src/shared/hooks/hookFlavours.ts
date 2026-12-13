@@ -32,7 +32,7 @@ import type { AgentSignalKind } from './signal-types';
 
 /** Every flavour the shared bridge serves. A subset of the registry's
  *  `AgentHooksFlavour`, which also names the bespoke bridges. */
-export type CompatHookFlavourId = Extract<AgentHooksFlavour, 'kiro' | 'copilot' | 'gemini' | 'qwen' | 'omp' | 'jcode' | 'grok'>;
+export type CompatHookFlavourId = Exclude<AgentHooksFlavour, 'claude' | 'openclaude' | 'codex' | 'opencode'>;
 
 /** One dialect event → one wmux signal kind, optionally only when a payload
  *  field equals a value. */

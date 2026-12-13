@@ -1,4 +1,4 @@
-import type { AgentSlug } from '../agentIdentity';
+import { agentSlugsWith, type AgentSlugWith } from '../agentIdentity';
 
 /** A chat surface is a projection of an existing terminal conversation.
  * Optional ACP/managed conversations must not impersonate this binding.
@@ -24,9 +24,14 @@ export interface TerminalChatBinding {
   };
 }
 
-// TODO(#1904): launching from the phone/web is built for these two agents'
-// flags only; opening it to every registry row needs per-row launch modes.
-export type TerminalLaunchAgent = Extract<AgentSlug, 'claude' | 'codex'>;
+/** The agents a terminal chat can launch: the registry rows with
+ *  `terminalChat`, in table order. Launch modes beyond `default` are per-agent
+ *  (validTerminalLaunchMode), so a new row launches in its default mode only. */
+export type TerminalLaunchAgent = AgentSlugWith<'terminalChat'>;
+export const TERMINAL_LAUNCH_AGENTS: readonly TerminalLaunchAgent[] = agentSlugsWith('terminalChat');
+export function isTerminalLaunchAgent(value: unknown): value is TerminalLaunchAgent {
+  return typeof value === 'string' && (TERMINAL_LAUNCH_AGENTS as readonly string[]).includes(value);
+}
 export type TerminalLaunchMode = 'default' | 'bypass' | 'yolo';
 export function validTerminalLaunchMode(agent: unknown, mode: unknown): boolean {
   return mode === undefined || mode === 'default' || agent === 'claude' && mode === 'bypass' || agent === 'codex' && mode === 'yolo';
