@@ -388,6 +388,17 @@ async function nestedAdoptPlan(
   };
 }
 
+/** The task variant of task_adopt / task_close (src/mcp/worktask.ts,
+ *  registered for every agent pane) sends `ownTasks: true`. It only narrows:
+ *  such a call is refused unless the caller's workspace is itself a fan-out
+ *  task here, so it never reaches the main checkout. */
+function ownTasksCall(params: Record<string, unknown>): boolean {
+  return params['ownTasks'] === true;
+}
+
+const OWN_TASKS_ONLY = (action: string): string =>
+  `task_${action} here is for a fan-out task's own tasks, and this workspace is not a fan-out task (or tasks may not nest at the current fan-out depth): the orchestrator, or the diff view, does it`;
+
 /** Repo root + repoHash for a task worktree. Same derivation (and same hash
  *  rule: sha256 of the realpath, 12 chars) the IPC close path uses, so the
  *  worktree mutex key matches whichever surface closed the task. */
@@ -827,6 +838,9 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     // A task whose owner is itself a fan-out task: its work goes onto that
     // task's branch, never into the main checkout (#3021).
     const nested = await nestedAdoptPlan(deps, owned.workspaceId, task.id, ctx?.commanderWorkspace ? '' : typeof params['senderPtyId'] === 'string' ? params['senderPtyId'].trim() : '');
+    // The task variant of the tool (a fan-out task's own tasks): never the
+    // main checkout.
+    if (!nested && ownTasksCall(params)) return deny('NOT_AUTHORIZED', OWN_TASKS_ONLY('adopt'));
     if (nested) {
       if ('code' in nested) return deny(nested.code, nested.message);
       return deps.adopt.adoptNested({
@@ -862,6 +876,18 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     if (!('task' in owned)) return deny(owned.code, owned.message);
     const { task, workspaceId } = owned;
     const keepFolder = (params as { keepFolder?: unknown }).keepFolder === true;
+    // A fan-out task closing a task it started: that task never pushes, so
+    // its commits must be on the caller's branch instead (task.adopt).
+    const parent = await resolveNestedParent({ ...defaultNestedParentPorts, ...deps.nestedAdopt }, {
+      parentWorkspaceId: workspaceId,
+      childTaskId: task.id,
+      action: 'close',
+      readOnly: true,
+      listTasks: (owner) => listMissions(deps.daemon, owner),
+      fileExists: deps.fileExists,
+    });
+    if (parent && 'code' in parent) return deny(parent.code, parent.message);
+    if (!parent && ownTasksCall(params)) return deny('NOT_AUTHORIZED', OWN_TASKS_ONLY('close'));
 
     // Asked BEFORE the ordering contract starts, so a denial leaves the task
     // exactly as it was — TaskCloseService's first step is the unpushed check,
@@ -897,6 +923,7 @@ export function registerWorktaskRpc(router: RpcRouter, deps: WorktaskRpcDeps): v
     return deps.close.closeTask({
       taskId: task.id,
       verifiedWorkspaceId: workspaceId,
+      ...(parent ? { mergedInto: parent.parentBranch } : {}),
       repoRoot: repo.repoRoot,
       repoHash: repo.repoHash,
       worktreePath: task.worktreePath,

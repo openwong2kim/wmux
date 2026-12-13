@@ -478,3 +478,41 @@ describe('a close that keeps the folder (#2388)', () => {
     expect(store.get(left)).not.toBeNull();
   });
 });
+
+describe('a task another task started (#3021): its commits must be on that task\'s branch', () => {
+  it('refuses while a commit is not on the branch, and closes once it was merged there (even with a remote it never pushed to)', async () => {
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-child');
+    const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-close-remote-'));
+    git(['init', '-q', '--bare'], remoteDir);
+    git(['remote', 'add', 'origin', remoteDir], repoRoot);
+    git(['branch', 'wtask/parent'], repoRoot);
+    fs.writeFileSync(path.join(worktreePath, 'child.txt'), 'work\n');
+    git(['add', '.'], worktreePath);
+    git(['commit', '-q', '-m', 'child work'], worktreePath);
+
+    const { port, calls } = makeDaemon();
+    const svc = new TaskCloseService({ daemon: port, worktrees: mgr });
+    const input = { taskId: 'wtask-n', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/parent' };
+    const refused = await svc.closeTask(input);
+    expect(refused).toMatchObject({ ok: false, reason: 'unmerged', aheadCount: 1 });
+    expect(calls).toHaveLength(0);
+    expect(fs.existsSync(worktreePath)).toBe(true);
+
+    // The parent adopted it: its branch now holds the commit.
+    git(['checkout', '-q', 'wtask/parent'], repoRoot);
+    git(['merge', '-q', '--no-ff', '-m', 'adopt', 'wtask/nested-child'], repoRoot);
+    git(['checkout', '-q', 'main'], repoRoot);
+    expect(await svc.closeTask(input)).toMatchObject({ ok: true });
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+  });
+
+  it('a branch that cannot be read refuses and removes nothing', async () => {
+    const { mgr, worktreePath, metaDir } = await makeWorktree('nested-missing');
+    const svc = new TaskCloseService({ daemon: makeDaemon().port, worktrees: mgr });
+    const res = await svc.closeTask({ taskId: 'wtask-m', verifiedWorkspaceId: 'ws-parent', repoRoot, repoHash: 'closehash', worktreePath, metaDir, mergedInto: 'wtask/gone' });
+    expect(res).toMatchObject({ ok: false, reason: 'error' });
+    expect(fs.existsSync(worktreePath)).toBe(true);
+  });
+});
+

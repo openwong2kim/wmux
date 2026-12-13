@@ -70,6 +70,7 @@ const CLOSE_REFUSAL: RefusalCopy = {
   nothing: 'Nothing was closed; the worktree is intact.',
   next: {
     unpushed: 'the branch has commits nobody has pushed; harvest with task_pr or task_adopt first',
+    unmerged: 'the task has commits not on your branch yet; task_adopt it first',
     dirty: 'the worktree has uncommitted changes; harvest them with task_adopt first',
   },
   fallback: 'read `reason` and `error` below, fix that, then call task_close again',
@@ -246,5 +247,29 @@ export function registerWorktaskTools(server: McpServer, deps: WorktaskToolDeps)
     },
     async ({ task_id, body }) =>
       callTask('task.pr', { taskId: task_id, ...(body !== undefined ? { body } : {}) }, deps, PR_REFUSAL),
+  );
+}
+
+/**
+ * task_adopt / task_close for a fan-out task's own tasks (#3021), in every
+ * agent pane's profile (full, core; never a bot's). The commander profile
+ * drops these and registers its own (COMMANDER_VARIANT_TOOLS). Main refuses
+ * them unless the caller's workspace is itself a fan-out task, and lists only
+ * the tasks it started, so a sibling or a task two levels down is not found.
+ */
+export function registerOwnTaskTools(server: McpServer, deps: WorktaskToolDeps): void {
+  const id = z.string().min(1).describe('A task you started (wtask-…).');
+  server.tool(
+    'task_adopt',
+    'Fan-out task only: merge one of YOUR tasks onto your branch. Nothing is pushed.',
+    { task_id: id },
+    async ({ task_id }) => callTask('task.adopt', { taskId: task_id, ownTasks: true }, deps, ADOPT_REFUSAL),
+  );
+
+  server.tool(
+    'task_close',
+    'Fan-out task only: close one of YOUR tasks and remove its worktree (asks the user). Adopt it first.',
+    { task_id: id },
+    async ({ task_id }) => callTask('task.close', { taskId: task_id, ownTasks: true }, deps, CLOSE_REFUSAL),
   );
 }

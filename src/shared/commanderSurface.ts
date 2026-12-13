@@ -154,7 +154,7 @@ export const COMMANDER_ONLY_TOOLS: readonly string[] = [
  *  variant after the manifest filter dropped the worker one, so the commander
  *  profile still lists each name exactly once. Everything else in
  *  COMMANDER_ONLY_TOOLS must be absent from full and core. */
-export const COMMANDER_VARIANT_TOOLS: readonly string[] = ['ledger_update'];
+export const COMMANDER_VARIANT_TOOLS: readonly string[] = ['ledger_update', 'task_adopt', 'task_close'];
 
 /** Commander-only names RESERVED for a tool that does not exist yet. The list
  *  is the staging area COMMANDER_ONLY_TOOLS names arrive through: a test

@@ -1123,3 +1123,54 @@ describe('task.adopt — a task started by another task', () => {
     expect(h.adoptNested).not.toHaveBeenCalled();
   });
 });
+
+// #3021 — the task variant of task_adopt / task_close (ownTasks: true), in
+// every agent pane's profile: a fan-out task's own tasks only.
+describe('task_adopt / task_close for a fan-out task\'s own tasks', () => {
+  const PARENT = { id: 'wtask-parent', title: 'parent', status: 'open' as const, branch: 'wtask/parent', worktreePath: '/wt/parent' };
+  const taskPorts = (): Partial<NestedAdoptPorts> => ({
+    enabled: () => true,
+    ownerOf: (ws) => (ws === CALLER_WS ? 'ws-root' : null),
+    scopeOf: () => [],
+    rowOf: (id) => (id === TASK.id ? { id, taskWorkspaceId: 'ws-child', ownerWorkspaceId: CALLER_WS, dispatch: { origin: { kind: 'pane' } } } : null),
+    rowOfWorkspace: (ws) => (ws === CALLER_WS ? { id: PARENT.id, taskWorkspaceId: CALLER_WS, ownerWorkspaceId: 'ws-root' } : null),
+    fleet: () => ({ workspaceId: CALLER_WS, ts: Date.now(), panes: [] }) as never,
+  });
+
+  it('a pane whose workspace is not a fan-out task is refused, before any prompt, and nothing lands', async () => {
+    const h = harness();
+    for (const method of ['task.adopt', 'task.close']) {
+      const res = await h.call(method, { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true });
+      expect(res).toMatchObject({ ok: false, error: { code: 'NOT_AUTHORIZED', message: expect.stringMatching(/not a fan-out task/) } });
+    }
+    expect(h.adopt).not.toHaveBeenCalled();
+    expect(h.closeTask).not.toHaveBeenCalled();
+    expect(h.requestApproval).not.toHaveBeenCalled();
+  });
+
+  it('a fan-out task adopts onto its own branch and closes with its tasks\' commits checked against that branch', async () => {
+    const h = harness({ tasks: [TASK, PARENT], nestedAdopt: taskPorts() });
+    expect(await h.call('task.adopt', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: true, targetRepo: '/wt/parent' });
+    expect(h.adopt).not.toHaveBeenCalled();
+    expect(await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: true });
+    expect(h.requestApproval).toHaveBeenCalledTimes(1);
+    expect(h.closeTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK.id, mergedInto: PARENT.branch }));
+  });
+
+  it('a task it did not start (a sibling, or one two levels down) is not found', async () => {
+    // The list is owner-scoped: neither appears in the caller's own tasks.
+    const h = harness({ tasks: [PARENT], nestedAdopt: taskPorts() });
+    for (const method of ['task.adopt', 'task.close']) {
+      expect(await h.call(method, { taskId: 'wtask-grandchild', senderPtyId: 'pty-1', ownTasks: true })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    }
+    expect(h.adoptNested).not.toHaveBeenCalled();
+    expect(h.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('the orchestrator\'s close of its own task is unchanged: no branch to be merged into', async () => {
+    const h = harness();
+    await h.call('task.close', { taskId: TASK.id, senderPtyId: 'pty-1' });
+    expect(h.closeTask).toHaveBeenCalledWith(expect.not.objectContaining({ mergedInto: expect.anything() }));
+  });
+});
+

@@ -51,6 +51,10 @@ export interface CloseTaskInput {
    *  of a close that keeps refusing. The folder is `worktreePath`, or
    *  `leftoverPath`. */
   keepFolder?: boolean;
+  /** A task another fan-out task started (#3021): it never pushes, so its
+   *  commits must be on this branch of the task that started it (task.adopt)
+   *  instead of on a remote. */
+  mergedInto?: string;
 }
 
 export type CloseTaskResult =
@@ -62,7 +66,7 @@ export type CloseTaskResult =
       ok: false;
       taskId: string;
       /** 'unpushed' = 미push 커밋 경고(진행 안 함) / 'dirty' = 보존 + close 보류 / 'error' = 기타 */
-      reason: 'unpushed' | 'dirty' | 'error';
+      reason: 'unpushed' | 'unmerged' | 'dirty' | 'error';
       error: string;
       /** dirty 보존 시 등재 경로. */
       preservedWorktree?: string;
@@ -224,9 +228,25 @@ export class TaskCloseService {
       };
     }
 
+    // A nested task's work goes to the task that started it, not to a remote.
+    if (input.mergedInto) {
+      const unmerged = await this.notMergedInto(input.worktreePath, input.mergedInto);
+      if (unmerged === null) {
+        return { ok: false, taskId, reason: 'error', error: `close: it could not be read whether this task's commits are on ${input.mergedInto}, so nothing was removed.` };
+      }
+      if (unmerged > 0) {
+        return {
+          ok: false,
+          taskId,
+          reason: 'unmerged',
+          error: `close: ${unmerged} commit(s) are not on ${input.mergedInto} yet — adopt the task (task_adopt) first, then close again.`,
+          aheadCount: unmerged,
+        };
+      }
+    }
     // ⓪ upstream/ahead 검사(CX3): 커밋됐지만 push 안 된 산출물이 있으면 진행 중단.
     // task_push sets no upstream: a HEAD that is the commit it last published counts as pushed.
-    const ahead = (await this.headIsPushed(taskId, input.worktreePath)) ? { kind: 'clean' as const } : await this.aheadOfUpstream(input.worktreePath);
+    const ahead = input.mergedInto || (await this.headIsPushed(taskId, input.worktreePath)) ? { kind: 'clean' as const } : await this.aheadOfUpstream(input.worktreePath);
     if (ahead.kind === 'ahead') {
       return {
         ok: false,
@@ -390,6 +410,21 @@ export class TaskCloseService {
       return stdout.trim().toLowerCase() === pushed.toLowerCase();
     } catch {
       return false;
+    }
+  }
+
+  /** Commits of the worktree's HEAD not on `branch`, or null when unreadable. */
+  private async notMergedInto(worktreePath: string, branch: string): Promise<number | null> {
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['rev-list', '--count', `refs/heads/${branch}..HEAD`],
+        { cwd: worktreePath, timeout: 15000, env: getExecEnv(), windowsHide: true },
+      );
+      const n = parseInt(stdout.trim(), 10);
+      return Number.isFinite(n) ? n : null;
+    } catch {
+      return null;
     }
   }
 
