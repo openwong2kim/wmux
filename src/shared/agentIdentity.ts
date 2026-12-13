@@ -212,6 +212,10 @@ export interface AgentIdentityRow {
   /** `false` keeps the launcher out of the role-binding rewrite
    *  (`KNOWN_AGENT_STEMS`): fan-out may launch it, a role binding never does. */
   readonly roleBinding?: false;
+  /** Where Settings › Roles offers this agent in its agent picker (1 = first).
+   *  Unset: not offered there (a custom agent can still be bound). Never set
+   *  on a row with `roleBinding: false`. */
+  readonly rolePicker?: number;
   /** The CLI refuses a positional first prompt: `flag` goes right before it,
    *  and any of `accepts` already on the line means none is needed
    *  (orchestratorRole). */
@@ -345,6 +349,7 @@ export interface AgentIdentityRow {
 export const AGENT_IDENTITIES = [
   {
     slug: 'claude',
+    rolePicker: 1,
     display: 'Claude Code',
     usageLimit: 'hook',
     firstRunWatch: 'all',
@@ -405,6 +410,7 @@ export const AGENT_IDENTITIES = [
   },
   {
     slug: 'codex',
+    rolePicker: 2,
     display: 'Codex CLI',
     usageLimit: 'screen',
     connectorLaunch: 'mcp-toml',
@@ -479,6 +485,7 @@ export const AGENT_IDENTITIES = [
   },
   {
     slug: 'gemini',
+    rolePicker: 4,
     display: 'Gemini CLI',
     usageLimit: 'screen',
     firstRunWatch: 'trust',
@@ -495,7 +502,7 @@ export const AGENT_IDENTITIES = [
     tuiComposer: true,
   },
   { slug: 'aider', display: 'Aider', detect: 'screen', tuiComposer: true },
-  { slug: 'opencode', display: 'OpenCode', detect: 'screen', hooks: 'opencode', tuiComposer: true, sendQueue: true },
+  { slug: 'opencode', display: 'OpenCode', rolePicker: 3, detect: 'screen', hooks: 'opencode', tuiComposer: true, sendQueue: true },
   {
     // https://docs.github.com/en/copilot/reference/cli-command-reference and
     // https://github.com/github/copilot-cli/blob/main/changelog.md, checked
@@ -598,6 +605,7 @@ export const AGENT_IDENTITIES = [
   },
   {
     slug: 'agy',
+    rolePicker: 5,
     display: 'Antigravity CLI',
     usageLimit: 'screen',
     // agy answers a bare argument with "Prompts are read only from -p/--print,
@@ -1103,6 +1111,12 @@ export const ACCOUNT_STORE_VENDORS: readonly AccountStoreVendor[] = agentSlugsWi
 export function isAccountStoreVendor(value: unknown): value is AccountStoreVendor {
   return typeof value === 'string' && (ACCOUNT_STORE_VENDORS as readonly string[]).includes(value);
 }
+
+/** The agents Settings › Roles offers in its agent picker, in `rolePicker` order. */
+export const ROLE_PICKER_AGENTS: readonly AgentSlugWith<'rolePicker'>[] = AGENT_ROWS
+  .filter((a) => a.rolePicker !== undefined)
+  .sort((a, b) => (a.rolePicker ?? 0) - (b.rolePicker ?? 0))
+  .map((a) => a.slug as AgentSlugWith<'rolePicker'>);
 
 /** The stem a pane types to launch this agent (the slug unless the row says otherwise). */
 export function agentLauncherStem(row: AgentIdentityRow): string {
