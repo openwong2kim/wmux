@@ -21,11 +21,12 @@ import { diffAgentEnvs, type AgentEnvDiff, type AgentEnvHost } from '../../share
 import { resolveOnPath } from '../factory/botEngines';
 import { getJson } from '../remote/pcRailFeed';
 import { readInventory } from '../surfaces/inventory';
+import { QUOTA_PROVIDERS } from '../../shared/tokenUsage/quotaTypes';
 
 export const AGENT_ENV_CACHE_MS = 60_000;
 /** An instruction file larger than this is not read (they are a few KB). */
 const INSTRUCTION_MAX_BYTES = 4 * 1024 * 1024;
-const INVENTORY_PROVIDERS: readonly SurfaceProviderId[] = ['claude', 'codex', 'agy'];
+const INVENTORY_PROVIDERS: readonly SurfaceProviderId[] = QUOTA_PROVIDERS;
 /** Agents outside the inventory, by command and the npm package that installs it. */
 const PACKAGE_AGENTS: ReadonlyArray<{ agent: string; command: string; pkg: string }> = [
   { agent: 'gemini', command: 'gemini', pkg: '@google/gemini-cli' },

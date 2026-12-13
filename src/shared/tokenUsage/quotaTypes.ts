@@ -1,9 +1,13 @@
 // Provider-neutral quota contract for Settings -> Token usage. Adapters (claude, codex, agy) map their
 // own sources into these shapes; the renderer never sees a provider-specific payload.
 
-export type QuotaProviderId = 'claude' | 'codex' | 'agy';
+import { ALL_ACTIVE_PROVIDERS, type ActiveProviderId } from '../activeProviders';
 
-export const QUOTA_PROVIDERS: readonly QuotaProviderId[] = ['claude', 'codex', 'agy'];
+/** The agents Settings -> Token usage lists: the registry rows that declare
+ *  `tokenUsage` (src/shared/agentIdentity.ts), in table order. */
+export type QuotaProviderId = ActiveProviderId;
+
+export const QUOTA_PROVIDERS: readonly QuotaProviderId[] = ALL_ACTIVE_PROVIDERS;
 
 export type QuotaStatus =
   | 'ok'

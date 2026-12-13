@@ -4,6 +4,7 @@ import Button from '../../../../ui/Button';
 import Checkbox from '../../../../ui/Checkbox';
 import Input from '../../../../ui/Input';
 import SegmentedControl from '../../../../ui/SegmentedControl';
+import { QUOTA_PROVIDERS } from '../../../../../../shared/tokenUsage/quotaTypes';
 
 interface CustomControlsProps {
   provider: SurfaceProviderId;
@@ -23,7 +24,7 @@ const ALL_PROVIDER_OPTIONS: Record<SurfaceProviderId, string> = {
   agy: 'Antigravity',
 };
 
-const ORDERED_PROVIDERS: readonly SurfaceProviderId[] = ['claude', 'codex', 'agy'] as const;
+const ORDERED_PROVIDERS: readonly SurfaceProviderId[] = QUOTA_PROVIDERS;
 
 export function CustomControls({
   provider,

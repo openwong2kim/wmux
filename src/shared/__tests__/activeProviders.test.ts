@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { activeProviders } from '../activeProviders';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { QuotaProvider } from '../accountQuota';
+import { ALL_ACTIVE_PROVIDERS, activeProviders, type ActiveProviderId } from '../activeProviders';
+import { QUOTA_PROVIDERS, type QuotaProviderId } from '../tokenUsage/quotaTypes';
+import type { SurfaceProviderId } from '../tokenUsage/surfaceTypes';
 import type { OrchestratorRoleBindings } from '../orchestratorRole';
 
 describe('activeProviders', () => {
@@ -82,5 +85,19 @@ describe('activeProviders', () => {
     },
   ])('$name', ({ bindings, expected }) => {
     expect(activeProviders(bindings as OrchestratorRoleBindings)).toEqual(expected);
+  });
+});
+
+describe('the token-usage provider list', () => {
+  it('is claude, codex and agy, in that order', () => {
+    expect(ALL_ACTIVE_PROVIDERS).toEqual(['claude', 'codex', 'agy']);
+    expectTypeOf<ActiveProviderId>().toEqualTypeOf<'claude' | 'codex' | 'agy'>();
+  });
+
+  it('is the list the quota and surface code uses', () => {
+    expect(QUOTA_PROVIDERS).toEqual(ALL_ACTIVE_PROVIDERS);
+    expectTypeOf<QuotaProviderId>().toEqualTypeOf<ActiveProviderId>();
+    expectTypeOf<QuotaProvider>().toEqualTypeOf<ActiveProviderId>();
+    expectTypeOf<SurfaceProviderId>().toEqualTypeOf<ActiveProviderId>();
   });
 });

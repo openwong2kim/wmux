@@ -21,6 +21,7 @@ import { CustomSkillsGroup } from './custom/CustomSkillsGroup';
 import { CustomWarnings } from './custom/CustomWarnings';
 import { CustomWmuxToolsGroup } from './custom/CustomWmuxToolsGroup';
 import type { SurfaceDriftedItem, SurfaceReconcileResult } from '../../../../../main/surfaces/reconcile/types';
+import { QUOTA_PROVIDERS } from '../../../../../shared/tokenUsage/quotaTypes';
 
 export interface CustomPanelProps {
   t?: (key: string, vars?: Record<string, string | number>) => string;
@@ -90,7 +91,7 @@ export interface ProviderInventoryState {
   inventory: ProviderInventory;
 }
 
-const ALL_SURFACE_PROVIDERS: readonly SurfaceProviderId[] = ['claude', 'codex', 'agy'] as const;
+const ALL_SURFACE_PROVIDERS: readonly SurfaceProviderId[] = QUOTA_PROVIDERS;
 
 export function CustomPanel(props: CustomPanelProps): ReactElement {
   const fallbackT = useT();

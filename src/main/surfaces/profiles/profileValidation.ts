@@ -1,6 +1,7 @@
 import type { SurfaceProviderId } from '../../../shared/tokenUsage/surfaceTypes';
+import { QUOTA_PROVIDERS } from '../../../shared/tokenUsage/quotaTypes';
 
-const VALID_PROVIDERS: ReadonlySet<SurfaceProviderId> = new Set(['claude', 'codex', 'agy']);
+const VALID_PROVIDERS: ReadonlySet<SurfaceProviderId> = new Set(QUOTA_PROVIDERS);
 
 export function validateProfileName(name: unknown): string {
   if (typeof name !== 'string') {

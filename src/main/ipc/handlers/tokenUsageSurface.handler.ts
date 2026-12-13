@@ -16,8 +16,9 @@ import {
   type SurfaceChangeOptions,
 } from '../../surfaces/writers';
 import { reconcileSurface, type SurfaceReconcileResult } from '../../surfaces/reconcile';
+import { QUOTA_PROVIDERS } from '../../../shared/tokenUsage/quotaTypes';
 
-const PROVIDERS = ['claude', 'codex', 'agy'];
+const PROVIDERS: readonly string[] = QUOTA_PROVIDERS;
 
 function assertProvider(provider: unknown): void {
   if (typeof provider !== 'string' || !PROVIDERS.includes(provider)) {

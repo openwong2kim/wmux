@@ -17,8 +17,9 @@ import {
   saveProfile,
   type ProfileServiceOptions,
 } from '../../surfaces/profiles';
+import { QUOTA_PROVIDERS } from '../../../shared/tokenUsage/quotaTypes';
 
-const VALID_PROVIDERS: ReadonlySet<SurfaceProviderId> = new Set(['claude', 'codex', 'agy']);
+const VALID_PROVIDERS: ReadonlySet<SurfaceProviderId> = new Set(QUOTA_PROVIDERS);
 
 function assertSaveRequest(request: unknown): { name: string; providers?: SurfaceProviderId[] } {
   if (!request || typeof request !== 'object' || Array.isArray(request)) {
