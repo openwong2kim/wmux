@@ -997,6 +997,7 @@ export class FanOutService {
       memberId,
       missionIdemKey: `${req.idempotencyKey}-${k}`,
       reservationKey: req.idempotencyKey,
+      ...(req.baseAtCallerHead ? { nestedStart: true as const } : {}),
       ...(entries[k].role ? { role: entries[k].role } : {}),
       ...approvedRoleBindingFor(req, entries[k].role),
       ...(entries[k].agent ? { agentChoice: entries[k].agent } : {}),
@@ -1327,6 +1328,7 @@ export class FanOutService {
         missionIdemKey: `${req.idempotencyKey}-${k}`,
         reservationKey: req.idempotencyKey,
         output: { batchDir },
+        ...(req.baseAtCallerHead ? { nestedStart: true as const } : {}),
         ...(entries[k].role ? { role: entries[k].role } : {}),
         ...approvedRoleBindingFor(req, entries[k].role),
         ...(entries[k].agent ? { agentChoice: entries[k].agent } : {}),
@@ -1498,6 +1500,9 @@ export class FanOutService {
     /** Who asked (see FanOutRequest.caller) — the same origin for every task
      *  of one fan-out. */
     requester?: FanoutOrigin;
+    /** The caller is itself a task (FanOutRequest.baseAtCallerHead): its
+     *  tasks are two or more levels down whatever the lineage store records. */
+    nestedStart?: true;
     /** Write scope / dependency notes (taskGraphNote); '' = none. */
     taskNote?: string;
     /** The task's write scope as given ([] = none): stored on its stamp,
@@ -2098,6 +2103,9 @@ export class FanOutService {
     // Only a task two or more levels down carries its tree on the row: a
     // task of a root workspace reads as it always did (absent = depth 1).
     const nestedTree = tree && (tree.depth ?? 1) >= 2 ? tree : null;
+    // A task's task records at least level 2 on its row even when its stamp
+    // could not be read back, so it never publishes its own branch.
+    const rowDepth = nestedTree?.depth ?? (ctx.nestedStart ? 2 : undefined);
 
     // ④ task.update — 물질화 커밋({branch, worktreePath, paneGroupId=workspaceId}).
     // 이 RPC는 MCP 도구 표면은 없지만 파이프 라우터 등록으로 first-party 클라이언트에
@@ -2181,7 +2189,7 @@ export class FanOutService {
                 ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
-                ...(nestedTree?.depth ? { depth: nestedTree.depth } : {}),
+                ...(rowDepth ? { depth: rowDepth } : {}),
                 ...(nestedTree?.files?.length ? { files: nestedTree.files } : {}),
               },
             }

@@ -38,6 +38,7 @@ function rig() {
     preflight: vi.fn(async (_r: string, _t: string, taskId: string) => ({ ok: true as const, plan: plan(taskId.slice(-8)) })),
     createWorktree: vi.fn(async (p: TaskWorktreePlan) => ({ ok: true as const, worktreePath: p.worktreePath, branch: p.branch })),
     resolveBase: vi.fn(async () => ({ oid: 'c'.repeat(40), ref: 'refs/remotes/origin/main' })),
+    resolveHeadBase: vi.fn(async () => ({ oid: 'd'.repeat(40) })),
     removeWorktree: vi.fn(async () => ({ ok: true as const })),
     readOriginPin: vi.fn(async (): Promise<string | undefined> => undefined),
   };
@@ -105,5 +106,16 @@ describe('FanOutService — a task\'s tree on its stamp and row', () => {
     }
     // The stamp (main's own store) still records the tree.
     expect(guards.lineageFieldsOf('ws-task-1')).toMatchObject({ root: 'ws-root', depth: 1, files: ['src/a'] });
+  });
+
+  it('a task\'s task records level 2 on its row even when its stamp cannot be read back', async () => {
+    guards.markTask('ws-mid', 'ws-root');
+    vi.spyOn(guards, 'lineageFieldsOf').mockImplementation(() => {
+      throw new Error('torn');
+    });
+    await rig().start(request('ws-mid', { baseAtCallerHead: true }));
+    const rows = ledger.list({ ownerWorkspaceId: 'ws-mid' });
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.dispatch?.depth).toBe(2);
   });
 });
