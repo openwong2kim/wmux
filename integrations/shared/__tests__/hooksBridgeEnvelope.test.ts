@@ -112,6 +112,25 @@ describe('buildHookEnvelope — gemini flavour', () => {
       expect(buildHookEnvelope('gemini', { hook_event_name: event, cwd: '/g' }, { env, now: 1 }), event).toBeNull();
     }
   });
+
+  // The payloads as gemini-cli declares them (packages/core/src/hooks/types.ts
+  // at 1ae374f: HookInput plus each event's own fields), content included.
+  it('maps the documented payloads with the session for resume, and carries no content', () => {
+    const common = { session_id: 'gm-1', transcript_path: '/h/.gemini/tmp/chats/s.json', cwd: '/g', timestamp: '2026-12-14T00:00:00Z' };
+    const build = (payload: Record<string, unknown>) => buildHookEnvelope('gemini', { ...common, ...payload }, { env, now: 1 });
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ hook_event_name: 'SessionStart', source: 'resume' }, 'agent.session_start'],
+      [{ hook_event_name: 'BeforeAgent', prompt: 'SECRET' }, 'agent.user_prompt_submit'],
+      [{ hook_event_name: 'Notification', notification_type: 'ToolPermission', message: 'SECRET', details: { command: 'SECRET' } }, 'agent.awaiting_input'],
+      [{ hook_event_name: 'AfterAgent', prompt: 'SECRET', prompt_response: 'SECRET', stop_hook_active: false }, 'agent.stop'],
+      [{ hook_event_name: 'SessionEnd', reason: 'exit' }, 'agent.session_end'],
+    ];
+    for (const [payload, kind] of cases) {
+      const envelope = build(payload);
+      expect(envelope, String(payload.hook_event_name)).toMatchObject({ kind, agent: 'gemini', agentSessionId: 'gm-1', cwd: '/g' });
+      expect(JSON.stringify(envelope), String(payload.hook_event_name)).not.toContain('SECRET');
+    }
+  });
 });
 
 // Qwen Code payloads as its hooks.md documents them: the common fields

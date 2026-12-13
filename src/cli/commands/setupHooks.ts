@@ -125,6 +125,13 @@ OTHER AGENTS (opt-in; touches only that CLI's hook config)
                    that is not plain JSON (comments, trailing commas) is left
                    alone, and the entries are printed. Set up from Qwen Code's
                    documentation; not yet checked against a running Qwen Code.
+  --agent gemini   The same for Gemini CLI, in ~/.gemini/settings.json: one
+                   hook named "wmux" on SessionStart, BeforeAgent, AfterAgent,
+                   Notification and SessionEnd. Needs ~/.gemini (run Gemini CLI
+                   once first). If "hooksConfig.enabled" (or, before 0.26,
+                   "hooks.enabled") is false, Gemini runs no hooks; wmux says so
+                   and leaves the switch to you. Set up from Gemini CLI's
+                   documentation; not yet checked against a running Gemini CLI.
   --reprobe        With --agent, on install: run the native hook bridge's
                    check again for a build already recorded as failing it (or
                    passing it). If the copy cannot be started at all (a home
@@ -2478,6 +2485,7 @@ async function handleCompatAgentHooks(
       if (outcome.verified === 'docs') {
         console.log(`${flavour} hooks follow the CLI's published docs; wmux has not yet seen this CLI load them.`);
       }
+      if (outcome.hooksOff) console.warn(`${flavour} hooks are turned off in ${outcome.configPath} ("${outcome.hooksOff}" is false); wmux leaves that switch to you.`);
     }
     return;
   }
@@ -2521,6 +2529,7 @@ async function handleCompatAgentHooks(
     } else {
       console.warn(`${flavour} hooks: not written${outcome.error ? ` (${outcome.error})` : ''}`);
     }
+    if (outcome.hooksOff) console.warn(`${flavour} hooks are turned off in ${outcome.configPath} ("${outcome.hooksOff}" is false); wmux leaves that switch to you.`);
   }
   if (!outcome.ok) process.exit(1);
 }

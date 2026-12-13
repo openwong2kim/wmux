@@ -49,9 +49,8 @@ describe('resolveCompatHookPaths', () => {
     expect(configFile()).toBe(path.join(home, '.copilot', 'hooks', 'wmux.json'));
   });
 
-  it('has no installer for flavours that stay manual or unverified', () => {
+  it('has no installer for flavours that stay manual', () => {
     expect(compatHookConfigPath('kiro', paths)).toBeNull();
-    expect(compatHookConfigPath('gemini', paths)).toBeNull();
   });
 });
 
@@ -184,8 +183,8 @@ describe('installCompatHooks', () => {
   });
 
   it('reports flavours without an installer as unsupported', async () => {
-    expect(await installCompatHooks('gemini', paths)).toMatchObject({ ok: false, before: 'unsupported', action: 'none' });
-    expect(fs.existsSync(path.join(home, '.gemini'))).toBe(false);
+    expect(await installCompatHooks('kiro', paths)).toMatchObject({ ok: false, before: 'unsupported', action: 'none' });
+    expect(fs.existsSync(path.join(home, '.kiro'))).toBe(false);
   });
 });
 

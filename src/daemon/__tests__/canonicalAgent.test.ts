@@ -27,6 +27,19 @@ describe('resolveCanonicalAgentIdentity (#919 tier rule)', () => {
     ).toEqual({ slug: 'codex', source: 'process' });
   });
 
+  // Copilot CLI (and Cursor's / Grok's terminal agents) also run the hooks in
+  // Claude's settings files, so a pane with wmux's Claude hooks installed gets
+  // a Claude-bridge signal beside the CLI's own flavour signal. Whichever
+  // bridge fired last, the live tracked process keeps the pane's name.
+  it("a Claude-bridge hook fired by another CLI's double-fire never renames its pane", () => {
+    for (const [slug, last] of [['copilot', 'claude'], ['copilot', 'copilot'], ['gemini', 'claude']] as const) {
+      expect(
+        resolveCanonicalAgentIdentity({ proc: proc(slug, true), auth: auth(last, 1_000), screenSlug: slug }),
+        `${slug} pane, ${last} bridge last`,
+      ).toMatchObject({ slug });
+    }
+  });
+
   it('an unarmed tracker + fresh exact-routed hook → hook wins', () => {
     expect(
       resolveCanonicalAgentIdentity({ auth: auth('claude', 30_000), screenSlug: 'grok' }),

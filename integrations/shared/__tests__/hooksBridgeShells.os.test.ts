@@ -219,6 +219,49 @@ describe('qwen: the settings.json entries wmux writes, end to end', () => {
   }
 });
 
+describe('gemini: the settings.json entries wmux writes, end to end', () => {
+  // Each command `wmux setup-hooks --agent gemini` writes into
+  // ~/.gemini/settings.json, run through a host shell with the payload
+  // gemini-cli's hooks/types.ts declares for that event (no live Gemini CLI:
+  // this stands in for it). The home has a space.
+  const common = { session_id: 'gm-7', transcript_path: 't.json', timestamp: '2026-12-14T00:00:00Z' };
+  const payloads: Record<string, [Record<string, unknown>, string]> = {
+    SessionStart: [{ source: 'startup' }, 'agent.session_start'],
+    BeforeAgent: [{ prompt: 'SECRET' }, 'agent.user_prompt_submit'],
+    AfterAgent: [{ prompt: 'SECRET', prompt_response: 'SECRET', stop_hook_active: false }, 'agent.stop'],
+    Notification: [{ notification_type: 'ToolPermission', message: 'SECRET', details: { command: 'SECRET' } }, 'agent.awaiting_input'],
+    SessionEnd: [{ reason: 'exit' }, 'agent.session_end'],
+  };
+  let commands: Record<string, string>;
+  beforeAll(async () => {
+    const paths = resolveCompatHookPaths(home, REPO_ROOT, {});
+    fs.mkdirSync(path.join(home, '.gemini'), { recursive: true });
+    expect((await installCompatHooks('gemini', { ...paths, nativeHooks: null })).ok).toBe(true);
+    const settings = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'settings.json'), 'utf8'));
+    commands = Object.fromEntries(Object.entries(settings.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>)
+      .map(([event, groups]) => [event, groups[0].hooks[0].command]));
+    expect(Object.keys(commands).sort()).toEqual(Object.keys(payloads).sort());
+  });
+
+  const shells: Array<[string, string | null, (cmd: string) => string[], { verbatim?: boolean }]> = [
+    ['bash -c', BASH, (cmd) => ['-c', cmd], {}],
+    ['PowerShell 5.1', POWERSHELL, (cmd) => ['-NoProfile', '-NonInteractive', '-Command', cmd], {}],
+    ['cmd.exe /d /s /c', CMD, (cmd) => ['/d', '/s', '/c', `"${cmd}"`], { verbatim: true }],
+  ];
+  for (const [name, shell, argv, opts] of shells) {
+    it.skipIf(!have(shell))(`every event reaches wmux under ${name}, with no content`, async () => {
+      for (const [event, [extra, kind]] of Object.entries(payloads)) {
+        const ptyId = `gemini-${name.split(' ')[0]}-${event}`;
+        const payload = { ...common, cwd: home, hook_event_name: event, ...extra };
+        const result = await run(shell as string, argv(commands[event]), ptyId, payload, opts);
+        expect(result, event).toMatchObject({ code: 0, stdout: '' });
+        expect(signalFor(ptyId)?.params, event).toMatchObject({ kind, agent: 'gemini', agentSessionId: 'gm-7', cwd: home });
+        expect(JSON.stringify(signalFor(ptyId)), event).not.toContain('SECRET');
+      }
+    }, 60_000);
+  }
+});
+
 describe.skipIf(WINDOWS_TMP_NOT_BARE)('kiro through the shared bridge, installed layout', () => {
   // The Kiro entry point copied NEXT TO the shared bridge, as the Kiro README
   // tells an operator to place them, and run with the exact command line the

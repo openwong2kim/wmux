@@ -134,6 +134,15 @@ export type CompatHookInstall =
     readonly timeout: number;
     /** Whether `wmux setup-hooks --agent` offers it. */
     readonly wired: boolean;
+    /** Keys inside `hooks` that are settings, not events (Gemini CLI's
+     *  pre-0.26 `enabled` / `disabled` / `notifications`). Kept as they are. */
+    readonly nonEventKeys: readonly string[];
+    /** Settings paths whose value `false` turns the CLI's hooks off. Status
+     *  reports it; wmux never flips one. */
+    readonly offSwitches: readonly (readonly string[])[];
+    /** Whether install may create the settings file when its directory does
+     *  not exist yet. */
+    readonly createIfMissing: boolean;
   };
 
 export interface CompatHookFlavour {
@@ -250,6 +259,7 @@ export const COMPAT_HOOK_FLAVOURS: Readonly<Record<CompatHookFlavourId, CompatHo
       BeforeAgent: { kind: 'agent.user_prompt_submit' },
       AfterAgent: { kind: 'agent.stop' },
       Notification: { kind: 'agent.awaiting_input', when: { field: 'notification_type', equals: 'ToolPermission' } },
+      SessionEnd: { kind: 'agent.session_end' },
     },
     sessionIdFields: ['session_id'],
     cwdFields: ['cwd'],
@@ -264,11 +274,20 @@ export const COMPAT_HOOK_FLAVOURS: Readonly<Record<CompatHookFlavourId, CompatHo
       configDir: ['.gemini'],
       configDirEnv: null,
       file: ['settings.json'],
-      register: ['SessionStart', 'BeforeAgent', 'AfterAgent', 'Notification'],
+      register: ['SessionStart', 'BeforeAgent', 'AfterAgent', 'Notification', 'SessionEnd'],
       commandForm: 'shell',
       // Milliseconds (hooks reference: `timeout`, default 60000).
       timeout: 5000,
-      wired: false,
+      wired: true,
+      // packages/core/src/hooks/types.ts HOOKS_CONFIG_FIELDS: before 0.26 the
+      // hooks switch lived inside `hooks` itself.
+      nonEventKeys: ['enabled', 'disabled', 'notifications'],
+      // settingsSchema.ts: `hooksConfig.enabled` (default true since 0.26.0);
+      // 0.25 and older read `hooks.enabled` (default false).
+      offSwitches: [['hooksConfig', 'enabled'], ['hooks', 'enabled']],
+      // No ~/.gemini means Gemini CLI never ran here (the MCP row does not
+      // create the file either).
+      createIfMissing: false,
     },
   },
   qwen: {
@@ -304,6 +323,9 @@ export const COMPAT_HOOK_FLAVOURS: Readonly<Record<CompatHookFlavourId, CompatHo
       // Seconds ("`timeout` is in seconds for command ... hooks", default 60).
       timeout: 5,
       wired: true,
+      nonEventKeys: [],
+      offSwitches: [],
+      createIfMissing: true,
     },
   },
   omp: {

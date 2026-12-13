@@ -41,9 +41,8 @@ const wmuxLeaves = (settings: { hooks?: Record<string, Array<{ hooks: Array<{ na
   (settings.hooks?.[event] ?? []).flatMap((g) => g.hooks).filter((l) => l.name === 'wmux');
 
 describe('qwen hook install', () => {
-  it('targets ~/.qwen/settings.json; Gemini CLI stays without an installer', () => {
+  it('targets ~/.qwen/settings.json', () => {
     expect(settingsFile()).toBe(path.join(home, '.qwen', 'settings.json'));
-    expect(compatHookConfigPath('gemini', paths)).toBeNull();
   });
 
   it('writes one wmux hook per documented event, running the shared bridge, timeout in seconds', async () => {

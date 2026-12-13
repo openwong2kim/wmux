@@ -87,8 +87,8 @@ omp continues on its own, are skipped, and so are approval events in a
 session with no UI (omp denies those at once). Outside a wmux pane it does nothing.
 A module at that path without the marker is left alone.
 
-`wmux setup-hooks --agent qwen` (with `--status` or `--remove`) is the one
-installer that edits a file you also edit, because Qwen Code reads user hooks
+`wmux setup-hooks --agent qwen` (with `--status` or `--remove`) edits a file
+you also edit, because Qwen Code reads user hooks
 only from the `hooks` key of `~/.qwen/settings.json` ("User hooks load
 regardless of folder trust"). To each of `SessionStart`, `UserPromptSubmit`,
 `Stop`, `StopFailure` and `PermissionRequest` it adds one group holding one
@@ -102,8 +102,23 @@ trailing commas) or whose `hooks` is not an object of arrays is never
 rewritten: install prints the entries to add instead. This is set up from
 Qwen Code's documentation and has not been checked against a running Qwen Code.
 
-Kiro hooks are set up by hand (see `integrations/kiro/README.md`), and wmux
-installs no hooks for Gemini; it keeps whatever command you wrote. A shell-form command (`node "<path>" <flavour> <Event>`) starts
+`wmux setup-hooks --agent gemini` does the same for Gemini CLI, in the `hooks`
+key of `~/.gemini/settings.json` (user hooks need no trust step there). It adds
+one hook to each of `SessionStart`, `BeforeAgent`, `AfterAgent`, `Notification`
+and `SessionEnd`:
+`{"type": "command", "command": "node \"<bridge>\" gemini <Event>", "name": "wmux", "timeout": 5000}`
+(milliseconds, Gemini's unit). It needs `~/.gemini` to exist (run Gemini CLI
+once first) and never creates it. The keys Gemini CLI before 0.26 kept inside
+`hooks` itself (`enabled`, `disabled`, `notifications`) are left as they are,
+and wmux's MCP entry in the same file is untouched by both install and remove.
+Gemini runs no hooks when `hooksConfig.enabled` is `false` (0.26 and later; on
+by default) or, before 0.26, unless `hooks.enabled` is `true`. Install and
+`--status` say when a switch is set to `false`; wmux never changes it. The
+same merge, refresh, remove and "not plain JSON" rules as Qwen apply. This is
+set up from Gemini CLI's source and documentation and has not been checked
+against a running Gemini CLI.
+
+Kiro hooks are set up by hand (see `integrations/kiro/README.md`). A shell-form command (`node "<path>" <flavour> <Event>`) starts
 with a bare `node` because PowerShell cannot run a line that begins with a quoted
 token (#1882). Both forms are tested under PowerShell 5.1, cmd and Git Bash in
 `__tests__/hooksBridgeShells.os.test.ts`.
@@ -119,10 +134,10 @@ not yet seen working.
 | Claude Code (`claude`) | [hooks](https://code.claude.com/docs/en/hooks) | `~/.claude/settings.json` `hooks` | The reference set: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionEnd`, … | `session_id` / `cwd` | shell, or exec form (`command` + `args`, 2.1.139+) | Own bridge (`integrations/claude`); gates and approval cards need it. Not moved. |
 | Codex CLI (`codex`) | `integrations/codex/README.md` | `$CODEX_HOME/config.toml` `[[hooks.*]]` | Claude's names | `session_id` / `cwd` | `command` + `commandWindows` | Own bridge. Claude-compatible on the wire, but its bridge also does thread attribution, sub-agent reclassification and the resume spool, and hooks must be trusted inside Codex. Not moved. |
 | GitHub Copilot CLI (`copilot`) | [hooks reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference) | `~/.copilot/hooks/*.json`, `~/.copilot/settings.json` `hooks`, repo `.github/hooks/*.json` | camelCase (`sessionStart`, `agentStop`, …) **or** Claude's PascalCase names, which switch the payload to snake_case | `session_id` (PascalCase mode; `sessionId` in camelCase) / `cwd` | `bash` / `powershell` / `command`, or `exec` + `args` with no shell | **Shared bridge, flavour `copilot`.** Registers `SessionStart`, `UserPromptSubmit`, `Stop`, `PermissionRequest`. Opt-in installer (honours `COPILOT_HOME`). Live, 1.0.93 on Windows. |
-| Gemini CLI (`gemini`) | [hooks](https://geminicli.com/docs/hooks/), [reference](https://geminicli.com/docs/hooks/reference/) | `~/.gemini/settings.json` `hooks` (also project and `/etc/gemini-cli/`) | Its own: `SessionStart`, `SessionEnd`, `BeforeAgent`, `AfterAgent`, `BeforeTool`, `AfterTool`, `BeforeModel`, `AfterModel`, `BeforeToolSelection`, `Notification`, `PreCompress` | `session_id` / `cwd` (also `GEMINI_SESSION_ID` in the env) | `command` only. The docs' Windows examples are PowerShell. | **Shared bridge, flavour `gemini`**: `BeforeAgent` → working, `AfterAgent` → done, `Notification` with `notification_type: "ToolPermission"` → waiting. No installer yet, because the hooks would be merged into your own `settings.json`. Docs only. |
+| Gemini CLI (`gemini`) | [hooks](https://geminicli.com/docs/hooks/), [reference](https://geminicli.com/docs/hooks/reference/) | `~/.gemini/settings.json` `hooks` (also project and `/etc/gemini-cli/`) | Its own: `SessionStart`, `SessionEnd`, `BeforeAgent`, `AfterAgent`, `BeforeTool`, `AfterTool`, `BeforeModel`, `AfterModel`, `BeforeToolSelection`, `Notification`, `PreCompress` | `session_id` / `cwd` (also `GEMINI_SESSION_ID` in the env) | `command` only. The docs' Windows examples are PowerShell. | **Shared bridge, flavour `gemini`**: `BeforeAgent` → working, `AfterAgent` → done, `Notification` with `notification_type: "ToolPermission"` → waiting, `SessionEnd` → session end. Installed by `wmux setup-hooks --agent gemini` into `~/.gemini/settings.json`. Docs only. |
 | Kiro CLI 2.x (`kiro`) | [2.x hooks](https://kiro.dev/docs/cli/2x-reference/#hooks) | An agent config, `~/.kiro/agents/<name>.json` | camelCase: `agentSpawn`, `userPromptSubmit`, `preToolUse`, `postToolUse`, `stop` | No session id / `cwd` | `command` (shell) | **Shared bridge, flavour `kiro`** (moved from its own bridge; same envelopes). Manual install, see `integrations/kiro/README.md`. Live, 2.15.1. |
 | Kiro, unified hooks | [hooks](https://kiro.dev/docs/hooks/) | `.kiro/hooks/*.json` | `PromptSubmit`/`promptSubmit`, `AgentStop`/`agentStop`, `SessionStart`, `SessionEnd`, `preToolUse`, … | Not documented | Not documented | Not supported yet. The stdin fields are not documented. |
-| Cursor CLI (no slug) | [hooks](https://cursor.com/docs/agent/hooks) | `~/.cursor/hooks.json`, `.cursor/hooks.json` | camelCase: `sessionStart`, `beforeSubmitPrompt`, `stop`, `sessionEnd`, `preToolUse`, … | `conversation_id` on every event, `session_id` on session events / `workspace_roots`, no `cwd` | `command` (shell) | Not in the registry. Cursor also loads Claude Code hooks from `~/.claude/settings.json` (see below). |
+| Cursor CLI (`cursor-agent`) | [hooks](https://cursor.com/docs/agent/hooks) | `~/.cursor/hooks.json`, `.cursor/hooks.json` | camelCase: `sessionStart`, `beforeSubmitPrompt`, `stop`, `sessionEnd`, `preToolUse`, … | `conversation_id` on every event, `session_id` on session events / `workspace_roots`, no `cwd` | `command` (shell) | In the registry (launch, session picker), but no hooks: the hooks documented here are the desktop app's, and no document says which hook file the `cursor-agent` CLI loads. Cursor also loads Claude Code hooks from `~/.claude/settings.json` (see below). |
 | Oh My Pi (`omp`) | [hooks](https://omp.sh/docs/hooks); extension API in `@oh-my-pi/pi-coding-agent` (`src/extensibility/extensions/types.ts`) | Extension modules, `~/.omp/agent/extensions/*.{ts,js}` | omp's own: `session_start`, `before_agent_start`, `agent_end`, `tool_approval_requested`, `tool_approval_resolved`, `session_shutdown`, … | The module passes `ctx.sessionManager.getSessionId()` / `ctx.cwd` as `session_id` / `cwd` | `node`, spawned by the module with no shell | **Shared bridge, flavour `omp`**, through wmux's extension module. Opt-in installer (honours `PI_CODING_AGENT_DIR`). Live, 19.2.1 on macOS (print mode). |
 | Qwen Code (`qwen`) | [hooks](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md) | `~/.qwen/settings.json` `hooks`, `.qwen/settings.json` | Claude's names, plus extras (`PostToolBatch`, `TodoCreated`, …) | `session_id` / `cwd` | `command`, with `"shell": "bash" \| "powershell"` | **Shared bridge, flavour `qwen`**: `SessionStart`, `UserPromptSubmit` → working, `Stop` → done, `StopFailure` → failed turn, `PermissionRequest` → waiting. Installed by `wmux setup-hooks --agent qwen` into `~/.qwen/settings.json`. Docs only. |
 
@@ -153,6 +168,6 @@ fixed here; it is the same class of problem as #1823.
 
 ### Unknowns to settle on a live CLI
 
-- Gemini: whether hooks need an enable switch in some versions, and which
-  shell runs a hook command on Windows.
+- Gemini: whether `AfterAgent` fires for a turn cancelled with Esc, and that
+  a hook command runs under PowerShell on Windows as the source says.
 - Kiro unified hooks: the stdin payload.
