@@ -323,6 +323,10 @@ export interface AgentIdentityRow {
    *  delivery may refuse on it (input.rpc). Without this, a draft erased with
    *  Backspace keeps the flag set. */
   readonly draftScreenChecked?: true;
+  /** How wmux sees this agent hit its usage limit, so its pane is held until
+   *  the window resets (src/shared/usageLimit.ts): its StopFailure hook, or a
+   *  limit row on its screen (AgentDetector). Unset: never held. */
+  readonly usageLimit?: 'hook' | 'screen';
 }
 
 /**
@@ -342,6 +346,7 @@ export const AGENT_IDENTITIES = [
   {
     slug: 'claude',
     display: 'Claude Code',
+    usageLimit: 'hook',
     firstRunWatch: 'all',
     sandboxedNoTrustDialog: true,
     draftScreenChecked: true,
@@ -401,6 +406,7 @@ export const AGENT_IDENTITIES = [
   {
     slug: 'codex',
     display: 'Codex CLI',
+    usageLimit: 'screen',
     connectorLaunch: 'mcp-toml',
     modelFlag: '--model',
     // Verified against codex-cli 0.162.1 --help: `-a` takes on-request or
@@ -474,6 +480,7 @@ export const AGENT_IDENTITIES = [
   {
     slug: 'gemini',
     display: 'Gemini CLI',
+    usageLimit: 'screen',
     firstRunWatch: 'trust',
     process: { packages: ['gemini-cli', '@google/gemini-cli'] },
     detect: 'screen',
@@ -592,6 +599,7 @@ export const AGENT_IDENTITIES = [
   {
     slug: 'agy',
     display: 'Antigravity CLI',
+    usageLimit: 'screen',
     // agy answers a bare argument with "Prompts are read only from -p/--print,
     // -i/--prompt-interactive, or stdin", while `agy -i "<prompt>"` runs the
     // prompt and keeps the session open. Verified 2026-09-30, agy 1.2.14.
