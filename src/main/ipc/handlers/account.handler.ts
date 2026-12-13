@@ -145,7 +145,7 @@ function tokenSignInOf(a: Account): AccountRow['tokenSignIn'] {
  *  for a vendor + config dir (Codex/GLM review: was PowerShell-only + wrong
  *  codex subcommand + broke on quoted paths). Generated in MAIN because the
  *  renderer can't reliably see process.platform. */
-function buildLoginCommand(vendor: Vendor, configDir: string): string {
+export function buildLoginCommand(vendor: Vendor, configDir: string): string {
   const win = process.platform === 'win32';
   if (win) {
     // PowerShell single-quote: escape ' by doubling it. Env set is scoped to
