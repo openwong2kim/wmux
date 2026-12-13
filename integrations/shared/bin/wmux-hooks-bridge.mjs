@@ -130,6 +130,7 @@ export const FLAVOURS = {
       BeforeAgent: { kind: 'agent.user_prompt_submit' },
       AfterAgent: { kind: 'agent.stop' },
       Notification: { kind: 'agent.awaiting_input', when: { field: 'notification_type', equals: 'ToolPermission' } },
+      SessionEnd: { kind: 'agent.session_end' },
     },
     sessionIdFields: ['session_id'],
     cwdFields: ['cwd'],

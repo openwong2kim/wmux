@@ -10,7 +10,9 @@
 //
 // A file that is not plain JSON (comments, trailing commas) or whose `hooks`
 // is not an object of arrays is never rewritten: install answers with the
-// entries to add by hand, status reads it as malformed.
+// entries to add by hand, status reads it as malformed. Keys the caller names
+// as settings rather than events (`nonEventKeys`: Gemini CLI's pre-0.26
+// `hooks.enabled`) are not arrays; they are skipped and kept as they are.
 
 /** The name every wmux leaf carries. */
 export const WMUX_HOOK_NAME = 'wmux';
@@ -33,8 +35,9 @@ function safeReviver(key: string, value: unknown): unknown {
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The parsed settings and their `hooks`, or null when the file is not one
- *  wmux edits (not JSON, not an object, `hooks` not an object of arrays). */
-function parse(text: string | null): { root: Record<string, unknown>; hooks: Record<string, unknown[]> } | null {
+ *  wmux edits (not JSON, not an object, `hooks` not an object of arrays apart
+ *  from `nonEventKeys`, whose values stay in `hooks` untouched). */
+function parse(text: string | null, nonEventKeys: readonly string[]): { root: Record<string, unknown>; hooks: Record<string, unknown[]> } | null {
   if (text === null || text.trim() === '') return { root: {}, hooks: {} };
   let root: unknown;
   try {
@@ -45,7 +48,8 @@ function parse(text: string | null): { root: Record<string, unknown>; hooks: Rec
   if (!isObject(root)) return null;
   if (root.hooks === undefined) return { root, hooks: {} };
   if (!isObject(root.hooks)) return null;
-  for (const groups of Object.values(root.hooks)) {
+  for (const [key, groups] of Object.entries(root.hooks)) {
+    if (nonEventKeys.includes(key)) continue;
     if (!Array.isArray(groups) || groups.some((g) => !isObject(g) || (g.hooks !== undefined && !Array.isArray(g.hooks)))) return null;
   }
   return { root, hooks: root.hooks as Record<string, unknown[]> };
@@ -68,8 +72,9 @@ export function inspectJsonHooks(
   events: readonly string[],
   leafFor: (event: string) => Leaf,
   owned: (command: string) => boolean,
+  nonEventKeys: readonly string[] = [],
 ): Record<string, JsonHookEventState> | null {
-  const parsed = parse(text);
+  const parsed = parse(text, nonEventKeys);
   return parsed ? eventStates(parsed.hooks, events, leafFor, owned) : null;
 }
 
@@ -109,8 +114,9 @@ export function planJsonHooksInstall(
   events: readonly string[],
   leafFor: (event: string) => Leaf,
   owned: (command: string) => boolean,
+  nonEventKeys: readonly string[] = [],
 ): JsonHookPlan {
-  const parsed = parse(text);
+  const parsed = parse(text, nonEventKeys);
   if (!parsed) return { kind: 'manual', lines: manualLines(events, leafFor) };
   if (Object.values(eventStates(parsed.hooks, events, leafFor, owned)).every((v) => v === 'current')) return { kind: 'write', text: null };
   const hooks: Record<string, unknown[]> = { ...parsed.hooks };
@@ -125,13 +131,18 @@ export function planJsonHooksRemove(
   text: string | null,
   events: readonly string[],
   owned: (command: string) => boolean,
+  nonEventKeys: readonly string[] = [],
 ): JsonHookPlan {
   if (text === null) return { kind: 'write', text: null };
-  const parsed = parse(text);
+  const parsed = parse(text, nonEventKeys);
   if (!parsed) return { kind: 'malformed' };
   let changed = false;
   const hooks: Record<string, unknown[]> = {};
   for (const [event, groups] of Object.entries(parsed.hooks)) {
+    if (nonEventKeys.includes(event)) {
+      hooks[event] = groups;
+      continue;
+    }
     const kept = events.includes(event) ? withoutOwned(groups, owned) : groups;
     if (kept.length !== groups.length || kept.some((g, i) => g !== groups[i])) changed = true;
     // An event wmux emptied goes; one the user left empty stays as it was.

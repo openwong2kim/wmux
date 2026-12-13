@@ -44,7 +44,7 @@ import { removeStatusline, type TargetOutcome } from './setupStatusline';
  *   - `setup-hooks --wsl`: needs wsl.exe per distro (a 60 s timeout each), which
  *     does not fit an uninstall hook. `--uninstall` on that command removes it.
  *   - The Claude Code marketplace plugin: installed and owned by Claude's `/plugin`.
- *   - kiro, gemini, qwen hook flavours: no wired installer, so wmux wrote nothing.
+ *   - kiro hook flavour: no wired installer, so wmux wrote nothing.
  *   - Scripts under `~/.wmux/hooks`: wmux's own folder, not an agent's config.
  */
 

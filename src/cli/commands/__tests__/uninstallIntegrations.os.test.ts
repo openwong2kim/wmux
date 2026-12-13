@@ -85,6 +85,12 @@ function installEverything(): { accountSettings: string } {
   for (const id of ['claude', 'codex', 'gemini', 'qwen', 'agy']) {
     registerTarget(getMcpTarget(id)!, home, { kind: 'node', script });
   }
+  // `setup-hooks --agent gemini` beside the MCP entry, in the same file.
+  const geminiSettings = readJson(at('.gemini', 'settings.json'));
+  const geminiBridge = at('.wmux', 'hooks', 'wmux-hooks-bridge.mjs');
+  geminiSettings.hooks = Object.fromEntries(['SessionStart', 'BeforeAgent', 'AfterAgent', 'Notification', 'SessionEnd']
+    .map((e) => [e, [{ hooks: [{ type: 'command', command: `node "${geminiBridge}" gemini ${e}`, name: 'wmux', timeout: 5000 }] }]]));
+  write(at('.gemini', 'settings.json'), `${JSON.stringify(geminiSettings, null, 2)}\n`);
   write(at('.gemini', 'config', 'mcp_config.json'), '{}\n');
   registerTarget(getMcpTarget('agy')!, home, { kind: 'node', script });
   registerCodexNotify(home, at('.wmux', 'hooks', 'wmux-codex-notify.mjs'));
@@ -201,6 +207,8 @@ describe('removeAgentIntegrations', () => {
     ]);
     const statusLines = find(report, 'Claude Code', 'statusLine');
     expect(statusLines[1].detail).toMatch(/is back/);
+    expect(find(report, 'Gemini CLI', 'hook commands').map((i) => [i.path, i.outcome])).toEqual([[at('.gemini', 'settings.json'), 'removed']]);
+    expect(find(report, 'Gemini CLI', 'MCP server').map((i) => i.outcome)).toEqual(['removed']);
   });
 
   it("a commented Qwen settings file wmux never wrote is left as is and fails nothing, a broken one holding wmux's entry still does", () => {
