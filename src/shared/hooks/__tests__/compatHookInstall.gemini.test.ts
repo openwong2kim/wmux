@@ -117,7 +117,10 @@ describe('gemini hook install', () => {
     const outcome = await installCompatHooks('gemini', paths);
     expect(outcome).toMatchObject({ ok: false, action: 'none', hooksOff: 'hooksConfig.enabled' });
     expect(outcome.manualLines).toHaveLength(EVENTS.length);
-    expect(outcome.manualLines?.[0]).toContain(paths.bridge.destinationPath);
+    // Each line is a JSON entry to paste, so a Windows path is escaped in it:
+    // read it back as JSON before comparing the path.
+    const entry = JSON.parse(`{${outcome.manualLines?.[0]}}`) as { SessionStart: Array<{ hooks: Array<{ command: string }> }> };
+    expect(entry.SessionStart[0].hooks[0].command).toBe(`node "${paths.bridge.destinationPath}" gemini SessionStart`);
     expect(fs.existsSync(paths.bridge.destinationPath)).toBe(true);
     expect(fs.readFileSync(settingsFile(), 'utf8')).toBe(jsonc);
     expect(statusCompatHooks('gemini', paths)).toMatchObject({ config: 'absent', hooksOff: 'hooksConfig.enabled' });
