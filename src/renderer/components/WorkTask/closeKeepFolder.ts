@@ -19,6 +19,13 @@ export function keptFolderMessage(res: { keptFolder?: string }, t: Translate): s
   return res.keptFolder ? t('worktask.keepFolder.done', { path: res.keptFolder }) : null;
 }
 
+/** What a close left running (#3021): tasks it started that are still open,
+ *  or that they could not be listed. null when it left nothing to say. */
+export function openTasksLeftMessage(res: { openTasksLeft?: number; openTasksUnlisted?: true }, t: Translate): string | null {
+  if (res.openTasksUnlisted) return t('worktask.closeOpenTasksUnlisted');
+  return res.openTasksLeft ? t('worktask.closeOpenTasksLeft', { count: res.openTasksLeft }) : null;
+}
+
 /** Close the task keeping its folder; true when it closed. Toasts the result. */
 export async function closeKeepingFolder(taskId: string, verifiedWorkspaceId: string, t: Translate): Promise<boolean> {
   const push = useStore.getState().pushToast;
@@ -27,6 +34,8 @@ export async function closeKeepingFolder(taskId: string, verifiedWorkspaceId: st
     const res = await window.electronAPI.workTask.close(taskId, verifiedWorkspaceId, { keepFolder: true });
     if (res.ok) {
       push({ level: 'info', message: keptFolderMessage(res, t) ?? t('worktask.cleanup.closed') });
+      const left = openTasksLeftMessage(res, t);
+      if (left) push({ level: 'warn', message: left });
       void useStore.getState().refreshMissions(verifiedWorkspaceId);
       return true;
     }

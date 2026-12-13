@@ -11,6 +11,8 @@
 // projection(task.mission.list)에서 역참조한다 — 렌더러가 stale 필드를 실어보내
 // 엉뚱한 worktree를 건드리는 표면을 없앤다(단일 정본).
 
+import { defaultOwnTasksPorts, openOwnTasks } from '../../worktask/openOwnTasks';
+import { notifyOrphanedTasks } from '../../deck/fanoutCallerNotify';
 import { poolAccountOfLivePane } from '../../worktask/fanoutAccountPool';
 import { ensureSecretHook } from '../../git/secretHookHost';
 import { ipcMain } from 'electron';
@@ -227,36 +229,51 @@ export function registerWorktaskHandlers(
       const task = await resolveTask(daemonPort, taskId, verifiedWorkspaceId);
       if (!task) return { ok: false, taskId, reason: 'error' as const, error: 'task:close: task not found (not in the task list).' };
 
-      // Close and keep folder (#2388): the task closes, its folder stays.
-      if ((raw as { keepFolder?: unknown } | null)?.keepFolder === true) {
-        return closeService.closeTask({ taskId, verifiedWorkspaceId, keepFolder: true, ...(task.worktreePath ? { leftoverPath: task.worktreePath } : {}) });
-      }
-      // A detached task's folder is the owner's (kept, or detached): a close
-      // of it, even after a restart, removes nothing and only closes.
-      if (task.detachedAt !== undefined) return closeService.closeTask({ taskId, verifiedWorkspaceId });
+      // The tasks this task started that are still open (#3021). The owner's
+      // own close is never refused for them, not even when they cannot be
+      // listed: it goes ahead, and the result says what it left.
+      const own = await openOwnTasks({ ...defaultOwnTasksPorts, listTasks: (owner) => listMissionsStrict(daemonPort, owner) }, taskId)
+        .catch((err: unknown) => ({ code: 'UNAVAILABLE', message: err instanceof Error ? err.message : String(err) }));
+      const closeIt = async () => {
+        // Close and keep folder (#2388): the task closes, its folder stays.
+        if ((raw as { keepFolder?: unknown } | null)?.keepFolder === true) {
+          return closeService.closeTask({ taskId, verifiedWorkspaceId, keepFolder: true, ...(task.worktreePath ? { leftoverPath: task.worktreePath } : {}) });
+        }
+        // A detached task's folder is the owner's (kept, or detached): a close
+        // of it, even after a restart, removes nothing and only closes.
+        if (task.detachedAt !== undefined) return closeService.closeTask({ taskId, verifiedWorkspaceId });
 
-      // F3 — close-only 라우팅: worktreePath 부재(미물질화 CX4) / 디스크 결측
-      // (fs.existsSync false) / 본 repo 해석 불가(worktree 손상)면 remove 단계를
-      // 건너뛰고 mission.close만. 이게 스캔의 disk-missing 정합화 버튼과
-      // TaskCloseService 계약(remove 성공↔close 실패 크래시 재시도)을 살린다.
-      if (!task.worktreePath || !fs.existsSync(task.worktreePath)) {
-        return closeService.closeTask({ taskId, verifiedWorkspaceId, ...(task.worktreePath ? { leftoverPath: task.worktreePath } : {}) });
-      }
-      const repo = await resolveRepoInfo(task.worktreePath);
-      if (!repo) {
-        // worktree 디렉토리는 있으나 본 repo 해석 불가 — remove가 어차피 실패하므로
-        // close-only로 정합화(닫히지 않고 영영 붙잡히는 것 방지).
-        // #2388: unless an earlier close left it half removed: that is finished first.
-        return closeService.closeTask({ taskId, verifiedWorkspaceId, leftoverPath: task.worktreePath });
-      }
-      return closeService.closeTask({
-        taskId,
-        verifiedWorkspaceId,
-        repoRoot: repo.repoRoot,
-        repoHash: repo.repoHash,
-        worktreePath: task.worktreePath,
-        metaDir: metaDirForWorktree(task.worktreePath),
-      });
+        // F3 — close-only 라우팅: worktreePath 부재(미물질화 CX4) / 디스크 결측
+        // (fs.existsSync false) / 본 repo 해석 불가(worktree 손상)면 remove 단계를
+        // 건너뛰고 mission.close만. 이게 스캔의 disk-missing 정합화 버튼과
+        // TaskCloseService 계약(remove 성공↔close 실패 크래시 재시도)을 살린다.
+        if (!task.worktreePath || !fs.existsSync(task.worktreePath)) {
+          return closeService.closeTask({ taskId, verifiedWorkspaceId, ...(task.worktreePath ? { leftoverPath: task.worktreePath } : {}) });
+        }
+        const repo = await resolveRepoInfo(task.worktreePath);
+        if (!repo) {
+          // worktree 디렉토리는 있으나 본 repo 해석 불가 — remove가 어차피 실패하므로
+          // close-only로 정합화(닫히지 않고 영영 붙잡히는 것 방지).
+          // #2388: unless an earlier close left it half removed: that is finished first.
+          return closeService.closeTask({ taskId, verifiedWorkspaceId, leftoverPath: task.worktreePath });
+        }
+        return closeService.closeTask({
+          taskId,
+          verifiedWorkspaceId,
+          repoRoot: repo.repoRoot,
+          repoHash: repo.repoHash,
+          worktreePath: task.worktreePath,
+          metaDir: metaDirForWorktree(task.worktreePath),
+        });
+      };
+      const result = await closeIt();
+      if (!result.ok) return result;
+      if ('code' in own) return { ...result, openTasksUnlisted: true as const };
+      const direct = own.tasks.filter((t) => t.level === 1);
+      if (direct.length === 0) return result;
+      const row = defaultOwnTasksPorts.rowOf(taskId);
+      if (row?.taskWorkspaceId) notifyOrphanedTasks(row.taskWorkspaceId, own.tasks);
+      return { ...result, openTasksLeft: direct.length };
     }),
   );
 
@@ -582,6 +599,21 @@ async function listMissions(
   };
   if (!res || res.ok !== true || !Array.isArray(res.tasks)) return [];
   return res.tasks;
+}
+
+/** A workspace's tasks, or why they could not be read (never an empty list
+ *  for a failed read: that would read as "no tasks"). */
+async function listMissionsStrict(
+  daemon: { rpc(m: string, p: Record<string, unknown>): Promise<unknown> },
+  verifiedWorkspaceId: string,
+): Promise<{ tasks: ProjectionTask[] } | { code: string; message: string }> {
+  try {
+    const res = (await daemon.rpc('task.mission.list', { verifiedWorkspaceId })) as { ok?: boolean; tasks?: ProjectionTask[] };
+    if (!res || res.ok !== true || !Array.isArray(res.tasks)) return { code: 'UNAVAILABLE', message: 'the daemon did not list the tasks' };
+    return { tasks: res.tasks };
+  } catch (err) {
+    return { code: 'UNAVAILABLE', message: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /** taskId → projection 태스크(owner 스코프). 부재면 null. */

@@ -152,6 +152,34 @@ export function notifyFanoutCaller(
   }
 }
 
+/** The renderer pointer the deck host installed (deck.handler.ts), for
+ *  notices raised outside it: a task closed with tasks of its own open. */
+let hostedSend: FanoutCallerPorts['send'] | null = null;
+
+export function setFanoutCallerSend(send: FanoutCallerPorts['send'] | null): void {
+  hostedSend = send;
+}
+
+/**
+ * The tasks a closed task started that are still open (#3021): each is told,
+ * up its lineage, to the nearest open workspace that can act on it. Only the
+ * closed task's own tasks: the ones below them still have an open parent.
+ */
+export function notifyOrphanedTasks(
+  closedTaskWorkspaceId: string,
+  left: readonly { task: { id: string }; ownerWorkspaceId: string; taskWorkspaceId?: string }[],
+  ports: Partial<FanoutCallerPorts> = {},
+): number {
+  const send = ports.send ?? hostedSend;
+  if (!send) return 0;
+  let told = 0;
+  for (const child of left) {
+    if (child.ownerWorkspaceId !== closedTaskWorkspaceId || !child.taskWorkspaceId) continue;
+    if (notifyFanoutCaller(closedTaskWorkspaceId, child.taskWorkspaceId, child.task.id, 'tree.orphaned', Date.now(), { ...ports, send })) told += 1;
+  }
+  return told;
+}
+
 /**
  * Whether a caller nudge for `taskId` addressed to `owner` is for a task that
  * is gone: no row, a final status, or an owner that is neither the row's own

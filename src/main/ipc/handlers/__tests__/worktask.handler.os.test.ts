@@ -22,6 +22,18 @@ vi.mock('electron', () => ({
 const screenReader = vi.hoisted(() => ({ on: false }));
 vi.mock('../../../screenReaderService', () => ({ isScreenReaderOn: () => screenReader.on, launcherVersionsIn: () => () => '2.1.316' }));
 
+// #3021: the open-task read's ledger and nesting switch, and the notice for
+// tasks left open; real modules otherwise.
+const ownTasksState = vi.hoisted(() => ({ enabled: false, rows: {} as Record<string, { taskWorkspaceId: string }> }));
+vi.mock('../../../worktask/openOwnTasks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../worktask/openOwnTasks')>()),
+  defaultOwnTasksPorts: { enabled: () => ownTasksState.enabled, rowOf: (id: string) => ownTasksState.rows[id] ?? null },
+}));
+const orphanCalls = vi.hoisted(() => [] as unknown[][]);
+vi.mock('../../../deck/fanoutCallerNotify', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../deck/fanoutCallerNotify')>()),
+  notifyOrphanedTasks: (...args: unknown[]) => { orphanCalls.push(args); return 1; },
+}));
 import { registerWorktaskHandlers } from '../worktask.handler';
 import { forgetBotWorkerSession, noteBotWorkerSession, reloadBotWorkerSessionsForTests, setWorkerMcpResolvers } from '../../../agents/botWorkerMergeGuard';
 import { IPC } from '../../../../shared/constants';
@@ -413,3 +425,59 @@ describe('company seat worktrees in the cleanup list', () => {
     expect(gitIn(repo, 'branch', '--format=%(refname:short)')).toBe('main');
   });
 });
+
+// #3021: the owner's own close of a task whose tasks are still open is never
+// refused; the result says what it left, and someone is told.
+describe('task:close by the owner, of a task that started tasks of its own', () => {
+  afterEach(() => {
+    ownTasksState.enabled = false;
+    ownTasksState.rows = {};
+    orphanCalls.length = 0;
+  });
+
+  it('closes, says how many tasks it left running, and tells someone about them', async () => {
+    ownTasksState.enabled = true;
+    ownTasksState.rows = { 'wtask-a': { taskWorkspaceId: 'ws-a' }, 'wtask-b': { taskWorkspaceId: 'ws-b' } };
+    const ghost = join(base, '.wmux', 'worktrees', 'repohash', 'gone-a');
+    daemon = makeDaemon([
+      { id: 'wtask-a', title: 'A', status: 'open', owner: 'parent-ws', worktreePath: ghost, branch: 'wtask/a' },
+      { id: 'wtask-b', title: 'B', status: 'open', owner: 'ws-a' },
+    ]);
+    dispose = registerWorktaskHandlers(() => daemon.client);
+    const res = (await call(IPC.TASK_CLOSE, { taskId: 'wtask-a', verifiedWorkspaceId: 'parent-ws' })) as { ok: boolean; openTasksLeft?: number };
+    expect(res).toMatchObject({ ok: true, openTasksLeft: 1 });
+    expect(daemon.rpcCalls.filter((c) => c.method === 'task.mission.close')).toHaveLength(1);
+    expect(orphanCalls).toHaveLength(1);
+    expect(orphanCalls[0][0]).toBe('ws-a');
+  });
+
+  it('closes even when its tasks cannot be listed, and says so', async () => {
+    ownTasksState.enabled = true;
+    ownTasksState.rows = { 'wtask-a': { taskWorkspaceId: 'ws-a' } };
+    const ghost = join(base, '.wmux', 'worktrees', 'repohash', 'gone-a');
+    daemon = makeDaemon([{ id: 'wtask-a', title: 'A', status: 'open', owner: 'parent-ws', worktreePath: ghost, branch: 'wtask/a' }]);
+    const rpc = daemon.client.rpc.bind(daemon.client);
+    (daemon.client as unknown as { rpc: typeof rpc }).rpc = async (method, params) => {
+      if (method === 'task.mission.list' && params?.verifiedWorkspaceId === 'ws-a') throw new Error('daemon socket closed');
+      return rpc(method, params);
+    };
+    dispose = registerWorktaskHandlers(() => daemon.client);
+    const res = (await call(IPC.TASK_CLOSE, { taskId: 'wtask-a', verifiedWorkspaceId: 'parent-ws' })) as { ok: boolean; openTasksUnlisted?: true };
+    expect(res).toMatchObject({ ok: true, openTasksUnlisted: true });
+    expect(daemon.rpcCalls.filter((c) => c.method === 'task.mission.close')).toHaveLength(1);
+    expect(orphanCalls).toHaveLength(0);
+  });
+
+  it('a task with no open tasks of its own closes with nothing more said', async () => {
+    ownTasksState.enabled = true;
+    ownTasksState.rows = { 'wtask-a': { taskWorkspaceId: 'ws-a' } };
+    const ghost = join(base, '.wmux', 'worktrees', 'repohash', 'gone-a');
+    daemon = makeDaemon([{ id: 'wtask-a', title: 'A', status: 'open', owner: 'parent-ws', worktreePath: ghost, branch: 'wtask/a' }]);
+    dispose = registerWorktaskHandlers(() => daemon.client);
+    const res = (await call(IPC.TASK_CLOSE, { taskId: 'wtask-a', verifiedWorkspaceId: 'parent-ws' })) as Record<string, unknown>;
+    expect(res.ok).toBe(true);
+    expect(res.openTasksLeft).toBeUndefined();
+    expect(res.openTasksUnlisted).toBeUndefined();
+  });
+});
+

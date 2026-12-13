@@ -1813,6 +1813,9 @@ export const zh = {
   'worktask.cleanup.closeFailed': 'close 失败：{error}',
   'worktask.keepFolder.action': '关闭并保留文件夹',
   'worktask.keepFolder.done': '任务已关闭。其文件夹保留在 {path}。',
+  'worktask.closeOpenTasksConfirm': '它们启动的未结束任务会继续运行：{count} 个。',
+  'worktask.closeOpenTasksLeft': '它启动的任务仍未结束并会继续运行：{count} 个。请采纳或关闭它们。',
+  'worktask.closeOpenTasksUnlisted': '任务已关闭，但无法列出它启动的任务。请检查是否仍有任务在运行。',
 
   // ─── 工作区条目: 任务工作树边界警告 ───
   'workspace.cwdDeparted': '面板 cwd 已越出任务工作树边界：{cwd}',
@@ -4182,6 +4185,8 @@ export const zh = {
   'settings.fanoutTasksPerCallDesc': "一次 fan-out 可启动的任务数（1–64，默认 8）。超过则被拒绝。",
   'settings.fanoutDepth': "fan-out 深度",
   'settings.fanoutDepthDesc': "fan-out 可以嵌套的层数（1–3，默认 1）。为 2 或 3 时，fan-out 任务可以启动自己的任务；这些任务从它的检出分出，其成果只能经由它进入仓库。运行中的任务树沿用启动时的深度，若之后调低则按较低值。其他电脑启动的代理不能在这里再启动更多。",
+  'settings.fanoutNestedCloseLeave': '允许代理关闭仍有自身任务未结束的任务',
+  'settings.fanoutNestedCloseLeaveDesc': '关闭（默认）：代理关闭此类任务时会被拒绝，并列出其未结束的任务；代理需先关闭或采纳这些任务，或请求一并关闭。开启：该任务关闭，其任务继续运行。你在应用中自己关闭任务时不会被拒绝。',
   'settings.fanoutDepthResetNotice': "fan-out 深度已恢复为 1（原为 {from}）。如需允许更多层级，请重新调高。",
   'settings.fanoutTrustAgyFolders': '自动信任 agy fan-out 任务文件夹',
   'settings.workerFence': '为此工作区的机器人工作者设置围栏',

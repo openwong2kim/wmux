@@ -42,6 +42,8 @@ import {
   loadFanoutWorkerPermissionMode,
   setFanoutDepth,
   loadFanoutDepthResetFrom,
+  loadFanoutNestedClose,
+  setFanoutNestedClose,
   ackFanoutDepthResetFrom,
   setFanoutHourlyTaskCap,
   setFanoutLiveTaskCap,
@@ -314,6 +316,19 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     )),
   );
 
+  ipcMain.removeHandler(IPC.FANOUT_NESTED_CLOSE_GET);
+  ipcMain.handle(
+    IPC.FANOUT_NESTED_CLOSE_GET,
+    wrapHandler(IPC.FANOUT_NESTED_CLOSE_GET, async () => loadFanoutNestedClose()),
+  );
+  ipcMain.removeHandler(IPC.FANOUT_NESTED_CLOSE_SET);
+  ipcMain.handle(
+    IPC.FANOUT_NESTED_CLOSE_SET,
+    wrapHandler(IPC.FANOUT_NESTED_CLOSE_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, value: unknown) =>
+      setFanoutNestedClose(value),
+    )),
+  );
+
   // Fan-out presets (Settings → Agents). Main owns them — see fanoutPresets.ts.
   ipcMain.removeHandler(IPC.FANOUT_PRESETS_GET);
   ipcMain.handle(
@@ -392,6 +407,8 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     ipcMain.removeHandler(IPC.FANOUT_ACCOUNT_POOL_SET);
     ipcMain.removeHandler(IPC.FANOUT_OWNER_ANSWERS_GET);
     ipcMain.removeHandler(IPC.FANOUT_OWNER_ANSWERS_SET);
+    ipcMain.removeHandler(IPC.FANOUT_NESTED_CLOSE_GET);
+    ipcMain.removeHandler(IPC.FANOUT_NESTED_CLOSE_SET);
     ipcMain.removeHandler(IPC.WORKER_FENCE_OFF_GET);
     ipcMain.removeHandler(IPC.WORKER_FENCE_OFF_SET);
     ipcMain.removeHandler(IPC.FANOUT_PRESETS_GET);

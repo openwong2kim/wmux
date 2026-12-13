@@ -19,7 +19,8 @@ import { sanitizeRemoteText } from '../../../shared/a2aRemoteDelivery';
 import { findLeaf } from '../../../shared/paneUtils';
 import { isMergeRequestUrl } from '../../../shared/workTask';
 import { useStore } from '../../stores';
-import { keepFolderAction, keptFolderMessage } from '../WorkTask/closeKeepFolder';
+import { keepFolderAction, keptFolderMessage, openTasksLeftMessage } from '../WorkTask/closeKeepFolder';
+import { openOwnTaskCountNow } from '../../utils/openOwnTaskCount';
 import { useT } from '../../hooks/useT';
 import { unwrapRpc } from '../../utils/unwrapRpc';
 import { findWorkspaceSurfaceById } from '../../utils/paneTraversal';
@@ -992,7 +993,11 @@ export default function DiffPanel({ source, isActive, focused = isActive, surfac
     if (lifecycleBusy) return;
     const api = (window as unknown as { electronAPI?: { workTask?: import('../../../preload/preload').ElectronAPI['workTask'] } }).electronAPI;
     if (!api?.workTask) return;
-    if (!window.confirm(t('diff.closeConfirm'))) return;
+    // #3021: tasks this task started keep running after the close: said in the confirm.
+    const closingState = useStore.getState();
+    const taskWorkspace = Object.entries(closingState.missionByPaneGroup).find(([, m]) => m?.id === taskId)?.[0];
+    const openTasks = taskWorkspace ? openOwnTaskCountNow(closingState, [taskWorkspace]) : 0;
+    if (!window.confirm(openTasks > 0 ? `${t('diff.closeConfirm')}\n${t('worktask.closeOpenTasksConfirm', { count: openTasks })}` : t('diff.closeConfirm'))) return;
     setLifecycleBusy('close');
     try {
       const res = await api.workTask.close(taskId, verifiedWorkspaceId);
@@ -1006,6 +1011,8 @@ export default function DiffPanel({ source, isActive, focused = isActive, surfac
               ? t('diff.closedArchiveDeferred')
               : t('diff.closedFull')),
         });
+        const left = openTasksLeftMessage(res, t);
+        if (left) pushToast({ level: 'warn', message: left });
       } else if (res.reason === 'dirty') {
         pushToast({
           level: 'warn',

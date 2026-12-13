@@ -11,6 +11,7 @@ import {
   notifyFanoutCaller,
   shouldNotifyCaller,
   type FanoutCallerEvent,
+  notifyOrphanedTasks,
 } from '../fanoutCallerNotify';
 import type { FanoutOrigin } from '../../../shared/fanoutOrigin';
 import { WORKER_IDLE_SUMMARY, WORKER_PROMPT_SUMMARY } from '../fanoutWorkerWatch';
@@ -416,3 +417,31 @@ describe('fanoutCallerTaskClosed — a nudge routed up a tree is still for an op
     expect(fanoutCallerTaskClosed(row({ status: 'completed', dispatch: { ancestors: ['ws-root'] } }), 'ws-root')).toBe(true);
   });
 });
+
+describe('notifyOrphanedTasks (#3021)', () => {
+  it('tells only the closed task\'s own open tasks, up to the nearest open workspace', () => {
+    const sent: Array<{ ownerWorkspaceId: string; taskId: string; kind: string }> = [];
+    // ws-root started A (ws-a, now closed); A started B (ws-b); B started C.
+    const stamps: Record<string, { owner: string; origin: FanoutOrigin }> = {
+      'ws-a': { owner: 'ws-root', origin: { kind: 'pane', paneId: 'p-root' } as FanoutOrigin },
+      'ws-b': { owner: 'ws-a', origin: { kind: 'pane', paneId: 'p-a' } as FanoutOrigin },
+      'ws-c': { owner: 'ws-b', origin: { kind: 'pane', paneId: 'p-b' } as FanoutOrigin },
+    };
+    const told = notifyOrphanedTasks('ws-a', [
+      { task: { id: 'wtask-c' }, ownerWorkspaceId: 'ws-b', taskWorkspaceId: 'ws-c' },
+      { task: { id: 'wtask-b' }, ownerWorkspaceId: 'ws-a', taskWorkspaceId: 'ws-b' },
+    ], {
+      send: (p) => { sent.push(p); return true; },
+      lineageOf: (ws) => stamps[ws] as never,
+      isWorkspaceOpen: (ws) => ws !== 'ws-a',
+      nestedRouting: () => true,
+    });
+    expect(told).toBe(1);
+    expect(sent).toEqual([expect.objectContaining({ ownerWorkspaceId: 'ws-root', taskId: 'wtask-b', kind: 'tree.orphaned' })]);
+  });
+
+  it('sends nothing before the deck host installed its sender', () => {
+    expect(notifyOrphanedTasks('ws-a', [{ task: { id: 'wtask-b' }, ownerWorkspaceId: 'ws-a', taskWorkspaceId: 'ws-b' }])).toBe(0);
+  });
+});
+

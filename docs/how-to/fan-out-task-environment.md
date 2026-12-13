@@ -117,3 +117,28 @@ fields validate independently, so neither typo can quietly disarm the other.
 
 `portRange` is not trust-gated: the only thing the file can choose is a number,
 and that number never reaches a shell — it stays inside `WMUX_TASK_PORT`.
+
+## Closing a task that started tasks of its own
+
+When the fan-out depth setting lets tasks start tasks of their own, closing a
+task while some of its own tasks are still open would leave them with no task
+to hand their work to.
+
+- **An agent's close** of such a task (`task_close`) is refused. The refusal
+  names the open tasks and gives the ways out:
+  - close or adopt each of those tasks first; or
+  - call `task_close` again with `children: "close"`, which closes them first,
+    deepest first, each with every check its own close has. If any of them is
+    refused (for example, work not adopted yet), the close stops there and the
+    task stays open; the tasks closed before the stop stay closed. A task that
+    another PC runs is never closed from here.
+
+  If its open tasks cannot be listed, an agent's close is refused.
+- **Settings › Roles & fan-out › Let an agent close a task whose own tasks are
+  still open** turns the refusal off: the task closes and its tasks keep
+  running.
+- **Your own close** from the sidebar, Fleet or the diff view is never refused.
+  Its confirmation says how many open tasks will keep running. After the close,
+  a notice says how many were left, or that they could not be listed, and the
+  pane that can act on each one is told it is still open.
+

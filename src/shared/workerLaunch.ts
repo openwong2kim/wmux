@@ -192,6 +192,17 @@ export function isFanoutOwnerAnswers(v: unknown): v is FanoutOwnerAnswers {
   return v === 'all' || v === 'menus' || v === 'off';
 }
 
+/** When a task that still has open tasks of its own is closed by an agent:
+ *  refuse with their list (the default), or close it and leave them running.
+ *  The owner's own close is never refused. */
+export type FanoutNestedClose = 'refuse' | 'leave';
+
+export const DEFAULT_FANOUT_NESTED_CLOSE: FanoutNestedClose = 'refuse';
+
+export function isFanoutNestedClose(v: unknown): v is FanoutNestedClose {
+  return v === 'refuse' || v === 'leave';
+}
+
 /**
  * The wmux tools a worker may call without a prompt: record its ledger row,
  * publish its own task branch (main pushes it) and fetch origin into it (main

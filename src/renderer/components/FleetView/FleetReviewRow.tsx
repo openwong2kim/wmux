@@ -6,7 +6,7 @@
 // workspace jump, and the task close (which refuses dirty or unpushed work).
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useStore } from '../../stores';
-import { keepFolderAction, keptFolderMessage, workspaceBusy } from '../WorkTask/closeKeepFolder';
+import { keepFolderAction, keptFolderMessage, openTasksLeftMessage, workspaceBusy } from '../WorkTask/closeKeepFolder';
 import { useT } from '../../hooks/useT';
 import { cachedReviewSummary, loadReviewSummary, type ReviewChangeSummary } from './reviewSummary';
 import type { PrStatus } from '../../../shared/types';
@@ -156,6 +156,8 @@ export async function closeReviewTask(workspaceId: string, t: Translate): Promis
     if (res.ok) {
       if (!removeClosedTaskWorkspace(workspaceId)) return false;
       push({ level: 'info', message: keptFolderMessage(res, t) ?? t('fleet.review.closed', { title: name }) });
+      const left = openTasksLeftMessage(res, t);
+      if (left) push({ level: 'warn', message: left });
       return true;
     }
     const reason = res.reason === 'dirty' ? t('worktask.cleanup.preserved')

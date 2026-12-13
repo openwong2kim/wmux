@@ -30,7 +30,7 @@ import { expireUnanswerableDecisions, loadDeckDecisions, onDecisionsChanged, typ
 import { operatorDecisionContext, setDeckWorkBootId } from '../../deck/deckWorkStore';
 import { createWorkTaskReconciler, getTaskLedger, installLedgerChannelEmitter } from '../../deck/taskLedgerHost';
 import { installRemoteTaskWithdraw, type RemoteFanoutDeps } from '../../worktask/remoteFanout';
-import { installFanoutCallerLedgerNotify, notifyFanoutCaller } from '../../deck/fanoutCallerNotify';
+import { installFanoutCallerLedgerNotify, notifyFanoutCaller, setFanoutCallerSend } from '../../deck/fanoutCallerNotify';
 import { createFanoutCallerStopNotify } from '../../deck/fanoutCallerStopNotify';
 import { startFanoutWorkerWatch } from '../../deck/fanoutWorkerWatchHost';
 import { notifyPrOwner, setPrOwnerSink } from '../../deck/prOwnerNotify';
@@ -125,6 +125,8 @@ export function registerDeckHandler(getWindow: GetWindow, opts: RegisterDeckHand
     notifyFanoutCaller(owner, taskWs, taskId, kind, seq, { send: (payload) => send(IPC.DECK_FANOUT_CALLER, payload) });
   };
   const disposeCallerLedgerNotify = installFanoutCallerLedgerNotify(NO_BRAIN, notifyCaller);
+  // The same pointer for a task left open when the task that started it closed.
+  setFanoutCallerSend((payload) => send(IPC.DECK_FANOUT_CALLER, payload));
   // A worker whose agent exited, whose PTY ended, or that sits idle long after
   // its last turn moves to input_required, which the line above tells the
   // caller; its turn ends reach the caller too (fanoutCallerStopNotify.ts).
@@ -240,6 +242,7 @@ export function registerDeckHandler(getWindow: GetWindow, opts: RegisterDeckHand
     disposeFinishedTaskMode();
     disposeRemoteWithdraw();
     disposeCallerLedgerNotify();
+    setFanoutCallerSend(null);
     workerWatch.dispose();
     setPrOwnerSink(null);
     offDecisionsChanged();

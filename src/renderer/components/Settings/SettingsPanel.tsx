@@ -2349,6 +2349,8 @@ function FanoutWorkersSection() {
   }));
   // Main-side as well: main refuses the agy trust write while this is off.
   const [trustAgyFolders, setTrustAgyFoldersState] = useState(false);
+  // Main-side: whether an agent may close a task whose own tasks still run.
+  const [nestedCloseLeave, setNestedCloseLeaveState] = useState(false);
   // Main-side: the fan-out account pool, and the Claude account groups its
   // group select offers ('' is the ungrouped accounts).
   const [accountPool, setAccountPoolState] = useState<FanoutAccountPoolSettings>(DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS);
@@ -2417,6 +2419,11 @@ function FanoutWorkersSection() {
     window.electronAPI?.fanout?.getDepthResetNotice?.()
       .then((v) => {
         if (!cancelled && isFanoutNumber(v)) setDepthResetFrom(v);
+      })
+      .catch(() => undefined);
+    window.electronAPI?.fanout?.getNestedClose?.()
+      .then((v) => {
+        if (!cancelled && (v === 'refuse' || v === 'leave')) setNestedCloseLeaveState(v === 'leave');
       })
       .catch(() => undefined);
     window.electronAPI?.fanout?.getTrustAgyFolders?.()
@@ -2502,6 +2509,13 @@ function FanoutWorkersSection() {
   const onTasksPerCallChange = (next: number) => { void savers.perCall.change(next); };
   const onFanoutDepthChange = (next: number) => { void savers.depth.change(next); };
 
+  const onNestedCloseLeaveChange = (next: boolean) => {
+    window.electronAPI.fanout
+      .setNestedClose(next ? 'leave' : 'refuse')
+      .then((stored) => setNestedCloseLeaveState(stored === 'leave'))
+      .catch(() => undefined);
+  };
+
   const onTrustAgyFoldersChange = (next: boolean) => {
     window.electronAPI.fanout
       .setTrustAgyFolders(next)
@@ -2579,6 +2593,17 @@ function FanoutWorkersSection() {
           {t('settings.fanoutDepthResetNotice', { from: depthResetFrom })}
         </SettingNote>
       )}
+      <SettingRow
+        id="fanoutnestedclose"
+        label={t('settings.fanoutNestedCloseLeave')}
+        description={t('settings.fanoutNestedCloseLeaveDesc')}
+      >
+        <Toggle
+          checked={nestedCloseLeave}
+          onChange={onNestedCloseLeaveChange}
+          label={t('settings.fanoutNestedCloseLeave')}
+        />
+      </SettingRow>
       <SettingRow
         id="fanoutlivecap"
         label={t('settings.fanoutLiveTaskCap')}

@@ -201,6 +201,8 @@ export const IPC = {
   FANOUT_ACCOUNT_POOL_SET: 'fanout:accountPool:set',
   FANOUT_OWNER_ANSWERS_GET: 'fanout:ownerAnswers:get',
   FANOUT_OWNER_ANSWERS_SET: 'fanout:ownerAnswers:set',
+  FANOUT_NESTED_CLOSE_GET: 'fanout:nestedClose:get',
+  FANOUT_NESTED_CLOSE_SET: 'fanout:nestedClose:set',
   WORKER_FENCE_OFF_GET: 'workerFence:off:get',
   WORKER_FENCE_OFF_SET: 'workerFence:off:set',
   PANE_FENCE_SET: 'paneFence:set',

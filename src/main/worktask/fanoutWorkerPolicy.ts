@@ -46,8 +46,11 @@ import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import {
   DEFAULT_FANOUT_OWNER_ANSWERS,
+  DEFAULT_FANOUT_NESTED_CLOSE,
   DEFAULT_FANOUT_WORKER_PERMISSION_MODE,
   isFanoutOwnerAnswers,
+  isFanoutNestedClose,
+  type FanoutNestedClose,
   isFanoutWorkerPermissionMode,
   type FanoutOwnerAnswers,
   type FanoutWorkerPermissionMode,
@@ -79,6 +82,8 @@ interface FanoutPolicy {
   fanoutDepth: number;
   /** What a task's orchestrator may answer on its workers' panes. */
   ownerAnswers: FanoutOwnerAnswers;
+  /** An agent's close of a task with open tasks of its own: refused, or left running. */
+  nestedClose: FanoutNestedClose;
   /**
    * TASK_CAPS_VERSION once the caps were read as optional. A file without it
    * was written when they were always stored: there, a cap equal to the old
@@ -139,6 +144,7 @@ function loadPolicy(dir?: string): FanoutPolicy {
       tasksPerCall: DEFAULT_FANOUT_TASKS_PER_CALL,
       fanoutDepth: DEFAULT_FANOUT_DEPTH,
       ownerAnswers: DEFAULT_FANOUT_OWNER_ANSWERS,
+      nestedClose: DEFAULT_FANOUT_NESTED_CLOSE,
       taskCapsVersion: TASK_CAPS_VERSION,
       depthVersion: DEPTH_VERSION,
     };
@@ -159,6 +165,7 @@ function loadPolicy(dir?: string): FanoutPolicy {
       tasksPerCall: clampFanoutTasksPerCall(raw.tasksPerCall),
       ...storedDepth(raw),
       ownerAnswers: isFanoutOwnerAnswers(raw.ownerAnswers) ? raw.ownerAnswers : DEFAULT_FANOUT_OWNER_ANSWERS,
+      nestedClose: isFanoutNestedClose(raw.nestedClose) ? raw.nestedClose : DEFAULT_FANOUT_NESTED_CLOSE,
       taskCapsVersion: TASK_CAPS_VERSION,
       depthVersion: DEPTH_VERSION,
     };
@@ -179,6 +186,7 @@ function loadPolicy(dir?: string): FanoutPolicy {
       tasksPerCall: DEFAULT_FANOUT_TASKS_PER_CALL,
       fanoutDepth: DEFAULT_FANOUT_DEPTH,
       ownerAnswers: 'off',
+      nestedClose: 'refuse',
       taskCapsVersion: TASK_CAPS_VERSION,
       depthVersion: DEPTH_VERSION,
     };
@@ -349,5 +357,17 @@ export function loadFanoutOwnerAnswers(dir?: string): FanoutOwnerAnswers {
 export async function setFanoutOwnerAnswers(value: unknown, dir?: string): Promise<FanoutOwnerAnswers> {
   if (!isFanoutOwnerAnswers(value)) return loadFanoutOwnerAnswers(dir);
   await updatePolicy(dir, (p) => ({ ...p, ownerAnswers: value }));
+  return value;
+}
+
+/** An agent's close of a task with open tasks of its own (default: refused). */
+export function loadFanoutNestedClose(dir?: string): FanoutNestedClose {
+  return loadPolicy(dir).nestedClose;
+}
+
+/** Persist it. Only a known value writes; returns the value now in force. */
+export async function setFanoutNestedClose(value: unknown, dir?: string): Promise<FanoutNestedClose> {
+  if (!isFanoutNestedClose(value)) return loadFanoutNestedClose(dir);
+  await updatePolicy(dir, (p) => ({ ...p, nestedClose: value }));
   return value;
 }

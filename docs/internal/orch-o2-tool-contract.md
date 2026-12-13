@@ -26,7 +26,7 @@ registerGitTools(server, { getSenderPtyId, resolveWorkspaceId });
 | --- | --- | --- |
 | `task_gate_run` | `{ task_id: z.string().min(1) }` | `task.gate.run` |
 | `task_adopt` | `{ task_id: z.string().min(1), commit?: z.boolean() }` | `task.adopt` |
-| `task_close` | `{ task_id: z.string().min(1) }` | `task.close` |
+| `task_close` | `{ task_id: z.string().min(1), children?: 'close' }` | `task.close` |
 | `task_pr` | `{ task_id: z.string().min(1), body?: z.string() }` | `task.pr` |
 | `git_status` | `{ task_id?: z.string().min(1) }` | `task.git.status` |
 | `git_log` | `{ task_id?: z.string().min(1), limit?: z.number().int().min(1).max(50) }` | `task.git.log` |
