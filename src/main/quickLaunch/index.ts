@@ -39,6 +39,8 @@ import {
 } from '../../shared/quickLaunch';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { startGuiFanOut } from '../ipc/handlers/fanout.handler';
+import { customAgentApprovals } from '../worktask/customAgentApprovals';
+import type { CustomAgent } from '../../shared/customAgents';
 import { workerLaunchCommand, type FanOutService } from '../worktask/FanOutService';
 import { readQuickLaunchConfig, writeQuickLaunchConfig } from './config';
 import { QuickLaunchHotkey } from './hotkey';
@@ -114,6 +116,15 @@ export async function launchQuick(
   if (!ws.cwd) return { ok: false, error: `${ws.name} has no folder yet. Open a terminal in it first.` };
   const title = quickLaunchTitle(req.prompt);
   const { role, agentChoice } = quickLaunchAgentFields(req.agent);
+  // A custom agent: main's own definition, offered in the pickers, allowed in
+  // main's dialog first (a person picked it, so the pick waits for the answer).
+  // The launch then carries that definition through the pane create's check.
+  let customAgents: CustomAgent[] | undefined;
+  if (req.agent.kind === 'custom') {
+    const custom = await quickLaunchCustomAgent(req.agent.stem);
+    if ('error' in custom) return { ok: false, error: custom.error };
+    customAgents = [custom.agent];
+  }
 
   if (req.checkout === 'worktree') {
     const result = await startGuiFanOut(deps.fanOutService, {
@@ -124,6 +135,7 @@ export async function launchQuick(
       agentCmd: 'claude',
       ...(role ? { roles: [role] } : {}),
       ...(agentChoice ? { agents: [agentChoice] } : {}),
+      ...(customAgents ? { customAgents } : {}),
       worktree: true,
       verifiedWorkspaceId: ws.id,
       // One worktree a person asked for from the composer.
@@ -163,6 +175,7 @@ export async function launchQuick(
         ...(Object.keys(env).length > 0 ? { env } : {}),
         ...(role ? { role } : {}),
         ...(agentChoice ? { agentChoice } : {}),
+        ...(customAgents ? { customAgents } : {}),
         // Nested under the picked workspace, but not a fan-out task (no
         // lineage stamp): it must not use up the fan-out cap or depth.
         nestUnder: ws.id,
@@ -175,6 +188,20 @@ export async function launchQuick(
     return { ok: false, error: `The agent could not be started: ${(err as Error).message}` };
   }
   return { ok: true };
+}
+
+/**
+ * The definition a Quick Launch pick of a custom agent starts, once allowed.
+ * Refused when it is not offered in the pickers, or when the person does not
+ * allow it in main's dialog: nothing is started then.
+ */
+export async function quickLaunchCustomAgent(stem: string): Promise<{ agent: CustomAgent } | { error: string }> {
+  const approvals = customAgentApprovals();
+  const agent = approvals?.pickerDefinition(stem);
+  if (!approvals || !agent) return { error: 'That custom agent is no longer offered. Pick another agent.' };
+  const state = await approvals.requestByStem(stem);
+  if (state !== 'approved') return { error: `${agent.name} was not allowed to start. Nothing was started.` };
+  return { agent };
 }
 
 export function initQuickLaunch(deps: {
@@ -264,6 +291,7 @@ export function initQuickLaunch(deps: {
     return {
       ...context,
       ...quickLaunchAgentOptions(),
+      customAgents: customAgentApprovals()?.pickers().entries ?? [],
       accelerator: readQuickLaunchConfig().accelerator,
     };
   });

@@ -34,6 +34,7 @@ import {
   normalizeCustomAgentsReport,
   type CustomAgent,
   type CustomAgentExtension,
+  type CustomAgentPickerEntry,
 } from '../../shared/customAgents';
 import type { SecretCrypto } from '../factory/secretStore';
 import { getCustomAgentsPath, loadCustomAgentsReport, noteCustomAgentStems, seenCustomAgentStems } from './customAgents';
@@ -266,6 +267,30 @@ export class CustomAgentApprovals {
   states(): Record<string, CustomAgentApprovalState> {
     const report = this.report();
     return Object.fromEntries(report.agents.map((a) => [customAgentStem(a), this.state(a, report.extensions?.[customAgentStem(a)])]));
+  }
+
+  /**
+   * The agents offered in the agent pickers (`showInPickers`), with whether a
+   * pick starts it now or asks first. Nothing while the file cannot be read.
+   */
+  pickers(): { entries: CustomAgentPickerEntry[]; unreadable: boolean } {
+    const report = this.report();
+    if (report.unreadable) return { entries: [], unreadable: true };
+    const entries = report.agents
+      .filter((a) => report.extensions?.[customAgentStem(a)]?.showInPickers === true)
+      .map((a): CustomAgentPickerEntry => ({
+        stem: customAgentStem(a),
+        name: a.name,
+        state: this.state(a, report.extensions?.[customAgentStem(a)]) === 'approved' ? 'ready' : 'ask',
+      }));
+    return { entries, unreadable: false };
+  }
+
+  /** The listed definition a picker launches, when the stem is offered in the pickers. */
+  pickerDefinition(stem: string): CustomAgent | undefined {
+    const report = this.report();
+    const agent = findCustomAgent(stem.toLowerCase(), report.agents);
+    return agent && report.extensions?.[customAgentStem(agent)]?.showInPickers === true ? agent : undefined;
   }
 
   /** Settings' "Allow…": open the dialog for a listed stem, even one cancelled before. */

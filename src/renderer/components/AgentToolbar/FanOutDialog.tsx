@@ -19,6 +19,7 @@ import { DEFAULT_FANOUT_TASKS_PER_CALL } from '../../../shared/fanoutTaskCaps';
 import { ORCH_ROLES, promptFlagForLauncher } from '../../../shared/orchestratorRole';
 import { promptArgumentPreview } from '../../../shared/promptFileArgument';
 import { useT } from '../../hooks/useT';
+import { useCustomAgentPickers } from '../../hooks/useCustomAgentPickers';
 import { t } from '../../i18n';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
@@ -71,6 +72,7 @@ interface FanOutDialogProps {
 
 export default function FanOutDialog({ onClose, workspaceId, align = 'left' }: FanOutDialogProps) {
   const t = useT();
+  const customPickers = useCustomAgentPickers(true);
   const workspace = useStore((s) => {
     if (workspaceId) return s.workspaces.find((w) => w.id === workspaceId);
     return selectActiveWorkspace(s);
@@ -427,6 +429,19 @@ export default function FanOutDialog({ onClose, workspaceId, align = 'left' }: F
 
       <label className={label}>{t('fanout.agentLabel')}</label>
       <Input className="mb-2 font-mono text-[12px]" value={agentCmd} onChange={(e) => setAgentCmd(e.target.value)} data-testid="fanout-agent" />
+      {customPickers.length > 0 && (
+        // The operator's custom agents, listed but not choosable here: a
+        // fan-out runs one from a preset row only.
+        <div className="mb-2 text-[11px] text-[var(--text-muted)]" data-testid="fanout-custom-agents">
+          <span>{t('customAgentPicker.group')}: </span>
+          {customPickers.map((entry, i) => (
+            <span key={entry.stem} aria-disabled="true" title={t('customAgentPicker.fanoutDisabled')} data-custom-agent={entry.stem} data-state={entry.state}>
+              {i > 0 ? ', ' : ''}{entry.name}
+            </span>
+          ))}
+          <span> · {t('customAgentPicker.fanoutDisabled')}</span>
+        </div>
+      )}
 
       {canSkipPermissions ? (
         <label className="mb-1 flex items-center gap-2 cursor-pointer select-none text-[12px] text-[var(--text-sub)]">

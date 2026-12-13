@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentValue, composerKeyAction, initialWorkspace, parseAgentValue } from '../composerModel';
+import { agentValue, composerKeyAction, customChoiceUsable, initialWorkspace, parseAgentValue } from '../composerModel';
 
 const press = (key: string, extra: Partial<{ shiftKey: boolean; altKey: boolean; isComposing: boolean; keyCode: number }> = {}) =>
   composerKeyAction({ key, shiftKey: false, altKey: false, isComposing: false, ...extra });
@@ -38,5 +38,19 @@ describe('initialWorkspace', () => {
     expect(initialWorkspace(workspaces, 'gone', 'b')).toBe('b');
     expect(initialWorkspace(workspaces, undefined, 'a')).toBe('b');
     expect(initialWorkspace([], undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('custom agents in the composer', () => {
+  it('round-trips a custom pick and keeps it only while it can start', () => {
+    expect(parseAgentValue(agentValue({ kind: 'custom', stem: 'tern' }))).toEqual({ kind: 'custom', stem: 'tern' });
+    const offered = [
+      { stem: 'tern', name: 'Tern', state: 'ready' as const },
+      { stem: 'kite', name: 'Kite', state: 'removed' as const },
+    ];
+    expect(customChoiceUsable('custom:tern', offered)).toBe(true);
+    expect(customChoiceUsable('custom:kite', offered)).toBe(false);
+    expect(customChoiceUsable('custom:gone', offered)).toBe(false);
+    expect(customChoiceUsable('agent:codex', offered)).toBe(true);
   });
 });

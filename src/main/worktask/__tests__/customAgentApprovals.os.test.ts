@@ -183,6 +183,22 @@ describe('custom agent approvals', () => {
     expect(customAgentLaunchCheck('kite')).toMatchObject({ ok: false, reason: 'removed' });
   });
 
+  it('offers in the pickers only the agents marked for them, with whether a pick asks first', async () => {
+    writeFile([tern, { name: 'Gull', command: 'gull' }, { name: 'Kite', command: 'kite' }],
+      { tern: { showInPickers: true }, kite: { showInPickers: true } });
+    const { approvals } = make(true);
+    await approvals.requestByStem('kite');
+    expect(approvals.pickers()).toEqual({
+      entries: [{ stem: 'tern', name: 'Tern', state: 'ask' }, { stem: 'kite', name: 'Kite', state: 'ready' }],
+      unreadable: false,
+    });
+    // A hidden one is neither listed nor launchable from a picker.
+    expect(approvals.pickerDefinition('gull')).toBeUndefined();
+    expect(approvals.pickerDefinition('tern')).toEqual(tern);
+    fs.writeFileSync(getCustomAgentsPath(dir), '{ not json');
+    expect(approvals.pickers()).toEqual({ entries: [], unreadable: true });
+  });
+
   it('with no custom agents at all, a missing file refuses nothing', () => {
     make(true);
     expect(customAgentLaunchCheck('npm')).toEqual({ ok: true });

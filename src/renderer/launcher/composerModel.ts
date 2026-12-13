@@ -7,6 +7,7 @@
 // MIT License, Copyright (c) 2026 Nick.
 
 import type { QuickLaunchAgent, QuickLaunchCheckout, QuickLaunchWorkspace } from '../../shared/quickLaunch';
+import { customAgentPickerAvailable, type CustomAgentPickerEntry } from '../../shared/customAgents';
 
 export type ComposerKeyAction = 'submit' | 'dismiss' | null;
 
@@ -33,12 +34,14 @@ export function composerKeyAction(e: {
 export function agentValue(agent: QuickLaunchAgent): string {
   if (agent.kind === 'role') return `role:${agent.role}`;
   if (agent.kind === 'agent') return `agent:${agent.agent}`;
+  if (agent.kind === 'custom') return `custom:${agent.stem}`;
   return 'default';
 }
 
 export function parseAgentValue(value: string): QuickLaunchAgent {
   if (value.startsWith('role:')) return { kind: 'role', role: value.slice(5) };
   if (value.startsWith('agent:')) return { kind: 'agent', agent: value.slice(6) };
+  if (value.startsWith('custom:')) return { kind: 'custom', stem: value.slice(7) };
   return { kind: 'default' };
 }
 
@@ -63,4 +66,13 @@ export function initialWorkspace(
     usable.find((w) => w.id === active)?.id ??
     usable[0]?.id
   );
+}
+
+/** Whether a picked value may stay picked: anything but a custom agent that
+ *  is no longer offered or cannot start. */
+export function customChoiceUsable(value: string, offered: readonly CustomAgentPickerEntry[] | undefined): boolean {
+  const choice = parseAgentValue(value);
+  if (choice.kind !== 'custom') return true;
+  const entry = offered?.find((e) => e.stem === choice.stem);
+  return !!entry && customAgentPickerAvailable(entry);
 }

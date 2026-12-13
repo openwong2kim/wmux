@@ -69,6 +69,16 @@ describe('normalizeQuickLaunchRequest', () => {
     expect(normalizeQuickLaunchRequest({ ...ok, agent: { kind: 'agent', agent: 'rm -rf' } })).toHaveProperty('error');
   });
 
+  it('takes a custom agent by name only, in the stem form', () => {
+    expect(normalizeQuickLaunchRequest({ ...ok, agent: { kind: 'custom', stem: 'tern' } })).toMatchObject({ agent: { kind: 'custom', stem: 'tern' } });
+    for (const stem of ['Tern', 'tern chat', '../x', '', 'a'.repeat(49)]) {
+      expect(normalizeQuickLaunchRequest({ ...ok, agent: { kind: 'custom', stem } }), stem).toEqual({ error: 'Pick an agent.' });
+    }
+    // Only the name crosses: a command or definition alongside is dropped.
+    expect(normalizeQuickLaunchRequest({ ...ok, agent: { kind: 'custom', stem: 'tern', command: 'rm' } })).toMatchObject({ agent: { kind: 'custom', stem: 'tern' } });
+    expect((normalizeQuickLaunchRequest({ ...ok, agent: { kind: 'custom', stem: 'tern', command: 'rm' } }) as { agent: object }).agent).toEqual({ kind: 'custom', stem: 'tern' });
+  });
+
   it('refuses an empty prompt, a missing workspace and an unknown checkout', () => {
     expect(normalizeQuickLaunchRequest({ ...ok, prompt: '   ' })).toHaveProperty('error');
     expect(normalizeQuickLaunchRequest({ ...ok, workspaceId: '' })).toHaveProperty('error');

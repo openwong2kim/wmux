@@ -1,4 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useCallback, useState, type CSSProperties } from 'react';
+import { useCustomAgentPickers } from '../../hooks/useCustomAgentPickers';
+import { launchCustomAgentFromPicker } from '../../utils/customAgentPickerLaunch';
+import { customAgentPickerLabel, customAgentPickerReason } from '../customAgentPickerCopy';
+import { customAgentPickerAvailable } from '../../../shared/customAgents';
+import { handleRpcMethod } from '../../hooks/useRpcBridge';
 import { LAYOUT_PRESETS } from '../../../shared/layoutPresets';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
@@ -135,6 +140,22 @@ export default function PresetPicker({ onClose, anchorStyle }: PresetPickerProps
   const handleRemotePaneClose = useCallback(() => {
     if (!dismissedRef.current) onClose();
   }, [onClose]);
+
+  // The operator's custom agents offered in the pickers, read again on open.
+  const customPickers = useCustomAgentPickers(true);
+  const pickCustomAgent = useCallback(async (stem: string) => {
+    onClose();
+    const result = await launchCustomAgentFromPicker(stem, {
+      readAgents: async () => (await window.electronAPI?.fanout?.getCustomAgents?.())?.agents,
+      askApproval: async (s) => window.electronAPI?.fanout?.askCustomAgentApproval?.(s),
+      spawn: async (params) => (await handleRpcMethod('fanout.spawnWorkspace', params)) as { workspaceId?: string; error?: string },
+    });
+    if (result.ok || result.reason === 'cancelled') return;
+    useStore.getState().pushToast({
+      level: 'error',
+      message: result.reason === 'no-folder' ? t('customAgentPicker.noFolder') : result.reason === 'unavailable' ? t('customAgentPicker.reasonRemoved') : t('customAgentPicker.failed', { error: result.error ?? '' }),
+    });
+  }, [onClose, t]);
 
   const handleSelect = useCallback((presetId: string | null) => {
     if (presetId === null) {
@@ -402,6 +423,34 @@ export default function PresetPicker({ onClose, anchorStyle }: PresetPickerProps
           <div className="text-[var(--text-sub)] text-[11px]">{t(`preset.${preset.id}.description`)}</div>
         </button>
       ))}
+
+      {customPickers.length > 0 && (
+        <>
+          <div className="border-t border-[var(--bg-surface)] my-0.5" />
+          {/* The operator's custom agents offered in the pickers. A pick opens a
+              workspace in the active folder; main checks the definition and
+              asks before the first start. */}
+          <div className="px-3 pt-1 text-[11px] text-[var(--text-muted)]" data-testid="preset-custom-group">{t('customAgentPicker.group')}</div>
+          {customPickers.map((entry) => {
+            const available = customAgentPickerAvailable(entry);
+            return (
+              <button
+                key={entry.stem}
+                className={`w-full text-left px-3 py-1.5 transition-colors ${available ? 'hover:bg-[var(--bg-surface)] text-[var(--text-main)]' : 'text-[var(--text-muted)] cursor-not-allowed'}`}
+                disabled={!available}
+                aria-disabled={!available}
+                title={customAgentPickerReason(t, entry)}
+                onClick={() => void pickCustomAgent(entry.stem)}
+                data-custom-agent={entry.stem}
+                data-state={entry.state}
+              >
+                <div className="font-semibold">{customAgentPickerLabel(t, entry)}</div>
+                <div className="text-[var(--text-sub)] text-[11px]">{customAgentPickerReason(t, entry)}</div>
+              </button>
+            );
+          })}
+        </>
+      )}
 
       <div className="border-t border-[var(--bg-surface)] my-0.5" />
 

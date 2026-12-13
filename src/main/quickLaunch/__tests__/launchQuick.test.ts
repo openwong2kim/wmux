@@ -7,11 +7,17 @@ const h = vi.hoisted(() => ({
   sendToRenderer: vi.fn(),
   startGuiFanOut: vi.fn(),
   home: '',
+  // main's custom agent approvals: the listed definition and the dialog's answer.
+  pickerDefinition: vi.fn(),
+  requestByStem: vi.fn(),
 }));
 
 vi.mock('electron', () => ({ globalShortcut: {}, ipcMain: {}, BrowserWindow: class {}, screen: {} }));
 vi.mock('../../pipe/handlers/_bridge', () => ({ sendToRenderer: h.sendToRenderer }));
 vi.mock('../../ipc/handlers/fanout.handler', () => ({ startGuiFanOut: h.startGuiFanOut }));
+vi.mock('../../worktask/customAgentApprovals', () => ({
+  customAgentApprovals: () => ({ pickerDefinition: h.pickerDefinition, requestByStem: h.requestByStem, pickers: () => ({ entries: [], unreadable: false }) }),
+}));
 vi.mock('os', async (orig) => {
   const real = await orig<typeof import('os')>();
   return { ...real, homedir: () => h.home };
@@ -90,5 +96,40 @@ describe('launchQuick', () => {
     h.sendToRenderer.mockResolvedValueOnce({ workspaces: [{ ...ws, cwd: '' }] });
     const result = await launchQuick({ prompt: 'x', workspaceId: 'ws-1', agent: { kind: 'default' }, checkout: 'current' }, deps);
     expect(result.ok).toBe(false);
+  });
+
+  describe('a custom agent from the pickers', () => {
+    const tern = { name: 'Tern', command: 'tern', args: 'chat' };
+    beforeEach(() => {
+      h.pickerDefinition.mockReset();
+      h.requestByStem.mockReset();
+      h.pickerDefinition.mockImplementation((stem: string) => (stem === 'tern' ? tern : undefined));
+    });
+
+    it('waits for main\'s dialog, then launches with main\'s definition', async () => {
+      h.requestByStem.mockResolvedValue('approved');
+      expect(await launchQuick({ prompt: 'go', workspaceId: 'ws-1', agent: { kind: 'custom', stem: 'tern' }, checkout: 'current' }, deps)).toEqual({ ok: true });
+      expect(h.requestByStem).toHaveBeenCalledWith('tern');
+      const [, method, params] = h.sendToRenderer.mock.calls[1];
+      expect(method).toBe('fanout.spawnWorkspace');
+      expect(params).toMatchObject({ agentChoice: { agent: 'tern' }, customAgents: [tern] });
+      await launchQuick({ prompt: 'go', workspaceId: 'ws-1', agent: { kind: 'custom', stem: 'tern' }, checkout: 'worktree' }, deps);
+      expect(h.startGuiFanOut.mock.calls[0][1]).toMatchObject({ agents: [{ agent: 'tern' }], customAgents: [tern] });
+    });
+
+    it('a cancelled dialog starts nothing', async () => {
+      h.requestByStem.mockResolvedValue('needs-approval');
+      const result = await launchQuick({ prompt: 'go', workspaceId: 'ws-1', agent: { kind: 'custom', stem: 'tern' }, checkout: 'current' }, deps);
+      expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/not allowed to start/) });
+      expect(h.sendToRenderer.mock.calls.some(([, m]) => m === 'fanout.spawnWorkspace')).toBe(false);
+      expect(h.startGuiFanOut).not.toHaveBeenCalled();
+    });
+
+    it('one not offered in the pickers starts nothing and asks nothing', async () => {
+      const result = await launchQuick({ prompt: 'go', workspaceId: 'ws-1', agent: { kind: 'custom', stem: 'kite' }, checkout: 'current' }, deps);
+      expect(result).toMatchObject({ ok: false });
+      expect(h.requestByStem).not.toHaveBeenCalled();
+      expect(h.sendToRenderer.mock.calls.some(([, m]) => m === 'fanout.spawnWorkspace')).toBe(false);
+    });
   });
 });

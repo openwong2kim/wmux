@@ -89,6 +89,10 @@ describe('withRoleBinding and custom agents', () => {
     const out = withRoleBinding<PtyCreateOptions>({ initialCommand: 'tern chat' }, { agent: 'tern', model: 'm1' }, 'Builder', undefined, [tern]);
     expect(out.initialCommand).toBe('tern chat --model m1');
     expect(out.customAgent).toEqual(tern);
+    // A line that already starts it (a picker's) carries it too.
+    const picked = withRoleBinding<PtyCreateOptions>({ initialCommand: 'tern chat' }, { agent: 'tern' }, undefined, undefined, [tern]);
+    expect(picked.initialCommand).toBe('tern chat');
+    expect(picked.customAgent).toEqual(tern);
     // A registry agent's line carries none.
     expect(withRoleBinding<PtyCreateOptions>({ initialCommand: 'claude' }, { agent: 'claude', model: 'opus' }, 'Builder', undefined, [tern]).customAgent).toBeUndefined();
   });
