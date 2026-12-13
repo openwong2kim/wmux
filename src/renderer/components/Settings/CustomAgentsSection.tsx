@@ -349,7 +349,7 @@ function CustomAgentEditor({
   onCancel: () => void;
 }) {
   const text = (
-    field: 'name' | 'command' | 'args' | 'promptFlag' | 'modelFlag' | 'unattendedFlags' | 'processNames',
+    field: 'name' | 'command' | 'args' | 'promptFlag' | 'modelFlag' | 'unattendedFlags' | 'processNames' | 'picker',
     label: string,
     description: string,
     opts: { max: number; placeholder?: string; mono?: boolean },
@@ -386,6 +386,8 @@ function CustomAgentEditor({
         // What an empty field means: the Command's own name.
         placeholder: draft.command.trim() ? customAgentProcessNames({ command: draft.command })[0] : undefined,
       })}
+      {/* Part of what the person allows, as the toggles below: changing it asks again. */}
+      {text('picker', t('settings.customAgentsPicker'), t('settings.customAgentsPickerDesc'), { max: CUSTOM_AGENT_ARGS_MAX, placeholder: none })}
       {/* Both are part of what the person allows: changing one asks again. */}
       {(['showInPickers', 'titleSpinner'] as const).map((field) => (
         <label key={field} className="flex items-start gap-2 cursor-pointer select-none text-[12px]">

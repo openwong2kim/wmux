@@ -215,10 +215,13 @@ export class CustomAgentApprovals {
    *   it must be the allowed definition itself, or the line typed is not the
    *   one that was allowed.
    * - `line`: the line typed; it must start with the allowed launch line.
+   * - `resume`: the line opens the agent's session picker (a resume): the
+   *   agent must be offered in the pickers with a picker flag, and the line
+   *   must be its launch line and that flag, word for word, nothing more.
    * A listed one not allowed opens its dialog (not awaited) unless the person
    * cancelled it this session.
    */
-  check(stem: string, opts: { line?: string; definition?: unknown } = {}): CustomAgentLaunchVerdict {
+  check(stem: string, opts: { line?: string; definition?: unknown; resume?: boolean } = {}): CustomAgentLaunchVerdict {
     const key = stem.toLowerCase();
     const report = this.report();
     const agent = findCustomAgent(key, report.agents);
@@ -252,6 +255,26 @@ export class CustomAgentApprovals {
         };
       }
     }
+    if (opts.resume === true) {
+      const picker = extension?.resume?.picker;
+      if (!picker || extension?.showInPickers !== true) {
+        return {
+          ok: false,
+          reason: 'needs-approval',
+          name: agent.name,
+          error: `the custom agent "${agent.name}" has no session picker offered in the agent pickers; nothing is started`,
+        };
+      }
+      if (opts.definition === undefined || opts.line === undefined || !sameWords(opts.line, `${customAgentLaunchLine(agent)} ${picker}`)) {
+        return {
+          ok: false,
+          reason: 'needs-approval',
+          name: agent.name,
+          error: `the line is not the session picker line allowed for the custom agent "${agent.name}"; nothing is started`,
+        };
+      }
+      return { ok: true, agent };
+    }
     if (opts.line !== undefined && !startsWithWords(opts.line, customAgentLaunchLine(agent))) {
       return {
         ok: false,
@@ -282,6 +305,7 @@ export class CustomAgentApprovals {
         stem: customAgentStem(a),
         name: a.name,
         state: this.state(a, report.extensions?.[customAgentStem(a)]) === 'approved' ? 'ready' : 'ask',
+        ...(report.extensions?.[customAgentStem(a)]?.resume ? { picker: true as const } : {}),
       }));
     return { entries, unreadable: false };
   }
@@ -322,6 +346,13 @@ function startsWithWords(line: string, launch: string): boolean {
   return want.every((w, i) => words[first + i] === w);
 }
 
+/** Whether `line` is exactly `want`, word for word: nothing before it, nothing after. */
+function sameWords(line: string, want: string): boolean {
+  const words = line.trim().split(/\s+/);
+  const wanted = want.trim().split(/\s+/);
+  return words.length === wanted.length && wanted.every((w, i) => words[i] === w);
+}
+
 let instance: CustomAgentApprovals | null = null;
 
 export function initCustomAgentApprovals(deps: CustomAgentApprovalDeps): CustomAgentApprovals {
@@ -343,7 +374,7 @@ export function setCustomAgentApprovalsForTest(next: CustomAgentApprovals | null
  * The launch check every custom launch path calls. Before boot set it up (a
  * CLI, a test), a custom agent is never started: the check fails closed.
  */
-export function customAgentLaunchCheck(stem: string, opts: { line?: string; definition?: unknown; dir?: string } = {}): CustomAgentLaunchVerdict {
+export function customAgentLaunchCheck(stem: string, opts: { line?: string; definition?: unknown; resume?: boolean; dir?: string } = {}): CustomAgentLaunchVerdict {
   if (instance) return instance.check(stem, opts);
   const report = loadCustomAgentsReport(opts.dir);
   // Which stems are custom agents cannot be told from an unreadable file.

@@ -2,6 +2,7 @@
 // sealing key and a fake dialog: no native dialog opens and nothing touches
 // the real ~/.wmux.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -298,6 +299,63 @@ describe('custom agent approvals', () => {
     // An unreadable file cannot say which words are custom agents: nothing passes.
     fs.writeFileSync(getCustomAgentsPath(dir), '{ not json');
     expect(customAgentLaunchCheck('tern', { dir })).toMatchObject({ ok: false });
+  });
+});
+
+describe('a resume: the agent\'s own session picker, after a restart', () => {
+  const ext = { tern: { showInPickers: true, resume: { picker: '--resume' } } };
+
+  it('passes only the launch line and the picker flag, word for word', async () => {
+    writeFile([tern], ext);
+    const { approvals } = make(true);
+    await approvals.requestByStem('tern');
+    const resume = (initialCommand: string) => () => customAgentCreateRefusal({ initialCommand, customAgent: tern, customAgentResume: true });
+    expect(resume('tern chat --resume')).not.toThrow();
+    expect(resume('  tern   chat --resume ')).not.toThrow();
+    // Anything after it, before it, or in place of it is refused.
+    expect(resume('tern chat --resume --yolo')).toThrow(/session picker line/);
+    expect(resume('tern chat --resume; rm x')).toThrow(/session picker line/);
+    expect(resume('X=1 tern chat --resume')).toThrow(/session picker line/);
+    expect(resume(`${MODEL_ENV_MARKER}m tern chat --resume`)).toThrow(/PTY_CREATE/);
+    expect(resume('tern chat')).toThrow(/session picker line/);
+    expect(resume('tern chat --continue')).toThrow(/session picker line/);
+    // A resume never comes without the definition it was built from.
+    expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat --resume', customAgentResume: true })).toThrow(/without its definition/);
+    // An ordinary launch keeps its own rule (flags and a prompt after the line).
+    expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat --resume --yolo', customAgent: tern })).not.toThrow();
+  });
+
+  it('refuses one hidden from the pickers, one with no picker, a changed picker, and a removed agent', async () => {
+    writeFile([tern], ext);
+    const { approvals } = make(true);
+    await approvals.requestByStem('tern');
+    const resume = () => customAgentCreateRefusal({ initialCommand: 'tern chat --resume', customAgent: tern, customAgentResume: true });
+    writeFile([tern], { tern: { resume: { picker: '--resume' } } });
+    expect(resume).toThrow(/PTY_CREATE/);
+    writeFile([tern], { tern: { showInPickers: true } });
+    expect(resume).toThrow(/PTY_CREATE/);
+    // Its picker changed since it was allowed: not allowed until asked again.
+    writeFile([tern], { tern: { showInPickers: true, resume: { picker: '--sessions' } } });
+    expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat --sessions', customAgent: tern, customAgentResume: true })).toThrow(/not been allowed/);
+    writeFile([]);
+    expect(resume).toThrow(/removed/);
+  });
+
+  it('an approval made before resumes existed still holds for an agent with no picker', () => {
+    writeFile([tern]);
+    // The record an earlier version sealed, from the approval text written out
+    // here by hand: an agent with no picker must keep exactly this text.
+    const before = '["custom-agent-approval/1","darwin","tern","chat","","","",["tern"],false,"",false]';
+    const fingerprint = createHash('sha256').update(before).digest('hex');
+    const crypto = fakeCrypto();
+    fs.writeFileSync(
+      path.join(dir, CUSTOM_AGENT_APPROVALS_FILE),
+      crypto.encrypt(JSON.stringify({ version: 1, approved: { tern: fingerprint } })).toString('base64'),
+    );
+    const { approvals, ask } = make(true, crypto);
+    expect(approvals.states()).toEqual({ tern: 'approved' });
+    expect(customAgentLaunchCheck('tern', { line: 'tern chat' })).toMatchObject({ ok: true });
+    expect(ask).not.toHaveBeenCalled();
   });
 });
 

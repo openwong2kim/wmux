@@ -12,6 +12,9 @@ export interface PtyCreateOptions {
   /** The custom agent definition the launch line was built from: main lets
    *  the line through only when it is the one the person allowed. */
   customAgent?: CustomAgent;
+  /** The line opens `customAgent`'s session picker (a recovered pane's
+   *  resume); main allows only its exact line. */
+  customAgentResume?: boolean;
   /** A role binding's wmux MCP tool level; main splices the flags into
    *  initialCommand (it knows where the bundle lives) and drops the hint. */
   wmuxTools?: { tools: WmuxTools; role?: string };

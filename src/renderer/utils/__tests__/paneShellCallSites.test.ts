@@ -16,6 +16,7 @@ const CALL_SITES = [
   'components/Git/connectGithub.ts',
   'components/Layout/EmptyLeafFunnel.tsx',
   'components/Palette/CommandPalette.tsx',
+  'components/Pane/CustomAgentResumePill.tsx',
   'hooks/surfacePtyCreate.ts',
   'hooks/useRpcBridge.ts',
   'utils/accountLogin.ts',
@@ -53,7 +54,7 @@ describe('workspace shell call sites', () => {
     expect(applying).toEqual([...CALL_SITES].sort());
   });
 
-  it('routes each of the 10 profile-applying creates through the resolver', () => {
+  it('routes each of the 11 profile-applying creates through the resolver', () => {
     let creates = 0;
     let resolved = 0;
     for (const rel of CALL_SITES) {
@@ -64,8 +65,8 @@ describe('workspace shell call sites', () => {
       resolved += resolverCalls;
       expect(resolverCalls, `${rel}: one resolver call per withWorkspaceProfile`).toBe(profileCalls);
     }
-    expect(creates).toBe(10);
-    expect(resolved).toBe(10);
+    expect(creates).toBe(11);
+    expect(resolved).toBe(11);
   });
 
   it('no profile-applying create fills the global default shell itself', () => {
