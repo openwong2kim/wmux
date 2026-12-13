@@ -10,22 +10,32 @@ import {
   type FleetPane,
 } from './fleet';
 
+/** A pane on the visiting list, with where it sorts. */
+export interface NeedingYouEntry {
+  pane: FleetPane;
+  /** 0 prompt, 1 blocked or waiting, 2 unread turn end. */
+  tier: number;
+  /** Newest activity stamp; 0 when none is known. */
+  stamp: number;
+}
+
 /**
  * The panes "Go to next pane needing you" visits, in visiting order. It reads
- * the Fleet board's panes and its attention classes, so it never disagrees
- * with the Needs you section about who is waiting:
+ * the Fleet board's panes and the attention class Fleet sorts them by
+ * (`fleetAttentionClass`):
  *   0. a permission or approval prompt (`awaiting_input`);
  *   1. an agent that is blocked or waiting on you: a question, a failed turn,
  *      or supervision that gave up;
  *   2. a turn that ended and has not been looked at (`complete`).
- * Within a tier, the pane that has waited longest comes first. Remote rows are
- * left out: they are reached through their own host, not a local pane.
+ * Within a tier, the pane that has waited longest comes first. A running pane
+ * gone quiet (Fleet's "unconfirmed") asks nothing of you and is left out, and
+ * so are remote rows: they are reached through their own host.
  */
 export function panesNeedingYou(
   panes: readonly FleetPane[],
   ctx: Pick<FleetGroupContext, 'surfacePendingQuestion' | 'surfaceActivityAt' | 'surfaceOutputAt' | 'surfaceTurnOpenAt'>,
-): FleetPane[] {
-  const ranked: { pane: FleetPane; tier: number; stamp: number }[] = [];
+): NeedingYouEntry[] {
+  const ranked: NeedingYouEntry[] = [];
   for (const pane of panes) {
     if (pane.remote) continue;
     const target = fleetTargetPtyId(pane);
@@ -39,21 +49,46 @@ export function panesNeedingYou(
     else continue;
     ranked.push({ pane, tier, stamp: newestPaneStamp(target, ctx) });
   }
-  // A pane with no stamp has no known wait: it goes after the dated ones.
-  const order = (stamp: number) => (stamp > 0 ? stamp : Number.POSITIVE_INFINITY);
-  ranked.sort((a, b) => a.tier - b.tier || order(a.stamp) - order(b.stamp));
-  return ranked.map((r) => r.pane);
+  ranked.sort(compareEntries);
+  return ranked;
 }
 
+// A pane with no stamp has no known wait: it goes after the dated ones.
+const waitOrder = (stamp: number) => (stamp > 0 ? stamp : Number.POSITIVE_INFINITY);
+
+function compareEntries(a: Pick<NeedingYouEntry, 'tier' | 'stamp'>, b: Pick<NeedingYouEntry, 'tier' | 'stamp'>): number {
+  return a.tier - b.tier || waitOrder(a.stamp) - waitOrder(b.stamp);
+}
+
+/** Where the last jump landed, so the next press goes on from there. */
+export type NeedingYouCursor = Pick<NeedingYouEntry, 'tier' | 'stamp'> & { ptyId: string };
+
+const entryPty = (e: NeedingYouEntry) => fleetTargetPtyId(e.pane);
+
 /**
- * The pane to go to next: the one after the focused pane in visiting order,
- * wrapping round, so pressing again cycles. From a pane that is not on the
- * list, the first one. Null when nothing needs you.
+ * The pane to go to next, so pressing again cycles:
+ * - the focused pane is on the list: the one after it, wrapping round;
+ * - it is not, but the last jump landed somewhere (`cursor`), the first pane
+ *   that sorts after that place. Looking at a finished turn takes it off the
+ *   list, and the next press still goes on rather than starting over;
+ * - otherwise, the first pane.
+ * Null when nothing needs you.
  */
-export function pickNextNeedingYou(list: readonly FleetPane[], focusedPtyId: string | null): FleetPane | null {
+export function pickNextNeedingYou(
+  list: readonly NeedingYouEntry[],
+  focusedPtyId: string | null,
+  cursor: NeedingYouCursor | null = null,
+): NeedingYouEntry | null {
   if (list.length === 0) return null;
-  const at = focusedPtyId ? list.findIndex((p) => fleetTargetPtyId(p) === focusedPtyId || p.ptyId === focusedPtyId) : -1;
-  return list[(at + 1) % list.length];
+  if (focusedPtyId) {
+    const at = list.findIndex((e) => entryPty(e) === focusedPtyId || e.pane.ptyId === focusedPtyId);
+    if (at >= 0) return list[(at + 1) % list.length];
+  }
+  if (cursor && cursor.ptyId === focusedPtyId) {
+    const after = list.find((e) => compareEntries(e, cursor) > 0);
+    return after ?? list[0];
+  }
+  return list[0];
 }
 
 /** The pty of the focused pane's active tab in the shown workspace, if any. */
@@ -69,7 +104,8 @@ export function focusedPtyId(state: { workspaces: Workspace[]; activeWorkspaceId
 export function selectNextPaneNeedingYou(
   state: FleetBoardState & { activeWorkspaceId: string },
   now: number,
-): FleetPane | null {
+  cursor: NeedingYouCursor | null = null,
+): NeedingYouEntry | null {
   const { panes } = selectFleetBoard(state, { now, sortMode: 'attention' });
-  return pickNextNeedingYou(panesNeedingYou(panes, state), focusedPtyId(state));
+  return pickNextNeedingYou(panesNeedingYou(panes, state), focusedPtyId(state), cursor);
 }
