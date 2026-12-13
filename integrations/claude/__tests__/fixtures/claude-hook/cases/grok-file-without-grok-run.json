@@ -1,7 +1,7 @@
 {
   "description": "wmux's Grok hook file changes nothing for a run Claude Code started (no GROK_HOOK_EVENT).",
   "files": {
-    ".grok/hooks/wmux.json": "{}\n"
+    ".grok/hooks/wmux.json": "{\"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"node \\\"/x/.wmux/hooks/wmux-hooks-bridge.mjs\\\" grok Stop\", \"timeout\": 5}]}]}}\n"
   },
   "env": {
     "WMUX_PTY_ID": "pty-1"

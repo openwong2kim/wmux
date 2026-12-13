@@ -128,7 +128,9 @@ export function resolveCompatHookConfigDir(
   const install = COMPAT_HOOK_FLAVOURS[flavourId].install;
   // A settings file wmux has not been cleared to edit (Gemini CLI) has none.
   if (!install || (install.strategy === 'settings-hooks-key' && !install.wired)) return null;
-  const override = install.configDirEnv ? env[install.configDirEnv]?.trim() : undefined;
+  const raw = install.configDirEnv ? env[install.configDirEnv] : undefined;
+  // Grok takes $GROK_HOME verbatim when non-empty (xai-dirs); the others trim.
+  const override = install.strategy === 'owned-groups-file' ? raw || undefined : raw?.trim();
   if (override) return { dir: path.resolve(override), source: 'env' };
   return { dir: path.join(home, ...install.configDir), source: 'home' };
 }
@@ -371,19 +373,24 @@ export function buildOwnedGroupsFile(
 }
 
 /** True when the file holds only `hooks`, every group only `hooks` (no
- *  matcher), and every command is wmux's for this flavour. Anything else is
- *  the user's: one foreign entry makes the whole file foreign. */
+ *  matcher), and every leaf is exactly wmux's (`type`, `command`, `timeout`
+ *  and nothing else, wmux's timeout, a command running the shared bridge for
+ *  this flavour from any path). Anything else is the user's: one changed or
+ *  foreign entry makes the whole file foreign, so a field the user added is
+ *  never dropped by a refresh or deleted by remove. */
 function isOwnedGroupsFile(parsed: unknown, flavourId: CompatHookFlavourId): boolean {
   const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
   if (!isObj(parsed) || Object.keys(parsed).some((k) => k !== 'hooks') || !isObj(parsed.hooks)) return false;
   const owned = settingsOwned(flavourId);
+  const timeoutSec = (groupsInstall(flavourId) as GroupsInstall).timeoutSec;
   let leaves = 0;
   for (const groups of Object.values(parsed.hooks)) {
     if (!Array.isArray(groups)) return false;
     for (const group of groups) {
       if (!isObj(group) || Object.keys(group).some((k) => k !== 'hooks') || !Array.isArray(group.hooks)) return false;
       for (const leaf of group.hooks) {
-        if (!isObj(leaf) || leaf.type !== 'command' || typeof leaf.command !== 'string' || !owned(leaf.command)) return false;
+        if (!isObj(leaf) || Object.keys(leaf).some((k) => k !== 'type' && k !== 'command' && k !== 'timeout')) return false;
+        if (leaf.type !== 'command' || typeof leaf.command !== 'string' || !owned(leaf.command) || leaf.timeout !== timeoutSec) return false;
         leaves++;
       }
     }

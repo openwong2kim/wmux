@@ -1180,14 +1180,27 @@ const GATE_PERMISSION_TIMEOUT_MS = 130_000;
 /**
  * Grok also runs the hooks in Claude Code's settings files, and every hook it
  * runs has GROK_HOOK_EVENT set. When `wmux setup-hooks --agent grok` has
- * written Grok's own file ($GROK_HOME, else ~/.grok, then hooks/wmux.json),
- * that file reports the pane, so this bridge does nothing at all for Grok:
- * no signal, no gate, no output. Without it, the run goes on as before.
+ * written Grok's own file ($GROK_HOME verbatim when non-empty, else
+ * <os home>/.grok, as Grok and setup-hooks resolve it; then hooks/wmux.json)
+ * and that file still runs the shared bridge for grok, the file reports the
+ * pane, so this bridge does nothing at all for Grok: no signal, no gate, no
+ * output. Otherwise the run goes on as before.
  */
+const GROK_WMUX_COMMAND = 'wmux-hooks-bridge.mjs" grok ';
 function grokRunsWmuxHooks() {
   if (!process.env.GROK_HOOK_EVENT) return false;
-  const grokHome = process.env.GROK_HOME || join(getHomeDir(), '.grok');
-  return existsSync(join(grokHome, 'hooks', 'wmux.json'));
+  const grokHome = process.env.GROK_HOME || join(homedir(), '.grok');
+  let file;
+  try {
+    file = JSON.parse(readFileSync(join(grokHome, 'hooks', 'wmux.json'), 'utf8'));
+  } catch {
+    return false;
+  }
+  const hooks = file && typeof file === 'object' && !Array.isArray(file) ? file.hooks : undefined;
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
+  return Object.values(hooks).some((groups) => Array.isArray(groups) && groups.some((group) =>
+    group && typeof group === 'object' && Array.isArray(group.hooks) && group.hooks.some((leaf) =>
+      leaf && typeof leaf === 'object' && typeof leaf.command === 'string' && leaf.command.includes(GROK_WMUX_COMMAND))));
 }
 
 async function main() {

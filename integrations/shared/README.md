@@ -124,8 +124,8 @@ against a running Gemini CLI.
 one command, `{"type": "command", "command": "node \"<bridge>\" grok <Event>", "timeout": 5}`
 (seconds), for `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`,
 `StopCancelled`, `Notification` and `SessionEnd`. Your other files there are
-never read or written. A `wmux.json` with anything but wmux's commands in it is
-left alone, and `--remove` deletes the file only when it is wmux's. Hooks load
+never read or written. A `wmux.json` with anything but wmux's commands in it,
+or with a field added to one of them, is left alone, and `--remove` deletes the file only when it is wmux's. Hooks load
 on grok 1.0.0+; an Esc-cancelled turn reports done only on 1.0.3+ (where
 `StopCancelled` exists). The payload is camelCase (`sessionId`), with Claude's
 snake_case aliases from 1.0.12, so the bridge reads both. This is set up from
@@ -166,8 +166,9 @@ fixed here; it is the same class of problem as #1823.
 
 Grok runs `~/.claude/settings.json` hooks too, by default. Every hook Grok
 runs has `GROK_HOOK_EVENT` set, so while wmux's Grok file
-(`~/.grok/hooks/wmux.json`, or under `$GROK_HOME`) exists, the Claude bridge
-exits 0 at once for such a run: no signal, no permission gate, no output, and
+(`~/.grok/hooks/wmux.json` under the OS home directory, or under a non-empty
+`$GROK_HOME`, taken verbatim) holds a command running the shared bridge for
+`grok`, the Claude bridge exits 0 at once for such a run: no signal, no permission gate, no output, and
 the pane is reported by the `grok` flavour only. Without that file, a Grok pane
 runs wmux's Claude hooks as before, and they are its only hook signals.
 

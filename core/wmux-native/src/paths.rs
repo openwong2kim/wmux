@@ -44,7 +44,7 @@ fn data_suffix() -> String {
 /// an empty string, else the account database. std::env::home_dir alone would
 /// replace an empty value with the account's real home, which is a different
 /// instance's state, so the set-but-empty case is decided here.
-fn os_homedir() -> String {
+pub fn os_homedir() -> String {
     homedir_from(env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }), || {
         #[allow(deprecated)]
         std::env::home_dir()

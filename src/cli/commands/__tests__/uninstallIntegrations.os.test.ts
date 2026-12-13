@@ -26,7 +26,7 @@ import {
   type WmuxCopy,
 } from '../uninstallIntegrations';
 
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'WMUX_DATA_SUFFIX', 'WMUX_MCP_REGISTER_EXTERNAL', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'PI_CODING_AGENT_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME'];
+const ENV_KEYS = ['HOME', 'USERPROFILE', 'WMUX_DATA_SUFFIX', 'WMUX_MCP_REGISTER_EXTERNAL', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'PI_CODING_AGENT_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'GROK_HOME'];
 const REPO = path.resolve(__dirname, '..', '..', '..', '..');
 let saved: Record<string, string | undefined>;
 let home: string;

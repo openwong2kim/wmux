@@ -1,7 +1,7 @@
 {
   "description": "With GROK_HOME set, a file under ~/.grok is not Grok's, so the Stop is sent.",
   "files": {
-    ".grok/hooks/wmux.json": "{}\n"
+    ".grok/hooks/wmux.json": "{\"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"node \\\"/x/.wmux/hooks/wmux-hooks-bridge.mjs\\\" grok Stop\", \"timeout\": 5}]}]}}\n"
   },
   "env": {
     "WMUX_PTY_ID": "pty-1",

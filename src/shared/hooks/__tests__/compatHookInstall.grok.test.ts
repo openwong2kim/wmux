@@ -41,8 +41,12 @@ describe('grok hook install', () => {
     const elsewhere = path.join(home, 'elsewhere', 'grok');
     const moved = resolveCompatHookPaths(home, REPO_ROOT, { GROK_HOME: elsewhere });
     expect(compatHookConfigPath('grok', moved)).toBe(path.join(elsewhere, 'hooks', 'wmux.json'));
-    expect(compatHookConfigPath('grok', resolveCompatHookPaths(home, REPO_ROOT, { GROK_HOME: '  ' })))
+    expect(compatHookConfigPath('grok', resolveCompatHookPaths(home, REPO_ROOT, { GROK_HOME: '' })))
       .toBe(path.join(home, '.grok', 'hooks', 'wmux.json'));
+    // Grok takes a non-empty GROK_HOME verbatim, a trailing space included.
+    const spaced = `${elsewhere} `;
+    expect(compatHookConfigPath('grok', resolveCompatHookPaths(home, REPO_ROOT, { GROK_HOME: spaced })))
+      .toBe(path.join(spaced, 'hooks', 'wmux.json'));
     expect(COMPAT_HOOK_FLAVOURS.grok.verified).toBe('docs');
   });
 
@@ -81,6 +85,16 @@ describe('grok hook install', () => {
     expect(await installCompatHooks('grok', paths)).toMatchObject({ ok: false, action: 'none', before: 'foreign' });
     expect(removeCompatHooks('grok', paths)).toMatchObject({ ok: true, removed: false, before: 'foreign' });
     expect(fs.readFileSync(hookFile(), 'utf8')).toBe(foreign);
+    // wmux's own leaf with a field the user added, or another timeout: no
+    // longer wmux's, so neither a refresh nor remove may lose the change.
+    const own = (leaf: Record<string, unknown>) => JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `node "${paths.bridge.destinationPath}" grok Stop`, timeout: 5, ...leaf }] }] } });
+    for (const changed of [own({ env: { A: '1' } }), own({ timeout: 30 })]) {
+      fs.writeFileSync(hookFile(), changed);
+      expect(statusCompatHooks('grok', paths).config).toBe('foreign');
+      expect(await installCompatHooks('grok', paths)).toMatchObject({ ok: false, before: 'foreign' });
+      expect(removeCompatHooks('grok', paths)).toMatchObject({ removed: false, before: 'foreign' });
+      expect(fs.readFileSync(hookFile(), 'utf8')).toBe(changed);
+    }
     fs.writeFileSync(hookFile(), '{ not json');
     expect(await installCompatHooks('grok', paths)).toMatchObject({ ok: false, before: 'malformed' });
     expect(fs.readFileSync(hookFile(), 'utf8')).toBe('{ not json');
