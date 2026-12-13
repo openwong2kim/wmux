@@ -340,7 +340,8 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     IPC.FANOUT_CUSTOM_AGENTS_APPROVALS,
     wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_APPROVALS, mainWindowOnly(getWindow, async () => {
       const approvals = customAgentApprovals();
-      return { states: approvals?.states() ?? {}, persistent: approvals?.persistent() ?? false };
+      const pickers = approvals?.pickers() ?? { entries: [], unreadable: false };
+      return { states: approvals?.states() ?? {}, persistent: approvals?.persistent() ?? false, pickers: pickers.entries, unreadable: pickers.unreadable };
     })),
   );
   // Settings' "Allow…": main opens its own dialog and reads its answer; the

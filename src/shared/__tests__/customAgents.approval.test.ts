@@ -13,6 +13,7 @@ import {
   normalizeCustomAgentExtension,
   normalizeCustomAgentExtensions,
   normalizeCustomAgentsReport,
+  mergeCustomAgentPickers,
 } from '../customAgents';
 import { AGENT_IDENTITIES, AGENT_SLUG_SET, agentRow, isAgentSlug } from '../agentIdentity';
 
@@ -104,5 +105,16 @@ describe('custom agents never become registry slugs', () => {
     // What remote spawn, the phone's spawn and a restore record look an agent
     // up by: a custom agent's stem finds no row, so each refuses it.
     expect(agentRow('tern')).toBeUndefined();
+  });
+});
+
+describe('picker entries', () => {
+  it('keeps an entry shown before and gone now, as removed (or unreadable)', () => {
+    const before = [{ stem: 'tern', name: 'Tern', state: 'ready' as const }, { stem: 'kite', name: 'Kite', state: 'ask' as const }];
+    expect(mergeCustomAgentPickers(before, [{ stem: 'tern', name: 'Tern', state: 'ask' }])).toEqual([
+      { stem: 'tern', name: 'Tern', state: 'ask' },
+      { stem: 'kite', name: 'Kite', state: 'removed' },
+    ]);
+    expect(mergeCustomAgentPickers(before, [], true).map((e) => e.state)).toEqual(['unreadable', 'unreadable']);
   });
 });

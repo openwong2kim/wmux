@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useStore } from '../stores';
+import { refreshCustomAgentPickers } from './useCustomAgentPickers';
 
 /**
  * Loads the operator's custom agents from main once at startup, so the launch
@@ -12,6 +13,9 @@ export function useCustomAgentsHydration(): void {
     window.electronAPI?.fanout?.getCustomAgents?.()
       .then((report) => {
         if (!cancelled && report && Array.isArray(report.agents)) useStore.getState().setCustomAgents(report.agents);
+        // Which of them the agent pickers offer (main's read-only list).
+        if (!cancelled) return refreshCustomAgentPickers();
+        return undefined;
       })
       .catch(() => {
         // No list: no custom agent is launched, which is the safe side.

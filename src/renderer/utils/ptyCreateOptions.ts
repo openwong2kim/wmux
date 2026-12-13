@@ -2,7 +2,7 @@ import type { SpawnKind } from '../../shared/spawnKind';
 import type { DeadPaneRecovery } from '../../shared/ptyRecovery';
 import type { FanoutOrigin } from '../../shared/fanoutOrigin';
 import { applyRoleBinding, type RoleBinding, type WmuxTools } from '../../shared/orchestratorRole';
-import { findCustomAgent, type CustomAgent } from '../../shared/customAgents';
+import { customAgentStem, findCustomAgent, type CustomAgent } from '../../shared/customAgents';
 import { commandLauncherStem } from '../../shared/fanoutPreset';
 import { isLinuxCwd } from '../../shared/wslTarget';
 import { wslShareToLinux } from '../../shared/wslPaths';
@@ -294,7 +294,7 @@ export function withRoleBinding<T extends PtyCreateOptions>(
   // A line built for one of the operator's custom agents says which
   // definition it was built from (main checks it is the allowed one).
   const custom = binding.agent ? findCustomAgent(binding.agent, customAgents) : undefined;
-  if (custom && next.initialCommand !== undefined && next.initialCommand !== options.initialCommand) {
+  if (custom && next.initialCommand !== undefined && commandLauncherStem(next.initialCommand) === customAgentStem(custom)) {
     next.customAgent = custom;
     touched = true;
   }

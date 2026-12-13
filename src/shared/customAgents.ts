@@ -574,3 +574,44 @@ export function customAgentApprovalText(
     extension?.showInPickers === true,
   ]);
 }
+
+// ─── Picker entries ─────────────────────────────────────────────────────────
+
+/**
+ * A custom agent offered in an agent picker (Quick Launch, the new-pane agent
+ * menu): one whose `showInPickers` extension is set.
+ * - `ready`: allowed; a pick starts it.
+ * - `ask`: not allowed yet; a pick opens main's dialog first.
+ * - `removed`: offered earlier this session, no longer listed; never started.
+ * - `unreadable`: custom-agents.json cannot be read; never started.
+ */
+export type CustomAgentPickerState = 'ready' | 'ask' | 'removed' | 'unreadable';
+
+export interface CustomAgentPickerEntry {
+  stem: string;
+  name: string;
+  state: CustomAgentPickerState;
+}
+
+/** Whether a pick may go ahead (possibly after the dialog). */
+export function customAgentPickerAvailable(entry: Pick<CustomAgentPickerEntry, 'state'>): boolean {
+  return entry.state === 'ready' || entry.state === 'ask';
+}
+
+/**
+ * The entries now, given the previous ones: every entry offered before and no
+ * longer offered stays, as `removed` (or `unreadable` while the file cannot be
+ * read), so a picker never silently drops what a person saw.
+ */
+export function mergeCustomAgentPickers(
+  previous: readonly CustomAgentPickerEntry[],
+  current: readonly CustomAgentPickerEntry[],
+  unreadable = false,
+): CustomAgentPickerEntry[] {
+  const out = [...current];
+  for (const p of previous) {
+    if (out.some((c) => c.stem === p.stem)) continue;
+    out.push({ stem: p.stem, name: p.name, state: unreadable ? 'unreadable' : 'removed' });
+  }
+  return out;
+}

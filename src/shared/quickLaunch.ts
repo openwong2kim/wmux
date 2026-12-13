@@ -7,6 +7,7 @@
 // Electron accelerators instead of tauri-plugin-global-shortcut chords.
 
 import { FANOUT_AGENTS, type FanoutAgentChoice } from './fanoutPreset';
+import type { CustomAgentPickerEntry } from './customAgents';
 import { displayCombo } from './keymap';
 import { ORCH_ROLES } from './orchestratorRole';
 import { FANOUT_PROMPT_MAX_BYTES } from './workTask';
@@ -37,7 +38,10 @@ export interface QuickLaunchWorkspace {
 export type QuickLaunchAgent =
   | { kind: 'default' }
   | { kind: 'role'; role: string }
-  | { kind: 'agent'; agent: string };
+  | { kind: 'agent'; agent: string }
+  /** One of the operator's custom agents offered in the pickers, by stem.
+   *  main resolves it against its own list: the composer names it only. */
+  | { kind: 'custom'; stem: string };
 
 /** Everything the composer needs on every show. */
 export interface QuickLaunchContext {
@@ -45,6 +49,10 @@ export interface QuickLaunchContext {
   activeWorkspaceId?: string;
   roles: string[];
   agents: { stem: string; label: string }[];
+  /** The operator's custom agents offered in the pickers (main's list). */
+  customAgents?: CustomAgentPickerEntry[];
+  /** custom-agents.json could not be read: the entries shown before stay, unavailable. */
+  customAgentsUnreadable?: boolean;
   /** The main window's theme id, so the panel matches it. */
   theme?: string;
   /** Only for the `custom` theme: its colours (CustomThemeColors). */
@@ -78,6 +86,7 @@ export function quickLaunchAgentOptions(): Pick<QuickLaunchContext, 'roles' | 'a
 export function quickLaunchAgentFields(agent: QuickLaunchAgent): { role?: string; agentChoice?: FanoutAgentChoice } {
   if (agent.kind === 'role') return { role: agent.role };
   if (agent.kind === 'agent') return { agentChoice: { agent: agent.agent } };
+  if (agent.kind === 'custom') return { agentChoice: { agent: agent.stem } };
   return {};
 }
 
@@ -99,6 +108,9 @@ export function normalizeQuickLaunchRequest(raw: unknown): QuickLaunchRequest | 
     agent = { kind: 'role', role: a.role };
   } else if (a?.kind === 'agent' && typeof a.agent === 'string' && FANOUT_AGENTS.some((s) => s.selectable && s.stem === a.agent)) {
     agent = { kind: 'agent', agent: a.agent };
+  } else if (a?.kind === 'custom' && typeof a.stem === 'string' && /^[a-z0-9][a-z0-9._+-]{0,47}$/.test(a.stem)) {
+    // Only the name: main checks it is a custom agent offered in the pickers.
+    agent = { kind: 'custom', stem: a.stem };
   } else if (a?.kind === 'default') {
     agent = { kind: 'default' };
   } else {

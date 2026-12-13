@@ -121,7 +121,7 @@ import {
   type OrchestratorRoleBindings,
   type RoleBinding,
 } from '../../../shared/orchestratorRole';
-import type { CustomAgent } from '../../../shared/customAgents';
+import type { CustomAgent, CustomAgentPickerEntry } from '../../../shared/customAgents';
 import {
   generateId,
   createLeafPane,
@@ -425,6 +425,10 @@ export interface UISlice {
   // persisted in the session.
   customAgents: CustomAgent[];
   setCustomAgents: (agents: CustomAgent[]) => void;
+  /** The custom agents offered in the agent pickers, as main last said (with
+   *  the ones offered earlier this session kept as removed). */
+  customAgentPickers: CustomAgentPickerEntry[];
+  setCustomAgentPickers: (entries: CustomAgentPickerEntry[]) => void;
 
   // Orchestrator full-power mode (BYOB approach A): load the user's Claude
   // Code ecosystem (skills, CLAUDE.md, hooks) into brain turns. Default OFF —
@@ -1728,6 +1732,10 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   }),
 
   customAgents: [],
+  customAgentPickers: [],
+  setCustomAgentPickers: (entries) => set((state) => {
+    state.customAgentPickers = entries;
+  }),
 
   setCustomAgents: (agents) => set((state) => {
     state.customAgents = agents;

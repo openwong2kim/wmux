@@ -1021,6 +1021,9 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FANOUT_CUSTOM_AGENTS_APPROVALS) as Promise<{
         states: Record<string, 'approved' | 'needs-approval'>;
         persistent: boolean;
+        /** The agents offered in the agent pickers. */
+        pickers: import('../shared/customAgents').CustomAgentPickerEntry[];
+        unreadable: boolean;
       }>,
     /** Ask main to open its approval dialog for one agent. Resolves with the
      *  state once answered (null: no such agent). */

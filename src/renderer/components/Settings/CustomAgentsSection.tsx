@@ -6,6 +6,7 @@
 // here is a primary button. An agent a role or a preset still launches cannot
 // be deleted: its row says what uses it.
 
+import { refreshCustomAgentPickers } from '../../hooks/useCustomAgentPickers';
 import { useEffect, useState } from 'react';
 import {
   CUSTOM_AGENTS_MAX,
@@ -127,6 +128,7 @@ export function CustomAgentsSection(): React.ReactElement {
       setDropped({ items: [], unreadable: false });
       setError('');
       readApprovals();
+      refreshCustomAgentPickers().catch(() => undefined);
       return true;
     } catch (err) {
       setError(t('settings.customAgentsSaveError', { error: errorText(err) }));

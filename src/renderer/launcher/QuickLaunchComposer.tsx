@@ -14,7 +14,9 @@ import { applyCustomCssVars, clearCustomCssVars } from '../themes';
 import Button from '../components/ui/Button';
 import Select from '../components/ui/Select';
 import SegmentedControl from '../components/ui/SegmentedControl';
-import { agentValue, composerKeyAction, initialWorkspace, parseAgentValue, type ComposerChoice } from './composerModel';
+import { agentValue, composerKeyAction, customChoiceUsable, initialWorkspace, parseAgentValue, type ComposerChoice } from './composerModel';
+import { customAgentPickerAvailable, mergeCustomAgentPickers } from '../../shared/customAgents';
+import { customAgentPickerLabel, customAgentPickerReason } from '../components/customAgentPickerCopy';
 
 const CHOICE_KEY = 'wmux.quickLaunch.choice';
 const PROMPT_MAX_HEIGHT = 240;
@@ -79,7 +81,11 @@ export default function QuickLaunchComposer() {
     }
     applyTheme(next);
     const remembered = loadChoice();
-    setCtx(next);
+    // A custom agent shown before and gone now stays, unavailable, with why.
+    setCtx((prev) => ({
+      ...next,
+      customAgents: mergeCustomAgentPickers(prev?.customAgents ?? [], next.customAgents ?? [], next.customAgentsUnreadable === true),
+    }));
     setWorkspaceId((current) =>
       initialWorkspace(next.workspaces, current ?? remembered.workspaceId, next.activeWorkspaceId),
     );
@@ -90,6 +96,8 @@ export default function QuickLaunchComposer() {
       if (remembered.agent) setAgent(remembered.agent);
       if (remembered.checkout) setCheckout(remembered.checkout);
     }
+    // A custom agent that is no longer offered (or cannot start) is not kept picked.
+    setAgent((current) => (customChoiceUsable(current, next.customAgents) ? current : 'default'));
   }, [api, focusPrompt]);
 
   useEffect(() => {
@@ -193,6 +201,22 @@ export default function QuickLaunchComposer() {
             <optgroup label={t('quickLaunch.agents')}>
               {ctx.agents.map((a) => (
                 <option key={a.stem} value={agentValue({ kind: 'agent', agent: a.stem })}>{a.label}</option>
+              ))}
+            </optgroup>
+          )}
+          {ctx?.customAgents && ctx.customAgents.length > 0 && (
+            <optgroup label={t('quickLaunch.custom')} data-testid="quick-launch-custom-group">
+              {ctx.customAgents.map((a) => (
+                <option
+                  key={a.stem}
+                  value={agentValue({ kind: 'custom', stem: a.stem })}
+                  disabled={!customAgentPickerAvailable(a)}
+                  title={customAgentPickerReason(t, a)}
+                  data-custom-agent={a.stem}
+                  data-state={a.state}
+                >
+                  {customAgentPickerLabel(t, a)}
+                </option>
               ))}
             </optgroup>
           )}
