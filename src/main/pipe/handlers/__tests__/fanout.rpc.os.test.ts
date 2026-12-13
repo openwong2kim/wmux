@@ -33,6 +33,21 @@ import type { RemoteFanoutDeps } from '../../../worktask/remoteFanout';
 import { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
+// The operator's custom agents and whether each may start: empty unless a
+// test sets them (no file, no dialog).
+const customGate = vi.hoisted(() => ({ agents: [] as Array<{ name: string; command: string }>, allowed: new Set<string>() }));
+vi.mock('../../../worktask/customAgents', async (actual) => ({
+  ...(await actual<typeof import('../../../worktask/customAgents')>()),
+  loadCustomAgents: () => customGate.agents,
+}));
+vi.mock('../../../worktask/customAgentApprovals', async (actual) => ({
+  ...(await actual<typeof import('../../../worktask/customAgentApprovals')>()),
+  customAgentLaunchCheck: (stem: string) => {
+    const agent = customGate.agents.find((a) => a.command === stem);
+    if (!agent || customGate.allowed.has(stem)) return { ok: true, ...(agent ? { agent } : {}) };
+    return { ok: false, reason: 'needs-approval', name: agent.name, error: `the custom agent "${agent.name}" has not been allowed to start` };
+  },
+}));
 vi.mock('../../../git/git', () => ({ git: vi.fn() }));
 // Partial: the handoff router (imported by the handler) reads its limits.
 vi.mock('../../../deck/deckDecisionStore', async (actual) => ({
@@ -2509,6 +2524,49 @@ describe('task.fanout.start — owner repository key', () => {
     await h.flush();
     expect(h.request()).not.toHaveProperty('repoKey');
     expect(vi.mocked(git).mock.calls.some((c) => (c[0] as string[])[0] === 'remote')).toBe(false);
+  });
+});
+
+// ── a preset row naming a custom agent runs only once it is allowed ───────
+describe('task.fanout.start — custom agent approval', () => {
+  afterEach(() => { customGate.agents = []; customGate.allowed = new Set(); });
+  const BIRDS: FanoutPreset = { name: 'Birds', items: [{ agent: 'tern' }], worktree: false };
+
+  it('refuses a preset row whose custom agent is not allowed, before anything starts', async () => {
+    customGate.agents = [{ name: 'Tern', command: 'tern' }];
+    const h = setup({ presets: [BIRDS] });
+    const err = errorOf(await h.call(goodParams({ preset: 'Birds', titles: ['one'] })));
+    expect(err.code).toBe('FAILED_PRECONDITION');
+    expect(err.message).toMatch(/has not been allowed to start/);
+    await h.flush();
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it('a caller naming a custom agent itself is refused, allowed or not (A2A, pipe, remote)', async () => {
+    customGate.agents = [{ name: 'Tern', command: 'tern' }];
+    customGate.allowed.add('tern');
+    const h = setup();
+    const err = errorOf(await h.call(goodParams({ titles: ['one'], agents: [{ agent: 'tern' }] })));
+    expect(err.code).toBe('INVALID_ARGUMENT');
+    await h.flush();
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it('a role bound to a custom agent not allowed starts nothing: refused before any task is created', async () => {
+    customGate.agents = [{ name: 'Tern', command: 'tern' }];
+    const h = setup({ approval: { approved: true, outcome: 'approved', roleBindings: { Builder: { agent: 'tern' } } } });
+    await h.call(goodParams({ titles: ['a'], roles: ['Builder'] }));
+    await h.flush();
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it('starts it once allowed', async () => {
+    customGate.agents = [{ name: 'Tern', command: 'tern' }];
+    customGate.allowed.add('tern');
+    const h = setup({ presets: [BIRDS] });
+    await h.call(goodParams({ preset: 'Birds', titles: ['one'] }));
+    await h.flush();
+    expect(h.start).toHaveBeenCalledTimes(1);
   });
 });
 

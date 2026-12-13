@@ -76,6 +76,14 @@ export function CustomAgentsSection(): React.ReactElement {
   const [editing, setEditing] = useState<{ index: number | null; draft: CustomAgentDraft } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Main's approval state per stem: a custom agent starts only once the
+  // person allowed it in main's own dialog. undefined: not read yet.
+  const [approvals, setApprovals] = useState<{ states: Record<string, 'approved' | 'needs-approval'>; persistent: boolean } | undefined>(undefined);
+  const readApprovals = () => {
+    window.electronAPI?.fanout?.getCustomAgentApprovals?.()
+      .then((next) => { if (next && typeof next.states === 'object') setApprovals(next); })
+      .catch(() => undefined);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -85,6 +93,7 @@ export function CustomAgentsSection(): React.ReactElement {
         setAgents(report.agents);
         setDropped({ items: Array.isArray(report.dropped) ? report.dropped : [], unreadable: report.unreadable === true });
         setLoaded(true);
+        readApprovals();
       })
       .catch((err: unknown) => {
         if (!cancelled) setLoadError(t('settings.customAgentsLoadError', { error: errorText(err) }));
@@ -117,6 +126,7 @@ export function CustomAgentsSection(): React.ReactElement {
       setAgents(out.agents);
       setDropped({ items: [], unreadable: false });
       setError('');
+      readApprovals();
       return true;
     } catch (err) {
       setError(t('settings.customAgentsSaveError', { error: errorText(err) }));
@@ -197,6 +207,14 @@ export function CustomAgentsSection(): React.ReactElement {
             disabled={busy || editing !== null}
             onEdit={() => startEdit(k, draftFromCustomAgent(agent))}
             onDelete={() => void persist(agents.filter((_, i) => i !== k))}
+            approval={approvals?.states[customAgentStem(agent)]}
+            approvalForSession={approvals ? !approvals.persistent : false}
+            onAllow={() => {
+              // Main opens its dialog and reads the answer; this only asks.
+              void window.electronAPI?.fanout?.askCustomAgentApproval?.(customAgentStem(agent))
+                .then(() => readApprovals())
+                .catch(() => undefined);
+            }}
           />
         ),
       )}
@@ -228,6 +246,9 @@ function CustomAgentRow({
   disabled,
   onEdit,
   onDelete,
+  approval,
+  approvalForSession,
+  onAllow,
 }: {
   t: Translate;
   agent: CustomAgent;
@@ -235,6 +256,9 @@ function CustomAgentRow({
   disabled: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  approval?: 'approved' | 'needs-approval';
+  approvalForSession?: boolean;
+  onAllow?: () => void;
 }) {
   const used = isCustomAgentUsed(users);
   const usedBy = [
@@ -256,6 +280,13 @@ function CustomAgentRow({
             ? t('settings.customAgentsUnattended', { flags: agent.unattendedFlags })
             : t('settings.customAgentsUnattendedNone')}
         </p>
+        {approval && (
+          <p className="ui-row-detail truncate" data-testid="custom-agent-approval" data-approval={approval}>
+            {approval === 'approved'
+              ? (approvalForSession ? t('settings.customAgentsAllowedSession') : t('settings.customAgentsAllowed'))
+              : t('settings.customAgentsNeedsAllow')}
+          </p>
+        )}
         {used && (
           <p className="ui-row-detail truncate" data-testid="custom-agent-used-by">
             {t('settings.customAgentsUsedBy', { users: usedBy })}
@@ -263,6 +294,11 @@ function CustomAgentRow({
         )}
       </div>
       <div className="flex shrink-0 gap-1">
+        {approval === 'needs-approval' && onAllow && (
+          <Button variant="ghost" size="sm" disabled={disabled} data-testid="custom-agent-allow" onClick={onAllow}>
+            {t('settings.customAgentsAllow')}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" disabled={disabled} data-testid="custom-agent-edit" onClick={onEdit}>
           {t('settings.customAgentsEdit')}
         </Button>

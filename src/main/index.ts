@@ -273,6 +273,7 @@ import { isRendererNotificationListenerReady, markRendererNotificationListenerNo
 import { sendNotification } from './notification/sendNotification';
 import { electronSecretCrypto } from './factory/secretStore';
 import { getTaskSupervisorGrant, initTaskSupervisorGrant } from './a2a/taskSupervisorGrant';
+import { initCustomAgentApprovals } from './worktask/customAgentApprovals';
 import { getTaskSupervisorRecords, initTaskSupervisorRecords } from './a2a/taskSupervisorRecord';
 import { registerTaskSupervisorInboxHandlers, TaskSupervisorInbox } from './a2a/taskSupervisorInbox';
 import { A2A_SUPERVISOR_RPC, type A2aSupervisorSetResult } from '../shared/a2aTaskSupervisor';
@@ -3009,6 +3010,44 @@ app.on('ready', async () => {
     log: (message) => logLine('warn', 'a2a', message),
   });
   onRendererNotificationListenerReady(() => { void supervisorRecords.drain(); });
+  // Custom agents start only once the person allowed each definition in this
+  // dialog (worktask/customAgentApprovals.ts); its answer is read here only.
+  initCustomAgentApprovals({
+    dir: getWmuxDir(),
+    crypto: electronSecretCrypto(),
+    ask: async (prompt) => {
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const opts: Electron.MessageBoxOptions = {
+        type: 'warning',
+        buttons: ['Allow', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        title: 'Custom agent',
+        message: `Allow wmux to start the custom agent "${prompt.name}"?`,
+        detail: [
+          'wmux will type this line into a pane to start it:',
+          '',
+          prompt.line,
+          ...(prompt.resumeLine ? ['', 'and this one to resume it:', '', prompt.resumeLine] : []),
+          '',
+          'It may also add:',
+          `  the prompt after: ${prompt.promptFlag ?? '(no flag; the prompt is positional)'}`,
+          `  a model after: ${prompt.modelFlag ?? '(no model flag)'}`,
+          `  when a preset runs it unattended: ${prompt.unattendedFlags ?? '(never unattended)'}`,
+          '',
+          `Panes running ${prompt.processNames.join(', ')} are labelled as this agent.`,
+          ...(prompt.titleSpinner ? ['Its window title spinner is read as its working state.'] : []),
+          ...(prompt.showInPickers ? ['It is offered in the agent pickers.'] : []),
+          '',
+          'Only allow it if you added this agent yourself. If any of this changes, wmux asks again.',
+        ].join('\n'),
+      };
+      const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+      return response === 0;
+    },
+    log: (message) => logLine('warn', 'main', message),
+  });
   initTaskSupervisorGrant({
     dir: getWmuxDir(),
     crypto: electronSecretCrypto(),

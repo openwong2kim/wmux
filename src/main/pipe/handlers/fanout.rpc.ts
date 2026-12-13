@@ -116,6 +116,8 @@ import { callerPaneRunsBypass, inheritWorkerMode, type FanoutWorkerModeSource } 
 import { workerLaunchFlags, type FanoutWorkerPermissionMode } from '../../../shared/workerLaunch';
 import { loadFanoutPresets } from '../../worktask/fanoutPresets';
 import { loadCustomAgents } from '../../worktask/customAgents';
+import { customAgentLaunchCheck } from '../../worktask/customAgentApprovals';
+import { findCustomAgent } from '../../../shared/customAgents';
 import { sanitizeFanoutOrigin, type FanoutOrigin } from '../../../shared/fanoutOrigin';
 import {
   approvedRoleBindings,
@@ -237,7 +239,7 @@ const FANOUT_PREVIEW_MIN_TASK_BYTES = 256;
 
 /** Why a fan-out never started. Reported on the poll so an unattended fleet
  *  learns WHY instead of watching a key go quiet. */
-export type FanOutDenyReason = 'declined' | 'timeout' | 'unavailable' | 'repo-moved' | 'audit-unavailable' | 'usage-reserve';
+export type FanOutDenyReason = 'declined' | 'timeout' | 'unavailable' | 'repo-moved' | 'audit-unavailable' | 'usage-reserve' | 'custom-agent';
 
 const DENY_MESSAGE: Record<FanOutDenyReason, string> = {
   declined: 'the user denied the fan-out approval prompt',
@@ -247,6 +249,7 @@ const DENY_MESSAGE: Record<FanOutDenyReason, string> = {
     "the calling terminal's repository changed between the request and the approval, so the approved repository is no longer the one that would be modified",
   'audit-unavailable': 'the fan-out audit log could not be written, and a fan-out that leaves no record does not run',
   'usage-reserve': 'the usage reserve held its account when it was about to launch',
+  'custom-agent': 'a task\'s role runs a custom agent that is not allowed to start',
 };
 
 /**
@@ -954,6 +957,7 @@ export function fanoutDenialText(reason: FanOutDenyReason): string {
     case 'repo-moved': return 'the repository moved while it waited for approval';
     case 'audit-unavailable': return 'wmux could not record the launch';
     case 'usage-reserve': return 'the usage reserve held its account';
+    case 'custom-agent': return 'a role runs a custom agent that is not allowed to start';
     default: return 'wmux could not ask for approval';
   }
 }
@@ -1954,6 +1958,14 @@ export function registerFanOutRpc(
     // A preset row may name one of the operator's custom agents: its label
     // shows the unattended flags the operator gave it.
     const customAgents = loadCustomAgents();
+    // A row naming one of the operator's custom agents runs only once the
+    // person allowed that agent; refused before anything is created (the
+    // pane create checks it again).
+    for (const c of agentChoices) {
+      if (!findCustomAgent(c.agent, customAgents)) continue;
+      const verdict = customAgentLaunchCheck(c.agent, { definition: findCustomAgent(c.agent, customAgents) });
+      if (!verdict.ok) return deny('FAILED_PRECONDITION', verdict.error);
+    }
     const agentLabels = agentChoices.map((c) => describeFanoutAgentChoice(c, customAgents));
     const worktree = !(selection.kind === 'preset' && selection.preset.worktree === false);
     // §13 rule 3: a bot fans out only with the bot presets (every bot holds
@@ -2476,6 +2488,20 @@ export function registerFanOutRpc(
         const roleBindings = parsed.roles.some((r) => r) ? approvedRoleBindings(parsed.roles, verdict.roleBindings) : undefined;
         const taskAgent = (k: number): string | undefined => agentChoices[k]?.agent ?? roleBindings?.[parsed.roles[k]?.trim() ?? '']?.agent;
         const taskAgents = parsed.titles.map((_, k) => taskAgent(k));
+        // A role bound to a custom agent that is not allowed (or is no longer
+        // the definition this approval showed) starts nothing: refused here,
+        // before any worktree or pane exists.
+        const customRefusal = taskAgents
+          .filter((a): a is string => !!a && !!findCustomAgent(a, customAgents))
+          .map((a) => customAgentLaunchCheck(a, { definition: findCustomAgent(a, customAgents) }))
+          .find((v) => !v.ok);
+        if (customRefusal && !customRefusal.ok) {
+          settle(key, { phase: 'denied', reason: 'custom-agent' });
+          guards.release(key);
+          console.warn(`[fanout.rpc] fan-out ${key} not launched: ${customRefusal.error}`);
+          tellBot(noneStarted(fanoutDenialText('custom-agent')));
+          return;
+        }
         await refreshPool();
         const atLaunch = reserveHoldOf(taskAgents);
         if (atLaunch) {

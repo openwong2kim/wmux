@@ -238,6 +238,11 @@ export interface CustomAgentPlatform {
   platform?: string;
 }
 
+/** A control character (line breaks, ESC, ^C, ^U, DEL…), tab aside: a field
+ *  that holds one is refused, never cleaned, since it is typed into a pane. */
+// eslint-disable-next-line no-control-regex -- the point is matching them
+const CONTROL_RE = /[\x00-\x08\x0a-\x1f\x7f]/;
+
 /** Collapse whitespace runs: fields are space-separated token lists. */
 function squash(raw: unknown): string {
   return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
@@ -277,6 +282,12 @@ export function normalizeCustomAgent(
     if (src[field] !== undefined && typeof src[field] !== 'string') {
       return fail(issue(field === 'args' ? 'args-invalid' : field === 'command' ? 'command-invalid' : 'flag-invalid',
         { name, field, command: '', max: String(CUSTOM_AGENT_ARGS_MAX) }, `"${name}": ${field} must be text`));
+    }
+  }
+  for (const field of ['command', 'args', 'promptFlag', 'modelFlag', 'unattendedFlags'] as const) {
+    if (typeof src[field] === 'string' && CONTROL_RE.test(src[field] as string)) {
+      return fail(issue(field === 'args' ? 'args-invalid' : field === 'command' ? 'command-invalid' : 'flag-invalid',
+        { name, field, command: '', max: String(CUSTOM_AGENT_ARGS_MAX) }, `"${name}": ${field} holds a control character`));
     }
   }
   const command = typeof src.command === 'string' ? src.command.trim() : '';
@@ -460,4 +471,106 @@ export function normalizeCustomAgentsReport(
     agents.push(r.agent);
   }
   return { agents, dropped };
+}
+
+// ─── Extensions (optional, per agent) ───────────────────────────────────────
+//
+// Fields a custom agent gained after the first release. They live beside the
+// list, in custom-agents.json's top-level `extensions` object keyed by the
+// agent's stem, and never inside an agent object: every earlier reader
+// (app and daemon) refuses an agent object with a field it does not know, and
+// would drop the agent; it ignores a top-level key it does not read.
+
+export interface CustomAgentExtension {
+  /** The agent draws a spinner glyph in its window title while it works. */
+  titleSpinner?: true;
+  /** The agent has its own session picker: `<launch line> <picker>` opens it.
+   *  There is no exact-session form: wmux binds no session id to it. */
+  resume?: { picker: string };
+  /** Offered in the agent pickers, not only in role bindings and presets. */
+  showInPickers?: true;
+}
+
+const EXTENSION_FIELDS = new Set(['titleSpinner', 'resume', 'showInPickers']);
+
+/** One agent's extension from untrusted input, or why it is refused. */
+export function normalizeCustomAgentExtension(
+  input: unknown,
+  name: string,
+): { ok: true; extension: CustomAgentExtension } | ({ ok: false } & CustomAgentIssue) {
+  const fail = (i: CustomAgentIssue): { ok: false } & CustomAgentIssue => ({ ok: false, ...i });
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return fail(issue('not-object', {}, `"${name}": extension must be an object`));
+  }
+  const src = input as Record<string, unknown>;
+  for (const key of Object.keys(src)) {
+    if (!EXTENSION_FIELDS.has(key)) {
+      const field = key.slice(0, 40);
+      return fail(issue('unknown-field', { field }, `unknown field "${field}"`));
+    }
+  }
+  const out: CustomAgentExtension = {};
+  for (const field of ['titleSpinner', 'showInPickers'] as const) {
+    if (src[field] === undefined || src[field] === false) continue;
+    if (src[field] !== true) return fail(issue('flag-invalid', { name, field }, `"${name}": ${field} must be true or false`));
+    out[field] = true;
+  }
+  if (src.resume !== undefined) {
+    const r = src.resume as Record<string, unknown> | null;
+    const keys = r && typeof r === 'object' && !Array.isArray(r) ? Object.keys(r) : null;
+    const picker = squash(r?.picker);
+    if (!keys || keys.some((k) => k !== 'picker') || typeof r?.picker !== 'string' || CONTROL_RE.test(r.picker) || !picker
+      || picker.length > CUSTOM_AGENT_ARGS_MAX || !tokensOk(picker)) {
+      return fail(issue('args-invalid', { name, max: String(CUSTOM_AGENT_ARGS_MAX) }, `"${name}": resume.picker must be plain words (no quotes, spaces inside one, or shell syntax)`));
+    }
+    out.resume = { picker };
+  }
+  return { ok: true, extension: out };
+}
+
+/**
+ * The extensions of the agents in `agents`, keyed by stem, from untrusted input
+ * (the file's `extensions`). An entry for no listed agent, or one that is
+ * refused, is dropped; the agent itself is kept, without it.
+ */
+export function normalizeCustomAgentExtensions(
+  input: unknown,
+  agents: readonly CustomAgent[],
+): Record<string, CustomAgentExtension> {
+  const out: Record<string, CustomAgentExtension> = {};
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return out;
+  for (const [stem, raw] of Object.entries(input as Record<string, unknown>)) {
+    const agent = findCustomAgent(stem, agents);
+    if (!agent || customAgentStem(agent) !== stem) continue;
+    const r = normalizeCustomAgentExtension(raw, agent.name);
+    if (r.ok && Object.keys(r.extension).length > 0) out[stem] = r.extension;
+  }
+  return out;
+}
+
+/**
+ * What an approval of this agent covers, as canonical text: everything that
+ * decides what its launch types or how wmux reads it, on this platform. Any
+ * change to one of them is a different agent to approve. Field order is fixed
+ * here, never taken from the input.
+ */
+export function customAgentApprovalText(
+  agent: CustomAgent,
+  extension: CustomAgentExtension | undefined,
+  platform: string,
+): string {
+  return JSON.stringify([
+    'custom-agent-approval/1',
+    platform,
+    agent.command,
+    agent.args ?? '',
+    agent.promptFlag ?? '',
+    agent.modelFlag ?? '',
+    agent.unattendedFlags ?? '',
+    // What the process tracker knows it by: which panes it labels.
+    [...customAgentProcessNames(agent)].sort(),
+    extension?.titleSpinner === true,
+    extension?.resume?.picker ?? '',
+    extension?.showInPickers === true,
+  ]);
 }

@@ -1016,6 +1016,16 @@ const electronAPI = {
         | { ok: true; agents: import('../shared/customAgents').CustomAgent[] }
         | ({ ok: false } & import('../shared/customAgents').CustomAgentIssue)
       >,
+    /** Each listed custom agent's approval state, by stem. */
+    getCustomAgentApprovals: () =>
+      ipcRenderer.invoke(IPC.FANOUT_CUSTOM_AGENTS_APPROVALS) as Promise<{
+        states: Record<string, 'approved' | 'needs-approval'>;
+        persistent: boolean;
+      }>,
+    /** Ask main to open its approval dialog for one agent. Resolves with the
+     *  state once answered (null: no such agent). */
+    askCustomAgentApproval: (stem: string) =>
+      ipcRenderer.invoke(IPC.FANOUT_CUSTOM_AGENTS_ASK_APPROVAL, stem) as Promise<'approved' | 'needs-approval' | null>,
   },
   // Command Deck Phase 2 — the Commander brain. `send` runs one orchestrator
   // turn (resolves with the accept/reject verdict; the turn's content streams

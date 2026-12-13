@@ -70,6 +70,12 @@ describe('seatLaunches', () => {
     expect(fs.existsSync(path.join(dir, 'company-briefs'))).toBe(false);
   });
 
+  it('refuses a seat on a custom agent: a company launches registry agents only', async () => {
+    const r = await seatLaunches(req({ seats: [{ label: 'birds', owns: '', agent: 'tern' }] }), { dir, takenLabels: () => [] });
+    expect(r).toMatchObject({ ok: false, error: 'unknown agent tern' });
+    expect(fs.existsSync(path.join(dir, 'company-briefs'))).toBe(false);
+  });
+
   it('refuses a workspace id that already has briefs, and leaves them as they are', async () => {
     const theirs = path.join(dir, 'company-briefs', 'ws-1');
     fs.mkdirSync(theirs, { recursive: true });

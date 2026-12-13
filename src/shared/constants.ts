@@ -210,6 +210,10 @@ export const IPC = {
   FANOUT_PRESETS_SET: 'fanout:presets:set',
   FANOUT_CUSTOM_AGENTS_GET: 'fanout:customAgents:get',
   FANOUT_CUSTOM_AGENTS_SET: 'fanout:customAgents:set',
+  /** Each listed custom agent's approval state (main's customAgentApprovals). */
+  FANOUT_CUSTOM_AGENTS_APPROVALS: 'fanout:customAgents:approvals',
+  /** Ask main to open its approval dialog for one agent; carries no decision. */
+  FANOUT_CUSTOM_AGENTS_ASK_APPROVAL: 'fanout:customAgents:askApproval',
   // J3 태스크 수명주기 — renderer → main(파이프 미노출, channelLocal과 동일 trust).
   //  TASK_CLOSE: remove 성공→close 커밋 순서 오케스트레이션(TaskCloseService).
   //  TASK_CREATE_PR: gh 4중 게이트 1클릭 PR(TaskPrService).

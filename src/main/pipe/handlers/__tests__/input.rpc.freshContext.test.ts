@@ -12,8 +12,24 @@ import type { RoleBinding } from '../../../../shared/orchestratorRole';
 import type { SessionStartReceipt } from '../../../../shared/hooks/HookSignalRouter';
 import type { GatedSubmitOptions, GatedSubmitResult } from '../../../../shared/ptyMessageDelivery';
 
-const { sendToRendererMock } = vi.hoisted(() => ({ sendToRendererMock: vi.fn() }));
+const { sendToRendererMock, customGate } = vi.hoisted(() => ({
+  sendToRendererMock: vi.fn(),
+  // The operator's custom agents and whether each may start (no file, no dialog).
+  customGate: { agents: [] as Array<{ name: string; command: string }>, allowed: new Set<string>() },
+}));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
+vi.mock('../../../worktask/customAgents', async (actual) => ({
+  ...(await actual<typeof import('../../../worktask/customAgents')>()),
+  loadCustomAgents: () => customGate.agents,
+}));
+vi.mock('../../../worktask/customAgentApprovals', async (actual) => ({
+  ...(await actual<typeof import('../../../worktask/customAgentApprovals')>()),
+  customAgentLaunchCheck: (stem: string) => {
+    const agent = customGate.agents.find((a) => a.command === stem);
+    if (!agent || customGate.allowed.has(stem)) return { ok: true, ...(agent ? { agent } : {}) };
+    return { ok: false, reason: 'needs-approval', name: agent.name, error: `the custom agent "${agent.name}" has not been allowed to start` };
+  },
+}));
 
 const fakeWindow = {} as BrowserWindow;
 
@@ -441,5 +457,41 @@ describe('gated submit, new-task delivery (#1680)', () => {
     const { gatedSubmit, writes } = scriptedPane({ binding: FRESH, hooks: true, handoff: true, humanKeyOnGateRead: 2 });
     expect(await gatedSubmit('pty-a', 'new task', 'Claude Code', HANDOFF)).toMatchObject({ ok: false, reason: 'user_typing' });
     expect(writes).toEqual(['/clear', '\r']);
+  });
+});
+
+describe('input.send and the custom agent approval gate', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    customGate.agents = [{ name: 'Tern', command: 'tern' }];
+    customGate.allowed = new Set();
+  });
+
+  it('a line a caller types itself is its own: only what wmux would launch is gated', async () => {
+    const { router, writes } = scriptedPane();
+    const res = await send(router, { text: 'tern chat', submit: true });
+    if (!res.ok) throw new Error(res.error);
+    expect(writes.join('')).toContain('tern chat');
+  });
+
+  it('refuses a role-bound launch that would start one, and writes nothing', async () => {
+    const { router, writes } = scriptedPane({ binding: { agent: 'tern', model: 'm1' } as RoleBinding });
+    customGate.agents = [{ name: 'Tern', command: 'tern', modelFlag: '--model' } as { name: string; command: string }];
+    const res = await send(router, { text: 'tern', submit: true });
+    expect(res.ok).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it('sends a role-bound launch once the agent is allowed, and leaves other lines alone', async () => {
+    customGate.allowed.add('tern');
+    customGate.agents = [{ name: 'Tern', command: 'tern', modelFlag: '--model' } as { name: string; command: string }];
+    const { router, writes } = scriptedPane({ binding: { agent: 'tern', model: 'm1' } as RoleBinding });
+    const res = await send(router, { text: 'tern', submit: true });
+    if (!res.ok) throw new Error(res.error);
+    expect(writes.join('')).toContain('tern --model m1');
+    customGate.allowed.clear();
+    const other = scriptedPane();
+    const plain = await send(other.router, { text: 'fix the parser', submit: true });
+    if (!plain.ok) throw new Error(plain.error);
   });
 });
