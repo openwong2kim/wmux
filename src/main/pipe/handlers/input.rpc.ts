@@ -41,6 +41,8 @@ import {
 import { promptHash } from '../../../shared/promptHash';
 import { applyRoleBinding, type InjectedLaunchOptions, type RoleBinding } from '../../../shared/orchestratorRole';
 import { loadCustomAgents } from '../../worktask/customAgents';
+import { customAgentLaunchCheck, launchLineStem } from '../../worktask/customAgentApprovals';
+import { findCustomAgent } from '../../../shared/customAgents';
 import type { FreshContextReply } from '../../../shared/freshContext';
 import type { SessionStartReceipt } from '../../../shared/hooks/HookSignalRouter';
 import {
@@ -2284,8 +2286,22 @@ export function registerInputRpc(
     const NON_COMMAND_CHARS = /[\n\r\x1b]/;
     const rewritable =
       params['submit'] === true && params['raw'] !== true && !NON_COMMAND_CHARS.test(safeText);
+    // A committed line that starts one of the operator's custom agents is sent
+    // only once the person allowed that agent (customAgentApprovals.ts),
+    // whether the line names it or a role binding would launch it.
+    if (rewritable) {
+      const typed = launchLineStem(safeText);
+      const verdict = typed ? customAgentLaunchCheck(typed) : { ok: true as const };
+      if (!verdict.ok) throw new Error(`input.send: ${verdict.error}.${NOTHING_SENT}`);
+    }
     // A new task needs the binding too, for its fresh-context step (#1680).
     const binding = rewritable || newTask ? await bindingFor(ptyId) : undefined;
+    if (rewritable && binding?.agent && findCustomAgent(binding.agent, loadCustomAgents())) {
+      const bound = customAgentLaunchCheck(binding.agent);
+      if (!bound.ok && applyRoleBinding(safeText, binding, { customAgents: loadCustomAgents() }).changed) {
+        throw new Error(`input.send: ${bound.error}.${NOTHING_SENT}`);
+      }
+    }
     if (rewritable && binding) {
       try {
         // A role bound to one of the operator's custom agents: its launch is

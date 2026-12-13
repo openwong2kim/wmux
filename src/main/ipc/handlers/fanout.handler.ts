@@ -55,6 +55,7 @@ import { agentRow } from '../../../shared/agentIdentity';
 import { launcherStem } from '../../../shared/agentFirstRun';
 import { customAgentUsers, loadFanoutPresetsReport, saveFanoutPresets } from '../../worktask/fanoutPresets';
 import { loadCustomAgentsReport, saveCustomAgents } from '../../worktask/customAgents';
+import { customAgentApprovals } from '../../worktask/customAgentApprovals';
 
 /** The role bindings the renderer last saved (session.json, the file `wmux role`
  *  reads too). Unreadable = none: the Settings editor checks its live ones. */
@@ -319,6 +320,22 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     IPC.FANOUT_CUSTOM_AGENTS_GET,
     wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_GET, async () => loadCustomAgentsReport()),
   );
+  ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_APPROVALS);
+  ipcMain.handle(
+    IPC.FANOUT_CUSTOM_AGENTS_APPROVALS,
+    wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_APPROVALS, mainWindowOnly(getWindow, async () => {
+      const approvals = customAgentApprovals();
+      return { states: approvals?.states() ?? {}, persistent: approvals?.persistent() ?? false };
+    })),
+  );
+  // Settings' "Allow…": main opens its own dialog and reads its answer; the
+  // call names an agent and nothing else.
+  ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_ASK_APPROVAL);
+  ipcMain.handle(
+    IPC.FANOUT_CUSTOM_AGENTS_ASK_APPROVAL,
+    wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_ASK_APPROVAL, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, stem: unknown) =>
+      (await customAgentApprovals()?.requestByStem(stem)) ?? null)),
+  );
   ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_SET);
   ipcMain.handle(
     IPC.FANOUT_CUSTOM_AGENTS_SET,
@@ -365,6 +382,8 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     ipcMain.removeHandler(IPC.FANOUT_PRESETS_SET);
     ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_GET);
     ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_SET);
+    ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_APPROVALS);
+    ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_ASK_APPROVAL);
   };
 }
 

@@ -1,5 +1,6 @@
 import { applyWmuxToolsToCommand, isWmuxToolsHint, locateWmuxMcpEntry } from '../../agents/toolSurfaceLaunch';
 import { codexConfigPath, codexHasWmuxServer, codexWmuxLauncher } from '../../../shared/mcpRegistration';
+import { customAgentLaunchCheck, launchLineStem } from '../../worktask/customAgentApprovals';
 import { WSL_RPC_TIMEOUT_MS } from '../../../shared/wsl';
 import { heldReconnectAnswer, promoteOutcome, promoteStartedSession, suspendedReconnectAction } from '../../../shared/suspendedSession';
 import { app, ipcMain, BrowserWindow } from 'electron';
@@ -388,7 +389,22 @@ function withPoolAccount(options: PtyCreateOptions | undefined, daemon: boolean,
   return decision.wslPlace ? { ...pinned, wslTarget: { distribution: decision.wslPlace.distribution, user: decision.wslPlace.user } } : pinned;
 }
 
+/** Throws when the create's line or supervised unit starts a custom agent
+ *  that is not allowed to start (customAgentLaunchCheck). */
+export function customAgentCreateRefusal(options: Pick<PtyCreateOptions, 'initialCommand' | 'exec'> | undefined): void {
+  for (const line of [options?.initialCommand, typeof options?.exec === 'string' ? options.exec : undefined]) {
+    const stem = launchLineStem(line);
+    if (!stem) continue;
+    const verdict = customAgentLaunchCheck(stem);
+    if (!verdict.ok) throw new Error(`PTY_CREATE: ${verdict.error}`);
+  }
+}
+
 async function stageCreate(options: PtyCreateOptions | undefined, botWorker: BotWorkerCreate | null, gateway?: WorkerGatewayLaunch, poolPinned = false, place?: LaunchPlace): Promise<{ options: PtyCreateOptions | undefined; launch: ReturnType<typeof guardedLaunchOf> & ReturnType<typeof launchOfCodex> & { conversation?: ReturnType<typeof launchedConversation> } }> {
+  // A custom agent starts only once the person allowed its exact definition
+  // (customAgentApprovals.ts). Every line a pane is created with comes here,
+  // whoever built it: a role binding, a fan-out row, a respawn or a relaunch.
+  customAgentCreateRefusal(options);
   // A person's pane opted into the worker fence (paneFence.ts). Never a bot
   // worker's, which has its own; the flag itself goes no further.
   const paneFenced = !botWorker && options?.workerFence === true;

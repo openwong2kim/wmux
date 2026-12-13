@@ -116,6 +116,8 @@ import { callerPaneRunsBypass, inheritWorkerMode, type FanoutWorkerModeSource } 
 import { workerLaunchFlags, type FanoutWorkerPermissionMode } from '../../../shared/workerLaunch';
 import { loadFanoutPresets } from '../../worktask/fanoutPresets';
 import { loadCustomAgents } from '../../worktask/customAgents';
+import { customAgentLaunchCheck } from '../../worktask/customAgentApprovals';
+import { findCustomAgent } from '../../../shared/customAgents';
 import { sanitizeFanoutOrigin, type FanoutOrigin } from '../../../shared/fanoutOrigin';
 import {
   approvedRoleBindings,
@@ -1954,6 +1956,14 @@ export function registerFanOutRpc(
     // A preset row may name one of the operator's custom agents: its label
     // shows the unattended flags the operator gave it.
     const customAgents = loadCustomAgents();
+    // A row naming one of the operator's custom agents runs only once the
+    // person allowed that agent; refused before anything is created (the
+    // pane create checks it again).
+    for (const c of agentChoices) {
+      if (!findCustomAgent(c.agent, customAgents)) continue;
+      const verdict = customAgentLaunchCheck(c.agent);
+      if (!verdict.ok) return deny('FAILED_PRECONDITION', verdict.error);
+    }
     const agentLabels = agentChoices.map((c) => describeFanoutAgentChoice(c, customAgents));
     const worktree = !(selection.kind === 'preset' && selection.preset.worktree === false);
     // §13 rule 3: a bot fans out only with the bot presets (every bot holds

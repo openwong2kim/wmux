@@ -1,0 +1,255 @@
+// ─── Custom agent approvals ──────────────────────────────────────────────────
+//
+// A custom agent (custom-agents.json) is a program the operator named, and the
+// file can be written by anything that can write the wmux folder, a pane's
+// agent included. So no custom agent launches until the person has approved
+// that exact definition in a native dialog main opens itself:
+// - the approval covers customAgentApprovalText (command, arguments, flags,
+//   extensions, platform); any change to them asks again;
+// - the dialog's answer is read here only; no IPC or pipe call carries a
+//   decision, and Settings can only ask for the dialog to be shown;
+// - approvals are kept as one file sealed with safeStorage (SecretCrypto),
+//   read at boot; a file that does not unseal is no approvals. With sealing
+//   unavailable they last for the session;
+// - a launch path never waits on the dialog: it is refused at once
+//   (`needs-approval`) and the dialog is opened beside it, once per definition;
+// - a stem that was ever listed (approved or not) and no longer is, is
+//   `removed`: refused, and never typed. The stems seen are kept with the
+//   approvals.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { launcherStem } from '../../shared/agentResume';
+import {
+  customAgentApprovalText,
+  customAgentLaunchLine,
+  customAgentStem,
+  findCustomAgent,
+  type CustomAgent,
+  type CustomAgentExtension,
+} from '../../shared/customAgents';
+import type { SecretCrypto } from '../factory/secretStore';
+import { loadCustomAgentsReport } from './customAgents';
+
+export const CUSTOM_AGENT_APPROVALS_FILE = 'custom-agent-approvals.sealed';
+
+/** What the dialog shows; its answer is true only for an explicit Allow. */
+export interface CustomAgentApprovalPrompt {
+  name: string;
+  /** The exact line a launch types first. */
+  line: string;
+  /** `<line> <picker>`, when the agent has a session picker. */
+  resumeLine?: string;
+  platform: string;
+}
+
+export interface CustomAgentApprovalDeps {
+  /** The wmux folder (the sealed file, and custom-agents.json). */
+  dir: string;
+  crypto: SecretCrypto;
+  /** Show the native dialog; resolves true only when the person allowed it. */
+  ask(prompt: CustomAgentApprovalPrompt): Promise<boolean>;
+  platform?: string;
+  log?(message: string): void;
+}
+
+export type CustomAgentLaunchVerdict =
+  | { ok: true; agent?: CustomAgent }
+  | { ok: false; reason: 'needs-approval' | 'removed'; name: string; error: string };
+
+export type CustomAgentApprovalState = 'approved' | 'needs-approval';
+
+const fingerprintOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+export class CustomAgentApprovals {
+  /** stem → the fingerprint approved for it. */
+  private approved = new Map<string, string>();
+  /** Every stem seen in the file, approved or not. */
+  private known = new Set<string>();
+  /** Fingerprints whose dialog is open. */
+  private asking = new Set<string>();
+  private readonly platform: string;
+
+  constructor(private readonly deps: CustomAgentApprovalDeps) {
+    this.platform = deps.platform ?? process.platform;
+  }
+
+  private get sealedPath(): string { return path.join(this.deps.dir, CUSTOM_AGENT_APPROVALS_FILE); }
+
+  /** Whether approvals outlive this session. */
+  persistent(): boolean {
+    return this.deps.crypto.state() === 'ok';
+  }
+
+  /** Read the sealed approvals once, at boot. Anything that does not unseal is none. */
+  loadAtBoot(): void {
+    let sealed: string;
+    try {
+      sealed = fs.readFileSync(this.sealedPath, 'utf8');
+    } catch {
+      return;
+    }
+    if (!this.persistent()) return;
+    try {
+      const raw = JSON.parse(this.deps.crypto.decrypt(Buffer.from(sealed, 'base64'))) as { version?: unknown; approved?: unknown; known?: unknown };
+      if (raw?.version !== 1 || !raw.approved || typeof raw.approved !== 'object' || Array.isArray(raw.approved)) throw new Error('shape');
+      for (const [stem, fp] of Object.entries(raw.approved as Record<string, unknown>)) {
+        if (typeof fp === 'string' && /^[0-9a-f]{64}$/.test(fp) && launcherStem(stem) === stem) this.approved.set(stem, fp);
+      }
+      if (Array.isArray(raw.known)) {
+        for (const stem of raw.known) if (typeof stem === 'string' && launcherStem(stem) === stem) this.known.add(stem);
+      }
+    } catch {
+      this.approved.clear();
+      this.known.clear();
+      this.deps.log?.('custom agents: the stored approvals did not unseal; every custom agent asks again');
+    }
+  }
+
+  private fingerprint(agent: CustomAgent, extension: CustomAgentExtension | undefined): string {
+    return fingerprintOf(customAgentApprovalText(agent, extension, this.platform));
+  }
+
+  state(agent: CustomAgent, extension?: CustomAgentExtension): CustomAgentApprovalState {
+    return this.approved.get(customAgentStem(agent)) === this.fingerprint(agent, extension) ? 'approved' : 'needs-approval';
+  }
+
+  /**
+   * Open the dialog for this definition, unless it is approved or its dialog
+   * is already open. Resolves with the state once the person answered (or at
+   * once). The only way an approval is made.
+   */
+  async request(agent: CustomAgent, extension?: CustomAgentExtension): Promise<CustomAgentApprovalState> {
+    const fp = this.fingerprint(agent, extension);
+    const stem = customAgentStem(agent);
+    if (this.approved.get(stem) === fp) return 'approved';
+    if (this.asking.has(fp)) return 'needs-approval';
+    this.asking.add(fp);
+    try {
+      const line = customAgentLaunchLine(agent);
+      const allowed = await this.deps.ask({
+        name: agent.name,
+        line,
+        ...(extension?.resume ? { resumeLine: `${line} ${extension.resume.picker}` } : {}),
+        platform: this.platform,
+      });
+      // The definition may have changed while the dialog was open: what was
+      // shown is what is approved, and only if it is still the one in force.
+      if (allowed !== true) return 'needs-approval';
+      this.approved.set(stem, fp);
+      this.store();
+      return 'approved';
+    } catch {
+      return 'needs-approval';
+    } finally {
+      this.asking.delete(fp);
+    }
+  }
+
+  private store(): void {
+    if (!this.persistent()) return;
+    try {
+      const text = JSON.stringify({ version: 1, approved: Object.fromEntries(this.approved), known: [...this.known] });
+      fs.writeFileSync(this.sealedPath, this.deps.crypto.encrypt(text).toString('base64'), { mode: 0o600 });
+    } catch (err) {
+      this.deps.log?.(`custom agents: the approval could not be stored (${String(err)}); it lasts for this session`);
+    }
+  }
+
+  /**
+   * Whether a launch of `stem` may go ahead now. Not a custom agent (and never
+   * one): ok with no agent. A listed, approved one: ok with it. A listed one
+   * not approved: refused, and its dialog is opened (not awaited). An approved
+   * stem no longer listed: refused as removed.
+   */
+  check(stem: string): CustomAgentLaunchVerdict {
+    const key = stem.toLowerCase();
+    const report = this.report();
+    const agent = findCustomAgent(key, report.agents);
+    if (!agent) {
+      if (!this.approved.has(key) && !this.known.has(key)) return { ok: true };
+      return { ok: false, reason: 'removed', name: key, error: `the custom agent "${key}" was removed; it is not started` };
+    }
+    const extension = report.extensions?.[customAgentStem(agent)];
+    if (this.state(agent, extension) === 'approved') return { ok: true, agent };
+    void this.request(agent, extension);
+    return {
+      ok: false,
+      reason: 'needs-approval',
+      name: agent.name,
+      error: `the custom agent "${agent.name}" has not been allowed to start; allow it in the dialog wmux opened, or in Settings › Roles & fan-out › Custom agents`,
+    };
+  }
+
+  /** The file's list, with every listed stem remembered as a custom agent's. */
+  private report(): ReturnType<typeof loadCustomAgentsReport> {
+    const report = loadCustomAgentsReport(this.deps.dir);
+    let added = false;
+    for (const a of report.agents) {
+      const stem = customAgentStem(a);
+      if (!this.known.has(stem)) { this.known.add(stem); added = true; }
+    }
+    if (added) this.store();
+    return report;
+  }
+
+  /** The stems in the file with their state, for Settings. */
+  states(): Record<string, CustomAgentApprovalState> {
+    const report = this.report();
+    return Object.fromEntries(report.agents.map((a) => [customAgentStem(a), this.state(a, report.extensions?.[customAgentStem(a)])]));
+  }
+
+  /** Settings' "Approve…": open the dialog for a listed stem. */
+  async requestByStem(stem: unknown): Promise<CustomAgentApprovalState | null> {
+    if (typeof stem !== 'string') return null;
+    const report = this.report();
+    const agent = findCustomAgent(stem.toLowerCase(), report.agents);
+    if (!agent) return null;
+    return this.request(agent, report.extensions?.[customAgentStem(agent)]);
+  }
+}
+
+let instance: CustomAgentApprovals | null = null;
+
+export function initCustomAgentApprovals(deps: CustomAgentApprovalDeps): CustomAgentApprovals {
+  instance = new CustomAgentApprovals(deps);
+  instance.loadAtBoot();
+  // The agents listed at boot are custom agents' stems from now on.
+  instance.states();
+  return instance;
+}
+
+/** Tests: replace or clear the instance. */
+export function setCustomAgentApprovalsForTest(next: CustomAgentApprovals | null): void {
+  instance = next;
+}
+
+/**
+ * The launch check every custom launch path calls. Before boot set it up (a
+ * CLI, a test), a custom agent is never started: the check fails closed.
+ */
+export function customAgentLaunchCheck(stem: string, dir?: string): CustomAgentLaunchVerdict {
+  if (instance) return instance.check(stem);
+  const agent = findCustomAgent(stem.toLowerCase(), loadCustomAgentsReport(dir).agents);
+  if (!agent) return { ok: true };
+  return { ok: false, reason: 'needs-approval', name: agent.name, error: `the custom agent "${agent.name}" has not been allowed to start` };
+}
+
+/** The approvals instance, when boot set it up. */
+export function customAgentApprovals(): CustomAgentApprovals | null {
+  return instance;
+}
+
+/**
+ * The launcher stem a pane line starts with, skipping leading `NAME=value`
+ * assignments, for the create-path check. Null for an empty line.
+ */
+export function launchLineStem(line: string | undefined): string | null {
+  if (!line) return null;
+  const words = line.trim().split(/\s+/);
+  const first = words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+  if (!first) return null;
+  // A quoted launcher is unquoted for the stem only.
+  return launcherStem(first.replace(/^["']|["']$/g, '')) || null;
+}

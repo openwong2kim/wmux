@@ -17,9 +17,11 @@ import type { CustomAgentUse } from './fanoutPresets';
 import {
   CUSTOM_AGENTS_FILE_MAX,
   customAgentStem,
+  normalizeCustomAgentExtensions,
   normalizeCustomAgentsReport,
   validateCustomAgents,
   type CustomAgent,
+  type CustomAgentExtension,
   type CustomAgentDropped,
   type CustomAgentIssue,
 } from '../../shared/customAgents';
@@ -28,7 +30,13 @@ export function getCustomAgentsPath(dir: string = getWmuxDir()): string {
   return path.join(dir, 'custom-agents.json');
 }
 
-type CustomAgentsReport = { agents: CustomAgent[]; dropped: CustomAgentDropped[]; unreadable?: true };
+type CustomAgentsReport = {
+  agents: CustomAgent[];
+  dropped: CustomAgentDropped[];
+  unreadable?: true;
+  /** Per-agent extensions by stem (the file's top-level `extensions`). */
+  extensions?: Record<string, CustomAgentExtension>;
+};
 
 /** The last read per file, keyed by its mtime and size: input.send consults
  *  the list on every line typed into a role-bound pane. */
@@ -56,8 +64,10 @@ export function loadCustomAgentsReport(dir?: string): CustomAgentsReport {
   let report: CustomAgentsReport;
   try {
     if (read.text === undefined) throw new Error('custom-agents.json is too large');
-    const raw = JSON.parse(read.text) as { agents?: unknown };
+    const raw = JSON.parse(read.text) as { agents?: unknown; extensions?: unknown };
     report = normalizeCustomAgentsReport(raw?.agents, { platform: process.platform });
+    const extensions = normalizeCustomAgentExtensions(raw?.extensions, report.agents);
+    if (Object.keys(extensions).length > 0) report.extensions = extensions;
   } catch {
     report = { agents: [], dropped: [], unreadable: true };
   }
@@ -135,11 +145,15 @@ export async function saveCustomAgents(
       // best-effort — the new list is still written
     }
   }
-  await atomicWriteJSON(p, { agents: v.agents });
+  // The extensions of the agents still listed are kept (the Settings list
+  // carries none of them).
+  const extensions = normalizeCustomAgentExtensions(loadCustomAgentsReport(dir).extensions ?? {}, v.agents);
+  const hasExtensions = Object.keys(extensions).length > 0;
+  await atomicWriteJSON(p, hasExtensions ? { agents: v.agents, extensions } : { agents: v.agents });
   // What was just written is what is in force, whatever the clock's resolution.
   try {
     const stat = fs.statSync(p);
-    cache.set(p, { mtimeMs: stat.mtimeMs, size: stat.size, report: { agents: v.agents, dropped: [] } });
+    cache.set(p, { mtimeMs: stat.mtimeMs, size: stat.size, report: { agents: v.agents, dropped: [], ...(hasExtensions ? { extensions } : {}) } });
   } catch {
     cache.delete(p);
   }
