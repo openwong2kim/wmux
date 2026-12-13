@@ -666,6 +666,7 @@ export const zh = {
   'approval.task': '任务：',
   'approval.emptyMessage': '<空消息>',
   'approval.fanoutAutoApproveHint': '你已开启 fan-out 审批 — 自动批准智能体启动请求不适用于它',
+  'approval.fanoutTaskAskHint': "此 fan-out 由任务发起且未设置同时运行上限，因此即使审批已关闭也会询问",
   'approval.taskAutoApproveHint': '自动批准智能体启动请求不适用于任务操作',
   'approval.autoDeny': '{sec} 秒后自动拒绝',
   'approval.deny': '拒绝',

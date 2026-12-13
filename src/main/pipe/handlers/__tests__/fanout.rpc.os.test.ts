@@ -118,6 +118,7 @@ interface Harness {
   preview: () => string;
   /** The `requireApproval` main sent with the last approval request. */
   requireApprovalSent: () => unknown;
+  taskAskSent: () => unknown;
   /** Drop a completed key from the service's result LRU — what the real
    *  FanOutService does once 1000 newer fan-outs have finished. */
   forgetResult: (callerKey: string) => void;
@@ -245,6 +246,7 @@ function setup(opts?: {
   let approvals = 0;
   let lastPreview = '';
   let lastRequireApproval: unknown;
+  let lastTaskAsk: unknown;
   let releaseApproval: ((v: unknown) => void) | null = null;
   const rendererCalls: string[] = [];
   const resolveOriginParams: Array<Record<string, unknown>> = [];
@@ -283,6 +285,7 @@ function setup(opts?: {
       approvals += 1;
       lastPreview = String((p as Record<string, unknown>)?.promptPreview ?? '');
       lastRequireApproval = (p as Record<string, unknown>)?.requireApproval;
+      lastTaskAsk = (p as Record<string, unknown>)?.taskAsk;
       if (approval === 'throw') throw new Error('renderer unavailable');
       // A prompt nobody has answered YET — the unattended case, and also the
       // handle a test uses to answer it late (approveHungPrompt).
@@ -385,6 +388,7 @@ function setup(opts?: {
     },
     preview: () => lastPreview,
     requireApprovalSent: () => lastRequireApproval,
+    taskAskSent: () => lastTaskAsk,
     forgetResult: (callerKey) => state.delete(`${ownerWs}::${callerKey}`),
     approveHungPrompt: () => releaseApproval?.({ approved: true, outcome: 'approved' }),
     rendererCalls: () => [...rendererCalls],
@@ -1689,6 +1693,8 @@ describe('task.fanout.start — nested fan-out lineage (only above depth 1)', ()
     await h.flush();
     expect(h.approvalCount()).toBe(1);
     expect(h.requireApprovalSent()).toBe(true);
+    // The prompt says it asks because a task started it, not because the switch is on.
+    expect(h.taskAskSent()).toBe(true);
     const booked = g.reservedTasks();
     expect(booked).toHaveLength(2);
     expect(booked.every((u) => u.root === 'ws-root')).toBe(true);
@@ -1708,6 +1714,7 @@ describe('task.fanout.start — nested fan-out lineage (only above depth 1)', ()
     expect(await asks.call(goodParams({ idempotencyKey: 'cap-on' }))).toMatchObject({ ok: true, status: 'accepted' });
     await asks.flush();
     expect(asks.requireApprovalSent()).toBe(true);
+    expect(asks.taskAskSent()).toBeUndefined();
   });
 
   it('an unanswered nested prompt times out to denied and frees its booking', async () => {

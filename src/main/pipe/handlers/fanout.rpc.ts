@@ -2287,7 +2287,8 @@ export function registerFanOutRpc(
     // worker mode was read above).
     // A task's own fan-out (its children two or more levels down) always asks
     // the owner while no app-wide live cap bounds it (#3021).
-    const requireApproval = (deps.requireApproval ?? loadFanoutRequireApproval)() || (nested !== null && guards.liveTaskCap() === null);
+    const switchOn = (deps.requireApproval ?? loadFanoutRequireApproval)();
+    const requireApproval = switchOn || (nested !== null && guards.liveTaskCap() === null);
     const req: FanOutRequest = {
       idempotencyKey: key,
       prompt: botWorkerPrompt ?? sharedPrompt,
@@ -2396,6 +2397,9 @@ export function registerFanOutRpc(
               // Main decides whether anyone is asked (see fanoutWorkerPolicy.ts);
               // the renderer only carries it out.
               requireApproval,
+              // Asked because a task started it with no live limit set, not
+              // because the owner turned approval on: the prompt says which.
+              ...(requireApproval && !switchOn ? { taskAsk: true } : {}),
               // The renderer expands role-bound custom agents from main's
               // snapshot, the same one every task then launches.
               customAgents,

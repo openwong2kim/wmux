@@ -904,6 +904,7 @@ export const pl = {
   'approval.task': 'zadanie:',
   'approval.emptyMessage': '<pusta wiadomość>',
   'approval.fanoutAutoApproveHint': 'włączono zatwierdzanie fan-out — automatyczne zatwierdzanie próśb agentów o uruchomienie tego nie obejmuje',
+  'approval.fanoutTaskAskHint': "tę operację fan-out uruchomiło zadanie, a limit aktywnych zadań nie jest ustawiony, więc pyta nawet przy wyłączonej zgodzie",
   'approval.taskAutoApproveHint': 'automatyczne zatwierdzanie próśb agentów o uruchomienie nie obejmuje działań na zadaniach',
   'approval.autoDeny': 'auto-odrzucenie za {sec}s',
   'approval.deny': 'Odrzuć',

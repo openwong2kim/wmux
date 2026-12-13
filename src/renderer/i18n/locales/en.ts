@@ -939,6 +939,7 @@ export const en = {
   'approval.task': 'task:',
   'approval.emptyMessage': '<empty message>',
   'approval.fanoutAutoApproveHint': "you turned on approval for fan-out — approving agents' start requests automatically does not cover it",
+  'approval.fanoutTaskAskHint': "a task started this fan-out and no live fan-out task limit is set, so it asks even with approval off",
   'approval.taskAutoApproveHint': "approving agents' start requests automatically does not cover task actions",
   'approval.autoDeny': 'auto-deny in {sec}s',
   'approval.deny': 'Deny',

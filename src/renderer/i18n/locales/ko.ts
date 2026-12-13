@@ -3465,6 +3465,7 @@ export const ko = {
   'settings.fanoutDepth': "fan-out 깊이",
   'settings.fanoutDepthDesc': "fan-out이 몇 단계까지 이어질 수 있는지입니다(1–3, 기본 1). 2나 3이면 fan-out 작업이 자기 작업을 시작할 수 있습니다. 그 작업은 부모의 체크아웃에서 갈라지고, 결과는 부모를 거쳐서만 저장소에 들어갑니다. 실행 중인 트리는 시작할 때의 깊이를 따르고, 나중에 낮춘 값이 있으면 그 값을 따릅니다. 다른 PC가 시작한 에이전트는 여기서 더 시작할 수 없습니다.",
   'settings.fanoutDepthResetNotice': "fan-out 깊이를 1로 되돌렸습니다(이전 값 {from}). 더 깊이 허용하려면 다시 올리세요.",
+  'approval.fanoutTaskAskHint': "작업이 시작한 fan-out이고 동시 실행 한도가 설정되지 않아, 승인 설정이 꺼져 있어도 확인합니다",
   'settings.fanoutTrustAgyFolders': 'agy fan-out 작업 폴더 자동 신뢰',
   'settings.workerFence': '이 워크스페이스의 봇 워커 울타리',
   'settings.workerFenceDesc': '기본 켜짐. 무인 봇 워커(Bypass·Auto 모드)는 작업 폴더와 자기 임시 폴더 안에만 쓰고, 지정된 자격 증명 파일을 읽지 못하며, 이 컴퓨터에 OS 샌드박스가 있으면 명령을 그 안에서 실행합니다. 끄면 이 워크스페이스에서 이후 시작하는 워커는 울타리 없이 실행되고, 그 창에 그렇게 표시됩니다. 울타리 안에서 시작한 워커는 계속 울타리 안에 있습니다.',
