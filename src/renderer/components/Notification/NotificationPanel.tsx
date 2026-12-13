@@ -584,7 +584,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
             {entry.ci.nudgesPaused && inboxLabels.resumeNudges && (
               <Button variant="ghost" size="sm" data-inbox-ci-resume title={inboxLabels.resumeNudgesHint} onClick={() => onCiAction(entry, 'resume')}>{inboxLabels.resumeNudges}</Button>
             )}
-            {entry.ci.nudgesPaused && inboxLabels.dismissCi && (
+            {(entry.ci.nudgesPaused || entry.ci.reportedBy !== undefined) && inboxLabels.dismissCi && (
               <Button variant="ghost" size="sm" data-inbox-ci-dismiss onClick={() => onCiAction(entry, 'dismiss')}>{inboxLabels.dismissCi}</Button>
             )}
           </div>
@@ -881,7 +881,8 @@ export default function NotificationPanel() {
         const checks = ci.failing.length > 0 ? ` · ${untrustedLine(ci.failing.join(', '))}` : '';
         const paused = ci.nudgesPaused ? ` · ${t('inbox.ci.paused', { count: ci.cycles ?? 0 })}` : '';
         out[e.key] = {
-          title: `${ws?.name ?? t('inbox.ci.pane')} · ${t('inbox.kind.ci')}`,
+          // A PR a task's report named, graded red by main: that task's title (its owner's or worker's words).
+          title: `${ws?.name ?? (ci.reportedBy ? untrustedLine(ci.reportedBy) : t('inbox.ci.pane'))} · ${t('inbox.kind.ci')}`,
           // The pause goes before the check names: the body is one clamped line.
           body: e.gone ? t('inbox.gone') : `#${ci.prNumber}${paused}${checks}`,
         };

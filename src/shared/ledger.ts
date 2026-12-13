@@ -136,7 +136,36 @@ export interface LedgerEntry {
    *  it forwards them (the signed-in gateway, main/connectors/workerGateway.ts).
    *  Written by main only; absent while no capped connection was called. */
   connectorCalls?: Record<string, LedgerConnectorCalls>;
+  /** The checks of each pull request the task's report named (its summary or
+   *  evidence), by PR URL, graded by main after the report was recorded
+   *  (main/metadata/prGradeHost.ts). Written by main only, never from a
+   *  worker's word; absent while none was graded. */
+  prGrades?: Record<string, LedgerPrGrade>;
 }
+
+/** How a PR's checks stood when main last read them:
+ *  - green / red: settled (required checks, or every check when none is required);
+ *  - pending: still running (read again until they settle, for up to 2 h);
+ *  - none: no check ran on the head within those 2 h;
+ *  - unsettled: still running after 2 h, or not watched (too many PRs at once);
+ *  - closed: merged or closed before its checks settled. */
+export type LedgerPrGradeValue = 'green' | 'red' | 'pending' | 'none' | 'unsettled' | 'closed';
+
+/** One PR's grade in a task (LedgerEntry.prGrades). */
+export interface LedgerPrGrade {
+  prNumber: number;
+  /** The head commit the checks were read on. */
+  headSha: string;
+  grade: LedgerPrGradeValue;
+  /** The failing check names (red only), at most LEDGER_PR_GRADE_FAILING_MAX. */
+  failing?: string[];
+  /** Epoch ms the grade was recorded (a pending grade: when it was first seen pending). */
+  at: number;
+}
+
+/** PRs graded per task, and failing names kept per grade. */
+export const LEDGER_PR_GRADES_MAX = 5;
+export const LEDGER_PR_GRADE_FAILING_MAX = 10;
 
 /** One capped connection's calls in a task (LedgerEntry.connectorCalls). */
 export interface LedgerConnectorCalls {

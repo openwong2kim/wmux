@@ -6,7 +6,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import BotsWorkerTree, { connectorCallsLabel, treeRowLabel } from '../BotsWorkerTree';
+import BotsWorkerTree, { connectorCallsLabel, prGradesLabel, treeRowLabel } from '../BotsWorkerTree';
+import { PR_GRADE_PENDING_STALE_MS } from '../../../../shared/botTask';
 import type { BotTreeRow } from '../botsModel';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,5 +76,28 @@ describe('BotsWorkerTree connector calls', () => {
     expect(connectorCallsLabel([{ name: 'image-gen', calls: 12, limit: 20 }], en)).toBe('image-gen: 12/20 calls');
     expect(connectorCallsLabel([{ name: 'image-gen', calls: 20, limit: 20, reached: true }], en)).toBe('image-gen: limit reached (20 calls)');
     expect(connectorCallsLabel(undefined, en)).toBeNull();
+  });
+});
+
+describe('BotsWorkerTree reported PR checks', () => {
+  it('shows main\'s grade of each reported PR as one muted line, with the failing names', () => {
+    const now = Date.now();
+    const el = mount([
+      { ...row('t1'), prGrades: [{ prNumber: 42, grade: 'red', failing: ['lint', 'unit'], at: now }, { prNumber: 43, grade: 'green', at: now }] },
+      { ...row('t2'), prGrades: [{ prNumber: 44, grade: 'none', at: now }] },
+      row('t3'),
+    ]);
+    const line = (id: string) => el.querySelector(`[data-bots-worker="${id}"] [data-bots-task-pr-grades]`);
+    expect(line('t1')?.textContent).toBe('botsPage.task.prGrade.redNamed(42,lint, unit) · botsPage.task.prGrade.green(43)');
+    expect(line('t1')?.getAttribute('data-bots-task-pr-grades')).toBe('red green');
+    expect(line('t2')?.textContent).toBe('botsPage.task.prGrade.none(44)');
+    expect(line('t3')).toBeNull();
+  });
+
+  it('a pending grade past the watch (wmux quit while it watched) reads as unsettled', () => {
+    const t0 = 1_000_000;
+    expect(prGradesLabel([{ prNumber: 1, grade: 'pending', at: t0 }], t0 + 60_000, t)).toBe('botsPage.task.prGrade.pending(1)');
+    expect(prGradesLabel([{ prNumber: 1, grade: 'pending', at: t0 }], t0 + PR_GRADE_PENDING_STALE_MS + 1, t)).toBe('botsPage.task.prGrade.unsettled(1)');
+    expect(prGradesLabel(undefined, t0, t)).toBeNull();
   });
 });

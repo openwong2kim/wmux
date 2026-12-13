@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   TaskLedger,
   copyConnectorCalls,
+  copyPrGrades,
   getTaskLedgerPath,
   truncateTail,
   truncateHead,
@@ -452,6 +453,70 @@ describe('TaskLedger — transition matrix', () => {
     expect(copyConnectorCalls({ notion: { calls: 2, limit: 5 } })).toBeNull();
     expect(copyConnectorCalls({ 'con-0000000a': { calls: 2, limit: 5 } })).toBeNull();
     expect(copyConnectorCalls({ notion: { calls: 2, limit: 5 }, 'con-0000000a': { name: 'notion', calls: 2, limit: 5 } })).toEqual({ 'con-0000000a': { name: 'notion', calls: 2, limit: 5 } });
+  });
+
+  it('keeps a PR grade main records, without a rev bump or transition, writes only a change, and keeps it across a reload and a later move', async () => {
+    const a = open();
+    await seed(a);
+    const seen = vi.fn();
+    a.onTransition(seen);
+    const url = 'https://github.com/acme/app/pull/42';
+    const sha = 'a'.repeat(40);
+    const rev = a.get('wtask-1')!.rev;
+    const first = await a.recordPrGrade('wtask-1', url, { prNumber: 42, headSha: sha, grade: 'pending', at: 5 });
+    expect(first).toEqual({ entry: expect.objectContaining({ prGrades: { [url]: { prNumber: 42, headSha: sha, grade: 'pending', at: 5 } } }), changed: true });
+    // The same grade again keeps the first time it was seen, and says nothing changed.
+    const again = await a.recordPrGrade('wtask-1', url, { prNumber: 42, headSha: sha, grade: 'pending', at: 9 });
+    expect(again?.changed).toBe(false);
+    expect(again?.entry.prGrades?.[url].at).toBe(5);
+    await a.recordPrGrade('wtask-1', url, { prNumber: 42, headSha: sha, grade: 'red', failing: ['lint', 'unit'], at: 7 });
+    expect(await a.recordPrGrade('wtask-1', 'https://github.com/acme/app/pull/42/files', { prNumber: 42, headSha: sha, grade: 'green', at: 7 })).toBeNull();
+    expect(await a.recordPrGrade('wtask-1', url, { prNumber: 42, headSha: sha, grade: 'gold' as never, at: 7 })).toBeNull();
+    expect(await a.recordPrGrade('wtask-missing', url, { prNumber: 42, headSha: sha, grade: 'green', at: 7 })).toBeNull();
+    expect(a.get('wtask-1')?.rev).toBe(rev);
+    expect(seen).not.toHaveBeenCalled();
+    await a.update({ id: 'wtask-1', status: 'review_requested', actor: SYSTEM, expectedRev: rev });
+    const reloaded = open().get('wtask-1');
+    expect(reloaded?.status).toBe('review_requested');
+    expect(reloaded?.prGrades).toEqual({ [url]: { prNumber: 42, headSha: sha, grade: 'red', failing: ['lint', 'unit'], at: 7 } });
+  });
+
+  it('a PR grade passes the ledger\'s secret redactor before it is kept', async () => {
+    const a = open({ redact: <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('sk-live-123', '[redacted]')) as T });
+    await seed(a);
+    const url = 'https://github.com/acme/app/pull/7';
+    await a.recordPrGrade('wtask-1', url, { prNumber: 7, headSha: 'a'.repeat(40), grade: 'red', failing: ['deploy sk-live-123'], at: 1 });
+    expect(open().get('wtask-1')?.prGrades?.[url].failing).toEqual(['deploy [redacted]']);
+  });
+
+  it('a transition says what its own write supplied: the summary as stored, whether it was cut, and the evidence', async () => {
+    const a = open();
+    await seed(a);
+    const seen: LedgerTransition[] = [];
+    a.onTransition((t) => seen.push(t));
+    await a.update({ id: 'wtask-1', status: 'input_required', actor: SYSTEM, expectedRev: 1, summary: 'first https://github.com/a/b/pull/1' });
+    await a.update({ id: 'wtask-1', status: 'working', actor: SYSTEM, expectedRev: 2 });
+    await a.update({ id: 'wtask-1', status: 'review_requested', actor: SYSTEM, expectedRev: 3, summary: 'x'.repeat(LEDGER_SUMMARY_MAX_BYTES + 10) });
+    expect(seen[0].report).toEqual({ summary: 'first https://github.com/a/b/pull/1' });
+    // No summary given: the row keeps the earlier one, the report has none.
+    expect(seen[1].summary).toBe('first https://github.com/a/b/pull/1');
+    expect(seen[1].report).toEqual({});
+    expect(seen[2].report?.summaryCut).toBe(true);
+  });
+
+  it('keeps at most five PR grades a row, and drops an unreadable one on load', async () => {
+    const a = open();
+    await seed(a);
+    const sha = 'b'.repeat(40);
+    for (let n = 1; n <= 5; n++) {
+      expect(await a.recordPrGrade('wtask-1', `https://github.com/acme/app/pull/${n}`, { prNumber: n, headSha: sha, grade: 'green', at: n })).not.toBeNull();
+    }
+    expect(await a.recordPrGrade('wtask-1', 'https://github.com/acme/app/pull/6', { prNumber: 6, headSha: sha, grade: 'green', at: 6 })).toBeNull();
+    expect(copyPrGrades({ 'https://github.com/acme/app/pull/1': { prNumber: 1, headSha: 'nope', grade: 'green', at: 1 } })).toBeNull();
+    expect(copyPrGrades({ 'not a url': { prNumber: 1, headSha: sha, grade: 'green', at: 1 } })).toBeNull();
+    // Failing names are kept on a red grade only.
+    expect(copyPrGrades({ 'https://github.com/acme/app/pull/1': { prNumber: 1, headSha: sha, grade: 'green', failing: ['x'], at: 1 } }))
+      .toEqual({ 'https://github.com/acme/app/pull/1': { prNumber: 1, headSha: sha, grade: 'green', at: 1 } });
   });
 
   it('a dispatch keeps the base commit main created the branch from, a full commit id only, across a reload', async () => {

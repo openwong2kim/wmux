@@ -24,6 +24,10 @@ import { dispatchNotification } from '../../notification/dispatchNotification';
 import type { PrCiEmit } from '../../metadata/PrCiRouter';
 import { getWmuxDir } from '../../../daemon/config';
 import path from 'node:path';
+import os from 'node:os';
+import { BOT_EVENT } from '../../../shared/bot';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { startPrGrading } from '../../metadata/prGradeHost';
 import { ghPrReviewService } from '../../github/GhPrReviewService';
 import { prUrlParts } from '../../../shared/prDragRef';
 import { isMainWindowSender } from '../mainWindowSender';
@@ -51,6 +55,8 @@ let notifyPrCiTodos: () => void = () => undefined;
 // (#1904). Fed every reading, so green, merged or closed resets a count
 // whichever pane or tick saw it. Null until registered.
 let prFixCycles: PrFixCycles | null = null;
+/** Stops grading reported PRs (prGradeHost); null while not started. */
+let stopPrGrading: (() => void) | null = null;
 
 /** "Show pull request status" changed: the Inbox lists the to-dos again
  *  (none while it is off). */
@@ -539,6 +545,24 @@ export function registerMetadataHandlers(
     Date.now,
     fixCycles,
   );
+  // Done means green: the PRs a task's report names are graded after it.
+  const todos = prCiTodos;
+  stopPrGrading?.();
+  stopPrGrading = startPrGrading({
+    onTransition: (fn) => getTaskLedger().onTransition(fn),
+    recordPrGrade: (id, url, grade) => getTaskLedger().recordPrGrade(id, url, grade),
+    // The owner/repo come from the URL; gh only needs a folder to run in.
+    laneFacts: (key, n) => ghPrReviewService.laneFacts(os.homedir(), key, n),
+    enabled: prStatusEnabled,
+    red: (pr) => { if (prCiTodos === todos) todos.noteGraded(pr); },
+    notRed: (url) => { if (prCiTodos === todos) todos.dismissGraded(url); },
+    rows: () => getTaskLedger().list({}),
+    botTaskChanged: () => {
+      const win = getWindow();
+      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed' });
+    },
+    log: (message) => console.warn(message),
+  });
   ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
   ipcMain.handle(IPC.PR_CI_TODOS_LIST, wrapHandler(IPC.PR_CI_TODOS_LIST, async (event) => {
     if (!isMainWindowSender(event, getWindow())) return [];
@@ -560,7 +584,8 @@ export function registerMetadataHandlers(
   ipcMain.removeHandler(IPC.PR_CI_TODO_DISMISS);
   ipcMain.handle(IPC.PR_CI_TODO_DISMISS, wrapHandler(IPC.PR_CI_TODO_DISMISS, async (event, url: unknown) => {
     if (!isMainWindowSender(event, getWindow()) || typeof url !== 'string') return false;
-    return fixCycles.dismiss(url);
+    const graded = todos.dismissGraded(url);
+    return fixCycles.dismiss(url) || graded;
   }));
   // Slice 2: new review comments on a pane's PR → `pr.review`. Rides the
   // GhPrService caches (30 s list TTL + updatedAt-keyed detail), throttled
@@ -720,6 +745,8 @@ export function registerMetadataHandlers(
     ipcMain.removeHandler(IPC.PR_CI_TODO_DISMISS);
     prFixCycles?.flush();
     prFixCycles = null;
+    stopPrGrading?.();
+    stopPrGrading = null;
     prCiTodos = null;
     notifyPrCiTodos = () => undefined;
   };
