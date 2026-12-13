@@ -5742,7 +5742,7 @@ closing a pull request without merging, or a release; the request shows as an
   revoked. No input grant is needed: the view carries no bot-written text.
 - **Decide** (`POST …/decision`): the operator token, or a paired device whose
   input grant is on **and was set explicitly** — the rule of
-  [Phone git write actions](#phone-git-write-actions-push-pr-create-merge-not-served-yet).
+  [Phone git write actions](#phone-git-write-actions-push-pr-create-merge).
   A device paired before grants existed reads as allowed for typing but is
   refused here until the desktop sets its grant (the Remote page, under
   Phones: Allow typing). A server
@@ -7684,8 +7684,10 @@ cannot pick a model or effort.
 Every request names a session (`/api/sessions/<id>/…`), except the project
 list, whose rows hand you one. The daemon derives the repository from that
 session's trusted `spawnCwd`, exactly as `/git` and `/git/pr` do. **The phone
-never sends a path, a ref or a refspec to these routes.** Push and PR creation
-are not in v1.
+never sends a path, a ref or a refspec to these routes.** Push, PR creation
+and merge are not in v1: they are the separate
+[Phone git write actions](#phone-git-write-actions-push-pr-create-merge),
+served only when the host runs `wmux web --allow-git-write`.
 
 **Where it runs.** In the daemon, with no desktop round trip. The inputs are
 daemon state (live sessions and their `spawnCwd`), the daemon already runs
@@ -8043,14 +8045,24 @@ characters; anything else is dropped.
   through the Surface model, not `POST /api/sessions`; `accountId` does not
   apply to remote panes.
 
-## Phone git write actions: push, PR create, merge (not served yet)
+## Phone git write actions: push, PR create, merge
 
-> **Status.** The contract, gate, confirm tokens, receipts and identity are in
-> place (`src/shared/phoneGitWrite.ts`, `src/daemon/web/phoneGitWrite*.ts`),
-> and `wmux web --allow-git-write --git-write-login <login>` arms them.
-> The actions themselves land separately. Until an action is served its
-> routes answer `501 {error:"not-implemented"}` and its `/api/config` key is
-> omitted, so a phone that follows the keys never calls them.
+> **Status: served, off by default.** All three actions are served: the
+> contract, gate, confirm tokens, receipts and identity (#1979;
+> `src/shared/phoneGitWrite.ts`, `src/daemon/web/phoneGitWrite*.ts`),
+> `pr.create` and `pr.merge` (#1985; `src/daemon/web/phoneGitPr.ts`) and
+> `push` (#1986; `src/daemon/web/phoneGitPush.ts`).
+>
+> **They work only on a host started with `wmux web --allow-git-write`**,
+> with a GitHub login for the writes (`--git-write-login <login>`, kept
+> across re-runs once given). That flag is the only switch: no desktop
+> setting turns it on, so on a host started without it (the default, and
+> every phone pairing done from the desktop) the `gitPush`, `gitPrCreate` and
+> `gitPrMerge` keys are absent and every route answers 403
+> `git-write-disabled`. The app should then say that merging, pushing and
+> opening a PR from the phone need the host started with that flag, not offer
+> the buttons. A daemon older than an action answers its routes with
+> `501 {error:"not-implemented"}` and omits its key.
 
 This adds three actions: `push`, `pr.create` and `pr.merge`. The daemon
 derives the repository, the refs and the remote from the session's trusted
