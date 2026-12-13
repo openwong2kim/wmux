@@ -46,6 +46,15 @@ describe('panesNeedingYou', () => {
     ]);
   });
 
+  it('orders by when the pane stopped working, not by later terminal output', () => {
+    const out = panesNeedingYou(
+      [pane('a', { agentStatus: 'awaiting_input' }), pane('b', { agentStatus: 'awaiting_input' })],
+      // a waited first; it printed after b started waiting.
+      { surfaceActivityAt: { a: 100, b: 200 }, surfaceOutputAt: { a: 900 } } as Parameters<typeof panesNeedingYou>[1],
+    );
+    expect(ids(out)).toEqual(['a', 'b']);
+  });
+
   it('leaves out running, idle and remote panes', () => {
     const out = ids(panesNeedingYou(panes, ctx));
     expect(out).not.toContain('busy');
@@ -79,6 +88,22 @@ describe('pickNextNeedingYou', () => {
     expect(id(pickNextNeedingYou([entry('p', 0, 10)], 'f2', { tier: 2, stamp: 30, ptyId: 'f2' }))).toBe('p');
   });
 
+  it('goes on to a pane with the same wait, and between panes with no stamp', () => {
+    const tied = panesNeedingYou(
+      [pane('f2', { agentStatus: 'complete' }), pane('p', { agentStatus: 'awaiting_input' }), pane('f1', { agentStatus: 'complete' })],
+      { surfaceActivityAt: { p: 10, f1: 20, f2: 20 } },
+    );
+    expect(ids(tied)).toEqual(['p', 'f1', 'f2']);
+    const afterF1 = tied.filter((e) => e.pane.ptyId !== 'f1');
+    expect(id(pickNextNeedingYou(afterF1, 'f1', { tier: 2, stamp: 20, ptyId: 'f1' }))).toBe('f2');
+    const unstamped = panesNeedingYou(
+      [pane('u2', { agentStatus: 'complete' }), pane('u1', { agentStatus: 'complete' })],
+      {},
+    );
+    expect(ids(unstamped)).toEqual(['u1', 'u2']);
+    expect(id(pickNextNeedingYou(unstamped.slice(1), 'u1', { tier: 2, stamp: 0, ptyId: 'u1' }))).toBe('u2');
+  });
+
   it('ignores a stale cursor once the user has moved to another pane', () => {
     expect(id(pickNextNeedingYou(list, 'elsewhere', { tier: 1, stamp: 20, ptyId: 'gone' }))).toBe('a');
   });
@@ -96,7 +121,7 @@ describe('goToNextPaneNeedingYou', () => {
     const focus = vi.fn(() => true);
     vi.doMock('../../index', () => ({ useStore: { getState: () => ({ pushToast }) } }));
     vi.doMock('../nextNeedingYou', () => ({ selectNextPaneNeedingYou: () => null }));
-    vi.doMock('../../../hooks/useNotificationListener', () => ({ focusPaneByPtyId: focus }));
+    vi.doMock('../../../hooks/useNotificationListener', () => ({ focusNotificationTarget: focus }));
     const { goToNextPaneNeedingYou } = await import('../../../utils/goToNextPaneNeedingYou');
     expect(goToNextPaneNeedingYou(0)).toBe(false);
     expect(pushToast).toHaveBeenCalledWith({ message: 'Nothing needs you right now', level: 'info' });
@@ -108,10 +133,11 @@ describe('goToNextPaneNeedingYou', () => {
     const setFleetViewVisible = vi.fn();
     vi.doMock('../../index', () => ({ useStore: { getState: () => ({ pushToast: vi.fn(), fleetViewVisible: true, setFleetViewVisible }) } }));
     vi.doMock('../nextNeedingYou', () => ({ selectNextPaneNeedingYou: () => ({ pane: pane('front', { attentionPtyId: 'back' }), tier: 0, stamp: 1 }) }));
-    vi.doMock('../../../hooks/useNotificationListener', () => ({ focusPaneByPtyId: focus }));
+    vi.doMock('../../../hooks/useNotificationListener', () => ({ focusNotificationTarget: focus }));
     const { goToNextPaneNeedingYou } = await import('../../../utils/goToNextPaneNeedingYou');
     expect(goToNextPaneNeedingYou(0)).toBe(true);
-    expect(focus).toHaveBeenCalledWith(expect.any(Function), 'back');
+    // Onto Workspaces even from the Bots page, so the next press reads this pane.
+    expect(focus).toHaveBeenCalledWith(expect.any(Function), { ptyId: 'back' }, { reveal: true });
     // Fleet closes, as its own row jump does.
     expect(setFleetViewVisible).toHaveBeenCalledWith(false);
   });

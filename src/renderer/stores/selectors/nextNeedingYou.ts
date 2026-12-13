@@ -3,7 +3,6 @@ import type { Workspace } from '../../../shared/types';
 import {
   fleetAttentionClass,
   fleetTargetPtyId,
-  newestPaneStamp,
   selectFleetBoard,
   type FleetBoardState,
   type FleetGroupContext,
@@ -15,7 +14,9 @@ export interface NeedingYouEntry {
   pane: FleetPane;
   /** 0 prompt, 1 blocked or waiting, 2 unread turn end. */
   tier: number;
-  /** Newest activity stamp; 0 when none is known. */
+  /** When the pane stopped working: its last hook activity or turn start,
+   *  not its terminal output (a waiting pane can still print); 0 when none
+   *  is known. */
   stamp: number;
 }
 
@@ -33,7 +34,7 @@ export interface NeedingYouEntry {
  */
 export function panesNeedingYou(
   panes: readonly FleetPane[],
-  ctx: Pick<FleetGroupContext, 'surfacePendingQuestion' | 'surfaceActivityAt' | 'surfaceOutputAt' | 'surfaceTurnOpenAt'>,
+  ctx: Pick<FleetGroupContext, 'surfacePendingQuestion' | 'surfaceActivityAt' | 'surfaceTurnOpenAt'>,
 ): NeedingYouEntry[] {
   const ranked: NeedingYouEntry[] = [];
   for (const pane of panes) {
@@ -47,21 +48,40 @@ export function panesNeedingYou(
     else if (cls === 'needsYou' || cls === 'error') tier = 1;
     else if (cls === 'finished') tier = 2;
     else continue;
-    ranked.push({ pane, tier, stamp: newestPaneStamp(target, ctx) });
+    ranked.push({ pane, tier, stamp: waitStamp(target, ctx) });
   }
   ranked.sort(compareEntries);
   return ranked;
 }
 
-// A pane with no stamp has no known wait: it goes after the dated ones.
-const waitOrder = (stamp: number) => (stamp > 0 ? stamp : Number.POSITIVE_INFINITY);
-
-function compareEntries(a: Pick<NeedingYouEntry, 'tier' | 'stamp'>, b: Pick<NeedingYouEntry, 'tier' | 'stamp'>): number {
-  return a.tier - b.tier || waitOrder(a.stamp) - waitOrder(b.stamp);
+/** The newest hook activity or turn start of a pty; 0 when there is none. */
+function waitStamp(ptyId: string, ctx: Pick<FleetGroupContext, 'surfaceActivityAt' | 'surfaceTurnOpenAt'>): number {
+  let newest = 0;
+  for (const stamp of [ctx.surfaceActivityAt?.[ptyId], ctx.surfaceTurnOpenAt?.[ptyId]]) {
+    if (typeof stamp === 'number' && Number.isFinite(stamp) && stamp > newest) newest = stamp;
+  }
+  return newest;
 }
 
+type SortKey = Pick<NeedingYouEntry, 'tier' | 'stamp'> & { ptyId: string };
+
+/** Tier, then the longest wait (a pane with no stamp after the dated ones),
+ *  then the pty id, so equal stamps still have one order. */
+function compareKeys(a: SortKey, b: SortKey): number {
+  if (a.tier !== b.tier) return a.tier - b.tier;
+  if (a.stamp !== b.stamp) {
+    if (a.stamp === 0) return 1;
+    if (b.stamp === 0) return -1;
+    return a.stamp - b.stamp;
+  }
+  return a.ptyId < b.ptyId ? -1 : a.ptyId > b.ptyId ? 1 : 0;
+}
+
+const keyOf = (e: NeedingYouEntry): SortKey => ({ tier: e.tier, stamp: e.stamp, ptyId: fleetTargetPtyId(e.pane) });
+const compareEntries = (a: NeedingYouEntry, b: NeedingYouEntry): number => compareKeys(keyOf(a), keyOf(b));
+
 /** Where the last jump landed, so the next press goes on from there. */
-export type NeedingYouCursor = Pick<NeedingYouEntry, 'tier' | 'stamp'> & { ptyId: string };
+export type NeedingYouCursor = SortKey;
 
 const entryPty = (e: NeedingYouEntry) => fleetTargetPtyId(e.pane);
 
@@ -85,7 +105,7 @@ export function pickNextNeedingYou(
     if (at >= 0) return list[(at + 1) % list.length];
   }
   if (cursor && cursor.ptyId === focusedPtyId) {
-    const after = list.find((e) => compareEntries(e, cursor) > 0);
+    const after = list.find((e) => compareKeys(keyOf(e), cursor) > 0);
     return after ?? list[0];
   }
   return list[0];
