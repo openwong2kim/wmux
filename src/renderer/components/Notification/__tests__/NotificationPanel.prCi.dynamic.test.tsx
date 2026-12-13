@@ -32,6 +32,8 @@ let changed: (() => void) | null;
 const openExternal = vi.fn(async () => undefined);
 const metadata = {
   prCiTodos: vi.fn(async () => todos),
+  prCiTodoResume: vi.fn(async () => true),
+  prCiTodoDismiss: vi.fn(async () => true),
   onPrCiTodosChanged: vi.fn((cb: () => void) => { changed = cb; return () => { changed = null; }; }),
 };
 const factory = {
@@ -48,6 +50,8 @@ beforeEach(async () => {
   todos = [todo()];
   changed = null;
   openExternal.mockClear();
+  metadata.prCiTodoResume.mockClear();
+  metadata.prCiTodoDismiss.mockClear();
   vi.stubGlobal('electronAPI', { factory, metadata, shell: { openExternal }, rooms: { onEvent: () => () => undefined } });
   useStore.setState((s) => {
     s.locale = 'en';
@@ -96,5 +100,35 @@ describe('a failing required check in the Inbox', () => {
     await act(async () => { changed?.(); });
     await settle();
     expect(item()).toBeNull();
+  });
+
+  describe('past the fix-cycle cap', () => {
+    const showPaused = async (over: Partial<PrCiTodo> = {}) => {
+      todos = [todo({ cycles: 3, nudgesPaused: true, ...over })];
+      await act(async () => { changed?.(); });
+      await settle();
+    };
+
+    it('says the agent is no longer nudged, and offers Resume nudges and Dismiss', async () => {
+      await showPaused();
+      expect(item()?.textContent).toContain('#7 · test (macos), lint · Red on 3 pushes in a row · the agent is no longer nudged');
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-resume]')?.click(); });
+      expect(metadata.prCiTodoResume).toHaveBeenCalledWith(URL_A);
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-ci-dismiss]')?.click(); });
+      expect(metadata.prCiTodoDismiss).toHaveBeenCalledWith(URL_A);
+    });
+
+    it('with no pane showing the PR: no Go to pane, and opening the row opens the pull request', async () => {
+      await showPaused({ ptyId: '', failing: [] });
+      expect(item()?.querySelector('[data-inbox-ci-pane]')).toBeNull();
+      expect(item()?.textContent).toContain('#7 · Red on 3 pushes in a row');
+      act(() => { item()?.querySelector<HTMLElement>('[data-inbox-row]')?.click(); });
+      expect(openExternal).toHaveBeenCalledWith(URL_A);
+    });
+
+    it('a to-do under the cap has neither button', () => {
+      expect(item()?.querySelector('[data-inbox-ci-resume]')).toBeNull();
+      expect(item()?.querySelector('[data-inbox-ci-dismiss]')).toBeNull();
+    });
   });
 });

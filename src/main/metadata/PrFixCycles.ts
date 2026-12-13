@@ -115,6 +115,8 @@ function readEntry(raw: unknown): Entry | null {
 export class PrFixCycles {
   private prs = new Map<string, Entry>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A change not written yet. */
+  private dirty = false;
   private readonly now: () => number;
 
   constructor(private readonly opts: PrFixCyclesOptions) {
@@ -176,16 +178,17 @@ export class PrFixCycles {
     if (entry.paused) this.opts.changed?.();
   }
 
-  /** The PR's cycle count and whether its nudges are paused, if it is counted. */
+  /** The PR's cycle count and whether its nudges are paused, if it is counted.
+   *  With the cap at 0 nothing is paused: every red head is nudged again. */
   state(url: string): { cycles: number; paused: boolean } | undefined {
     if (!this.opts.enabled()) return undefined;
     const entry = this.prs.get(url);
-    return entry ? { cycles: entry.cycles, paused: entry.paused } : undefined;
+    return entry ? { cycles: entry.cycles, paused: entry.paused && this.capOn() } : undefined;
   }
 
   /** The PRs whose nudges are paused, oldest pause first. */
   paused(): PausedPr[] {
-    if (!this.opts.enabled()) return [];
+    if (!this.opts.enabled() || !this.capOn()) return [];
     const out: PausedPr[] = [];
     for (const [url, e] of this.prs) {
       if (!e.paused) continue;
@@ -216,7 +219,8 @@ export class PrFixCycles {
   flush(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    if (!this.opts.file) return;
+    if (!this.opts.file || !this.dirty) return;
+    this.dirty = false;
     const prs: Record<string, Entry> = {};
     for (const [url, e] of this.prs) prs[url] = e;
     const body: FileShape = { version: 1, prs };
@@ -227,7 +231,12 @@ export class PrFixCycles {
     }
   }
 
+  private capOn(): boolean {
+    return clampPrFixCycleCap(this.opts.cap()) > 0;
+  }
+
   private save(): void {
+    this.dirty = true;
     if (!this.opts.file || this.saveTimer) return;
     this.saveTimer = setTimeout(() => this.flush(), SAVE_DEBOUNCE_MS);
     this.saveTimer.unref?.();

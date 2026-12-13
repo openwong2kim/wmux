@@ -519,8 +519,9 @@ export function registerMetadataHandlers(
           const cycles = fixCycles.state(x.url)?.cycles ?? prFixCycleCap();
           dispatchNotification(getWindow(), x.ptyId, {
             title: `PR #${x.prNumber} is still failing`,
-            body: `Red on ${cycles} pushes in a row. The agent is no longer nudged about it; it is in your Inbox.`,
+            body: `Red on ${cycles} pushes in a row. wmux no longer tells the agent about it; it is in your Inbox.`,
             type: 'warning',
+            category: 'system',
             workspaceId: x.workspaceId,
           });
         },

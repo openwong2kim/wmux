@@ -88,6 +88,26 @@ describe('PrFixCycles', () => {
     expect(cycles.state(URL)?.cycles).toBe(1);
   });
 
+  it('a cap turned to 0 after a pause un-pauses the PR: it is nudged and no longer listed as paused', () => {
+    const { cycles, setCap } = make({ cap: 1 });
+    expect(cycles.decide(URL, 7, 'a').verdict).toBe('escalate');
+    setCap(0);
+    expect(cycles.paused()).toEqual([]);
+    expect(cycles.state(URL)).toEqual({ cycles: 1, paused: false });
+    expect(cycles.decide(URL, 7, 'b').verdict).toBe('nudge');
+  });
+
+  it('writes the file only when something changed', () => {
+    const write = vi.fn();
+    const cycles = new PrFixCycles({ file: '/nonexistent/pr-fix-cycles.json', cap: () => 3, enabled: () => true, write });
+    cycles.flush();
+    expect(write).not.toHaveBeenCalled();
+    cycles.decide(URL, 7, 'a');
+    cycles.flush();
+    cycles.flush();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it('a head of no known commit is nudged and not counted; a cap of 0 counts nothing', () => {
     const { cycles, setCap } = make({ cap: 1 });
     expect(cycles.decide(URL, 7, undefined)).toEqual({ verdict: 'nudge', fresh: true });
