@@ -12,7 +12,7 @@ import {
   normalizeCustomAgentExtensions,
   normalizeCustomAgentsReport,
 } from '../customAgents';
-import { AGENT_IDENTITIES, AGENT_SLUG_SET, isAgentSlug } from '../agentIdentity';
+import { AGENT_IDENTITIES, AGENT_SLUG_SET, agentRow, isAgentSlug } from '../agentIdentity';
 
 const CONTROLS = ['\x15', '\x03', '\x1b', '\x1b[201~', '\r', '\n', '\x00', '\x7f'];
 
@@ -51,7 +51,7 @@ describe('paths', () => {
     expect(r.ok && customAgentStem(r.agent)).toBe('tern');
   });
 
-  it('a POSIX path on Windows (as a WSL pane would run it) is refused, with its drive asked for', () => {
+  it('on Windows, a POSIX path is refused and its drive asked for (WSL panes are not covered here)', () => {
     expect(normalizeCustomAgent({ name: 'Tern', command: '/usr/local/bin/tern' }, { platform: 'win32' })).toMatchObject({ ok: false, code: 'command-posix-path' });
   });
 });
@@ -99,5 +99,8 @@ describe('custom agents never become registry slugs', () => {
   it('the slug set is the registry', () => {
     expect(AGENT_SLUG_SET.size).toBe(AGENT_IDENTITIES.length);
     expect(isAgentSlug('tern')).toBe(false);
+    // What remote spawn, the phone's spawn and a restore record look an agent
+    // up by: a custom agent's stem finds no row, so each refuses it.
+    expect(agentRow('tern')).toBeUndefined();
   });
 });

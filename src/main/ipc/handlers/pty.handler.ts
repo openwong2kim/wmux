@@ -392,11 +392,19 @@ function withPoolAccount(options: PtyCreateOptions | undefined, daemon: boolean,
 /** Throws when the create's line or supervised unit starts a custom agent
  *  that is not allowed to start (customAgentLaunchCheck). */
 export function customAgentCreateRefusal(options: Pick<PtyCreateOptions, 'initialCommand' | 'exec'> | undefined): void {
-  for (const line of [options?.initialCommand, typeof options?.exec === 'string' ? options.exec : undefined]) {
-    const stem = launchLineStem(line);
-    if (!stem) continue;
-    const verdict = customAgentLaunchCheck(stem);
+  const line = options?.initialCommand;
+  const lineStem = launchLineStem(line);
+  if (lineStem) {
+    const verdict = customAgentLaunchCheck(lineStem, { line });
     if (!verdict.ok) throw new Error(`PTY_CREATE: ${verdict.error}`);
+  }
+  // A supervised unit is restarted by the daemon on its own, with no check
+  // here: a custom agent starts only as a typed line.
+  const unitStem = launchLineStem(typeof options?.exec === 'string' ? options.exec : undefined);
+  if (unitStem) {
+    const verdict = customAgentLaunchCheck(unitStem);
+    if (!verdict.ok) throw new Error(`PTY_CREATE: ${verdict.error}`);
+    if (verdict.agent) throw new Error(`PTY_CREATE: the custom agent "${verdict.agent.name}" starts as a typed line, not as a supervised unit`);
   }
 }
 

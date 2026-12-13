@@ -467,12 +467,11 @@ describe('input.send and the custom agent approval gate', () => {
     customGate.allowed = new Set();
   });
 
-  it('refuses a line that starts a custom agent not allowed yet, and writes nothing', async () => {
+  it('a line a caller types itself is its own: only what wmux would launch is gated', async () => {
     const { router, writes } = scriptedPane();
     const res = await send(router, { text: 'tern chat', submit: true });
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toMatch(/has not been allowed to start.*Nothing was sent/);
-    expect(writes).toEqual([]);
+    if (!res.ok) throw new Error(res.error);
+    expect(writes.join('')).toContain('tern chat');
   });
 
   it('refuses a role-bound launch that would start one, and writes nothing', async () => {
@@ -483,12 +482,13 @@ describe('input.send and the custom agent approval gate', () => {
     expect(writes).toEqual([]);
   });
 
-  it('sends once the agent is allowed, and leaves other lines alone', async () => {
+  it('sends a role-bound launch once the agent is allowed, and leaves other lines alone', async () => {
     customGate.allowed.add('tern');
-    const { router, writes } = scriptedPane();
-    const res = await send(router, { text: 'tern chat', submit: true });
+    customGate.agents = [{ name: 'Tern', command: 'tern', modelFlag: '--model' } as { name: string; command: string }];
+    const { router, writes } = scriptedPane({ binding: { agent: 'tern', model: 'm1' } as RoleBinding });
+    const res = await send(router, { text: 'tern', submit: true });
     if (!res.ok) throw new Error(res.error);
-    expect(writes.join('')).toContain('tern chat');
+    expect(writes.join('')).toContain('tern --model m1');
     customGate.allowed.clear();
     const other = scriptedPane();
     const plain = await send(other.router, { text: 'fix the parser', submit: true });

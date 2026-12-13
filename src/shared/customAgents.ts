@@ -567,6 +567,8 @@ export function customAgentApprovalText(
     agent.promptFlag ?? '',
     agent.modelFlag ?? '',
     agent.unattendedFlags ?? '',
+    // What the process tracker knows it by: which panes it labels.
+    [...customAgentProcessNames(agent)].sort(),
     extension?.titleSpinner === true,
     extension?.resume?.picker ?? '',
     extension?.showInPickers === true,

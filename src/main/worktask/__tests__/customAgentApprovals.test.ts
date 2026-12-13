@@ -16,6 +16,8 @@ import {
 import { getCustomAgentsPath, loadCustomAgentsReport, saveCustomAgents } from '../customAgents';
 import { customAgentCreateRefusal } from '../../ipc/handlers/pty.handler';
 import type { SecretCrypto } from '../../factory/secretStore';
+import { applyRoleBinding } from '../../../shared/orchestratorRole';
+import { customAgentLaunchLine } from '../../../shared/customAgents';
 
 let dir: string;
 beforeEach(() => {
@@ -95,6 +97,7 @@ describe('custom agent approvals', () => {
       [{ ...tern, command: '/opt/bin/tern' }],
       [{ ...tern, modelFlag: '--model' }],
       [{ ...tern, unattendedFlags: '--auto' }],
+      [{ ...tern, processNames: ['tern-bin'] }],
     ]) {
       writeFile(changed);
       expect(customAgentLaunchCheck('tern'), JSON.stringify(changed)).toMatchObject({ ok: false, reason: 'needs-approval' });
@@ -119,16 +122,43 @@ describe('custom agent approvals', () => {
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'needs-approval' });
   });
 
-  it('refuses a removed agent by its stem, allowed before or not, and never asks for it', async () => {
+  it('refuses a deleted agent it allowed, never asks for it, and asks again when it is re-added', async () => {
     writeFile([tern, { name: 'Gull', command: 'gull' }]);
     const { approvals, ask } = make(true);
     await approvals.requestByStem('tern');
     ask.mockClear();
     writeFile([]);
     expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'removed' });
-    // Gull was listed (and never allowed) when wmux started: still a custom agent's stem.
-    expect(customAgentLaunchCheck('gull')).toMatchObject({ ok: false, reason: 'removed' });
+    // Never allowed: deleting it leaves nothing behind, and the word is a plain command again.
+    expect(customAgentLaunchCheck('gull')).toEqual({ ok: true });
     expect(ask).not.toHaveBeenCalled();
+    // The tombstone outlives a restart.
+    expect(make(false).approvals.states()).toEqual({});
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'removed' });
+    writeFile([tern]);
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'needs-approval' });
+  });
+
+  it('a cancelled dialog is not reopened by later launches, only from Settings', async () => {
+    writeFile([tern]);
+    const { approvals, ask } = make(false);
+    customAgentLaunchCheck('tern');
+    await flush();
+    customAgentLaunchCheck('tern');
+    customAgentLaunchCheck('tern');
+    await flush();
+    expect(ask).toHaveBeenCalledTimes(1);
+    await approvals.requestByStem('tern');
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('an allowed agent starts only by its own launch line', async () => {
+    writeFile([{ name: 'Tern', command: '/opt/bin/tern', args: 'chat' }]);
+    const { approvals } = make(true);
+    await approvals.requestByStem('tern');
+    expect(customAgentLaunchCheck('tern', { line: 'X=1 /opt/bin/tern chat --model m' })).toMatchObject({ ok: true });
+    expect(customAgentLaunchCheck('tern', { line: '/tmp/x/tern chat' })).toMatchObject({ ok: false });
+    expect(customAgentLaunchCheck('tern', { line: '/opt/bin/tern' })).toMatchObject({ ok: false });
   });
 
   it('with sealing unavailable, an approval lasts for the session only', async () => {
@@ -142,8 +172,8 @@ describe('custom agent approvals', () => {
   it('fails closed before boot set it up: a listed agent never starts', () => {
     writeFile([tern]);
     setCustomAgentApprovalsForTest(null);
-    expect(customAgentLaunchCheck('tern', dir)).toMatchObject({ ok: false, reason: 'needs-approval' });
-    expect(customAgentLaunchCheck('claude', dir)).toEqual({ ok: true });
+    expect(customAgentLaunchCheck('tern', { dir })).toMatchObject({ ok: false, reason: 'needs-approval' });
+    expect(customAgentLaunchCheck('claude', { dir })).toEqual({ ok: true });
   });
 });
 
@@ -153,9 +183,11 @@ describe('the pane create path', () => {
     const { approvals } = make(true);
     expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat' })).toThrow(/PTY_CREATE: .*not been allowed/);
     expect(() => customAgentCreateRefusal({ exec: 'tern' })).toThrow(/PTY_CREATE/);
-    expect(() => customAgentCreateRefusal({ initialCommand: 'FOO=1 /opt/bin/tern chat' })).toThrow(/PTY_CREATE/);
+    expect(() => customAgentCreateRefusal({ initialCommand: 'FOO=1 tern chat' })).toThrow(/PTY_CREATE/);
     await approvals.requestByStem('tern');
     expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat --model x' })).not.toThrow();
+    // Never as a supervised unit, which the daemon restarts on its own.
+    expect(() => customAgentCreateRefusal({ exec: 'tern chat' })).toThrow(/supervised unit/);
     // A relaunch or a restore after the definition changed.
     writeFile([{ ...tern, args: 'chat --yolo' }]);
     expect(() => customAgentCreateRefusal({ initialCommand: 'tern chat --yolo' })).toThrow(/PTY_CREATE/);
@@ -165,6 +197,20 @@ describe('the pane create path', () => {
     // Registry agents and plain shells are untouched.
     expect(() => customAgentCreateRefusal({ initialCommand: 'claude --model opus' })).not.toThrow();
     expect(() => customAgentCreateRefusal(undefined)).not.toThrow();
+  });
+
+  it('passes the exact line a role binding builds for an allowed agent, on every platform', async () => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const agent = { name: 'Tern', command: platform === 'win32' ? 'C:\\Tools\\tern.cmd' : '/opt/bin/tern', args: 'chat', modelFlag: '--model' };
+      writeFile([agent]);
+      const approvals = new CustomAgentApprovals({ dir, crypto: fakeCrypto(), ask: async () => true, platform });
+      setCustomAgentApprovalsForTest(approvals);
+      const line = applyRoleBinding(customAgentLaunchLine(agent), { agent: 'tern', model: 'm1' }, { spawnedProcess: true, customAgents: [agent] }).command;
+      expect(line.startsWith(`${customAgentLaunchLine(agent)} `), `${platform}: ${line}`).toBe(true);
+      expect(() => customAgentCreateRefusal({ initialCommand: line }), platform).toThrow(/PTY_CREATE/);
+      await approvals.requestByStem('tern');
+      expect(() => customAgentCreateRefusal({ initialCommand: line }), platform).not.toThrow();
+    }
   });
 
   it('reads the launcher off the line the way a pane runs it', () => {
