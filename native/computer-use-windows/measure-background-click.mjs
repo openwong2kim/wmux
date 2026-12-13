@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Measures index clicks on a covered Chromium window (Chrome, Edge) on a real
-// Windows desktop, the way main sends them: `foreground: 'refuse'` first and,
+// Measures index clicks (left, right, double and triple) on a covered
+// Chromium window (Chrome, Edge) on a real Windows desktop, the way main sends them: `foreground: 'refuse'` first and,
 // only when that answers needs_foreground, again with `allow` (main's
 // foreground lease). For each click it records what the page saw and what
 // the user would have felt:
@@ -11,6 +11,8 @@
 //   front taken the browser had the foreground at any moment after the click
 //   front back  the covering window had the foreground again 900 ms later
 //   cursor      the cursor moved at all after the click
+//   popup       a new window of the browser, other than the page's, showed
+//               above the cover (its menu)
 //
 // The covering window is tools/CoverWatch: it takes the front before each
 // click and samples the foreground window and the cursor every millisecond.
@@ -58,36 +60,55 @@ const BROWSERS = {
   edge: ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'],
 };
 
-// What is clicked, by the name its UIA element shows, and the counter the
-// page keeps for it in its title ("wmux a=0 b=0 c=0 d=0 e=0 s=0"). wmuxEpsilon
-// sits under an overlay (wmuxShield, counter s) that takes a real click at its
+// What is clicked, by the name its UIA element shows, how, and the counter
+// the page keeps for it in its title ("wmux a=0 b=0 ..."). wmuxEpsilon sits
+// under an overlay (wmuxShield, counter s) that takes a real click at its
 // point: a click there that the page gives the overlay counts as wrong.
+// wmuxZeta handles its context menu (as an Electron app with its own menu
+// does); wmuxIota does not, so the browser shows its own menu, which the
+// trial then tries to close. A menu left open takes the next clicks, so
+// wmuxIota runs last, after both covers. wmuxTheta counts only a click whose
+// detail is 3.
+const LEFT = { button: 'left', clickCount: 1 };
 const ELEMENTS = [
-  { key: 'a', name: 'wmuxAlpha', kind: 'button' },
-  { key: 'b', name: 'wmuxBeta', kind: 'link' },
-  { key: 'c', name: 'wmuxGamma', kind: 'div with onclick' },
-  { key: 'd', name: 'wmuxDelta', kind: 'check box' },
-  { key: 'e', name: 'wmuxEpsilon', kind: 'button under an overlay', wrong: 's' },
+  { key: 'a', name: 'wmuxAlpha', kind: 'button', click: LEFT },
+  { key: 'b', name: 'wmuxBeta', kind: 'link', click: LEFT },
+  { key: 'c', name: 'wmuxGamma', kind: 'div with onclick', click: LEFT },
+  { key: 'd', name: 'wmuxDelta', kind: 'check box', click: LEFT },
+  { key: 'e', name: 'wmuxEpsilon', kind: 'button under an overlay', wrong: 's', click: LEFT },
+  { key: 'f', name: 'wmuxZeta', kind: 'right click, page menu', click: { button: 'right', clickCount: 1 } },
+  { key: 'g', name: 'wmuxEta', kind: 'double click', click: { button: 'left', clickCount: 2 } },
+  { key: 't', name: 'wmuxTheta', kind: 'triple click', click: { button: 'left', clickCount: 3 } },
+  { key: 'i', name: 'wmuxIota', kind: 'right click, browser menu', click: { button: 'right', clickCount: 1 }, closeMenu: true },
 ];
 
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>wmux a=0 b=0 c=0 d=0 e=0 s=0</title>
-<style>body{margin:24px;font:16px sans-serif} .row{margin:0 0 18px} button,a,.div,label{display:inline-block;width:220px;height:44px;line-height:44px;text-align:center}
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>wmux a=0 b=0 c=0 d=0 e=0 s=0 f=0 g=0 t=0 i=0</title>
+<style>body{margin:16px;font:16px sans-serif;user-select:none} .row{margin:0 0 10px} button,a,.div,label{display:inline-block;width:220px;height:40px;line-height:40px;text-align:center}
 .div{background:#ddd;cursor:pointer} a{background:#eef}
-.over{position:relative} .shield{position:absolute;left:0;top:0;width:220px;height:44px;background:rgba(200,60,60,.35)}</style></head><body>
+.over{position:relative} .shield{position:absolute;left:0;top:0;width:220px;height:40px;background:rgba(200,60,60,.35)}</style></head><body>
 <div class="row"><button id="a">wmuxAlpha</button></div>
 <div class="row"><a id="b" href="#">wmuxBeta</a></div>
 <div class="row"><div class="div" id="c">wmuxGamma</div></div>
 <div class="row"><label><input type="checkbox" id="d">wmuxDelta</label></div>
 <div class="row over"><button id="e">wmuxEpsilon</button><div class="shield" id="s" role="button" aria-label="wmuxShield"></div></div>
+<div class="row"><div class="div" id="f">wmuxZeta</div></div>
+<div class="row"><div class="div" id="g">wmuxEta</div></div>
+<div class="row"><div class="div" id="t">wmuxTheta</div></div>
+<div class="row"><div class="div" id="i">wmuxIota</div></div>
 <script>
-const n = { a: 0, b: 0, c: 0, d: 0, e: 0, s: 0 };
+const n = { a: 0, b: 0, c: 0, d: 0, e: 0, s: 0, f: 0, g: 0, t: 0, i: 0 };
 const show = () => { document.title = 'wmux ' + Object.keys(n).map((k) => k + '=' + n[k]).join(' '); };
-document.getElementById('a').addEventListener('click', () => { n.a++; show(); });
-document.getElementById('b').addEventListener('click', (e) => { e.preventDefault(); n.b++; show(); });
-document.getElementById('c').addEventListener('click', () => { n.c++; show(); });
-document.getElementById('d').addEventListener('change', () => { n.d++; show(); });
-document.getElementById('e').addEventListener('click', () => { n.e++; show(); });
-document.getElementById('s').addEventListener('click', () => { n.s++; show(); });
+const on = (id, type, f) => document.getElementById(id).addEventListener(type, (e) => { if (f(e) !== false) { n[id]++; show(); } });
+on('a', 'click', () => {});
+on('b', 'click', (e) => { e.preventDefault(); });
+on('c', 'click', () => {});
+on('d', 'change', () => {});
+on('e', 'click', () => {});
+on('s', 'click', () => {});
+on('f', 'contextmenu', (e) => { e.preventDefault(); });
+on('g', 'dblclick', () => {});
+on('t', 'click', (e) => e.detail === 3);
+on('i', 'contextmenu', () => {});
 </script></body></html>`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -243,6 +264,9 @@ async function title(pid, windowId) {
   return r.ok ? (r.result.windows.find((x) => x.id === windowId)?.title ?? '') : '';
 }
 
+// "above <ms> <hex>:<pid> ..." -> ["<hex>:<pid>", ...]
+const aboveOf = (line) => (line ? line.split(' ').slice(2) : []);
+
 const counter = (text, key) => Number((new RegExp(`\\b${key}=(\\d+)`).exec(text) ?? [])[1] ?? NaN);
 
 async function snapshot(pid, windowId) {
@@ -266,7 +290,7 @@ async function snapshot(pid, windowId) {
 
 const rows = [];
 
-async function measure(browser, pid, win, coverName) {
+async function measure(browser, pid, win, coverName, elements) {
   const target = { pid: win.pid, windowId: win.id };
   const b = win.bounds;
   // partial: the page's left part, where the elements are, with a strip of the
@@ -279,8 +303,9 @@ async function measure(browser, pid, win, coverName) {
   await cover('front');
   await sleep(1500); // Chromium's occlusion tracking settles
   let snap = null;
-  for (const el of ELEMENTS) {
-    const row = { browser, cover: coverName, element: el.kind, trials: 0, landed: 0, wrong: 0, realInput: 0, frontTaken: 0, frontBack: 0, cursorMoved: 0, paths: {} };
+  const pageHex = Number(win.id).toString(16);
+  for (const el of elements) {
+    const row = { browser, cover: coverName, element: el.kind, trials: 0, landed: 0, wrong: 0, realInput: 0, frontTaken: 0, frontBack: 0, cursorMoved: 0, popup: 0, paths: {} };
     for (let t = 0; t < trials; t++) {
       const front = await cover('front');
       if (front !== 'front') {
@@ -295,15 +320,26 @@ async function measure(browser, pid, win, coverName) {
       if (!snap) {
         snap = await snapshot(win.pid, win.id);
         if (!snap) { row.paths['no snapshot'] = (row.paths['no snapshot'] ?? 0) + 1; row.trials++; continue; }
-        // getAppState reads the page; the front stays the cover's.
-        await cover('front');
+        // getAppState reads the page; the front stays the cover's. The trial
+        // counts only from the cover in front, as above.
+        const again = await cover('front');
         await sleep(100);
+        if (again !== 'front') {
+          row.paths['cover not in front; skipped'] = (row.paths['cover not in front; skipped'] ?? 0) + 1;
+          console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: cover not in front after the snapshot (${again}); skipped`);
+          continue;
+        }
       }
       const titleBefore = await title(win.pid, win.id);
       const before = counter(titleBefore, el.key);
       const wrongBefore = el.wrong ? counter(titleBefore, el.wrong) : 0;
       const mark = coverLines().length;
-      const params = { snapshotId: snap.snapshotId, target, index: snap.index[el.key].index, button: 'left', clickCount: 1, modifiers: [] };
+      // The foreground and the windows above the cover as they stood at the
+      // mark: the baseline the events after it change.
+      const lastBefore = (prefix) => coverLines().slice(0, mark).filter((l) => l.startsWith(prefix)).pop();
+      const fgAtMark = lastBefore('fg ')?.split(' ') ?? ['fg', '0', coverHwnd, '0'];
+      const aboveAtMark = new Set(aboveOf(lastBefore('above ')));
+      const params = { snapshotId: snap.snapshotId, target, index: snap.index[el.key].index, ...el.click, modifiers: [] };
       let r = await call('click', { ...params, foreground: 'refuse' });
       let path;
       let real = false;
@@ -325,8 +361,12 @@ async function measure(browser, pid, win, coverName) {
       const wrong = el.wrong ? counter(titleAfter, el.wrong) > wrongBefore : false;
       const events = coverLines().slice(mark);
       const fg = events.filter((l) => l.startsWith('fg '));
-      const frontTaken = fg.some((l) => Number(l.split(' ')[3]) === win.pid) || (fg.length > 0 && !fg.every((l) => l.split(' ')[2] === coverHwnd));
-      const lastFg = fg.length ? fg[fg.length - 1].split(' ')[2] : coverHwnd;
+      const seenFg = [fgAtMark, ...fg.map((l) => l.split(' '))];
+      const frontTaken = seenFg.some((f) => Number(f[3]) === win.pid || f[2] !== coverHwnd);
+      const lastFg = seenFg[seenFg.length - 1][2];
+      // A window of the browser that showed above the cover (its menu).
+      const popupOf = (l) => aboveOf(l).filter((w) => !aboveAtMark.has(w) && Number(w.split(':')[1]) === win.pid && w.split(':')[0] !== pageHex);
+      const popup = events.filter((l) => l.startsWith('above ')).some((l) => popupOf(l).length > 0);
       row.trials++;
       if (after > before) row.landed++;
       if (wrong) row.wrong++;
@@ -334,8 +374,25 @@ async function measure(browser, pid, win, coverName) {
       if (frontTaken) row.frontTaken++;
       if (lastFg === coverHwnd) row.frontBack++;
       if (events.some((l) => l.startsWith('cur '))) row.cursorMoved++;
+      if (popup) row.popup++;
       row.paths[path] = (row.paths[path] ?? 0) + 1;
-      console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: ${path}; landed ${after > before}; wrong ${wrong}; front taken ${frontTaken}; cover front before: ${front}`);
+      console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: ${path}; landed ${after > before}; wrong ${wrong}; front taken ${frontTaken}; popup ${popup}`);
+      if (el.closeMenu) {
+        // Close the browser's own menu: Escape posted to its other windows
+        // and WM_CANCELMODE to the page's, then Escape to whatever has the
+        // front. Whether one is still up is logged for the next trial.
+        await cover('dismiss', win.pid, pageHex);
+        await cover('esc');
+        await sleep(400);
+        const still = coverLines().filter((l) => l.startsWith('above ')).pop();
+        // Not popupOf: a menu left over from the trial before is in this
+        // trial's baseline, and it must still count as open here.
+        const left = aboveOf(still).filter((w) => Number(w.split(':')[1]) === win.pid && w.split(':')[0] !== pageHex);
+        if (left.length) {
+          row.paths['menu still open after the trial'] = (row.paths['menu still open after the trial'] ?? 0) + 1;
+          console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: menu still open (${left.join(' ')})`);
+        }
+      }
     }
     row.line = snap?.index[el.key]?.line;
     rows.push(row);
@@ -359,7 +416,8 @@ for (const browser of browsers) {
     console.error(`[measure] ${browser}: no page window; skipped`);
     continue;
   }
-  for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName);
+  for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName, ELEMENTS.filter((el) => !el.closeMenu));
+  for (const coverName of ['partial', 'full']) await measure(browser, pid, win, coverName, ELEMENTS.filter((el) => el.closeMenu));
   for (const p of new Set([pid, win.pid])) {
     try { process.kill(p); } catch { /* gone */ }
   }
@@ -371,9 +429,9 @@ await sleep(500);
 
 const fmt = (n, d) => `${n}/${d}`;
 const table = [
-  '| Browser | Cover | Element | Landed | Wrong element | Real input | Front taken | Front back | Cursor moved | Paths |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-  ...rows.map((r) => `| ${r.browser} | ${r.cover} | ${r.element} | ${fmt(r.landed, r.trials)} | ${fmt(r.wrong, r.trials)} | ${fmt(r.realInput, r.trials)} | ${fmt(r.frontTaken, r.trials)} | ${fmt(r.frontBack, r.trials)} | ${fmt(r.cursorMoved, r.trials)} | ${Object.entries(r.paths).map(([k, v]) => `${v}× ${k}`).join('<br>')} |`),
+  '| Browser | Cover | Element | Landed | Wrong element | Real input | Front taken | Front back | Cursor moved | Popup | Paths |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ...rows.map((r) => `| ${r.browser} | ${r.cover} | ${r.element} | ${fmt(r.landed, r.trials)} | ${fmt(r.wrong, r.trials)} | ${fmt(r.realInput, r.trials)} | ${fmt(r.frontTaken, r.trials)} | ${fmt(r.frontBack, r.trials)} | ${fmt(r.cursorMoved, r.trials)} | ${fmt(r.popup, r.trials)} | ${Object.entries(r.paths).map(([k, v]) => `${v}× ${k}`).join('<br>')} |`),
 ];
 console.log(table.join('\n'));
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ rows }, null, 2));

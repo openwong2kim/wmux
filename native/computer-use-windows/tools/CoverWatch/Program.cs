@@ -7,6 +7,9 @@
 //   hwnd <hex>                 this window's handle, once
 //   fg <ms> <hex> <pid>        every foreground window change (sampled each ms)
 //   cur <ms> <x> <y>           every cursor position change (sampled each ms)
+//   above <ms> <hex>:<pid> ... every change of the visible top-level windows
+//                              above this one in z-order (sampled each ms):
+//                              a menu or popup that shows over the cover
 //   ack <seq> <detail>         a command was applied
 //
 // Commands come from <commandPath>, rewritten whole by the caller as
@@ -16,6 +19,11 @@
 //   front                      take the foreground: an injected no-op key
 //                              (VK 0xB9, as UIA does) and SetForegroundWindow
 //   park <x> <y>               SetCursorPos
+//   esc                        an injected Escape press, to whatever has the
+//                              front (closes a menu that a click opened)
+//   dismiss <pid> <hex>        Escape posted to every other visible top-level
+//                              window of <pid> (a menu), and WM_CANCELMODE to
+//                              the window <hex> (the page)
 //   quit
 //
 // The process is DPI aware (PerMonitorV2), so all units are physical pixels,
@@ -35,6 +43,11 @@ internal static unsafe class Program
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(nint value);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] private static extern uint SendInput(uint n, INPUT* inputs, int size);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint cmd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, uint msg, nuint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, nint lParam);
+    private delegate bool EnumProc(nint hwnd, nint lParam);
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
 
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
@@ -82,7 +95,7 @@ internal static unsafe class Program
         form.Shown += (_, _) =>
         {
             Log($"hwnd {form.Handle:x}");
-            new Thread(() => Sample()) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+            new Thread(() => Sample(form.Handle)) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
             var timer = new System.Windows.Forms.Timer { Interval = 10 };
             long seen = 0;
             timer.Tick += (_, _) =>
@@ -129,13 +142,41 @@ internal static unsafe class Program
             case "park":
                 SetCursorPos(Arg(2), Arg(3));
                 return "parked";
+            case "dismiss":
+            {
+                uint pid = uint.Parse(parts[2]);
+                nint page = (nint)long.Parse(parts[3], System.Globalization.NumberStyles.HexNumber);
+                int n = 0;
+                EnumWindows((w, _) =>
+                {
+                    GetWindowThreadProcessId(w, out var wpid);
+                    if (wpid == pid && w != page && IsWindowVisible(w))
+                    {
+                        PostMessage(w, 0x0100 /* WM_KEYDOWN */, 0x1B, 0x00010001);
+                        PostMessage(w, 0x0101 /* WM_KEYUP */, 0x1B, unchecked((nint)0xC0010001));
+                        n++;
+                    }
+                    return true;
+                }, 0);
+                PostMessage(page, 0x001F /* WM_CANCELMODE */, 0, 0);
+                return $"dismissed {n}";
+            }
+            case "esc":
+            {
+                var keys = stackalloc INPUT[2];
+                keys[0] = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = 0x1B } };
+                keys[1] = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = 0x1B, dwFlags = 2 } };
+                SendInput(2, keys, sizeof(INPUT));
+                return "escaped";
+            }
             default:
                 return "bye";
         }
     }
 
-    private static void Sample()
+    private static void Sample(nint self)
     {
+        string lastAbove = "";
         nint lastFg = -1;
         int lastX = int.MinValue, lastY = int.MinValue;
         while (true)
@@ -152,6 +193,20 @@ internal static unsafe class Program
                 lastX = p.X;
                 lastY = p.Y;
                 Log($"cur {Clock.ElapsedMilliseconds} {p.X} {p.Y}");
+            }
+            var above = new StringBuilder();
+            int n = 0;
+            for (nint w = GetWindow(self, 3 /* GW_HWNDPREV */); w != 0 && n < 64; w = GetWindow(w, 3), n++)
+            {
+                if (!IsWindowVisible(w)) continue;
+                GetWindowThreadProcessId(w, out var wpid);
+                above.Append(' ').Append(w.ToString("x")).Append(':').Append(wpid);
+            }
+            var aboveText = above.ToString();
+            if (aboveText != lastAbove)
+            {
+                lastAbove = aboveText;
+                Log($"above {Clock.ElapsedMilliseconds}{aboveText}");
             }
             Thread.Sleep(1);
         }

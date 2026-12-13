@@ -4,9 +4,11 @@
 // window state, posts the messages and reads the effect back.
 //
 // The order is fixed:
-//   1. What the action asks for (ActionRefusal): a chord, a horizontal wheel, another
-//      button, a multi-click, text that moves focus. Decided before any
-//      window state is read, so these go straight to real input.
+//   1. What the action asks for (ActionRefusal): a chord, a horizontal wheel, the
+//      middle button, modifiers, a right multi-click, text that moves focus.
+//      Decided before any window state is read, so these go straight to
+//      real input. A right click and a double or triple left click are
+//      posted only to a Chromium or Electron window (Plan).
 //   2. The target's state and the window that would receive (Plan).
 //   3. Post: the click (or the wheel), then (for `type` with a field) confirm that the field
 //      took focus and still covers the clicked point before any key is
@@ -214,12 +216,16 @@ public static class Background
     public const uint WmMouseMove = 0x0200;
     public const uint WmLButtonDown = 0x0201;
     public const uint WmLButtonUp = 0x0202;
+    public const uint WmLButtonDblClk = 0x0203;
+    public const uint WmRButtonDown = 0x0204;
+    public const uint WmRButtonUp = 0x0205;
     public const uint WmKeyDown = 0x0100;
     public const uint WmKeyUp = 0x0101;
     public const uint WmChar = 0x0102;
     public const uint WmCancelMode = 0x001F;
     public const uint WmMouseWheel = 0x020A;
     public const nuint MkLButton = 0x0001;
+    public const nuint MkRButton = 0x0002;
     /// <summary>One wheel notch (WHEEL_DELTA).</summary>
     public const int WheelDelta = 120;
 
@@ -329,9 +335,11 @@ public static class Background
 
     /// <summary>
     /// What the action asks for that is never posted, whatever the target:
-    /// messages carry no keyboard state (modifiers, chords), only a single
-    /// left click and the vertical wheel were measured, and text that can
-    /// move focus needs the per-chunk check of real input.
+    /// messages carry no keyboard state (modifiers, chords), the middle
+    /// button, a right double click and a horizontal wheel were not measured,
+    /// and text that can move focus needs the per-chunk check of real input.
+    /// A right click and a double or triple left click pass here, and Plan
+    /// posts them only to a Chromium or Electron window (ClickNeedsChromium).
     /// </summary>
     public static BackgroundRefusal ActionRefusal(BackgroundRequest r)
     {
@@ -340,9 +348,9 @@ public static class Background
             case InputAction.Scroll when r.Horizontal:
                 return BackgroundRefusal.Scroll;
             case InputAction.Click:
-                if (r.Button != 0) return BackgroundRefusal.Button;
+                if (r.Button is not (0 or 1)) return BackgroundRefusal.Button;
                 if (r.Modifiers > 0) return BackgroundRefusal.Modifiers;
-                if (r.ClickCount != 1) return BackgroundRefusal.MultiClick;
+                if (r.ClickCount is < 1 or > 3 || (r.Button == 1 && r.ClickCount != 1)) return BackgroundRefusal.MultiClick;
                 return BackgroundRefusal.None;
             case InputAction.Hotkey when r.Modifiers > 0:
                 return BackgroundRefusal.Chord;
@@ -351,6 +359,20 @@ public static class Background
             default:
                 return BackgroundRefusal.None;
         }
+    }
+
+    /// <summary>
+    /// A click other than a single left one (a right click, a double or
+    /// triple left click): posted only to a Chromium or Electron window, where
+    /// it was measured on a covered window. Other windows build a double
+    /// click from the user's real cursor and clock (GetMessagePos,
+    /// GetMessageTime) or open a menu at the real cursor, so they take real
+    /// input. Refused with the reason ActionRefusal would have given.
+    /// </summary>
+    public static BackgroundRefusal ClickNeedsChromium(BackgroundRequest r, string receiverClass)
+    {
+        if (r.Action != InputAction.Click || (r.Button == 0 && r.ClickCount == 1) || IsChromiumWidget(receiverClass)) return BackgroundRefusal.None;
+        return r.Button != 0 ? BackgroundRefusal.Button : BackgroundRefusal.MultiClick;
     }
 
     /// <summary>The refusals ActionRefusal gives: what the action asks for, whatever the target.</summary>
@@ -395,6 +417,7 @@ public static class Background
         {
             case InputAction.Click:
                 refusal = PointerReceiverRefusal(receiver);
+                if (refusal == BackgroundRefusal.None) refusal = ClickNeedsChromium(request, receiver!.Value.ClassName);
                 return refusal != BackgroundRefusal.None ? BackgroundPlan.Refuse(refusal) : new(BackgroundRefusal.None, true, false);
             case InputAction.Scroll:
                 // The wheel goes where a click at the point would, with the
@@ -636,7 +659,8 @@ public static class Background
         var before = messages[failed - 1];
         var m = messages[failed];
         if (before.Msg == WmKeyDown && m.Msg == WmKeyUp) return [m];
-        if (before.Msg == WmLButtonDown && m.Msg == WmLButtonUp) return [m, new(WmCancelMode, 0, 0)];
+        if (before.Msg is WmLButtonDown or WmLButtonDblClk && m.Msg == WmLButtonUp) return [m, new(WmCancelMode, 0, 0)];
+        if (before.Msg == WmRButtonDown && m.Msg == WmRButtonUp) return [m, new(WmCancelMode, 0, 0)];
         return [];
     }
 
@@ -675,8 +699,8 @@ public static class Background
         BackgroundRefusal.OtherDesktop => "the target window is on another virtual desktop",
         BackgroundRefusal.Elevated => "the target runs at a higher integrity level",
         BackgroundRefusal.Modifiers => "posted clicks cannot carry modifier keys",
-        BackgroundRefusal.Button => "only a left click is posted",
-        BackgroundRefusal.MultiClick => "only a single click is posted",
+        BackgroundRefusal.Button => "only a left click is posted, and a right click only to a Chromium-based window",
+        BackgroundRefusal.MultiClick => "only a single click is posted, and a double or triple click only to a Chromium-based window",
         BackgroundRefusal.Scroll => "a horizontal wheel is not posted",
         BackgroundRefusal.Chord => "posted keys cannot carry modifier keys",
         BackgroundRefusal.FocusMovingText => "the text has a Tab or another control character that can move focus",
@@ -704,15 +728,30 @@ public static class Background
     public static nint PointLParam(int x, int y) => (nint)(uint)((ushort)(short)x | ((uint)(ushort)(short)y << 16));
 
     /// <summary>A single left click at a client point of the receiver: a move, then button down and up.</summary>
-    public static List<PostedMessage> Click(int clientX, int clientY)
+    public static List<PostedMessage> Click(int clientX, int clientY) => Click(clientX, clientY, 0, 1);
+
+    /// <summary>
+    /// A click at a client point of the receiver: a move, then a down and an
+    /// up per click, as Windows sends them for a real click. Left: the second
+    /// down is WM_LBUTTONDBLCLK and a third is WM_LBUTTONDOWN again. Right
+    /// (button 1): WM_RBUTTONDOWN and WM_RBUTTONUP, once.
+    /// </summary>
+    public static List<PostedMessage> Click(int clientX, int clientY, int button, int count)
     {
         var at = PointLParam(clientX, clientY);
-        return
-        [
-            new(WmMouseMove, 0, at),
-            new(WmLButtonDown, MkLButton, at),
-            new(WmLButtonUp, 0, at),
-        ];
+        var list = new List<PostedMessage> { new(WmMouseMove, 0, at) };
+        if (button == 1)
+        {
+            list.Add(new(WmRButtonDown, MkRButton, at));
+            list.Add(new(WmRButtonUp, 0, at));
+            return list;
+        }
+        for (int i = 1; i <= count; i++)
+        {
+            list.Add(new(i == 2 ? WmLButtonDblClk : WmLButtonDown, MkLButton, at));
+            list.Add(new(WmLButtonUp, 0, at));
+        }
+        return list;
     }
 
     /// <summary>

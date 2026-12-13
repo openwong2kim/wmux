@@ -247,9 +247,19 @@ section); that result says `delivery: "foreground"`. A posted one says
     Invoke, Toggle, SelectionItem, ExpandCollapse) found no pattern. Under
     `refuse`, a ladder pattern other than DoDefaultAction on a target that
     is not in front answers `needs_foreground` instead (see below).
-    Right and middle buttons, double and triple clicks, and modifiers go the
-    real way: posted messages carry no keyboard state, and the rest was not
-    measured.
+    A right click and a double or triple left click (with or without an
+    index; an index goes straight to them, no ladder) are posted only to a
+    Chromium or Electron window (`Chrome_RenderWidgetHostHWND`,
+    `Chrome_WidgetWin_*`; Core `Background.ClickNeedsChromium`), as Windows
+    sends a real one: `WM_RBUTTONDOWN` and `WM_RBUTTONUP`; for a double click
+    a down, an up, `WM_LBUTTONDBLCLK` and an up; a triple click adds a
+    third down and up. Any other window goes the real way: common controls
+    build a double click from the user's real cursor and clock and open a
+    context menu at the real cursor. A page that shows the browser's own
+    context menu shows it over whatever covers the window; the side-effect
+    check below reports a menu that took the front. The middle button, a
+    right double click and modifiers go the real way: posted messages carry
+    no keyboard state, and the rest was not measured.
   - `type` with an index: the field's focus is read, the field is clicked
     (posted), and before any key is posted it must report keyboard focus
     (it is the system's focused element, or its UIA `HasKeyboardFocus` is
@@ -770,6 +780,22 @@ This is one hosted session with a test page; an app on a user's desktop
 (Electron apps such as wmux itself, VS Code, several monitors or scales)
 is not covered by it.
 
+The second stage added right, double and triple clicks to the page. Same
+runner, six clicks per row, Chrome and Edge alike, left 70% and whole window
+alike (Edge, whole window, double click: 1/6 landed before):
+
+| Element | Before | After |
+| --- | --- | --- |
+| right click, page's own menu | 6/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+| double click | 0/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+| triple click | 1/6 to 3/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+| right click, browser's menu | 6/6 landed, real input: front taken and cursor moved 6/6 | 6/6 posted, front and cursor untouched |
+
+A right click the page does not handle opens the browser's own context menu,
+which shows above the covering window whichever way the click went. The
+measurement closes it after each trial; an agent that only wanted the page's
+`contextmenu` event leaves it open.
+
 ## Agent overlay
 
 Every agent that drives an app gets its own marker, drawn in the colour main
@@ -940,10 +966,13 @@ node native\computer-use-windows\probe.mjs <exe> getAppState '{"app":"notepad","
     the focused control of the covering app do not change. `scroll` down
     then up over a multiline `Edit` or raw `RichEdit` control of a covered
     window comes back `delivery: "background"` and `verified`, with the
-    same pointer, front window and focus. A right click, a double click,
-    `scroll` over Chrome or Electron, `scroll` left or right and a
-    `hotkey` with modifiers come back `delivery: "foreground"` (real
-    input, as before). The helper's stderr
+    same pointer, front window and focus. A right click and a double or
+    triple click on the covered Chrome or Electron window also come back
+    `delivery: "background"`, with the same pointer, front window and
+    focus; on covered Notepad they come back `delivery: "foreground"`.
+    A middle click, `scroll` over Chrome or Electron, `scroll` left or
+    right and a `hotkey` with modifiers come back `delivery: "foreground"`
+    (real input, as before). The helper's stderr
     names why a click or typing that could have been posted was not.
 
 ### 4. Explorer windows

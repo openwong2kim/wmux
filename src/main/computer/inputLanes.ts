@@ -196,7 +196,10 @@ export interface LaneRequest {
  *   - scroll: left or right only. The vertical wheel is posted to an Edit or
  *     RichEdit control, and the helper answers needs_foreground for any
  *     other window;
- *   - click: a button other than left, any modifiers, more than one click;
+ *   - click: the middle button, any modifiers, a right click with more than
+ *     one click. A right click and a double or triple left click are posted
+ *     to a Chromium or Electron window, and the helper answers
+ *     needs_foreground for any other window;
  *   - hotkey: only with modifiers (one without is a plain key there);
  *   - type: text that can move focus (Core `Background.MovesFocus`);
  *   - pressKey, setValue: never. setValue is a UIA call, which brings a
@@ -221,8 +224,11 @@ export function foregroundCertain(req: LaneRequest, os: HelperHello['os']): bool
   switch (req.action) {
     case 'scroll':
       return req.direction === 'left' || req.direction === 'right';
-    case 'click':
-      return (req.button ?? 'left') !== 'left' || (req.modifiers?.length ?? 0) > 0 || (req.clickCount ?? 1) !== 1;
+    case 'click': {
+      const button = req.button ?? 'left';
+      if (button === 'middle' || (req.modifiers?.length ?? 0) > 0) return true;
+      return button === 'right' && (req.clickCount ?? 1) > 1;
+    }
     case 'hotkey':
       return (req.modifiers?.length ?? 0) > 0;
     case 'type':
