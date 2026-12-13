@@ -183,3 +183,18 @@ describe('FanOutService — which base resolver runs', () => {
     expect(w.createWorktree.mock.calls[1][1]).toBe('f'.repeat(40));
   });
 });
+
+describe('FanOutService — the worker line of a task that may start tasks (#3021)', () => {
+  it('asks the renderer for a parent line only when main says the task may fan out', async () => {
+    const { parentWt } = parentRig();
+    for (const may of [false, true]) {
+      const renderer = rendererFake();
+      const worktrees = new TaskWorktreeManager({ worktreesRoot: path.join(root, `worktrees-${may}`) });
+      const svc = new FanOutService({ daemon: daemonFake(), renderer, worktrees, ledger, autonomy: async () => undefined, childMayFanOut: () => may });
+      const res = await svc.start({ ...req, idempotencyKey: `line-${may}`, titles: [`line work ${may}`], repoPath: parentWt, baseAtCallerHead: true, caller: { kind: 'pane', paneId: 'p-parent' } });
+      expect(res.tasks[0].ok).toBe(true);
+      const params = (renderer.spawnWorkspace as ReturnType<typeof vi.fn>).mock.calls[0][0] as { workerCanFanOut?: true };
+      expect(params.workerCanFanOut).toBe(may ? true : undefined);
+    }
+  });
+});

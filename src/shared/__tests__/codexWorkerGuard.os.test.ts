@@ -319,3 +319,13 @@ describe('the codex worker rules', () => {
     }
   });
 });
+
+describe('codex worker refused tools by depth (#3021)', () => {
+  it('fanout_start is refused unless the worker may start tasks of its own', async () => {
+    const { codexWorkerRefusedTools, CODEX_WORKER_REFUSED_TOOLS } = await import('../codexWorkerGuard');
+    expect(codexWorkerRefusedTools(false)).toBe(CODEX_WORKER_REFUSED_TOOLS);
+    expect(CODEX_WORKER_REFUSED_TOOLS).toContain('fanout_start');
+    expect(codexWorkerRefusedTools(true)).not.toContain('fanout_start');
+    expect(codexWorkerRefusedTools(true)).toContain('terminal_send');
+  });
+});

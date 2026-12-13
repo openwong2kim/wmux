@@ -182,7 +182,7 @@ describe('useRpcBridge — fanout.spawnWorkspace wiring for agent choices', () =
       /applyRoleAgent\(bareCommand, roleBinding, \{\s*\.\.\.\(extraAgents/,
       /withRoleBinding\(seeded, roleBinding, role, extraAgents, customAgents\)/,
       /applyFanoutAgentFlags\(\s*roleBoundRaw\.initialCommand,\s*agentChoice,\s*cwd,/,
-      /applyWorkerPermissionFlags\(roleBound\.initialCommand, workerMode\)/,
+      /applyWorkerPermissionFlags\(roleBound\.initialCommand, workerMode, \[\], params\.workerCanFanOut === true\)/,
       /reattachModelEnvMarker\(marker, bound\.initialCommand, seeded\.shell\)/,
     ].map(at);
     expect([...order].sort((a, b) => a - b)).toEqual(order);

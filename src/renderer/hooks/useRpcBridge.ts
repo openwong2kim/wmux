@@ -2064,7 +2064,7 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
       : undefined;
     const bound =
       workerMode && roleBound.initialCommand
-        ? { ...roleBound, initialCommand: applyWorkerPermissionFlags(roleBound.initialCommand, workerMode) }
+        ? { ...roleBound, initialCommand: applyWorkerPermissionFlags(roleBound.initialCommand, workerMode, [], params.workerCanFanOut === true) }
         : roleBound;
     // A mode the final launcher cannot be held to (manual on an agent with no ask flag) starts nothing.
     const modeRefusal = workerMode && roleBound.initialCommand ? workerModeRefusal(roleBound.initialCommand, workerMode) : null;

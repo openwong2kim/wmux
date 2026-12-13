@@ -17,6 +17,7 @@ import {
   launchedAuditTask,
   lineageDepth,
   nestingInEffect,
+  childMayFanOut,
   taskLevelOf,
   liveCapMessage,
   promptDigest,
@@ -630,5 +631,25 @@ describe('nesting in effect (#3021)', () => {
     const g = guards(tmpDir());
     g.markTask('ws-remote', 'remote-spawn:11111111-1111-4111-8111-111111111111');
     expect(g.lineageFieldsOf('ws-remote')).toMatchObject({ depth: 1, maxDepth: 1 });
+  });
+});
+
+describe('childMayFanOut (#3021)', () => {
+  it('a task may start tasks while its level is below the limit in force for its tree', () => {
+    // The tree's limit is recorded when its tasks are stamped: 3 here.
+    const g = new FanOutGuards({ dir: tmpDir(), countLiveTasks: () => 0, ledgerTaskOwner: () => null, depthSetting: () => 3 });
+    expect(childMayFanOut(g, 'ws-root', 1)).toBe(false);
+    expect(childMayFanOut(g, 'ws-root', 2)).toBe(true);
+    g.markTask('ws-task', 'ws-root');
+    expect(childMayFanOut(g, 'ws-task', 2)).toBe(false);
+    expect(childMayFanOut(g, 'ws-task', 3)).toBe(true);
+  });
+
+  it('never for a pane another PC started, nor when the records cannot be read', () => {
+    const g = guards(tmpDir());
+    g.markTask('ws-remote', 'remote-spawn:11111111-1111-4111-8111-111111111111');
+    expect(childMayFanOut(g, 'ws-remote', 3)).toBe(false);
+    const broken = { fanoutOwnerOf: () => { throw new Error('store unreadable'); }, lineageFieldsOf: () => null };
+    expect(childMayFanOut(broken, 'ws-root', 3)).toBe(false);
   });
 });
