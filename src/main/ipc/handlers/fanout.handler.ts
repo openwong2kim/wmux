@@ -355,8 +355,8 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
   ipcMain.removeHandler(IPC.FANOUT_CUSTOM_AGENTS_SET);
   ipcMain.handle(
     IPC.FANOUT_CUSTOM_AGENTS_SET,
-    wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, agents: unknown) =>
-      saveCustomAgents(agents, customAgentUsers(savedRoleBindings())),
+    wrapHandler(IPC.FANOUT_CUSTOM_AGENTS_SET, mainWindowOnly(getWindow, async (_event: Electron.IpcMainInvokeEvent, agents: unknown, extensions?: unknown) =>
+      saveCustomAgents(agents, customAgentUsers(savedRoleBindings()), undefined, extensions),
     )),
   );
 

@@ -1010,10 +1010,13 @@ const electronAPI = {
         agents: import('../shared/customAgents').CustomAgent[];
         dropped: import('../shared/customAgents').CustomAgentDropped[];
         unreadable?: true;
+        /** Per-agent extensions by stem (the Settings toggles read them). */
+        extensions?: Record<string, import('../shared/customAgents').CustomAgentExtension>;
       }>,
-    setCustomAgents: (agents: unknown[]) =>
-      ipcRenderer.invoke(IPC.FANOUT_CUSTOM_AGENTS_SET, agents) as Promise<
-        | { ok: true; agents: import('../shared/customAgents').CustomAgent[] }
+    /** `extensions` by stem replaces the file's (the Settings toggles); omitted keeps them. */
+    setCustomAgents: (agents: unknown[], extensions?: Record<string, unknown>) =>
+      ipcRenderer.invoke(IPC.FANOUT_CUSTOM_AGENTS_SET, agents, ...(extensions ? [extensions] : [])) as Promise<
+        | { ok: true; agents: import('../shared/customAgents').CustomAgent[]; extensions: Record<string, import('../shared/customAgents').CustomAgentExtension> }
         | ({ ok: false } & import('../shared/customAgents').CustomAgentIssue)
       >,
     /** Each listed custom agent's approval state, by stem. */

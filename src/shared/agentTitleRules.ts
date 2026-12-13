@@ -18,6 +18,11 @@ export const CLAUDE_RUNNING_TITLE_OSC = /\x1b\][02];[◐◑]\s/;
 export const CLAUDE_IDLE_TITLE = /^✳\s/;
 export const CODEX_RUNNING_TITLE = /^[⠁-⣿]\s/;
 
+/** A custom agent whose definition sets `titleSpinner`: a braille frame or a
+ *  half-filled circle, then a space, at the front of its window title while
+ *  it works. Read only for that agent's process, alive in the pane. */
+export const CUSTOM_RUNNING_TITLE = /^(?:[◐◑]|[⠁-⣿])\s/;
+
 /** The running-spinner title per agent slug; an agent without one is absent. */
 export const RUNNING_TITLE: ReadonlyMap<string, RegExp> = new Map([
   ['claude', CLAUDE_RUNNING_TITLE],

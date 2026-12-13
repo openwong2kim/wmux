@@ -17,6 +17,7 @@ import type { CustomAgentUse } from './fanoutPresets';
 import {
   CUSTOM_AGENTS_FILE_MAX,
   customAgentStem,
+  normalizeCustomAgentExtension,
   normalizeCustomAgentExtensions,
   normalizeCustomAgentsReport,
   validateCustomAgents,
@@ -138,9 +139,26 @@ export async function saveCustomAgents(
   input: unknown,
   inUse: ReadonlyMap<string, CustomAgentUse>,
   dir?: string,
-): Promise<{ ok: true; agents: CustomAgent[] } | ({ ok: false } & CustomAgentIssue)> {
+  /** Settings' extensions by stem, replacing the file's; absent = keep them. */
+  extensionsInput?: unknown,
+): Promise<{ ok: true; agents: CustomAgent[]; extensions: Record<string, CustomAgentExtension> } | ({ ok: false } & CustomAgentIssue)> {
   const v = validateCustomAgents(input, { platform: process.platform });
   if (!v.ok) return v;
+  // Strict, like the list: one refused extension refuses the save.
+  let given: Record<string, CustomAgentExtension> | undefined;
+  if (extensionsInput !== undefined) {
+    if (extensionsInput === null || typeof extensionsInput !== 'object' || Array.isArray(extensionsInput)) {
+      return { ok: false, code: 'not-object', params: {}, error: 'extensions must be an object' };
+    }
+    given = {};
+    for (const [stem, raw] of Object.entries(extensionsInput as Record<string, unknown>)) {
+      const agent = v.agents.find((a) => customAgentStem(a) === stem);
+      if (!agent) continue;
+      const r = normalizeCustomAgentExtension(raw, agent.name);
+      if (!r.ok) return r;
+      if (Object.keys(r.extension).length > 0) given[stem] = r.extension;
+    }
+  }
   const before = loadCustomAgents(dir);
   for (const [stem, use] of inUse) {
     const next = v.agents.find((a) => customAgentStem(a) === stem);
@@ -174,7 +192,7 @@ export async function saveCustomAgents(
   }
   // The extensions of the agents still listed are kept (the Settings list
   // carries none of them).
-  const extensions = normalizeCustomAgentExtensions(loadCustomAgentsReport(dir).extensions ?? {}, v.agents);
+  const extensions = given ?? normalizeCustomAgentExtensions(loadCustomAgentsReport(dir).extensions ?? {}, v.agents);
   const hasExtensions = Object.keys(extensions).length > 0;
   await atomicWriteJSON(p, hasExtensions ? { agents: v.agents, extensions } : { agents: v.agents });
   // What was just written is what is in force, whatever the clock's resolution.
@@ -184,5 +202,5 @@ export async function saveCustomAgents(
   } catch {
     cache.delete(p);
   }
-  return { ok: true, agents: v.agents };
+  return { ok: true, agents: v.agents, extensions };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCustomAgentDraft, customAgentUsers, draftFromCustomAgent, PROCESS_NAMES_FIELD_MAX } from '../customAgentDraft';
+import { applyCustomAgentDraft, customAgentUsers, draftFromCustomAgent, PROCESS_NAMES_FIELD_MAX, extensionsForSave } from '../customAgentDraft';
 import { CUSTOM_AGENT_PROCESS_NAMES_MAX, CUSTOM_AGENT_STEM_MAX, type CustomAgent } from '../../../../shared/customAgents';
 
 // Made-up CLIs.
@@ -40,3 +40,27 @@ describe('applyCustomAgentDraft', () => {
     expect(r).toMatchObject({ ok: false, issue: { code: 'model-in-use', params: { stem: 'tern', by: 'Builder' } } });
   });
 });
+
+describe('extensionsForSave', () => {
+  const tern = { name: 'Tern', command: 'tern' };
+  const gull = { name: 'Gull', command: 'gull' };
+  it('keeps every listed agent\'s extensions and sets the edited one\'s toggles from its draft', () => {
+    const current = { tern: { resume: { picker: '--resume' }, showInPickers: true as const }, gull: { titleSpinner: true as const }, kite: { showInPickers: true as const } };
+    const draft = { ...draftFromCustomAgent(tern, current.tern), showInPickers: false, titleSpinner: true };
+    expect(draft.showInPickers).toBe(false);
+    expect(extensionsForSave(current, [tern, gull], { previousStem: 'tern', draft })).toEqual({
+      // The session picker Settings does not edit is kept.
+      tern: { resume: { picker: '--resume' }, titleSpinner: true },
+      gull: { titleSpinner: true },
+    });
+  });
+
+  it('moves the toggles with a changed command, and drops a deleted agent\'s', () => {
+    const current = { tern: { showInPickers: true as const } };
+    const moved = { name: 'Tern', command: 'tern2' };
+    const draft = { ...draftFromCustomAgent(moved, current.tern) };
+    expect(extensionsForSave(current, [moved], { previousStem: 'tern', draft })).toEqual({ tern2: { showInPickers: true } });
+    expect(extensionsForSave(current, [])).toEqual({});
+  });
+});
+

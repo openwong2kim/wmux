@@ -92,4 +92,20 @@ describe('custom agent store', () => {
     expect(presets.presets).toEqual([]);
     expect(presets.dropped[0]).toMatchObject({ name: 'Birds', issue: { code: 'agent-unknown' } });
   });
+
+  it('takes Settings\' extensions strictly, keeps only listed agents\' and keeps the file\'s when none are sent', async () => {
+    expect(await saveCustomAgents([tern, gull], new Map(), dir, { tern: { titleSpinner: true, showInPickers: true }, ghost: { titleSpinner: true } }))
+      .toMatchObject({ ok: true, extensions: { tern: { titleSpinner: true, showInPickers: true } } });
+    expect(loadCustomAgentsReport(dir).extensions).toEqual({ tern: { titleSpinner: true, showInPickers: true } });
+    // A save without them (an older window) keeps them.
+    expect(await saveCustomAgents([tern, gull], new Map(), dir)).toMatchObject({ ok: true });
+    expect(loadCustomAgentsReport(dir).extensions).toEqual({ tern: { titleSpinner: true, showInPickers: true } });
+    // One refused extension refuses the save, and nothing is written.
+    expect(await saveCustomAgents([tern], new Map(), dir, { tern: { hooks: 'codex' } })).toMatchObject({ ok: false, code: 'unknown-field' });
+    expect(loadCustomAgentsReport(dir).agents.map((a) => a.name)).toEqual(['Tern', 'Gull']);
+    // Turned off: gone from the file.
+    expect(await saveCustomAgents([tern, gull], new Map(), dir, {})).toMatchObject({ ok: true, extensions: {} });
+    expect(loadCustomAgentsReport(dir).extensions).toBeUndefined();
+  });
 });
+

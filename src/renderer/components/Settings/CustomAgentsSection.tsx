@@ -20,6 +20,7 @@ import {
   customAgentStem,
   type CustomAgent,
   type CustomAgentDropped,
+  type CustomAgentExtension,
   type CustomAgentIssue,
 } from '../../../shared/customAgents';
 import type { FanoutPreset } from '../../../shared/fanoutPreset';
@@ -28,12 +29,14 @@ import { useStore } from '../../stores';
 import Button from '../ui/Button';
 import Field from '../ui/Field';
 import Input from '../ui/Input';
+import Checkbox from '../ui/Checkbox';
 import { SettingsSection, SettingNote } from './SettingsLayout';
 import {
   applyCustomAgentDraft,
   customAgentUsers,
   draftFromCustomAgent,
   emptyCustomAgentDraft,
+  extensionsForSave,
   isCustomAgentUsed,
   PROCESS_NAMES_FIELD_MAX,
   type CustomAgentDraft,
@@ -77,6 +80,8 @@ export function CustomAgentsSection(): React.ReactElement {
   const [editing, setEditing] = useState<{ index: number | null; draft: CustomAgentDraft } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // The file's per-agent extensions by stem (the two toggles in the editor).
+  const [extensions, setExtensions] = useState<Record<string, CustomAgentExtension>>({});
   // Main's approval state per stem: a custom agent starts only once the
   // person allowed it in main's own dialog. undefined: not read yet.
   const [approvals, setApprovals] = useState<{ states: Record<string, 'approved' | 'needs-approval'>; persistent: boolean } | undefined>(undefined);
@@ -92,6 +97,7 @@ export function CustomAgentsSection(): React.ReactElement {
       .then((report) => {
         if (cancelled || !report || !Array.isArray(report.agents)) return;
         setAgents(report.agents);
+        setExtensions(report.extensions ?? {});
         setDropped({ items: Array.isArray(report.dropped) ? report.dropped : [], unreadable: report.unreadable === true });
         setLoaded(true);
         readApprovals();
@@ -116,15 +122,16 @@ export function CustomAgentsSection(): React.ReactElement {
 
   const usersOf = (stem: string): CustomAgentUsers => customAgentUsers(stem, bindings, presets);
 
-  const persist = async (next: CustomAgent[]): Promise<boolean> => {
+  const persist = async (next: CustomAgent[], nextExtensions: Record<string, CustomAgentExtension>): Promise<boolean> => {
     setBusy(true);
     try {
-      const out = await window.electronAPI.fanout.setCustomAgents(next);
+      const out = await window.electronAPI.fanout.setCustomAgents(next, nextExtensions);
       if (!out.ok) {
         setError(t('settings.customAgentsSaveError', { error: issueText(t, out) }));
         return false;
       }
       setAgents(out.agents);
+      setExtensions(out.extensions ?? {});
       setDropped({ items: [], unreadable: false });
       setError('');
       readApprovals();
@@ -150,7 +157,9 @@ export function CustomAgentsSection(): React.ReactElement {
       setError(t('settings.customAgentsInvalid', { error: issueText(t, r.issue) }));
       return;
     }
-    if (await persist(r.next)) setEditing(null);
+    const previousStem = editing.index !== null ? customAgentStem(agents[editing.index]) : undefined;
+    const nextExtensions = extensionsForSave(extensions, r.next, { ...(previousStem ? { previousStem } : {}), draft: editing.draft });
+    if (await persist(r.next, nextExtensions)) setEditing(null);
   };
 
   const onCancel = () => {
@@ -207,8 +216,11 @@ export function CustomAgentsSection(): React.ReactElement {
             agent={agent}
             users={usersOf(customAgentStem(agent))}
             disabled={busy || editing !== null}
-            onEdit={() => startEdit(k, draftFromCustomAgent(agent))}
-            onDelete={() => void persist(agents.filter((_, i) => i !== k))}
+            onEdit={() => startEdit(k, draftFromCustomAgent(agent, extensions[customAgentStem(agent)]))}
+            onDelete={() => {
+              const rest = agents.filter((_, i) => i !== k);
+              void persist(rest, extensionsForSave(extensions, rest));
+            }}
             approval={approvals?.states[customAgentStem(agent)]}
             approvalForSession={approvals ? !approvals.persistent : false}
             onAllow={() => {
@@ -337,7 +349,7 @@ function CustomAgentEditor({
   onCancel: () => void;
 }) {
   const text = (
-    field: keyof CustomAgentDraft,
+    field: 'name' | 'command' | 'args' | 'promptFlag' | 'modelFlag' | 'unattendedFlags' | 'processNames',
     label: string,
     description: string,
     opts: { max: number; placeholder?: string; mono?: boolean },
@@ -374,6 +386,20 @@ function CustomAgentEditor({
         // What an empty field means: the Command's own name.
         placeholder: draft.command.trim() ? customAgentProcessNames({ command: draft.command })[0] : undefined,
       })}
+      {/* Both are part of what the person allows: changing one asks again. */}
+      {(['showInPickers', 'titleSpinner'] as const).map((field) => (
+        <label key={field} className="flex items-start gap-2 cursor-pointer select-none text-[12px]">
+          <Checkbox
+            checked={draft[field]}
+            onCheckedChange={(next) => onChange({ ...draft, [field]: next === true })}
+            data-testid={`custom-agent-${field}`}
+          />
+          <span>
+            <span className="block text-[var(--text-main)]">{t(field === 'showInPickers' ? 'settings.customAgentsShowInPickers' : 'settings.customAgentsTitleSpinner')}</span>
+            <span className="block text-[var(--text-sub)]">{t(field === 'showInPickers' ? 'settings.customAgentsShowInPickersDesc' : 'settings.customAgentsTitleSpinnerDesc')}</span>
+          </span>
+        </label>
+      ))}
       {error && <SettingNote tone="danger" role="alert" className="!p-0" data-testid="custom-agent-error">{error}</SettingNote>}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="md" disabled={busy} data-testid="custom-agent-cancel" onClick={onCancel}>

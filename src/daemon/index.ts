@@ -11503,6 +11503,15 @@ async function main(): Promise<void> {
   // one is labelled with its name. Read from main's file, never written here.
   const customAgentNames = new CustomAgentNames(getWmuxDir());
   agentProcessTracker.setCustomAgentNames(() => customAgentNames.names());
+  agentProcessTracker.setCustomAgentSpecs(() => customAgentNames.specs());
+  // Each pane's bridge reads the custom agent the tracker watches alive in it
+  // (its OSC 7501 reports and, when its definition says so, its title spinner).
+  const installCustomAgentSource = (id: string): void => {
+    sessionManager.getSession(id)?.bridge.setCustomAgentSource(() => agentProcessTracker.customAgentFor(id));
+  };
+  for (const session of sessionManager.listSessions()) installCustomAgentSource(session.id);
+  agentProcessTracker.setCustomAgentExitListener((id) => sessionManager.getSession(id)?.bridge.noteCustomAgentEnded());
+  sessionManager.on('session:created', (payload: { session: { id: string } }) => installCustomAgentSource(payload.session.id));
   // Whether a session is a WSL pane whose agent is live right now, for main's
   // browser-identity check of a WSL pane (Windows cannot walk Linux processes,
   // so main asks the daemon, which follows that agent from inside the distro).
