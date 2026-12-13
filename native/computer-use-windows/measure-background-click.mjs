@@ -385,7 +385,9 @@ async function measure(browser, pid, win, coverName, elements) {
         await cover('esc');
         await sleep(400);
         const still = coverLines().filter((l) => l.startsWith('above ')).pop();
-        const left = still ? popupOf(still) : [];
+        // Not popupOf: a menu left over from the trial before is in this
+        // trial's baseline, and it must still count as open here.
+        const left = aboveOf(still).filter((w) => Number(w.split(':')[1]) === win.pid && w.split(':')[0] !== pageHex);
         if (left.length) {
           row.paths['menu still open after the trial'] = (row.paths['menu still open after the trial'] ?? 0) + 1;
           console.error(`[measure] ${browser} ${coverName} ${el.kind} #${t + 1}: menu still open (${left.join(' ')})`);
