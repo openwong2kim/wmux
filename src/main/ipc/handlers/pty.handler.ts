@@ -1131,6 +1131,9 @@ export function registerPTYHandlers(
       }
       // Named by the caller or the pool, not by a rotated launch (which stageCreate may add).
       const namedAccount = options?.accountId;
+      // The launcher as the caller gave it (staging may wrap the line): the
+      // startup write checks it again, as the line is typed later.
+      const customLaunchStem = launchLineStem(options?.initialCommand);
       let staged: Awaited<ReturnType<typeof stageCreate>>;
       try {
         staged = await stageCreate(options, botWorker, gateway?.launch, poolPinned, createPlace);
@@ -1433,6 +1436,14 @@ export function registerPTYHandlers(
           void daemonClient.rpc('daemon.destroySession', { id: sessionId }).catch(() => undefined);
           return true;
         }
+        // A custom agent deleted, changed or no longer allowed since the
+        // create: nothing is typed, and the pane goes.
+        const still = customLaunchStem ? customAgentLaunchCheck(customLaunchStem) : undefined;
+        if (still && !still.ok) {
+          console.warn(`[pty:create] ${sessionId}: ${still.error}; the launch line is not typed`);
+          void daemonClient.rpc('daemon.destroySession', { id: sessionId }).catch(() => undefined);
+          return true;
+        }
         return daemonClient.writeToSession(sessionId, sanitizePtyText(cmd) + '\r');
       };
       // F26 — a fan-out task pane's line is checked once written, and written
@@ -1557,6 +1568,7 @@ export function registerPTYHandlers(
       const pool = withPoolAccount(options, false, localPlace);
       // Named by the caller or the pool, not by a rotated launch (which stageCreate may add).
       const namedAccount = pool.options?.accountId;
+      const customLaunchStem = launchLineStem(pool.options?.initialCommand);
       const staged = await stageCreate(pool.options, botWorker, undefined, pool.pinned, localPlace);
       options = staged.options;
       // #3266 — as on the daemon path: the account this create names, resolved
@@ -1672,6 +1684,12 @@ export function registerPTYHandlers(
           write: (line) => {
             // As the daemon path: an abandoned task launch types nothing.
             if (!launchStillCurrent(options?.fanoutLaunch)) {
+              ptyManager.dispose(instance.id);
+              return;
+            }
+            const still = customLaunchStem ? customAgentLaunchCheck(customLaunchStem) : undefined;
+            if (still && !still.ok) {
+              console.warn(`[pty:create] ${instance.id}: ${still.error}; the launch line is not typed`);
               ptyManager.dispose(instance.id);
               return;
             }

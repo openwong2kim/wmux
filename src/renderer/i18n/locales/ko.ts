@@ -3588,7 +3588,7 @@ export const ko = {
   'settings.customAgentsEdit': '편집',
   'settings.customAgentsAllowed': '실행 허용됨',
   'settings.customAgentsAllowedSession': 'wmux를 끌 때까지 실행 허용됨 (이 컴퓨터에는 허용을 저장할 수 없음)',
-  'settings.customAgentsNeedsAllow': '아직 실행 허용 안 됨: 이 줄을 실행하기 전에 wmux가 묻습니다',
+  'settings.customAgentsNeedsAllow': '아직 실행 허용 안 됨: 허용 버튼으로 허용하세요',
   'settings.customAgentsAllow': '허용…',
   'settings.customAgentsDelete': '삭제',
   'settings.customAgentsDeleteBlocked': '사용 중입니다. 먼저 역할 연결을 풀고 프리셋 행을 지우세요.',

@@ -18,6 +18,7 @@ import { customAgentCreateRefusal } from '../../ipc/handlers/pty.handler';
 import type { SecretCrypto } from '../../factory/secretStore';
 import { applyRoleBinding } from '../../../shared/orchestratorRole';
 import { customAgentLaunchLine } from '../../../shared/customAgents';
+import { MODEL_ENV_MARKER } from '../../../shared/workerLaunch';
 
 let dir: string;
 beforeEach(() => {
@@ -161,6 +162,26 @@ describe('custom agent approvals', () => {
     expect(customAgentLaunchCheck('tern', { line: '/opt/bin/tern' })).toMatchObject({ ok: false });
   });
 
+  it('a file that cannot be read is not a deletion, and starts no agent it knew', async () => {
+    writeFile([tern]);
+    const { approvals } = make(true);
+    await approvals.requestByStem('tern');
+    fs.writeFileSync(getCustomAgentsPath(dir), '{ not json');
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: false, reason: 'needs-approval' });
+    writeFile([tern]);
+    // Still allowed: nothing was turned into a tombstone.
+    expect(customAgentLaunchCheck('tern')).toMatchObject({ ok: true });
+  });
+
+  it('when the sealed file cannot be written, the approval is said to last for the session', async () => {
+    writeFile([tern]);
+    fs.mkdirSync(path.join(dir, CUSTOM_AGENT_APPROVALS_FILE));
+    const { approvals } = make(true);
+    expect(approvals.persistent()).toBe(true);
+    expect(await approvals.requestByStem('tern')).toBe('approved');
+    expect(approvals.persistent()).toBe(false);
+  });
+
   it('with sealing unavailable, an approval lasts for the session only', async () => {
     writeFile([tern]);
     const { approvals } = make(true, fakeCrypto('unavailable'));
@@ -211,6 +232,16 @@ describe('the pane create path', () => {
       await approvals.requestByStem('tern');
       expect(() => customAgentCreateRefusal({ initialCommand: line }), platform).not.toThrow();
     }
+  });
+
+  it('sees the agent behind a fan-out worker line\'s model-env marker', async () => {
+    writeFile([tern]);
+    const { approvals } = make(true);
+    const line = `${MODEL_ENV_MARKER}tern chat "$(cat /tmp/p)"`;
+    expect(launchLineStem(line)).toBe('tern');
+    expect(() => customAgentCreateRefusal({ initialCommand: line })).toThrow(/PTY_CREATE/);
+    await approvals.requestByStem('tern');
+    expect(() => customAgentCreateRefusal({ initialCommand: line })).not.toThrow();
   });
 
   it('reads the launcher off the line the way a pane runs it', () => {

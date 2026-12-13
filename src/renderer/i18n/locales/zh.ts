@@ -4267,7 +4267,7 @@ export const zh = {
   "settings.customAgentsEdit": "编辑",
   "settings.customAgentsAllowed": "已允许启动",
   "settings.customAgentsAllowedSession": "在 wmux 退出前允许启动（此电脑无法保存这项允许）",
-  "settings.customAgentsNeedsAllow": "尚未允许启动：wmux 会在运行这行命令前询问",
+  "settings.customAgentsNeedsAllow": "尚未允许启动：请用“允许”按钮允许",
   "settings.customAgentsAllow": "允许…",
   "settings.customAgentsDelete": "删除",
   "settings.customAgentsDeleteBlocked": "正在使用。请先解除其角色绑定并移除其预设行。",

@@ -2291,10 +2291,12 @@ export function registerInputRpc(
     // A role bound to one of the operator's custom agents launches it only once
     // the person allowed that agent (customAgentApprovals.ts).
     if (rewritable && binding?.agent && findCustomAgent(binding.agent, loadCustomAgents())) {
-      const bound = customAgentLaunchCheck(binding.agent);
-      if (!bound.ok && applyRoleBinding(safeText, binding, { customAgents: loadCustomAgents() }).changed) {
-        throw new Error(`input.send: ${bound.error}.${NOTHING_SENT}`);
-      }
+      // Checked on the line the rewrite would type: an allowed agent passes
+      // only on its own launch line. A line the rewrite leaves alone is the
+      // caller's own.
+      const rewritten = applyRoleBinding(safeText, binding, { customAgents: loadCustomAgents() });
+      const bound = rewritten.changed ? customAgentLaunchCheck(binding.agent, { line: rewritten.command }) : { ok: true as const };
+      if (!bound.ok) throw new Error(`input.send: ${bound.error}.${NOTHING_SENT}`);
     }
     if (rewritable && binding) {
       try {

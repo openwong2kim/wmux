@@ -48,18 +48,20 @@ export function loadCustomAgentsReport(dir?: string): CustomAgentsReport {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(p);
-  } catch {
+  } catch (err) {
     cache.delete(p);
-    return { agents: [], dropped: [] };
+    // Only a missing file is no custom agents; one that cannot be read now is
+    // unreadable, never read as every agent deleted.
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { agents: [], dropped: [] } : { agents: [], dropped: [], unreadable: true };
   }
   const hit = cache.get(p);
   if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.report;
   let read: ReturnType<typeof readCapped>;
   try {
     read = readCapped(p);
-  } catch {
+  } catch (err) {
     cache.delete(p);
-    return { agents: [], dropped: [] };
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? { agents: [], dropped: [] } : { agents: [], dropped: [], unreadable: true };
   }
   let report: CustomAgentsReport;
   try {

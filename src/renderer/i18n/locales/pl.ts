@@ -4156,7 +4156,7 @@ export const pl = {
   'settings.customAgentsEdit': 'Edytuj',
   'settings.customAgentsAllowed': 'Uruchamianie dozwolone',
   'settings.customAgentsAllowedSession': 'Uruchamianie dozwolone do zamknięcia wmux (ten komputer nie może zapamiętać zgody)',
-  'settings.customAgentsNeedsAllow': 'Jeszcze niedozwolone: wmux zapyta, zanim uruchomi ten wiersz',
+  'settings.customAgentsNeedsAllow': 'Jeszcze niedozwolone: zezwól przyciskiem Zezwól',
   'settings.customAgentsAllow': 'Zezwól…',
   'settings.customAgentsDelete': 'Usuń',
   'settings.customAgentsDeleteBlocked': 'W użyciu. Najpierw odepnij jego role i usuń wiersze presetów.',

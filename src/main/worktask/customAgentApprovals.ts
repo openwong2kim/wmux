@@ -23,6 +23,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launcherStem } from '../../shared/agentResume';
+import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import {
   customAgentApprovalText,
   customAgentLaunchLine,
@@ -76,6 +77,8 @@ export class CustomAgentApprovals {
   /** Fingerprints the person cancelled this session: a launch does not open
    *  their dialog again (Settings still can). */
   private declined = new Set<string>();
+  /** The sealed file could not be written this session: approvals made now last for it only. */
+  private storeFailed = false;
   private readonly platform: string;
 
   constructor(private readonly deps: CustomAgentApprovalDeps) {
@@ -86,6 +89,10 @@ export class CustomAgentApprovals {
 
   /** Whether approvals outlive this session. */
   persistent(): boolean {
+    return this.deps.crypto.state() === 'ok' && !this.storeFailed;
+  }
+
+  private sealable(): boolean {
     return this.deps.crypto.state() === 'ok';
   }
 
@@ -97,7 +104,7 @@ export class CustomAgentApprovals {
     } catch {
       return;
     }
-    if (!this.persistent()) return;
+    if (!this.sealable()) return;
     try {
       const raw = JSON.parse(this.deps.crypto.decrypt(Buffer.from(sealed, 'base64'))) as { version?: unknown; approved?: unknown };
       if (raw?.version !== 1 || !raw.approved || typeof raw.approved !== 'object' || Array.isArray(raw.approved)) throw new Error('shape');
@@ -155,11 +162,12 @@ export class CustomAgentApprovals {
   }
 
   private store(): void {
-    if (!this.persistent()) return;
+    if (!this.sealable()) return;
     try {
       const text = JSON.stringify({ version: 1, approved: Object.fromEntries(this.approved) });
       fs.writeFileSync(this.sealedPath, this.deps.crypto.encrypt(text).toString('base64'), { mode: 0o600 });
     } catch (err) {
+      this.storeFailed = true;
       this.deps.log?.(`custom agents: the approval could not be stored (${String(err)}); it lasts for this session`);
     }
   }
@@ -189,6 +197,9 @@ export class CustomAgentApprovals {
     const key = stem.toLowerCase();
     const report = this.report();
     const agent = findCustomAgent(key, report.agents);
+    if (!agent && report.unreadable && this.approved.has(key)) {
+      return { ok: false, reason: 'needs-approval', name: key, error: `custom-agents.json cannot be read; the custom agent "${key}" is not started` };
+    }
     if (!agent) {
       if (this.approved.get(key) !== REMOVED) return { ok: true };
       return { ok: false, reason: 'removed', name: key, error: `the custom agent "${key}" was removed; it is not started` };
@@ -230,7 +241,7 @@ export class CustomAgentApprovals {
 
 /** Whether `line`'s words (after leading `NAME=value` ones) begin with `launch`'s. */
 function startsWithWords(line: string, launch: string): boolean {
-  const words = line.trim().split(/\s+/);
+  const words = splitModelEnvMarker(line.trim()).command.trim().split(/\s+/);
   const first = words.findIndex((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
   if (first < 0) return false;
   const want = launch.split(' ');
@@ -273,7 +284,8 @@ export function customAgentApprovals(): CustomAgentApprovals | null {
  */
 export function launchLineStem(line: string | undefined): string | null {
   if (!line) return null;
-  const words = line.trim().split(/\s+/);
+  // A fan-out worker's line may start with wmux's model-env marker.
+  const words = splitModelEnvMarker(line.trim()).command.trim().split(/\s+/);
   const first = words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
   if (!first) return null;
   // A quoted launcher is unquoted for the stem only.

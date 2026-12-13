@@ -4214,7 +4214,7 @@ export const en = {
   'settings.customAgentsEdit': 'Edit',
   'settings.customAgentsAllowed': 'Allowed to start',
   'settings.customAgentsAllowedSession': 'Allowed to start until wmux quits (this computer cannot keep the approval)',
-  'settings.customAgentsNeedsAllow': 'Not allowed to start yet: wmux asks before it runs this line',
+  'settings.customAgentsNeedsAllow': 'Not allowed to start yet: allow it with the Allow button',
   'settings.customAgentsAllow': 'Allow…',
   'settings.customAgentsDelete': 'Delete',
   'settings.customAgentsDeleteBlocked': 'In use. Unbind its roles and remove its preset rows first.',
