@@ -50,5 +50,10 @@ describe('openOwnTasks', () => {
     const res = await openOwnTasks(ports({ listTasks: async (owner) => ({ tasks: closedB[owner] ?? [] }) }), 'a');
     expect('tasks' in res && res.tasks.map((t) => t.task.id)).toEqual(['c']);
   });
+
+  it('does not walk into a detached task: it left this tree with its tasks', async () => {
+    const detachedB: Record<string, Array<ReturnType<typeof task> & { detachedAt?: number }>> = { ...lists, 'ws-a': [{ ...task('b', 'closed'), detachedAt: 1 }] };
+    expect(await openOwnTasks(ports({ listTasks: async (owner) => ({ tasks: detachedB[owner] ?? [] }) }), 'a')).toEqual({ tasks: [] });
+  });
 });
 

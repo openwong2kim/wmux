@@ -66,7 +66,9 @@ export async function openOwnTasks(ports: OwnTasksPorts, taskId: string): Promis
         seen.add(task.id);
         const row = ports.rowOf(task.id);
         const remote = row?.remote !== undefined && row?.remote !== null;
-        // A closed task's own tasks may still be open: walked, not listed.
+        // A closed task's own tasks may still be open: walked, not listed. A
+        // detached one left this tree with its tasks: neither.
+        if (task.detachedAt !== undefined) continue;
         if (task.status === 'open') out.push({ task, ownerWorkspaceId: owner, ...(row?.taskWorkspaceId ? { taskWorkspaceId: row.taskWorkspaceId } : {}), level, remote });
         if (!remote && row?.taskWorkspaceId) next.push(row.taskWorkspaceId);
       }
