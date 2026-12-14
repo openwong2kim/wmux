@@ -111,12 +111,17 @@ export function devtoolsBindFailed(err) {
   return err?.name === 'TimeoutError' && text.includes('Cannot start http server for devtools');
 }
 
-/** Playwright stops a launch that timed out; make sure that app is gone
- *  before the next one asks for the single-instance lock. */
-function killLaunchedPid(err) {
+/** Playwright kills a launch that timed out; wait until that app is gone so
+ *  the next one does not meet its single-instance lock. Signal 0 only: the
+ *  pid comes from the launch log, so it is never sent a real signal. */
+async function waitLaunchedPidGone(err) {
   const m = /<launched> pid=(\d+)/.exec(`${err?.message ?? ''}\n${Array.isArray(err?.log) ? err.log.join('\n') : ''}`);
   if (!m) return;
-  try { process.kill(Number(m[1]), 'SIGKILL'); } catch { /* already gone */ }
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    try { process.kill(Number(m[1]), 0); } catch { return; }
+    await sleep(250);
+  }
 }
 
 /** `extraArgs` go to Electron after the harness's own (e.g. --force-device-scale-factor=2).
@@ -171,7 +176,7 @@ export async function launchApp(sb, { extraArgs = [], appRoot = ROOT } = {}) {
     // 18806 at the suite's third launch). That says nothing about the code
     // under test, so launch once more: the next start draws another port.
     if (!devtoolsBindFailed(err)) throw err;
-    killLaunchedPid(err);
+    await waitLaunchedPidGone(err);
     console.warn('[e2e] the app could not bind its CDP port; launching again');
     app = await launch();
   }
