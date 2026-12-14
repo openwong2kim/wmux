@@ -403,6 +403,7 @@ import { registerChatV2Rpc } from './chat/v2/rpc';
 import type { ChatV2Host } from './chat/v2/types';
 import { CHATV2_DISPOSE_TIMEOUT_MS } from '../shared/chatv2/limits';
 import { chatProviders } from './chat/providers';
+import { AcpPaneStatus } from './chat/acpPaneStatus';
 import { record as chatRecord } from './chat/adapter';
 import type { ChatInteractionAnswer } from '../shared/transcript/chatSession';
 import { selfCheckPeerPid } from '../shared/peerPid';
@@ -5472,13 +5473,22 @@ function registerRpcHandlers(
   pipeServer.onClientClose(id => desktopPhoneBridge?.disconnect(id));
   if (!chatSessions) {
     try {
+      const chatProviderList = chatProviders(wmuxDir);
+      // #1904 ACP tier: a managed ACP session's phase as its pane's agent status (acpPaneStatus.ts).
+      const acpPaneStatus = new AcpPaneStatus({
+        hookOwns: (id) => hookIngest?.authorityAgentFor(id) != null,
+        broadcast: (id, data) => pipeServer.broadcast({ type: 'agent.event', sessionId: id, data }),
+      });
       chatSessions = new ChatSessionService({
-        directory: path.join(wmuxDir, 'chat-sessions'), providers: chatProviders(wmuxDir),
+        directory: path.join(wmuxDir, 'chat-sessions'), providers: chatProviderList,
         pane: (id) => {
           const pane = sessionManager.getSession(id);
           return pane?.meta.spawnCwd ? { cwd: pane.meta.spawnCwd, env: pane.meta.env } : undefined;
         },
         changed: (id) => {
+          const managed = chatSessions?.status(id)?.managed;
+          if (managed) acpPaneStatus.note(id, chatProviderList.find((p) => p.id === managed.provider.id)?.agent, managed.provider.transport, managed.phase);
+          else acpPaneStatus.forget(id);
           // N7: a phone reading this pane's managed record re-reads on the nudge.
           webTerminalServer?.emitTranscriptNudge(id);
           if (chatPushTimers.has(id)) return;
