@@ -6,6 +6,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import type { Vendor } from './accountStore';
+import { ACCOUNT_STORE_ENV_KEY } from '../../shared/accountEnvKeys';
 
 /** What an account-store vendor provides. Members are added as each one is
  *  implemented for every vendor. */
@@ -54,8 +55,8 @@ const storeProvider = <V extends Vendor>(vendor: V, key: AccountsProvider['confi
 });
 
 export const STORE_ACCOUNT_PROVIDERS: { readonly [V in Vendor]: AccountsProvider<V> } = {
-  claude: storeProvider('claude', 'CLAUDE_CONFIG_DIR'),
-  codex: storeProvider('codex', 'CODEX_HOME'),
+  claude: storeProvider('claude', ACCOUNT_STORE_ENV_KEY.claude),
+  codex: storeProvider('codex', ACCOUNT_STORE_ENV_KEY.codex),
 };
 
 /** Each vendor's config-dir variable, as a plain object with one own key per vendor. */

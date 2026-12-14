@@ -4,9 +4,10 @@ import { PaneAccountRefusalError } from './paneAccount';
 import { getAccountsPath, isAccessibleDir } from '../../main/account/accountStore';
 import { getWmuxDir } from '../config';
 import { DESKTOP_ACCOUNT_ENV_COMMAND, PANE_ACCOUNT_ENV_KEY, type PaneAccountVendor } from '../../shared/phonePaneAccount';
+import { ACCOUNT_STORE_ENV_KEY_LIST } from '../../shared/accountEnvKeys';
 
 type AccountKey = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME';
-const KEYS: readonly AccountKey[] = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'];
+const KEYS: readonly AccountKey[] = ACCOUNT_STORE_ENV_KEY_LIST;
 type Desktop = Pick<DesktopPhoneBridge, 'available' | 'request'> & Partial<Pick<DesktopPhoneBridge, 'supports'>>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

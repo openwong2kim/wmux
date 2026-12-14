@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import { ENV_KEYS } from '../../shared/constants';
 import { PANE_ACCOUNT_ENV_KEY, type PaneAccountVendor } from '../../shared/phonePaneAccount';
+import { ACCOUNT_STORE_ENV_KEY_LIST } from '../../shared/accountEnvKeys';
 import { pwshQuote, type ResumeShell } from '../chat/v2/handoff';
 
-const ACCOUNT_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'] as const;
+const ACCOUNT_KEYS = ACCOUNT_STORE_ENV_KEY_LIST;
 const PHONE_PANE_ID = /^web-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Wrapper shells whose `-lc` profile can export these keys and whose syntax `export K='v';` is. */
 const POSIX_STEMS = new Set(['bash', 'zsh', 'sh', 'dash', 'ksh']);

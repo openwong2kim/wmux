@@ -9,6 +9,7 @@
  */
 
 import type { AccountStoreVendor } from './agentIdentity';
+import { ACCOUNT_STORE_ENV_KEY } from './accountEnvKeys';
 
 export type PaneAccountVendor = AccountStoreVendor;
 
@@ -85,10 +86,7 @@ export function parsePaneAccountFields(body: Record<string, unknown>):
  * The env keys an account overrides for its vendor. Only this key is replaced
  * on the new pane; the other vendor keeps the workspace binding.
  */
-export const PANE_ACCOUNT_ENV_KEY: Readonly<Record<PaneAccountVendor, 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'>> = {
-  claude: 'CLAUDE_CONFIG_DIR',
-  codex: 'CODEX_HOME',
-};
+export const PANE_ACCOUNT_ENV_KEY: Readonly<Record<PaneAccountVendor, 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'>> = ACCOUNT_STORE_ENV_KEY;
 
 /**
  * Desktop bridge command `accounts.envForAccount`: `{workspaceId, accountId}` →

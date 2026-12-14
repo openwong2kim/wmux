@@ -4,6 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ACCOUNT_STORE_ENV_KEY, ACCOUNT_STORE_ENV_KEY_LIST } from '../../../shared/accountEnvKeys';
+import { ACCOUNT_STORE_VENDORS, agentRow } from '../../../shared/agentIdentity';
 
 const SRC = path.resolve(__dirname, '..', '..', '..');
 const rel = (file: string) => path.relative(SRC, file).split(path.sep).join('/');
@@ -89,5 +91,22 @@ describe('storeAccountQuota stays in main', () => {
     expect(importers.map(rel)).toEqual(['main/account/AccountRotationService.ts']);
     const quota = valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountQuota.ts'));
     expect(quota.has('main/account/AccountRotationService.ts')).toBe(false);
+  });
+});
+
+describe('accountEnvKeys: the one source of the config-dir variables', () => {
+  it('has no value imports, so the renderer and the daemon can read it', () => {
+    expect([...valueImportClosure(path.join(SRC, 'shared', 'accountEnvKeys.ts'))]).toEqual(['shared/accountEnvKeys.ts']);
+    expect(valueImportClosure(path.join(SRC, 'daemon', 'index.ts')).has('shared/accountEnvKeys.ts')).toBe(true);
+  });
+
+  it('is frozen, and the agent registry (which imports nothing) names the same variable for every account-store vendor', () => {
+    expect(Object.isFrozen(ACCOUNT_STORE_ENV_KEY)).toBe(true);
+    expect(Object.isFrozen(ACCOUNT_STORE_ENV_KEY_LIST)).toBe(true);
+    expect(ACCOUNT_STORE_ENV_KEY_LIST).toEqual(ACCOUNT_STORE_VENDORS.map((v) => ACCOUNT_STORE_ENV_KEY[v]));
+    for (const vendor of ACCOUNT_STORE_VENDORS) {
+      const status = agentRow(vendor)?.setup?.loginStatus;
+      expect(status && status.read !== 'none' ? status.accountEnv : undefined, vendor).toBe(ACCOUNT_STORE_ENV_KEY[vendor]);
+    }
   });
 });

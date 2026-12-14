@@ -4,11 +4,11 @@
  * No Node imports: the renderer reads the sign-in key too.
  */
 
-import { PANE_ACCOUNT_ENV_KEY } from './phonePaneAccount';
+import { ACCOUNT_STORE_ENV_KEY, ACCOUNT_STORE_ENV_KEY_LIST, type AccountEnvKey } from './accountEnvKeys';
 import { isValidWslDistroName } from './wslDistro';
 import type { AccountStoreVendor } from './agentIdentity';
 
-export type AccountEnvKey = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME';
+export type { AccountEnvKey };
 export type AccountVendor = AccountStoreVendor;
 
 /**
@@ -23,12 +23,12 @@ export const WSL_ACCOUNT_KEYS_ENV = 'WMUX_WSL_ACCOUNT_KEYS';
 /** The distro a marked WSL pane runs in, set on its env by the WSL injection (never sent to Linux). */
 export const WSL_ACCOUNT_DISTRO_ENV = 'WMUX_WSL_ACCOUNT_DISTRO';
 
-export const ACCOUNT_ENV_KEYS: readonly AccountEnvKey[] = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'];
+export const ACCOUNT_ENV_KEYS: readonly AccountEnvKey[] = ACCOUNT_STORE_ENV_KEY_LIST;
 
-export const ACCOUNT_ENV_VENDOR: Record<AccountEnvKey, AccountVendor> = { CLAUDE_CONFIG_DIR: 'claude', CODEX_HOME: 'codex' };
+export const ACCOUNT_ENV_VENDOR: Record<AccountEnvKey, AccountVendor> = { [ACCOUNT_STORE_ENV_KEY.claude]: 'claude', [ACCOUNT_STORE_ENV_KEY.codex]: 'codex' };
 
 /** A vendor's account variable (the same map the phone pane account uses). */
-export const ACCOUNT_VENDOR_ENV: Readonly<Record<AccountVendor, AccountEnvKey>> = PANE_ACCOUNT_ENV_KEY;
+export const ACCOUNT_VENDOR_ENV: Readonly<Record<AccountVendor, AccountEnvKey>> = ACCOUNT_STORE_ENV_KEY;
 
 /** The marked account variables, in a fixed order; anything unknown is ignored. */
 export function parseWslAccountKeys(value: string | undefined): AccountEnvKey[] {
