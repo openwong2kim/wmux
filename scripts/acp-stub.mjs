@@ -255,7 +255,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   switch (method) {
     case 'initialize':
-      record('initialize');
+      // The pid lets a test wait for this process to exit before removing its folder.
+      record('initialize', { pid: process.pid });
       send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } });
       return;
     case 'session/new': {

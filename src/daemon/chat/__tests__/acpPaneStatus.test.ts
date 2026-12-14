@@ -47,6 +47,20 @@ describe('AcpPaneStatus', () => {
     expect(events.map(([, e]) => e.status)).toEqual(['running']);
   });
 
+  it('a phase held back while a hook owned the pane is announced once the hook lets go', () => {
+    let hook = true;
+    const { events, drive } = rig(() => hook);
+    drive('connecting', 'ready', 'running');
+    expect(events).toEqual([]);
+    hook = false;
+    // The session's next report (one per streamed chunk while it runs) announces it once.
+    drive('running', 'running', 'running');
+    expect(events).toEqual([['pane', { agent: 'Gemini CLI', status: 'running', message: 'Working', source: 'acp' }]]);
+    // The turn's end still reads as a finished turn, not a fresh ready.
+    drive('ready');
+    expect(events.at(-1)?.[1]).toEqual({ agent: 'Gemini CLI', status: 'complete', message: 'Turn complete', source: 'acp' });
+  });
+
   it('falls back to the screen path: a session that never connects sends nothing', () => {
     const { events, drive } = rig();
     drive('connecting', 'disconnected', 'connecting', 'unconfirmed');

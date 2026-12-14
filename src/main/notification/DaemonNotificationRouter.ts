@@ -866,11 +866,9 @@ export class DaemonNotificationRouter {
         // queued before the chat took the pane included).
         if (this.chatHeldPanes.has(payload.sessionId)) return;
         // #1904 ACP tier — a managed ACP session's status (`source: 'acp'`) never moves a pane
-        // its hook governs; the daemon sends none for one, and this holds if one is in flight.
-        if ((ev as { source?: unknown }).source === 'acp') {
-          const slug = agentDisplayToSlug(ev.agent);
-          if (slug && this.getHookRouter?.()?.isGovernedFor(payload.sessionId, slug)) return;
-        }
+        // a hook governs, under any agent (pane-wide, as the daemon's own gate is); the daemon
+        // sends none for one, and this holds if one is in flight.
+        if ((ev as { source?: unknown }).source === 'acp' && this.getHookRouter?.()?.authorityAgentFor(payload.sessionId)) return;
 
         // M1 replay — the metadata-only hook kinds (`decision:'activity'`).
         // None of them are emit-class: no toast, no lifecycle tee, no dedup

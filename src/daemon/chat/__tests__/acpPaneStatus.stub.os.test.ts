@@ -16,12 +16,24 @@ import type { ChatProvider } from '../adapter';
 
 const STUB = path.resolve(__dirname, '..', '..', '..', '..', 'scripts', 'acp-stub.mjs');
 const SECRET = 'S3CRET';
-const cleanup: (() => void)[] = [];
-afterEach(() => { cleanup.splice(0).reverse().forEach((fn) => fn()); });
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** Wait for the stub process to exit, and kill it if it has not: no child outlives the test. */
+async function reap(pid: number | undefined): Promise<void> {
+  if (!pid) return;
+  const deadline = Date.now() + 10_000;
+  while (alive(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  if (alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+}
 
 function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-acp-status-'));
-  cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Windows cannot remove a folder a live process holds (the stub runs with it as its cwd):
+  // the session is closed and its process reaped first; the retries are the second layer.
+  cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const script = path.join(dir, 'script.json');
   const log = path.join(dir, 'stub.jsonl');
   fs.writeFileSync(script, JSON.stringify({ turns: [{ steps: [
@@ -43,9 +55,13 @@ function rig() {
       else status.forget(id);
     },
   });
-  cleanup.push(() => service.dispose());
   const logged = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const nativeId = () => logged().find((e) => e.event === 'session/new')?.sessionId as string;
+  cleanup.push(async () => {
+    const pids = logged().filter((e) => e.event === 'initialize').map((e) => e.pid as number);
+    service.dispose();
+    for (const pid of pids) await reap(pid);
+  });
   return { service, events, logged, nativeId };
 }
 

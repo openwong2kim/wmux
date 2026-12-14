@@ -24,15 +24,20 @@ import { DaemonNotificationRouter } from '../DaemonNotificationRouter';
 const PTY = 'acp-pane-1';
 type Handler = (payload: never) => void;
 
-function routerRig(hookGoverned = false) {
+/** `hookAgent`: the agent a hook governs the pane as (pane-wide authority), or none. */
+function routerRig(hookAgent?: string) {
   const handlers = new Map<string, Handler>();
   const daemon = {
     on: vi.fn((event: string, cb: Handler) => { handlers.set(event, cb); }),
     off: vi.fn(),
     rpc: vi.fn(async () => ({ ok: true, panes: [] })),
   } as unknown as DaemonClient;
-  // Every other router method a no-op: only the governance answer matters here.
-  const hookRouter = new Proxy({}, { get: (_t, key) => (key === 'isGovernedFor' ? () => hookGoverned : () => undefined) }) as unknown as HookSignalRouter;
+  // Every other router method a no-op: only the governance answers matter here.
+  const hookRouter = new Proxy({}, { get: (_t, key) => {
+    if (key === 'authorityAgentFor') return () => (hookAgent ? { slug: hookAgent, ageMs: 0, exact: true } : undefined);
+    if (key === 'isGovernedFor') return (_pty: string, slug: string) => slug === hookAgent;
+    return () => undefined;
+  } }) as unknown as HookSignalRouter;
   const router = new DaemonNotificationRouter(daemon, () => null, () => hookRouter);
   router.start();
   const fire = (event: Record<string, unknown>) => (handlers.get('session:agent') as (p: unknown) => void)({ sessionId: PTY, event });
@@ -58,7 +63,7 @@ describe('DaemonNotificationRouter — ACP status beside the hook and screen sou
 
   it('(a) a hook-governed pane: a later ACP running edge does not move the hook\'s status', () => {
     // The daemon sends none for a hook-held pane (acpPaneStatus.test.ts); this is main's own guard.
-    const { acp, hook } = routerRig(true);
+    const { acp, hook } = routerRig('gemini');
     hook('complete');
     const before = statuses();
     expect(before.at(-1)).toBe('complete');
@@ -66,15 +71,24 @@ describe('DaemonNotificationRouter — ACP status beside the hook and screen sou
     expect(statuses()).toEqual(before);
   });
 
+  it('(a) pane-wide: a hook that governs the pane as another agent still keeps an ACP status off it', () => {
+    const { acp, detector } = routerRig('claude');
+    detector('waiting', 'Ready for input');
+    const before = statuses();
+    expect(before.at(-1)).toBe('waiting');
+    acp('running', 'Working');
+    expect(statuses()).toEqual(before);
+  });
+
   it('(b) an ACP status, then a hook event: the hook\'s status is the pane\'s', () => {
-    const { acp, hook } = routerRig(false);
+    const { acp, hook } = routerRig();
     acp('running', 'Working');
     hook('complete');
     expect(statuses().at(-1)).toBe('complete');
   });
 
   it('(c) a screen-only pane: an ACP status reads like a detector read, last one standing', () => {
-    const { acp, detector } = routerRig(false);
+    const { acp, detector } = routerRig();
     detector('waiting', 'Ready for input');
     acp('awaiting_input', 'Approval requested');
     expect(statuses()).toEqual(['waiting', 'awaiting_input']);

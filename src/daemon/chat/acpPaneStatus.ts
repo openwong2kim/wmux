@@ -51,24 +51,28 @@ function statusFor(phase: AcpPhase, after: AcpPhase | undefined): { status: Agen
 }
 
 export class AcpPaneStatus {
-  private readonly phases = new Map<string, AcpPhase>();
-  private readonly sent = new Map<string, string>();
+  /** Each pane's current phase, and the distinct phase before it. */
+  private readonly phases = new Map<string, { phase: AcpPhase; after?: AcpPhase }>();
+  /** The status last sent for each pane. */
+  private readonly sent = new Map<string, AgentEventStatus>();
 
   constructor(private readonly deps: AcpPaneStatusDeps) {}
 
   /**
-   * A managed session's phase, as ChatSessionService reports each change.
-   * `agent` is the registry agent its provider runs; a provider that runs none
-   * (or a non-ACP transport) reports nothing.
+   * A managed session's phase, as ChatSessionService reports each change (it
+   * reports one per streamed chunk too). `agent` is the registry agent its
+   * provider runs; a provider that runs none (or a non-ACP transport) reports
+   * nothing.
    */
   note(paneId: string, agent: AgentSlug | undefined, transport: string, phase: AcpPhase): void {
-    const after = this.phases.get(paneId);
-    if (after === phase) return;
-    this.phases.set(paneId, phase);
+    const known = this.phases.get(paneId);
+    const changed = known?.phase !== phase;
+    const after = changed ? known?.phase : known?.after;
+    if (changed) this.phases.set(paneId, { phase, after });
     if (!agent || transport !== 'acp') return;
     const next = statusFor(phase, after);
     if (!next) {
-      if (phase === 'disconnected' || phase === 'unconfirmed') {
+      if (changed && (phase === 'disconnected' || phase === 'unconfirmed')) {
         if (this.sent.has(paneId) && !this.deps.hookOwns(paneId)) {
           this.deps.broadcast(paneId, { agent: agentSlugToDisplay(agent), status: 'error', message: 'Agent disconnected', source: 'acp' });
         }
@@ -77,6 +81,8 @@ export class AcpPaneStatus {
       }
       return;
     }
+    // A hook holds the pane: nothing is sent, and nothing is recorded as sent,
+    // so the session's current status is announced once the hook lets go.
     if (this.deps.hookOwns(paneId)) return;
     // Identical consecutive statuses coalesce: a phase reported again sends nothing.
     if (this.sent.get(paneId) === next.status) return;
