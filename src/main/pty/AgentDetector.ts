@@ -22,6 +22,7 @@ import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTru
 import { trustPattern } from '../../shared/screenRules/trustPrompt';
 import { promptPattern } from '../../shared/screenRules/promptReady';
 import { spinnerPattern } from '../../shared/screenRules/spinner';
+import { identityPattern } from '../../shared/screenRules/identity';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -234,8 +235,8 @@ export function agentStatusToSignalKind(
 // itself is not enough: agents routinely print logs/docs about other agents.
 // Require an anchored Kiro chrome line (the exact banner or trust-mode footer)
 // AND the anchored composer placeholder from the same PTY session.
-const KIRO_CHROME_LINE = /^(?:Kiro\s*CLI(?:\s+v?\d[\w.-]*)?|Trust\s*All\s*Tools\s*active,\s*confirmations\s*are\s*off(?:\s*·.*)?)$/i;
-const KIRO_PROMPT_LINE = /^[▸>❯]?\s*ask\s*a\s*question\s*or\s*describe\s*a\s*task\s*↵?\s*$/i;
+const KIRO_CHROME_LINE = identityPattern('kiro.gate.banner');
+const KIRO_PROMPT_LINE = identityPattern('kiro.gate.prompt');
 
 // #850: Claude compound gate — two independent signals, same model as Kiro.
 // Signal A (banner): a TUI/OSC chrome LINE, not a substring anywhere in the
@@ -259,10 +260,10 @@ const KIRO_PROMPT_LINE = /^[▸>❯]?\s*ask\s*a\s*question\s*or\s*describe\s*a\s
 // starts — draws no splash either, so such a pane's gate never opened and its
 // first permission prompts were read by nobody. Gate evidence only: it is on
 // screen mid-turn too, so it never stands in for a `waiting` status.
-const CLAUDE_PROMPT_RE = /bypass\s*permissions\s*on|shift\+tab\s*to\s*cycle|⏸\s*manual\s*mode\s*on/;
+const CLAUDE_PROMPT_RE = identityPattern('claude.gate.prompt');
 // Cheap `ap.gate` hint only — checkGates does not use this on the 4 KB
 // probe. Line-level `isClaudeBannerChrome` is the real banner signal.
-const CLAUDE_BANNER_RE = /(?<!Open)(?<!Open\s)Claude\s*Code|claude-code/;
+const CLAUDE_BANNER_RE = identityPattern('claude.gate.banner');
 // Box / spinner / whitespace — stripped so a framed splash collapses to
 // `Claude Code` while a btop row (`3304  Claude Code  43%`) does not.
 const CHROME_NOISE_RE = /[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·✳*⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏▀▄█▌▐░▒▓]/g;
@@ -398,7 +399,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     agent: 'OpenClaude',
     slug: 'openclaude',
     hints: ['>', 'do', 'allow'],
-    gate: /Open\s*Claude|openclaude|╭.*OpenClaude/,
+    gate: identityPattern('openclaude.gate.banner'),
     patterns: [
       // Waiting — the bare ">" prompt after trim, optionally followed by a
       // spinner character (○) when the TUI is waiting for input.
@@ -415,7 +416,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     agent: 'Aider',
     slug: 'aider',
     hints: ['aider', 'applied'],
-    gate: /aider v/i,
+    gate: identityPattern('aider.gate.banner'),
     chrome: isAiderChrome,
     completeChromeRow: true,
     patterns: [
@@ -448,7 +449,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // lastAgent of a Claude pane and silenced every Claude pattern for the
     // rest of the session. The PermissionRequest hook (#1107) is Codex's
     // primary approval signal anyway.
-    gate: /OpenAI\s*Codex|Do you trust the contents of this directory|Trust\s*this\s*folder\?/,
+    gate: identityPattern('codex.gate.banner'),
     patterns: [
       { regex: promptPattern('codex.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
       // Approval prompts — clean-room transcribed from a live Codex CLI
@@ -530,7 +531,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
       end: /Waiting\s*for\s*user\s*confirmation\.\.\.(?!\s*\()/,
       also: [{ question: trustPattern('qwen.ready.question'), end: trustPattern('qwen.ready.end') }],
     },
-    gate: /Qwen\s*Code\s*\(v\d|Qwen - /,
+    gate: identityPattern('qwen.gate.banner'),
     chrome: isQwenChrome,
     completeChromeRow: true,
     // In the 60x30 capture the dialog's spinner row and the idle footer are
@@ -563,7 +564,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // (`gemini-2.5…`), not the word: a cwd like `~/gemini-cli` sits in
     // Claude's statusline on every repaint and must not pay for
     // candidateLines on each chunk.
-    gate: /Type\s*your\s*message\s*or|gemini-\d|Gemini CLI update/,
+    gate: identityPattern('gemini.gate.banner'),
     chrome: (line) => isGeminiChrome(line),
     // Its folder-trust dialog (live capture, 0.35.3 and 0.65.0), drawn at
     // startup in a boxed frame before the composer: read off the grid once a
@@ -596,7 +597,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     slug: 'agy',
     hints: ['trust', 'esc', '?', 'quota', 'exhausted'],
     approvalScreen: agyScreenApproval,
-    gate: /Antigravity\s*CLI/,
+    gate: identityPattern('agy.gate.banner'),
     chrome: isAntigravityChrome,
     completeChromeRow: true,
     patterns: [
@@ -629,7 +630,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     slug: 'opencode',
     hints: ['opencode'],
     approvalScreen: openCodeScreenApproval,
-    gate: /OpenCode|OC \|/,
+    gate: identityPattern('opencode.gate.banner'),
     chrome: isOpenCodeChrome,
     patterns: [
       { regex: promptPattern('opencode.line.prompt'),                 status: 'waiting',   message: 'Waiting for input' },
@@ -656,7 +657,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // The question, then the key footer that is the selector's last row (a
     // narrow pane wraps `cancel`).
     approvalReady: { question: trustPattern('pi.ready.question'), end: trustPattern('pi.ready.end') },
-    gate: /π - /,
+    gate: identityPattern('pi.gate.banner'),
     chrome: isPiChrome,
     patterns: [],
   },
@@ -666,7 +667,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     agent: 'GitHub Copilot CLI',
     slug: 'copilot',
     hints: ['copilot'],
-    gate: /GitHub\s*Copilot/,
+    gate: identityPattern('copilot.gate.banner'),
     chrome: isCopilotChrome,
     completeChromeRow: true,
     patterns: [
@@ -685,7 +686,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // Line-level chrome only — see isGrokChrome. The regex here is the
     // cheap hint checkGates uses before walking lines; the slug === 'grok'
     // branch is what actually opens the gate.
-    gate: /Grok\s+\d+(?:\.\d+)?\s+is here|Help improve Grok|Select ['']Grok|Grok\s+\d+(?:\.\d+)?\s+\([^)]+\)\s*·\s*always-approve/,
+    gate: identityPattern('grok.gate.banner'),
     patterns: [
       { regex: /Help improve Grok/,                    status: 'waiting', message: 'Ready for input' },
       { regex: /Grok\s+\d+(?:\.\d+)?\s+is here/,       status: 'waiting', message: 'Ready for input' },
@@ -1121,14 +1122,13 @@ function visibleChrome(line: string): string {
 /** OSC title, or a line whose visible text *starts* with `Claude Code`. */
 function isClaudeBannerChrome(line: string): boolean {
   // OSC titles intentionally contain ESC and BEL delimiters.
-  // eslint-disable-next-line no-control-regex
-  if (/\x1b\]0;[^\x07]*(?<!Open)(?<!Open\s)Claude/.test(line)) return true;
+  if (identityPattern('claude.chrome.title').test(line)) return true;
   const stripped = stripAnsi(line);
   if (SOURCE_LINE_RE.test(stripped)) return false;
   const v = visibleChrome(stripped);
   // Prefix, not substring: btop's `3304  Claude Code  43%` must not count.
   // Suffix is allowed (`Claude Code starting`, `Claude Code v2.1.172`).
-  return /^Claude\s*Code\b/i.test(v);
+  return identityPattern('claude.chrome.banner').test(v);
 }
 
 /**
@@ -1152,7 +1152,7 @@ function isClaudeBannerChrome(line: string): boolean {
 // the name may touch with no space at all.
 // The whole Block Elements range, not the six glyphs of one build: a future
 // logo drawn with other shades must not reopen this gap.
-const CLAUDE_SPLASH_RE = /[\u2580-\u259f]+ClaudeCodev\d+\.\d+/;
+const CLAUDE_SPLASH_RE = identityPattern('claude.chrome.splash');
 function isClaudeSplashLine(line: string): boolean {
   const stripped = stripAnsi(line);
   if (SOURCE_LINE_RE.test(stripped)) return false;
@@ -1176,7 +1176,7 @@ function isCodexChrome(line: string): boolean {
   const stripped = stripAnsi(line);
   if (SOURCE_LINE_RE.test(stripped)) return false;
   const v = visibleChrome(stripped);
-  return /^>_\s*OpenAI\s*Codex\b/.test(v)
+  return identityPattern('codex.chrome.banner').test(v)
     || trustPattern('codex.chrome.contents').test(v)
     // 0.162.1 explains on the same row; the bare question is also Kimi's.
     || trustPattern('codex.chrome.folder').test(v);
@@ -1193,11 +1193,10 @@ function isCodexChrome(line: string): boolean {
  * (`vim 'Qwen - notes.md'`) does not.
  */
 function isQwenChrome(line: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  if (/\x1b\][02];(?:\S{1,3} )?Qwen - [^\x07\x1b\r\n]{1,160}? {2,}(?:\x07|\x1b\\)/.test(line)) return true;
+  if (identityPattern('qwen.chrome.title').test(line)) return true;
   const stripped = stripAnsi(line);
   if (SOURCE_LINE_RE.test(stripped)) return false;
-  return /^>_\s*Qwen\s*Code\s*\(v\d+\.\d+\.\d+[\w.+-]*\)$/.test(visibleChrome(stripped));
+  return identityPattern('qwen.chrome.banner').test(visibleChrome(stripped));
 }
 
 /**
@@ -1223,9 +1222,9 @@ function isGeminiChrome(line: string): boolean {
   const v = visibleChrome(stripped);
   // `\s*` between the words: a cursor-drawn row loses its spaces after the
   // strip (the same reason CLAUDE_PROMPT_RE and the Kiro check allow it).
-  return /^[>!*]?\s*Type\s*your\s*message\s*or\s*(?:@path\/to\/file|(?:hold\s*)?space\s*to\s*talk)/.test(v)
+  return identityPattern('gemini.chrome.composer').test(v)
     || isGeminiFooterRow(line)
-    || /^Gemini CLI update available/.test(v);
+    || identityPattern('gemini.chrome.update').test(v);
 }
 
 /**
@@ -1251,19 +1250,19 @@ function isGeminiFooterRow(line: string): boolean {
     .replace(/[\r\n]/g, '')
     .trimEnd();
   if (/[│┃║|]/.test(row)) return false;
-  return /\S(?: {2,}| · )gemini-\d[\w.-]*(?: +·)? +(?:\d+%(?: +used)?|\(\d+% *context *left\))$/i.test(row);
+  return identityPattern('gemini.chrome.footer').test(row);
 }
 
 /** Existing Aider startup fixtures carry its version on a row of its own. */
 function isAiderChrome(line: string): boolean {
-  return /^aider v\d+\.\d+\.\d+(?:[\w.+-]*)?$/i.test(visibleChrome(line));
+  return identityPattern('aider.chrome.banner').test(visibleChrome(line));
 }
 
 /** agy 1.2.13 live-capture shapes, including the block-glyph version logo. */
 function isAntigravityChrome(line: string): boolean {
   const v = visibleChrome(line);
-  return /^Antigravity\s*CLI\s+\d+\.\d+\.\d+(?:[\w.+-]*)?$/.test(v)
-    || /^Welcome\s+to\s+the\s+Antigravity\s*CLI\.(?:\s+You\s+are\s+currently\s+not\s+signed\s+in\.)?$/.test(v);
+  return identityPattern('agy.chrome.banner').test(v)
+    || identityPattern('agy.chrome.welcome').test(v);
 }
 
 /**
@@ -1275,8 +1274,7 @@ function isAntigravityChrome(line: string): boolean {
  * hook/process identity instead of guessing from documentation on screen.
  */
 function isOpenCodeChrome(line: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /\x1b\][02];(?:OpenCode|OC \| [^\x07\x1b\r\n]{1,160})(?:\x07|\x1b\\)/.test(line);
+  return identityPattern('opencode.chrome.title').test(line);
 }
 
 /**
@@ -1287,8 +1285,7 @@ function isOpenCodeChrome(line: string): boolean {
  * OSC or the same words as visible text are not evidence.
  */
 function isPiChrome(line: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /\x1b\][02];π - [^\x07\x1b\r\n]*(?:\x07|\x1b\\)/.test(line);
+  return identityPattern('pi.chrome.title').test(line);
 }
 
 /**
@@ -1297,7 +1294,7 @@ function isPiChrome(line: string): boolean {
  * are not provider output. Keep the optional historical `in the` spelling.
  */
 function isCopilotChrome(line: string): boolean {
-  return /^Welcome\s+to\s+GitHub\s+Copilot\s+(?:in\s+the\s+)?CLI!?$/.test(visibleChrome(line));
+  return identityPattern('copilot.chrome.welcome').test(visibleChrome(line));
 }
 
 /**
@@ -1311,7 +1308,7 @@ export function drawsCodexBanner(chunk: string): boolean {
   if (!chunk.includes('OpenAI')) return false;
   return candidateLines(chunk).some((line) => {
     const stripped = stripAnsi(line);
-    return !SOURCE_LINE_RE.test(stripped) && /^>_\s*OpenAI\s*Codex\b/.test(visibleChrome(stripped));
+    return !SOURCE_LINE_RE.test(stripped) && identityPattern('codex.chrome.banner').test(visibleChrome(stripped));
   });
 }
 
@@ -1333,7 +1330,7 @@ export function drawsCodexBanner(chunk: string): boolean {
 const GROK_LETTERS = [0x67, 0x72, 0x6f, 0x6b]; // g r o k
 const GROK_START_G = /g/gi;
 export function mayDrawGrokChrome(text: string): boolean {
-  if (!text.includes('\x1b')) return /grok/i.test(text);
+  if (!text.includes('\x1b')) return identityPattern('grok.chrome.prefilter').test(text);
   // Bit s: s letters matched, right after the last one. Bit 4 + s: s
   // letters matched, inside a gap after them.
   let states = 0;
@@ -1377,18 +1374,18 @@ export function drawsGrokChrome(text: string): boolean {
 function isGrokChrome(line: string): boolean {
   const stripped = stripAnsi(line);
   const v = visibleChrome(stripped);
-  if (/^Grok\s+\d+(?:\.\d+)?\s+is here/i.test(v)) return true;
-  if (/Help improve Grok/i.test(v) && /\[Opt\s+(?:out|in)\]/i.test(v)) {
+  if (identityPattern('grok.chrome.release').test(v)) return true;
+  if (identityPattern('grok.chrome.improve').test(v) && identityPattern('grok.chrome.optIn').test(v)) {
     return !SOURCE_LINE_RE.test(stripped);
   }
-  if (/Select ['\u2018\u2019]Grok/i.test(v)) {
+  if (identityPattern('grok.chrome.select').test(v)) {
     return !SOURCE_LINE_RE.test(stripped);
   }
   // Live composer, 2026-08-16: `╰──── Grok 4.6 (high) · always-approve ─╯`
   // Require the box so a source comment quoting the phrase does not match.
   if (
-    /Grok\s+\d+(?:\.\d+)?\s+\([^)]+\)/i.test(v)
-    && /always-approve/i.test(v)
+    identityPattern('grok.chrome.model').test(v)
+    && identityPattern('grok.chrome.approve').test(v)
     && /[╰╯─]/.test(stripped)
     && !SOURCE_LINE_RE.test(stripped)
   ) {
