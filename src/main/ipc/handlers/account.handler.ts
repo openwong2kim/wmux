@@ -368,10 +368,17 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
       return { ok: true };
     }));
 
+  // Answered only for the main window's top frame (the login-status poll and
+  // the account vault below).
+  const assertMainWindow = (e: IpcMainInvokeEvent): void => {
+    if (!isMainWindowSender(e, getWindow())) throw new AccountError('invalid', 'not allowed from this window');
+  };
+
   // Poll target during onboarding (login-completion detection) + refresh rows.
   // configDir is capability-bound to account dirs (no arbitrary-file reads).
   ipcMain.handle(IPC.ACCOUNT_CREDENTIAL_STATUS, wrapHandler(IPC.ACCOUNT_CREDENTIAL_STATUS,
-    async (_e, args: { vendor: unknown; configDir: unknown }): Promise<CredentialStatus> => {
+    async (e, args: { vendor: unknown; configDir: unknown }): Promise<CredentialStatus> => {
+      assertMainWindow(e);
       if (!isVendor(args?.vendor)) throw new AccountError('invalid', 'invalid vendor');
       const dir = assertReadableAccountDir(assertString(args?.configDir, 'configDir'));
       return STORE_ACCOUNT_LOGIN_STATUS[args.vendor].credentialStatus(dir);
@@ -380,9 +387,6 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
   // ── Account vault (accountVault.ts). No value crosses to the renderer:
   // the clipboard is read here, and replies carry names and metadata only.
   // Only the main window's top frame may touch the vault, as for bot secrets.
-  const assertMainWindow = (e: IpcMainInvokeEvent): void => {
-    if (!isMainWindowSender(e, getWindow())) throw new AccountError('invalid', 'not allowed from this window');
-  };
   const knownAccount = (e: IpcMainInvokeEvent, v: unknown): string => {
     assertMainWindow(e);
     const id = assertSafeId(v, 'accountId');
