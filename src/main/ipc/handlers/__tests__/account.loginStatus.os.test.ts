@@ -226,6 +226,22 @@ describe('the read guard, and edges it lets through as they are today', () => {
     await expect(status('gemini', accountDir('g'))).rejects.toThrow('invalid vendor');
   });
 
+  it('a refused read never reaches either vendor\'s status', async () => {
+    const { STORE_ACCOUNT_LOGIN_STATUS } = await import('../../../account/storeAccountLoginStatus');
+    const claude = vi.spyOn(STORE_ACCOUNT_LOGIN_STATUS.claude, 'credentialStatus');
+    const codex = vi.spyOn(STORE_ACCOUNT_LOGIN_STATUS.codex, 'credentialStatus');
+    try {
+      await expect(status('codex', fs.mkdtempSync(path.join(tmp, 'outside-')))).rejects.toThrow();
+      await expect(status('claude', path.join(accountsRoot(), '..', 'escape'))).rejects.toThrow();
+      await expect(status('gemini', accountDir('g'))).rejects.toThrow();
+      expect(claude).not.toHaveBeenCalled();
+      expect(codex).not.toHaveBeenCalled();
+    } finally {
+      claude.mockRestore();
+      codex.mockRestore();
+    }
+  });
+
   it('a configDir that is a file reads as not logged in', async () => {
     setPlatform('linux');
     const file = path.join(accountsRoot(), 'plain-file');
