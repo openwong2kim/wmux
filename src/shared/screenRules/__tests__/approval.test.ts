@@ -37,6 +37,14 @@ describe('approval rules', () => {
     expect(table).toEqual(originals);
   });
 
+  it('left none of the original literals behind in the readers they came from', () => {
+    const root = path.resolve(__dirname, '..', '..', '..', '..');
+    for (const o of APPROVAL_ORIGINALS) {
+      const file = o.from.split(':')[0];
+      expect(fs.readFileSync(path.join(root, file), 'utf8').includes(String(o.pattern)), o.id).toBe(false);
+    }
+  });
+
   it('is a frozen leaf module: type-only imports', () => {
     expect(Object.isFrozen(APPROVAL_RULES)).toBe(true);
     const source = fs.readFileSync(path.resolve(__dirname, '..', 'approval.ts'), 'utf8');

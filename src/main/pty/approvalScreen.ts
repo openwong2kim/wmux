@@ -5,6 +5,7 @@ import { parseTerminalPrompt } from '../../daemon/approvals/terminalPromptParse'
 import { screenReaderKeyRow } from '../../daemon/approvals/screenReaderKeyRow';
 import { readFolderTrustScreen } from '../../daemon/approvals/approvalKeystrokes';
 import { trustPattern } from '../../shared/screenRules/trustPrompt';
+import { approvalPattern } from '../../shared/screenRules/approval';
 
 export interface ScreenApproval {
   text: string;
@@ -154,7 +155,7 @@ const QWEN_CHOICES: ChoiceRows = {
   required: [/^(?:›\s*)?1\.\s+Yes\b/, /\bNo\b/],
 };
 /** The spinner row that ends every Qwen permission dialog, without the counters a running turn adds. */
-const QWEN_DIALOG_END = /^[\u2800-\u28ff]\s*Waiting\s+for\s+user\s+confirmation\.\.\.$/;
+const QWEN_DIALOG_END = approvalPattern('qwen.screen.end');
 
 /**
  * Qwen Code 0.26.1 permission dialogs (shell, file write and edit; 120 and 60
@@ -167,7 +168,7 @@ const QWEN_DIALOG_END = /^[\u2800-\u28ff]\s*Waiting\s+for\s+user\s+confirmation\
  */
 export function qwenScreenApproval(rows: readonly string[]): ScreenApproval | null {
   const cleaned = rows.map((row) => row.replace(/\s*[\u2580-\u259f]$/, ''));
-  if (!choiceDialog(cleaned, /^(?:Allow execution of: .+[?…]|Apply this change\?)$/, QWEN_DIALOG_END, QWEN_CHOICES)) return null;
+  if (!choiceDialog(cleaned, approvalPattern('qwen.screen.question'), QWEN_DIALOG_END, QWEN_CHOICES)) return null;
   return { text: 'Waiting for user confirmation...', message: 'Approval requested' };
 }
 
@@ -177,8 +178,8 @@ export function qwenScreenApproval(rows: readonly string[]): ScreenApproval | nu
  * question row goes on with the explanation.
  */
 export function codexScreenApproval(rows: readonly string[]): ScreenApproval | null {
-  const text = choiceDialog(rows, /^Would you like to (?:run the following command|make the following edits)\?$/,
-    /^Press enter to confirm or esc to cancel$/i);
+  const text = choiceDialog(rows, approvalPattern('codex.screen.question'),
+    approvalPattern('codex.screen.end'));
   if (text) return { text, message: 'Approval requested' };
   // The question row's fixed start is the text: its wrap changes with the width.
   const trust = 'Trust this folder?';
@@ -200,7 +201,7 @@ export function folderTrustScreenApproval(rows: readonly string[]): ScreenApprov
 /** OpenCode 1.18.30 permission fixture: horizontal choices with a key footer. */
 export function openCodeScreenApproval(rows: readonly string[]): ScreenApproval | null {
   const tail = rowsAtBottom(rows).slice(-12);
-  const footer = /^Allow once\s+Allow always\s+Reject\s+ctrl\+f fullscreen\s+⇆ select\s+enter confirm$/i;
+  const footer = approvalPattern('opencode.screen.footer');
   if (!footer.test(tail.at(-1) ?? '') || !tail.includes('△ Permission required')) return null;
   return { text: '△ Permission required', message: 'Permission requested' };
 }
