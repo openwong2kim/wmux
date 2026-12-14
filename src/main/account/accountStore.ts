@@ -27,11 +27,12 @@ import { randomUUID } from 'node:crypto';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicReadJSONSync, atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import { ACCOUNT_STORE_VENDORS, isAccountStoreVendor, type AccountStoreVendor } from '../../shared/agentIdentity';
+import { STORE_ACCOUNT_ENV_KEYS } from './storeAccountProviders';
 import { normalizeAccountGroup } from '../../shared/accountGroup';
 
-/** The registry rows with `accounts: 'account-store'`. Each one's config-dir
- *  variable is listed in VENDOR_ENV_KEY, so a new member does not compile
- *  until it has one. */
+/** The registry rows with `accounts: 'account-store'`. Each one has a
+ *  provider in STORE_ACCOUNT_PROVIDERS (its config-dir variable among them),
+ *  so a new member does not compile until it has one. */
 export type Vendor = AccountStoreVendor;
 
 export interface Account {
@@ -63,11 +64,8 @@ const SCHEMA_VERSION = 1;
 const MAX_ACCOUNTS = 50;
 const MAX_NAME_CHARS = 120;
 
-/** Env var each vendor reads to select its config dir. */
-const VENDOR_ENV_KEY: Record<Vendor, string> = {
-  claude: 'CLAUDE_CONFIG_DIR',
-  codex: 'CODEX_HOME',
-};
+/** Env var each vendor reads to select its config dir (its provider's). */
+const VENDOR_ENV_KEY: Record<Vendor, string> = STORE_ACCOUNT_ENV_KEYS;
 
 export function getAccountsPath(dir: string = getWmuxDir()): string {
   return path.join(dir, 'accounts.json');

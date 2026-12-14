@@ -6,11 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ clipboard: {}, ipcMain: { removeHandler: vi.fn(), handle: vi.fn() } }));
-
-import { buildLoginCommand } from '../../ipc/handlers/account.handler';
-import { defaultSourceDir } from '../accountProvision';
+import fs from 'node:fs';
+import { agentRow } from '../../../shared/agentIdentity';
 import { VENDOR_ENV_KEYS } from '../accountStore';
+import { STORE_ACCOUNT_PROVIDERS } from '../storeAccountProviders';
+
+const buildLoginCommand = (vendor: 'claude' | 'codex', dir: string) => STORE_ACCOUNT_PROVIDERS[vendor].loginCommand(dir);
+const defaultSourceDir = (vendor: 'claude' | 'codex') => STORE_ACCOUNT_PROVIDERS[vendor].configDirEnv.defaultDir();
 
 const HAZARDS = [
   `/plain/dir`,
@@ -140,4 +142,26 @@ describe('the account-store vendor facts', () => {
       ]
     `);
   });
+
+  it('each provider is for its own vendor, and its variable is the one the registry checks sign-in with', () => {
+    for (const vendor of ['claude', 'codex'] as const) {
+      const provider = STORE_ACCOUNT_PROVIDERS[vendor];
+      expect(provider.vendor).toBe(vendor);
+      expect(provider.configDirEnv.key).toBe(VENDOR_ENV_KEYS[vendor]);
+      const status = agentRow(vendor)?.setup?.loginStatus;
+      expect(status && status.read !== 'none' ? status.accountEnv : undefined).toBe(provider.configDirEnv.key);
+    }
+  });
 });
+
+// The facts live in the provider module only: the old spots must not grow
+// their own copies again.
+describe('the account-store vendor facts', () => {
+  it('are not written out again where they used to be', () => {
+    const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '..', f), 'utf8');
+    expect(read('../ipc/handlers/account.handler.ts')).not.toMatch(/function buildLoginCommand\b|codex login|claude auth login/);
+    expect(read('accountProvision.ts')).not.toMatch(/function defaultSourceDir\b|'\.codex'|'\.claude'/);
+    expect(read('accountStore.ts')).not.toMatch(/claude:\s*'CLAUDE_CONFIG_DIR'|codex:\s*'CODEX_HOME'/);
+  });
+});
+

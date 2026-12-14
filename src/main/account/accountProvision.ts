@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { Vendor } from './accountStore';
+import { STORE_ACCOUNT_PROVIDERS } from './storeAccountProviders';
 import { ACCOUNT_SHARE_MANIFEST, ACCOUNT_SHARE_MARKER } from '../../shared/wslAccountHome';
 
 // Per-vendor share manifests (shared/wslAccountHome, which a new WSL account home
@@ -40,13 +41,6 @@ const SHARED_COPY_FILES = SHARE_MANIFEST.claude.copyFiles;
  *  Code's settings, where its hooks are registered). */
 export function copiesSettingsJson(vendor: Vendor): boolean {
   return SHARE_MANIFEST[vendor].copyFiles.includes('settings.json');
-}
-
-/** Default source config dir per vendor (where the user's existing setup lives). */
-export function defaultSourceDir(vendor: Vendor): string {
-  return vendor === 'codex'
-    ? path.join(os.homedir(), '.codex')
-    : path.join(os.homedir(), '.claude');
 }
 
 /** Returns true only when the link now exists — a swallowed failure must not be
@@ -85,7 +79,7 @@ export function provisionAccountDir(opts: {
   sourceDir?: string;
 }): ProvisionResult {
   const { configDir, vendor, share } = opts;
-  const sourceDir = opts.sourceDir ?? defaultSourceDir(vendor);
+  const sourceDir = opts.sourceDir ?? STORE_ACCOUNT_PROVIDERS[vendor].configDirEnv.defaultDir();
   fs.mkdirSync(configDir, { recursive: true });
 
   const linked: string[] = [];

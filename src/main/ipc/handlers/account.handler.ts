@@ -22,6 +22,7 @@ import {
   type Account,
 } from '../../account/accountStore';
 import { copiesSettingsJson, provisionAccountDir, type ProvisionResult } from '../../account/accountProvision';
+import { STORE_ACCOUNT_PROVIDERS } from '../../account/storeAccountProviders';
 import { envClaudeConfigDir } from '../../../shared/claudeConfigTargets';
 import { claudeConfigDirEnv } from '../../hooks/claudeConfigDirProbe';
 import { installHooksIntoNewAccount } from './hooksBridge.handler';
@@ -139,28 +140,6 @@ function tokenSignInOf(a: Account): AccountRow['tokenSignIn'] {
   } catch {
     return undefined;
   }
-}
-
-/** Build the platform-correct, properly-escaped, process-scoped login command
- *  for a vendor + config dir (Codex/GLM review: was PowerShell-only + wrong
- *  codex subcommand + broke on quoted paths). Generated in MAIN because the
- *  renderer can't reliably see process.platform. */
-export function buildLoginCommand(vendor: Vendor, configDir: string): string {
-  const win = process.platform === 'win32';
-  if (win) {
-    // PowerShell single-quote: escape ' by doubling it. Env set is scoped to
-    // the current shell process, not persisted.
-    const p = configDir.replace(/'/g, "''");
-    return vendor === 'codex'
-      ? `$env:CODEX_HOME='${p}'; codex login`
-      : `$env:CLAUDE_CONFIG_DIR='${p}'; claude auth login`;
-  }
-  // POSIX: inline VAR=... prefix scopes the var to just this command. Escape '
-  // by closing/reopening the quote.
-  const p = configDir.replace(/'/g, `'\\''`);
-  return vendor === 'codex'
-    ? `CODEX_HOME='${p}' codex login`
-    : `CLAUDE_CONFIG_DIR='${p}' claude auth login`;
 }
 
 export interface OnboardPrepareResult {
@@ -347,7 +326,7 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
       accounts.map(async (a) => ({
         ...a,
         status: await credentialStatus(a.vendor, a.configDir),
-        loginCommand: buildLoginCommand(a.vendor, a.configDir),
+        loginCommand: STORE_ACCOUNT_PROVIDERS[a.vendor].loginCommand(a.configDir),
         tokenSignIn: tokenSignInOf(a),
         vaultCount: vaultCountOf(a),
       })),
@@ -363,7 +342,7 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
       if (!isVendor(args?.vendor)) throw new AccountError('invalid', 'invalid vendor');
       const share = args.share !== false; // default: hybrid share ON
       const { provisioned } = await provisionNewAccountDir(args.vendor, share);
-      return { ...provisioned, loginCommand: buildLoginCommand(args.vendor, provisioned.configDir) };
+      return { ...provisioned, loginCommand: STORE_ACCOUNT_PROVIDERS[args.vendor].loginCommand(provisioned.configDir) };
     }));
 
   // Register an account (post-login). configDir is canonicalized + deduped in
