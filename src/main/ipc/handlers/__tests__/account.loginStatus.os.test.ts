@@ -247,7 +247,9 @@ describe('the read guard, and edges it lets through as they are today', () => {
     const file = path.join(accountsRoot(), 'plain-file');
     fs.writeFileSync(file, 'x');
     expect(await status('codex', file)).toEqual({ loggedIn: false, stamp: null });
-    expect(await status('claude', file)).toEqual({ loggedIn: false, detail: 'read-error' });
+    // The stub only picks the loader's branch; the read itself hits the real host fs, where a
+    // file used as a dir is ENOTDIR on POSIX (read-error) and ENOENT on Windows (not-found).
+    expect(await status('claude', file)).toEqual({ loggedIn: false, detail: realPlatform === 'win32' ? 'not-found' : 'read-error' });
   });
 
   it.runIf(realPlatform !== 'win32')('a symlink inside accounts/ passes the lexical guard and is read where it points', async () => {
