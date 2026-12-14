@@ -61,7 +61,9 @@ vi.mock('electron', () => ({
   clipboard: { readText: vi.fn(async () => ''), clear: vi.fn(async () => undefined) },
   ipcMain: { removeHandler: vi.fn(), handle: vi.fn() },
 }));
-vi.mock('../../mainWindowSender', () => ({ isMainWindowSender: () => true }));
+/** Whether the sender is the main window's top frame; every case but the sender ones says yes. */
+const sender = vi.hoisted(() => ({ isMain: vi.fn<(e: unknown, win: unknown) => boolean>(() => true) }));
+vi.mock('../../mainWindowSender', () => ({ isMainWindowSender: sender.isMain }));
 vi.mock('../../../../daemon/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../daemon/config')>()),
   getWmuxDir: () => h.wmuxDir,
@@ -118,6 +120,7 @@ beforeEach(() => {
   cp.script = []; cp.calls = []; cp.violations = [];
   expectedServices = null;
   vi.mocked(ipcMain.handle).mockClear();
+  sender.isMain.mockReset().mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -258,5 +261,46 @@ describe('the read guard, and edges it lets through as they are today', () => {
     const link = path.join(accountsRoot(), 'link');
     fs.symlinkSync(target, link);
     expect(await status('codex', link)).toEqual({ loggedIn: true, stamp: credentialFingerprint(CODEX_BLOB) });
+  });
+});
+
+describe('the sender: only the main window gets an answer, like the account vault', () => {
+  it('a main-window call returns the same result, with the event passed to the sender check', async () => {
+    const dir = accountDir('ok', { 'auth.json': CODEX_BLOB });
+    const event = { sender: 'main-window' };
+    expect(await handler(IPC.ACCOUNT_CREDENTIAL_STATUS)(event, { vendor: 'codex', configDir: dir }))
+      .toEqual({ loggedIn: true, stamp: credentialFingerprint(CODEX_BLOB) });
+    expect(sender.isMain).toHaveBeenCalledWith(event, null);
+  });
+
+  it('another sender is refused as the vault refuses it, before the vendor and dir checks, reading nothing', async () => {
+    setPlatform('darwin');
+    sender.isMain.mockReturnValue(false);
+    const { STORE_ACCOUNT_LOGIN_STATUS } = await import('../../../account/storeAccountLoginStatus');
+    const claude = vi.spyOn(STORE_ACCOUNT_LOGIN_STATUS.claude, 'credentialStatus');
+    const codex = vi.spyOn(STORE_ACCOUNT_LOGIN_STATUS.codex, 'credentialStatus');
+    try {
+      const event = { sender: 'other-window' };
+      const vaultRefusal = await handler(IPC.ACCOUNT_VAULT_LIST)(event, { accountId: 'acct-1' }).catch((err: unknown) => err);
+      expect(vaultRefusal).toBeInstanceOf(Error);
+      const refused = { message: (vaultRefusal as Error).message, code: (vaultRefusal as { code?: unknown }).code };
+      expect(refused.message).toMatch(/not allowed from this window$/);
+      const refusalOf = async (args: unknown) => {
+        const err = await handler(IPC.ACCOUNT_CREDENTIAL_STATUS)(event, args).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(Error);
+        return { message: (err as Error).message, code: (err as { code?: unknown }).code };
+      };
+      expect(await refusalOf({ vendor: 'claude', configDir: accountDir('mac') })).toEqual(refused);
+      expect(await refusalOf({ vendor: 'codex', configDir: accountDir('ok', { 'auth.json': CODEX_BLOB }) })).toEqual(refused);
+      // The sender check comes first: a bad vendor or an outside dir gets the same refusal.
+      expect(await refusalOf({ vendor: 'gemini', configDir: accountDir('g') })).toEqual(refused);
+      expect(await refusalOf({ vendor: 'codex', configDir: fs.mkdtempSync(path.join(tmp, 'outside-')) })).toEqual(refused);
+      expect(sender.isMain).toHaveBeenCalledWith(event, null);
+      expect(claude).not.toHaveBeenCalled();
+      expect(codex).not.toHaveBeenCalled();
+    } finally {
+      claude.mockRestore();
+      codex.mockRestore();
+    }
   });
 });
