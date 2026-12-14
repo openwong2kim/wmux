@@ -20,6 +20,7 @@ import { CLAUDE_SANDBOXED_ENV } from '../../shared/agentFirstRun';
 import { buildWebPaneEnv } from '../web/webPaneEnv';
 import { VENDOR_AUTH_NAMES, isContinueSignInName } from '../../shared/agentAuthNames';
 import { agentRow } from '../../shared/agentIdentity';
+import { ACCOUNT_STORE_ENV_KEY } from '../../shared/accountEnvKeys';
 
 /**
  * Unattended runs (claude auto/bypass, codex scoped/bypass) get no wmux MCP
@@ -141,10 +142,7 @@ export function scrubAgentEnv(env: Record<string, string>): Record<string, strin
   return out;
 }
 
-const ACCOUNT_ENV_KEY: Record<AutomationAgent, string> = {
-  claude: 'CLAUDE_CONFIG_DIR',
-  codex: 'CODEX_HOME',
-};
+const ACCOUNT_ENV_KEY: Record<AutomationAgent, string> = ACCOUNT_STORE_ENV_KEY;
 
 export type AccountEnvResult =
   | { ok: true; env: Record<string, string> }
