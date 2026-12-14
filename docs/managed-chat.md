@@ -82,7 +82,9 @@ methods. An entry may name the registry agent it runs (`"agent": "gemini"`); its
 then shows that agent's status from the session's phase (ready, working,
 approval requested, done; `error` once if it drops), beside the screen and hook
 paths and never over a pane a hook governs. Approval requests stay on this
-path and are answered by a person. These adapters do not attach to an arbitrary running TUI.
+path and are answered by a person. Agents checked against their own published
+packages: Gemini CLI 0.73.0 (`gemini --acp`) and Qwen Code 0.30.0
+(`qwen --acp`, which also restores sessions through `session/load`). These adapters do not attach to an arbitrary running TUI.
 
 ## Validation and remaining scope
 
