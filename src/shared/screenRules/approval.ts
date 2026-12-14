@@ -19,7 +19,7 @@
 // message`, so a group would change the message. One row may serve two
 // profiles (Claude Code and OpenClaude draw the same dialog); each profile
 // still lists it at its own position, since the first match wins.
-// main/pty/__tests__/approvalCorpus.test.ts pins every reading, down to the
+// main/pty/__tests__/approvalCorpus.os.test.ts pins every reading, down to the
 // bytes a choice would write.
 
 import type { AgentSlug } from '../agentIdentity';

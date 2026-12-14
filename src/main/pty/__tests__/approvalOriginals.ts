@@ -2,7 +2,7 @@
 // they moved to screenRules/approval (#1904, screen detection as data), copied
 // byte for byte from the source at the move. A frozen record, not a second
 // source of truth: approval.test.ts checks the table holds exactly these
-// (source and flags), and approvalCorpus.test.ts counts each one's hits.
+// (source and flags), and approvalCorpus.os.test.ts counts each one's hits.
 
 export const APPROVAL_ORIGINALS = [
   { id: 'claude.line.proceed', from: 'src/main/pty/AgentDetector.ts:362', pattern: /^[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*proceed\?[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/ },
