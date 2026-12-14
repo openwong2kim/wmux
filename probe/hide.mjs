@@ -46,48 +46,30 @@ try {
   }, [mainId, fn, arg]);
   const show = async () => { await onMain('w.show(); w.focus();'); await sleep(2000); };
 
-  await win.evaluate(() => { globalThis.__vis = []; document.addEventListener('visibilitychange', () => globalThis.__vis.push(document.visibilityState)); });
   await record('0 before');
-
-  await win.evaluate(() => window.electronAPI.window.hide());
-  await sleep(2500);
-  await record('A after renderer electronAPI.window.hide()');
-  log('A visibilitychange', await win.evaluate(() => globalThis.__vis.splice(0)));
-  await show();
-  await record('A2 after show');
-
-  await onMain('w.hide();');
-  await sleep(2500);
-  await record('B after main w.hide()');
-  await show();
-
-  await onMain("w.setVibrancy(null); return 'ok';");
-  await sleep(500);
-  await onMain('w.hide();');
-  await sleep(2500);
-  await record('C after setVibrancy(null) + hide');
-  await show();
-  await onMain("w.setVibrancy('sidebar');");
-
-  await win.evaluate(() => document.activeElement?.blur());
-  await onMain('w.blur();');
-  await sleep(500);
-  await onMain('w.hide();');
-  await sleep(2500);
-  await record('D after blur + hide');
-  await show();
-
-  await app.evaluate(({ app: a }) => a.hide());
-  await sleep(2500);
-  await record('E after app.hide()');
-  await app.evaluate(({ app: a }) => a.show());
-  await sleep(2000);
-
-  await onMain("w.setOpacity(0); w.hide(); return 'ok';");
-  await sleep(2500);
-  await record('F after setOpacity(0)+hide');
-  await onMain('w.setOpacity(1);');
-  await show();
+  const variant = async (label, setup, teardown) => {
+    await onMain(setup);
+    await sleep(3000);
+    await record(`${label} set up`);
+    await win.evaluate(() => window.electronAPI.window.hide());
+    await sleep(2500);
+    await record(`${label} after renderer hide`);
+    await onMain(teardown);
+    await sleep(2500);
+    await show();
+  };
+  await variant('maximized', 'w.maximize();', 'w.unmaximize();');
+  await variant('fullscreen', 'w.setFullScreen(true);', 'w.show(); w.setFullScreen(false);');
+  await variant('simplefullscreen', 'w.setSimpleFullScreen(true);', 'w.show(); w.setSimpleFullScreen(false);');
+  await variant('rAF check', 'globalThis.__x = 1;', 'globalThis.__x = 0;');
+  log('rAF while hidden', await win.evaluate(async () => {
+    window.electronAPI.window.hide();
+    await new Promise((r) => setTimeout(r, 1000));
+    let n = 0; const t0 = performance.now();
+    await new Promise((r) => { const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else r(); }; requestAnimationFrame(f); setTimeout(r, 1500); });
+    return { frames: n, vis: document.visibilityState };
+  }));
+  await record('after rAF check');
 } catch (e) {
   log('ERROR', String(e?.stack ?? e));
   if (launched) log('app log tail', launched.logs.slice(-80).join(''));
