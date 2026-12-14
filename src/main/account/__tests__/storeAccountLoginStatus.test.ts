@@ -69,3 +69,25 @@ describe('storeAccountLoginStatus stays in main', () => {
     expect(read).toBeGreaterThan(dir);
   });
 });
+
+describe('storeAccountQuota stays in main', () => {
+  it('the daemon bundle\'s entry never reaches it, nor the usage request or the Codex session reader', () => {
+    const daemon = valueImportClosure(path.join(SRC, 'daemon', 'index.ts'));
+    for (const file of [
+      'main/account/storeAccountQuota.ts', 'main/account/AccountRotationService.ts', 'main/account/AccountUsageService.ts',
+      'main/claude/UsageApi.ts', 'main/quota/codexRollout.ts',
+    ]) expect(daemon.has(file), file).toBe(false);
+  });
+
+  it('storeAccountProviders stays pure: it reaches no quota reader', () => {
+    const providers = valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountProviders.ts'));
+    expect([...providers].filter((f) => /storeAccountQuota|UsageApi|codexRollout|AccountUsageService/.test(f))).toEqual([]);
+  });
+
+  it('only AccountRotationService imports it, and it takes only types back from there', () => {
+    const importers = sourceFiles(SRC).filter((f) => fs.readFileSync(f, 'utf8').includes('/storeAccountQuota\''));
+    expect(importers.map(rel)).toEqual(['main/account/AccountRotationService.ts']);
+    const quota = valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountQuota.ts'));
+    expect(quota.has('main/account/AccountRotationService.ts')).toBe(false);
+  });
+});
