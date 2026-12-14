@@ -1,0 +1,46 @@
+name: probe 3757 (temporary)
+on:
+  push:
+    branches: [claude/macos-hide-window-3757]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
+        with:
+          node-version: '>=24.21.0 <25'
+          cache: npm
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Install the Electron binary
+        run: npx install-electron
+      - name: Build the terminal core
+        uses: ./.github/actions/terminal-core
+      - name: Build the app
+        run: |
+          set -e
+          npm run -s build:daemon
+          npm run -s build:mcp
+          node e2e/build.mjs
+      - name: Build the window lister
+        run: swiftc -O probe/windows.swift -o probe/windows
+      - name: Probe
+        env:
+          WMUX_E2E_ARTIFACTS: probe-out
+        run: node probe/hide.mjs
