@@ -8,13 +8,14 @@
 
 **Automate everything else. Do your true work.**
 
-Run fleets of AI agents — Claude Code, Codex, Gemini, or any CLI — side by side, native on **Windows and macOS**. Keep only the hunks you want from their work, and hand jobs to bots in plain words.
+A split-pane terminal workspace for AI coding agents. Run Claude Code, Codex, Gemini, or any CLI side by side, native on **Windows and macOS**, keep only the hunks you want from their work, and hand jobs to bots in plain words.
 
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/openwong2kim/wmux/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](https://github.com/openwong2kim/wmux/releases/latest)
 [![iOS app](https://img.shields.io/badge/iOS-App%20Store-0D96F6?logo=apple&logoColor=white)](https://apps.apple.com/app/wmux-workspace-for-ai-agents/id6797904556)
 [![Latest release](https://img.shields.io/github/v/release/openwong2kim/wmux?color=2ea44f&label=release)](https://github.com/openwong2kim/wmux/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/openwong2kim/wmux/total?color=blue&label=downloads)](https://github.com/openwong2kim/wmux/releases)
+[![GitHub stars](https://img.shields.io/github/stars/openwong2kim/wmux?style=flat&logo=github&label=stars)](https://github.com/openwong2kim/wmux/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 [**Download**](https://github.com/openwong2kim/wmux/releases/latest) · [**Website**](https://www.wmux.app) · [**Docs**](docs/README.md) · [**iOS app**](https://apps.apple.com/app/wmux-workspace-for-ai-agents/id6797904556)
@@ -23,7 +24,13 @@ Run fleets of AI agents — Claude Code, Codex, Gemini, or any CLI — side by s
 
 <sub>Run tasks in parallel → answer the one that asks → review and adopt. Recorded on wmux 4.6.1 with real Claude Code on a sample repo; waits are cut and the rest is sped up.</sub>
 
+**Try it in one line** — Windows: `winget install openwong2kim.wmux` · macOS: [download the .dmg](https://github.com/openwong2kim/wmux/releases/latest) · [all install options](#install)
+
+<sub>If wmux saves you time, a ⭐ on GitHub helps other people find it.</sub>
+
 </div>
+
+## Why wmux
 
 wmux is a desktop app where your AI agents work side by side, each in its own pane, while a background daemon on your own machine keeps every session alive. What sets it apart:
 
