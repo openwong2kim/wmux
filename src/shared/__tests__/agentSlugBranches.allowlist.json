@@ -49,7 +49,7 @@
     "src/main/factory/workerReclaim.ts": 1,
     "src/main/firstRun/FirstRunOrchestrator.ts": 1,
     "src/main/index.ts": 1,
-    "src/main/ipc/handlers/account.handler.ts": 3,
+    "src/main/ipc/handlers/account.handler.ts": 2,
     "src/main/ipc/handlers/accountRotation.handler.ts": 2,
     "src/main/ipc/handlers/chatSkillCompatibility.ts": 2,
     "src/main/ipc/handlers/factory.handler.ts": 4,

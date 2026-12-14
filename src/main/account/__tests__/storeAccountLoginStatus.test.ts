@@ -1,0 +1,71 @@
+// The login-status reads stay in main: the daemon never reaches the module
+// that reads credential files and the keychain, and only the account handler
+// calls it, after its read guard.
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const SRC = path.resolve(__dirname, '..', '..', '..');
+const rel = (file: string) => path.relative(SRC, file).split(path.sep).join('/');
+
+/** Every source file a module reaches through value imports (static, dynamic, require); type-only imports are left out. */
+function valueImportClosure(entry: string): Set<string> {
+  const seen = new Set<string>();
+  const queue = [entry];
+  const specifier = /(?:^|[\n;])\s*(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)|\brequire\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  while (queue.length) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const source = fs.readFileSync(file, 'utf8');
+    for (const m of source.matchAll(specifier)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const base = path.resolve(path.dirname(file), spec);
+      const hit = [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')]
+        .find((candidate) => /\.tsx?$/.test(candidate) && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+      if (hit) queue.push(hit);
+    }
+  }
+  return new Set([...seen].map(rel));
+}
+
+function sourceFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return e.name === '__tests__' || e.name === 'node_modules' ? [] : sourceFiles(full);
+    return /\.tsx?$/.test(e.name) ? [full] : [];
+  });
+}
+
+describe('storeAccountLoginStatus stays in main', () => {
+  it('the daemon bundle\'s entry never reaches it, nor the keychain and credential-file reader', () => {
+    const daemon = valueImportClosure(path.join(SRC, 'daemon', 'index.ts'));
+    // The walk does reach the account store and its pure provider facts.
+    expect(daemon.has('main/account/accountStore.ts')).toBe(true);
+    expect(daemon.has('main/account/storeAccountProviders.ts')).toBe(true);
+    expect(daemon.has('main/account/storeAccountLoginStatus.ts')).toBe(false);
+    expect(daemon.has('main/claude/claudeCredential.ts')).toBe(false);
+  });
+
+  it('storeAccountProviders stays pure: it imports no file, keychain or credential reader', () => {
+    const providers = valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountProviders.ts'));
+    expect([...providers].filter((f) => /claudeCredential|storeAccountLoginStatus/.test(f))).toEqual([]);
+  });
+
+  it('only the account handler calls a vendor\'s credentialStatus, and its IPC read checks the vendor and the dir first', () => {
+    // The renderer's `api.credentialStatus(...)` is the IPC request, not a vendor read.
+    const callers = sourceFiles(SRC).filter((f) => /STORE_ACCOUNT_LOGIN_STATUS\b[^;]*\.credentialStatus\(/.test(fs.readFileSync(f, 'utf8')));
+    expect(callers.map(rel)).toEqual(['main/ipc/handlers/account.handler.ts']);
+    const importers = sourceFiles(SRC).filter((f) => fs.readFileSync(f, 'utf8').includes('/storeAccountLoginStatus\''));
+    expect(importers.map(rel)).toEqual(['main/ipc/handlers/account.handler.ts']);
+    const handler = fs.readFileSync(path.join(SRC, 'main', 'ipc', 'handlers', 'account.handler.ts'), 'utf8');
+    const ipc = handler.slice(handler.indexOf('ipcMain.handle(IPC.ACCOUNT_CREDENTIAL_STATUS'));
+    const body = ipc.slice(0, ipc.indexOf('}));'));
+    const vendor = body.indexOf('isVendor(args?.vendor)');
+    const dir = body.indexOf('assertReadableAccountDir(');
+    const read = body.indexOf('.credentialStatus(dir)');
+    expect(vendor).toBeGreaterThan(-1);
+    expect(dir).toBeGreaterThan(vendor);
+    expect(read).toBeGreaterThan(dir);
+  });
+});

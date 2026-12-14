@@ -26,7 +26,7 @@ import { STORE_ACCOUNT_PROVIDERS } from '../../account/storeAccountProviders';
 import { envClaudeConfigDir } from '../../../shared/claudeConfigTargets';
 import { claudeConfigDirEnv } from '../../hooks/claudeConfigDirProbe';
 import { installHooksIntoNewAccount } from './hooksBridge.handler';
-import { loadClaudeCredential, credentialFingerprint } from '../../claude/claudeCredential';
+import { STORE_ACCOUNT_LOGIN_STATUS, type CredentialStatus } from '../../account/storeAccountLoginStatus';
 import { ACCOUNT_VAULT_PER_ACCOUNT_MAX, appAccountVault, vendorOfAuthName, type AccountVaultSetResult } from '../../account/accountVault';
 import { markClaudeOnboardingDone } from '../../account/claudeOnboardingFlag';
 
@@ -83,33 +83,7 @@ function isUnderAccountsRoot(dir: string): boolean {
   });
 }
 
-export interface CredentialStatus {
-  loggedIn: boolean;
-  /** claude only: subscription tier when known (pro/max/team). */
-  subscriptionType?: string | null;
-  /** why not logged in / unsupported, for the UI. */
-  detail?: string;
-  /** Non-secret fingerprint of the stored credential (first 16 hex of sha256
-   *  over the raw blob, computed here in main). Changes whenever the credential
-   *  is rewritten, so a re-login can detect a FRESH login instead of passing on
-   *  the stale credential it replaces. null when not logged in. */
-  stamp?: string | null;
-}
-
-/** Resolve login status + tier for one account's config dir. */
-async function credentialStatus(vendor: Vendor, configDir: string): Promise<CredentialStatus> {
-  if (vendor === 'codex') {
-    // Codex has no public usage API in v1; login = auth.json presence in CODEX_HOME.
-    let raw: string | null = null;
-    try { raw = fs.readFileSync(path.join(configDir, 'auth.json'), 'utf8'); } catch { /* absent */ }
-    return { loggedIn: raw !== null, stamp: raw !== null ? credentialFingerprint(raw) : null };
-  }
-  const res = await loadClaudeCredential(configDir);
-  if (res.ok) {
-    return { loggedIn: true, subscriptionType: res.credential.subscriptionType, stamp: res.credential.fingerprint ?? null };
-  }
-  return { loggedIn: false, detail: res.reason };
-}
+export type { CredentialStatus };
 
 export interface AccountRow extends Account {
   status: CredentialStatus;
@@ -325,7 +299,7 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
     const rows: AccountRow[] = await Promise.all(
       accounts.map(async (a) => ({
         ...a,
-        status: await credentialStatus(a.vendor, a.configDir),
+        status: await STORE_ACCOUNT_LOGIN_STATUS[a.vendor].credentialStatus(a.configDir),
         loginCommand: STORE_ACCOUNT_PROVIDERS[a.vendor].loginCommand(a.configDir),
         tokenSignIn: tokenSignInOf(a),
         vaultCount: vaultCountOf(a),
@@ -400,7 +374,7 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
     async (_e, args: { vendor: unknown; configDir: unknown }): Promise<CredentialStatus> => {
       if (!isVendor(args?.vendor)) throw new AccountError('invalid', 'invalid vendor');
       const dir = assertReadableAccountDir(assertString(args?.configDir, 'configDir'));
-      return credentialStatus(args.vendor, dir);
+      return STORE_ACCOUNT_LOGIN_STATUS[args.vendor].credentialStatus(dir);
     }));
 
   // ── Account vault (accountVault.ts). No value crosses to the renderer:
