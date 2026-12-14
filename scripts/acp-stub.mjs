@@ -23,7 +23,10 @@
 //         { "waitFor": { "tool": "fact_poll", "args": { "kinds": ["task.done"], "since_seq": 0 },
 //                        "match": "task.done", "timeoutMs": 600000, "everyMs": 5000 } },
 //         { "capture": { "task": "\"taskId\": \"(wtask-[^\"]+)\"" } },  // regex group 1 of the prompt → {{task}}
-//         { "say": "verdict recorded for {{head}}" }
+//         { "say": "verdict recorded for {{head}}" },
+//         { "permission": { "title": "Run npm test", "rawInput": { "command": "npm test" },
+//                          "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }] } }
+//                                                      // asks the client; the outcome is logged
 //       ] }
 //     ]
 //   }
@@ -33,7 +36,7 @@
 // stopReason end_turn.
 //
 // Log (one JSON line per event, also mirrored to stderr as `[acp-stub] ...`):
-// {at, event: 'initialize'|'session/new'|'session/load'|'prompt'|'tool'|'cancel'|'error', ...}.
+// {at, event: 'initialize'|'session/new'|'session/load'|'prompt'|'tool'|'permission'|'cancel'|'error', ...}.
 // The factory smokes read it to assert which path was taken (load vs new).
 
 import { spawn } from 'node:child_process';
@@ -69,6 +72,16 @@ try {
 }
 
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+/** Requests this agent sent the client, by id, waiting for the client's answer. */
+const clientRequests = new Map();
+let clientRequestId = 0;
+function requestClient(method, params) {
+  const id = `stub-req-${++clientRequestId}`;
+  return new Promise((resolve) => {
+    clientRequests.set(id, resolve);
+    send({ id, method, params });
+  });
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── MCP client (one per session, spawned on the first tool step) ───────────
@@ -178,6 +191,14 @@ async function runTurn(sessionId, promptText) {
     if (run.cancelled) return 'cancelled';
     if (typeof step.sleep === 'number') {
       await sleep(step.sleep);
+    } else if (step.permission && typeof step.permission === 'object') {
+      const p = step.permission;
+      const answer = await requestClient('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: `stub-${crypto.randomBytes(4).toString('hex')}`, title: p.title, rawInput: p.rawInput },
+        options: p.options ?? [],
+      });
+      record('permission', { sessionId, outcome: answer?.result?.outcome ?? null, error: answer?.error ?? null });
     } else if (typeof step.say === 'string') {
       say(fill(step.say, vars));
     } else if (step.capture && typeof step.capture === 'object') {
@@ -225,9 +246,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   const { id, method, params } = msg;
+  // The client's answer to a request this agent sent.
+  if (method === undefined && id !== undefined && clientRequests.has(id)) {
+    const resolve = clientRequests.get(id);
+    clientRequests.delete(id);
+    resolve(msg);
+    return;
+  }
   switch (method) {
     case 'initialize':
-      record('initialize');
+      // The pid lets a test wait for this process to exit before removing its folder.
+      record('initialize', { pid: process.pid });
       send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } });
       return;
     case 'session/new': {

@@ -78,7 +78,11 @@ uncertain prompt. Managed records live in `chat-sessions/` with restrictive
 permissions and bounded retention. Custom ACP providers are configured by the
 operator in the active wmux data directory's `chat-providers.json`, with absolute
 executable paths. ACP currently exposes neither filesystem nor terminal client
-methods. These adapters do not attach to an arbitrary running TUI.
+methods. An entry may name the registry agent it runs (`"agent": "gemini"`); its pane
+then shows that agent's status from the session's phase (ready, working,
+approval requested, done; `error` once if it drops), beside the screen and hook
+paths and never over a pane a hook governs. Approval requests stay on this
+path and are answered by a person. These adapters do not attach to an arbitrary running TUI.
 
 ## Validation and remaining scope
 

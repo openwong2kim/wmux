@@ -1,5 +1,6 @@
 import type { ChatCapabilities, ChatInteraction, ChatInteractionAnswer, ChatProviderInfo } from '../../shared/transcript/chatSession';
 import type { TurnEvent } from '../../shared/transcript/turnEvents';
+import type { AgentSlug } from '../../shared/agentIdentity';
 
 export interface ChatAdapterContext {
   cwd: string;
@@ -17,7 +18,11 @@ export interface ChatAdapter {
   cancel(): Promise<void>;
   close(): void;
 }
-export interface ChatProvider extends ChatProviderInfo { create: () => ChatAdapter; }
+export interface ChatProvider extends ChatProviderInfo {
+  create: () => ChatAdapter;
+  /** The registry agent an ACP provider runs, as the operator declared it. Never on a wire. */
+  agent?: AgentSlug;
+}
 
 export const BASE_CAPABILITIES: ChatCapabilities = {
   send: true, cancel: true, resume: false, permissions: true, questions: false,
