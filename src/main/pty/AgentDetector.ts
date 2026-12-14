@@ -23,6 +23,7 @@ import { trustPattern } from '../../shared/screenRules/trustPrompt';
 import { promptPattern } from '../../shared/screenRules/promptReady';
 import { spinnerPattern } from '../../shared/screenRules/spinner';
 import { identityPattern } from '../../shared/screenRules/identity';
+import { approvalPattern } from '../../shared/screenRules/approval';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -359,8 +360,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
       //
       // #1494/#1506: processLine skips the `Do you want to …` entries on a
       // Claude pane; scanDialog judges those questions by the option row.
-      { regex: /^[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*proceed\?[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/,                                                                                  status: 'awaiting_input',   message: 'Approval requested' },
-      { regex: /^[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Allow\s*tool\s*use\s*for\s*(?:[A-Z][A-Za-z]+|mcp__[A-Za-z0-9-]+__[A-Za-z0-9_-]+)\??[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/, status: 'awaiting_input',   message: 'Tool approval requested' },
+      { regex: approvalPattern('claude.line.proceed'),                                                                                  status: 'awaiting_input',   message: 'Approval requested' },
+      { regex: approvalPattern('claude.line.allowTool'), status: 'awaiting_input',   message: 'Tool approval requested' },
       // File-edit approval prompts (`Do you want to create/overwrite/make this
       // edit to <file>?`). Live incident 2026-07-17: a worker pane sat on
       // `Do you want to overwrite calculator.html?` for 100 minutes because
@@ -380,8 +381,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // (`╌╍` — light/heavy double-dash horizontals — appear in the observed
       // buffer's separator rule but are missing from the frame class the
       // older patterns use, so the new class includes them.)
-      { regex: /^[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*(?:create|overwrite|make\s*this\s*edit\s*to)\s*\S[^?]*\?[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/, status: 'awaiting_input',   message: 'Edit approval requested' },
-      { regex: /^[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*(?:create|overwrite|make\s*this\s*edit\s*to)[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/,             status: 'awaiting_input',   message: 'Edit approval requested' },
+      { regex: approvalPattern('claude.line.editQuestion'), status: 'awaiting_input',   message: 'Edit approval requested' },
+      { regex: approvalPattern('claude.line.editVerb'),             status: 'awaiting_input',   message: 'Edit approval requested' },
     ],
   },
 
@@ -404,10 +405,10 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // Waiting — the bare ">" prompt after trim, optionally followed by a
       // spinner character (○) when the TUI is waiting for input.
       { regex: /^>[\s○◌●]*$/,                                                                               status: 'waiting',          message: 'Ready for input' },
-      { regex: /^[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*proceed\?[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/,                                                              status: 'awaiting_input',   message: 'Approval requested' },
-      { regex: /^[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Allow\s*tool\s*use\s*for\s*(?:[A-Z][A-Za-z]+|mcp__[A-Za-z0-9-]+__[A-Za-z0-9_-]+)\??[\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/, status: 'awaiting_input',   message: 'Tool approval requested' },
-      { regex: /^[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*(?:create|overwrite|make\s*this\s*edit\s*to)\s*\S[^?]*\?[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/, status: 'awaiting_input',   message: 'Edit approval requested' },
-      { regex: /^[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\s*you\s*want\s*to\s*(?:create|overwrite|make\s*this\s*edit\s*to)[\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$/,             status: 'awaiting_input',   message: 'Edit approval requested' },
+      { regex: approvalPattern('claude.line.proceed'),                                                              status: 'awaiting_input',   message: 'Approval requested' },
+      { regex: approvalPattern('claude.line.allowTool'), status: 'awaiting_input',   message: 'Tool approval requested' },
+      { regex: approvalPattern('claude.line.editQuestion'), status: 'awaiting_input',   message: 'Edit approval requested' },
+      { regex: approvalPattern('claude.line.editVerb'),             status: 'awaiting_input',   message: 'Edit approval requested' },
     ],
   },
 
@@ -470,8 +471,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // Anchored to the whole line: the question occupies its own line in
       // the TUI (two-space indent, no box-drawing frame in Codex), whereas
       // a conversational mention would sit inside surrounding sentence text.
-      { regex: /^\s*Would you like to run the following command\?\s*$/, status: 'awaiting_input', message: 'Command approval requested' },
-      { regex: /^\s*Would you like to make the following edits\?\s*$/,  status: 'awaiting_input', message: 'Edit approval requested' },
+      { regex: approvalPattern('codex.line.runCommand'), status: 'awaiting_input', message: 'Command approval requested' },
+      { regex: approvalPattern('codex.line.makeEdits'),  status: 'awaiting_input', message: 'Edit approval requested' },
       // Startup trust prompt. Line continues with explanatory text after
       // the question mark ("Working with untrusted contents comes with
       // higher risk..."), so only the start is anchored.
@@ -539,7 +540,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     frameEndsRow: true,
     takesOverFrom: ['gemini'],
     patterns: [
-      { regex: /(?<=^[⠀-⣿]\s*)Waiting\s*for\s*user\s*confirmation\.\.\.$/,         status: 'awaiting_input', message: 'Approval requested', frameTail: true },
+      { regex: approvalPattern('qwen.line.waiting'),         status: 'awaiting_input', message: 'Approval requested', frameTail: true },
       // Only the fixed tail, so the ticking counters do not re-emit each frame.
       { regex: spinnerPattern('qwen.line.running'),                           status: 'running',        message: 'Working' },
       // The five approval modes' labels, each captured live.

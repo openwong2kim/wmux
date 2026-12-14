@@ -2,6 +2,7 @@
 // trust reader that uses it is reachable from the renderer bundle.
 
 import type { PromptRow } from './terminalPromptParse';
+import { approvalPattern } from '../../shared/screenRules/approval';
 
 /**
  * Claude Code's screen-reader layout (`--ax-screen-reader`, measured on
@@ -31,7 +32,7 @@ export interface ScreenReaderKeyRow {
 }
 
 /** How a key row starts, on its first row (a pane under 26 columns breaks it before `[1-n]`). */
-const SR_KEY_START = /^(?:Select with numbers\b|Enter y\/n:)/;
+const SR_KEY_START = approvalPattern('claude.screenReader.keyStart');
 /**
  * The whole key row, its rows joined with every space dropped: a pane may
  * break it at a space with or without the soft-wrap flag, and the space is
@@ -40,9 +41,9 @@ const SR_KEY_START = /^(?:Select with numbers\b|Enter y\/n:)/;
  * row read whole.
  */
 const SR_NUMBERS_ROW = /^Selectwithnumbers\[1-(\d{1,2})\](\(comma-orspace-separatedforseveral\))?\.ThenEntertosubmitorEscapetocancel:[\d,]*$/i;
-const SR_YES_NO_ROW = /^Entery\/n:\S?$/;
+const SR_YES_NO_ROW = approvalPattern('claude.screenReader.yesNoRow');
 /** The key hint under a permission or trust dialog's key row. */
-const SR_KEY_HINT = /^(?:Enter to confirm · )?Esc to cancel$/;
+const SR_KEY_HINT = approvalPattern('claude.screenReader.keyHint');
 /** Rows a key row may take once a narrow pane breaks it (four at 30 columns). */
 const SR_KEY_ROW_MAX_ROWS = 6;
 
@@ -78,7 +79,7 @@ export function showsScreenReaderKeyRow(rows: readonly string[]): boolean {
 }
 
 /** A row of the layout's transcript (`tool error: Write (new.txt)`, `claude: …`): printed once a dialog was answered. */
-const SR_TRANSCRIPT_ROW = /^(?:you|claude|tool|tool error): /;
+const SR_TRANSCRIPT_ROW = approvalPattern('claude.screenReader.transcriptRow');
 
 /**
  * showsScreenReaderKeyRow, except for a dialog already answered: the layout

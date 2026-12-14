@@ -4,6 +4,7 @@
 import { looksLikeApprovalPrompt } from './approvalKeystrokes';
 import { parseTerminalPrompt } from './terminalPromptParse';
 import { showsOpenScreenReaderKeyRow, showsScreenReaderKeyRow } from './screenReaderKeyRow';
+import { approvalPattern } from '../../shared/screenRules/approval';
 
 /**
  * Is an approval dialog on this screen right now? Any of these counts: an
@@ -33,12 +34,12 @@ export function approvalOnScreen(screenText: string): boolean {
 
 /** A full-width rule of Claude Code's input box, drawn from column 0 (a draft's
  *  own rows are indented by two, so a rule typed in a draft is not one). */
-const BOX_RULE = /^─{8,}\s*$/;
+const BOX_RULE = approvalPattern('claude.onScreen.boxRule');
 /** The input box's first row: the prompt glyph, then the draft (or nothing). */
-const BOX_PROMPT = /^[❯>](?:\s|$)/;
+const BOX_PROMPT = approvalPattern('claude.onScreen.boxPrompt');
 
 /** A numbered choice row (the question tool draws one under its own rule). */
-const CHOICE_ROW = /^\s*\d{1,2}[.)]\s+\S/;
+const CHOICE_ROW = approvalPattern('claude.onScreen.choiceRow');
 
 /**
  * The index of the bottom rule of Claude Code's input box when the box is the
