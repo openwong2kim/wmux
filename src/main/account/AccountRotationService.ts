@@ -29,9 +29,9 @@ import {
 import { accountGroupOf } from '../../shared/accountGroup';
 import { getAccountStore, isAccessibleDir, VENDOR_ENV_KEYS, type Account, type Vendor } from './accountStore';
 import type { AccountUsageEntry } from './AccountUsageService';
-import { readCodexRolloutLimits, type RolloutLimits } from '../quota/codexRollout';
+import type { RolloutLimits } from '../quota/codexRollout';
+import { STORE_ACCOUNT_QUOTA } from './storeAccountQuota';
 
-const READING_MAX_AGE_MS = 10 * 60 * 1000;
 const PROBE_TIMEOUT_MS = 3000;
 
 export interface ClaudeUsageSource {
@@ -80,34 +80,7 @@ export interface LaunchPlace {
   wsl: WslPlace | null;
 }
 
-/** Null unless the account's last probe succeeded: a logged-out or erroring
- *  account's old snapshot says nothing about whether it can run a launch. */
-export function claudeReading(entry: AccountUsageEntry | undefined): AccountQuotaReading | null {
-  const s = entry?.snapshot;
-  if (!s || entry.status !== 'ok') return null;
-  const win = (pct: number | undefined, resetSec = 0) => (pct === undefined ? [] : [{
-    remaining: 1 - Math.max(0, Math.min(100, pct)) / 100,
-    resetAtMs: resetSec > 0 ? resetSec * 1000 : null,
-  }]);
-  // A window the account does not report (an Ultra plan has no 5h one) is left out.
-  return { windows: [...win(s.sessionPct, s.sessionResetEpochSec), ...win(s.weeklyPct, s.weeklyResetEpochSec)], capturedAtMs: s.fetchedAtMs };
-}
-
-export function codexReading(limits: RolloutLimits | null): AccountQuotaReading | null {
-  if (!limits) return null;
-  const windows = [limits.primary, limits.secondary]
-    .filter((w): w is NonNullable<typeof w> => w !== null)
-    .map((w) => ({ remaining: 1 - Math.max(0, Math.min(100, w.usedPercent)) / 100, resetAtMs: w.resetsAtMs }));
-  return { windows, capturedAtMs: limits.capturedAtMs };
-}
-
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(undefined), ms);
-    t.unref?.();
-    p.then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(undefined); });
-  });
-}
+export { claudeReading, codexReading } from './storeAccountQuota';
 
 export class AccountRotationService {
   private readonly filePath: string;
@@ -168,22 +141,15 @@ export class AccountRotationService {
    *  reading is refreshed first, and nothing waits past the deadline; without
    *  it (Settings rows) nothing is refreshed. */
   private async reading(account: Account, deadlineMs?: number): Promise<AccountQuotaReading | null> {
-    const budget = deadlineMs === undefined ? PROBE_TIMEOUT_MS : deadlineMs - this.now();
-    if (account.vendor === 'codex') {
-      if (budget <= 0) return null;
-      const read = this.deps.readCodexLimits ?? ((dir: string) => readCodexRolloutLimits(dir));
-      return codexReading(await withTimeout(read(path.join(account.configDir, 'sessions')), budget) ?? null);
-    }
-    const usage = this.deps.claudeUsage;
-    if (!usage) return null;
-    const find = () => usage.getAll().find((e) => e.accountId === account.id);
-    const entry = find();
-    // Age of the last SUCCESSFUL reading: a failed probe also bumps
-    // entry.fetchedAtMs but leaves the old snapshot in place.
-    const readAt = entry?.snapshot?.fetchedAtMs;
-    const stale = !readAt || this.now() - readAt > READING_MAX_AGE_MS;
-    if (deadlineMs !== undefined && stale && budget > 0) await withTimeout(usage.refreshForLaunch(account.id), budget);
-    return claudeReading(find());
+    // Built at each read: the budget left now, and the usage source set now
+    // (setClaudeUsage may replace it after construction).
+    return STORE_ACCOUNT_QUOTA[account.vendor].reading(account, {
+      budgetMs: deadlineMs === undefined ? PROBE_TIMEOUT_MS : deadlineMs - this.now(),
+      refresh: deadlineMs !== undefined,
+      now: this.now,
+      claudeUsage: this.deps.claudeUsage,
+      readCodexLimits: this.deps.readCodexLimits,
+    });
   }
 
   /** Quota rows for Settings. Never refreshes (no network from a list call),
