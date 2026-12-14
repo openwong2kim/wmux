@@ -32,13 +32,9 @@ jobs:
         run: npx install-electron
       - name: Build the terminal core
         uses: ./.github/actions/terminal-core
-      - name: Build the app
-        run: |
-          set -e
-          npm run -s build:daemon
-          npm run -s build:mcp
-          node e2e/build.mjs
+      - name: Package
+        run: npm run package
       - name: Build the window lister
         run: swiftc -O probe/windows.swift -o probe/windows
-      - name: Probe (dev, variants)
-        run: node probe/hide.mjs
+      - name: Probe (packaged, raw CDP)
+        run: node probe/hide-raw.mjs out/wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux
