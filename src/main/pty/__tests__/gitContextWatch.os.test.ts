@@ -12,6 +12,8 @@ import {
   REMOTE_RESOLVE_TIMEOUT_MS,
   REMOTE_POLL_DEADLINE_MS,
   REMOTE_POLL_MAX_MS,
+  UNC_READER,
+  offLoopReadersFor,
   type Probe,
   type ProbeAnswer,
   type ProbeIo,
@@ -1459,5 +1461,54 @@ describe('GitContextWatcher offLoop (the daemon)', () => {
     expect(syncFsCalls(() => fake.last().listener('rename', 'HEAD'))).toBe(0);
     await waitFor(() => events.length > 1);
     expect(events.at(-1)).toEqual({ sessionId: 's1', branch: 'feature', isWorktree: false });
+  });
+});
+
+describe('offLoop readers per platform', () => {
+  it('reads a Windows host drive in this process, and every other path in a reader process', () => {
+    const win = offLoopReadersFor('win32');
+    const readers = [win(''), win(UNC_READER), win('ubuntu')];
+    try {
+      expect(readers[0]).toBeInstanceOf(InProcessProbeReader);
+      expect(readers[1]).toBeInstanceOf(ChildProbeReader);
+      expect(readers[2]).toBeInstanceOf(ChildProbeReader);
+    } finally {
+      for (const r of readers) r.close();
+    }
+  });
+
+  it('keeps a reader process for host paths on macOS and Linux', () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const reader = offLoopReadersFor(platform)('');
+      try {
+        expect(reader).toBeInstanceOf(ChildProbeReader);
+      } finally {
+        reader.close();
+      }
+    }
+  });
+
+  it('gives a Windows network path its own reader, apart from the host drive', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const keys: string[] = [];
+    const w = new GitContextWatcher(fakeWatchFactory().factory, {
+      offLoop: true,
+      readers: (share) => {
+        keys.push(share);
+        return new InProcessProbeReader(async ({ op }) => (op === 'stat' ? 'missing' : null));
+      },
+    });
+    watchers.push(w);
+    try {
+      w.update('host', 'C:\\work\\repo');
+      w.update('net', '\\\\fileserver\\team\\repo');
+      w.update('wsl', '\\\\wsl.localhost\\Ubuntu\\home\\me');
+      const until = Date.now() + 5_000;
+      while (keys.length < 3 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+    expect(new Set(keys)).toEqual(new Set(['', UNC_READER, 'ubuntu']));
   });
 });

@@ -290,16 +290,36 @@ export const HOST_READER_IDLE_MS = 30_000;
 
 /**
  * Readers for a watcher that never touches a pane's paths on its own thread
- * (`offLoop`): every path, a host drive included, is read in a reader
- * process. On macOS an open() under a privacy-protected folder (Desktop,
+ * (`offLoop`). On macOS every path, a host drive included, is read in a
+ * reader process: an open() under a privacy-protected folder (Desktop,
  * Documents, Downloads, iCloud, removable volumes) waits on the system's
  * consent check, with no deadline, for whatever process is responsible for
  * the caller. An in-process async read stuck there would hold one of
  * libuv's four fs threads for good; a reader process is killed at its
  * deadline instead.
+ *
+ * Windows has no such check, so a host drive is read in this process, as
+ * the desktop app's own watcher always has: a reader process there is a
+ * whole Electron runtime (about 85 MB) started again on every cd after it
+ * idles out. A network path (`\\server\share`, key UNC_READER) can still
+ * stall on a dead server, so it keeps a reader process of its own. Linux
+ * keeps the macOS behaviour (unchanged; no measurement there).
  */
-const offLoopReaders: ProbeReaderFactory = (share) =>
-  share ? new ChildProbeReader() : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+export function offLoopReadersFor(platform: NodeJS.Platform): ProbeReaderFactory {
+  return (share) => {
+    if (share === UNC_READER) return new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+    if (share) return new ChildProbeReader();
+    return platform === 'win32'
+      ? new InProcessProbeReader(answerAsync)
+      : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+  };
+}
+
+/**
+ * The reader key of a Windows network path that is not a WSL share, when
+ * host paths are read in this process (see offLoopReadersFor).
+ */
+export const UNC_READER = '\\\\unc';
 
 /** The distro whose share `p` is on, lower-cased; '' for any other path. */
 function shareOf(p: string): string {
@@ -479,7 +499,7 @@ export class GitContextWatcher extends EventEmitter {
     this.offLoop = remote.offLoop === true;
     const io = remote.io;
     this.makeReader = remote.readers
-      ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReaders : defaultReaders);
+      ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReadersFor(process.platform) : defaultReaders);
   }
 
   /** @param mapGitDir See GitDirMapper; kept for every later re-resolve. */
@@ -600,9 +620,19 @@ export class GitContextWatcher extends EventEmitter {
     return generation !== undefined && this.generations.get(sessionId) === generation;
   }
 
+  /**
+   * Which reader answers for `p`: its WSL distro, UNC_READER for any other
+   * network path (offLoop on Windows only), '' for a host drive.
+   */
+  private readerKey(p: string): string {
+    const share = shareOf(p);
+    if (share || !this.offLoop || process.platform !== 'win32') return share;
+    return /^[\\/]{2}[^\\/?.]/.test(p) ? UNC_READER : '';
+  }
+
   /** Through the share's own reader, so one wedged distro holds up only its panes. */
   private probe(probe: Probe, signal?: AbortSignal): Promise<ProbeAnswer> {
-    const share = shareOf(probe.path);
+    const share = this.readerKey(probe.path);
     let reader = this.readers.get(share);
     if (!reader) this.readers.set(share, reader = this.makeReader(share));
     return reader.read(probe, signal);
@@ -626,10 +656,10 @@ export class GitContextWatcher extends EventEmitter {
     const used = new Set<string>();
     for (const watch of this.sessions.values()) {
       if (!watch.remote) continue;
-      used.add(shareOf(watch.cwd));
-      if (watch.repo) used.add(shareOf(watch.repo.gitDir));
+      used.add(this.readerKey(watch.cwd));
+      if (watch.repo) used.add(this.readerKey(watch.repo.gitDir));
     }
-    for (const target of this.pending.values()) used.add(shareOf(target.cwd));
+    for (const target of this.pending.values()) used.add(this.readerKey(target.cwd));
     for (const [share, reader] of this.readers) {
       if (used.has(share) || reader.outstanding > 0) continue;
       reader.close();
