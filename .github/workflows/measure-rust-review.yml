@@ -74,13 +74,17 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: node scripts/measure-conpty-control.mjs --json out/measure/control.json 2>&1 | Tee-Object -FilePath out/measure/control.log
-      - name: Bench (xterm.js, full + throughput)
+      - name: Bench (xterm.js, cold + ram + throughput x3)
         continue-on-error: true
         shell: pwsh
-        run: node scripts/perf-bench.mjs --mode ci --json out/measure/bench-xterm.json --throughput "log:32,redraw:32,plain:32" 2>&1 | Tee-Object -FilePath out/measure/bench-xterm.log
-      - name: Bench (wongtty, cold + ram + throughput)
+        env:
+          WMUX_TP_REPS: '3'
+        run: node scripts/perf-bench.mjs --mode ci --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --json out/measure/bench-xterm.json --throughput "log:32,redraw:32,plain:32" 2>&1 | Tee-Object -FilePath out/measure/bench-xterm.log
+      - name: Bench (wongtty, cold + ram + throughput x3)
         continue-on-error: true
         shell: pwsh
+        env:
+          WMUX_TP_REPS: '3'
         run: node scripts/perf-bench.mjs --mode ci --wongtty --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --json out/measure/bench-wongtty.json --throughput "log:32,redraw:32,plain:32" 2>&1 | Tee-Object -FilePath out/measure/bench-wongtty.log
       - name: Commit results to the branch
         if: always()

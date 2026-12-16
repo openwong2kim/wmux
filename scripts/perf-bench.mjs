@@ -1163,8 +1163,18 @@ async function measureRam(inst, label) {
   if (daemonRootRejected) {
     console.error(`[${label}] daemon pid ${pidFileDaemonPid} does not look like our daemon (image ${byPid.get(pidFileDaemonPid)?.Name}) — excluded from the tree`);
   }
+  // Measurement branch: which processes sit in each wmux-owned bucket. Only the
+  // image name and switches/script basenames — never full paths or values.
+  const sanitize = (cl) => String(cl || '').split(/\s+/).slice(1)
+    .map((t) => t.replace(/^"|"$/g, ''))
+    .map((t) => (t.startsWith('--') ? t.split('=')[0] : t.split(/[\\/]/).pop()))
+    .filter((t) => t && t.length < 60 && !/[0-9a-f]{16,}/i.test(t)).slice(0, 8).join(' ');
+  const members = treeRows.map((r) => ({
+    cat: classifyProcess({ name: r.name, commandLine: r.commandLine }, { pid: r.pid, mainPid: inst.proc.pid, daemonPid }),
+    name: r.name, args: sanitize(r.commandLine), mb: Math.round(r.workingSetBytes / 1048576),
+  })).filter((m) => m.cat !== 'other');
   return {
-    workingSetBytes, commitBytes, processCount: seen.size, breakdown, treeGuard, appMetricsRaw,
+    workingSetBytes, commitBytes, processCount: seen.size, breakdown, treeGuard, appMetricsRaw, members,
   };
 }
 
@@ -1425,7 +1435,7 @@ function summarizeProfile(profile) {
     const n = nodes.get(id); if (!n) continue;
     const cat = catOf(n.callFrame);
     byCat[cat] = (byCat[cat] || 0) + us / 1000;
-    const k = `${n.callFrame.functionName || '(anon)'} @ ${(n.callFrame.url || '').split('/').pop()}:${n.callFrame.lineNumber}`;
+    const k = `${n.callFrame.functionName || '(anon)'} @ ${(n.callFrame.url || '').split('/').pop()}:${n.callFrame.lineNumber}:${n.callFrame.columnNumber}|${n.callFrame.scriptId}`;
     byFn[k] = (byFn[k] || 0) + us / 1000;
   }
   const r = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => [k, round(v)]));
@@ -1443,10 +1453,12 @@ async function measureThroughput(inst, cases) {
     await page.evaluate(() => {
       if (window.__wmuxTp) return;
       const T = window.__wmuxTp = { ptyId: null, cur: null };
-      window.electronAPI.pty.onData((id, data) => {
+      window.electronAPI.pty.onData((id, data, replay) => {
         const c = T.cur;
         if (!c || id !== T.ptyId || c.tEnd !== null) return;
         const now = performance.now();
+        if (c.timeline.length < 400) c.timeline.push([Math.round(now - c.tSend), data.length, replay ? 1 : 0]);
+        if (replay) c.replays++;
         if (c.tFirst === null) c.tFirst = now;
         if (c.lastT !== null) c.maxGap = Math.max(c.maxGap, now - c.lastT);
         c.lastT = now;
@@ -1460,8 +1472,9 @@ async function measureThroughput(inst, cases) {
         c.tail = sNow.slice(-64);
       });
     });
-    for (const { kind, mib } of cases) {
-      const label = `${kind}:${mib}MiB`;
+    const reps = Number(process.env.WMUX_TP_REPS || 1);
+    for (let rep = 0; rep < reps; rep++) for (const { kind, mib } of cases) {
+      const label = `${kind}:${mib}MiB#${rep + 1}`;
       await client.call('input.send', { ptyId, text: 'cls', submit: true, raw: true }).catch(() => {});
       await sleep(1500);
       const cdp = await page.context().newCDPSession(page);
@@ -1470,7 +1483,7 @@ async function measureThroughput(inst, cases) {
       const before = await cpuByCategory(inst);
       await page.evaluate((id) => {
         const T = window.__wmuxTp; T.ptyId = id;
-        const c = T.cur = { tSend: performance.now(), tFirst: null, tEnd: null, tPainted: null, units: 0, chunks: 0, tail: '', lastT: null, maxGap: 0, raf: [], endLine: null };
+        const c = T.cur = { tSend: performance.now(), tFirst: null, tEnd: null, tPainted: null, units: 0, chunks: 0, tail: '', lastT: null, maxGap: 0, raf: [], endLine: null, timeline: [], replays: 0 };
         let last = null;
         const tick = (ts) => { if (last !== null) c.raf.push(ts - last); last = ts; if (c.tPainted === null) requestAnimationFrame(tick); };
         requestAnimationFrame(tick);
@@ -1490,6 +1503,23 @@ async function measureThroughput(inst, cases) {
       }
       const wallMs = Date.now() - tWall;
       const { profile } = await cdp.send('Profiler.stop');
+      // Source snippets of the hottest app-bundle functions (minified names
+      // say nothing): 400 chars from each function's start.
+      const snippets = {};
+      try {
+        await cdp.send('Debugger.enable');
+        const summ = summarizeProfile(profile);
+        const srcCache = new Map();
+        for (const key of Object.keys(summ.topFunctionsMs).slice(0, 12)) {
+          const m = /@ (main_window|ui)[^:]*\.js:(\d+):(\d+)\|(\d+)$/.exec(key);
+          if (!m) continue;
+          const scriptId = m[4];
+          if (!srcCache.has(scriptId)) srcCache.set(scriptId, (await cdp.send('Debugger.getScriptSource', { scriptId })).scriptSource.split('\n'));
+          const line = srcCache.get(scriptId)[Number(m[2])] || '';
+          snippets[key] = line.slice(Number(m[3]), Number(m[3]) + 400);
+        }
+        await cdp.send('Debugger.disable');
+      } catch (e) { snippets.error = String(e.message || e); }
       await cdp.detach().catch(() => {});
       await sleep(500);
       const after = await cpuByCategory(inst);
@@ -1502,10 +1532,10 @@ async function measureThroughput(inst, cases) {
         harnessWallMs: wallMs,
         mibPerSec: c.tEnd != null && c.tFirst != null ? round(mib / ((c.tEnd - c.tFirst) / 1000)) : null,
         rendererUnits: c.units, chunks: c.chunks, maxChunkGapMs: round(c.maxGap),
-        producerLine: c.endLine,
+        producerLine: c.endLine, replays: c.replays, timeline: c.timeline,
         rafMs: { n: raf.length, p50: round(percentile(raf, 50)), p95: round(percentile(raf, 95)), max: round(raf[raf.length - 1]), over50: raf.filter((x) => x > 50).length },
         cpuMsByCategory: cpuDelta(before, after),
-        rendererProfile: summarizeProfile(profile),
+        rendererProfile: summarizeProfile(profile), appFunctionSource: snippets,
       };
       out[label] = res;
       console.log(`[throughput ${label}] ${JSON.stringify({ ...res, rendererProfile: res.rendererProfile.byCategoryMs })}`);
@@ -2376,6 +2406,12 @@ process.on('exit', () => {
       await dismissOverlays(tp.page);
       await sleep(3000);
       RESULTS.meta.terminalEngine = await tp.page.evaluate(() => document.documentElement.dataset.terminalEngine ?? null).catch(() => null);
+      RESULTS.meta.webglRenderer = await tp.page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) return null;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      }).catch(() => null);
       RESULTS.scenarios.throughput = await measureThroughput(tp, ARGS.throughput);
       // Per-pane slope beyond the A1 8-pane point: idle RAM at 16 panes.
       try {
