@@ -1,0 +1,2005 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "tool": "perf-bench.mjs",
+    "mode": "ci",
+    "appVersion": "4.19.0",
+    "commit": "4ec3f93",
+    "startedAt": "2026-12-16T15:10:16.517Z",
+    "finishedAt": "2026-12-16T15:11:11.805Z",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "AMD EPYC 9V45 96-Core Processor                ",
+    "cpuCount": 4,
+    "totalMemBytes": 17174360064,
+    "osRelease": "10.0.26100",
+    "nodeVersion": "v22.23.5",
+    "config": {
+      "coldRuns": 3,
+      "inputSamples": 80,
+      "inputSamples8": 40,
+      "scrollbackLines": null,
+      "frameBudgetPanes": [
+        4,
+        8,
+        16
+      ],
+      "hiddenFloodAgents": [
+        4,
+        8
+      ],
+      "hiddenRetention": false,
+      "wongtty": false,
+      "throughput": [
+        {
+          "kind": "redraw",
+          "mib": 32
+        }
+      ]
+    },
+    "terminalEngine": "xterm",
+    "webglRenderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "scenarios": {
+    "throughput": {
+      "redraw:32MiB#1": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 4285.7,
+        "firstToEndMs": 4152.1,
+        "sendToPaintedMs": 4337,
+        "harnessWallMs": 4498,
+        "mibPerSec": 7.707,
+        "rendererUnits": 23485125,
+        "chunks": 77,
+        "maxChunkGapMs": 2418.2,
+        "producerLine": "__WMUX_TP_END__ 33579296 930.4",
+        "replays": 0,
+        "timeline": [
+          [
+            134,
+            6,
+            0
+          ],
+          [
+            143,
+            42,
+            0
+          ],
+          [
+            153,
+            1725,
+            0
+          ],
+          [
+            167,
+            18,
+            0
+          ],
+          [
+            2585,
+            8192,
+            0
+          ],
+          [
+            2595,
+            101232,
+            0
+          ],
+          [
+            2605,
+            355776,
+            0
+          ],
+          [
+            2746,
+            351328,
+            0
+          ],
+          [
+            2783,
+            353552,
+            0
+          ],
+          [
+            2785,
+            353552,
+            0
+          ],
+          [
+            2788,
+            353552,
+            0
+          ],
+          [
+            2794,
+            353552,
+            0
+          ],
+          [
+            2801,
+            233712,
+            0
+          ],
+          [
+            2810,
+            353552,
+            0
+          ],
+          [
+            2818,
+            353552,
+            0
+          ],
+          [
+            2834,
+            353552,
+            0
+          ],
+          [
+            2844,
+            353552,
+            0
+          ],
+          [
+            2856,
+            529216,
+            0
+          ],
+          [
+            2866,
+            353552,
+            0
+          ],
+          [
+            2876,
+            177888,
+            0
+          ],
+          [
+            2884,
+            45836,
+            0
+          ],
+          [
+            2894,
+            129828,
+            0
+          ],
+          [
+            2904,
+            353552,
+            0
+          ],
+          [
+            2917,
+            353552,
+            0
+          ],
+          [
+            2931,
+            353552,
+            0
+          ],
+          [
+            2947,
+            353552,
+            0
+          ],
+          [
+            2961,
+            353552,
+            0
+          ],
+          [
+            2977,
+            353552,
+            0
+          ],
+          [
+            2992,
+            353552,
+            0
+          ],
+          [
+            3008,
+            353552,
+            0
+          ],
+          [
+            3024,
+            353552,
+            0
+          ],
+          [
+            3052,
+            353552,
+            0
+          ],
+          [
+            3088,
+            353552,
+            0
+          ],
+          [
+            3140,
+            353552,
+            0
+          ],
+          [
+            3161,
+            353552,
+            0
+          ],
+          [
+            3183,
+            353552,
+            0
+          ],
+          [
+            3204,
+            353552,
+            0
+          ],
+          [
+            3226,
+            353552,
+            0
+          ],
+          [
+            3249,
+            353552,
+            0
+          ],
+          [
+            3271,
+            353552,
+            0
+          ],
+          [
+            3295,
+            353552,
+            0
+          ],
+          [
+            3320,
+            353552,
+            0
+          ],
+          [
+            3348,
+            353552,
+            0
+          ],
+          [
+            3389,
+            353552,
+            0
+          ],
+          [
+            3408,
+            177888,
+            0
+          ],
+          [
+            3428,
+            353552,
+            0
+          ],
+          [
+            3447,
+            353552,
+            0
+          ],
+          [
+            3492,
+            175664,
+            0
+          ],
+          [
+            3510,
+            177888,
+            0
+          ],
+          [
+            3529,
+            353552,
+            0
+          ],
+          [
+            3550,
+            529216,
+            0
+          ],
+          [
+            3568,
+            45836,
+            0
+          ],
+          [
+            3588,
+            307716,
+            0
+          ],
+          [
+            3614,
+            353552,
+            0
+          ],
+          [
+            3658,
+            353552,
+            0
+          ],
+          [
+            3680,
+            353552,
+            0
+          ],
+          [
+            3703,
+            353552,
+            0
+          ],
+          [
+            3728,
+            531440,
+            0
+          ],
+          [
+            3753,
+            353552,
+            0
+          ],
+          [
+            3777,
+            353552,
+            0
+          ],
+          [
+            3802,
+            353552,
+            0
+          ],
+          [
+            3827,
+            353552,
+            0
+          ],
+          [
+            3854,
+            353552,
+            0
+          ],
+          [
+            3881,
+            353552,
+            0
+          ],
+          [
+            3910,
+            353552,
+            0
+          ],
+          [
+            3966,
+            353552,
+            0
+          ],
+          [
+            3993,
+            353552,
+            0
+          ],
+          [
+            4020,
+            353552,
+            0
+          ],
+          [
+            4047,
+            353552,
+            0
+          ],
+          [
+            4074,
+            353552,
+            0
+          ],
+          [
+            4102,
+            353552,
+            0
+          ],
+          [
+            4129,
+            45836,
+            0
+          ],
+          [
+            4157,
+            307716,
+            0
+          ],
+          [
+            4186,
+            353552,
+            0
+          ],
+          [
+            4216,
+            353552,
+            0
+          ],
+          [
+            4249,
+            353552,
+            0
+          ],
+          [
+            4286,
+            159318,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 177,
+          "p50": 15.6,
+          "p95": 125,
+          "max": 140.6,
+          "over50": 15
+        },
+        "cpuMsByCategory": {
+          "main": 312.5,
+          "daemon": 765.625,
+          "gpu": 8859.375,
+          "utility": 0,
+          "renderer": 2828.125,
+          "conhost": 250,
+          "other:pwsh.exe": 421.875
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "idle": 2419.822,
+            "app:main_window.js": 1250.659,
+            "program(native/blink)": 536.456,
+            "native/builtin": 166.855,
+            "gc": 152.741,
+            "xterm.js": 112.813,
+            "app:ui.js": 3.906,
+            "app:event_emitter_dispatch": 2.017
+          },
+          "topFunctionsMs": {
+            "(idle) @ :-1:-1|0": 2419.822,
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 1072.637,
+            "(program) @ :-1:-1|0": 536.456,
+            "(garbage collector) @ :-1:-1|0": 152.741,
+            "fillText @ :-1:-1|0": 116.154,
+            "yA @ main_window-BNR5ELoQ.js:21:29186|8": 99.523,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 39.051,
+            "y2 @ main_window-BNR5ELoQ.js:21:29953|8": 17.812,
+            "(anon) @ vendor-xterm-BML8G5tk.js:13:1728|10": 15.298,
+            "setCellFromCodepoint @ vendor-xterm-BML8G5tk.js:16:35354|10": 12.892,
+            "parse @ vendor-xterm-BML8G5tk.js:16:82745|10": 11.572,
+            "setTimeout @ :-1:-1|0": 11.545,
+            "_setRowBlinkState @ vendor-xterm-BML8G5tk.js:102:22721|10": 9.432,
+            "(anon) @ :3:36|36": 9.156,
+            "refreshRows @ vendor-xterm-BML8G5tk.js:14:76690|10": 8.283,
+            "resolve @ vendor-xterm-BML8G5tk.js:42:172147|10": 7.344,
+            "RegExp: \\x1b\\[\\?25([hl]) @ :-1:-1|0": 7.242,
+            "_updateModel @ vendor-xterm-BML8G5tk.js:102:19179|10": 7.035,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 6.873,
+            "(anon) @ :-1:-1|0": 6.854,
+            "decode @ vendor-xterm-BML8G5tk.js:11:1641|10": 6.588,
+            "RegExp: \\x1b(?:\\[(?:[>=<]|\\?[\\d;]*9001)|\\]133;A) @ :-1:-1|0": 4.654,
+            "print @ vendor-xterm-BML8G5tk.js:17:6013|10": 4.411,
+            "getImageData @ :-1:-1|0": 4.093,
+            "k @ main_window-BNR5ELoQ.js:21:7783|8": 3.289
+          },
+          "hotCallersMs": {
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- PPe @ main_window-BNR5ELoQ.js:21:36470|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8": 1027.162,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- PPe @ main_window-BNR5ELoQ.js:21:36470|8": 90.897,
+            "rIe <- fA @ main_window-BNR5ELoQ.js:20:803|8 <- eo @ main_window-BNR5ELoQ.js:23:32025|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8": 39.051,
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- process @ main_window-BNR5ELoQ.js:21:44528|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8 <- (anon) @ main_window-BNR5ELoQ.js:23:3989|8": 22.767,
+            "x9 <- push @ main_window-BNR5ELoQ.js:21:30177|8 <- w9 @ main_window-BNR5ELoQ.js:21:35321|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8": 22.708,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- process @ main_window-BNR5ELoQ.js:21:44528|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8": 5.109,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- push @ main_window-BNR5ELoQ.js:21:30177|8 <- w9 @ main_window-BNR5ELoQ.js:21:35321|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8": 3.517
+          }
+        },
+        "appFunctionSource": {
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yA @ main_window-BNR5ELoQ.js:21:29186|8": "(e,t){switch(e){case 0:return t===Dm?1:0;case 1:return t===91?3:t===93||t===80||t===88||t===94||t===95?4:t>=32&&t<=47?2:0;case 2:return t>=32&&t<=47?2:t===Dm?1:0;case 3:return t>=48&&t<=63||t>=32&&t<=47?3:t>=64&&t<=126?0:t===Dm?1:t===24||t===26?0:3;case 4:return t===7?0:t===Dm?5:t===24||t===26?0:4;case 5:return t===92?0:yA(1,t)}}const qj=/[\\x07\\x1b\\x18\\x1a]/g;function x9(e,t){let n=-1,s=0;for(;s<t",
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is",
+          "y2 @ main_window-BNR5ELoQ.js:21:29953|8": "(e){if(!e)return{complete:\"\",pending:\"\"};const{state:t,lastGround:n}=x9(0,e);return t===0?{complete:e,pending:\"\"}:{complete:e.slice(0,n+1),pending:e.slice(n+1)}}class W0{constructor(t=1/0){this.maxHeld=t}state=0;held=\"\";push(t){const{state:n,lastGround:s}=x9(this.state,t);if(this.state=n,s===-1)return this.held+=t,this.held.length>this.maxHeld&&(this.held=\"\"),\"\";const r=this.held+t.slice(0,s+1);re",
+          "IPe @ main_window-BNR5ELoQ.js:21:35819|8": "(e,t){let n=\"\",s=!1;for(let i=t.chunkIndex;i<t.chunks.length;i++)s=t.chunks[i].customWrite,n+=t.chunks[i].data;const{complete:r,pending:a}=y2(n);if(a){const i=Ll.get(e)??\"\";Ll.set(e,i+a)}return t.chunks=r?[{data:r,customWrite:s}]:[],t.chunkIndex=0,t.queuedChars=r.length,s}function y9(e,t){const n=IPe(e,t);t.chunks.push({data:FB,customWrite:n}),t.queuedChars+=FB.length}function k9(e,t){Hc(e),t.held",
+          "y9 @ main_window-BNR5ELoQ.js:21:36103|8": "(e,t){const n=IPe(e,t);t.chunks.push({data:FB,customWrite:n}),t.queuedChars+=FB.length}function k9(e,t){Hc(e),t.heldForSync=!1,t.priority=!0,y9(e,t),I2(e)}function CPe(e){const t=Sf.get(e);if(!t)return;t.safetyTimer&&clearTimeout(t.safetyTimer);const n=t.interactive?rPe:sPe;t.safetyTimer=setTimeout(()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,",
+          "k9 @ main_window-BNR5ELoQ.js:21:36201|8": "(e,t){Hc(e),t.heldForSync=!1,t.priority=!0,y9(e,t),I2(e)}function CPe(e){const t=Sf.get(e);if(!t)return;t.safetyTimer&&clearTimeout(t.safetyTimer);const n=t.interactive?rPe:sPe;t.safetyTimer=setTimeout(()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.he",
+          "PPe @ main_window-BNR5ELoQ.js:21:36470|8": "(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.heldForSync=!0,i.capped=r,a&&(i.queryPending=!0),i.chunks.push({data:t,customWrite:n.write!==void 0}),i.queuedChars+=t.length,i.queuedChars>hh){k9(e,i);return}s&&CPe(e)}function APe(e,t,n,s){Hc(e);const r=Sy(e,n);if(r.retained=!1,r.heldForSync=!1,r.priority=!0,r.capped=s",
+          "mb @ main_window-BNR5ELoQ.js:21:36996|8": "(e,t,n){let s=\"\";n.retainWhenHidden||n.capped!==void 0?(n.foreground||!Ml.has(e))&&(s=w9(e,t)):jf.delete(e);const r=Ll.get(e);if(r&&(t=r+t,Ll.delete(e)),!t)return;if(n.foreground||ac.delete(e),!n.foreground&&n.retainWhenHidden){if(Ml.has(e))return;Hc(e);const f=Sy(e,n);f.heldForSync=!1,f.capped=!1,f.retained||(f.retained=!0,zB||(zB=!0,console.log(\"[wmux:hidden-retention] engaged \\u2014 hidden pane",
+          "fA @ main_window-BNR5ELoQ.js:20:803|8": "(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.isComposing?t?.altEnterNewline?Mj:tIe(t?.protocol,t?.shiftEnterFallback??\"lf\"):NB(e)&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing||!e.",
+          "eo @ main_window-BNR5ELoQ.js:23:32025|8": "de=>{if(ps.current=mA(ps.current,de,Co()),Xj.set(ue,ps.current),Qn()===\"win32\"){const Ve=_r.current,Ct=fA(Ve,Ws.current,de);_r.current=Ct.atPrompt,Ws.current=Ct.tail,hr.current=dA(hr.current,Ve,_r.current,w.getState().surfaceAgent[g]?.slug,Date.now())}},Zn=ue.options.vtExtensions?.kittyKeyboard===!0,bs=()=>{if(!Zn)return!1;const de=Aw(ue);return de===void 0?ps.current.kitty:de>0};Zn&&hIe(ue);const",
+          "Ep @ main_window-BNR5ELoQ.js:24:2641|8": "de=>{de.replay?C.current?(ps.current=Ta,eo(de.data)):Ne.current.pending&&Ne.current.foldReplay&&eo(de.data):eo(de.data);const Ve=Ne.current;if(Ve.pending){Ve.buffer.push(de),Ve.bufferedChars+=de.data.length,Ve.bufferedChars>aNe&&tt(\"buffer-overflow\");return}const Ct=zs.onData(de.data),wn=Yu();N.current||oNe(wn),mb(ue,Ct,{foreground:N.current,retainWhenHidden:wn,onWritten:Un=>gs.onData(Un),write:de",
+          "ya @ main_window-BNR5ELoQ.js:24:2316|8": "de=>{XS(de);const Ve=Fe.current;if(Ve){Ve.push(de);return}const Ct=$i.process(de.data);!Ys()&&(Pe.current===\"wongtty\"||w.getState().terminalWongtty)?(Fu??=new W0(dNe)).push(Ct):Fu=null,Ep({...de,data:Ct})};xt.current=ya,At.current=()=>{const de=Fu?.take()??\"\";return de&&Fu?.push(de),{parsed:de,held:$i.takeHeld()}};const Ep=de=>{de.replay?C.current?(ps.current=Ta,eo(de.data)):Ne.current.pending&&Ne",
+          "(anon) @ main_window-BNR5ELoQ.js:26:224|8": "Ve=>{ya(Ve),Ao(),Yc();const Ct=Date.now();Ct-de>=3e4&&(de=Ct,w.getState().stampSurfaceOutput(g))}),kn=aF.register(g,Ve=>{Po=null,zs.phase===\"warm\"&&(zs.cancel(),Ja(AA)),Ex(Ve)})},Rx=!rt&&!C.current&&Ys(),Yo=Rx&&qs?tF(g):null,Wu=Yo!==null&&qs&&nF(Yo,ue.cols);Wu&&(ue.write(Yo.frame),ze||zs.painted(),Ao());const Tx=de=>{const Ve=Po;!Ve||!nF(Ve,de)||(Pp?!Ne.current.pending:Bu)||(Po=null,ue.write(Ve.fr",
+          "s @ main_window-BNR5ELoQ.js:23:3607|8": "(r,a)=>{const i=t.get(r);if(i)for(const c of[...i])c(a)};return{register(r,a){n||(n=e(s));let i=t.get(r);return i||(i=new Set,t.set(r,i)),i.add(a),()=>{const c=t.get(r);if(!c||!c.delete(a)){console.log(`[useTerminal] dispatcher: stale unsubscribe ignored ptyId=${r}`);return}c.size===0&&t.delete(r)}},reset(){t.clear(),n&&(n(),n=null)}}}const oF=Kc(e=>window.electronAPI.pty.onData((t,n,s)=>e(t,{data",
+          "process @ main_window-BNR5ELoQ.js:21:44528|8": "(t){this.tail&&(t=this.tail+t,this.tail=\"\"),QB.lastIndex=0;let n,s=null;for(;(n=QB.exec(t))!==null;)s=n[1];if(s!==null&&(this.appCursorVisible=s===\"h\"),this.disposed||!sAe.test(t))return t;this.arm();const{complete:r,pending:a}=y2(t);return this.tail=a,r+tAe}takeHeld(){const t=this.tail;return this.tail=\"\",t}arm(){this.timer!==null&&clearTimeout(this.timer),this.timer=setTimeout(()=>{this.timer=nu",
+          "(anon) @ main_window-BNR5ELoQ.js:23:3989|8": "(t,n,s)=>e(t,{data:n,replay:s===!0}))),aF=Kc(e=>window.electronAPI.pty.onExit((t,n)=>{jy.delete(t),qAe(t),e(t,n)})),iF=Kc(e=>window.electronAPI.pty.onFlushComplete(e)),JAe=Kc(e=>window.electronAPI.pty.onRestarted(t=>e(t.ptyId,t))),W9=()=>{},eNe=Kc(e=>window.electronAPI.pty.onResyncStarting?.(t=>e(t,null))??W9),tNe=Kc(e=>window.electronAPI.pty.onResyncFailed?.((t,n)=>e(t,n))??W9),z9=\"*\",nNe=Kc(e=>w",
+          "push @ main_window-BNR5ELoQ.js:21:30177|8": "(t){const{state:n,lastGround:s}=x9(this.state,t);if(this.state=n,s===-1)return this.held+=t,this.held.length>this.maxHeld&&(this.held=\"\"),\"\";const r=this.held+t.slice(0,s+1);return this.held=t.slice(s+1),this.held.length>this.maxHeld&&(this.held=\"\"),r}take(){const t=this.held;return this.held=\"\",this.state=0,t}}const GCe=[\"\\\\x1b\\\\[\\\\??[0-9;]*n\",\"\\\\x1b\\\\[[>=]?[0-9;]*c\",\"\\\\x1b\\\\[>[0-9;]*q\",\"\\\\x1b\\\\[",
+          "w9 @ main_window-BNR5ELoQ.js:21:35321|8": "(e,t){let n=jf.get(e);return n||(n=new W0(dPe),jf.set(e,n)),n.push(t)}function KB(e,t){w9(e,t)}function jPe(e,t){ki.set(e,t),SPe()}function v9(e,t,n){const s=Nr(),r=kA.get(e);if(r&&s-r.lastAt<fPe){r.suppressed+=1;return}const a=r?.suppressed??0;kA.set(e,{lastAt:s,suppressed:0}),console.log(`[wmux:hidden-retention] query-parse ptyId=${t??\"?\"} chars=${n}`+(a>0?` (+${a} since last log)`:\"\"))}function"
+        }
+      },
+      "redraw:32MiB#2": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 2751.9,
+        "firstToEndMs": 2694,
+        "sendToPaintedMs": 2788,
+        "harnessWallMs": 3128,
+        "mibPerSec": 11.878,
+        "rendererUnits": 23485664,
+        "chunks": 124,
+        "maxChunkGapMs": 165.7,
+        "producerLine": "__WMUX_TP_END__ 33579296 2500.6",
+        "replays": 0,
+        "timeline": [
+          [
+            58,
+            6,
+            0
+          ],
+          [
+            66,
+            121,
+            0
+          ],
+          [
+            82,
+            1950,
+            0
+          ],
+          [
+            85,
+            2,
+            0
+          ],
+          [
+            94,
+            16,
+            0
+          ],
+          [
+            130,
+            8192,
+            0
+          ],
+          [
+            146,
+            289536,
+            0
+          ],
+          [
+            153,
+            175664,
+            0
+          ],
+          [
+            171,
+            130256,
+            0
+          ],
+          [
+            171,
+            10416,
+            0
+          ],
+          [
+            215,
+            130256,
+            0
+          ],
+          [
+            269,
+            45834,
+            0
+          ],
+          [
+            299,
+            26374,
+            0
+          ],
+          [
+            304,
+            39440,
+            0
+          ],
+          [
+            328,
+            194272,
+            0
+          ],
+          [
+            335,
+            45836,
+            0
+          ],
+          [
+            337,
+            150660,
+            0
+          ],
+          [
+            361,
+            175664,
+            0
+          ],
+          [
+            387,
+            45836,
+            0
+          ],
+          [
+            388,
+            129828,
+            0
+          ],
+          [
+            393,
+            45836,
+            0
+          ],
+          [
+            406,
+            485604,
+            0
+          ],
+          [
+            418,
+            353552,
+            0
+          ],
+          [
+            428,
+            353552,
+            0
+          ],
+          [
+            438,
+            353552,
+            0
+          ],
+          [
+            455,
+            353552,
+            0
+          ],
+          [
+            470,
+            353552,
+            0
+          ],
+          [
+            494,
+            45836,
+            0
+          ],
+          [
+            528,
+            129828,
+            0
+          ],
+          [
+            535,
+            45836,
+            0
+          ],
+          [
+            554,
+            307716,
+            0
+          ],
+          [
+            562,
+            45836,
+            0
+          ],
+          [
+            563,
+            123860,
+            0
+          ],
+          [
+            581,
+            175664,
+            0
+          ],
+          [
+            584,
+            353552,
+            0
+          ],
+          [
+            614,
+            353552,
+            0
+          ],
+          [
+            615,
+            45836,
+            0
+          ],
+          [
+            672,
+            129828,
+            0
+          ],
+          [
+            672,
+            45836,
+            0
+          ],
+          [
+            686,
+            86644,
+            0
+          ],
+          [
+            687,
+            45834,
+            0
+          ],
+          [
+            733,
+            103030,
+            0
+          ],
+          [
+            795,
+            45834,
+            0
+          ],
+          [
+            849,
+            177462,
+            0
+          ],
+          [
+            930,
+            26800,
+            0
+          ],
+          [
+            974,
+            84848,
+            0
+          ],
+          [
+            1032,
+            109424,
+            0
+          ],
+          [
+            1044,
+            29024,
+            0
+          ],
+          [
+            1107,
+            82624,
+            0
+          ],
+          [
+            1120,
+            111648,
+            0
+          ],
+          [
+            1120,
+            66240,
+            0
+          ],
+          [
+            1134,
+            82624,
+            0
+          ],
+          [
+            1180,
+            244128,
+            0
+          ],
+          [
+            1193,
+            45834,
+            0
+          ],
+          [
+            1244,
+            111222,
+            0
+          ],
+          [
+            1272,
+            45836,
+            0
+          ],
+          [
+            1282,
+            280916,
+            0
+          ],
+          [
+            1299,
+            45834,
+            0
+          ],
+          [
+            1341,
+            129830,
+            0
+          ],
+          [
+            1378,
+            45836,
+            0
+          ],
+          [
+            1435,
+            129828,
+            0
+          ],
+          [
+            1495,
+            177888,
+            0
+          ],
+          [
+            1549,
+            45836,
+            0
+          ],
+          [
+            1594,
+            129828,
+            0
+          ],
+          [
+            1604,
+            45836,
+            0
+          ],
+          [
+            1634,
+            132052,
+            0
+          ],
+          [
+            1640,
+            45836,
+            0
+          ],
+          [
+            1643,
+            129828,
+            0
+          ],
+          [
+            1654,
+            353552,
+            0
+          ],
+          [
+            1666,
+            531440,
+            0
+          ],
+          [
+            1680,
+            353552,
+            0
+          ],
+          [
+            1693,
+            353552,
+            0
+          ],
+          [
+            1859,
+            45836,
+            0
+          ],
+          [
+            1905,
+            129828,
+            0
+          ],
+          [
+            1987,
+            45836,
+            0
+          ],
+          [
+            2001,
+            132052,
+            0
+          ],
+          [
+            2001,
+            45836,
+            0
+          ],
+          [
+            2046,
+            307716,
+            0
+          ],
+          [
+            2060,
+            45836,
+            0
+          ],
+          [
+            2102,
+            129828,
+            0
+          ],
+          [
+            2134,
+            45836,
+            0
+          ],
+          [
+            2142,
+            307716,
+            0
+          ],
+          [
+            2155,
+            531440,
+            0
+          ],
+          [
+            2176,
+            529216,
+            0
+          ],
+          [
+            2189,
+            353552,
+            0
+          ],
+          [
+            2212,
+            353552,
+            0
+          ],
+          [
+            2224,
+            45836,
+            0
+          ],
+          [
+            2254,
+            307716,
+            0
+          ],
+          [
+            2278,
+            45836,
+            0
+          ],
+          [
+            2288,
+            307716,
+            0
+          ],
+          [
+            2305,
+            45836,
+            0
+          ],
+          [
+            2313,
+            307716,
+            0
+          ],
+          [
+            2337,
+            353552,
+            0
+          ],
+          [
+            2354,
+            353552,
+            0
+          ],
+          [
+            2383,
+            177888,
+            0
+          ],
+          [
+            2393,
+            353552,
+            0
+          ],
+          [
+            2402,
+            45836,
+            0
+          ],
+          [
+            2413,
+            483380,
+            0
+          ],
+          [
+            2435,
+            45836,
+            0
+          ],
+          [
+            2447,
+            307716,
+            0
+          ],
+          [
+            2458,
+            353552,
+            0
+          ],
+          [
+            2472,
+            353552,
+            0
+          ],
+          [
+            2485,
+            353552,
+            0
+          ],
+          [
+            2515,
+            177888,
+            0
+          ],
+          [
+            2533,
+            353552,
+            0
+          ],
+          [
+            2556,
+            353552,
+            0
+          ],
+          [
+            2571,
+            353552,
+            0
+          ],
+          [
+            2589,
+            353552,
+            0
+          ],
+          [
+            2606,
+            353552,
+            0
+          ],
+          [
+            2638,
+            353552,
+            0
+          ],
+          [
+            2650,
+            175664,
+            0
+          ],
+          [
+            2664,
+            353552,
+            0
+          ],
+          [
+            2677,
+            353552,
+            0
+          ],
+          [
+            2690,
+            177888,
+            0
+          ],
+          [
+            2692,
+            159280,
+            0
+          ],
+          [
+            2718,
+            351328,
+            0
+          ],
+          [
+            2720,
+            353552,
+            0
+          ],
+          [
+            2722,
+            353552,
+            0
+          ],
+          [
+            2735,
+            353552,
+            0
+          ],
+          [
+            2737,
+            353552,
+            0
+          ],
+          [
+            2741,
+            353552,
+            0
+          ],
+          [
+            2745,
+            177888,
+            0
+          ],
+          [
+            2751,
+            175664,
+            0
+          ],
+          [
+            2752,
+            114145,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 98,
+          "p50": 15.7,
+          "p95": 62.6,
+          "max": 125,
+          "over50": 11
+        },
+        "cpuMsByCategory": {
+          "main": 343.75,
+          "daemon": 781.25,
+          "gpu": 13359.375,
+          "utility": 0,
+          "renderer": 1640.625,
+          "conhost": 218.75,
+          "other:pwsh.exe": 234.375
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "program(native/blink)": 2107.412,
+            "app:main_window.js": 495.071,
+            "xterm.js": 345.379,
+            "idle": 186.022,
+            "native/builtin": 31.981,
+            "gc": 26.229,
+            "app:event_emitter_dispatch": 1.129,
+            "app:ui.js": 1.029
+          },
+          "topFunctionsMs": {
+            "(program) @ :-1:-1|0": 2107.412,
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 371.594,
+            "(idle) @ :-1:-1|0": 186.022,
+            "_updateModel @ vendor-xterm-BML8G5tk.js:102:19179|10": 58.204,
+            "print @ vendor-xterm-BML8G5tk.js:17:6013|10": 50.157,
+            "parse @ vendor-xterm-BML8G5tk.js:16:82745|10": 45.352,
+            "yA @ main_window-BNR5ELoQ.js:21:29186|8": 37.598,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 29.23,
+            "(garbage collector) @ :-1:-1|0": 26.229,
+            "setCellFromCodepoint @ vendor-xterm-BML8G5tk.js:16:35354|10": 24.872,
+            "decode @ vendor-xterm-BML8G5tk.js:11:1641|10": 23.968,
+            "charProperties @ vendor-xterm-BML8G5tk.js:16:62838|10": 17.375,
+            "setCell @ vendor-xterm-BML8G5tk.js:16:35128|10": 15.425,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 14.111,
+            "_getCurrentLinkId @ vendor-xterm-BML8G5tk.js:17:4102|10": 13.22,
+            "(anon) @ :-1:-1|0": 11.735,
+            "render @ vendor-xterm-BML8G5tk.js:79:5574|10": 9.538,
+            "Mr @ vendor-xterm-BML8G5tk.js:16:33535|10": 9.246,
+            "(anon) @ main_window-BNR5ELoQ.js:59:13615|8": 8.771,
+            "getDecorationsOnLine @ vendor-xterm-BML8G5tk.js:17:55302|10": 7.43,
+            "clone @ vendor-xterm-BML8G5tk.js:16:38397|10": 6.994,
+            "resolve @ vendor-xterm-BML8G5tk.js:42:172147|10": 6.653,
+            "wcwidth @ vendor-xterm-BML8G5tk.js:136:9144|10": 6.64,
+            "bufferData @ :-1:-1|0": 6.378,
+            "(anon) @ :3:36|36": 5.648
+          },
+          "hotCallersMs": {
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- PPe @ main_window-BNR5ELoQ.js:21:36470|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8": 307.995,
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- process @ main_window-BNR5ELoQ.js:21:44528|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8 <- (anon) @ main_window-BNR5ELoQ.js:23:3989|8": 32.304,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- PPe @ main_window-BNR5ELoQ.js:21:36470|8": 29.292,
+            "x9 <- push @ main_window-BNR5ELoQ.js:21:30177|8 <- w9 @ main_window-BNR5ELoQ.js:21:35321|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8": 29.276,
+            "rIe <- fA @ main_window-BNR5ELoQ.js:20:803|8 <- eo @ main_window-BNR5ELoQ.js:23:32025|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8": 29.23,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- push @ main_window-BNR5ELoQ.js:21:30177|8 <- w9 @ main_window-BNR5ELoQ.js:21:35321|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8": 6.168,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- process @ main_window-BNR5ELoQ.js:21:44528|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8": 2.138,
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- (anon) @ main_window-BNR5ELoQ.js:21:36403|8 <- (root) @ :-1:-1|0": 2.019
+          }
+        },
+        "appFunctionSource": {
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yA @ main_window-BNR5ELoQ.js:21:29186|8": "(e,t){switch(e){case 0:return t===Dm?1:0;case 1:return t===91?3:t===93||t===80||t===88||t===94||t===95?4:t>=32&&t<=47?2:0;case 2:return t>=32&&t<=47?2:t===Dm?1:0;case 3:return t>=48&&t<=63||t>=32&&t<=47?3:t>=64&&t<=126?0:t===Dm?1:t===24||t===26?0:3;case 4:return t===7?0:t===Dm?5:t===24||t===26?0:4;case 5:return t===92?0:yA(1,t)}}const qj=/[\\x07\\x1b\\x18\\x1a]/g;function x9(e,t){let n=-1,s=0;for(;s<t",
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is",
+          "y2 @ main_window-BNR5ELoQ.js:21:29953|8": "(e){if(!e)return{complete:\"\",pending:\"\"};const{state:t,lastGround:n}=x9(0,e);return t===0?{complete:e,pending:\"\"}:{complete:e.slice(0,n+1),pending:e.slice(n+1)}}class W0{constructor(t=1/0){this.maxHeld=t}state=0;held=\"\";push(t){const{state:n,lastGround:s}=x9(this.state,t);if(this.state=n,s===-1)return this.held+=t,this.held.length>this.maxHeld&&(this.held=\"\"),\"\";const r=this.held+t.slice(0,s+1);re",
+          "IPe @ main_window-BNR5ELoQ.js:21:35819|8": "(e,t){let n=\"\",s=!1;for(let i=t.chunkIndex;i<t.chunks.length;i++)s=t.chunks[i].customWrite,n+=t.chunks[i].data;const{complete:r,pending:a}=y2(n);if(a){const i=Ll.get(e)??\"\";Ll.set(e,i+a)}return t.chunks=r?[{data:r,customWrite:s}]:[],t.chunkIndex=0,t.queuedChars=r.length,s}function y9(e,t){const n=IPe(e,t);t.chunks.push({data:FB,customWrite:n}),t.queuedChars+=FB.length}function k9(e,t){Hc(e),t.held",
+          "y9 @ main_window-BNR5ELoQ.js:21:36103|8": "(e,t){const n=IPe(e,t);t.chunks.push({data:FB,customWrite:n}),t.queuedChars+=FB.length}function k9(e,t){Hc(e),t.heldForSync=!1,t.priority=!0,y9(e,t),I2(e)}function CPe(e){const t=Sf.get(e);if(!t)return;t.safetyTimer&&clearTimeout(t.safetyTimer);const n=t.interactive?rPe:sPe;t.safetyTimer=setTimeout(()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,",
+          "k9 @ main_window-BNR5ELoQ.js:21:36201|8": "(e,t){Hc(e),t.heldForSync=!1,t.priority=!0,y9(e,t),I2(e)}function CPe(e){const t=Sf.get(e);if(!t)return;t.safetyTimer&&clearTimeout(t.safetyTimer);const n=t.interactive?rPe:sPe;t.safetyTimer=setTimeout(()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.he",
+          "PPe @ main_window-BNR5ELoQ.js:21:36470|8": "(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.heldForSync=!0,i.capped=r,a&&(i.queryPending=!0),i.chunks.push({data:t,customWrite:n.write!==void 0}),i.queuedChars+=t.length,i.queuedChars>hh){k9(e,i);return}s&&CPe(e)}function APe(e,t,n,s){Hc(e);const r=Sy(e,n);if(r.retained=!1,r.heldForSync=!1,r.priority=!0,r.capped=s",
+          "mb @ main_window-BNR5ELoQ.js:21:36996|8": "(e,t,n){let s=\"\";n.retainWhenHidden||n.capped!==void 0?(n.foreground||!Ml.has(e))&&(s=w9(e,t)):jf.delete(e);const r=Ll.get(e);if(r&&(t=r+t,Ll.delete(e)),!t)return;if(n.foreground||ac.delete(e),!n.foreground&&n.retainWhenHidden){if(Ml.has(e))return;Hc(e);const f=Sy(e,n);f.heldForSync=!1,f.capped=!1,f.retained||(f.retained=!0,zB||(zB=!0,console.log(\"[wmux:hidden-retention] engaged \\u2014 hidden pane",
+          "process @ main_window-BNR5ELoQ.js:21:44528|8": "(t){this.tail&&(t=this.tail+t,this.tail=\"\"),QB.lastIndex=0;let n,s=null;for(;(n=QB.exec(t))!==null;)s=n[1];if(s!==null&&(this.appCursorVisible=s===\"h\"),this.disposed||!sAe.test(t))return t;this.arm();const{complete:r,pending:a}=y2(t);return this.tail=a,r+tAe}takeHeld(){const t=this.tail;return this.tail=\"\",t}arm(){this.timer!==null&&clearTimeout(this.timer),this.timer=setTimeout(()=>{this.timer=nu",
+          "ya @ main_window-BNR5ELoQ.js:24:2316|8": "de=>{XS(de);const Ve=Fe.current;if(Ve){Ve.push(de);return}const Ct=$i.process(de.data);!Ys()&&(Pe.current===\"wongtty\"||w.getState().terminalWongtty)?(Fu??=new W0(dNe)).push(Ct):Fu=null,Ep({...de,data:Ct})};xt.current=ya,At.current=()=>{const de=Fu?.take()??\"\";return de&&Fu?.push(de),{parsed:de,held:$i.takeHeld()}};const Ep=de=>{de.replay?C.current?(ps.current=Ta,eo(de.data)):Ne.current.pending&&Ne",
+          "(anon) @ main_window-BNR5ELoQ.js:26:224|8": "Ve=>{ya(Ve),Ao(),Yc();const Ct=Date.now();Ct-de>=3e4&&(de=Ct,w.getState().stampSurfaceOutput(g))}),kn=aF.register(g,Ve=>{Po=null,zs.phase===\"warm\"&&(zs.cancel(),Ja(AA)),Ex(Ve)})},Rx=!rt&&!C.current&&Ys(),Yo=Rx&&qs?tF(g):null,Wu=Yo!==null&&qs&&nF(Yo,ue.cols);Wu&&(ue.write(Yo.frame),ze||zs.painted(),Ao());const Tx=de=>{const Ve=Po;!Ve||!nF(Ve,de)||(Pp?!Ne.current.pending:Bu)||(Po=null,ue.write(Ve.fr",
+          "s @ main_window-BNR5ELoQ.js:23:3607|8": "(r,a)=>{const i=t.get(r);if(i)for(const c of[...i])c(a)};return{register(r,a){n||(n=e(s));let i=t.get(r);return i||(i=new Set,t.set(r,i)),i.add(a),()=>{const c=t.get(r);if(!c||!c.delete(a)){console.log(`[useTerminal] dispatcher: stale unsubscribe ignored ptyId=${r}`);return}c.size===0&&t.delete(r)}},reset(){t.clear(),n&&(n(),n=null)}}}const oF=Kc(e=>window.electronAPI.pty.onData((t,n,s)=>e(t,{data",
+          "(anon) @ main_window-BNR5ELoQ.js:23:3989|8": "(t,n,s)=>e(t,{data:n,replay:s===!0}))),aF=Kc(e=>window.electronAPI.pty.onExit((t,n)=>{jy.delete(t),qAe(t),e(t,n)})),iF=Kc(e=>window.electronAPI.pty.onFlushComplete(e)),JAe=Kc(e=>window.electronAPI.pty.onRestarted(t=>e(t.ptyId,t))),W9=()=>{},eNe=Kc(e=>window.electronAPI.pty.onResyncStarting?.(t=>e(t,null))??W9),tNe=Kc(e=>window.electronAPI.pty.onResyncFailed?.((t,n)=>e(t,n))??W9),z9=\"*\",nNe=Kc(e=>w",
+          "push @ main_window-BNR5ELoQ.js:21:30177|8": "(t){const{state:n,lastGround:s}=x9(this.state,t);if(this.state=n,s===-1)return this.held+=t,this.held.length>this.maxHeld&&(this.held=\"\"),\"\";const r=this.held+t.slice(0,s+1);return this.held=t.slice(s+1),this.held.length>this.maxHeld&&(this.held=\"\"),r}take(){const t=this.held;return this.held=\"\",this.state=0,t}}const GCe=[\"\\\\x1b\\\\[\\\\??[0-9;]*n\",\"\\\\x1b\\\\[[>=]?[0-9;]*c\",\"\\\\x1b\\\\[>[0-9;]*q\",\"\\\\x1b\\\\[",
+          "w9 @ main_window-BNR5ELoQ.js:21:35321|8": "(e,t){let n=jf.get(e);return n||(n=new W0(dPe),jf.set(e,n)),n.push(t)}function KB(e,t){w9(e,t)}function jPe(e,t){ki.set(e,t),SPe()}function v9(e,t,n){const s=Nr(),r=kA.get(e);if(r&&s-r.lastAt<fPe){r.suppressed+=1;return}const a=r?.suppressed??0;kA.set(e,{lastAt:s,suppressed:0}),console.log(`[wmux:hidden-retention] query-parse ptyId=${t??\"?\"} chars=${n}`+(a>0?` (+${a} since last log)`:\"\"))}function",
+          "Ep @ main_window-BNR5ELoQ.js:24:2641|8": "de=>{de.replay?C.current?(ps.current=Ta,eo(de.data)):Ne.current.pending&&Ne.current.foldReplay&&eo(de.data):eo(de.data);const Ve=Ne.current;if(Ve.pending){Ve.buffer.push(de),Ve.bufferedChars+=de.data.length,Ve.bufferedChars>aNe&&tt(\"buffer-overflow\");return}const Ct=zs.onData(de.data),wn=Yu();N.current||oNe(wn),mb(ue,Ct,{foreground:N.current,retainWhenHidden:wn,onWritten:Un=>gs.onData(Un),write:de",
+          "fA @ main_window-BNR5ELoQ.js:20:803|8": "(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.isComposing?t?.altEnterNewline?Mj:tIe(t?.protocol,t?.shiftEnterFallback??\"lf\"):NB(e)&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing||!e.",
+          "eo @ main_window-BNR5ELoQ.js:23:32025|8": "de=>{if(ps.current=mA(ps.current,de,Co()),Xj.set(ue,ps.current),Qn()===\"win32\"){const Ve=_r.current,Ct=fA(Ve,Ws.current,de);_r.current=Ct.atPrompt,Ws.current=Ct.tail,hr.current=dA(hr.current,Ve,_r.current,w.getState().surfaceAgent[g]?.slug,Date.now())}},Zn=ue.options.vtExtensions?.kittyKeyboard===!0,bs=()=>{if(!Zn)return!1;const de=Aw(ue);return de===void 0?ps.current.kitty:de>0};Zn&&hIe(ue);const",
+          "(anon) @ main_window-BNR5ELoQ.js:21:36403|8": "()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.heldForSync=!0,i.capped=r,a&&(i.queryPending=!0),i.chunks.push({data:t,customWrite:n.write!==void 0}),i.queuedChars+=t.length,i.queuedChars>hh){k9(e,i);return}s&&CPe(e)}function APe(e,t,n,s){Hc(e);const r"
+        }
+      },
+      "redraw:32MiB#3": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 1906.8,
+        "firstToEndMs": 1832.1,
+        "sendToPaintedMs": 1941.8,
+        "harnessWallMs": 2145,
+        "mibPerSec": 17.466,
+        "rendererUnits": 23485488,
+        "chunks": 87,
+        "maxChunkGapMs": 76.7,
+        "producerLine": "__WMUX_TP_END__ 33579296 906.1",
+        "replays": 0,
+        "timeline": [
+          [
+            75,
+            6,
+            0
+          ],
+          [
+            84,
+            121,
+            0
+          ],
+          [
+            92,
+            1950,
+            0
+          ],
+          [
+            106,
+            18,
+            0
+          ],
+          [
+            144,
+            8192,
+            0
+          ],
+          [
+            155,
+            382576,
+            0
+          ],
+          [
+            179,
+            167472,
+            0
+          ],
+          [
+            189,
+            175664,
+            0
+          ],
+          [
+            230,
+            175664,
+            0
+          ],
+          [
+            231,
+            45836,
+            0
+          ],
+          [
+            238,
+            132052,
+            0
+          ],
+          [
+            248,
+            353552,
+            0
+          ],
+          [
+            259,
+            529216,
+            0
+          ],
+          [
+            269,
+            353552,
+            0
+          ],
+          [
+            284,
+            353552,
+            0
+          ],
+          [
+            318,
+            353552,
+            0
+          ],
+          [
+            326,
+            177888,
+            0
+          ],
+          [
+            333,
+            45836,
+            0
+          ],
+          [
+            370,
+            129828,
+            0
+          ],
+          [
+            378,
+            177888,
+            0
+          ],
+          [
+            385,
+            45836,
+            0
+          ],
+          [
+            420,
+            315908,
+            0
+          ],
+          [
+            431,
+            326752,
+            0
+          ],
+          [
+            440,
+            45836,
+            0
+          ],
+          [
+            452,
+            129828,
+            0
+          ],
+          [
+            460,
+            45836,
+            0
+          ],
+          [
+            483,
+            419364,
+            0
+          ],
+          [
+            511,
+            334944,
+            0
+          ],
+          [
+            524,
+            270928,
+            0
+          ],
+          [
+            539,
+            372160,
+            0
+          ],
+          [
+            549,
+            175664,
+            0
+          ],
+          [
+            586,
+            353552,
+            0
+          ],
+          [
+            595,
+            45836,
+            0
+          ],
+          [
+            609,
+            132052,
+            0
+          ],
+          [
+            620,
+            212880,
+            0
+          ],
+          [
+            632,
+            279120,
+            0
+          ],
+          [
+            646,
+            353552,
+            0
+          ],
+          [
+            663,
+            531440,
+            0
+          ],
+          [
+            677,
+            175664,
+            0
+          ],
+          [
+            692,
+            45836,
+            0
+          ],
+          [
+            706,
+            132052,
+            0
+          ],
+          [
+            731,
+            353552,
+            0
+          ],
+          [
+            750,
+            529216,
+            0
+          ],
+          [
+            767,
+            353552,
+            0
+          ],
+          [
+            802,
+            353552,
+            0
+          ],
+          [
+            821,
+            353552,
+            0
+          ],
+          [
+            839,
+            353552,
+            0
+          ],
+          [
+            859,
+            353552,
+            0
+          ],
+          [
+            879,
+            353552,
+            0
+          ],
+          [
+            900,
+            353552,
+            0
+          ],
+          [
+            922,
+            353552,
+            0
+          ],
+          [
+            944,
+            353552,
+            0
+          ],
+          [
+            968,
+            353552,
+            0
+          ],
+          [
+            1044,
+            177888,
+            0
+          ],
+          [
+            1066,
+            353552,
+            0
+          ],
+          [
+            1091,
+            353552,
+            0
+          ],
+          [
+            1108,
+            353552,
+            0
+          ],
+          [
+            1126,
+            353552,
+            0
+          ],
+          [
+            1145,
+            353552,
+            0
+          ],
+          [
+            1182,
+            45836,
+            0
+          ],
+          [
+            1202,
+            307716,
+            0
+          ],
+          [
+            1222,
+            353552,
+            0
+          ],
+          [
+            1243,
+            353552,
+            0
+          ],
+          [
+            1268,
+            353552,
+            0
+          ],
+          [
+            1314,
+            353552,
+            0
+          ],
+          [
+            1335,
+            353552,
+            0
+          ],
+          [
+            1356,
+            353552,
+            0
+          ],
+          [
+            1378,
+            353552,
+            0
+          ],
+          [
+            1400,
+            353552,
+            0
+          ],
+          [
+            1423,
+            353552,
+            0
+          ],
+          [
+            1447,
+            353552,
+            0
+          ],
+          [
+            1471,
+            353552,
+            0
+          ],
+          [
+            1495,
+            353552,
+            0
+          ],
+          [
+            1520,
+            353552,
+            0
+          ],
+          [
+            1549,
+            353552,
+            0
+          ],
+          [
+            1601,
+            353552,
+            0
+          ],
+          [
+            1625,
+            45836,
+            0
+          ],
+          [
+            1650,
+            307716,
+            0
+          ],
+          [
+            1675,
+            175664,
+            0
+          ],
+          [
+            1701,
+            353552,
+            0
+          ],
+          [
+            1728,
+            353552,
+            0
+          ],
+          [
+            1755,
+            353552,
+            0
+          ],
+          [
+            1783,
+            353552,
+            0
+          ],
+          [
+            1811,
+            353552,
+            0
+          ],
+          [
+            1840,
+            353552,
+            0
+          ],
+          [
+            1872,
+            353552,
+            0
+          ],
+          [
+            1907,
+            151185,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 36,
+          "p50": 31.2,
+          "p95": 125.1,
+          "max": 140.5,
+          "over50": 15
+        },
+        "cpuMsByCategory": {
+          "main": 265.625,
+          "daemon": 765.625,
+          "gpu": 9515.625,
+          "utility": 0,
+          "renderer": 2406.25,
+          "conhost": 390.625,
+          "other:pwsh.exe": 296.875
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "app:main_window.js": 1250.432,
+            "program(native/blink)": 590.001,
+            "gc": 162.442,
+            "xterm.js": 143.771,
+            "idle": 102.553,
+            "native/builtin": 24.396
+          },
+          "topFunctionsMs": {
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 1086.154,
+            "(program) @ :-1:-1|0": 590.001,
+            "(garbage collector) @ :-1:-1|0": 162.442,
+            "yA @ main_window-BNR5ELoQ.js:21:29186|8": 105.003,
+            "(idle) @ :-1:-1|0": 102.553,
+            "setCellFromCodepoint @ vendor-xterm-BML8G5tk.js:16:35354|10": 26.31,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 24.58,
+            "_updateModel @ vendor-xterm-BML8G5tk.js:102:19179|10": 21.886,
+            "loadCell @ vendor-xterm-BML8G5tk.js:16:34709|10": 15.216,
+            "setCell @ vendor-xterm-BML8G5tk.js:16:35128|10": 13.263,
+            "parse @ vendor-xterm-BML8G5tk.js:16:82745|10": 10.429,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 10.172,
+            "print @ vendor-xterm-BML8G5tk.js:17:6013|10": 9.096,
+            "wcwidth @ vendor-xterm-BML8G5tk.js:136:9144|10": 9.052,
+            "setTimeout @ :-1:-1|0": 8.398,
+            "(anon) @ :3:36|36": 8.066,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 7.915,
+            "(anon) @ vendor-xterm-BML8G5tk.js:16:93075|10": 7.049,
+            "clone @ vendor-xterm-BML8G5tk.js:16:38397|10": 6.629,
+            "_getCurrentLinkId @ vendor-xterm-BML8G5tk.js:17:4102|10": 6.318,
+            "y2 @ main_window-BNR5ELoQ.js:21:29953|8": 6.043,
+            "decode @ vendor-xterm-BML8G5tk.js:11:1641|10": 5.656,
+            "render @ vendor-xterm-BML8G5tk.js:79:5574|10": 2.378,
+            "push @ main_window-BNR5ELoQ.js:21:30177|8": 2.111,
+            "clearTimeout @ :-1:-1|0": 2.043
+          },
+          "hotCallersMs": {
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- PPe @ main_window-BNR5ELoQ.js:21:36470|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8": 1027.042,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- IPe @ main_window-BNR5ELoQ.js:21:35819|8 <- y9 @ main_window-BNR5ELoQ.js:21:36103|8 <- k9 @ main_window-BNR5ELoQ.js:21:36201|8 <- PPe @ main_window-BNR5ELoQ.js:21:36470|8": 99.059,
+            "x9 <- push @ main_window-BNR5ELoQ.js:21:30177|8 <- w9 @ main_window-BNR5ELoQ.js:21:35321|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8": 30.516,
+            "x9 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- process @ main_window-BNR5ELoQ.js:21:44528|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8 <- (anon) @ main_window-BNR5ELoQ.js:23:3989|8": 28.596,
+            "rIe <- fA @ main_window-BNR5ELoQ.js:20:803|8 <- eo @ main_window-BNR5ELoQ.js:23:32025|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8": 24.58,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- push @ main_window-BNR5ELoQ.js:21:30177|8 <- w9 @ main_window-BNR5ELoQ.js:21:35321|8 <- mb @ main_window-BNR5ELoQ.js:21:36996|8 <- Ep @ main_window-BNR5ELoQ.js:24:2641|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8": 4.949,
+            "yA <- x9 @ main_window-BNR5ELoQ.js:21:29559|8 <- y2 @ main_window-BNR5ELoQ.js:21:29953|8 <- process @ main_window-BNR5ELoQ.js:21:44528|8 <- ya @ main_window-BNR5ELoQ.js:24:2316|8 <- (anon) @ main_window-BNR5ELoQ.js:26:224|8 <- s @ main_window-BNR5ELoQ.js:23:3607|8": 0.995
+          }
+        },
+        "appFunctionSource": {
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yA @ main_window-BNR5ELoQ.js:21:29186|8": "(e,t){switch(e){case 0:return t===Dm?1:0;case 1:return t===91?3:t===93||t===80||t===88||t===94||t===95?4:t>=32&&t<=47?2:0;case 2:return t>=32&&t<=47?2:t===Dm?1:0;case 3:return t>=48&&t<=63||t>=32&&t<=47?3:t>=64&&t<=126?0:t===Dm?1:t===24||t===26?0:3;case 4:return t===7?0:t===Dm?5:t===24||t===26?0:4;case 5:return t===92?0:yA(1,t)}}const qj=/[\\x07\\x1b\\x18\\x1a]/g;function x9(e,t){let n=-1,s=0;for(;s<t",
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is",
+          "mA @ main_window-BNR5ELoQ.js:21:2580|8": "(e,t,n){const s=typeof t==\"string\"?t:Array.from(t,f=>String.fromCharCode(f)).join(\"\");if(!s.includes(\"\\x1B\")||!vIe.test(s))return e;const r=n?.trustWin32Input??!0;let a=e.kitty,i=e.modifyOtherKeys,c=e.win32Input,l=!1;const u=[];Lj.lastIndex=0;for(let f=Lj.exec(s);f;f=Lj.exec(s)){const p=f[1]===\"\"?0:Number(f[1]),m=f.index;u.push({index:m,apply:()=>{a=p>0}})}Dj.lastIndex=0;for(let f=Dj.exec(s);f;f=D",
+          "y2 @ main_window-BNR5ELoQ.js:21:29953|8": "(e){if(!e)return{complete:\"\",pending:\"\"};const{state:t,lastGround:n}=x9(0,e);return t===0?{complete:e,pending:\"\"}:{complete:e.slice(0,n+1),pending:e.slice(n+1)}}class W0{constructor(t=1/0){this.maxHeld=t}state=0;held=\"\";push(t){const{state:n,lastGround:s}=x9(this.state,t);if(this.state=n,s===-1)return this.held+=t,this.held.length>this.maxHeld&&(this.held=\"\"),\"\";const r=this.held+t.slice(0,s+1);re",
+          "IPe @ main_window-BNR5ELoQ.js:21:35819|8": "(e,t){let n=\"\",s=!1;for(let i=t.chunkIndex;i<t.chunks.length;i++)s=t.chunks[i].customWrite,n+=t.chunks[i].data;const{complete:r,pending:a}=y2(n);if(a){const i=Ll.get(e)??\"\";Ll.set(e,i+a)}return t.chunks=r?[{data:r,customWrite:s}]:[],t.chunkIndex=0,t.queuedChars=r.length,s}function y9(e,t){const n=IPe(e,t);t.chunks.push({data:FB,customWrite:n}),t.queuedChars+=FB.length}function k9(e,t){Hc(e),t.held",
+          "y9 @ main_window-BNR5ELoQ.js:21:36103|8": "(e,t){const n=IPe(e,t);t.chunks.push({data:FB,customWrite:n}),t.queuedChars+=FB.length}function k9(e,t){Hc(e),t.heldForSync=!1,t.priority=!0,y9(e,t),I2(e)}function CPe(e){const t=Sf.get(e);if(!t)return;t.safetyTimer&&clearTimeout(t.safetyTimer);const n=t.interactive?rPe:sPe;t.safetyTimer=setTimeout(()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,",
+          "k9 @ main_window-BNR5ELoQ.js:21:36201|8": "(e,t){Hc(e),t.heldForSync=!1,t.priority=!0,y9(e,t),I2(e)}function CPe(e){const t=Sf.get(e);if(!t)return;t.safetyTimer&&clearTimeout(t.safetyTimer);const n=t.interactive?rPe:sPe;t.safetyTimer=setTimeout(()=>{const s=ts.get(e);if(!s){Hc(e);return}k9(e,s)},n)}function PPe(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.he",
+          "PPe @ main_window-BNR5ELoQ.js:21:36470|8": "(e,t,n,s,r,a){s&&(Hc(e),Sf.set(e,{open:!0,interactive:j2(e),safetyTimer:null}));const i=Sy(e,n);if(i.retained=!1,i.priority=!0,i.heldForSync=!0,i.capped=r,a&&(i.queryPending=!0),i.chunks.push({data:t,customWrite:n.write!==void 0}),i.queuedChars+=t.length,i.queuedChars>hh){k9(e,i);return}s&&CPe(e)}function APe(e,t,n,s){Hc(e);const r=Sy(e,n);if(r.retained=!1,r.heldForSync=!1,r.priority=!0,r.capped=s",
+          "mb @ main_window-BNR5ELoQ.js:21:36996|8": "(e,t,n){let s=\"\";n.retainWhenHidden||n.capped!==void 0?(n.foreground||!Ml.has(e))&&(s=w9(e,t)):jf.delete(e);const r=Ll.get(e);if(r&&(t=r+t,Ll.delete(e)),!t)return;if(n.foreground||ac.delete(e),!n.foreground&&n.retainWhenHidden){if(Ml.has(e))return;Hc(e);const f=Sy(e,n);f.heldForSync=!1,f.capped=!1,f.retained||(f.retained=!0,zB||(zB=!0,console.log(\"[wmux:hidden-retention] engaged \\u2014 hidden pane",
+          "push @ main_window-BNR5ELoQ.js:21:30177|8": "(t){const{state:n,lastGround:s}=x9(this.state,t);if(this.state=n,s===-1)return this.held+=t,this.held.length>this.maxHeld&&(this.held=\"\"),\"\";const r=this.held+t.slice(0,s+1);return this.held=t.slice(s+1),this.held.length>this.maxHeld&&(this.held=\"\"),r}take(){const t=this.held;return this.held=\"\",this.state=0,t}}const GCe=[\"\\\\x1b\\\\[\\\\??[0-9;]*n\",\"\\\\x1b\\\\[[>=]?[0-9;]*c\",\"\\\\x1b\\\\[>[0-9;]*q\",\"\\\\x1b\\\\[",
+          "w9 @ main_window-BNR5ELoQ.js:21:35321|8": "(e,t){let n=jf.get(e);return n||(n=new W0(dPe),jf.set(e,n)),n.push(t)}function KB(e,t){w9(e,t)}function jPe(e,t){ki.set(e,t),SPe()}function v9(e,t,n){const s=Nr(),r=kA.get(e);if(r&&s-r.lastAt<fPe){r.suppressed+=1;return}const a=r?.suppressed??0;kA.set(e,{lastAt:s,suppressed:0}),console.log(`[wmux:hidden-retention] query-parse ptyId=${t??\"?\"} chars=${n}`+(a>0?` (+${a} since last log)`:\"\"))}function",
+          "Ep @ main_window-BNR5ELoQ.js:24:2641|8": "de=>{de.replay?C.current?(ps.current=Ta,eo(de.data)):Ne.current.pending&&Ne.current.foldReplay&&eo(de.data):eo(de.data);const Ve=Ne.current;if(Ve.pending){Ve.buffer.push(de),Ve.bufferedChars+=de.data.length,Ve.bufferedChars>aNe&&tt(\"buffer-overflow\");return}const Ct=zs.onData(de.data),wn=Yu();N.current||oNe(wn),mb(ue,Ct,{foreground:N.current,retainWhenHidden:wn,onWritten:Un=>gs.onData(Un),write:de",
+          "ya @ main_window-BNR5ELoQ.js:24:2316|8": "de=>{XS(de);const Ve=Fe.current;if(Ve){Ve.push(de);return}const Ct=$i.process(de.data);!Ys()&&(Pe.current===\"wongtty\"||w.getState().terminalWongtty)?(Fu??=new W0(dNe)).push(Ct):Fu=null,Ep({...de,data:Ct})};xt.current=ya,At.current=()=>{const de=Fu?.take()??\"\";return de&&Fu?.push(de),{parsed:de,held:$i.takeHeld()}};const Ep=de=>{de.replay?C.current?(ps.current=Ta,eo(de.data)):Ne.current.pending&&Ne",
+          "(anon) @ main_window-BNR5ELoQ.js:26:224|8": "Ve=>{ya(Ve),Ao(),Yc();const Ct=Date.now();Ct-de>=3e4&&(de=Ct,w.getState().stampSurfaceOutput(g))}),kn=aF.register(g,Ve=>{Po=null,zs.phase===\"warm\"&&(zs.cancel(),Ja(AA)),Ex(Ve)})},Rx=!rt&&!C.current&&Ys(),Yo=Rx&&qs?tF(g):null,Wu=Yo!==null&&qs&&nF(Yo,ue.cols);Wu&&(ue.write(Yo.frame),ze||zs.painted(),Ao());const Tx=de=>{const Ve=Po;!Ve||!nF(Ve,de)||(Pp?!Ne.current.pending:Bu)||(Po=null,ue.write(Ve.fr",
+          "process @ main_window-BNR5ELoQ.js:21:44528|8": "(t){this.tail&&(t=this.tail+t,this.tail=\"\"),QB.lastIndex=0;let n,s=null;for(;(n=QB.exec(t))!==null;)s=n[1];if(s!==null&&(this.appCursorVisible=s===\"h\"),this.disposed||!sAe.test(t))return t;this.arm();const{complete:r,pending:a}=y2(t);return this.tail=a,r+tAe}takeHeld(){const t=this.tail;return this.tail=\"\",t}arm(){this.timer!==null&&clearTimeout(this.timer),this.timer=setTimeout(()=>{this.timer=nu",
+          "s @ main_window-BNR5ELoQ.js:23:3607|8": "(r,a)=>{const i=t.get(r);if(i)for(const c of[...i])c(a)};return{register(r,a){n||(n=e(s));let i=t.get(r);return i||(i=new Set,t.set(r,i)),i.add(a),()=>{const c=t.get(r);if(!c||!c.delete(a)){console.log(`[useTerminal] dispatcher: stale unsubscribe ignored ptyId=${r}`);return}c.size===0&&t.delete(r)}},reset(){t.clear(),n&&(n(),n=null)}}}const oF=Kc(e=>window.electronAPI.pty.onData((t,n,s)=>e(t,{data",
+          "(anon) @ main_window-BNR5ELoQ.js:23:3989|8": "(t,n,s)=>e(t,{data:n,replay:s===!0}))),aF=Kc(e=>window.electronAPI.pty.onExit((t,n)=>{jy.delete(t),qAe(t),e(t,n)})),iF=Kc(e=>window.electronAPI.pty.onFlushComplete(e)),JAe=Kc(e=>window.electronAPI.pty.onRestarted(t=>e(t.ptyId,t))),W9=()=>{},eNe=Kc(e=>window.electronAPI.pty.onResyncStarting?.(t=>e(t,null))??W9),tNe=Kc(e=>window.electronAPI.pty.onResyncFailed?.((t,n)=>e(t,n))??W9),z9=\"*\",nNe=Kc(e=>w",
+          "fA @ main_window-BNR5ELoQ.js:20:803|8": "(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.isComposing?t?.altEnterNewline?Mj:tIe(t?.protocol,t?.shiftEnterFallback??\"lf\"):NB(e)&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing||!e.",
+          "eo @ main_window-BNR5ELoQ.js:23:32025|8": "de=>{if(ps.current=mA(ps.current,de,Co()),Xj.set(ue,ps.current),Qn()===\"win32\"){const Ve=_r.current,Ct=fA(Ve,Ws.current,de);_r.current=Ct.atPrompt,Ws.current=Ct.tail,hr.current=dA(hr.current,Ve,_r.current,w.getState().surfaceAgent[g]?.slug,Date.now())}},Zn=ue.options.vtExtensions?.kittyKeyboard===!0,bs=()=>{if(!Zn)return!1;const de=Aw(ue);return de===void 0?ps.current.kitty:de>0};Zn&&hIe(ue);const"
+        }
+      }
+    },
+    "ram16": {
+      "workingSetBytes": 2822967296,
+      "commitBytes": 1378242560,
+      "processCount": 38,
+      "breakdown": {
+        "main": {
+          "workingSetBytes": 264339456,
+          "commitBytes": 176906240,
+          "processCount": 2
+        },
+        "renderer": {
+          "workingSetBytes": 336154624,
+          "commitBytes": 245891072,
+          "processCount": 1
+        },
+        "gpu": {
+          "workingSetBytes": 155254784,
+          "commitBytes": 78217216,
+          "processCount": 1
+        },
+        "utility": {
+          "workingSetBytes": 43061248,
+          "commitBytes": 12058624,
+          "processCount": 1
+        },
+        "daemon": {
+          "workingSetBytes": 116912128,
+          "commitBytes": 112500736,
+          "processCount": 1
+        },
+        "conhost": {
+          "workingSetBytes": 183668736,
+          "commitBytes": 38404096,
+          "processCount": 16
+        },
+        "other": {
+          "workingSetBytes": 1723576320,
+          "commitBytes": 714264576,
+          "processCount": 16
+        },
+        "commandLineNullCount": 0
+      },
+      "treeGuard": {
+        "rejectedEdgeCount": 0,
+        "rejectedEdges": [],
+        "unresolvedRoots": [],
+        "daemonRootRejected": false,
+        "otherTop": [
+          {
+            "pid": 5144,
+            "name": "pwsh.exe",
+            "workingSetBytes": 118370304
+          },
+          {
+            "pid": 8308,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107540480
+          },
+          {
+            "pid": 5456,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107532288
+          },
+          {
+            "pid": 7580,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107470848
+          },
+          {
+            "pid": 4112,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107393024
+          }
+        ]
+      },
+      "appMetricsRaw": 696025088,
+      "members": [
+        {
+          "cat": "main",
+          "name": "wmux.exe",
+          "args": "",
+          "mb": 154
+        },
+        {
+          "cat": "daemon",
+          "name": "wmux.exe",
+          "args": "--max-semi-space-size index.js",
+          "mb": 111
+        },
+        {
+          "cat": "gpu",
+          "name": "wmux.exe",
+          "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+          "mb": 148
+        },
+        {
+          "cat": "utility",
+          "name": "wmux.exe",
+          "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+          "mb": 41
+        },
+        {
+          "cat": "renderer",
+          "name": "wmux.exe",
+          "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+          "mb": 321
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x410 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x4b8 --server",
+          "mb": 11
+        },
+        {
+          "cat": "main",
+          "name": "wmux.exe",
+          "args": "-e 'use strict'; const fs = require('fs'); const",
+          "mb": 98
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x4e4 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x524 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x584 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x5b4 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x608 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x67c --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x6a8 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x6f4 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x724 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x77c --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x804 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x860 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x8a8 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x8e4 --server",
+          "mb": 11
+        }
+      ]
+    }
+  }
+}
