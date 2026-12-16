@@ -1439,7 +1439,25 @@ function summarizeProfile(profile) {
     byFn[k] = (byFn[k] || 0) + us / 1000;
   }
   const r = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => [k, round(v)]));
-  return { byCategoryMs: r(byCat), topFunctionsMs: r(byFn) };
+  // Who calls the hottest app functions: self time by caller chain (6 frames
+  // up), so a hot helper can be traced to the code path that runs it.
+  const parent = new Map();
+  for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
+  const frameKey = (cf) => `${cf.functionName || '(anon)'} @ ${(cf.url || '').split('/').pop()}:${cf.lineNumber}:${cf.columnNumber}|${cf.scriptId}`;
+  const hotApp = Object.entries(byFn).filter(([k]) => /@ (main_window|ui)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
+  const callers = {};
+  for (const [id, us] of self) {
+    const n = nodes.get(id); if (!n) continue;
+    const k = frameKey(n.callFrame);
+    if (!hotApp.includes(k)) continue;
+    const chain = [];
+    let p = parent.get(id);
+    while (p !== undefined && chain.length < 6) { const pn = nodes.get(p); chain.push(frameKey(pn.callFrame)); p = parent.get(p); }
+    const ck = `${k.split(' @ ')[0]} <- ${chain.join(' <- ')}`;
+    callers[ck] = (callers[ck] || 0) + us / 1000;
+  }
+  const rc = Object.fromEntries(Object.entries(callers).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, v]) => [k, round(v)]));
+  return { byCategoryMs: r(byCat), topFunctionsMs: r(byFn), hotCallersMs: rc };
 }
 async function measureThroughput(inst, cases) {
   const page = inst.page;
@@ -1510,7 +1528,8 @@ async function measureThroughput(inst, cases) {
         await cdp.send('Debugger.enable');
         const summ = summarizeProfile(profile);
         const srcCache = new Map();
-        for (const key of Object.keys(summ.topFunctionsMs).slice(0, 12)) {
+        const chainFrames = Object.keys(summ.hotCallersMs || {}).flatMap((k) => k.split(' <- ').slice(1));
+        for (const key of [...new Set([...Object.keys(summ.topFunctionsMs).slice(0, 12), ...chainFrames])].slice(0, 40)) {
           const m = /@ (main_window|ui)[^:]*\.js:(\d+):(\d+)\|(\d+)$/.exec(key);
           if (!m) continue;
           const scriptId = m[4];
