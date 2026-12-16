@@ -1,0 +1,62 @@
+From 9c78b9edd2bdc782f2a6e98b55f042f87ab9852c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 14:27:24 +0000
+Subject: [PATCH] perf(startup): launch the daemon as soon as the app is ready
+
+The daemon's process start, session recovery and pipe setup are the
+longest leg of a cold start, and the first pane waits on them. The launch
+used to start only after the menu, plugins and the window were set up.
+It now starts right after app ready, and DaemonRespawnController takes
+that launch over as its first ensureDaemon() call.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/main/index.ts | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/index.ts b/src/main/index.ts
+index d675d17fa..9d1cbee97 100644
+--- a/src/main/index.ts
++++ b/src/main/index.ts
+@@ -292,6 +292,7 @@ import { AutomationClient } from './automation/AutomationClient';
+ import { toastManager } from './notification/ToastManager';
+ import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
+ import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone } from './daemon/launcher';
++import type { DaemonInfo } from '../shared/daemon/daemonLauncherCore';
+ import { DaemonRespawnController } from './daemon/DaemonRespawnController';
+ import { createDaemonExitWatch } from './daemon/daemonExitWatch';
+ import { loadConfig, getWmuxDir, isFailClosedConfig } from '../daemon/config';
+@@ -2551,6 +2552,15 @@ app.on('ready', async () => {
+   logLine('info', 'main', 'app.on(ready) fired');
+   console.log('[Main] App ready, creating window...');
+ 
++  // Launch (or find) the daemon now, before menus, plugins and the window:
++  // its process start, session recovery and pipe setup are the longest leg of
++  // a cold start, and the renderer's first pane waits on them. Nothing below
++  // up to the bootstrap is read by the daemon at start. DaemonRespawnController
++  // takes this launch over as its first ensureDaemon() call; a failure is
++  // handled there, as it was when the launch started there.
++  let earlyDaemonLaunch: Promise<DaemonInfo> | null = ensureDaemon();
++  earlyDaemonLaunch.catch(() => undefined);
++
+   // Keep the computer awake (Settings › General). Before any window exists, so
+   // the renderer's first mode and working-verdict sends have a listener.
+   sleepPrevention = installSleepPrevention(() => mainWindow);
+@@ -3062,7 +3072,13 @@ app.on('ready', async () => {
+     log: (message) => logLine('warn', 'a2a', message),
+   });
+   daemonRespawnController = new DaemonRespawnController({
+-    ensureDaemon,
++    // The first call is the bootstrap's: it takes over the launch started at
++    // ready. Every respawn after it launches anew.
++    ensureDaemon: () => {
++      const launch = earlyDaemonLaunch ?? ensureDaemon();
++      earlyDaemonLaunch = null;
++      return launch;
++    },
+     // A daemon that stops answering but still uses CPU is slow (a system short
+     // of memory), not hung: it is not respawned, which would end every PTY it holds.
+     sampleDaemon: sampleDaemonProcess,
+-- 
+2.43.0
+

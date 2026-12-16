@@ -12,6 +12,7 @@ on:
       - '.github/workflows/measure-rust-review.yml'
       - 'scripts/perf-bench.mjs'
       - 'scripts/measure-*'
+      - 'measure-patches/**'
 
 concurrency:
   group: measure-rust-review
@@ -37,57 +38,32 @@ jobs:
         run: npm ci
       - name: Build the terminal core
         uses: ./.github/actions/terminal-core
-      - name: Package app (timed)
+      - name: Package the baseline and each fix (measure-patches/)
         shell: pwsh
         run: |
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          npm run package
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force out/measure | Out-Null
-          "{`"packageSeconds`": $([math]::Round($sw.Elapsed.TotalSeconds))}" | Out-File out/measure/package-time.json -Encoding utf8
-      - name: Package size breakdown
+          New-Item -ItemType Directory -Force out/measure, pkg | Out-Null
+          $variants = [ordered]@{ base = @(); daemon = @('measure-patches/early-daemon.patch'); gitreader = @('measure-patches/git-reader.patch') }
+          foreach ($v in $variants.Keys) {
+            git checkout -- src
+            foreach ($p in $variants[$v]) { git apply $p; if ($LASTEXITCODE -ne 0) { throw "git apply $p failed" } }
+            npm run package
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Move-Item out/wmux-win32-x64 "pkg/$v"
+          }
+          git checkout -- src
+      - name: Bench A/B, interleaved (cold x5 + idle RAM at 8 s and 48 s), 2 rounds
+        continue-on-error: true
         shell: pwsh
         run: |
-          $root = Resolve-Path out/wmux-win32-x64
-          $rows = @()
-          $total = (Get-ChildItem $root -Recurse -File | Measure-Object Length -Sum).Sum
-          foreach ($i in Get-ChildItem $root) {
-            $len = if ($i.PSIsContainer) { (Get-ChildItem $i.FullName -Recurse -File | Measure-Object Length -Sum).Sum } else { $i.Length }
-            $rows += [pscustomobject]@{ path = $i.Name; bytes = [int64]$len }
-          }
-          $res = Join-Path $root 'resources'
-          foreach ($i in Get-ChildItem $res) {
-            $len = if ($i.PSIsContainer) { (Get-ChildItem $i.FullName -Recurse -File | Measure-Object Length -Sum).Sum } else { $i.Length }
-            $rows += [pscustomobject]@{ path = "resources/$($i.Name)"; bytes = [int64]$len }
-          }
-          $unp = Join-Path $res 'app.asar.unpacked'
-          if (Test-Path $unp) {
-            foreach ($i in Get-ChildItem $unp -Recurse -Depth 2 -Directory) {
-              $len = (Get-ChildItem $i.FullName -Recurse -File | Measure-Object Length -Sum).Sum
-              if ($len -gt 2MB) { $rows += [pscustomobject]@{ path = "unpacked/" + $i.FullName.Substring($unp.Length + 1); bytes = [int64]$len } }
+          foreach ($round in 1, 2) {
+            foreach ($v in 'base', 'daemon', 'gitreader') {
+              Move-Item "pkg/$v" out/wmux-win32-x64
+              node scripts/perf-bench.mjs --mode ci --cold-runs 5 --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --ram-late-ms 40000 --json "out/measure/bench-$v-r$round.json" 2>&1 | Select-Object -Last 40
+              Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 3
+              Move-Item out/wmux-win32-x64 "pkg/$v"
             }
           }
-          $big = Get-ChildItem $root -Recurse -File | Sort-Object Length -Descending | Select-Object -First 25 | ForEach-Object { [pscustomobject]@{ file = $_.FullName.Substring($root.Path.Length + 1); bytes = $_.Length } }
-          @{ totalBytes = $total; entries = $rows; largestFiles = $big } | ConvertTo-Json -Depth 5 | Out-File out/measure/package-size.json -Encoding utf8
-          Get-Content out/measure/package-size.json
-      - name: Bare ConPTY control
-        if: false
-        continue-on-error: true
-        shell: pwsh
-        run: node scripts/measure-conpty-control.mjs --json out/measure/control.json 2>&1 | Tee-Object -FilePath out/measure/control.log
-      - name: Bench (xterm.js, cold + ram + throughput x3)
-        continue-on-error: true
-        shell: pwsh
-        env:
-          WMUX_TP_REPS: '2'
-        run: node scripts/perf-bench.mjs --mode ci --skip-cold --skip-ram --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --json out/measure/bench-xterm.json --throughput "redraw:32" 2>&1 | Tee-Object -FilePath out/measure/bench-xterm.log
-      - name: Bench (wongtty, cold + ram + throughput x3)
-        if: false
-        continue-on-error: true
-        shell: pwsh
-        env:
-          WMUX_TP_REPS: '3'
-        run: node scripts/perf-bench.mjs --mode ci --wongtty --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --json out/measure/bench-wongtty.json --throughput "log:32,redraw:32,plain:32" 2>&1 | Tee-Object -FilePath out/measure/bench-wongtty.log
       - name: Commit results to the branch
         if: always()
         shell: pwsh

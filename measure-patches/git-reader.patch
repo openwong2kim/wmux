@@ -1,0 +1,178 @@
+From 1de776420ac57ffc1aee47343685140e70acdd58 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 14:27:24 +0000
+Subject: [PATCH] perf(daemon): read Windows host paths for git context in
+ process
+
+The daemon's git watcher read every pane path through a reader process,
+which on Windows is a whole Electron runtime (about 85 MB) started again on
+every cd once it idles out. The reason for it is macOS's privacy consent
+check, which can block an open() with no deadline; Windows has no such
+check. On Windows a host drive is now read in the daemon, as the desktop
+app's own watcher always has, while WSL shares and other network paths
+keep a reader process of their own. macOS and Linux are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../pty/__tests__/gitContextWatch.os.test.ts  | 51 +++++++++++++++++++
+ src/main/pty/gitContextWatch.ts               | 48 +++++++++++++----
+ 2 files changed, 90 insertions(+), 9 deletions(-)
+
+diff --git a/src/main/pty/__tests__/gitContextWatch.os.test.ts b/src/main/pty/__tests__/gitContextWatch.os.test.ts
+index 0fc17cf1a..7842155ae 100644
+--- a/src/main/pty/__tests__/gitContextWatch.os.test.ts
++++ b/src/main/pty/__tests__/gitContextWatch.os.test.ts
+@@ -12,6 +12,8 @@ import {
+   REMOTE_RESOLVE_TIMEOUT_MS,
+   REMOTE_POLL_DEADLINE_MS,
+   REMOTE_POLL_MAX_MS,
++  UNC_READER,
++  offLoopReadersFor,
+   type Probe,
+   type ProbeAnswer,
+   type ProbeIo,
+@@ -1461,3 +1463,52 @@ describe('GitContextWatcher offLoop (the daemon)', () => {
+     expect(events.at(-1)).toEqual({ sessionId: 's1', branch: 'feature', isWorktree: false });
+   });
+ });
++
++describe('offLoop readers per platform', () => {
++  it('reads a Windows host drive in this process, and every other path in a reader process', () => {
++    const win = offLoopReadersFor('win32');
++    const readers = [win(''), win(UNC_READER), win('ubuntu')];
++    try {
++      expect(readers[0]).toBeInstanceOf(InProcessProbeReader);
++      expect(readers[1]).toBeInstanceOf(ChildProbeReader);
++      expect(readers[2]).toBeInstanceOf(ChildProbeReader);
++    } finally {
++      for (const r of readers) r.close();
++    }
++  });
++
++  it('keeps a reader process for host paths on macOS and Linux', () => {
++    for (const platform of ['darwin', 'linux'] as const) {
++      const reader = offLoopReadersFor(platform)('');
++      try {
++        expect(reader).toBeInstanceOf(ChildProbeReader);
++      } finally {
++        reader.close();
++      }
++    }
++  });
++
++  it('gives a Windows network path its own reader, apart from the host drive', async () => {
++    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
++    Object.defineProperty(process, 'platform', { value: 'win32' });
++    const keys: string[] = [];
++    const w = new GitContextWatcher(fakeWatchFactory().factory, {
++      offLoop: true,
++      readers: (share) => {
++        keys.push(share);
++        return new InProcessProbeReader(async ({ op }) => (op === 'stat' ? 'missing' : null));
++      },
++    });
++    watchers.push(w);
++    try {
++      w.update('host', 'C:\\work\\repo');
++      w.update('net', '\\\\fileserver\\team\\repo');
++      w.update('wsl', '\\\\wsl.localhost\\Ubuntu\\home\\me');
++      const until = Date.now() + 5_000;
++      while (keys.length < 3 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
++    } finally {
++      Object.defineProperty(process, 'platform', platform);
++    }
++    expect(new Set(keys)).toEqual(new Set(['', UNC_READER, 'ubuntu']));
++  });
++});
+diff --git a/src/main/pty/gitContextWatch.ts b/src/main/pty/gitContextWatch.ts
+index 6c68b2b04..7b0c7fcfd 100644
+--- a/src/main/pty/gitContextWatch.ts
++++ b/src/main/pty/gitContextWatch.ts
+@@ -290,16 +290,36 @@ export const HOST_READER_IDLE_MS = 30_000;
+ 
+ /**
+  * Readers for a watcher that never touches a pane's paths on its own thread
+- * (`offLoop`): every path, a host drive included, is read in a reader
+- * process. On macOS an open() under a privacy-protected folder (Desktop,
++ * (`offLoop`). On macOS every path, a host drive included, is read in a
++ * reader process: an open() under a privacy-protected folder (Desktop,
+  * Documents, Downloads, iCloud, removable volumes) waits on the system's
+  * consent check, with no deadline, for whatever process is responsible for
+  * the caller. An in-process async read stuck there would hold one of
+  * libuv's four fs threads for good; a reader process is killed at its
+  * deadline instead.
++ *
++ * Windows has no such check, so a host drive is read in this process, as
++ * the desktop app's own watcher always has: a reader process there is a
++ * whole Electron runtime (about 85 MB) started again on every cd after it
++ * idles out. A network path (`\\server\share`, key UNC_READER) can still
++ * stall on a dead server, so it keeps a reader process of its own. Linux
++ * keeps the macOS behaviour (unchanged; no measurement there).
++ */
++export function offLoopReadersFor(platform: NodeJS.Platform): ProbeReaderFactory {
++  return (share) => {
++    if (share === UNC_READER) return new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
++    if (share) return new ChildProbeReader();
++    return platform === 'win32'
++      ? new InProcessProbeReader(answerAsync)
++      : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
++  };
++}
++
++/**
++ * The reader key of a Windows network path that is not a WSL share, when
++ * host paths are read in this process (see offLoopReadersFor).
+  */
+-const offLoopReaders: ProbeReaderFactory = (share) =>
+-  share ? new ChildProbeReader() : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
++export const UNC_READER = '\\\\unc';
+ 
+ /** The distro whose share `p` is on, lower-cased; '' for any other path. */
+ function shareOf(p: string): string {
+@@ -479,7 +499,7 @@ export class GitContextWatcher extends EventEmitter {
+     this.offLoop = remote.offLoop === true;
+     const io = remote.io;
+     this.makeReader = remote.readers
+-      ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReaders : defaultReaders);
++      ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReadersFor(process.platform) : defaultReaders);
+   }
+ 
+   /** @param mapGitDir See GitDirMapper; kept for every later re-resolve. */
+@@ -600,9 +620,19 @@ export class GitContextWatcher extends EventEmitter {
+     return generation !== undefined && this.generations.get(sessionId) === generation;
+   }
+ 
++  /**
++   * Which reader answers for `p`: its WSL distro, UNC_READER for any other
++   * network path (offLoop on Windows only), '' for a host drive.
++   */
++  private readerKey(p: string): string {
++    const share = shareOf(p);
++    if (share || !this.offLoop || process.platform !== 'win32') return share;
++    return /^[\\/]{2}[^\\/?.]/.test(p) ? UNC_READER : '';
++  }
++
+   /** Through the share's own reader, so one wedged distro holds up only its panes. */
+   private probe(probe: Probe, signal?: AbortSignal): Promise<ProbeAnswer> {
+-    const share = shareOf(probe.path);
++    const share = this.readerKey(probe.path);
+     let reader = this.readers.get(share);
+     if (!reader) this.readers.set(share, reader = this.makeReader(share));
+     return reader.read(probe, signal);
+@@ -626,10 +656,10 @@ export class GitContextWatcher extends EventEmitter {
+     const used = new Set<string>();
+     for (const watch of this.sessions.values()) {
+       if (!watch.remote) continue;
+-      used.add(shareOf(watch.cwd));
+-      if (watch.repo) used.add(shareOf(watch.repo.gitDir));
++      used.add(this.readerKey(watch.cwd));
++      if (watch.repo) used.add(this.readerKey(watch.repo.gitDir));
+     }
+-    for (const target of this.pending.values()) used.add(shareOf(target.cwd));
++    for (const target of this.pending.values()) used.add(this.readerKey(target.cwd));
+     for (const [share, reader] of this.readers) {
+       if (used.has(share) || reader.outstanding > 0) continue;
+       reader.close();
+-- 
+2.43.0
+

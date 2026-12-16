@@ -199,6 +199,7 @@ function parseArgs(argv) {
     else if (a === '--skip-cold') out.skipCold = true;
     else if (a === '--skip-input') out.skipInput = true;
     else if (a === '--skip-ram') out.skipRam = true;
+    else if (a === '--ram-late-ms') out.ramLateMs = Math.max(0, Number(argv[++i]) || 0);
     else if (a === '--keep-app') out.keepApp = true;
     else if (a === '--diag') out.diag = true;
     else { console.error(`unknown arg: ${a}`); out.help = true; }
@@ -2258,6 +2259,13 @@ process.on('exit', () => {
     await sleep(8000);
     RESULTS.scenarios.ram = RESULTS.scenarios.ram ?? {};
     RESULTS.scenarios.ram.idle1Pane = await measureRam(lastInst, 'ram idle1Pane');
+    if (ARGS.ramLateMs) {
+      // A second idle sample after short-lived helpers (the git reader idles
+      // out at 30 s) have had the chance to go.
+      console.log(`--- ram: idle 1-pane, ${ARGS.ramLateMs} ms later ---`);
+      await sleep(ARGS.ramLateMs);
+      RESULTS.scenarios.ram.idle1PaneLate = await measureRam(lastInst, 'ram idle1PaneLate');
+    }
   }
 
   // ---------- inputLatency: 1 pane ----------
