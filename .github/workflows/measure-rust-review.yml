@@ -51,7 +51,7 @@ jobs:
             Move-Item out/wmux-win32-x64 "pkg/$v"
           }
           git checkout -- src
-      - name: Bench A/B, interleaved (redraw + log throughput x3), 2 rounds
+      - name: Bench A/B, interleaved (redraw x3, xterm.js and wongtty), 2 rounds
         continue-on-error: true
         shell: pwsh
         env:
@@ -60,7 +60,8 @@ jobs:
           foreach ($round in 1, 2) {
             foreach ($v in 'base', 'escape') {
               Move-Item "pkg/$v" out/wmux-win32-x64
-              node scripts/perf-bench.mjs --mode ci --skip-cold --skip-ram --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --throughput "redraw:32,log:32" --json "out/measure/tp-$v-r$round.json" 2>&1 | Select-Object -Last 30
+              node scripts/perf-bench.mjs --mode ci --skip-cold --skip-ram --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --throughput "redraw:32" --json "out/measure/tp-$v-r$round.json"
+              node scripts/perf-bench.mjs --mode ci --wongtty --skip-cold --skip-ram --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --throughput "redraw:32" --json "out/measure/tpw-$v-r$round.json" 2>&1 | Select-Object -Last 10 2>&1 | Select-Object -Last 30
               Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 3
               Move-Item out/wmux-win32-x64 "pkg/$v"
