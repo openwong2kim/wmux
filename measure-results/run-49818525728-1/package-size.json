@@ -1,0 +1,275 @@
+{
+  "totalBytes": 487003010.0,
+  "largestFiles": [
+    {
+      "file": "wmux.exe",
+      "bytes": 249798656
+    },
+    {
+      "file": "resources\\app.asar",
+      "bytes": 33315064
+    },
+    {
+      "file": "dxcompiler.dll",
+      "bytes": 25779200
+    },
+    {
+      "file": "resources\\ort-wasm-simd-threaded.wasm",
+      "bytes": 14239897
+    },
+    {
+      "file": "resources.pak",
+      "bytes": 13371569
+    },
+    {
+      "file": "icudtl.dat",
+      "bytes": 10824432
+    },
+    {
+      "file": "resources\\daemon-bundle\\index.js",
+      "bytes": 10534922
+    },
+    {
+      "file": "resources\\mcp-bundle\\playwright-chunk.js",
+      "bytes": 7620255
+    },
+    {
+      "file": "resources\\daemon-web\\app.html",
+      "bytes": 6180775
+    },
+    {
+      "file": "LICENSES.chromium.html",
+      "bytes": 5705935
+    },
+    {
+      "file": "vk_swiftshader.dll",
+      "bytes": 5453312
+    },
+    {
+      "file": "d3dcompiler_47.dll",
+      "bytes": 4753864
+    },
+    {
+      "file": "resources\\wmux-native\\wmux-term.win32-x64-msvc.node",
+      "bytes": 3758080
+    },
+    {
+      "file": "resources\\mcp-bundle\\broker.js",
+      "bytes": 3717393
+    },
+    {
+      "file": "resources\\mcp-bundle\\server.js",
+      "bytes": 3656472
+    },
+    {
+      "file": "ffmpeg.dll",
+      "bytes": 3097600
+    },
+    {
+      "file": "resources\\cli-bundle\\wmux-cli.js",
+      "bytes": 2288437
+    },
+    {
+      "file": "locales\\ml.pak",
+      "bytes": 1785503
+    },
+    {
+      "file": "locales\\ta.pak",
+      "bytes": 1773876
+    },
+    {
+      "file": "locales\\kn.pak",
+      "bytes": 1738870
+    },
+    {
+      "file": "locales\\te.pak",
+      "bytes": 1648207
+    },
+    {
+      "file": "locales\\hi.pak",
+      "bytes": 1601863
+    },
+    {
+      "file": "locales\\bn.pak",
+      "bytes": 1526566
+    },
+    {
+      "file": "locales\\gu.pak",
+      "bytes": 1508809
+    },
+    {
+      "file": "locales\\mr.pak",
+      "bytes": 1481173
+    }
+  ],
+  "entries": [
+    {
+      "path": "locales",
+      "bytes": 51195226
+    },
+    {
+      "path": "resources",
+      "bytes": 113015713
+    },
+    {
+      "path": "chrome_100_percent.pak",
+      "bytes": 568418
+    },
+    {
+      "path": "chrome_200_percent.pak",
+      "bytes": 927757
+    },
+    {
+      "path": "d3dcompiler_47.dll",
+      "bytes": 4753864
+    },
+    {
+      "path": "dxcompiler.dll",
+      "bytes": 25779200
+    },
+    {
+      "path": "electron_wer.dll",
+      "bytes": 425472
+    },
+    {
+      "path": "ffmpeg.dll",
+      "bytes": 3097600
+    },
+    {
+      "path": "icudtl.dat",
+      "bytes": 10824432
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1096
+    },
+    {
+      "path": "LICENSES.chromium.html",
+      "bytes": 5705935
+    },
+    {
+      "path": "resources.pak",
+      "bytes": 13371569
+    },
+    {
+      "path": "snapshot_blob.bin",
+      "bytes": 374096
+    },
+    {
+      "path": "v8_context_snapshot.bin",
+      "bytes": 753112
+    },
+    {
+      "path": "version",
+      "bytes": 6
+    },
+    {
+      "path": "vk_swiftshader_icd.json",
+      "bytes": 106
+    },
+    {
+      "path": "vk_swiftshader.dll",
+      "bytes": 5453312
+    },
+    {
+      "path": "vulkan-1.dll",
+      "bytes": 957440
+    },
+    {
+      "path": "wmux.exe",
+      "bytes": 249798656
+    },
+    {
+      "path": "resources/agent-state-page",
+      "bytes": 7152
+    },
+    {
+      "path": "resources/app.asar.unpacked",
+      "bytes": 2647791
+    },
+    {
+      "path": "resources/claude-agent-sdk",
+      "bytes": 3881491
+    },
+    {
+      "path": "resources/cli-bundle",
+      "bytes": 5470930
+    },
+    {
+      "path": "resources/commander",
+      "bytes": 30179
+    },
+    {
+      "path": "resources/daemon-bundle",
+      "bytes": 18691416
+    },
+    {
+      "path": "resources/daemon-web",
+      "bytes": 9809631
+    },
+    {
+      "path": "resources/mcp-bundle",
+      "bytes": 17965547
+    },
+    {
+      "path": "resources/office",
+      "bytes": 72154
+    },
+    {
+      "path": "resources/shell-hooks",
+      "bytes": 7184
+    },
+    {
+      "path": "resources/wmux-native",
+      "bytes": 4550186
+    },
+    {
+      "path": "resources/app.asar",
+      "bytes": 33315064
+    },
+    {
+      "path": "resources/icon.icns",
+      "bytes": 155660
+    },
+    {
+      "path": "resources/icon.ico",
+      "bytes": 26363
+    },
+    {
+      "path": "resources/icon.png",
+      "bytes": 9249
+    },
+    {
+      "path": "resources/LICENSE",
+      "bytes": 1090
+    },
+    {
+      "path": "resources/ort-wasm-simd-threaded.wasm",
+      "bytes": 14239897
+    },
+    {
+      "path": "resources/THIRD_PARTY_NOTICES",
+      "bytes": 988347
+    },
+    {
+      "path": "resources/trayTemplate.png",
+      "bytes": 550
+    },
+    {
+      "path": "resources/trayTemplate@2x.png",
+      "bytes": 968
+    },
+    {
+      "path": "resources/wongtty.wasm",
+      "bytes": 355911
+    },
+    {
+      "path": "resources/xterm_web_bg.wasm",
+      "bytes": 788953
+    },
+    {
+      "path": "unpacked/node_modules",
+      "bytes": 2647791
+    }
+  ]
+}
