@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out/measure, pkg | Out-Null
-          $variants = [ordered]@{ base = @(); daemon = @('measure-patches/early-daemon.patch'); gitreader = @('measure-patches/git-reader.patch') }
+          $variants = [ordered]@{ base = @(); escape = @('measure-patches/escape-peel.patch') }
           foreach ($v in $variants.Keys) {
             git checkout -- src
             foreach ($p in $variants[$v]) { git apply $p; if ($LASTEXITCODE -ne 0) { throw "git apply $p failed" } }
@@ -51,14 +51,16 @@ jobs:
             Move-Item out/wmux-win32-x64 "pkg/$v"
           }
           git checkout -- src
-      - name: Bench A/B, interleaved (cold x5 + idle RAM at 8 s and 48 s), 2 rounds
+      - name: Bench A/B, interleaved (redraw + log throughput x3), 2 rounds
         continue-on-error: true
         shell: pwsh
+        env:
+          WMUX_TP_REPS: '3'
         run: |
           foreach ($round in 1, 2) {
-            foreach ($v in 'base', 'daemon', 'gitreader') {
+            foreach ($v in 'base', 'escape') {
               Move-Item "pkg/$v" out/wmux-win32-x64
-              node scripts/perf-bench.mjs --mode ci --cold-runs 5 --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --ram-late-ms 40000 --json "out/measure/bench-$v-r$round.json" 2>&1 | Select-Object -Last 40
+              node scripts/perf-bench.mjs --mode ci --skip-cold --skip-ram --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --throughput "redraw:32,log:32" --json "out/measure/tp-$v-r$round.json" 2>&1 | Select-Object -Last 30
               Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 3
               Move-Item out/wmux-win32-x64 "pkg/$v"

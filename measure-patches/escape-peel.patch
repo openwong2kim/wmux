@@ -1,0 +1,174 @@
+From b82bc31264cc7077c8ed9cb3ed1116233a04faa2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 14:30:41 +0000
+Subject: [PATCH] perf(renderer): scan only new output when an overflowing sync
+ frame is released
+
+A held DEC 2026 frame past the queue cap is released with a synthetic END,
+first peeling any unfinished escape off the queued bytes. The peel scanned
+the whole queue every time. When output outruns the drain (a full-screen
+redraw stream), the queue is already past the cap, so every new chunk
+released the frame again and rescanned the whole backlog: most of the
+renderer's time went to that scan. The bytes up to the last synthetic END
+are known to end outside any escape, so only what came after it is scanned.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../terminalOutputScheduler.syncPeel.test.ts  | 76 +++++++++++++++++++
+ .../terminal/terminalOutputScheduler.ts       | 33 +++++---
+ 2 files changed, 100 insertions(+), 9 deletions(-)
+ create mode 100644 src/renderer/terminal/__tests__/terminalOutputScheduler.syncPeel.test.ts
+
+diff --git a/src/renderer/terminal/__tests__/terminalOutputScheduler.syncPeel.test.ts b/src/renderer/terminal/__tests__/terminalOutputScheduler.syncPeel.test.ts
+new file mode 100644
+index 000000000..fd7a8d40c
+--- /dev/null
++++ b/src/renderer/terminal/__tests__/terminalOutputScheduler.syncPeel.test.ts
+@@ -0,0 +1,76 @@
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++
++// Counts what the scheduler hands the escape scanner, without changing it.
++const scanned = vi.hoisted(() => ({ chars: 0 }));
++vi.mock('../../../shared/incompleteEscape', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('../../../shared/incompleteEscape')>();
++  return {
++    ...actual,
++    splitIncompleteEscape: (data: string) => {
++      scanned.chars += data.length;
++      return actual.splitIncompleteEscape(data);
++    },
++  };
++});
++
++import {
++  writeTerminalOutput,
++  getQueuedCharCount,
++  __resetTerminalOutputSchedulerForTests,
++  type SchedulableTerminal,
++} from '../terminalOutputScheduler';
++
++const BEGIN = '\x1b[?2026h';
++const END = '\x1b[?2026l';
++const OVER_CAP = 2 * 1024 * 1024 + 1;
++
++function makeTerminal(): SchedulableTerminal & { writes: string[] } {
++  const t = {
++    writes: [] as string[],
++    write(data: string) {
++      t.writes.push(data);
++    },
++  };
++  return t;
++}
++
++// A full-screen TUI that outruns the drain opens frame after frame on a queue
++// already past the cap, so every chunk releases the held frame again. Each
++// release used to rescan the whole backlog for an unfinished escape.
++describe('terminalOutputScheduler — releasing an overflowing frame', () => {
++  beforeEach(() => {
++    vi.useFakeTimers();
++    __resetTerminalOutputSchedulerForTests();
++    scanned.chars = 0;
++  });
++
++  afterEach(() => {
++    __resetTerminalOutputSchedulerForTests();
++    vi.useRealTimers();
++  });
++
++  it('scans only what arrived since the last release', () => {
++    const t = makeTerminal();
++    const body = 'x'.repeat(OVER_CAP);
++    writeTerminalOutput(t, `${BEGIN}${body}`, { foreground: true });
++    const frames = 20;
++    const frame = `${BEGIN}${'y'.repeat(4096)}`;
++    for (let i = 0; i < frames; i++) writeTerminalOutput(t, frame, { foreground: true });
++    // Every frame was released on the full queue, without a drain between.
++    expect(t.writes).toEqual([]);
++    expect(getQueuedCharCount(t)).toBeGreaterThan(OVER_CAP + frames * frame.length);
++    // Each byte is scanned once (plus the synthetic ENDs), not once per release.
++    expect(scanned.chars).toBeLessThan(2 * (BEGIN.length + body.length + frames * frame.length));
++  });
++
++  it('keeps byte order and reunites an escape split across the last release', () => {
++    const t = makeTerminal();
++    const a = 'a'.repeat(OVER_CAP);
++    writeTerminalOutput(t, `${BEGIN}${a}`, { foreground: true });
++    writeTerminalOutput(t, `${BEGIN}b\x1b[`, { foreground: true });
++    writeTerminalOutput(t, '12;6Hc', { foreground: true });
++    vi.runAllTimers();
++    expect(t.writes.join('')).toBe(`${BEGIN}${a}${END}${BEGIN}b${END}\x1b[12;6Hc`);
++    expect(getQueuedCharCount(t)).toBe(0);
++  });
++});
+diff --git a/src/renderer/terminal/terminalOutputScheduler.ts b/src/renderer/terminal/terminalOutputScheduler.ts
+index 2c41d4876..c45a12e22 100644
+--- a/src/renderer/terminal/terminalOutputScheduler.ts
++++ b/src/renderer/terminal/terminalOutputScheduler.ts
+@@ -124,6 +124,9 @@ interface QueueEntry {
+    *  rather than on the redraw tick. */
+   queryPending?: boolean;
+   onWritten?: (chars: number) => void;
++  /** The synthetic END the last release queued: everything up to it ends
++   *  outside any escape sequence (see peelIncompleteEscape). */
++  groundChunk?: QueuedChunk;
+   /** Latest mount's custom writer. Retained chunks store only a boolean tag. */
+   customWrite?: (data: string) => void;
+ }
+@@ -791,23 +794,33 @@ function clearSyncFrame(terminal: SchedulableTerminal): void {
+   syncFrames.delete(terminal);
+ }
+ 
+-/** Concat remaining queued bytes, peel a trailing unfinished escape into
+- *  `escapeCarry`, and leave only the complete prefix in the entry. */
++/** Concat the queued bytes not yet known to be complete, peel a trailing
++ *  unfinished escape into `escapeCarry`, and leave only the complete prefix in
++ *  the entry.
++ *
++ *  Chunks up to the entry's `groundChunk` (the synthetic END of the last
++ *  release) are already known to end outside any escape, so only the chunks
++ *  after it are scanned. Rescanning the whole backlog made every release on a
++ *  queue that output outran rescan the previous ones: a full-screen redraw
++ *  stream spent most of the renderer's time here. */
+ function peelIncompleteEscape(terminal: SchedulableTerminal, entry: QueueEntry): boolean {
++  const ground = entry.groundChunk ? entry.chunks.lastIndexOf(entry.groundChunk) : -1;
++  const from = Math.max(entry.chunkIndex, ground + 1);
+   let data = '';
+   let customWrite = false;
+-  for (let i = entry.chunkIndex; i < entry.chunks.length; i++) {
+-    customWrite = entry.chunks[i].customWrite;
+-    data += entry.chunks[i].data;
+-  }
++  for (let i = entry.chunkIndex; i < entry.chunks.length; i++) customWrite = entry.chunks[i].customWrite;
++  for (let i = from; i < entry.chunks.length; i++) data += entry.chunks[i].data;
+   const { complete, pending } = splitIncompleteEscape(data);
+   if (pending) {
+     const prev = escapeCarry.get(terminal) ?? '';
+     escapeCarry.set(terminal, prev + pending);
+   }
+-  entry.chunks = complete ? [{ data: complete, customWrite }] : [];
++  const kept = entry.chunks.slice(entry.chunkIndex, from);
++  if (complete) kept.push({ data: complete, customWrite });
++  entry.chunks = kept;
+   entry.chunkIndex = 0;
+-  entry.queuedChars = complete.length;
++  entry.queuedChars = 0;
++  for (const chunk of kept) entry.queuedChars += chunk.data.length;
+   return customWrite;
+ }
+ 
+@@ -816,8 +829,10 @@ function peelIncompleteEscape(terminal: SchedulableTerminal, entry: QueueEntry):
+  *  before END — otherwise END's ESC aborts it and the CUP body paints as text. */
+ function closeHeldFrameWithSyntheticEnd(terminal: SchedulableTerminal, entry: QueueEntry): void {
+   const customWrite = peelIncompleteEscape(terminal, entry);
+-  entry.chunks.push({ data: SYNC_OUTPUT_END, customWrite });
++  const end: QueuedChunk = { data: SYNC_OUTPUT_END, customWrite };
++  entry.chunks.push(end);
+   entry.queuedChars += SYNC_OUTPUT_END.length;
++  entry.groundChunk = end;
+ }
+ 
+ function releaseHeldWithSyntheticEnd(terminal: SchedulableTerminal, entry: QueueEntry): void {
+-- 
+2.43.0
+
