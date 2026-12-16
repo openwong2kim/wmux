@@ -1,0 +1,918 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "tool": "perf-bench.mjs",
+    "mode": "ci",
+    "appVersion": "4.19.0",
+    "commit": "d114ea3",
+    "startedAt": "2026-12-16T13:56:17.727Z",
+    "finishedAt": "2026-12-16T13:59:20.196Z",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "AMD EPYC 9V45 96-Core Processor                ",
+    "cpuCount": 4,
+    "totalMemBytes": 17174360064,
+    "osRelease": "10.0.26100",
+    "nodeVersion": "v22.24.0",
+    "config": {
+      "coldRuns": 3,
+      "inputSamples": 80,
+      "inputSamples8": 40,
+      "scrollbackLines": null,
+      "frameBudgetPanes": [
+        4,
+        8,
+        16
+      ],
+      "hiddenFloodAgents": [
+        4,
+        8
+      ],
+      "hiddenRetention": false,
+      "wongtty": false,
+      "throughput": [
+        {
+          "kind": "log",
+          "mib": 32
+        },
+        {
+          "kind": "redraw",
+          "mib": 32
+        },
+        {
+          "kind": "plain",
+          "mib": 32
+        }
+      ]
+    },
+    "terminalEngineA1": "xterm",
+    "terminalEngine": "xterm"
+  },
+  "scenarios": {
+    "coldStart": {
+      "runs": [
+        {
+          "cdpReadyMs": 179,
+          "pipeReadyMs": 1070,
+          "rendererReadyMs": 1240,
+          "firstPtyDataMs": 1317,
+          "fcpMs": 846.3,
+          "marks": {
+            "js-start": 151,
+            "imports-done": 172,
+            "lock-acquired": 180,
+            "construction-start": 180,
+            "pre-pipe-server-ctor": 180,
+            "pipe-server-ctor-done": 229,
+            "module-eval-end": 265,
+            "ready-fired": 285,
+            "plugins-loaded": 310,
+            "window-created": 353,
+            "daemon-bootstrap-start": 392,
+            "daemon-ensure-start": 392,
+            "daemon-liveness-checked": 393,
+            "renderer-load-triggered": 401,
+            "daemon-spawn-start": 405,
+            "daemon-spawned": 416,
+            "daemon-pipe-file-seen": 966,
+            "daemon-first-ping-ok": 971,
+            "daemon-bootstrap-end": 1019,
+            "mcp-register-start": 1021,
+            "mcp-register-end": 1022,
+            "ready-end": 1026
+          },
+          "daemonBoot": {
+            "jsStartMs": 613,
+            "marks": {
+              "main-start": 622,
+              "lock-acquired": 647,
+              "bootid-done": 690,
+              "config-loaded": 692,
+              "recovery-done": 871,
+              "pre-pipe-start": 884,
+              "pipe-listening": 929,
+              "pipe-file-written": 929,
+              "ready": 930
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 190,
+          "pipeReadyMs": 1011,
+          "rendererReadyMs": 1256,
+          "firstPtyDataMs": 1314,
+          "fcpMs": 832.2,
+          "marks": {
+            "js-start": 158,
+            "imports-done": 181,
+            "lock-acquired": 189,
+            "construction-start": 189,
+            "pre-pipe-server-ctor": 190,
+            "pipe-server-ctor-done": 241,
+            "module-eval-end": 279,
+            "ready-fired": 300,
+            "plugins-loaded": 335,
+            "window-created": 376,
+            "daemon-bootstrap-start": 396,
+            "daemon-ensure-start": 397,
+            "daemon-liveness-checked": 397,
+            "renderer-load-triggered": 405,
+            "daemon-spawn-start": 411,
+            "daemon-spawned": 423,
+            "daemon-pipe-file-seen": 949,
+            "daemon-first-ping-ok": 955,
+            "daemon-bootstrap-end": 1002,
+            "mcp-register-start": 1003,
+            "mcp-register-end": 1005,
+            "ready-end": 1010
+          },
+          "daemonBoot": {
+            "jsStartMs": 629,
+            "marks": {
+              "main-start": 645,
+              "lock-acquired": 669,
+              "bootid-done": 695,
+              "config-loaded": 698,
+              "recovery-done": 891,
+              "pre-pipe-start": 901,
+              "pipe-listening": 944,
+              "pipe-file-written": 945,
+              "ready": 946
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 192,
+          "pipeReadyMs": 1063,
+          "rendererReadyMs": 1236,
+          "firstPtyDataMs": 1298,
+          "fcpMs": 866.8,
+          "marks": {
+            "js-start": 160,
+            "imports-done": 183,
+            "lock-acquired": 191,
+            "construction-start": 191,
+            "pre-pipe-server-ctor": 192,
+            "pipe-server-ctor-done": 236,
+            "module-eval-end": 274,
+            "ready-fired": 294,
+            "plugins-loaded": 320,
+            "window-created": 367,
+            "daemon-bootstrap-start": 403,
+            "daemon-ensure-start": 404,
+            "daemon-liveness-checked": 404,
+            "renderer-load-triggered": 412,
+            "daemon-spawn-start": 417,
+            "daemon-spawned": 427,
+            "daemon-pipe-file-seen": 959,
+            "daemon-first-ping-ok": 962,
+            "daemon-bootstrap-end": 1008,
+            "mcp-register-start": 1009,
+            "mcp-register-end": 1010,
+            "ready-end": 1015
+          },
+          "daemonBoot": {
+            "jsStartMs": 633,
+            "marks": {
+              "main-start": 642,
+              "lock-acquired": 668,
+              "bootid-done": 708,
+              "config-loaded": 711,
+              "recovery-done": 881,
+              "pre-pipe-start": 902,
+              "pipe-listening": 949,
+              "pipe-file-written": 950,
+              "ready": 950
+            }
+          }
+        }
+      ],
+      "median": {
+        "cdpReadyMs": 190,
+        "pipeReadyMs": 1063,
+        "rendererReadyMs": 1240,
+        "firstPtyDataMs": 1314,
+        "fcpMs": 846.3
+      },
+      "best": {
+        "cdpReadyMs": 179,
+        "pipeReadyMs": 1011,
+        "rendererReadyMs": 1236,
+        "firstPtyDataMs": 1298,
+        "fcpMs": 832.2
+      },
+      "medianRunCounts": {
+        "cdpReadyMs": 3,
+        "pipeReadyMs": 3,
+        "rendererReadyMs": 3,
+        "firstPtyDataMs": 3,
+        "fcpMs": 3
+      },
+      "medianMarks": {
+        "js-start": 158,
+        "imports-done": 181,
+        "lock-acquired": 189,
+        "construction-start": 189,
+        "pre-pipe-server-ctor": 190,
+        "pipe-server-ctor-done": 236,
+        "module-eval-end": 274,
+        "ready-fired": 294,
+        "plugins-loaded": 320,
+        "window-created": 367,
+        "daemon-bootstrap-start": 396,
+        "daemon-ensure-start": 397,
+        "daemon-liveness-checked": 397,
+        "renderer-load-triggered": 405,
+        "daemon-spawn-start": 411,
+        "daemon-spawned": 423,
+        "daemon-pipe-file-seen": 959,
+        "daemon-first-ping-ok": 962,
+        "daemon-bootstrap-end": 1008,
+        "mcp-register-start": 1009,
+        "mcp-register-end": 1010,
+        "ready-end": 1015
+      },
+      "medianDaemonMarks": {
+        "main-start": 642,
+        "lock-acquired": 668,
+        "bootid-done": 695,
+        "config-loaded": 698,
+        "recovery-done": 881,
+        "pre-pipe-start": 901,
+        "pipe-listening": 944,
+        "pipe-file-written": 945,
+        "ready": 946
+      }
+    },
+    "ram": {
+      "idle1Pane": {
+        "workingSetBytes": 825274368,
+        "commitBytes": 476139520,
+        "processCount": 8,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 263393280,
+            "commitBytes": 185729024,
+            "processCount": 2
+          },
+          "renderer": {
+            "workingSetBytes": 173408256,
+            "commitBytes": 88850432,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 107618304,
+            "commitBytes": 33812480,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 51970048,
+            "commitBytes": 12890112,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 112320512,
+            "commitBytes": 108093440,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 11362304,
+            "commitBytes": 2400256,
+            "processCount": 1
+          },
+          "other": {
+            "workingSetBytes": 105201664,
+            "commitBytes": 44363776,
+            "processCount": 1
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 5724,
+              "name": "pwsh.exe",
+              "workingSetBytes": 105201664
+            }
+          ]
+        },
+        "appMetricsRaw": 503668736
+      },
+      "panes8": {
+        "workingSetBytes": 1684058112,
+        "commitBytes": 822505472,
+        "processCount": 22,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 242327552,
+            "commitBytes": 171466752,
+            "processCount": 2
+          },
+          "renderer": {
+            "workingSetBytes": 196288512,
+            "commitBytes": 98590720,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 136253440,
+            "commitBytes": 56623104,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 48422912,
+            "commitBytes": 12783616,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 112058368,
+            "commitBytes": 106799104,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 91033600,
+            "commitBytes": 19169280,
+            "processCount": 8
+          },
+          "other": {
+            "workingSetBytes": 857673728,
+            "commitBytes": 357072896,
+            "processCount": 8
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 5724,
+              "name": "pwsh.exe",
+              "workingSetBytes": 109281280
+            },
+            {
+              "pid": 8660,
+              "name": "pwsh.exe",
+              "workingSetBytes": 107614208
+            },
+            {
+              "pid": 9496,
+              "name": "pwsh.exe",
+              "workingSetBytes": 107352064
+            },
+            {
+              "pid": 5532,
+              "name": "pwsh.exe",
+              "workingSetBytes": 106954752
+            },
+            {
+              "pid": 2136,
+              "name": "pwsh.exe",
+              "workingSetBytes": 106872832
+            }
+          ]
+        },
+        "appMetricsRaw": 538644480
+      },
+      "webglOccupancy8": {
+        "method": "dom-canvas-approximation",
+        "xtermScreens": 8,
+        "webglCanvases": 16,
+        "liveWebglContexts": 8,
+        "note": "DOM proxy for webglContextPool.grantedCount(); pool is not exposed on window (no product debug hook added per PR D). May diverge during the 10s deferred-dispose window."
+      }
+    },
+    "inputLatency": {
+      "paneCount": 1,
+      "samples": 80,
+      "dropped": 0,
+      "throttled": false,
+      "echoMs": {
+        "count": 80,
+        "p50": 10.3,
+        "p95": 12.5,
+        "p99": 21.5,
+        "min": 1.5,
+        "max": 21.5,
+        "mean": 9.981
+      },
+      "frameMs": {
+        "count": 80,
+        "p50": 14.6,
+        "p95": 25.8,
+        "p99": 28.9,
+        "min": 1.8,
+        "max": 28.9,
+        "mean": 16.321
+      },
+      "rafCadenceMs": {
+        "p50": 15.6,
+        "p95": 15.7
+      }
+    },
+    "inputLatency8": {
+      "paneCount": 8,
+      "samples": 40,
+      "dropped": 0,
+      "throttled": false,
+      "echoMs": {
+        "count": 40,
+        "p50": 10.3,
+        "p95": 11.5,
+        "p99": 12.8,
+        "min": 1.8,
+        "max": 12.8,
+        "mean": 9.78
+      },
+      "frameMs": {
+        "count": 40,
+        "p50": 13.6,
+        "p95": 26.4,
+        "p99": 27.2,
+        "min": 2.2,
+        "max": 27.2,
+        "mean": 15.345
+      },
+      "rafCadenceMs": {
+        "p50": 15.6,
+        "p95": 15.7
+      }
+    },
+    "ime": {
+      "pass": true,
+      "expected": "안녕하세요",
+      "echoMatch": true,
+      "echoedSanitized": "안안녕안녕하안녕하세안녕하세요",
+      "echoReason": "echo contains the composed string byte-for-byte",
+      "frameStalled": false,
+      "stallReason": "within budget",
+      "baselineFrameP95Ms": 15.7,
+      "duringFrameP95Ms": 15.7,
+      "method": "synthetic-dom-composition",
+      "note": "Synthesized compositionstart/update/end + input on .xterm-helper-textarea; reproduces the DOM contract xterm keys off, not OS TSF timing. Self-validating via PTY echo."
+    },
+    "frameBudget": {
+      "N4": {
+        "paneCount": 4,
+        "flooded": 4,
+        "throttled": false,
+        "frameDeltaMs": {
+          "count": 59,
+          "p50": 15.6,
+          "p95": 15.7,
+          "p99": 15.7,
+          "min": 14.634,
+          "max": 15.7,
+          "mean": 15.607
+        },
+        "frameDeltaSamples": [
+          {
+            "count": 59,
+            "p50": 15.6,
+            "p95": 15.7,
+            "p99": 15.7,
+            "min": 14.634,
+            "max": 15.7,
+            "mean": 15.607
+          }
+        ]
+      },
+      "N8": {
+        "paneCount": 8,
+        "flooded": 8,
+        "throttled": false,
+        "frameDeltaMs": {
+          "count": 59,
+          "p50": 15.6,
+          "p95": 15.7,
+          "p99": 15.8,
+          "min": 15.5,
+          "max": 15.8,
+          "mean": 15.627
+        },
+        "frameDeltaSamples": [
+          {
+            "count": 59,
+            "p50": 15.6,
+            "p95": 15.7,
+            "p99": 15.8,
+            "min": 15.5,
+            "max": 15.8,
+            "mean": 15.627
+          }
+        ]
+      },
+      "N16": {
+        "paneCount": 16,
+        "flooded": 16,
+        "throttled": false,
+        "frameDeltaMs": {
+          "count": 59,
+          "p50": 15.6,
+          "p95": 31.3,
+          "p99": 31.3,
+          "min": 15.5,
+          "max": 31.3,
+          "mean": 18.803
+        },
+        "frameDeltaSamples": [
+          {
+            "count": 59,
+            "p50": 15.6,
+            "p95": 31.3,
+            "p99": 31.3,
+            "min": 15.5,
+            "max": 31.3,
+            "mean": 18.803
+          }
+        ]
+      }
+    },
+    "webglContextLoss": {
+      "pass": true,
+      "recovered": true,
+      "lostFired": true,
+      "restoredFired": true,
+      "contextNotLost": true,
+      "liveCanvasCountAfter": 15,
+      "recoveryMs": 12,
+      "reason": "context restored (webglcontextrestored fired + !isContextLost)",
+      "method": "WEBGL_lose_context + webglcontextrestored/isContextLost",
+      "note": "Measures the GPU context lifecycle recovery, not a pixel-diff redraw proof (see design §2.4 / measureWebglContextLoss)."
+    },
+    "hiddenFlood": {
+      "idleBaseline": {
+        "frameDeltaMs": {
+          "count": 59,
+          "p50": 15.6,
+          "p95": 15.7,
+          "p99": 15.7,
+          "min": 14.644,
+          "max": 15.7,
+          "mean": 15.608
+        },
+        "throttled": false
+      },
+      "N4": {
+        "hiddenAgents": 4,
+        "mountedXterms": 5,
+        "throttled": false,
+        "frameDeltaMs": {
+          "count": 59,
+          "p50": 15.6,
+          "p95": 15.7,
+          "p99": 15.7,
+          "min": 15.5,
+          "max": 15.7,
+          "mean": 15.627
+        },
+        "echoMs": {
+          "count": 24,
+          "p50": 10,
+          "p95": 11.3,
+          "p99": 13.7,
+          "min": 2.4,
+          "max": 13.7,
+          "mean": 9.492
+        },
+        "frameMs": {
+          "count": 24,
+          "p50": 13.2,
+          "p95": 26.5,
+          "p99": 26.5,
+          "min": 4.1,
+          "max": 26.5,
+          "mean": 14.242
+        },
+        "samples": 24,
+        "dropped": 0
+      },
+      "N8": {
+        "hiddenAgents": 8,
+        "mountedXterms": 9,
+        "throttled": false,
+        "frameDeltaMs": {
+          "count": 59,
+          "p50": 15.6,
+          "p95": 15.7,
+          "p99": 15.7,
+          "min": 15.5,
+          "max": 15.7,
+          "mean": 15.624
+        },
+        "echoMs": {
+          "count": 24,
+          "p50": 9.6,
+          "p95": 12,
+          "p99": 24.6,
+          "min": 1.5,
+          "max": 24.6,
+          "mean": 9.079
+        },
+        "frameMs": {
+          "count": 24,
+          "p50": 12.9,
+          "p95": 25.9,
+          "p99": 28.6,
+          "min": 1.9,
+          "max": 28.6,
+          "mean": 12.758
+        },
+        "samples": 24,
+        "dropped": 0
+      }
+    },
+    "throughput": {
+      "log:32MiB": {
+        "mib": 32,
+        "kind": "log",
+        "timedOut": false,
+        "sendToEndMs": 3587.9,
+        "firstToEndMs": 3452.4,
+        "sendToPaintedMs": 3607,
+        "harnessWallMs": 3570,
+        "mibPerSec": 9.269,
+        "rendererUnits": 29336547,
+        "chunks": 100,
+        "maxChunkGapMs": 2240.8,
+        "producerLine": "__WMUX_TP_END__ 33571164 1280.9",
+        "rafMs": {
+          "n": 213,
+          "p50": 15.6,
+          "p95": 31.2,
+          "max": 125.1,
+          "over50": 1
+        },
+        "cpuMsByCategory": {
+          "main": 265.625,
+          "daemon": 968.75,
+          "gpu": 828.125,
+          "utility": 0,
+          "renderer": 1500,
+          "conhost": 437.5,
+          "other:pwsh.exe": 359.375
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "idle": 2232.743,
+            "program(native/blink)": 639.211,
+            "xterm.js": 618.221,
+            "app:main_window.js": 106.709,
+            "native/builtin": 81.125,
+            "gc": 22.301,
+            "app:ui.js": 3.051,
+            "app:event_emitter_dispatch": 2.439,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 1.045
+          },
+          "topFunctionsMs": {
+            "(idle) @ :-1": 2232.743,
+            "(program) @ :-1": 639.211,
+            "print @ vendor-xterm-BML8G5tk.js:17": 108.234,
+            "decode @ vendor-xterm-BML8G5tk.js:11": 78.619,
+            "fire @ vendor-xterm-BML8G5tk.js:13": 57.268,
+            "setCellFromCodepoint @ vendor-xterm-BML8G5tk.js:16": 54.135,
+            "parse @ vendor-xterm-BML8G5tk.js:16": 43.623,
+            "rIe @ main_window-BNR5ELoQ.js:20": 39.721,
+            "x9 @ main_window-BNR5ELoQ.js:21": 35.038,
+            "_getCurrentLinkId @ vendor-xterm-BML8G5tk.js:17": 33.321,
+            "(garbage collector) @ :-1": 22.301,
+            "copyFrom @ vendor-xterm-BML8G5tk.js:16": 21.928,
+            "fillText @ :-1": 18.099,
+            "charProperties @ vendor-xterm-BML8G5tk.js:16": 13.942,
+            "clone @ vendor-xterm-BML8G5tk.js:16": 13.039,
+            "(anon) @ vendor-xterm-BML8G5tk.js:17": 12.872,
+            "parse @ vendor-xterm-BML8G5tk.js:17": 12.474,
+            "RegExp: \\x1b(?:\\[(?:[>=<]|\\?[\\d;]*9001)|\\]133;A) @ :-1": 11.376,
+            "yPe @ main_window-BNR5ELoQ.js:21": 9.743,
+            "RegExp: \\x1b\\[\\?25([hl]) @ :-1": 9.238,
+            "tick @ :4": 8.9,
+            "(anon) @ vendor-xterm-BML8G5tk.js:16": 8.792,
+            "_updateCell @ vendor-xterm-BML8G5tk.js:79": 8.774,
+            "lineFeed @ vendor-xterm-BML8G5tk.js:17": 8.029,
+            "_syncTextArea @ vendor-xterm-BML8G5tk.js:19": 7.457
+          }
+        }
+      },
+      "redraw:32MiB": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 2668,
+        "firstToEndMs": 2628,
+        "sendToPaintedMs": 2693.6,
+        "harnessWallMs": 2998,
+        "mibPerSec": 12.177,
+        "rendererUnits": 23485314,
+        "chunks": 124,
+        "maxChunkGapMs": 88.7,
+        "producerLine": "__WMUX_TP_END__ 33579296 2122.8",
+        "rafMs": {
+          "n": 78,
+          "p50": 15.7,
+          "p95": 109.4,
+          "max": 140.7,
+          "over50": 13
+        },
+        "cpuMsByCategory": {
+          "main": 343.75,
+          "daemon": 890.625,
+          "gpu": 10750,
+          "utility": 0,
+          "renderer": 2359.375,
+          "conhost": 265.625,
+          "other:pwsh.exe": 234.375
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "program(native/blink)": 1536.324,
+            "app:main_window.js": 884.428,
+            "xterm.js": 315.176,
+            "idle": 140.964,
+            "gc": 92.718,
+            "native/builtin": 67.323,
+            "app:ui.js": 2.276,
+            "app:event_emitter_dispatch": 1.176,
+            "app:addon-image.js": 1.027
+          },
+          "topFunctionsMs": {
+            "(program) @ :-1": 1536.324,
+            "x9 @ main_window-BNR5ELoQ.js:21": 727.066,
+            "(idle) @ :-1": 140.964,
+            "(garbage collector) @ :-1": 92.718,
+            "yA @ main_window-BNR5ELoQ.js:21": 70.013,
+            "print @ vendor-xterm-BML8G5tk.js:17": 55.08,
+            "_updateModel @ vendor-xterm-BML8G5tk.js:102": 41.535,
+            "rIe @ main_window-BNR5ELoQ.js:20": 33.771,
+            "setTimeout @ :-1": 33.623,
+            "_getCyclicIndex @ vendor-xterm-BML8G5tk.js:16": 25.582,
+            "setCell @ vendor-xterm-BML8G5tk.js:16": 19.924,
+            "resolve @ vendor-xterm-BML8G5tk.js:42": 18.895,
+            "parse @ vendor-xterm-BML8G5tk.js:16": 18.536,
+            "decode @ vendor-xterm-BML8G5tk.js:11": 18.112,
+            "setCellFromCodepoint @ vendor-xterm-BML8G5tk.js:16": 16.517,
+            "_getCurrentLinkId @ vendor-xterm-BML8G5tk.js:17": 15.291,
+            "addDigit @ vendor-xterm-BML8G5tk.js:16": 14.346,
+            "fillText @ :-1": 12.168,
+            "mA @ main_window-BNR5ELoQ.js:21": 10.192,
+            "_syncTextArea @ vendor-xterm-BML8G5tk.js:19": 9.734,
+            "y2 @ main_window-BNR5ELoQ.js:21": 9.379,
+            "process @ main_window-BNR5ELoQ.js:21": 8.252,
+            "charProperties @ vendor-xterm-BML8G5tk.js:16": 8.06,
+            "bufferData @ :-1": 6.499,
+            "uh @ vendor-xterm-BML8G5tk.js:42": 6.423
+          }
+        }
+      },
+      "plain:32MiB": {
+        "mib": 32,
+        "kind": "plain",
+        "timedOut": false,
+        "sendToEndMs": 879,
+        "firstToEndMs": 838,
+        "sendToPaintedMs": 887.4,
+        "harnessWallMs": 878,
+        "mibPerSec": 38.186,
+        "rendererUnits": 33568221,
+        "chunks": 74,
+        "maxChunkGapMs": 38.2,
+        "producerLine": "__WMUX_TP_END__ 33566208 737.8",
+        "rafMs": {
+          "n": 57,
+          "p50": 15.6,
+          "p95": 15.7,
+          "max": 31.2,
+          "over50": 0
+        },
+        "cpuMsByCategory": {
+          "main": 109.375,
+          "daemon": 625,
+          "gpu": 625,
+          "utility": 0,
+          "renderer": 921.875,
+          "conhost": 203.125,
+          "other:pwsh.exe": 343.75
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "xterm.js": 421.284,
+            "program(native/blink)": 389.027,
+            "idle": 63.783,
+            "app:main_window.js": 47.23,
+            "native/builtin": 8.023,
+            "gc": 3.924,
+            "app:event_emitter_dispatch": 1.199
+          },
+          "topFunctionsMs": {
+            "(program) @ :-1": 389.027,
+            "print @ vendor-xterm-BML8G5tk.js:17": 113.912,
+            "(idle) @ :-1": 63.783,
+            "setCellFromCodepoint @ vendor-xterm-BML8G5tk.js:16": 49.276,
+            "decode @ vendor-xterm-BML8G5tk.js:11": 48.165,
+            "rIe @ main_window-BNR5ELoQ.js:20": 32.448,
+            "copyFrom @ vendor-xterm-BML8G5tk.js:16": 30.431,
+            "parse @ vendor-xterm-BML8G5tk.js:16": 25.833,
+            "fire @ vendor-xterm-BML8G5tk.js:13": 22.281,
+            "_getCurrentLinkId @ vendor-xterm-BML8G5tk.js:17": 20.082,
+            "clone @ vendor-xterm-BML8G5tk.js:16": 15.733,
+            "scroll @ vendor-xterm-BML8G5tk.js:16": 8.269,
+            "_updateModel @ vendor-xterm-BML8G5tk.js:102": 7.445,
+            "charProperties @ vendor-xterm-BML8G5tk.js:16": 6.994,
+            "(anon) @ vendor-xterm-BML8G5tk.js:17": 6.071,
+            "li @ vendor-xterm-BML8G5tk.js:13": 4.039,
+            "(garbage collector) @ :-1": 3.924,
+            "_syncTextArea @ vendor-xterm-BML8G5tk.js:19": 3.414,
+            "render @ vendor-xterm-BML8G5tk.js:79": 3.307,
+            "wcwidth @ vendor-xterm-BML8G5tk.js:136": 3.24,
+            "(anon) @ :3": 3.124,
+            "lineFeed @ vendor-xterm-BML8G5tk.js:17": 3.104,
+            "refresh @ vendor-xterm-BML8G5tk.js:16": 3.02,
+            "parse @ vendor-xterm-BML8G5tk.js:17": 2.908,
+            "updateBackgrounds @ vendor-xterm-BML8G5tk.js:102": 2.163
+          }
+        }
+      }
+    },
+    "ram16": {
+      "workingSetBytes": 2687811584,
+      "commitBytes": 1261395968,
+      "processCount": 38,
+      "breakdown": {
+        "main": {
+          "workingSetBytes": 235663360,
+          "commitBytes": 169816064,
+          "processCount": 2
+        },
+        "renderer": {
+          "workingSetBytes": 233672704,
+          "commitBytes": 142270464,
+          "processCount": 1
+        },
+        "gpu": {
+          "workingSetBytes": 152006656,
+          "commitBytes": 75825152,
+          "processCount": 1
+        },
+        "utility": {
+          "workingSetBytes": 46862336,
+          "commitBytes": 12845056,
+          "processCount": 1
+        },
+        "daemon": {
+          "workingSetBytes": 116031488,
+          "commitBytes": 112332800,
+          "processCount": 1
+        },
+        "conhost": {
+          "workingSetBytes": 183672832,
+          "commitBytes": 38526976,
+          "processCount": 16
+        },
+        "other": {
+          "workingSetBytes": 1719902208,
+          "commitBytes": 709779456,
+          "processCount": 16
+        },
+        "commandLineNullCount": 0
+      },
+      "treeGuard": {
+        "rejectedEdgeCount": 0,
+        "rejectedEdges": [],
+        "unresolvedRoots": [],
+        "daemonRootRejected": false,
+        "otherTop": [
+          {
+            "pid": 1804,
+            "name": "pwsh.exe",
+            "workingSetBytes": 116785152
+          },
+          {
+            "pid": 7620,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107515904
+          },
+          {
+            "pid": 5092,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107356160
+          },
+          {
+            "pid": 8328,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107339776
+          },
+          {
+            "pid": 6248,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107196416
+          }
+        ]
+      },
+      "appMetricsRaw": 587694080
+    }
+  }
+}
