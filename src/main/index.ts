@@ -292,6 +292,7 @@ import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
 import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone } from './daemon/launcher';
+import type { DaemonInfo } from '../shared/daemon/daemonLauncherCore';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
 import { createDaemonExitWatch } from './daemon/daemonExitWatch';
 import { loadConfig, getWmuxDir, isFailClosedConfig } from '../daemon/config';
@@ -2551,6 +2552,15 @@ app.on('ready', async () => {
   logLine('info', 'main', 'app.on(ready) fired');
   console.log('[Main] App ready, creating window...');
 
+  // Launch (or find) the daemon now, before menus, plugins and the window:
+  // its process start, session recovery and pipe setup are the longest leg of
+  // a cold start, and the renderer's first pane waits on them. Nothing below
+  // up to the bootstrap is read by the daemon at start. DaemonRespawnController
+  // takes this launch over as its first ensureDaemon() call; a failure is
+  // handled there, as it was when the launch started there.
+  let earlyDaemonLaunch: Promise<DaemonInfo> | null = ensureDaemon();
+  earlyDaemonLaunch.catch(() => undefined);
+
   // Keep the computer awake (Settings › General). Before any window exists, so
   // the renderer's first mode and working-verdict sends have a listener.
   sleepPrevention = installSleepPrevention(() => mainWindow);
@@ -3062,7 +3072,13 @@ app.on('ready', async () => {
     log: (message) => logLine('warn', 'a2a', message),
   });
   daemonRespawnController = new DaemonRespawnController({
-    ensureDaemon,
+    // The first call is the bootstrap's: it takes over the launch started at
+    // ready. Every respawn after it launches anew.
+    ensureDaemon: () => {
+      const launch = earlyDaemonLaunch ?? ensureDaemon();
+      earlyDaemonLaunch = null;
+      return launch;
+    },
     // A daemon that stops answering but still uses CPU is slow (a system short
     // of memory), not hung: it is not respawned, which would end every PTY it holds.
     sampleDaemon: sampleDaemonProcess,
