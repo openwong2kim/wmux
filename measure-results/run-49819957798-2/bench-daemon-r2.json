@@ -1,0 +1,692 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "tool": "perf-bench.mjs",
+    "mode": "ci",
+    "appVersion": "4.19.0",
+    "commit": "8160634",
+    "startedAt": "2026-12-16T15:00:37.869Z",
+    "finishedAt": "2026-12-16T15:02:22.145Z",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "AMD EPYC 7763 64-Core Processor                ",
+    "cpuCount": 4,
+    "totalMemBytes": 17174360064,
+    "osRelease": "10.0.26100",
+    "nodeVersion": "v22.23.5",
+    "config": {
+      "coldRuns": 5,
+      "inputSamples": 80,
+      "inputSamples8": 40,
+      "scrollbackLines": null,
+      "frameBudgetPanes": [
+        4,
+        8,
+        16
+      ],
+      "hiddenFloodAgents": [
+        4,
+        8
+      ],
+      "hiddenRetention": false,
+      "wongtty": false,
+      "throughput": null
+    },
+    "terminalEngineA1": "xterm"
+  },
+  "scenarios": {
+    "coldStart": {
+      "runs": [
+        {
+          "cdpReadyMs": 268,
+          "pipeReadyMs": 1395,
+          "rendererReadyMs": 1671,
+          "firstPtyDataMs": 1819,
+          "fcpMs": 1093.6,
+          "marks": {
+            "js-start": 220,
+            "imports-done": 257,
+            "lock-acquired": 269,
+            "construction-start": 269,
+            "pre-pipe-server-ctor": 270,
+            "pipe-server-ctor-done": 333,
+            "module-eval-end": 388,
+            "ready-fired": 417,
+            "daemon-ensure-start": 421,
+            "daemon-liveness-checked": 422,
+            "daemon-spawn-start": 431,
+            "daemon-spawned": 450,
+            "plugins-loaded": 474,
+            "window-created": 566,
+            "daemon-bootstrap-start": 583,
+            "renderer-load-triggered": 594,
+            "daemon-pipe-file-seen": 1300,
+            "daemon-first-ping-ok": 1304,
+            "daemon-bootstrap-end": 1358,
+            "mcp-register-start": 1360,
+            "mcp-register-end": 1362,
+            "ready-end": 1370
+          },
+          "daemonBoot": {
+            "jsStartMs": 973,
+            "marks": {
+              "main-start": 987,
+              "lock-acquired": 993,
+              "bootid-done": 1041,
+              "config-loaded": 1046,
+              "recovery-done": 1205,
+              "pre-pipe-start": 1221,
+              "pipe-listening": 1285,
+              "pipe-file-written": 1286,
+              "ready": 1287
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 272,
+          "pipeReadyMs": 1430,
+          "rendererReadyMs": 1695,
+          "firstPtyDataMs": 1843,
+          "fcpMs": 1126.5,
+          "marks": {
+            "js-start": 223,
+            "imports-done": 261,
+            "lock-acquired": 273,
+            "construction-start": 273,
+            "pre-pipe-server-ctor": 273,
+            "pipe-server-ctor-done": 335,
+            "module-eval-end": 390,
+            "ready-fired": 421,
+            "daemon-ensure-start": 425,
+            "daemon-liveness-checked": 426,
+            "daemon-spawn-start": 438,
+            "daemon-spawned": 456,
+            "plugins-loaded": 480,
+            "window-created": 567,
+            "daemon-bootstrap-start": 584,
+            "renderer-load-triggered": 594,
+            "daemon-pipe-file-seen": 1326,
+            "daemon-first-ping-ok": 1330,
+            "daemon-bootstrap-end": 1385,
+            "mcp-register-start": 1387,
+            "mcp-register-end": 1389,
+            "ready-end": 1396
+          },
+          "daemonBoot": {
+            "jsStartMs": 964,
+            "marks": {
+              "main-start": 984,
+              "lock-acquired": 990,
+              "bootid-done": 1031,
+              "config-loaded": 1036,
+              "recovery-done": 1214,
+              "pre-pipe-start": 1231,
+              "pipe-listening": 1296,
+              "pipe-file-written": 1297,
+              "ready": 1298
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 268,
+          "pipeReadyMs": 1399,
+          "rendererReadyMs": 1675,
+          "firstPtyDataMs": 1825,
+          "fcpMs": 1137.1,
+          "marks": {
+            "js-start": 221,
+            "imports-done": 259,
+            "lock-acquired": 270,
+            "construction-start": 270,
+            "pre-pipe-server-ctor": 271,
+            "pipe-server-ctor-done": 333,
+            "module-eval-end": 389,
+            "ready-fired": 420,
+            "daemon-ensure-start": 424,
+            "daemon-liveness-checked": 425,
+            "daemon-spawn-start": 433,
+            "daemon-spawned": 452,
+            "plugins-loaded": 475,
+            "window-created": 551,
+            "daemon-bootstrap-start": 568,
+            "renderer-load-triggered": 578,
+            "daemon-pipe-file-seen": 1296,
+            "daemon-first-ping-ok": 1311,
+            "daemon-bootstrap-end": 1366,
+            "mcp-register-start": 1368,
+            "mcp-register-end": 1370,
+            "ready-end": 1377
+          },
+          "daemonBoot": {
+            "jsStartMs": 962,
+            "marks": {
+              "main-start": 976,
+              "lock-acquired": 982,
+              "bootid-done": 1029,
+              "config-loaded": 1032,
+              "recovery-done": 1214,
+              "pre-pipe-start": 1231,
+              "pipe-listening": 1294,
+              "pipe-file-written": 1295,
+              "ready": 1296
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 271,
+          "pipeReadyMs": 1470,
+          "rendererReadyMs": 1784,
+          "firstPtyDataMs": 1922,
+          "fcpMs": 1164.5,
+          "marks": {
+            "js-start": 224,
+            "imports-done": 261,
+            "lock-acquired": 273,
+            "construction-start": 273,
+            "pre-pipe-server-ctor": 273,
+            "pipe-server-ctor-done": 348,
+            "module-eval-end": 415,
+            "ready-fired": 448,
+            "daemon-ensure-start": 452,
+            "daemon-liveness-checked": 453,
+            "daemon-spawn-start": 461,
+            "daemon-spawned": 485,
+            "plugins-loaded": 524,
+            "window-created": 596,
+            "daemon-bootstrap-start": 611,
+            "renderer-load-triggered": 621,
+            "daemon-pipe-file-seen": 1387,
+            "daemon-first-ping-ok": 1391,
+            "daemon-bootstrap-end": 1447,
+            "mcp-register-start": 1449,
+            "mcp-register-end": 1451,
+            "ready-end": 1459
+          },
+          "daemonBoot": {
+            "jsStartMs": 981,
+            "marks": {
+              "main-start": 996,
+              "lock-acquired": 1002,
+              "bootid-done": 1050,
+              "config-loaded": 1054,
+              "recovery-done": 1277,
+              "pre-pipe-start": 1296,
+              "pipe-listening": 1370,
+              "pipe-file-written": 1370,
+              "ready": 1371
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 270,
+          "pipeReadyMs": 1411,
+          "rendererReadyMs": 1706,
+          "firstPtyDataMs": 1858,
+          "fcpMs": 1142.7,
+          "marks": {
+            "js-start": 222,
+            "imports-done": 260,
+            "lock-acquired": 272,
+            "construction-start": 272,
+            "pre-pipe-server-ctor": 272,
+            "pipe-server-ctor-done": 350,
+            "module-eval-end": 406,
+            "ready-fired": 438,
+            "daemon-ensure-start": 442,
+            "daemon-liveness-checked": 443,
+            "daemon-spawn-start": 451,
+            "daemon-spawned": 469,
+            "plugins-loaded": 492,
+            "window-created": 568,
+            "daemon-bootstrap-start": 585,
+            "renderer-load-triggered": 596,
+            "daemon-pipe-file-seen": 1334,
+            "daemon-first-ping-ok": 1338,
+            "daemon-bootstrap-end": 1400,
+            "mcp-register-start": 1402,
+            "mcp-register-end": 1404,
+            "ready-end": 1412
+          },
+          "daemonBoot": {
+            "jsStartMs": 971,
+            "marks": {
+              "main-start": 989,
+              "lock-acquired": 995,
+              "bootid-done": 1040,
+              "config-loaded": 1043,
+              "recovery-done": 1220,
+              "pre-pipe-start": 1236,
+              "pipe-listening": 1300,
+              "pipe-file-written": 1301,
+              "ready": 1302
+            }
+          }
+        }
+      ],
+      "median": {
+        "cdpReadyMs": 270,
+        "pipeReadyMs": 1411,
+        "rendererReadyMs": 1695,
+        "firstPtyDataMs": 1843,
+        "fcpMs": 1137.1
+      },
+      "best": {
+        "cdpReadyMs": 268,
+        "pipeReadyMs": 1395,
+        "rendererReadyMs": 1671,
+        "firstPtyDataMs": 1819,
+        "fcpMs": 1093.6
+      },
+      "medianRunCounts": {
+        "cdpReadyMs": 5,
+        "pipeReadyMs": 5,
+        "rendererReadyMs": 5,
+        "firstPtyDataMs": 5,
+        "fcpMs": 5
+      },
+      "medianMarks": {
+        "js-start": 222,
+        "imports-done": 260,
+        "lock-acquired": 272,
+        "construction-start": 272,
+        "pre-pipe-server-ctor": 272,
+        "pipe-server-ctor-done": 335,
+        "module-eval-end": 390,
+        "ready-fired": 421,
+        "daemon-ensure-start": 425,
+        "daemon-liveness-checked": 426,
+        "daemon-spawn-start": 438,
+        "daemon-spawned": 456,
+        "plugins-loaded": 480,
+        "window-created": 567,
+        "daemon-bootstrap-start": 584,
+        "renderer-load-triggered": 594,
+        "daemon-pipe-file-seen": 1326,
+        "daemon-first-ping-ok": 1330,
+        "daemon-bootstrap-end": 1385,
+        "mcp-register-start": 1387,
+        "mcp-register-end": 1389,
+        "ready-end": 1396
+      },
+      "medianDaemonMarks": {
+        "main-start": 987,
+        "lock-acquired": 993,
+        "bootid-done": 1040,
+        "config-loaded": 1043,
+        "recovery-done": 1214,
+        "pre-pipe-start": 1231,
+        "pipe-listening": 1296,
+        "pipe-file-written": 1297,
+        "ready": 1298
+      }
+    },
+    "ram": {
+      "idle1Pane": {
+        "workingSetBytes": 817270784,
+        "commitBytes": 474898432,
+        "processCount": 8,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 264040448,
+            "commitBytes": 186380288,
+            "processCount": 2
+          },
+          "renderer": {
+            "workingSetBytes": 174620672,
+            "commitBytes": 87781376,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 108912640,
+            "commitBytes": 32903168,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 52273152,
+            "commitBytes": 13012992,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 101445632,
+            "commitBytes": 107958272,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 11370496,
+            "commitBytes": 2396160,
+            "processCount": 1
+          },
+          "other": {
+            "workingSetBytes": 104607744,
+            "commitBytes": 44466176,
+            "processCount": 1
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 1492,
+              "name": "pwsh.exe",
+              "workingSetBytes": 104607744
+            }
+          ]
+        },
+        "appMetricsRaw": 506904576,
+        "members": [
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "",
+            "mb": 163
+          },
+          {
+            "cat": "daemon",
+            "name": "wmux.exe",
+            "args": "--max-semi-space-size index.js",
+            "mb": 97
+          },
+          {
+            "cat": "gpu",
+            "name": "wmux.exe",
+            "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+            "mb": 104
+          },
+          {
+            "cat": "utility",
+            "name": "wmux.exe",
+            "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+            "mb": 50
+          },
+          {
+            "cat": "renderer",
+            "name": "wmux.exe",
+            "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+            "mb": 167
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4c8 --server",
+            "mb": 11
+          },
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "-e 'use strict'; const fs = require('fs'); const",
+            "mb": 89
+          }
+        ]
+      },
+      "idle1PaneLate": {
+        "workingSetBytes": 673570816,
+        "commitBytes": 379392000,
+        "processCount": 7,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 153018368,
+            "commitBytes": 113385472,
+            "processCount": 1
+          },
+          "renderer": {
+            "workingSetBytes": 161251328,
+            "commitBytes": 73555968,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 107237376,
+            "commitBytes": 32903168,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 41308160,
+            "commitBytes": 12857344,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 96268288,
+            "commitBytes": 101556224,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 11370496,
+            "commitBytes": 2396160,
+            "processCount": 1
+          },
+          "other": {
+            "workingSetBytes": 103116800,
+            "commitBytes": 42737664,
+            "processCount": 1
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 1492,
+              "name": "pwsh.exe",
+              "workingSetBytes": 103116800
+            }
+          ]
+        },
+        "appMetricsRaw": 462499840,
+        "members": [
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "",
+            "mb": 146
+          },
+          {
+            "cat": "daemon",
+            "name": "wmux.exe",
+            "args": "--max-semi-space-size index.js",
+            "mb": 92
+          },
+          {
+            "cat": "gpu",
+            "name": "wmux.exe",
+            "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+            "mb": 102
+          },
+          {
+            "cat": "utility",
+            "name": "wmux.exe",
+            "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+            "mb": 39
+          },
+          {
+            "cat": "renderer",
+            "name": "wmux.exe",
+            "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+            "mb": 154
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4c8 --server",
+            "mb": 11
+          }
+        ]
+      },
+      "panes8": {
+        "workingSetBytes": 1661972480,
+        "commitBytes": 811753472,
+        "processCount": 22,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 254115840,
+            "commitBytes": 166731776,
+            "processCount": 2
+          },
+          "renderer": {
+            "workingSetBytes": 181977088,
+            "commitBytes": 84930560,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 127778816,
+            "commitBytes": 57843712,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 38961152,
+            "commitBytes": 12619776,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 101154816,
+            "commitBytes": 108494848,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 91021312,
+            "commitBytes": 19226624,
+            "processCount": 8
+          },
+          "other": {
+            "workingSetBytes": 866963456,
+            "commitBytes": 361906176,
+            "processCount": 8
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 9860,
+              "name": "pwsh.exe",
+              "workingSetBytes": 115150848
+            },
+            {
+              "pid": 7900,
+              "name": "pwsh.exe",
+              "workingSetBytes": 114868224
+            },
+            {
+              "pid": 8608,
+              "name": "pwsh.exe",
+              "workingSetBytes": 107290624
+            },
+            {
+              "pid": 6512,
+              "name": "pwsh.exe",
+              "workingSetBytes": 106823680
+            },
+            {
+              "pid": 2136,
+              "name": "pwsh.exe",
+              "workingSetBytes": 106704896
+            }
+          ]
+        },
+        "appMetricsRaw": 501346304,
+        "members": [
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "",
+            "mb": 146
+          },
+          {
+            "cat": "daemon",
+            "name": "wmux.exe",
+            "args": "--max-semi-space-size index.js",
+            "mb": 96
+          },
+          {
+            "cat": "gpu",
+            "name": "wmux.exe",
+            "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+            "mb": 122
+          },
+          {
+            "cat": "utility",
+            "name": "wmux.exe",
+            "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+            "mb": 37
+          },
+          {
+            "cat": "renderer",
+            "name": "wmux.exe",
+            "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+            "mb": 174
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4c8 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x438 --server",
+            "mb": 11
+          },
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "-e 'use strict'; const fs = require('fs'); const",
+            "mb": 97
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4bc --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x584 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x5d8 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4ec --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x68c --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x418 --server",
+            "mb": 11
+          }
+        ]
+      },
+      "webglOccupancy8": {
+        "method": "dom-canvas-approximation",
+        "xtermScreens": 8,
+        "webglCanvases": 16,
+        "liveWebglContexts": 8,
+        "note": "DOM proxy for webglContextPool.grantedCount(); pool is not exposed on window (no product debug hook added per PR D). May diverge during the 10s deferred-dispose window."
+      }
+    }
+  }
+}
