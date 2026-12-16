@@ -14,6 +14,7 @@ import {
   REMOTE_POLL_MAX_MS,
   UNC_READER,
   offLoopReadersFor,
+  parseNetUse,
   type Probe,
   type ProbeAnswer,
   type ProbeIo,
@@ -1488,27 +1489,71 @@ describe('offLoop readers per platform', () => {
     }
   });
 
-  it('gives a Windows network path its own reader, apart from the host drive', async () => {
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    const keys: string[] = [];
-    const w = new GitContextWatcher(fakeWatchFactory().factory, {
-      offLoop: true,
-      readers: (share) => {
-        keys.push(share);
-        return new InProcessProbeReader(async ({ op }) => (op === 'stat' ? 'missing' : null));
+  function routeOnWindows(networkDrives: () => Promise<string[]>, cwds: Record<string, string>, settle?: () => Promise<void>) {
+    return async (): Promise<string[]> => {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const keys: string[] = [];
+      const w = new GitContextWatcher(fakeWatchFactory().factory, {
+        offLoop: true,
+        networkDrives,
+        readers: (share) => {
+          keys.push(share);
+          return new InProcessProbeReader(async ({ op }) => (op === 'stat' ? 'missing' : null));
+        },
+      });
+      watchers.push(w);
+      try {
+        if (settle) {
+          w.update('warm', 'C:\\warm');
+          await settle();
+        }
+        for (const [id, cwd] of Object.entries(cwds)) w.update(id, cwd);
+        // Each update asks its reader at once; give the walks a moment.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      } finally {
+        Object.defineProperty(process, 'platform', platform);
+      }
+      return keys;
+    };
+  }
+
+  it('gives a Windows network path its own reader, apart from the local drives', async () => {
+    let listed!: () => void;
+    const ready = new Promise<void>((resolve) => { listed = resolve; });
+    const keys = await routeOnWindows(
+      async () => { listed(); return ['z']; },
+      {
+        host: 'C:\\work\\repo',
+        data: 'D:\\src\\repo',
+        mapped: 'Z:\\team\\repo',
+        net: '\\\\fileserver\\team\\repo',
+        wsl: '\\\\wsl.localhost\\Ubuntu\\home\\me',
       },
-    });
-    watchers.push(w);
-    try {
-      w.update('host', 'C:\\work\\repo');
-      w.update('net', '\\\\fileserver\\team\\repo');
-      w.update('wsl', '\\\\wsl.localhost\\Ubuntu\\home\\me');
-      const until = Date.now() + 5_000;
-      while (keys.length < 3 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
-    } finally {
-      Object.defineProperty(process, 'platform', platform);
-    }
+      async () => { await ready; await new Promise((resolve) => setTimeout(resolve, 0)); },
+    )();
     expect(new Set(keys)).toEqual(new Set(['', UNC_READER, 'ubuntu']));
+  });
+
+  it('keeps a reader process for other drives until the mapped drives are known', async () => {
+    const keys = await routeOnWindows(
+      () => new Promise<string[]>(() => { /* never answers */ }),
+      { host: 'C:\\work\\repo', data: 'D:\\src\\repo' },
+    )();
+    expect(new Set(keys)).toEqual(new Set(['', UNC_READER]));
+  });
+
+  it('reads the drive letters that map a share out of `net use`', () => {
+    const out = [
+      'New connections will be remembered.',
+      '',
+      'Status       Local     Remote                    Network',
+      '-------------------------------------------------------------------------------',
+      'OK           Z:        \\\\fileserver\\team        Microsoft Windows Network',
+      'Unavailable  y:        \\\\nas\\media              Microsoft Windows Network',
+      'OK                     \\\\fileserver\\IPC$        Microsoft Windows Network',
+      'The command completed successfully.',
+    ].join('\r\n');
+    expect(parseNetUse(out).sort()).toEqual(['Y', 'Z']);
   });
 });

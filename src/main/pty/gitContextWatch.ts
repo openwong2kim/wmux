@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { watchTarget } from '../../shared/watchTarget';
 import { wslPathToHost } from '../../mcp/wslPaths';
 import { ChildProbeReader, InProcessProbeReader, TAIL_MAX_BYTES, type ProbeReader, type ProbeReaderFactory } from './shareReader';
@@ -321,6 +322,37 @@ export function offLoopReadersFor(platform: NodeJS.Platform): ProbeReaderFactory
  */
 export const UNC_READER = '\\\\unc';
 
+/** How long a list of mapped network drives is trusted before it is read again. */
+export const NETWORK_DRIVES_TTL_MS = 60_000;
+
+/**
+ * The drive letters (upper case) mapped to a network share for this user,
+ * from `net use`. Rejects when the list cannot be read.
+ */
+export function listNetworkDrives(): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    execFile('net', ['use'], { windowsHide: true, timeout: 5_000 }, (err, stdout) => {
+      if (err) { reject(err); return; }
+      resolve(parseNetUse(String(stdout)));
+    });
+  });
+}
+
+/** The drive letters in `net use` output that map a `\\server\share`. */
+export function parseNetUse(out: string): string[] {
+  const drives = new Set<string>();
+  for (const line of out.split(/\r?\n/)) {
+    const m = /(?:^|\s)([A-Za-z]):\s+\\\\[^\\\s]/.exec(line);
+    if (m) drives.add(m[1].toUpperCase());
+  }
+  return [...drives];
+}
+
+/** The system drive's letter (upper case), where Windows itself lives. */
+function systemDrive(): string {
+  return (process.env.SystemDrive ?? 'C:').charAt(0).toUpperCase();
+}
+
 /** The distro whose share `p` is on, lower-cased; '' for any other path. */
 function shareOf(p: string): string {
   return /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)/i.exec(p)?.[1].toLowerCase() ?? '';
@@ -465,6 +497,11 @@ export class GitContextWatcher extends EventEmitter {
   /** Never read or watch a pane's path on this thread (see the class doc). */
   private readonly offLoop: boolean;
   private readonly makeReader: ProbeReaderFactory;
+  private readonly listDrives: () => Promise<string[]>;
+  /** Mapped network drive letters; null until first read (see readerKey). */
+  private networkDrives: Set<string> | null = null;
+  private networkDrivesAt = 0;
+  private networkDrivesReading = false;
   /** One reader per share in use ('' for host paths); closed once unused. */
   private readonly readers = new Map<string, ProbeReader>();
   /** The WSL-share cwd each session waits on; a superseded one is dropped. */
@@ -491,12 +528,20 @@ export class GitContextWatcher extends EventEmitter {
    */
   constructor(
     watchFactory: GitWatchFactory = defaultWatchFactory,
-    remote: { isRemote?: (cwd: string) => boolean; io?: ProbeIo; readers?: ProbeReaderFactory; offLoop?: boolean } = {},
+    remote: {
+      isRemote?: (cwd: string) => boolean;
+      io?: ProbeIo;
+      readers?: ProbeReaderFactory;
+      offLoop?: boolean;
+      /** Test seam: lists the mapped network drives (see listNetworkDrives). */
+      networkDrives?: () => Promise<string[]>;
+    } = {},
   ) {
     super();
     this.watchFactory = watchFactory;
     this.isRemote = remote.isRemote ?? ((cwd) => WSL_SHARE.test(cwd));
     this.offLoop = remote.offLoop === true;
+    this.listDrives = remote.networkDrives ?? listNetworkDrives;
     const io = remote.io;
     this.makeReader = remote.readers
       ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReadersFor(process.platform) : defaultReaders);
@@ -622,12 +667,34 @@ export class GitContextWatcher extends EventEmitter {
 
   /**
    * Which reader answers for `p`: its WSL distro, UNC_READER for any other
-   * network path (offLoop on Windows only), '' for a host drive.
+   * network path, a mapped network drive included (offLoop on Windows only),
+   * '' for a local drive.
    */
   private readerKey(p: string): string {
     const share = shareOf(p);
     if (share || !this.offLoop || process.platform !== 'win32') return share;
-    return /^[\\/]{2}[^\\/?.]/.test(p) ? UNC_READER : '';
+    if (/^[\\/]{2}[^\\/?.]/.test(p)) return UNC_READER;
+    // A drive letter mapped to a network share is a network path too. Until
+    // the mapped drives are known, every drive letter but the system drive's
+    // keeps its reader process, as before.
+    this.refreshNetworkDrives();
+    const drive = /^([A-Za-z]):/.exec(p)?.[1].toUpperCase();
+    if (!drive) return '';
+    if (this.networkDrives) return this.networkDrives.has(drive) ? UNC_READER : '';
+    return drive === systemDrive() ? '' : UNC_READER;
+  }
+
+  /** Reads the mapped network drives again once the last list is stale. */
+  private refreshNetworkDrives(): void {
+    if (this.networkDrivesReading || Date.now() - this.networkDrivesAt < NETWORK_DRIVES_TTL_MS) return;
+    this.networkDrivesReading = true;
+    this.listDrives().then(
+      (drives) => { this.networkDrives = new Set(drives.map((d) => d.toUpperCase())); },
+      () => { /* keep the last list (or none: drive letters keep a reader process) */ },
+    ).finally(() => {
+      this.networkDrivesAt = Date.now();
+      this.networkDrivesReading = false;
+    });
   }
 
   /** Through the share's own reader, so one wedged distro holds up only its panes. */
