@@ -137,6 +137,8 @@ function parseArgs(argv) {
     // so every measured pane runs the hidden-pane retention policy (PR-A).
     // Two runs (with/without) form the phase-3 A/B on the hiddenFlood scenario.
     hiddenRetention: false,
+    // Measurement branch (Rust review): wongtty engine leg + throughput leg.
+    wongtty: false, throughput: null, onlyThroughput: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -184,6 +186,13 @@ function parseArgs(argv) {
     }
     else if (a === '--skip-hidden-flood') out.skipHiddenFlood = true;
     else if (a === '--hidden-retention') out.hiddenRetention = true;
+    else if (a === '--wongtty') out.wongtty = true;
+    else if (a === '--only-throughput') out.onlyThroughput = true;
+    else if (a === '--throughput') {
+      // kind:MiB pairs, e.g. "log:32,redraw:32"
+      out.throughput = String(argv[++i] ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+        .map((x) => { const [kind, mib] = x.split(':'); return { kind, mib: Number(mib) || 16 }; });
+    }
     else if (a === '--skip-frame-budget') out.skipFrameBudget = true;
     else if (a === '--skip-ime') out.skipIme = true;
     else if (a === '--skip-webgl-recovery') out.skipWebglRecovery = true;
@@ -502,7 +511,7 @@ function makeInstance() {
   // scrollbackLines preference BEFORE any terminal mounts (see
   // buildScrollbackSeedSession for why this beats CDP store-injection). Only
   // when --scrollback-lines is supplied; otherwise the app boots untouched.
-  if (ARGS.scrollbackLines != null || ARGS.hiddenRetention) {
+  if (ARGS.scrollbackLines != null || ARGS.hiddenRetention || ARGS.wongtty) {
     fs.writeFileSync(
       path.join(userDataDir, 'session.json'),
       JSON.stringify(buildScrollbackSeedSession(ARGS.scrollbackLines)),
@@ -692,7 +701,7 @@ async function findRendererPage(browser) {
     for (const p of ctx.pages()) {
       try {
         if (!p.url().toLowerCase().startsWith(APP_URL_PREFIX)) continue;
-        if (await p.evaluate(() => !!document.querySelector('.xterm'))) return p;
+        if (await p.evaluate(() => !!document.querySelector('.xterm, [data-terminal-engine="wongtty"] canvas'))) return p;
       } catch { /* navigating */ }
     }
   }
@@ -1217,6 +1226,7 @@ function buildScrollbackSeedSession(lines) {
     // flag rides the same seed session (phase-3 A/B leg).
     ...(lines != null ? { scrollbackLines: lines } : {}),
     ...(ARGS.hiddenRetention ? { hiddenPaneRetentionEnabled: true } : {}),
+    ...(ARGS.wongtty ? { terminalWongtty: true } : {}),
     // Match the bench's regular-boot assumptions: skip onboarding / first-run
     // overlays that would otherwise steal the pane-focus click.
     onboardingCompleted: true,
@@ -1293,8 +1303,9 @@ async function openMainClient(inst) {
 // the client is already connected. Idempotent-ish: if the layout already has
 // >= n panes it returns immediately.
 async function spawnPanes(client, page, n) {
-  const paneCount = async () =>
-    page.evaluate(() => document.querySelectorAll('.xterm').length);
+  const paneCount = async () => (ARGS.wongtty
+    ? (await listPanePtyIds(client)).length
+    : page.evaluate(() => document.querySelectorAll('.xterm').length));
   let current = await paneCount();
   let dir = 0;
   // Guard the loop: each split adds exactly one leaf, but cap iterations so a
@@ -1346,6 +1357,164 @@ async function stopFlood(client, ptyIds) {
   for (const ptyId of ptyIds) {
     try { await client.call('input.sendKey', { ptyId, key: 'ctrl+c' }); } catch { /* best effort */ }
   }
+}
+
+
+// === Measurement branch only (Rust review): output throughput + CPU split ===
+//
+// One visible pane runs scripts/measure-tp-producer.cjs, which writes a fixed
+// amount of output as fast as the PTY accepts it and then an end marker. We
+// time send -> marker at the renderer (pty.onData) -> two frames later, take a
+// CPU-time delta of every process in the app tree by category, and a renderer
+// CPU profile (CDP Profiler) bucketed by script chunk.
+function snapshotProcessesCpu() {
+  return new Promise((resolve, reject) => {
+    const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,CreationDate,WorkingSetSize,PageFileUsage,KernelModeTime,UserModeTime | ConvertTo-Json -Compress';
+    execFile(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-Command', ps],
+      { maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+        if (err) return reject(err);
+        try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
+      });
+  });
+}
+async function cpuByCategory(inst) {
+  const procs = await snapshotProcessesCpu();
+  const roots = [inst.proc.pid];
+  const daemonPid = readDaemonPid(inst);
+  if (daemonPid) roots.push(daemonPid);
+  const { pids } = collectProcessTree(procs, roots);
+  const byPid = new Map(procs.map((p) => [p.ProcessId, p]));
+  const rows = new Map();
+  for (const pid of pids) {
+    const p = byPid.get(pid);
+    const cat = classifyProcess({ name: p.Name, commandLine: p.CommandLine }, { pid, mainPid: inst.proc.pid, daemonPid });
+    rows.set(pid, { cat, name: p.Name, cpuMs: ((Number(p.KernelModeTime) || 0) + (Number(p.UserModeTime) || 0)) / 1e4, ws: Number(p.WorkingSetSize) || 0 });
+  }
+  return rows;
+}
+function cpuDelta(before, after) {
+  const out = {};
+  for (const [pid, a] of after) {
+    const b = before.get(pid);
+    const d = a.cpuMs - (b ? b.cpuMs : 0);
+    const key = a.cat === 'other' ? `other:${a.name}` : a.cat;
+    out[key] = round((out[key] || 0) + d);
+  }
+  return out;
+}
+function summarizeProfile(profile) {
+  const nodes = new Map(profile.nodes.map((n) => [n.id, n]));
+  const self = new Map();
+  for (let i = 0; i < profile.samples.length; i++) {
+    const id = profile.samples[i];
+    self.set(id, (self.get(id) || 0) + (profile.timeDeltas[i] || 0));
+  }
+  const byCat = {}; const byFn = {};
+  const catOf = (cf) => {
+    const u = cf.url || '';
+    if (cf.functionName === '(idle)') return 'idle';
+    if (cf.functionName === '(garbage collector)') return 'gc';
+    if (cf.functionName === '(program)') return 'program(native/blink)';
+    if (u.startsWith('wasm://') || /wongtty/.test(u)) return 'wongtty(wasm/js)';
+    if (/vendor-xterm/.test(u)) return 'xterm.js';
+    if (/vendor-react|react/.test(u)) return 'react';
+    if (!u) return 'native/builtin';
+    return `app:${u.split('/').pop().replace(/-[A-Za-z0-9_]{6,}\.js$/, '.js')}`;
+  };
+  for (const [id, us] of self) {
+    const n = nodes.get(id); if (!n) continue;
+    const cat = catOf(n.callFrame);
+    byCat[cat] = (byCat[cat] || 0) + us / 1000;
+    const k = `${n.callFrame.functionName || '(anon)'} @ ${(n.callFrame.url || '').split('/').pop()}:${n.callFrame.lineNumber}`;
+    byFn[k] = (byFn[k] || 0) + us / 1000;
+  }
+  const r = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => [k, round(v)]));
+  return { byCategoryMs: r(byCat), topFunctionsMs: r(byFn) };
+}
+async function measureThroughput(inst, cases) {
+  const page = inst.page;
+  const client = await openMainClient(inst);
+  const out = {};
+  try {
+    const ptyIds = await listPanePtyIds(client);
+    const ptyId = ptyIds[0];
+    if (!ptyId) throw new Error('no pane ptyId');
+    const producer = path.join(REPO_ROOT, 'scripts', 'measure-tp-producer.cjs');
+    await page.evaluate(() => {
+      if (window.__wmuxTp) return;
+      const T = window.__wmuxTp = { ptyId: null, cur: null };
+      window.electronAPI.pty.onData((id, data) => {
+        const c = T.cur;
+        if (!c || id !== T.ptyId || c.tEnd !== null) return;
+        const now = performance.now();
+        if (c.tFirst === null) c.tFirst = now;
+        if (c.lastT !== null) c.maxGap = Math.max(c.maxGap, now - c.lastT);
+        c.lastT = now;
+        c.units += data.length; c.chunks++;
+        const sNow = c.tail + data;
+        const at = sNow.indexOf('__WMUX_' + 'TP_END__');
+        if (at !== -1) {
+          c.tEnd = now; c.endLine = sNow.slice(at, at + 60).split(/\r|\n/)[0];
+          requestAnimationFrame(() => requestAnimationFrame(() => { c.tPainted = performance.now(); }));
+        }
+        c.tail = sNow.slice(-64);
+      });
+    });
+    for (const { kind, mib } of cases) {
+      const label = `${kind}:${mib}MiB`;
+      await client.call('input.send', { ptyId, text: 'cls', submit: true, raw: true }).catch(() => {});
+      await sleep(1500);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.setSamplingInterval', { interval: 500 });
+      const before = await cpuByCategory(inst);
+      await page.evaluate((id) => {
+        const T = window.__wmuxTp; T.ptyId = id;
+        const c = T.cur = { tSend: performance.now(), tFirst: null, tEnd: null, tPainted: null, units: 0, chunks: 0, tail: '', lastT: null, maxGap: 0, raf: [], endLine: null };
+        let last = null;
+        const tick = (ts) => { if (last !== null) c.raf.push(ts - last); last = ts; if (c.tPainted === null) requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }, ptyId);
+      await cdp.send('Profiler.start');
+      const tWall = Date.now();
+      await client.call('input.send', { ptyId, text: `node "${producer}" ${mib} ${kind}`, submit: true, raw: true });
+      let c = null;
+      try {
+        c = await waitFor(`throughput ${label}`, async () => {
+          const v = await page.evaluate(() => window.__wmuxTp.cur);
+          return v && v.tPainted !== null ? v : null;
+        }, 240000, 250);
+      } catch (e) {
+        c = await page.evaluate(() => window.__wmuxTp.cur);
+        c.timedOut = true;
+      }
+      const wallMs = Date.now() - tWall;
+      const { profile } = await cdp.send('Profiler.stop');
+      await cdp.detach().catch(() => {});
+      await sleep(500);
+      const after = await cpuByCategory(inst);
+      const raf = [...c.raf].sort((a, b) => a - b);
+      const res = {
+        mib, kind, timedOut: !!c.timedOut,
+        sendToEndMs: c.tEnd != null ? round(c.tEnd - c.tSend) : null,
+        firstToEndMs: c.tEnd != null && c.tFirst != null ? round(c.tEnd - c.tFirst) : null,
+        sendToPaintedMs: c.tPainted != null ? round(c.tPainted - c.tSend) : null,
+        harnessWallMs: wallMs,
+        mibPerSec: c.tEnd != null && c.tFirst != null ? round(mib / ((c.tEnd - c.tFirst) / 1000)) : null,
+        rendererUnits: c.units, chunks: c.chunks, maxChunkGapMs: round(c.maxGap),
+        producerLine: c.endLine,
+        rafMs: { n: raf.length, p50: round(percentile(raf, 50)), p95: round(percentile(raf, 95)), max: round(raf[raf.length - 1]), over50: raf.filter((x) => x > 50).length },
+        cpuMsByCategory: cpuDelta(before, after),
+        rendererProfile: summarizeProfile(profile),
+      };
+      out[label] = res;
+      console.log(`[throughput ${label}] ${JSON.stringify({ ...res, rendererProfile: res.rendererProfile.byCategoryMs })}`);
+      await sleep(1000);
+    }
+  } finally {
+    client.close();
+  }
+  return out;
 }
 
 // === Scenario 2.1: N-pane concurrent-streaming frame budget ===
@@ -1804,6 +1973,8 @@ const RESULTS = {
       hiddenFloodAgents: ARGS.hiddenFloodAgents,
       // Phase 3 A/B leg identity: was hidden-pane retention seeded on?
       hiddenRetention: ARGS.hiddenRetention,
+      wongtty: ARGS.wongtty,
+      throughput: ARGS.throughput,
     },
   },
   scenarios: {},
@@ -2030,6 +2201,7 @@ process.on('exit', () => {
   }
 
   if (lastInst) await dismissOverlays(lastInst.page);
+  if (lastInst) RESULTS.meta.terminalEngineA1 = await lastInst.page.evaluate(() => document.documentElement.dataset.terminalEngine ?? null).catch(() => null);
 
   // ---------- ram: idle, 1 pane (before any typing/splitting) ----------
   if (!ARGS.skipRam) {
@@ -2076,8 +2248,10 @@ process.on('exit', () => {
     } finally {
       client.close(); // a mid-loop RPC failure must not leak the pipe socket
     }
-    await waitFor('8 panes mounted', async () =>
-      (await lastInst.page.evaluate(() => document.querySelectorAll('.xterm').length)) >= 8, 30000, 250);
+    if (!ARGS.wongtty) {
+      await waitFor('8 panes mounted', async () =>
+        (await lastInst.page.evaluate(() => document.querySelectorAll('.xterm').length)) >= 8, 30000, 250);
+    }
     await sleep(3000);
   }
 
@@ -2190,6 +2364,31 @@ process.on('exit', () => {
       console.error(`[hiddenFlood] scenario failed (continuing to write results): ${e.message}`);
     } finally {
       if (hf) { try { await shutdownInstance(hf); } catch { /* best effort */ } }
+    }
+  }
+
+  // ---------- throughput (measurement branch): dedicated instance ----------
+  if (ARGS.throughput && ARGS.throughput.length && !ARGS.keepApp) {
+    console.log('--- throughput: booting dedicated instance ---');
+    let tp = null;
+    try {
+      tp = await bootFreshInstance();
+      await dismissOverlays(tp.page);
+      await sleep(3000);
+      RESULTS.meta.terminalEngine = await tp.page.evaluate(() => document.documentElement.dataset.terminalEngine ?? null).catch(() => null);
+      RESULTS.scenarios.throughput = await measureThroughput(tp, ARGS.throughput);
+      // Per-pane slope beyond the A1 8-pane point: idle RAM at 16 panes.
+      try {
+        const c16 = await openMainClient(tp);
+        try { await spawnPanes(c16, tp.page, 16); } finally { c16.close(); }
+        await sleep(8000);
+        RESULTS.scenarios.ram16 = await measureRam(tp, 'ram panes16 (after throughput)');
+      } catch (e) { console.error(`[ram16] failed: ${e.message}`); }
+    } catch (e) {
+      console.error(`[throughput] scenario failed (continuing to write results): ${e.stack || e.message}`);
+      RESULTS.scenarios.throughputError = String(e.message || e);
+    } finally {
+      if (tp) { try { await shutdownInstance(tp); } catch { /* best effort */ } }
     }
   }
 

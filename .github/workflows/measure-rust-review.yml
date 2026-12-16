@@ -1,0 +1,101 @@
+name: Measure (Rust review)
+
+# Measurement branch only. Packages the app on windows-latest and runs the
+# perf bench (xterm.js and wongtty legs), an output-throughput leg with a CPU
+# split, and a bare-ConPTY control. Results are committed back to this branch
+# under measure-results/ (artifact downloads are not available to the reader).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/project-thread-afo4uw']
+    paths:
+      - '.github/workflows/measure-rust-review.yml'
+      - 'scripts/perf-bench.mjs'
+      - 'scripts/measure-*'
+
+concurrency:
+  group: measure-rust-review
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: Install dependencies
+        run: npm ci
+      - name: Build the terminal core
+        uses: ./.github/actions/terminal-core
+      - name: Package app (timed)
+        shell: pwsh
+        run: |
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          npm run package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force out/measure | Out-Null
+          "{`"packageSeconds`": $([math]::Round($sw.Elapsed.TotalSeconds))}" | Out-File out/measure/package-time.json -Encoding utf8
+      - name: Package size breakdown
+        shell: pwsh
+        run: |
+          $root = Resolve-Path out/wmux-win32-x64
+          $rows = @()
+          $total = (Get-ChildItem $root -Recurse -File | Measure-Object Length -Sum).Sum
+          foreach ($i in Get-ChildItem $root) {
+            $len = if ($i.PSIsContainer) { (Get-ChildItem $i.FullName -Recurse -File | Measure-Object Length -Sum).Sum } else { $i.Length }
+            $rows += [pscustomobject]@{ path = $i.Name; bytes = [int64]$len }
+          }
+          $res = Join-Path $root 'resources'
+          foreach ($i in Get-ChildItem $res) {
+            $len = if ($i.PSIsContainer) { (Get-ChildItem $i.FullName -Recurse -File | Measure-Object Length -Sum).Sum } else { $i.Length }
+            $rows += [pscustomobject]@{ path = "resources/$($i.Name)"; bytes = [int64]$len }
+          }
+          $unp = Join-Path $res 'app.asar.unpacked'
+          if (Test-Path $unp) {
+            foreach ($i in Get-ChildItem $unp -Recurse -Depth 2 -Directory) {
+              $len = (Get-ChildItem $i.FullName -Recurse -File | Measure-Object Length -Sum).Sum
+              if ($len -gt 2MB) { $rows += [pscustomobject]@{ path = "unpacked/" + $i.FullName.Substring($unp.Length + 1); bytes = [int64]$len } }
+            }
+          }
+          $big = Get-ChildItem $root -Recurse -File | Sort-Object Length -Descending | Select-Object -First 25 | ForEach-Object { [pscustomobject]@{ file = $_.FullName.Substring($root.Path.Length + 1); bytes = $_.Length } }
+          @{ totalBytes = $total; entries = $rows; largestFiles = $big } | ConvertTo-Json -Depth 5 | Out-File out/measure/package-size.json -Encoding utf8
+          Get-Content out/measure/package-size.json
+      - name: Bare ConPTY control
+        continue-on-error: true
+        shell: pwsh
+        run: node scripts/measure-conpty-control.mjs --json out/measure/control.json 2>&1 | Tee-Object -FilePath out/measure/control.log
+      - name: Bench (xterm.js, full + throughput)
+        continue-on-error: true
+        shell: pwsh
+        run: node scripts/perf-bench.mjs --mode ci --json out/measure/bench-xterm.json --throughput "log:32,redraw:32,plain:32" 2>&1 | Tee-Object -FilePath out/measure/bench-xterm.log
+      - name: Bench (wongtty, cold + ram + throughput)
+        continue-on-error: true
+        shell: pwsh
+        run: node scripts/perf-bench.mjs --mode ci --wongtty --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --json out/measure/bench-wongtty.json --throughput "log:32,redraw:32,plain:32" 2>&1 | Tee-Object -FilePath out/measure/bench-wongtty.log
+      - name: Commit results to the branch
+        if: always()
+        shell: pwsh
+        run: |
+          $dest = "measure-results/run-${{ github.run_id }}-${{ github.run_attempt }}"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item out/measure/* $dest -ErrorAction SilentlyContinue
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $dest
+          git commit -m "measure: results of run ${{ github.run_id }} [skip ci]"
+          for ($i = 0; $i -lt 4; $i++) {
+            git pull --rebase origin ${{ github.ref_name }}
+            git push origin HEAD:${{ github.ref_name }}
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds (5 * ($i + 1))
+          }
