@@ -1,0 +1,6844 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "tool": "perf-bench.mjs",
+    "mode": "ci",
+    "appVersion": "4.19.0",
+    "commit": "4b25d0e",
+    "startedAt": "2026-12-16T14:10:07.215Z",
+    "finishedAt": "2026-12-16T14:12:16.222Z",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "AMD EPYC 9V45 96-Core Processor                ",
+    "cpuCount": 4,
+    "totalMemBytes": 17174360064,
+    "osRelease": "10.0.26100",
+    "nodeVersion": "v22.23.5",
+    "config": {
+      "coldRuns": 3,
+      "inputSamples": 80,
+      "inputSamples8": 40,
+      "scrollbackLines": null,
+      "frameBudgetPanes": [
+        4,
+        8,
+        16
+      ],
+      "hiddenFloodAgents": [
+        4,
+        8
+      ],
+      "hiddenRetention": false,
+      "wongtty": true,
+      "throughput": [
+        {
+          "kind": "log",
+          "mib": 32
+        },
+        {
+          "kind": "redraw",
+          "mib": 32
+        },
+        {
+          "kind": "plain",
+          "mib": 32
+        }
+      ]
+    },
+    "terminalEngineA1": "wongtty",
+    "terminalEngine": "wongtty",
+    "webglRenderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "scenarios": {
+    "coldStart": {
+      "runs": [
+        {
+          "cdpReadyMs": 230,
+          "pipeReadyMs": 1197,
+          "rendererReadyMs": 1530,
+          "firstPtyDataMs": 1593,
+          "fcpMs": 953.8,
+          "marks": {
+            "js-start": 193,
+            "imports-done": 220,
+            "lock-acquired": 231,
+            "construction-start": 231,
+            "pre-pipe-server-ctor": 232,
+            "pipe-server-ctor-done": 294,
+            "module-eval-end": 340,
+            "ready-fired": 367,
+            "plugins-loaded": 395,
+            "window-created": 472,
+            "daemon-bootstrap-start": 498,
+            "daemon-ensure-start": 499,
+            "daemon-liveness-checked": 499,
+            "renderer-load-triggered": 508,
+            "daemon-spawn-start": 514,
+            "daemon-spawned": 526,
+            "daemon-pipe-file-seen": 1111,
+            "daemon-first-ping-ok": 1116,
+            "daemon-bootstrap-end": 1170,
+            "mcp-register-start": 1171,
+            "mcp-register-end": 1173,
+            "ready-end": 1181
+          },
+          "daemonBoot": {
+            "jsStartMs": 796,
+            "marks": {
+              "main-start": 807,
+              "lock-acquired": 812,
+              "bootid-done": 844,
+              "config-loaded": 847,
+              "recovery-done": 1009,
+              "pre-pipe-start": 1032,
+              "pipe-listening": 1102,
+              "pipe-file-written": 1103,
+              "ready": 1103
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 205,
+          "pipeReadyMs": 1188,
+          "rendererReadyMs": 1489,
+          "firstPtyDataMs": 1549,
+          "fcpMs": 945.9,
+          "marks": {
+            "js-start": 173,
+            "imports-done": 198,
+            "lock-acquired": 207,
+            "construction-start": 207,
+            "pre-pipe-server-ctor": 207,
+            "pipe-server-ctor-done": 262,
+            "module-eval-end": 303,
+            "ready-fired": 326,
+            "plugins-loaded": 356,
+            "window-created": 403,
+            "daemon-bootstrap-start": 439,
+            "daemon-ensure-start": 440,
+            "daemon-liveness-checked": 440,
+            "renderer-load-triggered": 449,
+            "daemon-spawn-start": 455,
+            "daemon-spawned": 468,
+            "daemon-pipe-file-seen": 1100,
+            "daemon-first-ping-ok": 1112,
+            "daemon-bootstrap-end": 1164,
+            "mcp-register-start": 1165,
+            "mcp-register-end": 1167,
+            "ready-end": 1172
+          },
+          "daemonBoot": {
+            "jsStartMs": 698,
+            "marks": {
+              "main-start": 717,
+              "lock-acquired": 723,
+              "bootid-done": 768,
+              "config-loaded": 771,
+              "recovery-done": 1015,
+              "pre-pipe-start": 1032,
+              "pipe-listening": 1099,
+              "pipe-file-written": 1099,
+              "ready": 1100
+            }
+          }
+        },
+        {
+          "cdpReadyMs": 216,
+          "pipeReadyMs": 1209,
+          "rendererReadyMs": 1498,
+          "firstPtyDataMs": 1555,
+          "fcpMs": 952.7,
+          "marks": {
+            "js-start": 181,
+            "imports-done": 207,
+            "lock-acquired": 218,
+            "construction-start": 218,
+            "pre-pipe-server-ctor": 218,
+            "pipe-server-ctor-done": 275,
+            "module-eval-end": 317,
+            "ready-fired": 342,
+            "plugins-loaded": 368,
+            "window-created": 414,
+            "daemon-bootstrap-start": 453,
+            "daemon-ensure-start": 454,
+            "daemon-liveness-checked": 455,
+            "renderer-load-triggered": 463,
+            "daemon-spawn-start": 470,
+            "daemon-spawned": 484,
+            "daemon-pipe-file-seen": 1115,
+            "daemon-first-ping-ok": 1118,
+            "daemon-bootstrap-end": 1168,
+            "mcp-register-start": 1169,
+            "mcp-register-end": 1171,
+            "ready-end": 1176
+          },
+          "daemonBoot": {
+            "jsStartMs": 712,
+            "marks": {
+              "main-start": 726,
+              "lock-acquired": 756,
+              "bootid-done": 786,
+              "config-loaded": 789,
+              "recovery-done": 1023,
+              "pre-pipe-start": 1038,
+              "pipe-listening": 1102,
+              "pipe-file-written": 1102,
+              "ready": 1103
+            }
+          }
+        }
+      ],
+      "median": {
+        "cdpReadyMs": 216,
+        "pipeReadyMs": 1197,
+        "rendererReadyMs": 1498,
+        "firstPtyDataMs": 1555,
+        "fcpMs": 952.7
+      },
+      "best": {
+        "cdpReadyMs": 205,
+        "pipeReadyMs": 1188,
+        "rendererReadyMs": 1489,
+        "firstPtyDataMs": 1549,
+        "fcpMs": 945.9
+      },
+      "medianRunCounts": {
+        "cdpReadyMs": 3,
+        "pipeReadyMs": 3,
+        "rendererReadyMs": 3,
+        "firstPtyDataMs": 3,
+        "fcpMs": 3
+      },
+      "medianMarks": {
+        "js-start": 181,
+        "imports-done": 207,
+        "lock-acquired": 218,
+        "construction-start": 218,
+        "pre-pipe-server-ctor": 218,
+        "pipe-server-ctor-done": 275,
+        "module-eval-end": 317,
+        "ready-fired": 342,
+        "plugins-loaded": 368,
+        "window-created": 414,
+        "daemon-bootstrap-start": 453,
+        "daemon-ensure-start": 454,
+        "daemon-liveness-checked": 455,
+        "renderer-load-triggered": 463,
+        "daemon-spawn-start": 470,
+        "daemon-spawned": 484,
+        "daemon-pipe-file-seen": 1111,
+        "daemon-first-ping-ok": 1116,
+        "daemon-bootstrap-end": 1168,
+        "mcp-register-start": 1169,
+        "mcp-register-end": 1171,
+        "ready-end": 1176
+      },
+      "medianDaemonMarks": {
+        "main-start": 726,
+        "lock-acquired": 756,
+        "bootid-done": 786,
+        "config-loaded": 789,
+        "recovery-done": 1015,
+        "pre-pipe-start": 1032,
+        "pipe-listening": 1102,
+        "pipe-file-written": 1102,
+        "ready": 1103
+      }
+    },
+    "ram": {
+      "idle1Pane": {
+        "workingSetBytes": 825462784,
+        "commitBytes": 483975168,
+        "processCount": 8,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 266498048,
+            "commitBytes": 187514880,
+            "processCount": 2
+          },
+          "renderer": {
+            "workingSetBytes": 180813824,
+            "commitBytes": 101023744,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 96112640,
+            "commitBytes": 28930048,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 51908608,
+            "commitBytes": 12333056,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 114151424,
+            "commitBytes": 107413504,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 11362304,
+            "commitBytes": 2416640,
+            "processCount": 1
+          },
+          "other": {
+            "workingSetBytes": 104615936,
+            "commitBytes": 44343296,
+            "processCount": 1
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 1336,
+              "name": "pwsh.exe",
+              "workingSetBytes": 104615936
+            }
+          ]
+        },
+        "appMetricsRaw": 495071232,
+        "members": [
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "",
+            "mb": 159
+          },
+          {
+            "cat": "daemon",
+            "name": "wmux.exe",
+            "args": "--max-semi-space-size index.js",
+            "mb": 109
+          },
+          {
+            "cat": "gpu",
+            "name": "wmux.exe",
+            "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+            "mb": 92
+          },
+          {
+            "cat": "utility",
+            "name": "wmux.exe",
+            "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+            "mb": 50
+          },
+          {
+            "cat": "renderer",
+            "name": "wmux.exe",
+            "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+            "mb": 172
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 91 --height 37 --signal 0x3d4 --server",
+            "mb": 11
+          },
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "-e 'use strict'; const fs = require('fs'); const",
+            "mb": 96
+          }
+        ]
+      },
+      "panes8": {
+        "workingSetBytes": 1699540992,
+        "commitBytes": 868175872,
+        "processCount": 22,
+        "breakdown": {
+          "main": {
+            "workingSetBytes": 266465280,
+            "commitBytes": 191905792,
+            "processCount": 2
+          },
+          "renderer": {
+            "workingSetBytes": 237031424,
+            "commitBytes": 151121920,
+            "processCount": 1
+          },
+          "gpu": {
+            "workingSetBytes": 98336768,
+            "commitBytes": 30056448,
+            "processCount": 1
+          },
+          "utility": {
+            "workingSetBytes": 50343936,
+            "commitBytes": 12333056,
+            "processCount": 1
+          },
+          "daemon": {
+            "workingSetBytes": 116535296,
+            "commitBytes": 110006272,
+            "processCount": 1
+          },
+          "conhost": {
+            "workingSetBytes": 90808320,
+            "commitBytes": 19173376,
+            "processCount": 8
+          },
+          "other": {
+            "workingSetBytes": 840019968,
+            "commitBytes": 353579008,
+            "processCount": 8
+          },
+          "commandLineNullCount": 0
+        },
+        "treeGuard": {
+          "rejectedEdgeCount": 0,
+          "rejectedEdges": [],
+          "unresolvedRoots": [],
+          "daemonRootRejected": false,
+          "otherTop": [
+            {
+              "pid": 8020,
+              "name": "pwsh.exe",
+              "workingSetBytes": 106831872
+            },
+            {
+              "pid": 7892,
+              "name": "pwsh.exe",
+              "workingSetBytes": 105152512
+            },
+            {
+              "pid": 8076,
+              "name": "pwsh.exe",
+              "workingSetBytes": 104955904
+            },
+            {
+              "pid": 8508,
+              "name": "pwsh.exe",
+              "workingSetBytes": 104939520
+            },
+            {
+              "pid": 9256,
+              "name": "pwsh.exe",
+              "workingSetBytes": 104738816
+            }
+          ]
+        },
+        "appMetricsRaw": 555425792,
+        "members": [
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "",
+            "mb": 162
+          },
+          {
+            "cat": "daemon",
+            "name": "wmux.exe",
+            "args": "--max-semi-space-size index.js",
+            "mb": 111
+          },
+          {
+            "cat": "gpu",
+            "name": "wmux.exe",
+            "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+            "mb": 94
+          },
+          {
+            "cat": "utility",
+            "name": "wmux.exe",
+            "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+            "mb": 48
+          },
+          {
+            "cat": "renderer",
+            "name": "wmux.exe",
+            "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+            "mb": 226
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 91 --height 37 --signal 0x3d4 --server",
+            "mb": 11
+          },
+          {
+            "cat": "main",
+            "name": "wmux.exe",
+            "args": "-e 'use strict'; const fs = require('fs'); const",
+            "mb": 92
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4ac --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x4c8 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x504 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x570 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x5d8 --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x63c --server",
+            "mb": 11
+          },
+          {
+            "cat": "conhost",
+            "name": "OpenConsole.exe",
+            "args": "--headless --width 80 --height 24 --signal 0x694 --server",
+            "mb": 11
+          }
+        ]
+      },
+      "webglOccupancy8": {
+        "method": "dom-canvas-approximation",
+        "xtermScreens": 8,
+        "webglCanvases": 10,
+        "liveWebglContexts": 0,
+        "note": "DOM proxy for webglContextPool.grantedCount(); pool is not exposed on window (no product debug hook added per PR D). May diverge during the 10s deferred-dispose window."
+      }
+    },
+    "throughput": {
+      "log:32MiB#1": {
+        "mib": 32,
+        "kind": "log",
+        "timedOut": false,
+        "sendToEndMs": 1563.1,
+        "firstToEndMs": 1405.2,
+        "sendToPaintedMs": 1601.8,
+        "harnessWallMs": 1597,
+        "mibPerSec": 22.773,
+        "rendererUnits": 29336781,
+        "chunks": 122,
+        "maxChunkGapMs": 51.3,
+        "producerLine": "__WMUX_TP_END__ 33571164 1244.4",
+        "replays": 0,
+        "timeline": [
+          [
+            158,
+            6,
+            0
+          ],
+          [
+            170,
+            42,
+            0
+          ],
+          [
+            186,
+            1402,
+            0
+          ],
+          [
+            189,
+            164,
+            0
+          ],
+          [
+            209,
+            18,
+            0
+          ],
+          [
+            260,
+            8192,
+            0
+          ],
+          [
+            303,
+            231554,
+            0
+          ],
+          [
+            308,
+            397088,
+            0
+          ],
+          [
+            310,
+            57276,
+            0
+          ],
+          [
+            310,
+            157894,
+            0
+          ],
+          [
+            317,
+            214928,
+            0
+          ],
+          [
+            338,
+            57262,
+            0
+          ],
+          [
+            343,
+            157908,
+            0
+          ],
+          [
+            365,
+            57276,
+            0
+          ],
+          [
+            367,
+            157894,
+            0
+          ],
+          [
+            379,
+            214928,
+            0
+          ],
+          [
+            399,
+            430340,
+            0
+          ],
+          [
+            404,
+            214928,
+            0
+          ],
+          [
+            409,
+            215170,
+            0
+          ],
+          [
+            430,
+            215170,
+            0
+          ],
+          [
+            435,
+            214928,
+            0
+          ],
+          [
+            442,
+            430340,
+            0
+          ],
+          [
+            461,
+            57276,
+            0
+          ],
+          [
+            466,
+            157652,
+            0
+          ],
+          [
+            470,
+            215170,
+            0
+          ],
+          [
+            492,
+            430098,
+            0
+          ],
+          [
+            498,
+            215170,
+            0
+          ],
+          [
+            522,
+            364078,
+            0
+          ],
+          [
+            543,
+            206736,
+            0
+          ],
+          [
+            561,
+            215170,
+            0
+          ],
+          [
+            564,
+            405280,
+            0
+          ],
+          [
+            593,
+            57276,
+            0
+          ],
+          [
+            596,
+            348004,
+            0
+          ],
+          [
+            627,
+            57262,
+            0
+          ],
+          [
+            629,
+            373078,
+            0
+          ],
+          [
+            630,
+            57276,
+            0
+          ],
+          [
+            656,
+            157652,
+            0
+          ],
+          [
+            657,
+            215170,
+            0
+          ],
+          [
+            658,
+            215170,
+            0
+          ],
+          [
+            659,
+            157100,
+            0
+          ],
+          [
+            665,
+            215170,
+            0
+          ],
+          [
+            666,
+            107464,
+            0
+          ],
+          [
+            667,
+            132524,
+            0
+          ],
+          [
+            707,
+            198302,
+            0
+          ],
+          [
+            725,
+            157342,
+            0
+          ],
+          [
+            726,
+            214928,
+            0
+          ],
+          [
+            728,
+            215170,
+            0
+          ],
+          [
+            730,
+            215170,
+            0
+          ],
+          [
+            760,
+            214928,
+            0
+          ],
+          [
+            762,
+            215170,
+            0
+          ],
+          [
+            793,
+            430098,
+            0
+          ],
+          [
+            794,
+            57262,
+            0
+          ],
+          [
+            796,
+            373078,
+            0
+          ],
+          [
+            819,
+            57276,
+            0
+          ],
+          [
+            820,
+            232106,
+            0
+          ],
+          [
+            821,
+            57262,
+            0
+          ],
+          [
+            822,
+            141524,
+            0
+          ],
+          [
+            842,
+            239746,
+            0
+          ],
+          [
+            844,
+            206736,
+            0
+          ],
+          [
+            862,
+            256614,
+            0
+          ],
+          [
+            863,
+            206736,
+            0
+          ],
+          [
+            894,
+            380704,
+            0
+          ],
+          [
+            895,
+            57248,
+            0
+          ],
+          [
+            933,
+            372850,
+            0
+          ],
+          [
+            935,
+            430098,
+            0
+          ],
+          [
+            938,
+            215170,
+            0
+          ],
+          [
+            958,
+            57276,
+            0
+          ],
+          [
+            960,
+            372822,
+            0
+          ],
+          [
+            961,
+            57276,
+            0
+          ],
+          [
+            963,
+            372822,
+            0
+          ],
+          [
+            982,
+            57262,
+            0
+          ],
+          [
+            985,
+            373078,
+            0
+          ],
+          [
+            1001,
+            214928,
+            0
+          ],
+          [
+            1002,
+            57262,
+            0
+          ],
+          [
+            1004,
+            588006,
+            0
+          ],
+          [
+            1033,
+            57262,
+            0
+          ],
+          [
+            1034,
+            157908,
+            0
+          ],
+          [
+            1067,
+            430098,
+            0
+          ],
+          [
+            1070,
+            430340,
+            0
+          ],
+          [
+            1071,
+            57276,
+            0
+          ],
+          [
+            1100,
+            157652,
+            0
+          ],
+          [
+            1103,
+            430340,
+            0
+          ],
+          [
+            1104,
+            57276,
+            0
+          ],
+          [
+            1105,
+            157652,
+            0
+          ],
+          [
+            1135,
+            430340,
+            0
+          ],
+          [
+            1137,
+            430098,
+            0
+          ],
+          [
+            1138,
+            57276,
+            0
+          ],
+          [
+            1167,
+            372822,
+            0
+          ],
+          [
+            1170,
+            430340,
+            0
+          ],
+          [
+            1171,
+            57276,
+            0
+          ],
+          [
+            1200,
+            372822,
+            0
+          ],
+          [
+            1202,
+            430098,
+            0
+          ],
+          [
+            1206,
+            430340,
+            0
+          ],
+          [
+            1236,
+            430098,
+            0
+          ],
+          [
+            1238,
+            215170,
+            0
+          ],
+          [
+            1270,
+            214928,
+            0
+          ],
+          [
+            1273,
+            430340,
+            0
+          ],
+          [
+            1275,
+            430098,
+            0
+          ],
+          [
+            1305,
+            430098,
+            0
+          ],
+          [
+            1306,
+            215170,
+            0
+          ],
+          [
+            1307,
+            215170,
+            0
+          ],
+          [
+            1337,
+            430098,
+            0
+          ],
+          [
+            1340,
+            430098,
+            0
+          ],
+          [
+            1370,
+            430340,
+            0
+          ],
+          [
+            1373,
+            430098,
+            0
+          ],
+          [
+            1374,
+            215170,
+            0
+          ],
+          [
+            1403,
+            430098,
+            0
+          ],
+          [
+            1404,
+            215170,
+            0
+          ],
+          [
+            1408,
+            430098,
+            0
+          ],
+          [
+            1437,
+            430098,
+            0
+          ],
+          [
+            1441,
+            430340,
+            0
+          ],
+          [
+            1442,
+            57276,
+            0
+          ],
+          [
+            1470,
+            372822,
+            0
+          ],
+          [
+            1473,
+            430098,
+            0
+          ],
+          [
+            1473,
+            57262,
+            0
+          ],
+          [
+            1505,
+            373078,
+            0
+          ],
+          [
+            1507,
+            430098,
+            0
+          ],
+          [
+            1533,
+            57276,
+            0
+          ],
+          [
+            1535,
+            587992,
+            0
+          ],
+          [
+            1537,
+            215170,
+            0
+          ],
+          [
+            1563,
+            214928,
+            0
+          ],
+          [
+            1563,
+            50151,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 62,
+          "p50": 15.7,
+          "p95": 46.9,
+          "max": 140.5,
+          "over50": 1
+        },
+        "cpuMsByCategory": {
+          "main": 328.125,
+          "daemon": 1000,
+          "gpu": 1015.625,
+          "utility": 0,
+          "renderer": 1515.625,
+          "conhost": 343.75,
+          "other:pwsh.exe": 468.75
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "native/builtin": 695.611,
+            "wongtty(wasm/js)": 437.618,
+            "program(native/blink)": 314.009,
+            "idle": 158.182,
+            "app:main_window.js": 132.553,
+            "gc": 9.409,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 0.93,
+            "app:ui.js": 0.694
+          },
+          "topFunctionsMs": {
+            "drawImage @ :-1:-1|0": 548.42,
+            "(program) @ :-1:-1|0": 314.009,
+            "(idle) @ :-1:-1|0": 158.182,
+            "wasm-function[195] @ 0015b91e:0:148938|13": 128.488,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 87.961,
+            "encodeInto @ :-1:-1|0": 55.48,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 46.547,
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 44.213,
+            "wasm-function[87] @ 0015b91e:0:50075|13": 29.754,
+            "wasm-function[119] @ 0015b91e:0:84332|13": 28.812,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 19.003,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 18.945,
+            "yPe @ main_window-BNR5ELoQ.js:21:34897|8": 18.606,
+            "wasm-function[85] @ 0015b91e:0:48763|13": 15.298,
+            "RegExp: \\x1b(?:\\[(?:[>=<]|\\?[\\d;]*9001)|\\]133;A) @ :-1:-1|0": 13.453,
+            "fillText @ :-1:-1|0": 13.442,
+            "wasm-function[155] @ 0015b91e:0:120708|13": 11.927,
+            "RegExp: \\x1b\\[\\?25([hl]) @ :-1:-1|0": 9.568,
+            "(anon) @ :3:36|37": 9.541,
+            "(garbage collector) @ :-1:-1|0": 9.409,
+            "wasm-function[459] @ 00302766:0:54104|14": 8.801,
+            "wasm-function[115] @ 0015b91e:0:68769|13": 7.102,
+            "js-to-wasm:iii: @ 00302766:0:715198|14": 6.874,
+            "decode @ :-1:-1|0": 6.692,
+            "wasm-function[147] @ 0015b91e:0:114580|13": 6.288
+          }
+        },
+        "appFunctionSource": {
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is",
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if"
+        }
+      },
+      "redraw:32MiB#1": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 1933.2,
+        "firstToEndMs": 1878.4,
+        "sendToPaintedMs": 1972.2,
+        "harnessWallMs": 2153,
+        "mibPerSec": 17.036,
+        "rendererUnits": 23485313,
+        "chunks": 85,
+        "maxChunkGapMs": 71.8,
+        "producerLine": "__WMUX_TP_END__ 33579296 966.3",
+        "replays": 0,
+        "timeline": [
+          [
+            55,
+            6,
+            0
+          ],
+          [
+            67,
+            118,
+            0
+          ],
+          [
+            73,
+            1327,
+            0
+          ],
+          [
+            88,
+            528,
+            0
+          ],
+          [
+            135,
+            8192,
+            0
+          ],
+          [
+            145,
+            334944,
+            0
+          ],
+          [
+            158,
+            177888,
+            0
+          ],
+          [
+            172,
+            45834,
+            0
+          ],
+          [
+            179,
+            241478,
+            0
+          ],
+          [
+            191,
+            353552,
+            0
+          ],
+          [
+            201,
+            353552,
+            0
+          ],
+          [
+            214,
+            353552,
+            0
+          ],
+          [
+            236,
+            175664,
+            0
+          ],
+          [
+            248,
+            353552,
+            0
+          ],
+          [
+            269,
+            353552,
+            0
+          ],
+          [
+            287,
+            45836,
+            0
+          ],
+          [
+            304,
+            307716,
+            0
+          ],
+          [
+            316,
+            45836,
+            0
+          ],
+          [
+            331,
+            132052,
+            0
+          ],
+          [
+            339,
+            45836,
+            0
+          ],
+          [
+            349,
+            289108,
+            0
+          ],
+          [
+            360,
+            175664,
+            0
+          ],
+          [
+            372,
+            345360,
+            0
+          ],
+          [
+            387,
+            45836,
+            0
+          ],
+          [
+            406,
+            307716,
+            0
+          ],
+          [
+            415,
+            45836,
+            0
+          ],
+          [
+            429,
+            307716,
+            0
+          ],
+          [
+            443,
+            353552,
+            0
+          ],
+          [
+            461,
+            353552,
+            0
+          ],
+          [
+            474,
+            45836,
+            0
+          ],
+          [
+            487,
+            307716,
+            0
+          ],
+          [
+            503,
+            353552,
+            0
+          ],
+          [
+            518,
+            353552,
+            0
+          ],
+          [
+            528,
+            45836,
+            0
+          ],
+          [
+            548,
+            307716,
+            0
+          ],
+          [
+            568,
+            353552,
+            0
+          ],
+          [
+            601,
+            353552,
+            0
+          ],
+          [
+            617,
+            353552,
+            0
+          ],
+          [
+            641,
+            353552,
+            0
+          ],
+          [
+            659,
+            353552,
+            0
+          ],
+          [
+            677,
+            353552,
+            0
+          ],
+          [
+            698,
+            353552,
+            0
+          ],
+          [
+            715,
+            45836,
+            0
+          ],
+          [
+            733,
+            129828,
+            0
+          ],
+          [
+            761,
+            353552,
+            0
+          ],
+          [
+            784,
+            353552,
+            0
+          ],
+          [
+            805,
+            353552,
+            0
+          ],
+          [
+            827,
+            353552,
+            0
+          ],
+          [
+            854,
+            353552,
+            0
+          ],
+          [
+            882,
+            353552,
+            0
+          ],
+          [
+            931,
+            353552,
+            0
+          ],
+          [
+            956,
+            353552,
+            0
+          ],
+          [
+            984,
+            353552,
+            0
+          ],
+          [
+            1013,
+            353552,
+            0
+          ],
+          [
+            1041,
+            353552,
+            0
+          ],
+          [
+            1069,
+            353552,
+            0
+          ],
+          [
+            1100,
+            353552,
+            0
+          ],
+          [
+            1124,
+            353552,
+            0
+          ],
+          [
+            1145,
+            177888,
+            0
+          ],
+          [
+            1170,
+            353552,
+            0
+          ],
+          [
+            1214,
+            353552,
+            0
+          ],
+          [
+            1238,
+            353552,
+            0
+          ],
+          [
+            1264,
+            529216,
+            0
+          ],
+          [
+            1288,
+            353552,
+            0
+          ],
+          [
+            1312,
+            45836,
+            0
+          ],
+          [
+            1336,
+            307716,
+            0
+          ],
+          [
+            1362,
+            353552,
+            0
+          ],
+          [
+            1386,
+            353552,
+            0
+          ],
+          [
+            1411,
+            353552,
+            0
+          ],
+          [
+            1436,
+            353552,
+            0
+          ],
+          [
+            1466,
+            353552,
+            0
+          ],
+          [
+            1519,
+            353552,
+            0
+          ],
+          [
+            1546,
+            353552,
+            0
+          ],
+          [
+            1573,
+            353552,
+            0
+          ],
+          [
+            1600,
+            177888,
+            0
+          ],
+          [
+            1629,
+            353552,
+            0
+          ],
+          [
+            1658,
+            353552,
+            0
+          ],
+          [
+            1693,
+            353552,
+            0
+          ],
+          [
+            1723,
+            353552,
+            0
+          ],
+          [
+            1754,
+            353552,
+            0
+          ],
+          [
+            1789,
+            353552,
+            0
+          ],
+          [
+            1825,
+            353552,
+            0
+          ],
+          [
+            1897,
+            353552,
+            0
+          ],
+          [
+            1930,
+            353552,
+            0
+          ],
+          [
+            1933,
+            252358,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 37,
+          "p50": 15.7,
+          "p95": 125,
+          "max": 125.1,
+          "over50": 14
+        },
+        "cpuMsByCategory": {
+          "main": 312.5,
+          "daemon": 953.125,
+          "gpu": 62.5,
+          "utility": 0,
+          "renderer": 2890.625,
+          "conhost": 359.375,
+          "other:pwsh.exe": 281.25
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "app:main_window.js": 1416.164,
+            "wongtty(wasm/js)": 273.233,
+            "gc": 166.577,
+            "program(native/blink)": 150.088,
+            "native/builtin": 105.568,
+            "idle": 93.496,
+            "app:ui.js": 1.97,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 0.996,
+            "app:event_emitter_dispatch": 0.856
+          },
+          "topFunctionsMs": {
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 1193.768,
+            "(garbage collector) @ :-1:-1|0": 166.577,
+            "(program) @ :-1:-1|0": 150.088,
+            "yA @ main_window-BNR5ELoQ.js:21:29186|8": 134.278,
+            "(idle) @ :-1:-1|0": 93.496,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 66.091,
+            "#C @ wongtty-BcrkZhyn.js:0:5235|12": 34.61,
+            "drawImage @ :-1:-1|0": 30.832,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 30.439,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 28.561,
+            "wasm-function[119] @ 0015b91e:0:84332|13": 23.307,
+            "encodeInto @ :-1:-1|0": 21.484,
+            "y2 @ main_window-BNR5ELoQ.js:21:29953|8": 18.493,
+            "decode @ :-1:-1|0": 17.889,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 12.898,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 12.12,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 10.765,
+            "wasm-to-js @ :0:0|-1": 10.348,
+            "wasm-function[351] @ 0015b91e:0:269133|13": 9.4,
+            "wasm-function[115] @ 0015b91e:0:68769|13": 8.887,
+            "(anon) @ wongtty-BcrkZhyn.js:0:65527|12": 7.508,
+            "(anon) @ :3:36|37": 5.788,
+            "clearTimeout @ :-1:-1|0": 5.674,
+            "c @ wongtty-BcrkZhyn.js:0:80350|12": 5.334,
+            "pendingHook @ wongtty-BcrkZhyn.js:0:4715|12": 4.949
+          }
+        },
+        "appFunctionSource": {
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yA @ main_window-BNR5ELoQ.js:21:29186|8": "(e,t){switch(e){case 0:return t===Dm?1:0;case 1:return t===91?3:t===93||t===80||t===88||t===94||t===95?4:t>=32&&t<=47?2:0;case 2:return t>=32&&t<=47?2:t===Dm?1:0;case 3:return t>=48&&t<=63||t>=32&&t<=47?3:t>=64&&t<=126?0:t===Dm?1:t===24||t===26?0:3;case 4:return t===7?0:t===Dm?5:t===24||t===26?0:4;case 5:return t===92?0:yA(1,t)}}const qj=/[\\x07\\x1b\\x18\\x1a]/g;function x9(e,t){let n=-1,s=0;for(;s<t",
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is"
+        }
+      },
+      "plain:32MiB#1": {
+        "mib": 32,
+        "kind": "plain",
+        "timedOut": false,
+        "sendToEndMs": 1019.4,
+        "firstToEndMs": 969.7,
+        "sendToPaintedMs": 1028.3,
+        "harnessWallMs": 1002,
+        "mibPerSec": 33,
+        "rendererUnits": 33568221,
+        "chunks": 85,
+        "maxChunkGapMs": 51.1,
+        "producerLine": "__WMUX_TP_END__ 33566208 864.3",
+        "replays": 0,
+        "timeline": [
+          [
+            50,
+            6,
+            0
+          ],
+          [
+            59,
+            127,
+            0
+          ],
+          [
+            72,
+            1658,
+            0
+          ],
+          [
+            85,
+            166,
+            0
+          ],
+          [
+            90,
+            18,
+            0
+          ],
+          [
+            141,
+            8192,
+            0
+          ],
+          [
+            150,
+            327680,
+            0
+          ],
+          [
+            171,
+            314880,
+            0
+          ],
+          [
+            175,
+            65536,
+            0
+          ],
+          [
+            202,
+            522240,
+            0
+          ],
+          [
+            206,
+            499200,
+            0
+          ],
+          [
+            209,
+            503808,
+            0
+          ],
+          [
+            234,
+            755712,
+            0
+          ],
+          [
+            237,
+            503808,
+            0
+          ],
+          [
+            251,
+            503808,
+            0
+          ],
+          [
+            269,
+            755712,
+            0
+          ],
+          [
+            272,
+            251904,
+            0
+          ],
+          [
+            298,
+            65536,
+            0
+          ],
+          [
+            308,
+            396288,
+            0
+          ],
+          [
+            327,
+            440832,
+            0
+          ],
+          [
+            330,
+            474624,
+            0
+          ],
+          [
+            340,
+            595968,
+            0
+          ],
+          [
+            370,
+            453632,
+            0
+          ],
+          [
+            372,
+            293888,
+            0
+          ],
+          [
+            373,
+            411648,
+            0
+          ],
+          [
+            392,
+            79360,
+            0
+          ],
+          [
+            393,
+            109568,
+            0
+          ],
+          [
+            396,
+            92160,
+            0
+          ],
+          [
+            420,
+            344064,
+            0
+          ],
+          [
+            422,
+            319488,
+            0
+          ],
+          [
+            424,
+            218112,
+            0
+          ],
+          [
+            432,
+            411648,
+            0
+          ],
+          [
+            452,
+            428032,
+            0
+          ],
+          [
+            457,
+            327680,
+            0
+          ],
+          [
+            467,
+            583168,
+            0
+          ],
+          [
+            498,
+            419840,
+            0
+          ],
+          [
+            517,
+            432640,
+            0
+          ],
+          [
+            520,
+            348672,
+            0
+          ],
+          [
+            521,
+            142336,
+            0
+          ],
+          [
+            523,
+            188928,
+            0
+          ],
+          [
+            546,
+            46592,
+            0
+          ],
+          [
+            547,
+            65536,
+            0
+          ],
+          [
+            550,
+            110592,
+            0
+          ],
+          [
+            560,
+            411648,
+            0
+          ],
+          [
+            580,
+            491008,
+            0
+          ],
+          [
+            582,
+            209920,
+            0
+          ],
+          [
+            590,
+            428032,
+            0
+          ],
+          [
+            608,
+            453632,
+            0
+          ],
+          [
+            612,
+            449024,
+            0
+          ],
+          [
+            627,
+            369664,
+            0
+          ],
+          [
+            645,
+            386048,
+            0
+          ],
+          [
+            650,
+            600576,
+            0
+          ],
+          [
+            671,
+            503808,
+            0
+          ],
+          [
+            673,
+            755712,
+            0
+          ],
+          [
+            703,
+            721920,
+            0
+          ],
+          [
+            719,
+            503808,
+            0
+          ],
+          [
+            735,
+            503808,
+            0
+          ],
+          [
+            739,
+            755712,
+            0
+          ],
+          [
+            741,
+            503808,
+            0
+          ],
+          [
+            748,
+            705536,
+            0
+          ],
+          [
+            781,
+            503808,
+            0
+          ],
+          [
+            800,
+            503808,
+            0
+          ],
+          [
+            801,
+            503808,
+            0
+          ],
+          [
+            804,
+            503808,
+            0
+          ],
+          [
+            807,
+            503808,
+            0
+          ],
+          [
+            836,
+            503808,
+            0
+          ],
+          [
+            838,
+            503808,
+            0
+          ],
+          [
+            839,
+            503808,
+            0
+          ],
+          [
+            859,
+            495616,
+            0
+          ],
+          [
+            861,
+            499200,
+            0
+          ],
+          [
+            875,
+            65536,
+            0
+          ],
+          [
+            892,
+            438272,
+            0
+          ],
+          [
+            895,
+            503808,
+            0
+          ],
+          [
+            896,
+            503808,
+            0
+          ],
+          [
+            902,
+            503808,
+            0
+          ],
+          [
+            921,
+            503808,
+            0
+          ],
+          [
+            924,
+            503808,
+            0
+          ],
+          [
+            940,
+            503808,
+            0
+          ],
+          [
+            958,
+            503808,
+            0
+          ],
+          [
+            961,
+            503808,
+            0
+          ],
+          [
+            969,
+            503808,
+            0
+          ],
+          [
+            987,
+            503808,
+            0
+          ],
+          [
+            990,
+            503808,
+            0
+          ],
+          [
+            1004,
+            503808,
+            0
+          ],
+          [
+            1019,
+            424486,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 63,
+          "p50": 15.6,
+          "p95": 15.7,
+          "max": 31.3,
+          "over50": 0
+        },
+        "cpuMsByCategory": {
+          "main": 437.5,
+          "daemon": 687.5,
+          "gpu": 593.75,
+          "utility": 0,
+          "renderer": 1093.75,
+          "conhost": 203.125,
+          "other:pwsh.exe": 359.375
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "native/builtin": 474.69,
+            "wongtty(wasm/js)": 199.459,
+            "program(native/blink)": 166.574,
+            "idle": 151.336,
+            "app:main_window.js": 56.385,
+            "gc": 5.552,
+            "app:event_emitter_dispatch": 1.007,
+            "app:ui.js": 1.005
+          },
+          "topFunctionsMs": {
+            "drawImage @ :-1:-1|0": 404.641,
+            "(program) @ :-1:-1|0": 166.574,
+            "(idle) @ :-1:-1|0": 151.336,
+            "wasm-function[155] @ 0015b91e:0:120708|13": 74.119,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 37.374,
+            "encodeInto @ :-1:-1|0": 33.872,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 26.642,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 15.621,
+            "decode @ :-1:-1|0": 6.213,
+            "(garbage collector) @ :-1:-1|0": 5.552,
+            "wasm-function[117] @ 0015b91e:0:72887|13": 5.237,
+            "wasm-function[85] @ 0015b91e:0:48763|13": 5.149,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 4.95,
+            "u @ wongtty-BcrkZhyn.js:0:81851|12": 4.937,
+            "wasm-to-js @ :0:0|-1": 4.754,
+            "(anon) @ :3:36|37": 4.392,
+            "js-to-wasm:i:i @ 00302766:0:717291|14": 4.267,
+            "__wbg_now_5641d929e64c440e @ wongtty-BcrkZhyn.js:0:57779|12": 4.262,
+            "wasm-function[185] @ 0015b91e:0:144847|13": 4.212,
+            "setTimeout @ :-1:-1|0": 4.174,
+            "writeUntilHook @ wongtty-BcrkZhyn.js:0:4400|12": 4.119,
+            "setProperty @ :-1:-1|0": 3.19,
+            "Cf @ main_window-BNR5ELoQ.js:21:32290|8": 3.106,
+            "getImageData @ :-1:-1|0": 3.057,
+            "wasm-function[87] @ 0015b91e:0:50075|13": 3.046
+          }
+        },
+        "appFunctionSource": {
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is"
+        }
+      },
+      "log:32MiB#2": {
+        "mib": 32,
+        "kind": "log",
+        "timedOut": false,
+        "sendToEndMs": 1943.9,
+        "firstToEndMs": 1893.5,
+        "sendToPaintedMs": 1968,
+        "harnessWallMs": 2099,
+        "mibPerSec": 16.9,
+        "rendererUnits": 29336868,
+        "chunks": 159,
+        "maxChunkGapMs": 70.3,
+        "producerLine": "__WMUX_TP_END__ 33571164 1742.3",
+        "replays": 0,
+        "timeline": [
+          [
+            50,
+            6,
+            0
+          ],
+          [
+            58,
+            120,
+            0
+          ],
+          [
+            77,
+            1458,
+            0
+          ],
+          [
+            78,
+            351,
+            0
+          ],
+          [
+            87,
+            2,
+            0
+          ],
+          [
+            107,
+            12,
+            0
+          ],
+          [
+            108,
+            4,
+            0
+          ],
+          [
+            173,
+            8192,
+            0
+          ],
+          [
+            182,
+            66262,
+            0
+          ],
+          [
+            208,
+            198302,
+            0
+          ],
+          [
+            209,
+            124090,
+            0
+          ],
+          [
+            214,
+            198786,
+            0
+          ],
+          [
+            237,
+            57828,
+            0
+          ],
+          [
+            239,
+            99272,
+            0
+          ],
+          [
+            242,
+            24818,
+            0
+          ],
+          [
+            271,
+            57276,
+            0
+          ],
+          [
+            298,
+            306560,
+            0
+          ],
+          [
+            299,
+            57262,
+            0
+          ],
+          [
+            300,
+            149716,
+            0
+          ],
+          [
+            312,
+            198544,
+            0
+          ],
+          [
+            329,
+            239988,
+            0
+          ],
+          [
+            333,
+            140474,
+            0
+          ],
+          [
+            342,
+            355644,
+            0
+          ],
+          [
+            359,
+            215170,
+            0
+          ],
+          [
+            367,
+            206736,
+            0
+          ],
+          [
+            392,
+            206978,
+            0
+          ],
+          [
+            395,
+            214928,
+            0
+          ],
+          [
+            407,
+            215170,
+            0
+          ],
+          [
+            425,
+            248180,
+            0
+          ],
+          [
+            429,
+            57276,
+            0
+          ],
+          [
+            435,
+            133076,
+            0
+          ],
+          [
+            459,
+            214928,
+            0
+          ],
+          [
+            461,
+            57262,
+            0
+          ],
+          [
+            469,
+            373078,
+            0
+          ],
+          [
+            487,
+            214928,
+            0
+          ],
+          [
+            494,
+            215170,
+            0
+          ],
+          [
+            515,
+            215170,
+            0
+          ],
+          [
+            517,
+            214928,
+            0
+          ],
+          [
+            522,
+            215170,
+            0
+          ],
+          [
+            545,
+            206736,
+            0
+          ],
+          [
+            567,
+            215170,
+            0
+          ],
+          [
+            573,
+            215170,
+            0
+          ],
+          [
+            573,
+            57276,
+            0
+          ],
+          [
+            578,
+            372822,
+            0
+          ],
+          [
+            599,
+            215170,
+            0
+          ],
+          [
+            604,
+            198544,
+            0
+          ],
+          [
+            674,
+            57276,
+            0
+          ],
+          [
+            682,
+            157652,
+            0
+          ],
+          [
+            703,
+            215170,
+            0
+          ],
+          [
+            710,
+            215170,
+            0
+          ],
+          [
+            715,
+            430098,
+            0
+          ],
+          [
+            752,
+            430098,
+            0
+          ],
+          [
+            786,
+            430340,
+            0
+          ],
+          [
+            787,
+            57276,
+            0
+          ],
+          [
+            816,
+            157652,
+            0
+          ],
+          [
+            819,
+            430340,
+            0
+          ],
+          [
+            820,
+            57276,
+            0
+          ],
+          [
+            822,
+            108258,
+            0
+          ],
+          [
+            823,
+            214928,
+            0
+          ],
+          [
+            828,
+            215170,
+            0
+          ],
+          [
+            848,
+            214928,
+            0
+          ],
+          [
+            853,
+            215170,
+            0
+          ],
+          [
+            877,
+            215170,
+            0
+          ],
+          [
+            880,
+            388896,
+            0
+          ],
+          [
+            892,
+            272998,
+            0
+          ],
+          [
+            931,
+            148666,
+            0
+          ],
+          [
+            948,
+            165534,
+            0
+          ],
+          [
+            950,
+            215170,
+            0
+          ],
+          [
+            981,
+            214928,
+            0
+          ],
+          [
+            984,
+            430340,
+            0
+          ],
+          [
+            1008,
+            57276,
+            0
+          ],
+          [
+            1010,
+            372822,
+            0
+          ],
+          [
+            1011,
+            57276,
+            0
+          ],
+          [
+            1012,
+            157894,
+            0
+          ],
+          [
+            1019,
+            214928,
+            0
+          ],
+          [
+            1020,
+            215170,
+            0
+          ],
+          [
+            1041,
+            215170,
+            0
+          ],
+          [
+            1047,
+            214928,
+            0
+          ],
+          [
+            1068,
+            215170,
+            0
+          ],
+          [
+            1073,
+            190352,
+            0
+          ],
+          [
+            1076,
+            57276,
+            0
+          ],
+          [
+            1102,
+            133076,
+            0
+          ],
+          [
+            1129,
+            57248,
+            0
+          ],
+          [
+            1130,
+            157680,
+            0
+          ],
+          [
+            1134,
+            57276,
+            0
+          ],
+          [
+            1135,
+            157894,
+            0
+          ],
+          [
+            1157,
+            57276,
+            0
+          ],
+          [
+            1175,
+            348004,
+            0
+          ],
+          [
+            1175,
+            57276,
+            0
+          ],
+          [
+            1207,
+            157894,
+            0
+          ],
+          [
+            1207,
+            57276,
+            0
+          ],
+          [
+            1210,
+            372822,
+            0
+          ],
+          [
+            1242,
+            215170,
+            0
+          ],
+          [
+            1243,
+            214928,
+            0
+          ],
+          [
+            1267,
+            215170,
+            0
+          ],
+          [
+            1269,
+            215170,
+            0
+          ],
+          [
+            1271,
+            214928,
+            0
+          ],
+          [
+            1276,
+            215170,
+            0
+          ],
+          [
+            1278,
+            215170,
+            0
+          ],
+          [
+            1282,
+            214928,
+            0
+          ],
+          [
+            1302,
+            215170,
+            0
+          ],
+          [
+            1323,
+            215170,
+            0
+          ],
+          [
+            1340,
+            214928,
+            0
+          ],
+          [
+            1342,
+            215170,
+            0
+          ],
+          [
+            1372,
+            215170,
+            0
+          ],
+          [
+            1401,
+            57276,
+            0
+          ],
+          [
+            1402,
+            157652,
+            0
+          ],
+          [
+            1403,
+            57262,
+            0
+          ],
+          [
+            1405,
+            373078,
+            0
+          ],
+          [
+            1432,
+            430098,
+            0
+          ],
+          [
+            1434,
+            215170,
+            0
+          ],
+          [
+            1439,
+            214928,
+            0
+          ],
+          [
+            1441,
+            215170,
+            0
+          ],
+          [
+            1442,
+            57276,
+            0
+          ],
+          [
+            1462,
+            141268,
+            0
+          ],
+          [
+            1467,
+            215170,
+            0
+          ],
+          [
+            1486,
+            57276,
+            0
+          ],
+          [
+            1491,
+            364630,
+            0
+          ],
+          [
+            1493,
+            57276,
+            0
+          ],
+          [
+            1512,
+            157652,
+            0
+          ],
+          [
+            1529,
+            215170,
+            0
+          ],
+          [
+            1559,
+            57276,
+            0
+          ],
+          [
+            1560,
+            157894,
+            0
+          ],
+          [
+            1589,
+            214928,
+            0
+          ],
+          [
+            1591,
+            215170,
+            0
+          ],
+          [
+            1594,
+            364078,
+            0
+          ],
+          [
+            1623,
+            57276,
+            0
+          ],
+          [
+            1624,
+            133076,
+            0
+          ],
+          [
+            1626,
+            214928,
+            0
+          ],
+          [
+            1632,
+            173726,
+            0
+          ],
+          [
+            1633,
+            57276,
+            0
+          ],
+          [
+            1634,
+            356438,
+            0
+          ],
+          [
+            1657,
+            57276,
+            0
+          ],
+          [
+            1659,
+            157652,
+            0
+          ],
+          [
+            1665,
+            57262,
+            0
+          ],
+          [
+            1687,
+            157908,
+            0
+          ],
+          [
+            1707,
+            215170,
+            0
+          ],
+          [
+            1712,
+            140716,
+            0
+          ],
+          [
+            1713,
+            99272,
+            0
+          ],
+          [
+            1717,
+            173484,
+            0
+          ],
+          [
+            1738,
+            355886,
+            0
+          ],
+          [
+            1742,
+            57276,
+            0
+          ],
+          [
+            1745,
+            157652,
+            0
+          ],
+          [
+            1768,
+            215170,
+            0
+          ],
+          [
+            1774,
+            430098,
+            0
+          ],
+          [
+            1810,
+            215170,
+            0
+          ],
+          [
+            1840,
+            215170,
+            0
+          ],
+          [
+            1841,
+            214928,
+            0
+          ],
+          [
+            1871,
+            215170,
+            0
+          ],
+          [
+            1874,
+            430098,
+            0
+          ],
+          [
+            1875,
+            57262,
+            0
+          ],
+          [
+            1899,
+            373078,
+            0
+          ],
+          [
+            1900,
+            57276,
+            0
+          ],
+          [
+            1901,
+            157652,
+            0
+          ],
+          [
+            1902,
+            215170,
+            0
+          ],
+          [
+            1906,
+            148908,
+            0
+          ],
+          [
+            1907,
+            215170,
+            0
+          ],
+          [
+            1925,
+            430098,
+            0
+          ],
+          [
+            1944,
+            107745,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 103,
+          "p50": 15.6,
+          "p95": 31.3,
+          "max": 46.8,
+          "over50": 0
+        },
+        "cpuMsByCategory": {
+          "main": 312.5,
+          "daemon": 1093.75,
+          "gpu": 1359.375,
+          "utility": 0,
+          "renderer": 1687.5,
+          "conhost": 406.25,
+          "other:pwsh.exe": 156.25
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "native/builtin": 948.949,
+            "wongtty(wasm/js)": 498.389,
+            "program(native/blink)": 289.214,
+            "idle": 233.671,
+            "app:main_window.js": 146.155,
+            "gc": 26.876,
+            "app:ui.js": 1.298,
+            "app:event_emitter_dispatch": 0.739
+          },
+          "topFunctionsMs": {
+            "drawImage @ :-1:-1|0": 811.572,
+            "(program) @ :-1:-1|0": 289.214,
+            "(idle) @ :-1:-1|0": 233.671,
+            "wasm-function[195] @ 0015b91e:0:148938|13": 146.408,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 84.488,
+            "encodeInto @ :-1:-1|0": 72.189,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 47.355,
+            "wasm-function[87] @ 0015b91e:0:50075|13": 44.619,
+            "wasm-function[119] @ 0015b91e:0:84332|13": 40.785,
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 30.726,
+            "(garbage collector) @ :-1:-1|0": 26.876,
+            "yPe @ main_window-BNR5ELoQ.js:21:34897|8": 25.026,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 23.771,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 20.275,
+            "wasm-function[155] @ 0015b91e:0:120708|13": 19.551,
+            "wasm-function[85] @ 0015b91e:0:48763|13": 11.083,
+            "wasm-function[459] @ 00302766:0:54104|14": 11.012,
+            "wasm-to-js @ :0:0|-1": 10.973,
+            "(anon) @ :-1:-1|0": 9.463,
+            "(anon) @ :3:36|37": 7.985,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 7.409,
+            "wasm-function[115] @ 0015b91e:0:68769|13": 7.13,
+            "wasm-function[141] @ 0015b91e:0:111939|13": 6.364,
+            "decode @ :-1:-1|0": 6.08,
+            "bufferData @ :-1:-1|0": 5.528
+          }
+        },
+        "appFunctionSource": {
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is",
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yPe @ main_window-BNR5ELoQ.js:21:34897|8": "(e,t){for(let n=t.lastIndexOf(Gj);n!==-1;n=n===0?-1:t.lastIndexOf(Gj,n-1)){const s=t[n+Gj.length];if(s===\"h\")return!0;if(s===\"l\")return!1}return e}function kPe(){SA=!1;const e=[...ki];ki.clear();for(const[t,n]of e){const s=ts.get(t);!s||!s.retained||!Wo(s)||(v9(t,n,s.queuedChars),Ea(t))}}function SPe(){SA||(SA=!0,Zp||(Zp=new MessageChannel,Zp.port1.onmessage=kPe,Zp.port1.unref?.()),Zp.port2.postMe"
+        }
+      },
+      "redraw:32MiB#2": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 2270,
+        "firstToEndMs": 2202.8,
+        "sendToPaintedMs": 2315.4,
+        "harnessWallMs": 2524,
+        "mibPerSec": 14.527,
+        "rendererUnits": 23485412,
+        "chunks": 134,
+        "maxChunkGapMs": 58.1,
+        "producerLine": "__WMUX_TP_END__ 33579296 1366.9",
+        "replays": 0,
+        "timeline": [
+          [
+            67,
+            13,
+            0
+          ],
+          [
+            78,
+            111,
+            0
+          ],
+          [
+            85,
+            1388,
+            0
+          ],
+          [
+            95,
+            547,
+            0
+          ],
+          [
+            117,
+            18,
+            0
+          ],
+          [
+            172,
+            8192,
+            0
+          ],
+          [
+            183,
+            231488,
+            0
+          ],
+          [
+            194,
+            289536,
+            0
+          ],
+          [
+            220,
+            175664,
+            0
+          ],
+          [
+            238,
+            45836,
+            0
+          ],
+          [
+            250,
+            132052,
+            0
+          ],
+          [
+            260,
+            45836,
+            0
+          ],
+          [
+            268,
+            129828,
+            0
+          ],
+          [
+            280,
+            316336,
+            0
+          ],
+          [
+            300,
+            66240,
+            0
+          ],
+          [
+            303,
+            55824,
+            0
+          ],
+          [
+            314,
+            279120,
+            0
+          ],
+          [
+            327,
+            297728,
+            0
+          ],
+          [
+            340,
+            353552,
+            0
+          ],
+          [
+            359,
+            353552,
+            0
+          ],
+          [
+            372,
+            175664,
+            0
+          ],
+          [
+            387,
+            177888,
+            0
+          ],
+          [
+            400,
+            175664,
+            0
+          ],
+          [
+            410,
+            177888,
+            0
+          ],
+          [
+            426,
+            175664,
+            0
+          ],
+          [
+            437,
+            337168,
+            0
+          ],
+          [
+            463,
+            45834,
+            0
+          ],
+          [
+            481,
+            129830,
+            0
+          ],
+          [
+            481,
+            45836,
+            0
+          ],
+          [
+            484,
+            307716,
+            0
+          ],
+          [
+            499,
+            45836,
+            0
+          ],
+          [
+            499,
+            28596,
+            0
+          ],
+          [
+            525,
+            130256,
+            0
+          ],
+          [
+            543,
+            148864,
+            0
+          ],
+          [
+            545,
+            279120,
+            0
+          ],
+          [
+            561,
+            159280,
+            0
+          ],
+          [
+            562,
+            157056,
+            0
+          ],
+          [
+            579,
+            316336,
+            0
+          ],
+          [
+            581,
+            45836,
+            0
+          ],
+          [
+            582,
+            129828,
+            0
+          ],
+          [
+            592,
+            177888,
+            0
+          ],
+          [
+            604,
+            175664,
+            0
+          ],
+          [
+            622,
+            353552,
+            0
+          ],
+          [
+            639,
+            177888,
+            0
+          ],
+          [
+            659,
+            343136,
+            0
+          ],
+          [
+            667,
+            45836,
+            0
+          ],
+          [
+            675,
+            132052,
+            0
+          ],
+          [
+            689,
+            175664,
+            0
+          ],
+          [
+            698,
+            177888,
+            0
+          ],
+          [
+            707,
+            175664,
+            0
+          ],
+          [
+            726,
+            353552,
+            0
+          ],
+          [
+            739,
+            45836,
+            0
+          ],
+          [
+            751,
+            307716,
+            0
+          ],
+          [
+            760,
+            45836,
+            0
+          ],
+          [
+            773,
+            132052,
+            0
+          ],
+          [
+            786,
+            175664,
+            0
+          ],
+          [
+            797,
+            177888,
+            0
+          ],
+          [
+            810,
+            353552,
+            0
+          ],
+          [
+            829,
+            45836,
+            0
+          ],
+          [
+            844,
+            307716,
+            0
+          ],
+          [
+            856,
+            175664,
+            0
+          ],
+          [
+            871,
+            353552,
+            0
+          ],
+          [
+            892,
+            177888,
+            0
+          ],
+          [
+            910,
+            175664,
+            0
+          ],
+          [
+            927,
+            353552,
+            0
+          ],
+          [
+            941,
+            45836,
+            0
+          ],
+          [
+            961,
+            307716,
+            0
+          ],
+          [
+            989,
+            45836,
+            0
+          ],
+          [
+            1007,
+            132052,
+            0
+          ],
+          [
+            1024,
+            175664,
+            0
+          ],
+          [
+            1045,
+            353552,
+            0
+          ],
+          [
+            1062,
+            45836,
+            0
+          ],
+          [
+            1079,
+            132052,
+            0
+          ],
+          [
+            1101,
+            353552,
+            0
+          ],
+          [
+            1126,
+            45836,
+            0
+          ],
+          [
+            1147,
+            307716,
+            0
+          ],
+          [
+            1166,
+            45836,
+            0
+          ],
+          [
+            1184,
+            45836,
+            0
+          ],
+          [
+            1202,
+            83992,
+            0
+          ],
+          [
+            1231,
+            177888,
+            0
+          ],
+          [
+            1253,
+            45836,
+            0
+          ],
+          [
+            1274,
+            129828,
+            0
+          ],
+          [
+            1297,
+            353552,
+            0
+          ],
+          [
+            1318,
+            45836,
+            0
+          ],
+          [
+            1341,
+            132052,
+            0
+          ],
+          [
+            1364,
+            175664,
+            0
+          ],
+          [
+            1389,
+            177888,
+            0
+          ],
+          [
+            1413,
+            175664,
+            0
+          ],
+          [
+            1439,
+            353552,
+            0
+          ],
+          [
+            1463,
+            45836,
+            0
+          ],
+          [
+            1492,
+            307716,
+            0
+          ],
+          [
+            1550,
+            353552,
+            0
+          ],
+          [
+            1575,
+            45836,
+            0
+          ],
+          [
+            1595,
+            307716,
+            0
+          ],
+          [
+            1611,
+            45836,
+            0
+          ],
+          [
+            1631,
+            132052,
+            0
+          ],
+          [
+            1651,
+            353552,
+            0
+          ],
+          [
+            1668,
+            45836,
+            0
+          ],
+          [
+            1692,
+            129828,
+            0
+          ],
+          [
+            1721,
+            353552,
+            0
+          ],
+          [
+            1748,
+            45836,
+            0
+          ],
+          [
+            1767,
+            132052,
+            0
+          ],
+          [
+            1787,
+            353552,
+            0
+          ],
+          [
+            1814,
+            175664,
+            0
+          ],
+          [
+            1857,
+            353552,
+            0
+          ],
+          [
+            1878,
+            45836,
+            0
+          ],
+          [
+            1899,
+            132052,
+            0
+          ],
+          [
+            1923,
+            175664,
+            0
+          ],
+          [
+            1944,
+            353552,
+            0
+          ],
+          [
+            1965,
+            45836,
+            0
+          ],
+          [
+            1985,
+            132052,
+            0
+          ],
+          [
+            2007,
+            175664,
+            0
+          ],
+          [
+            2028,
+            177888,
+            0
+          ],
+          [
+            2050,
+            353552,
+            0
+          ],
+          [
+            2070,
+            45836,
+            0
+          ],
+          [
+            2099,
+            307716,
+            0
+          ],
+          [
+            2149,
+            175664,
+            0
+          ],
+          [
+            2173,
+            177888,
+            0
+          ],
+          [
+            2197,
+            175664,
+            0
+          ],
+          [
+            2221,
+            345360,
+            0
+          ],
+          [
+            2245,
+            45836,
+            0
+          ],
+          [
+            2248,
+            76228,
+            0
+          ],
+          [
+            2249,
+            175664,
+            0
+          ],
+          [
+            2251,
+            353552,
+            0
+          ],
+          [
+            2254,
+            353552,
+            0
+          ],
+          [
+            2254,
+            45836,
+            0
+          ],
+          [
+            2254,
+            45836,
+            0
+          ],
+          [
+            2255,
+            83992,
+            0
+          ],
+          [
+            2257,
+            326752,
+            0
+          ],
+          [
+            2259,
+            175664,
+            0
+          ],
+          [
+            2261,
+            353552,
+            0
+          ],
+          [
+            2266,
+            353552,
+            0
+          ],
+          [
+            2270,
+            45836,
+            0
+          ],
+          [
+            2270,
+            68075,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 60,
+          "p50": 15.7,
+          "p95": 125,
+          "max": 125.1,
+          "over50": 13
+        },
+        "cpuMsByCategory": {
+          "main": 406.25,
+          "daemon": 890.625,
+          "gpu": 296.875,
+          "utility": 0,
+          "renderer": 2968.75,
+          "conhost": 250,
+          "other:pwsh.exe": 78.125
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "app:main_window.js": 1514.576,
+            "wongtty(wasm/js)": 373.309,
+            "program(native/blink)": 200.706,
+            "native/builtin": 188.002,
+            "idle": 168.673,
+            "gc": 137.696,
+            "app:ui.js": 5.135,
+            "app:event_emitter_dispatch": 1.143
+          },
+          "topFunctionsMs": {
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 1266.325,
+            "(program) @ :-1:-1|0": 200.706,
+            "(idle) @ :-1:-1|0": 168.673,
+            "(garbage collector) @ :-1:-1|0": 137.696,
+            "yA @ main_window-BNR5ELoQ.js:21:29186|8": 135.704,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 89.778,
+            "drawImage @ :-1:-1|0": 75.422,
+            "#C @ wongtty-BcrkZhyn.js:0:5235|12": 64.793,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 48.686,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 37.49,
+            "decode @ :-1:-1|0": 35.237,
+            "encodeInto @ :-1:-1|0": 34.803,
+            "wasm-function[119] @ 0015b91e:0:84332|13": 20.347,
+            "wasm-to-js @ :0:0|-1": 16.709,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 15.726,
+            "y2 @ main_window-BNR5ELoQ.js:21:29953|8": 15.188,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 14.297,
+            "wasm-function[351] @ 0015b91e:0:269133|13": 14.041,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 13.254,
+            "wasm-function[115] @ 0015b91e:0:68769|13": 8.499,
+            "(anon) @ :3:36|37": 7.514,
+            "wasm-function[195] @ 0015b91e:0:148938|13": 7.224,
+            "t.<computed> @ wongtty-BcrkZhyn.js:0:1077|12": 7.175,
+            "(anon) @ :-1:-1|0": 5.994,
+            "KC @ main_window-BNR5ELoQ.js:1:7465|8": 5.314
+          }
+        },
+        "appFunctionSource": {
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yA @ main_window-BNR5ELoQ.js:21:29186|8": "(e,t){switch(e){case 0:return t===Dm?1:0;case 1:return t===91?3:t===93||t===80||t===88||t===94||t===95?4:t>=32&&t<=47?2:0;case 2:return t>=32&&t<=47?2:t===Dm?1:0;case 3:return t>=48&&t<=63||t>=32&&t<=47?3:t>=64&&t<=126?0:t===Dm?1:t===24||t===26?0:3;case 4:return t===7?0:t===Dm?5:t===24||t===26?0:4;case 5:return t===92?0:yA(1,t)}}const qj=/[\\x07\\x1b\\x18\\x1a]/g;function x9(e,t){let n=-1,s=0;for(;s<t",
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is"
+        }
+      },
+      "plain:32MiB#2": {
+        "mib": 32,
+        "kind": "plain",
+        "timedOut": false,
+        "sendToEndMs": 1331.3,
+        "firstToEndMs": 1254.8,
+        "sendToPaintedMs": 1353.5,
+        "harnessWallMs": 1487,
+        "mibPerSec": 25.502,
+        "rendererUnits": 33568296,
+        "chunks": 103,
+        "maxChunkGapMs": 58.2,
+        "producerLine": "__WMUX_TP_END__ 33566208 1148.2",
+        "replays": 0,
+        "timeline": [
+          [
+            77,
+            6,
+            0
+          ],
+          [
+            85,
+            121,
+            0
+          ],
+          [
+            99,
+            1543,
+            0
+          ],
+          [
+            102,
+            361,
+            0
+          ],
+          [
+            122,
+            18,
+            0
+          ],
+          [
+            180,
+            8192,
+            0
+          ],
+          [
+            198,
+            197120,
+            0
+          ],
+          [
+            200,
+            214528,
+            0
+          ],
+          [
+            205,
+            58368,
+            0
+          ],
+          [
+            229,
+            109568,
+            0
+          ],
+          [
+            230,
+            92160,
+            0
+          ],
+          [
+            233,
+            96768,
+            0
+          ],
+          [
+            242,
+            226304,
+            0
+          ],
+          [
+            290,
+            65536,
+            0
+          ],
+          [
+            291,
+            211968,
+            0
+          ],
+          [
+            296,
+            125952,
+            0
+          ],
+          [
+            305,
+            314880,
+            0
+          ],
+          [
+            322,
+            314880,
+            0
+          ],
+          [
+            325,
+            230912,
+            0
+          ],
+          [
+            336,
+            574976,
+            0
+          ],
+          [
+            354,
+            377856,
+            0
+          ],
+          [
+            358,
+            264704,
+            0
+          ],
+          [
+            369,
+            688128,
+            0
+          ],
+          [
+            387,
+            424448,
+            0
+          ],
+          [
+            392,
+            65536,
+            0
+          ],
+          [
+            417,
+            362496,
+            0
+          ],
+          [
+            419,
+            285696,
+            0
+          ],
+          [
+            438,
+            470016,
+            0
+          ],
+          [
+            456,
+            251904,
+            0
+          ],
+          [
+            475,
+            327680,
+            0
+          ],
+          [
+            478,
+            167936,
+            0
+          ],
+          [
+            478,
+            230912,
+            0
+          ],
+          [
+            497,
+            176128,
+            0
+          ],
+          [
+            499,
+            293888,
+            0
+          ],
+          [
+            525,
+            398848,
+            0
+          ],
+          [
+            526,
+            377856,
+            0
+          ],
+          [
+            535,
+            440832,
+            0
+          ],
+          [
+            556,
+            432640,
+            0
+          ],
+          [
+            559,
+            251904,
+            0
+          ],
+          [
+            573,
+            218112,
+            0
+          ],
+          [
+            591,
+            553984,
+            0
+          ],
+          [
+            594,
+            453632,
+            0
+          ],
+          [
+            597,
+            428032,
+            0
+          ],
+          [
+            620,
+            579584,
+            0
+          ],
+          [
+            622,
+            453632,
+            0
+          ],
+          [
+            631,
+            553984,
+            0
+          ],
+          [
+            663,
+            491008,
+            0
+          ],
+          [
+            664,
+            503808,
+            0
+          ],
+          [
+            684,
+            503808,
+            0
+          ],
+          [
+            685,
+            235520,
+            0
+          ],
+          [
+            689,
+            478208,
+            0
+          ],
+          [
+            713,
+            432640,
+            0
+          ],
+          [
+            714,
+            251904,
+            0
+          ],
+          [
+            725,
+            503808,
+            0
+          ],
+          [
+            755,
+            503808,
+            0
+          ],
+          [
+            758,
+            251904,
+            0
+          ],
+          [
+            816,
+            65536,
+            0
+          ],
+          [
+            838,
+            186368,
+            0
+          ],
+          [
+            839,
+            495616,
+            0
+          ],
+          [
+            850,
+            595968,
+            0
+          ],
+          [
+            869,
+            474624,
+            0
+          ],
+          [
+            874,
+            478208,
+            0
+          ],
+          [
+            900,
+            503808,
+            0
+          ],
+          [
+            902,
+            251904,
+            0
+          ],
+          [
+            907,
+            503808,
+            0
+          ],
+          [
+            940,
+            440832,
+            0
+          ],
+          [
+            942,
+            398848,
+            0
+          ],
+          [
+            943,
+            432640,
+            0
+          ],
+          [
+            962,
+            503808,
+            0
+          ],
+          [
+            964,
+            503808,
+            0
+          ],
+          [
+            979,
+            713728,
+            0
+          ],
+          [
+            1009,
+            65536,
+            0
+          ],
+          [
+            1026,
+            304128,
+            0
+          ],
+          [
+            1026,
+            100352,
+            0
+          ],
+          [
+            1029,
+            356864,
+            0
+          ],
+          [
+            1029,
+            104960,
+            0
+          ],
+          [
+            1031,
+            188928,
+            0
+          ],
+          [
+            1039,
+            256512,
+            0
+          ],
+          [
+            1057,
+            415232,
+            0
+          ],
+          [
+            1065,
+            503808,
+            0
+          ],
+          [
+            1088,
+            503808,
+            0
+          ],
+          [
+            1092,
+            453632,
+            0
+          ],
+          [
+            1119,
+            503808,
+            0
+          ],
+          [
+            1138,
+            407040,
+            0
+          ],
+          [
+            1154,
+            222720,
+            0
+          ],
+          [
+            1170,
+            83968,
+            0
+          ],
+          [
+            1172,
+            180736,
+            0
+          ],
+          [
+            1173,
+            197120,
+            0
+          ],
+          [
+            1176,
+            314880,
+            0
+          ],
+          [
+            1198,
+            453632,
+            0
+          ],
+          [
+            1200,
+            239104,
+            0
+          ],
+          [
+            1204,
+            239104,
+            0
+          ],
+          [
+            1227,
+            319488,
+            0
+          ],
+          [
+            1229,
+            499200,
+            0
+          ],
+          [
+            1239,
+            495616,
+            0
+          ],
+          [
+            1259,
+            470016,
+            0
+          ],
+          [
+            1264,
+            503808,
+            0
+          ],
+          [
+            1297,
+            503808,
+            0
+          ],
+          [
+            1299,
+            251904,
+            0
+          ],
+          [
+            1302,
+            503808,
+            0
+          ],
+          [
+            1321,
+            298496,
+            0
+          ],
+          [
+            1323,
+            218112,
+            0
+          ],
+          [
+            1331,
+            327719,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 83,
+          "p50": 15.6,
+          "p95": 15.7,
+          "max": 31.3,
+          "over50": 0
+        },
+        "cpuMsByCategory": {
+          "main": 265.625,
+          "daemon": 859.375,
+          "gpu": 515.625,
+          "utility": 0,
+          "renderer": 1234.375,
+          "conhost": 265.625,
+          "other:pwsh.exe": 156.25
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "native/builtin": 688.642,
+            "idle": 368.332,
+            "program(native/blink)": 234.565,
+            "wongtty(wasm/js)": 210.217,
+            "app:main_window.js": 53.136,
+            "gc": 2.969,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 0.674
+          },
+          "topFunctionsMs": {
+            "drawImage @ :-1:-1|0": 612.638,
+            "(idle) @ :-1:-1|0": 368.332,
+            "(program) @ :-1:-1|0": 234.565,
+            "wasm-function[155] @ 0015b91e:0:120708|13": 59.945,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 39.169,
+            "encodeInto @ :-1:-1|0": 37.234,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 34.358,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 17.23,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 9.671,
+            "setProperty @ :-1:-1|0": 7.069,
+            "wasm-function[459] @ 00302766:0:54104|14": 6.96,
+            "(anon) @ :3:36|37": 6.909,
+            "decode @ :-1:-1|0": 6.466,
+            "wasm-function[85] @ 0015b91e:0:48763|13": 6.291,
+            "wasm-to-js @ :0:0|-1": 5.949,
+            "wasm-function[281] @ 0015b91e:0:242773|13": 5.601,
+            "js-to-wasm:i:i @ 00302766:0:661722|14": 5.371,
+            "wasm-function[117] @ 0015b91e:0:72887|13": 4.343,
+            "Nr @ main_window-BNR5ELoQ.js:21:31317|8": 4.225,
+            "writeUntilHook @ wongtty-BcrkZhyn.js:0:4400|12": 4.077,
+            "Pbt @ main_window-BNR5ELoQ.js:290:6755|8": 2.987,
+            "(garbage collector) @ :-1:-1|0": 2.969,
+            "drawElementsInstanced @ :-1:-1|0": 2.635,
+            "wasm-function[249] @ 0015b91e:0:205208|13": 2.41,
+            "wasm-function[675] @ 00302766:0:476436|14": 2.189
+          }
+        },
+        "appFunctionSource": {
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is"
+        }
+      },
+      "log:32MiB#3": {
+        "mib": 32,
+        "kind": "log",
+        "timedOut": false,
+        "sendToEndMs": 2030.9,
+        "firstToEndMs": 1975.4,
+        "sendToPaintedMs": 2048.5,
+        "harnessWallMs": 2029,
+        "mibPerSec": 16.199,
+        "rendererUnits": 29336868,
+        "chunks": 166,
+        "maxChunkGapMs": 56.7,
+        "producerLine": "__WMUX_TP_END__ 33571164 1856.6",
+        "replays": 0,
+        "timeline": [
+          [
+            56,
+            6,
+            0
+          ],
+          [
+            65,
+            126,
+            0
+          ],
+          [
+            74,
+            1803,
+            0
+          ],
+          [
+            89,
+            2,
+            0
+          ],
+          [
+            107,
+            16,
+            0
+          ],
+          [
+            164,
+            8192,
+            0
+          ],
+          [
+            187,
+            140716,
+            0
+          ],
+          [
+            190,
+            198302,
+            0
+          ],
+          [
+            200,
+            124332,
+            0
+          ],
+          [
+            218,
+            74454,
+            0
+          ],
+          [
+            223,
+            165292,
+            0
+          ],
+          [
+            226,
+            74454,
+            0
+          ],
+          [
+            249,
+            58070,
+            0
+          ],
+          [
+            279,
+            57248,
+            0
+          ],
+          [
+            280,
+            58408,
+            0
+          ],
+          [
+            282,
+            41444,
+            0
+          ],
+          [
+            292,
+            173726,
+            0
+          ],
+          [
+            318,
+            297816,
+            0
+          ],
+          [
+            342,
+            165534,
+            0
+          ],
+          [
+            344,
+            157100,
+            0
+          ],
+          [
+            348,
+            140716,
+            0
+          ],
+          [
+            397,
+            132282,
+            0
+          ],
+          [
+            399,
+            223362,
+            0
+          ],
+          [
+            401,
+            198544,
+            0
+          ],
+          [
+            402,
+            223362,
+            0
+          ],
+          [
+            403,
+            57276,
+            0
+          ],
+          [
+            426,
+            306802,
+            0
+          ],
+          [
+            428,
+            173726,
+            0
+          ],
+          [
+            432,
+            132282,
+            0
+          ],
+          [
+            455,
+            90838,
+            0
+          ],
+          [
+            456,
+            182160,
+            0
+          ],
+          [
+            460,
+            140716,
+            0
+          ],
+          [
+            484,
+            157100,
+            0
+          ],
+          [
+            488,
+            181918,
+            0
+          ],
+          [
+            492,
+            148908,
+            0
+          ],
+          [
+            515,
+            157342,
+            0
+          ],
+          [
+            518,
+            239746,
+            0
+          ],
+          [
+            524,
+            165534,
+            0
+          ],
+          [
+            544,
+            41444,
+            0
+          ],
+          [
+            546,
+            223120,
+            0
+          ],
+          [
+            553,
+            91080,
+            0
+          ],
+          [
+            578,
+            215170,
+            0
+          ],
+          [
+            581,
+            206736,
+            0
+          ],
+          [
+            585,
+            215170,
+            0
+          ],
+          [
+            608,
+            124090,
+            0
+          ],
+          [
+            609,
+            181918,
+            0
+          ],
+          [
+            613,
+            124090,
+            0
+          ],
+          [
+            622,
+            215170,
+            0
+          ],
+          [
+            642,
+            190352,
+            0
+          ],
+          [
+            644,
+            157100,
+            0
+          ],
+          [
+            673,
+            322634,
+            0
+          ],
+          [
+            675,
+            214928,
+            0
+          ],
+          [
+            684,
+            306250,
+            0
+          ],
+          [
+            701,
+            140716,
+            0
+          ],
+          [
+            706,
+            157100,
+            0
+          ],
+          [
+            713,
+            140716,
+            0
+          ],
+          [
+            733,
+            206736,
+            0
+          ],
+          [
+            736,
+            214928,
+            0
+          ],
+          [
+            755,
+            57262,
+            0
+          ],
+          [
+            772,
+            157908,
+            0
+          ],
+          [
+            803,
+            215170,
+            0
+          ],
+          [
+            838,
+            57276,
+            0
+          ],
+          [
+            856,
+            83440,
+            0
+          ],
+          [
+            860,
+            124090,
+            0
+          ],
+          [
+            865,
+            430098,
+            0
+          ],
+          [
+            869,
+            57276,
+            0
+          ],
+          [
+            890,
+            157652,
+            0
+          ],
+          [
+            895,
+            215170,
+            0
+          ],
+          [
+            919,
+            57276,
+            0
+          ],
+          [
+            922,
+            372822,
+            0
+          ],
+          [
+            931,
+            215170,
+            0
+          ],
+          [
+            951,
+            215170,
+            0
+          ],
+          [
+            956,
+            214928,
+            0
+          ],
+          [
+            963,
+            57262,
+            0
+          ],
+          [
+            983,
+            157908,
+            0
+          ],
+          [
+            986,
+            215170,
+            0
+          ],
+          [
+            1012,
+            57276,
+            0
+          ],
+          [
+            1015,
+            372822,
+            0
+          ],
+          [
+            1023,
+            215170,
+            0
+          ],
+          [
+            1044,
+            214928,
+            0
+          ],
+          [
+            1048,
+            57262,
+            0
+          ],
+          [
+            1059,
+            373078,
+            0
+          ],
+          [
+            1076,
+            57276,
+            0
+          ],
+          [
+            1080,
+            157652,
+            0
+          ],
+          [
+            1112,
+            57262,
+            0
+          ],
+          [
+            1124,
+            348260,
+            0
+          ],
+          [
+            1141,
+            57276,
+            0
+          ],
+          [
+            1145,
+            157652,
+            0
+          ],
+          [
+            1149,
+            215170,
+            0
+          ],
+          [
+            1172,
+            215170,
+            0
+          ],
+          [
+            1175,
+            430098,
+            0
+          ],
+          [
+            1203,
+            215170,
+            0
+          ],
+          [
+            1205,
+            214928,
+            0
+          ],
+          [
+            1210,
+            215170,
+            0
+          ],
+          [
+            1232,
+            215170,
+            0
+          ],
+          [
+            1235,
+            214928,
+            0
+          ],
+          [
+            1241,
+            215170,
+            0
+          ],
+          [
+            1263,
+            190352,
+            0
+          ],
+          [
+            1265,
+            214928,
+            0
+          ],
+          [
+            1269,
+            206978,
+            0
+          ],
+          [
+            1298,
+            214928,
+            0
+          ],
+          [
+            1300,
+            198544,
+            0
+          ],
+          [
+            1308,
+            215170,
+            0
+          ],
+          [
+            1326,
+            215170,
+            0
+          ],
+          [
+            1331,
+            214928,
+            0
+          ],
+          [
+            1358,
+            215170,
+            0
+          ],
+          [
+            1360,
+            215170,
+            0
+          ],
+          [
+            1366,
+            214928,
+            0
+          ],
+          [
+            1388,
+            215170,
+            0
+          ],
+          [
+            1391,
+            215170,
+            0
+          ],
+          [
+            1410,
+            214928,
+            0
+          ],
+          [
+            1427,
+            57262,
+            0
+          ],
+          [
+            1458,
+            373078,
+            0
+          ],
+          [
+            1460,
+            214928,
+            0
+          ],
+          [
+            1490,
+            215170,
+            0
+          ],
+          [
+            1491,
+            215170,
+            0
+          ],
+          [
+            1517,
+            214928,
+            0
+          ],
+          [
+            1519,
+            215170,
+            0
+          ],
+          [
+            1520,
+            215170,
+            0
+          ],
+          [
+            1525,
+            214928,
+            0
+          ],
+          [
+            1526,
+            215170,
+            0
+          ],
+          [
+            1530,
+            215170,
+            0
+          ],
+          [
+            1550,
+            214928,
+            0
+          ],
+          [
+            1556,
+            215170,
+            0
+          ],
+          [
+            1560,
+            215170,
+            0
+          ],
+          [
+            1581,
+            206736,
+            0
+          ],
+          [
+            1601,
+            165534,
+            0
+          ],
+          [
+            1619,
+            214928,
+            0
+          ],
+          [
+            1649,
+            57262,
+            0
+          ],
+          [
+            1650,
+            157908,
+            0
+          ],
+          [
+            1679,
+            57276,
+            0
+          ],
+          [
+            1681,
+            323428,
+            0
+          ],
+          [
+            1682,
+            57248,
+            0
+          ],
+          [
+            1705,
+            157680,
+            0
+          ],
+          [
+            1707,
+            215170,
+            0
+          ],
+          [
+            1707,
+            57276,
+            0
+          ],
+          [
+            1712,
+            91632,
+            0
+          ],
+          [
+            1713,
+            214928,
+            0
+          ],
+          [
+            1718,
+            215170,
+            0
+          ],
+          [
+            1739,
+            405280,
+            0
+          ],
+          [
+            1745,
+            215170,
+            0
+          ],
+          [
+            1766,
+            215170,
+            0
+          ],
+          [
+            1769,
+            214928,
+            0
+          ],
+          [
+            1777,
+            215170,
+            0
+          ],
+          [
+            1806,
+            57276,
+            0
+          ],
+          [
+            1808,
+            157894,
+            0
+          ],
+          [
+            1832,
+            57276,
+            0
+          ],
+          [
+            1834,
+            157652,
+            0
+          ],
+          [
+            1834,
+            57262,
+            0
+          ],
+          [
+            1858,
+            66828,
+            0
+          ],
+          [
+            1860,
+            140716,
+            0
+          ],
+          [
+            1867,
+            198544,
+            0
+          ],
+          [
+            1889,
+            215170,
+            0
+          ],
+          [
+            1892,
+            405280,
+            0
+          ],
+          [
+            1912,
+            198544,
+            0
+          ],
+          [
+            1928,
+            57276,
+            0
+          ],
+          [
+            1960,
+            372822,
+            0
+          ],
+          [
+            1990,
+            215170,
+            0
+          ],
+          [
+            1992,
+            206978,
+            0
+          ],
+          [
+            1993,
+            214928,
+            0
+          ],
+          [
+            2018,
+            215170,
+            0
+          ],
+          [
+            2020,
+            214928,
+            0
+          ],
+          [
+            2021,
+            215170,
+            0
+          ],
+          [
+            2026,
+            215170,
+            0
+          ],
+          [
+            2027,
+            206736,
+            0
+          ],
+          [
+            2031,
+            182199,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 118,
+          "p50": 15.6,
+          "p95": 31.2,
+          "max": 31.3,
+          "over50": 0
+        },
+        "cpuMsByCategory": {
+          "main": 390.625,
+          "daemon": 1156.25,
+          "gpu": 1093.75,
+          "utility": 0,
+          "renderer": 1921.875,
+          "conhost": 484.375,
+          "other:pwsh.exe": 46.875
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "native/builtin": 962.574,
+            "wongtty(wasm/js)": 514.993,
+            "program(native/blink)": 283.345,
+            "app:main_window.js": 158.113,
+            "idle": 116.365,
+            "gc": 40.674,
+            "app:event_emitter_dispatch": 3.365,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 1.211,
+            "app:ui.js": 1.006
+          },
+          "topFunctionsMs": {
+            "drawImage @ :-1:-1|0": 838.677,
+            "(program) @ :-1:-1|0": 283.345,
+            "wasm-function[195] @ 0015b91e:0:148938|13": 136.782,
+            "(idle) @ :-1:-1|0": 116.365,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 98.693,
+            "encodeInto @ :-1:-1|0": 68.676,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 43.798,
+            "(garbage collector) @ :-1:-1|0": 40.674,
+            "wasm-function[119] @ 0015b91e:0:84332|13": 36.505,
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 33.466,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 32.982,
+            "yPe @ main_window-BNR5ELoQ.js:21:34897|8": 31.958,
+            "wasm-function[87] @ 0015b91e:0:50075|13": 30.492,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 21.157,
+            "wasm-function[155] @ 0015b91e:0:120708|13": 17.803,
+            "(anon) @ :3:36|37": 13.507,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 11.83,
+            "wasm-to-js @ :0:0|-1": 10.479,
+            "wasm-function[142] @ 0015b91e:0:112968|13": 9.847,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 9.546,
+            "wasm-function[459] @ 00302766:0:54104|14": 8.93,
+            "wasm-function[85] @ 0015b91e:0:48763|13": 7.894,
+            "wasm-function[147] @ 0015b91e:0:114580|13": 7.782,
+            "wasm-function[141] @ 0015b91e:0:111939|13": 7.253,
+            "setProperty @ :-1:-1|0": 7.231
+          }
+        },
+        "appFunctionSource": {
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is",
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yPe @ main_window-BNR5ELoQ.js:21:34897|8": "(e,t){for(let n=t.lastIndexOf(Gj);n!==-1;n=n===0?-1:t.lastIndexOf(Gj,n-1)){const s=t[n+Gj.length];if(s===\"h\")return!0;if(s===\"l\")return!1}return e}function kPe(){SA=!1;const e=[...ki];ki.clear();for(const[t,n]of e){const s=ts.get(t);!s||!s.retained||!Wo(s)||(v9(t,n,s.queuedChars),Ea(t))}}function SPe(){SA||(SA=!0,Zp||(Zp=new MessageChannel,Zp.port1.onmessage=kPe,Zp.port1.unref?.()),Zp.port2.postMe"
+        }
+      },
+      "redraw:32MiB#3": {
+        "mib": 32,
+        "kind": "redraw",
+        "timedOut": false,
+        "sendToEndMs": 1485.6,
+        "firstToEndMs": 1425.1,
+        "sendToPaintedMs": 1516.9,
+        "harnessWallMs": 1592,
+        "mibPerSec": 22.455,
+        "rendererUnits": 23485412,
+        "chunks": 124,
+        "maxChunkGapMs": 58.5,
+        "producerLine": "__WMUX_TP_END__ 33579296 1236.1",
+        "replays": 0,
+        "timeline": [
+          [
+            61,
+            6,
+            0
+          ],
+          [
+            69,
+            118,
+            0
+          ],
+          [
+            86,
+            1935,
+            0
+          ],
+          [
+            109,
+            2,
+            0
+          ],
+          [
+            109,
+            16,
+            0
+          ],
+          [
+            167,
+            8192,
+            0
+          ],
+          [
+            179,
+            279120,
+            0
+          ],
+          [
+            188,
+            260512,
+            0
+          ],
+          [
+            216,
+            353552,
+            0
+          ],
+          [
+            219,
+            45836,
+            0
+          ],
+          [
+            234,
+            150660,
+            0
+          ],
+          [
+            236,
+            8192,
+            0
+          ],
+          [
+            256,
+            26800,
+            0
+          ],
+          [
+            269,
+            299952,
+            0
+          ],
+          [
+            275,
+            45834,
+            0
+          ],
+          [
+            283,
+            111222,
+            0
+          ],
+          [
+            299,
+            529216,
+            0
+          ],
+          [
+            302,
+            45836,
+            0
+          ],
+          [
+            314,
+            307716,
+            0
+          ],
+          [
+            328,
+            308144,
+            0
+          ],
+          [
+            345,
+            45836,
+            0
+          ],
+          [
+            349,
+            47204,
+            0
+          ],
+          [
+            365,
+            167472,
+            0
+          ],
+          [
+            378,
+            74432,
+            0
+          ],
+          [
+            380,
+            26800,
+            0
+          ],
+          [
+            385,
+            58048,
+            0
+          ],
+          [
+            409,
+            53600,
+            0
+          ],
+          [
+            412,
+            55824,
+            0
+          ],
+          [
+            428,
+            37216,
+            0
+          ],
+          [
+            431,
+            58048,
+            0
+          ],
+          [
+            447,
+            64016,
+            0
+          ],
+          [
+            449,
+            47632,
+            0
+          ],
+          [
+            450,
+            72208,
+            0
+          ],
+          [
+            469,
+            169696,
+            0
+          ],
+          [
+            472,
+            138448,
+            0
+          ],
+          [
+            482,
+            233712,
+            0
+          ],
+          [
+            498,
+            250096,
+            0
+          ],
+          [
+            502,
+            157056,
+            0
+          ],
+          [
+            512,
+            262736,
+            0
+          ],
+          [
+            528,
+            343136,
+            0
+          ],
+          [
+            539,
+            268704,
+            0
+          ],
+          [
+            551,
+            353552,
+            0
+          ],
+          [
+            556,
+            45836,
+            0
+          ],
+          [
+            567,
+            307716,
+            0
+          ],
+          [
+            585,
+            353552,
+            0
+          ],
+          [
+            603,
+            353552,
+            0
+          ],
+          [
+            610,
+            45836,
+            0
+          ],
+          [
+            623,
+            132052,
+            0
+          ],
+          [
+            631,
+            175664,
+            0
+          ],
+          [
+            644,
+            177888,
+            0
+          ],
+          [
+            659,
+            353552,
+            0
+          ],
+          [
+            666,
+            45836,
+            0
+          ],
+          [
+            681,
+            307716,
+            0
+          ],
+          [
+            689,
+            45836,
+            0
+          ],
+          [
+            705,
+            307716,
+            0
+          ],
+          [
+            718,
+            334944,
+            0
+          ],
+          [
+            729,
+            175664,
+            0
+          ],
+          [
+            749,
+            353552,
+            0
+          ],
+          [
+            772,
+            353552,
+            0
+          ],
+          [
+            786,
+            270928,
+            0
+          ],
+          [
+            802,
+            175664,
+            0
+          ],
+          [
+            806,
+            281344,
+            0
+          ],
+          [
+            808,
+            231488,
+            0
+          ],
+          [
+            810,
+            175664,
+            0
+          ],
+          [
+            814,
+            353552,
+            0
+          ],
+          [
+            836,
+            353552,
+            0
+          ],
+          [
+            852,
+            45836,
+            0
+          ],
+          [
+            854,
+            161076,
+            0
+          ],
+          [
+            871,
+            167472,
+            0
+          ],
+          [
+            873,
+            204688,
+            0
+          ],
+          [
+            889,
+            148864,
+            0
+          ],
+          [
+            893,
+            332720,
+            0
+          ],
+          [
+            907,
+            45836,
+            0
+          ],
+          [
+            915,
+            132052,
+            0
+          ],
+          [
+            936,
+            175664,
+            0
+          ],
+          [
+            945,
+            353552,
+            0
+          ],
+          [
+            953,
+            45836,
+            0
+          ],
+          [
+            979,
+            307716,
+            0
+          ],
+          [
+            980,
+            169696,
+            0
+          ],
+          [
+            982,
+            175664,
+            0
+          ],
+          [
+            985,
+            353552,
+            0
+          ],
+          [
+            1002,
+            353552,
+            0
+          ],
+          [
+            1003,
+            45836,
+            0
+          ],
+          [
+            1019,
+            243700,
+            0
+          ],
+          [
+            1022,
+            351328,
+            0
+          ],
+          [
+            1037,
+            45836,
+            0
+          ],
+          [
+            1040,
+            307716,
+            0
+          ],
+          [
+            1064,
+            353552,
+            0
+          ],
+          [
+            1070,
+            45836,
+            0
+          ],
+          [
+            1095,
+            307716,
+            0
+          ],
+          [
+            1103,
+            45836,
+            0
+          ],
+          [
+            1113,
+            299524,
+            0
+          ],
+          [
+            1134,
+            175664,
+            0
+          ],
+          [
+            1144,
+            177888,
+            0
+          ],
+          [
+            1153,
+            175664,
+            0
+          ],
+          [
+            1156,
+            337168,
+            0
+          ],
+          [
+            1172,
+            175664,
+            0
+          ],
+          [
+            1173,
+            175664,
+            0
+          ],
+          [
+            1175,
+            270928,
+            0
+          ],
+          [
+            1180,
+            250096,
+            0
+          ],
+          [
+            1206,
+            297728,
+            0
+          ],
+          [
+            1208,
+            177888,
+            0
+          ],
+          [
+            1223,
+            175664,
+            0
+          ],
+          [
+            1224,
+            45836,
+            0
+          ],
+          [
+            1225,
+            132052,
+            0
+          ],
+          [
+            1241,
+            45836,
+            0
+          ],
+          [
+            1242,
+            129828,
+            0
+          ],
+          [
+            1274,
+            353552,
+            0
+          ],
+          [
+            1294,
+            45836,
+            0
+          ],
+          [
+            1301,
+            132052,
+            0
+          ],
+          [
+            1311,
+            353552,
+            0
+          ],
+          [
+            1334,
+            175664,
+            0
+          ],
+          [
+            1346,
+            353552,
+            0
+          ],
+          [
+            1355,
+            45836,
+            0
+          ],
+          [
+            1365,
+            307716,
+            0
+          ],
+          [
+            1394,
+            353552,
+            0
+          ],
+          [
+            1406,
+            334944,
+            0
+          ],
+          [
+            1418,
+            45836,
+            0
+          ],
+          [
+            1426,
+            132052,
+            0
+          ],
+          [
+            1439,
+            353552,
+            0
+          ],
+          [
+            1462,
+            353552,
+            0
+          ],
+          [
+            1475,
+            353552,
+            0
+          ],
+          [
+            1484,
+            186080,
+            0
+          ],
+          [
+            1486,
+            159319,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 69,
+          "p50": 15.6,
+          "p95": 46.9,
+          "max": 78.1,
+          "over50": 1
+        },
+        "cpuMsByCategory": {
+          "main": 437.5,
+          "daemon": 875,
+          "gpu": 156.25,
+          "utility": 0,
+          "renderer": 1812.5,
+          "conhost": 281.25,
+          "other:pwsh.exe": 187.5
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "app:main_window.js": 520.157,
+            "wongtty(wasm/js)": 484.17,
+            "native/builtin": 212.652,
+            "program(native/blink)": 197.47,
+            "idle": 193.099,
+            "gc": 47.914,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 3.085,
+            "app:ui.js": 3.015,
+            "app:event_emitter_dispatch": 0.803
+          },
+          "topFunctionsMs": {
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 384.791,
+            "(program) @ :-1:-1|0": 197.47,
+            "(idle) @ :-1:-1|0": 193.099,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 147.977,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 66.526,
+            "encodeInto @ :-1:-1|0": 62.553,
+            "#C @ wongtty-BcrkZhyn.js:0:5235|12": 61.649,
+            "drawImage @ :-1:-1|0": 56.987,
+            "(garbage collector) @ :-1:-1|0": 47.914,
+            "yA @ main_window-BNR5ELoQ.js:21:29186|8": 44.083,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 43.84,
+            "decode @ :-1:-1|0": 36.704,
+            "wasm-to-js @ :0:0|-1": 24.729,
+            "wasm-function[119] @ 0015b91e:0:84332|13": 24.587,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 14.263,
+            "setTimeout @ :-1:-1|0": 13.306,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 12.998,
+            "wasm-function[115] @ 0015b91e:0:68769|13": 12.192,
+            "wasm-function[351] @ 0015b91e:0:269133|13": 11.958,
+            "(anon) @ wongtty-BcrkZhyn.js:0:65527|12": 11.454,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 9.46,
+            "Fe @ wongtty-BcrkZhyn.js:0:83131|12": 9.253,
+            "(anon) @ :3:36|37": 9.233,
+            "wasm-function[147] @ 0015b91e:0:114580|13": 8.194,
+            "wasm-function[195] @ 0015b91e:0:148938|13": 7.281
+          }
+        },
+        "appFunctionSource": {
+          "x9 @ main_window-BNR5ELoQ.js:21:29559|8": "(e,t){let n=-1,s=0;for(;s<t.length;)if(e===0){const r=t.charCodeAt(s)===Dm?s:t.indexOf(\"\\x1B\",s);if(r===-1)return{state:e,lastGround:t.length-1};r>s&&(n=r-1),e=1,s=r+1}else if(e===4){if(qj.lastIndex=s,!qj.test(t))return{state:e,lastGround:n};const r=qj.lastIndex-1;e=yA(e,t.charCodeAt(r)),e===0&&(n=r),s=r+1}else e=yA(e,t.charCodeAt(s)),e===0&&(n=s),s++;return{state:e,lastGround:n}}function y2(e){if",
+          "yA @ main_window-BNR5ELoQ.js:21:29186|8": "(e,t){switch(e){case 0:return t===Dm?1:0;case 1:return t===91?3:t===93||t===80||t===88||t===94||t===95?4:t>=32&&t<=47?2:0;case 2:return t>=32&&t<=47?2:t===Dm?1:0;case 3:return t>=48&&t<=63||t>=32&&t<=47?3:t>=64&&t<=126?0:t===Dm?1:t===24||t===26?0:3;case 4:return t===7?0:t===Dm?5:t===24||t===26?0:4;case 5:return t===92?0:yA(1,t)}}const qj=/[\\x07\\x1b\\x18\\x1a]/g;function x9(e,t){let n=-1,s=0;for(;s<t",
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is"
+        }
+      },
+      "plain:32MiB#3": {
+        "mib": 32,
+        "kind": "plain",
+        "timedOut": false,
+        "sendToEndMs": 1307.1,
+        "firstToEndMs": 1254.2,
+        "sendToPaintedMs": 1335.4,
+        "harnessWallMs": 1516,
+        "mibPerSec": 25.514,
+        "rendererUnits": 33568296,
+        "chunks": 106,
+        "maxChunkGapMs": 59.5,
+        "producerLine": "__WMUX_TP_END__ 33566208 1105.5",
+        "replays": 0,
+        "timeline": [
+          [
+            53,
+            6,
+            0
+          ],
+          [
+            62,
+            121,
+            0
+          ],
+          [
+            83,
+            1904,
+            0
+          ],
+          [
+            103,
+            2,
+            0
+          ],
+          [
+            103,
+            8,
+            0
+          ],
+          [
+            131,
+            8,
+            0
+          ],
+          [
+            191,
+            8192,
+            0
+          ],
+          [
+            215,
+            180736,
+            0
+          ],
+          [
+            215,
+            176128,
+            0
+          ],
+          [
+            216,
+            260096,
+            0
+          ],
+          [
+            224,
+            201728,
+            0
+          ],
+          [
+            243,
+            159744,
+            0
+          ],
+          [
+            274,
+            65536,
+            0
+          ],
+          [
+            276,
+            433664,
+            0
+          ],
+          [
+            282,
+            508416,
+            0
+          ],
+          [
+            306,
+            310272,
+            0
+          ],
+          [
+            308,
+            398848,
+            0
+          ],
+          [
+            311,
+            222720,
+            0
+          ],
+          [
+            336,
+            365056,
+            0
+          ],
+          [
+            338,
+            361472,
+            0
+          ],
+          [
+            341,
+            251904,
+            0
+          ],
+          [
+            350,
+            470016,
+            0
+          ],
+          [
+            369,
+            503808,
+            0
+          ],
+          [
+            384,
+            65536,
+            0
+          ],
+          [
+            400,
+            425472,
+            0
+          ],
+          [
+            403,
+            503808,
+            0
+          ],
+          [
+            405,
+            251904,
+            0
+          ],
+          [
+            412,
+            503808,
+            0
+          ],
+          [
+            446,
+            251904,
+            0
+          ],
+          [
+            460,
+            65536,
+            0
+          ],
+          [
+            480,
+            291328,
+            0
+          ],
+          [
+            481,
+            54784,
+            0
+          ],
+          [
+            491,
+            449024,
+            0
+          ],
+          [
+            510,
+            503808,
+            0
+          ],
+          [
+            514,
+            293888,
+            0
+          ],
+          [
+            540,
+            608768,
+            0
+          ],
+          [
+            555,
+            466432,
+            0
+          ],
+          [
+            572,
+            377856,
+            0
+          ],
+          [
+            575,
+            398848,
+            0
+          ],
+          [
+            576,
+            310272,
+            0
+          ],
+          [
+            577,
+            65536,
+            0
+          ],
+          [
+            586,
+            430080,
+            0
+          ],
+          [
+            603,
+            470016,
+            0
+          ],
+          [
+            608,
+            243712,
+            0
+          ],
+          [
+            618,
+            642560,
+            0
+          ],
+          [
+            649,
+            394240,
+            0
+          ],
+          [
+            667,
+            335872,
+            0
+          ],
+          [
+            670,
+            382464,
+            0
+          ],
+          [
+            671,
+            356864,
+            0
+          ],
+          [
+            676,
+            314880,
+            0
+          ],
+          [
+            696,
+            419840,
+            0
+          ],
+          [
+            700,
+            373248,
+            0
+          ],
+          [
+            726,
+            167936,
+            0
+          ],
+          [
+            756,
+            25600,
+            0
+          ],
+          [
+            773,
+            163328,
+            0
+          ],
+          [
+            784,
+            608768,
+            0
+          ],
+          [
+            806,
+            138752,
+            0
+          ],
+          [
+            807,
+            209920,
+            0
+          ],
+          [
+            824,
+            251904,
+            0
+          ],
+          [
+            840,
+            239104,
+            0
+          ],
+          [
+            843,
+            214528,
+            0
+          ],
+          [
+            843,
+            188928,
+            0
+          ],
+          [
+            858,
+            251904,
+            0
+          ],
+          [
+            876,
+            457216,
+            0
+          ],
+          [
+            879,
+            327680,
+            0
+          ],
+          [
+            881,
+            495616,
+            0
+          ],
+          [
+            899,
+            394240,
+            0
+          ],
+          [
+            900,
+            277504,
+            0
+          ],
+          [
+            908,
+            394240,
+            0
+          ],
+          [
+            931,
+            571392,
+            0
+          ],
+          [
+            946,
+            419840,
+            0
+          ],
+          [
+            962,
+            260096,
+            0
+          ],
+          [
+            963,
+            516608,
+            0
+          ],
+          [
+            967,
+            365056,
+            0
+          ],
+          [
+            967,
+            293888,
+            0
+          ],
+          [
+            973,
+            428032,
+            0
+          ],
+          [
+            993,
+            566784,
+            0
+          ],
+          [
+            1010,
+            503808,
+            0
+          ],
+          [
+            1027,
+            663552,
+            0
+          ],
+          [
+            1031,
+            251904,
+            0
+          ],
+          [
+            1032,
+            251904,
+            0
+          ],
+          [
+            1054,
+            65536,
+            0
+          ],
+          [
+            1062,
+            165376,
+            0
+          ],
+          [
+            1086,
+            411648,
+            0
+          ],
+          [
+            1088,
+            503808,
+            0
+          ],
+          [
+            1091,
+            209920,
+            0
+          ],
+          [
+            1102,
+            398848,
+            0
+          ],
+          [
+            1118,
+            247296,
+            0
+          ],
+          [
+            1120,
+            65536,
+            0
+          ],
+          [
+            1127,
+            442880,
+            0
+          ],
+          [
+            1149,
+            616960,
+            0
+          ],
+          [
+            1164,
+            65536,
+            0
+          ],
+          [
+            1180,
+            186368,
+            0
+          ],
+          [
+            1182,
+            482816,
+            0
+          ],
+          [
+            1183,
+            302080,
+            0
+          ],
+          [
+            1187,
+            440832,
+            0
+          ],
+          [
+            1211,
+            503808,
+            0
+          ],
+          [
+            1216,
+            487424,
+            0
+          ],
+          [
+            1243,
+            491008,
+            0
+          ],
+          [
+            1245,
+            503808,
+            0
+          ],
+          [
+            1246,
+            65536,
+            0
+          ],
+          [
+            1264,
+            425472,
+            0
+          ],
+          [
+            1284,
+            503808,
+            0
+          ],
+          [
+            1287,
+            461824,
+            0
+          ],
+          [
+            1305,
+            453632,
+            0
+          ],
+          [
+            1307,
+            33831,
+            0
+          ]
+        ],
+        "rafMs": {
+          "n": 85,
+          "p50": 15.6,
+          "p95": 15.7,
+          "max": 31.2,
+          "over50": 0
+        },
+        "cpuMsByCategory": {
+          "main": 406.25,
+          "daemon": 859.375,
+          "gpu": 437.5,
+          "utility": 0,
+          "renderer": 1343.75,
+          "conhost": 281.25,
+          "other:pwsh.exe": 46.875
+        },
+        "rendererProfile": {
+          "byCategoryMs": {
+            "native/builtin": 660.99,
+            "idle": 415.86,
+            "program(native/blink)": 211.871,
+            "wongtty(wasm/js)": 199.567,
+            "app:main_window.js": 50.723,
+            "gc": 21.623,
+            "app:event_emitter_dispatch": 2.784,
+            "app:D:\\a\\wmux\\wmux\\out\\wmux-win32-x64\\resources\\app.asar\\.vite\\build\\preload.js": 1.073,
+            "app:ui.js": 0.933
+          },
+          "topFunctionsMs": {
+            "drawImage @ :-1:-1|0": 576.76,
+            "(idle) @ :-1:-1|0": 415.86,
+            "(program) @ :-1:-1|0": 211.871,
+            "wasm-function[116] @ 0015b91e:0:69331|13": 52.219,
+            "wasm-function[155] @ 0015b91e:0:120708|13": 47.644,
+            "encodeInto @ :-1:-1|0": 42.862,
+            "rIe @ main_window-BNR5ELoQ.js:20:653|8": 24.531,
+            "(garbage collector) @ :-1:-1|0": 21.623,
+            "(anon) @ wongtty-BcrkZhyn.js:0:48458|12": 15.717,
+            "wasm-function[85] @ 0015b91e:0:48763|13": 10.871,
+            "wasm-function[114] @ 0015b91e:0:63165|13": 10.331,
+            "(anon) @ :3:36|37": 8.201,
+            "wasm-to-js @ :0:0|-1": 7.859,
+            "decode @ :-1:-1|0": 7.751,
+            "u @ wongtty-BcrkZhyn.js:0:81851|12": 4.82,
+            "setProperty @ :-1:-1|0": 4.635,
+            "writeUntilHook @ wongtty-BcrkZhyn.js:0:4400|12": 4.392,
+            "wasm-function[117] @ 0015b91e:0:72887|13": 4.281,
+            "mA @ main_window-BNR5ELoQ.js:21:2580|8": 4.177,
+            "process @ main_window-BNR5ELoQ.js:21:44528|8": 4.063,
+            "wasm-function[459] @ 00302766:0:54104|14": 4.031,
+            "x9 @ main_window-BNR5ELoQ.js:21:29559|8": 3.957,
+            "__wbg_now_5641d929e64c440e @ wongtty-BcrkZhyn.js:0:57779|12": 3.674,
+            "wasm-function[185] @ 0015b91e:0:144847|13": 3.034,
+            "emitMany @ event_emitter_dispatch:0:64|3": 2.784
+          }
+        },
+        "appFunctionSource": {
+          "rIe @ main_window-BNR5ELoQ.js:20:653|8": "(e,t){const n=typeof t==\"string\"?t:s9.decode(t),s=n.lastIndexOf(n9),r=n.lastIndexOf(sIe);return s===-1&&r===-1?e:s>r}const oIe=n9.length-1;function fA(e,t,n){const s=t+(typeof n==\"string\"?n:s9.decode(n));return{atPrompt:rIe(e,s),tail:s.slice(-oIe)}}function NB(e){return e.key===\"Enter\"||e.code===\"Enter\"||e.code===\"NumpadEnter\"}function r9(e,t){return NB(e)&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.is"
+        }
+      }
+    },
+    "ram16": {
+      "workingSetBytes": 2669731840,
+      "commitBytes": 1232764928,
+      "processCount": 38,
+      "breakdown": {
+        "main": {
+          "workingSetBytes": 289570816,
+          "commitBytes": 210755584,
+          "processCount": 2
+        },
+        "renderer": {
+          "workingSetBytes": 219140096,
+          "commitBytes": 117235712,
+          "processCount": 1
+        },
+        "gpu": {
+          "workingSetBytes": 96980992,
+          "commitBytes": 28430336,
+          "processCount": 1
+        },
+        "utility": {
+          "workingSetBytes": 38723584,
+          "commitBytes": 12079104,
+          "processCount": 1
+        },
+        "daemon": {
+          "workingSetBytes": 117288960,
+          "commitBytes": 113037312,
+          "processCount": 1
+        },
+        "conhost": {
+          "workingSetBytes": 183439360,
+          "commitBytes": 38547456,
+          "processCount": 16
+        },
+        "other": {
+          "workingSetBytes": 1724588032,
+          "commitBytes": 712679424,
+          "processCount": 16
+        },
+        "commandLineNullCount": 0
+      },
+      "treeGuard": {
+        "rejectedEdgeCount": 0,
+        "rejectedEdges": [],
+        "unresolvedRoots": [],
+        "daemonRootRejected": false,
+        "otherTop": [
+          {
+            "pid": 988,
+            "name": "pwsh.exe",
+            "workingSetBytes": 123224064
+          },
+          {
+            "pid": 4588,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107356160
+          },
+          {
+            "pid": 6300,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107339776
+          },
+          {
+            "pid": 8104,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107171840
+          },
+          {
+            "pid": 2936,
+            "name": "pwsh.exe",
+            "workingSetBytes": 107040768
+          }
+        ]
+      },
+      "appMetricsRaw": 540614656,
+      "members": [
+        {
+          "cat": "main",
+          "name": "wmux.exe",
+          "args": "",
+          "mb": 177
+        },
+        {
+          "cat": "daemon",
+          "name": "wmux.exe",
+          "args": "--max-semi-space-size index.js",
+          "mb": 112
+        },
+        {
+          "cat": "gpu",
+          "name": "wmux.exe",
+          "args": "--type --gpu-recent-crash-count --user-data-dir --gpu-preferences --field-trial-handle --enable-features --disable-features --variations-seed-version",
+          "mb": 92
+        },
+        {
+          "cat": "utility",
+          "name": "wmux.exe",
+          "args": "--type --utility-sub-type --lang --service-sandbox-type --user-data-dir --standard-schemes --secure-schemes --cors-schemes",
+          "mb": 37
+        },
+        {
+          "cat": "renderer",
+          "name": "wmux.exe",
+          "args": "--type --user-data-dir --standard-schemes --secure-schemes --cors-schemes --fetch-schemes --streaming-schemes --app-user-model-id",
+          "mb": 209
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 91 --height 37 --signal 0x41c --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x49c --server",
+          "mb": 11
+        },
+        {
+          "cat": "main",
+          "name": "wmux.exe",
+          "args": "-e 'use strict'; const fs = require('fs'); const",
+          "mb": 99
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x510 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x3c0 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x584 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x5dc --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x60c --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x66c --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x6c4 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x710 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x774 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x7c8 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x814 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x838 --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x75c --server",
+          "mb": 11
+        },
+        {
+          "cat": "conhost",
+          "name": "OpenConsole.exe",
+          "args": "--headless --width 80 --height 24 --signal 0x8e8 --server",
+          "mb": 11
+        }
+      ]
+    }
+  }
+}

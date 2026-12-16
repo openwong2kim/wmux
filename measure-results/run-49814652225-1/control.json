@@ -1,0 +1,32 @@
+{
+  "pipe": {
+    "log": {
+      "ms": 63,
+      "bytes": 33571201
+    },
+    "redraw": {
+      "ms": 58,
+      "bytes": 33579333
+    },
+    "plain": {
+      "ms": 65,
+      "bytes": 33566245
+    }
+  },
+  "conpty": {
+    "log": {
+      "ms": 2138,
+      "chars": 29940323
+    },
+    "redraw": {
+      "ms": 615,
+      "chars": 284038
+    },
+    "plain": {
+      "ms": 1823,
+      "chars": 33566336
+    }
+  },
+  "platform": "win32-x64",
+  "node": "v22.23.5"
+}
