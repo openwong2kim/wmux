@@ -169,7 +169,7 @@
 
 - **Closing a pane stops the programs it started (macOS and Linux).** Closing a pane, tab or workspace, from the app or from a phone or web client, now stops the processes its shell started, as a terminal does. That includes dev-server workers, MCP servers and other programs started detached. They get SIGHUP and SIGTERM, and whatever is still running 2 seconds later is killed. A program started with `nohup` keeps running. To keep the old behaviour, turn on Settings → Terminal → "Keep background processes when a pane closes". (#3771)
 
-- **A fan-out task on this PC starts no tasks of its own for now, whatever the Fan-out depth setting says.** The setting still applies to agents another PC started. Its description in Settings › Roles & fan-out says so. (#3772)
+- **An agent another PC started cannot start more tasks here, whatever the Fan-out depth setting says.** Its description in Settings › Roles & fan-out says so. (#3772)
 
 - **The fan-out settings can be changed only from the main window.** (#3772)
 
@@ -191,7 +191,7 @@
 
 - **Quick Launch from a task lists the agent under that task.** An agent you start from Quick Launch's "current checkout" while a task workspace is picked now appears in the sidebar under that task's row, one level in. Before, it was listed at the top level, away from the task it was started for. (#3791)
 
-- **A saved fan-out depth of 2 or 3 goes back to 1 once.** The first time wmux reads the setting after this update, a depth of 2 or 3 saved earlier reads as 1, and Settings shows a one-line note under Fan-out depth saying what it was. An agent another PC started can then start nothing more here until you raise the depth again; a depth you set after the update stays. (#3804)
+- **A saved fan-out depth of 2 or 3 goes back to 1 once.** The first time wmux reads the setting after this update, a depth of 2 or 3 saved earlier reads as 1, and Settings shows a one-line note under Fan-out depth saying what it was. A depth you set after the update stays. (#3804)
 
 - **A custom agent starts only once you allow it.** wmux shows the line it
   will type and asks before a role binding, a fan-out preset or a new pane
