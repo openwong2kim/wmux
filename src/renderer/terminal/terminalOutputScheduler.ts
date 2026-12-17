@@ -124,6 +124,9 @@ interface QueueEntry {
    *  rather than on the redraw tick. */
   queryPending?: boolean;
   onWritten?: (chars: number) => void;
+  /** The synthetic END the last release queued: everything up to it ends
+   *  outside any escape sequence (see peelIncompleteEscape). */
+  groundChunk?: QueuedChunk;
   /** Latest mount's custom writer. Retained chunks store only a boolean tag. */
   customWrite?: (data: string) => void;
 }
@@ -791,23 +794,33 @@ function clearSyncFrame(terminal: SchedulableTerminal): void {
   syncFrames.delete(terminal);
 }
 
-/** Concat remaining queued bytes, peel a trailing unfinished escape into
- *  `escapeCarry`, and leave only the complete prefix in the entry. */
+/** Concat the queued bytes not yet known to be complete, peel a trailing
+ *  unfinished escape into `escapeCarry`, and leave only the complete prefix in
+ *  the entry.
+ *
+ *  Chunks up to the entry's `groundChunk` (the synthetic END of the last
+ *  release) are already known to end outside any escape, so only the chunks
+ *  after it are scanned. Rescanning the whole backlog made every release on a
+ *  queue that output outran rescan the previous ones: a full-screen redraw
+ *  stream spent most of the renderer's time here. */
 function peelIncompleteEscape(terminal: SchedulableTerminal, entry: QueueEntry): boolean {
+  const ground = entry.groundChunk ? entry.chunks.lastIndexOf(entry.groundChunk) : -1;
+  const from = Math.max(entry.chunkIndex, ground + 1);
   let data = '';
   let customWrite = false;
-  for (let i = entry.chunkIndex; i < entry.chunks.length; i++) {
-    customWrite = entry.chunks[i].customWrite;
-    data += entry.chunks[i].data;
-  }
+  for (let i = entry.chunkIndex; i < entry.chunks.length; i++) customWrite = entry.chunks[i].customWrite;
+  for (let i = from; i < entry.chunks.length; i++) data += entry.chunks[i].data;
   const { complete, pending } = splitIncompleteEscape(data);
   if (pending) {
     const prev = escapeCarry.get(terminal) ?? '';
     escapeCarry.set(terminal, prev + pending);
   }
-  entry.chunks = complete ? [{ data: complete, customWrite }] : [];
+  const kept = entry.chunks.slice(entry.chunkIndex, from);
+  if (complete) kept.push({ data: complete, customWrite });
+  entry.chunks = kept;
   entry.chunkIndex = 0;
-  entry.queuedChars = complete.length;
+  entry.queuedChars = 0;
+  for (const chunk of kept) entry.queuedChars += chunk.data.length;
   return customWrite;
 }
 
@@ -816,8 +829,10 @@ function peelIncompleteEscape(terminal: SchedulableTerminal, entry: QueueEntry):
  *  before END — otherwise END's ESC aborts it and the CUP body paints as text. */
 function closeHeldFrameWithSyntheticEnd(terminal: SchedulableTerminal, entry: QueueEntry): void {
   const customWrite = peelIncompleteEscape(terminal, entry);
-  entry.chunks.push({ data: SYNC_OUTPUT_END, customWrite });
+  const end: QueuedChunk = { data: SYNC_OUTPUT_END, customWrite };
+  entry.chunks.push(end);
   entry.queuedChars += SYNC_OUTPUT_END.length;
+  entry.groundChunk = end;
 }
 
 function releaseHeldWithSyntheticEnd(terminal: SchedulableTerminal, entry: QueueEntry): void {
