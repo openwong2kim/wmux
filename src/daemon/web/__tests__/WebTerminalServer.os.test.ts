@@ -9,6 +9,7 @@ import { DesktopPhoneBridge, DesktopPhoneError } from '../../phone/DesktopPhoneB
 import { RunHistoryStore } from '../../history/RunHistoryStore';
 import { InputReceiptStore } from '../InputReceiptStore';
 import { AnswerReceiptStore } from '../../approvals/AnswerReceiptStore';
+import { shouldArmGate } from '../../approvals/gateArming';
 import { EventEmitter } from 'node:events';
 import { request as httpReq } from 'node:http';
 import { WebTerminalServer, SessionAuthorizationExpiredError, type WebDeviceResolver } from '../WebTerminalServer';
@@ -499,6 +500,8 @@ describe('WebTerminalServer', () => {
   let approvalListeners: Set<(e: ApprovalEvent) => void>;
   let approvalBox: ReturnType<typeof makeApprovals>['approvalBox'];
   let deviceRoster: Map<string, { secret: string; name?: string; revoked: boolean; allowInput: boolean }>;
+  /** This test's device resolver, so a test can give it the roster listing the real store has. */
+  let devicesResolver: WebDeviceResolver;
   let answerReceiptStore: AnswerReceiptStore;
   let reconcileCalls: number;
   let deviceMintCalls: Array<{ name?: string }>;
@@ -574,6 +577,7 @@ describe('WebTerminalServer', () => {
     approvalListeners = deps.approvalListeners;
     approvalBox = deps.approvalBox;
     deviceRoster = deps.deviceRoster;
+    devicesResolver = deps.devices;
     deviceMintCalls = deps.deviceMintCalls;
     pushRegistrations = deps.pushRegistrations;
     liveActivityRegistrations = deps.liveActivityRegistrations;
@@ -2813,6 +2817,71 @@ describe('WebTerminalServer', () => {
     const reader = res.body ? (res.body as ReadableStream<Uint8Array>).getReader() : null;
     return { ac, res, reader };
   };
+
+  describe('#3846 — hasGateAnswerer: somebody there to answer a permission gate', () => {
+    /** The roster as the real store lists it: each device's resolved grant, and its revocation. */
+    const withRoster = () => {
+      devicesResolver.list = () => [...deviceRoster].map(([deviceId, d]) => ({
+        deviceId, name: d.name ?? '', createdAt: 0, lastSeenAt: 0, allowInput: d.allowInput,
+        ...(d.revoked ? { revokedAt: 1 } : {}),
+      }));
+    };
+
+    it('no stream and nobody paired: no answerer; a read-only or stopped server has none either', async () => {
+      withRoster();
+      expect(server.hasGateAnswerer).toBe(false);
+      await startRW();
+      expect(server.canResolveGates).toBe(true);
+      expect(server.hasGateAnswerer).toBe(false);
+      await server.stop();
+      await startRO();
+      expect(server.hasGateAnswerer).toBe(false);
+    });
+
+    it('the operator watching (a stream with the input grant): an answerer, and none once it closes', async () => {
+      withRoster();
+      const info = await startRW();
+      const events = await openEvents(info.token as string);
+      expect(events.res.status).toBe(200);
+      await vi.waitFor(() => expect(server.hasGateAnswerer).toBe(true), { timeout: 5_000 });
+      events.ac.abort();
+      await vi.waitFor(() => expect(server.hasGateAnswerer).toBe(false), { timeout: 5_000 });
+    });
+
+    it('a viewer without the input grant only: no answerer, even while it streams', async () => {
+      withRoster();
+      await startRW();
+      const viewer = await pairDevice('iPad', false);
+      const stream = await openStream(viewer.token);
+      const events = await openEvents(viewer.token);
+      try {
+        expect(stream.res.status).toBe(200);
+        expect(events.res.status).toBe(200);
+        await vi.waitFor(() => expect(server.status().clients).toBe(1), { timeout: 5_000 });
+        expect(server.hasGateAnswerer).toBe(false);
+      } finally {
+        stream.ac.abort();
+        events.ac.abort();
+      }
+    });
+
+    it('a paired device with the input grant answers from a push: an answerer while not connected; revoked, not', async () => {
+      withRoster();
+      await startRW();
+      const phone = await pairDevice('iPhone', true);
+      expect(server.hasGateAnswerer).toBe(true);
+      (deviceRoster.get(phone.deviceId) as { revoked: boolean }).revoked = true;
+      expect(server.hasGateAnswerer).toBe(false);
+    });
+
+    it('a roster it cannot list or read counts as an answerer, so the gate waits as before', async () => {
+      await startRW();
+      // This resolver has no list(): the roster cannot be read.
+      expect(server.hasGateAnswerer).toBe(true);
+      devicesResolver.list = () => { throw new Error('roster unreadable'); };
+      expect(shouldArmGate({ answerable: () => server.canResolveGates, hasAnswerer: () => server.hasGateAnswerer })).toBe(true);
+    });
+  });
 
   /** True once the SERVER ends the stream; false if it is still open at the deadline. */
   const closedWithin = async (reader: ReadableStreamDefaultReader<Uint8Array>, ms: number) => {

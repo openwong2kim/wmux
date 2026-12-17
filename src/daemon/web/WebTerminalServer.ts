@@ -1913,6 +1913,25 @@ export class WebTerminalServer {
     return this.server !== null && this.opts?.allowInput === true;
   }
 
+  /**
+   * #3846 — whether someone could answer a permission gate raised right now,
+   * by the grant `POST /api/approvals/:id` checks for one (mayInput): a live
+   * stream whose caller holds it, or a paired, unrevoked device that holds it,
+   * connected or not (a phone answers from a push). canResolveGates says a
+   * gate can be answered at all; this says somebody is there to answer it.
+   * A roster this server cannot read counts as an answerer, so the gate waits
+   * as it did before.
+   */
+  get hasGateAnswerer(): boolean {
+    if (!this.canResolveGates) return false;
+    for (const streams of [this.clients, this.pendingStreams, this.eventClients] as Iterable<{ principal: WebPrincipal }>[]) {
+      for (const stream of streams) if (this.mayInput(stream.principal)) return true;
+    }
+    const list = this.deps.devices?.list;
+    if (!list) return true;
+    return list.call(this.deps.devices).some((d) => d.revokedAt === undefined && d.allowInput);
+  }
+
   /** Daemon-internal live state for safe option-only reconfiguration. */
   get currentStartState(): {
     tls: WebTlsConfig | undefined;
