@@ -1,4 +1,5 @@
 import { isAccessibleDir, type AccountStore } from '../account/accountStore';
+import { STORE_ACCOUNT_SELECTION } from '../account/storeAccountSelection';
 import { PANE_ACCOUNT_ENV_KEY, parsePaneAccountFields, type AccountEnvForAccountResult } from '../../shared/phonePaneAccount';
 import type { AccountUsageService } from '../account/AccountUsageService';
 
@@ -49,7 +50,7 @@ export async function handlePhoneAccounts(command: string, payload: Record<strin
   if (command === 'accounts.bind') {
     if (payload.vendor !== 'claude' && payload.vendor !== 'codex') throw new Error('invalid vendor');
     if (payload.accountId !== null && typeof payload.accountId !== 'string') throw new Error('invalid account');
-    await store.setBinding(workspaceId,payload.vendor,payload.accountId === null ? undefined : payload.accountId as string);
+    await STORE_ACCOUNT_SELECTION[payload.vendor].switchTo(store,workspaceId,payload.accountId === null ? undefined : payload.accountId as string);
   } else if (command === 'accounts.usage') {
     if (typeof payload.accountId !== 'string') throw new Error('invalid account');
     const account = store.getAccount(payload.accountId);

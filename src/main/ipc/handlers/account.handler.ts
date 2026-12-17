@@ -27,6 +27,7 @@ import { envClaudeConfigDir } from '../../../shared/claudeConfigTargets';
 import { claudeConfigDirEnv } from '../../hooks/claudeConfigDirProbe';
 import { installHooksIntoNewAccount } from './hooksBridge.handler';
 import { STORE_ACCOUNT_LOGIN_STATUS, type CredentialStatus } from '../../account/storeAccountLoginStatus';
+import { STORE_ACCOUNT_SELECTION } from '../../account/storeAccountSelection';
 import { ACCOUNT_VAULT_PER_ACCOUNT_MAX, appAccountVault, vendorOfAuthName, type AccountVaultSetResult } from '../../account/accountVault';
 import { markClaudeOnboardingDone } from '../../account/claudeOnboardingFlag';
 
@@ -364,7 +365,7 @@ export function registerAccountHandlers(getWindow: () => BrowserWindow | null = 
       if (args && 'accountId' in args && args.accountId !== undefined && args.accountId !== null) {
         accountId = assertSafeId(args.accountId, 'accountId');
       }
-      await getAccountStore().setBinding(workspaceId, args.vendor, accountId);
+      await STORE_ACCOUNT_SELECTION[args.vendor].switchTo(getAccountStore(), workspaceId, accountId);
       return { ok: true };
     }));
 

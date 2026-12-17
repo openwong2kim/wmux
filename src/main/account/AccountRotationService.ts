@@ -31,6 +31,7 @@ import { getAccountStore, isAccessibleDir, VENDOR_ENV_KEYS, type Account, type V
 import type { AccountUsageEntry } from './AccountUsageService';
 import type { RolloutLimits } from '../quota/codexRollout';
 import { STORE_ACCOUNT_QUOTA } from './storeAccountQuota';
+import { STORE_ACCOUNT_SELECTION } from './storeAccountSelection';
 
 const PROBE_TIMEOUT_MS = 3000;
 
@@ -132,7 +133,7 @@ export class AccountRotationService {
   }
 
   private accounts(vendor: Vendor): Account[] {
-    const all = this.deps.accounts ? this.deps.accounts() : getAccountStore().listAccounts();
+    const all = this.deps.accounts ? this.deps.accounts() : STORE_ACCOUNT_SELECTION[vendor].list(getAccountStore());
     const exists = this.deps.dirExists ?? isAccessibleDir;
     return all.filter((a) => a.vendor === vendor && exists(a.configDir));
   }
@@ -181,7 +182,7 @@ export class AccountRotationService {
     const registered = this.accounts(vendor);
     if (registered.length === 0) return { kind: 'keep' };
     const bindingOf = () => (workspaceId
-      ? (this.deps.getBinding ? this.deps.getBinding(workspaceId, vendor) : getAccountStore().getBinding(workspaceId, vendor))
+      ? (this.deps.getBinding ? this.deps.getBinding(workspaceId, vendor) : STORE_ACCOUNT_SELECTION[vendor].active(getAccountStore(), workspaceId))
       : undefined);
     const bound = bindingOf();
     // An unbound workspace runs on the CLI's default login, which is not a
