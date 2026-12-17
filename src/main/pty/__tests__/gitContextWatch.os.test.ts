@@ -14,7 +14,6 @@ import {
   REMOTE_POLL_MAX_MS,
   UNC_READER,
   offLoopReadersFor,
-  parseNetUse,
   type Probe,
   type ProbeAnswer,
   type ProbeIo,
@@ -1489,71 +1488,80 @@ describe('offLoop readers per platform', () => {
     }
   });
 
-  function routeOnWindows(networkDrives: () => Promise<string[]>, cwds: Record<string, string>, settle?: () => Promise<void>) {
-    return async (): Promise<string[]> => {
-      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-      Object.defineProperty(process, 'platform', { value: 'win32' });
-      const keys: string[] = [];
-      const w = new GitContextWatcher(fakeWatchFactory().factory, {
-        offLoop: true,
-        networkDrives,
-        readers: (share) => {
-          keys.push(share);
-          return new InProcessProbeReader(async ({ op }) => (op === 'stat' ? 'missing' : null));
-        },
-      });
-      watchers.push(w);
-      try {
-        if (settle) {
-          w.update('warm', 'C:\\warm');
-          await settle();
-        }
-        for (const [id, cwd] of Object.entries(cwds)) w.update(id, cwd);
-        // Each update asks its reader at once; give the walks a moment.
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      } finally {
-        Object.defineProperty(process, 'platform', platform);
-      }
-      return keys;
-    };
+  /**
+   * The reader keys the reads of a cwd's own entries go to on Windows, with
+   * the drive-type check mocked: it says which drive roots are local fixed
+   * disks, or throws. No real drive is classified. (Only reads under the cwd
+   * count: off Windows, path.dirname cannot walk up a Windows path.)
+   */
+  async function keysOnWindows(localFixedDrive: (root: string) => boolean, cwd: string): Promise<string[]> {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const keys: string[] = [];
+    const w = new GitContextWatcher(fakeWatchFactory().factory, {
+      offLoop: true,
+      localFixedDrive,
+      readers: (share) => new InProcessProbeReader(async ({ op, path: p }) => {
+        if (p.startsWith(cwd)) keys.push(share);
+        return op === 'stat' ? 'missing' : null;
+      }),
+    });
+    watchers.push(w);
+    try {
+      w.update('s1', cwd);
+      // The cwd's own .git and HEAD are read first, both through the same reader.
+      await vi.waitFor(() => expect(keys.length).toBeGreaterThanOrEqual(2), { timeout: 5_000 });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+    return [...new Set(keys)];
   }
 
-  it('gives a Windows network path its own reader, apart from the local drives', async () => {
-    let listed!: () => void;
-    const ready = new Promise<void>((resolve) => { listed = resolve; });
-    const keys = await routeOnWindows(
-      async () => { listed(); return ['z']; },
-      {
-        host: 'C:\\work\\repo',
-        data: 'D:\\src\\repo',
-        mapped: 'Z:\\team\\repo',
-        net: '\\\\fileserver\\team\\repo',
-        wsl: '\\\\wsl.localhost\\Ubuntu\\home\\me',
-      },
-      async () => { await ready; await new Promise((resolve) => setTimeout(resolve, 0)); },
-    )();
-    expect(new Set(keys)).toEqual(new Set(['', UNC_READER, 'ubuntu']));
+  it('reads a path on a local fixed disk (C:) in this process', async () => {
+    const asked: string[] = [];
+    expect(await keysOnWindows((root) => { asked.push(root); return root === 'C:\\'; }, 'C:\\work\\repo')).toEqual(['']);
+    expect(new Set(asked)).toEqual(new Set(['C:\\']));
   });
 
-  it('keeps a reader process for other drives until the mapped drives are known', async () => {
-    const keys = await routeOnWindows(
-      () => new Promise<string[]>(() => { /* never answers */ }),
-      { host: 'C:\\work\\repo', data: 'D:\\src\\repo' },
-    )();
-    expect(new Set(keys)).toEqual(new Set(['', UNC_READER]));
+  it('keeps a reader process for a mapped network drive (Z:), a \\\\server\\share path and a drive of unknown type', async () => {
+    const local = (root: string) => root === 'C:\\';
+    expect(await keysOnWindows(local, 'Z:\\team\\repo')).toEqual([UNC_READER]);
+    expect(await keysOnWindows(local, 'E:\\removable\\repo')).toEqual([UNC_READER]);
+    const asked: string[] = [];
+    expect(await keysOnWindows((root) => { asked.push(root); return true; }, '\\\\fileserver\\team\\repo')).toEqual([UNC_READER]);
+    // A \\server\share path has no drive to classify.
+    expect(asked).toEqual([]);
   });
 
-  it('reads the drive letters that map a share out of `net use`', () => {
-    const out = [
-      'New connections will be remembered.',
-      '',
-      'Status       Local     Remote                    Network',
-      '-------------------------------------------------------------------------------',
-      'OK           Z:        \\\\fileserver\\team        Microsoft Windows Network',
-      'Unavailable  y:        \\\\nas\\media              Microsoft Windows Network',
-      'OK                     \\\\fileserver\\IPC$        Microsoft Windows Network',
-      'The command completed successfully.',
-    ].join('\r\n');
-    expect(parseNetUse(out).sort()).toEqual(['Y', 'Z']);
+  it('keeps a reader process when the drive-type check throws', async () => {
+    expect(await keysOnWindows(() => { throw new Error('koffi unavailable'); }, 'C:\\work\\repo')).toEqual([UNC_READER]);
+  });
+
+  it('a WSL share keeps its own reader, whatever the drive check says', async () => {
+    expect(await keysOnWindows(() => true, '\\\\wsl.localhost\\Ubuntu\\home\\me')).toEqual(['ubuntu']);
+  });
+
+  it('asks the drive check once per drive letter, not once per read', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const asked: string[] = [];
+    const read: string[] = [];
+    const w = new GitContextWatcher(fakeWatchFactory().factory, {
+      offLoop: true,
+      localFixedDrive: (root) => { asked.push(root); return root === 'C:\\'; },
+      readers: () => new InProcessProbeReader(async ({ op, path: p }) => { read.push(p); return op === 'stat' ? 'missing' : null; }),
+    });
+    watchers.push(w);
+    try {
+      w.update('s1', 'C:\\work\\a\\deep\\repo');
+      w.update('s2', 'c:\\work\\b');
+      w.update('s3', 'Z:\\team\\repo');
+      await vi.waitFor(() => {
+        for (const cwd of ['C:\\work\\a\\deep\\repo', 'c:\\work\\b', 'Z:\\team\\repo']) expect(read.some((p) => p.startsWith(cwd))).toBe(true);
+      }, { timeout: 5_000 });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+    expect(asked.sort()).toEqual(['C:\\', 'Z:\\']);
   });
 });
