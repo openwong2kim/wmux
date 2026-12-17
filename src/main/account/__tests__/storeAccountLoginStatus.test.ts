@@ -110,3 +110,10 @@ describe('accountEnvKeys: the one source of the config-dir variables', () => {
     }
   });
 });
+
+describe('storeAccountSelection stays in main and only delegates', () => {
+  it('the daemon bundle never reaches it, and it has no value imports (the store it is given does the work)', () => {
+    expect(valueImportClosure(path.join(SRC, 'daemon', 'index.ts')).has('main/account/storeAccountSelection.ts')).toBe(false);
+    expect([...valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountSelection.ts'))]).toEqual(['main/account/storeAccountSelection.ts']);
+  });
+});

@@ -19,6 +19,7 @@
 // behaviour.
 
 import { getAccountStore, isAccessibleDir, VENDOR_ENV_KEYS, type Account, type AccountStore, type Vendor } from './accountStore';
+import { STORE_ACCOUNT_SELECTION } from './storeAccountSelection';
 import { getAccountRotationService, type AccountRotationService } from './AccountRotationService';
 import { agentSlugToDisplay } from '../../shared/agentIdentity';
 
@@ -58,7 +59,7 @@ type LaunchStore = NonNullable<BackgroundLaunchDeps['store']>;
 function boundRun(store: LaunchStore, workspaceId: string | undefined, vendor: Vendor, onMissing?: (account: Account) => void): RunLaunch {
   if (!workspaceId) return { kind: 'run', env: {}, accountId: null };
   const env = store.resolveAccountEnv(workspaceId, vendor, onMissing);
-  const accountId = env[VENDOR_ENV_KEYS[vendor]] ? store.getBinding(workspaceId, vendor) ?? null : null;
+  const accountId = env[VENDOR_ENV_KEYS[vendor]] ? STORE_ACCOUNT_SELECTION[vendor].active(store, workspaceId) ?? null : null;
   return { kind: 'run', env, accountId };
 }
 
