@@ -236,6 +236,7 @@ import { CustomAgentNames } from './customAgentNames';
 import { liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
 import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
+import { shouldArmGate } from './approvals/gateArming';
 import { ensureWslAccountScript, WSL_GATE_FLAG_FILE } from '../shared/wslIntegration';
 import { accountFolderShares, wslAccountHomeKey } from '../shared/wslAccountHome';
 import { runWslAccountCopy } from './wslAccountCopy';
@@ -6344,7 +6345,13 @@ function registerRpcHandlers(
       // were; `wmux web --allow-input` arms the gate.
       // The module-level binding, not the captured `webServer` const: the
       // restore path can assign the instance after this handler is registered.
-      if (!gateAnswerable()) {
+      // #3846 — and only while somebody is there to answer it: with no stream
+      // or paired device holding the input grant, the call goes straight to
+      // the session's own permission flow instead of waiting out the deadline.
+      if (!shouldArmGate({ answerable: gateAnswerable, hasAnswerer: () => webTerminalServer?.hasGateAnswerer === true })) {
+        // A gate that could be answered but has nobody to answer it: the tool
+        // start still retires a stale question, as the gated path does.
+        if (gateAnswerable()) ingest.retireStaleQuestionOnToolStart(signal);
         // Claude Code's own post-turn fork (recap, prompt suggestion) is not
         // the pane's turn: as tool_started it relit an idle pane for good.
         if (!isInternalForkPayload(signal.payload)) ingest.handle({ ...signal, kind: 'agent.tool_started' });
