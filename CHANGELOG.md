@@ -1,5 +1,331 @@
 ## [Unreleased]
 
+## [4.20.0] — 2026-12-17
+
+### Added
+
+- **Search what your bots said, not just their names.** Typing in the Bots list search also finds conversations by their messages, and a row found that way shows the matching text in its preview line. (#3713)
+
+- **Hand panes to a bot from the window.** "Hand to bot…" in a terminal
+  tab's menu and a workspace row's menu picks a bot, the panes, Watch or
+  Drive for each, and an end time. Drive is offered only where the pane's
+  agent can take a typed message. A handed pane's tab shows the bot and
+  "Watching" or "Typing", with Take back and 30 min more on its card. The
+  sidebar roster, Fleet and the bot's settings show the same, and the bot's
+  conversation notes each hand-off. A bot that reads a handed pane whose
+  task used one of your signed-in connections answers only in its 1:1 with
+  you, and does not hand off or post elsewhere from it. (#3714, #3783)
+
+- **A release-readiness bot can be offered a CI failure triage skill.** It sorts a failed check into a real failure, a flaky test or broken infrastructure, finds the change that started it, and reports one line per check. It drafts any fix in the chat and never re-runs or pushes anything itself. (#3716)
+
+- **A bot can look up what it finished lately.** Asking its work items for the closed ones returns up to 20 items closed in the last 60 days, newest first, each with its number, title, status and pull request, so a bot can still see what it finished after the task itself is gone. (#3717)
+
+- **Snooze in the Inbox.** Press S on a row, or Snooze in the header for the picked rows, to hide it for an hour, a day, a week or until it changes. Snoozed rows wait in a folded Snoozed group at the end, where Unsnooze (or S) brings one back. A bot question or an agent task can be snoozed too; it still counts on the Bots badge. (#3718)
+
+- **Access requests in the Inbox.** When people a bot doesn't let ask it try to wake it, the request shows under Needs you, and Enter opens the bot's chat to answer it. (#3718)
+
+- **A bot checks back on a work item that has stalled.** When one of a bot's items has been waiting for 3 days with nothing set to wake the bot, the bot is woken once to look at it again and set a new wait, move it, or close it. The wake names only the item's number, at most 2 such wakes go to a bot per day, and nothing is sent while the bot is off or parked. Items that were already waiting before this release are not checked back. (#3721)
+
+- **Handed panes on the phone.** A pane handed to a bot shows the bot's
+  name, "Typing" or "Watching" and the end time to the phone, and a phone
+  allowed to type can take the pane back. The phone cannot hand a pane over
+  or extend a hand-off. (#3723)
+
+- **The terminal link warning can be turned off.** The warning has a "Don't show again" option, and Settings → Terminal can turn it off separately for local and remote links. (#3730)
+
+- **Gemini CLI and Antigravity CLI (agy) panes pause at their usage limit too.** When Gemini CLI shows "Usage limit reached" (or its daily-quota error) or agy says you have exhausted your quota, the pane gets the same Limit chip as Claude Code and Codex, with the reset time when the agent prints one (for agy, also from its quota sensor). Scheduled prompts, agent messages and tasks handed to that pane wait until it resets, or for five hours when no reset is known (Gemini CLI's daily-quota error names none). While Gemini CLI's limit dialog is open, wmux waits for you to answer it instead of pressing Enter on it. (#3736)
+
+- **A signed-in connection can cap a bot worker's calls per task.** Max calls per task, in a remote connection's settings, is empty (no limit) by default. Once set, a worker's call past the limit is refused, without reaching the service, with "<connection> reached its limit of N calls for this task. Do not retry; report back.", and the bot's worker rows, its done tasks and its work items show the count ("image-gen: 12/20 calls") and then "limit reached (20 calls)". Calls are counted where wmux forwards them, so the limit applies to signed-in connections. (#3737)
+
+- **Drag workspaces into sidebar groups.** In Manual order, drop a workspace on a group's header or among its rows to file it there, or on the ungrouped rows below the groups to take it out; before, filing was only in the row menu's Move to group. (#3754)
+
+- **Task supervisor.** In Settings › Roles & fan-out you can choose one workspace whose agents may list and cancel A2A tasks in other workspaces. Each cancel needs a reason, and each call that cancels tasks is recorded in the Inbox with who canceled, why, and how many tasks in which workspaces. None is the default, and only a person can choose it, in Settings. Not available on Windows yet. (#3760)
+
+- **A fan-out task can start tasks of its own.** Set Fan-out depth (Settings › Roles & fan-out) to 2 or 3, and a fan-out task may fan out again, up to that many levels. Its tasks branch from its checkout, and their work reaches the repository only through it: it adopts their branches instead of them opening pull requests. A fan-out a task starts waits for your approval whenever no live limit is set. Before, a fan-out task could not start more tasks, whatever the setting said. (#3804)
+
+- **Go to the next pane that needs you.** Ctrl+Shift+Y (⌘⇧Y on macOS), or
+  "Go to next pane needing you" in the command palette, focuses the next pane
+  waiting on you in any workspace: a permission or approval prompt first, then
+  an agent that is blocked or waiting, then a finished turn you have not looked
+  at, the longest-waiting first. Press it again for the next one. With nothing
+  waiting, a short message says so. (#3805)
+
+- **A failing required check shows in the Inbox.** When a required check
+  fails on a pull request one of your panes has checked out, the Inbox lists
+  it under Needs you with the PR number and the failing checks, Go to pane and
+  Open pull request. It leaves once the checks pass, the PR is merged or
+  closed, or no pane shows it. Nothing is listed while Settings › Git safety ›
+  Show pull request status is off. (#3806)
+
+- **A pull request that stays red stops nudging its agent and comes to you.** After a set number of failing pushes in a row (Settings › General › Git safety › "Fix cycles before asking you", 3 by default, 0 for no limit), wmux stops telling the agent about the PR, sends you one notification, and keeps the PR in your Inbox with the count, **Resume nudges** and **Dismiss**. Green, merged or closed resets the count. (#3807)
+
+- **Qwen Code panes can show their status from hooks.** `wmux setup-hooks
+  --agent qwen` adds hooks named `wmux` to `~/.qwen/settings.json`, next to
+  your own, so a Qwen Code pane shows working, done, failed and waiting for
+  approval as Claude Code's does. `--remove` takes out only wmux's hooks, and a
+  settings file with comments is left alone with the entries printed instead.
+  This is set up from Qwen Code's documentation and has not been checked
+  against a running Qwen Code yet. (#3808)
+
+- **A task's reported pull request is graded on its checks.** When a task reports for review or completes, wmux reads the checks of each pull request its report names, until they settle (up to 2 hours), while "Show pull request status" is on. A failing one comes to your Inbox as a to-do, with **Open pull request** and **Dismiss**. A bot task's row in the Bots worker tree shows the result, such as "PR #42: checks passed". (#3811)
+
+- **Custom agents in the agent pickers.** A custom agent marked to show in
+  the pickers is listed in a Custom group in Quick Launch and in the titlebar
+  + menu. A pick starts it in the chosen folder; one not allowed yet asks
+  first, and a cancel starts nothing. The fan-out dialog lists them as
+  unavailable there, since a fan-out runs one from a preset row only. One
+  that was removed shows as unavailable, with the reason on hover. (#3812)
+
+- **A fan-out task can take its own tasks' work and close them.** At a fan-out depth of 2 or 3, an agent in a fan-out task can call `task_adopt` to merge one of its own tasks onto its branch, then `task_close` to close it, which asks you first. Close is refused until the work is on the task's branch. Only the tasks it started itself are in reach. (#3813)
+
+- **Custom agents report their own state.** A custom agent that prints the
+  program status sequence (OSC 7501) drives its pane's status under its own
+  name. One whose window title shows a spinner while it works reads as
+  working when "Its window title shows when it is working" is on. Settings ›
+  Roles & fan-out › Custom agents also has "Show in the agent pickers".
+  Changing either toggle asks you to allow the agent again. (#3814)
+
+- **Resume a custom agent after a restart.** A custom agent with a session
+  picker flag (Settings › Roles & fan-out › Custom agents) is offered on a pane
+  that ran it and came back as a shell: **Open Tern's sessions** opens the
+  agent's own session list in a new tab, and the shell closes once that tab is
+  open. Only the exact launch line followed by the picker flag is allowed, and a
+  changed agent asks for approval first. A new guide,
+  [custom agents](docs/how-to/custom-agents.md), covers defining, approving and
+  resuming them. (#3815)
+
+- **Gemini CLI panes can show their status from hooks.** `wmux setup-hooks
+  --agent gemini` adds hooks named `wmux` to `~/.gemini/settings.json`, next to
+  your own and next to wmux's MCP entry, so a Gemini CLI pane shows working,
+  done and waiting for approval as Claude Code's does. `--remove` takes out
+  only wmux's hooks. A settings file with comments is left alone with the
+  entries printed instead, and install and `--status` say when Gemini's own
+  hooks switch is off without changing it. This is set up from Gemini CLI's
+  source and documentation and has not been checked against a running Gemini
+  CLI yet. (#3818)
+
+- **Grok panes can show their status from hooks.** `wmux setup-hooks --agent
+  grok` writes wmux's own `~/.grok/hooks/wmux.json` (under `$GROK_HOME` when it
+  is set), so a Grok pane shows working, done, failed and waiting for approval
+  as Claude Code's does, including a turn cancelled with Esc. Your other Grok
+  hook files are never read or written, and `--remove` deletes only wmux's
+  file. Grok also runs the hooks in `~/.claude/settings.json`; while wmux's
+  Grok file is installed, wmux's Claude Code hooks do nothing in a Grok pane,
+  and without it they run as before. Hooks load on grok 1.0.0+; an
+  Esc-cancelled turn reports done only on 1.0.3+. This is set up from Grok's
+  source and documentation and has not been checked against a running Grok
+  yet. (#3819)
+
+### Changed
+
+- **A bot no longer marks an item done while its work is still open.** If wmux can see that a linked worker is still running or its pull request is still open, the bot is told what is still open and must finish it, or close the item anyway with a reason, which is kept in the item's history. Work wmux cannot see the state of does not block it, and closing an item yourself is unchanged. (#3715)
+
+- **Archiving a look around suggestion in the Inbox dismisses it** on the bot's page too, so it isn't offered again. (#3718)
+
+- **A work item whose worker is held says so.** When the worker behind a bot's work item hits its usage limit or is waiting on its provider, the item moves to Waiting in the bot's Work panel with the reason, such as "usage limit until 14:00" or "provider". It goes back to its own group (In progress or Planned) once the wait ends. (#3719)
+
+- **A bot reads only its workers' panes and the panes handed to it.** A
+  bot's `terminal_read` no longer reaches every pane of its workspace, nor
+  the active pane when it names none. It reads the panes in the workspaces
+  of the tasks it started (and of their resumed workers) and the panes its
+  owner handed it. To let a bot read another pane, hand it that pane. (#3720)
+
+- **A resumed worker's workspace lends a bot that worker's pane only.**
+  When a bot's task has ended and its worker was resumed, the bot can read
+  that worker's pane, but no longer another pane opened later in the same
+  workspace. (#3722)
+
+- **Code signing policy and privacy statement.** The README states how
+  releases are signed and approved, and PRIVACY.md lists every connection
+  wmux makes on its own, with the setting that turns each off. Two new
+  settings, both on by default: Settings › Git safety › Show pull request
+  status (off: no background `gh pr view`), and Settings › Language and
+  updates › Spell check (off: the spell checker is turned off, so no
+  dictionary is asked for on Windows and Linux). (#3727)
+
+- **Codex events on Windows find which pane they came from with a native process-table lookup when it is available.** When the wmux native helper is installed beside the Codex bridges, each Codex hook or notify event reads the process table directly instead of starting PowerShell; on Windows this measured a few milliseconds instead of about 300 ms. PowerShell remains the fallback when the native helper is missing or older, or when native runs are turned off. (#3740)
+
+- **Fleet View on Windows reads per-pane memory directly instead of through PowerShell.**
+  The per-pane memory chips used to start a PowerShell query every few seconds
+  while Fleet View was open, which took over half a second each time. They now
+  read the same numbers directly, so Fleet View is faster and lighter on the
+  machine. PowerShell is used only as a fallback when the direct read is
+  unavailable. (#3741)
+
+- **Fast terminal output costs less CPU.** When a program printed in many small pieces, as a build log or a test runner often does, wmux handled each piece on its own all the way to the window. It now gathers pieces that arrive within a few milliseconds of each other and handles them together. The first output after a quiet moment, such as the echo of a key you typed, still appears at once. (#3743)
+
+- Bots: a folder's bots sit one step in on a thin guide line, so the bots in no folder, below it, no longer read as part of it. (#3744)
+
+- **Terminals behind a page stop drawing until you come back.** A terminal
+  behind Fleet, Bots, Git, Settings or another page now holds its output, as
+  one in a background workspace already did, and catches up the moment you
+  return, ending on the same screen it would have shown. A terminal you can't
+  see no longer blinks its cursor. Fleet's preview of a pane that is holding
+  output shows its latest output rather than the screen it had when you left. (#3761)
+
+- **The Bots page says where Claude Code runs for a WSL setup.** On Windows, when Claude Code is not installed but is found in WSL, the first screen says so and that Bots need the Windows version. With WSL as the default shell, the Bots page says that bot workers run in WSL and use the Claude Code signed in there. (#3762)
+
+- **Panes you are not working in redraw at most 15 times a second.** A visible pane that is streaming output while you are not typing in it, pointing at it or selecting in it now shows its new output together with the other such panes, up to 15 times a second, instead of each one redrawing the window on its own. A busy build streaming next to the pane you work in costs much less GPU and CPU. The pane you type in, point at or select in keeps updating as it did before, and a pane you click or type into shows what it was holding at once. (#3765)
+
+- **Closing a pane stops the programs it started (macOS and Linux).** Closing a pane, tab or workspace, from the app or from a phone or web client, now stops the processes its shell started, as a terminal does. That includes dev-server workers, MCP servers and other programs started detached. They get SIGHUP and SIGTERM, and whatever is still running 2 seconds later is killed. A program started with `nohup` keeps running. To keep the old behaviour, turn on Settings → Terminal → "Keep background processes when a pane closes". (#3771)
+
+- **A fan-out task on this PC starts no tasks of its own for now, whatever the Fan-out depth setting says.** The setting still applies to agents another PC started. Its description in Settings › Roles & fan-out says so. (#3772)
+
+- **The fan-out settings can be changed only from the main window.** (#3772)
+
+- **Clicks reach a covered Chrome or Edge window without bringing it up.**
+  When a Chromium or Electron window was fully covered by another window,
+  clicking one of its buttons, links or check boxes failed and asked you to
+  bring the window up. The click now goes to the covered window in the
+  background, at the element's point, after a check that nothing on the
+  page sits over the element there; your window stays in front and the
+  cursor does not move. (#3778)
+
+- **Starting a fan-out from a task workspace is refused while fan-out tasks
+  are held to one level.** This covers every way to start one: the fan-out
+  dialog, a new worktree from Quick Launch, and a new worktree from the Git
+  page's hand-off or To hand out. wmux says why, and suggests starting it from
+  the workspace that started the task. Agents already followed this rule. (#3780)
+
+- **The diff panel no longer applies the changes of a task that another fan-out task started.** It says why instead. (#3780)
+
+- **Quick Launch from a task lists the agent under that task.** An agent you start from Quick Launch's "current checkout" while a task workspace is picked now appears in the sidebar under that task's row, one level in. Before, it was listed at the top level, away from the task it was started for. (#3791)
+
+- **A saved fan-out depth of 2 or 3 goes back to 1 once.** The first time wmux reads the setting after this update, a depth of 2 or 3 saved earlier reads as 1, and Settings shows a one-line note under Fan-out depth saying what it was. An agent another PC started can then start nothing more here until you raise the depth again; a depth you set after the update stays. (#3804)
+
+- **A custom agent starts only once you allow it.** wmux shows the line it
+  will type and asks before a role binding, a fan-out preset or a new pane
+  starts one of your custom agents, and asks again when the agent's command,
+  arguments or flags change. Custom agents you already have start unallowed:
+  the first launch of each is refused and asks, or allow them in Settings ›
+  Roles & fan-out › Custom agents. A deleted agent is never started. (#3810)
+
+- **Right, double and triple clicks reach a covered Chrome or Edge window
+  without bringing it up.** On Windows these clicks always took the front
+  and moved the cursor, and a double or triple click often did not even
+  land. They now go to a Chromium or Electron window in the background, the
+  way a real click arrives; your window stays in front and the cursor does
+  not move. Other windows still come to the front for them, as before.
+  (#3816)
+
+- **Closing a task that started tasks of its own.** When tasks may start tasks
+  of their own, an agent's close of a task whose own tasks are still open is
+  refused, naming them. The agent adopts their work if needed and closes each
+  one first, or closes again with `children: "close"` to close them first,
+  deepest first. The close stops at the first one refused, and the task stays
+  open. Settings › Roles & fan-out
+  can let such a close go ahead and leave them running. Your own close from the
+  app is never refused: its confirmation counts the open tasks, and a notice
+  follows if any were left running. (#3817)
+
+- **The account login-status request is answered only for the main window, like the account vault.** The check that the account vault channels use now runs first for the login-status poll as well. Sign-in from Settings › Accounts works as before. (#3838)
+
+### Fixed
+
+- **A denied permission prompt no longer keeps a pane locked.** When Claude asked to run a tool, showed its permission prompt, and the turn then ended without running it, wmux kept treating the pane as showing that prompt, so sending input to it was refused for good. The end of the turn now clears it. (#3725)
+
+- **A bot whose Claude sign-in expired now says so and offers Sign in.** "Failed to authenticate: OAuth session expired and could not be refreshed" (and a refused sign-in) used to show as a raw error while the bot kept retrying. The bot now stops at the first such failure, its chat line reads "<bot> is signed out of Claude" with a Sign in button for that bot's account, and its Bots page shows the same Sign in fix. (#3726)
+
+- **Settings › Accounts lists WSL homes again after an app-only restart.** Opening the page reads the live WSL panes' claude homes, so the lines no longer stay empty until a fan-out runs. (#3729)
+
+- **A WSL sign-in now runs as the Linux user the home was reported under.** A status line's Sign in and Sign in again on a signed-out WSL pane open the tab as that user, not the distro's default user, so a home under another user can be signed in. Sign in again falls back to the default user when the panes that signed out are all closed. (#3729)
+
+- Bots: dragging a selection out of a list where the open bot sits in a collapsed folder now moves the open bot too, the same bots Move to folder… moves. (#3744)
+
+- **A restored Windows pane now opens at the same scroll position it had.** After a pane on Windows was made taller, reopening or reattaching it could show the view scrolled a few rows away from where it was, with the cursor on a different row. wmux now rebuilds the pane's screen using the same resize rules the Windows terminal uses. (#3746)
+
+- Browser: a protected Chrome could fail to open on a slow first start (mostly Windows), refused with "a restored tab could not be closed: the page list went unanswered". The launch now waits for Chrome's first page list as long as it waits for Chrome itself to start, and still refuses when the list never answers. (#3747)
+
+- **A message wmux held for a busy pane is no longer lost when the app restarts.** A task message that a pane could not take yet (its agent was mid-turn, held at a usage limit or behind a check wmux could not make) waited only in the app's memory, so quitting or updating the app lost it. The background service now keeps a copy, and after a restart wmux types it once the pane can take it, but only into the same agent it was meant for: a message whose agent was started again, or that wmux was already typing when the app stopped, is dropped rather than typed twice. The pane shows how many messages wait, and the pane that sent the task shows whom it waits for. It still waits in memory only, and an app restart still loses it, when the background service predates this version or when wmux cannot identify the agent in that pane (for example an agent inside WSL). A restart of the background service itself (a reboot, or an update that replaces it) drops every held message. (#3749)
+
+- Browser: a protected Chrome could fail to open on a slow start, refused with "proxy route not proven (no-answer)". Opening the check's probe tab no longer uses up the time the check waits for the probe; a probe that never reaches the proxy is still refused. (#3751)
+
+- **Remove takes away every firewall rule wmux made for this install.** On
+  Windows, the daemon runs from a staged copy of wmux, or from the install
+  itself when that copy cannot be made, and each gets its own pair of rules.
+  If both had been used, Remote > Details > Firewall > **Remove** cleared only
+  one pair and left the other Allow rule in place. Remove and Allow through
+  firewall now clear both. (#3752)
+
+- **The pre-commit secret check now runs for repositories inside WSL.** A repository opened through its `\\wsl$\…` or `\\wsl.localhost\…` share gets its check made executable inside the distro, so Linux git runs it. A repository that already had the check is repaired the next time wmux opens it. (#3763)
+
+- **Task worktrees of a repository inside WSL survive a `git worktree prune` run in WSL.** wmux locks each such worktree when it creates it, and takes off only its own lock when the task closes; a lock you set yourself stays. (#3763)
+
+- **A bot worker in WSL starts with exactly one settings file.** The worker's own settings, with its rules and wmux's hooks, are the only `--settings` Claude Code receives. (#3763)
+
+- **Pane status checks no longer see a stale prompt after a pane shrinks and
+  grows back.** When the daemon clears a pane's output history, cached screen
+  reads and Fleet previews also drop the discarded text. (#3764)
+
+- **Typing into a pane that streams output shows each keystroke at once again.** Its echo no longer waits behind batched output, which on Windows added about 16 ms. Batching of that pane's output pauses for 50 ms after each keystroke. (#3766)
+
+- **Computer use on Windows gives the front back after a late activation.**
+  When an agent clicked a background window without real input, and that
+  window brought itself to the front a moment later, it kept the front, so
+  the user's next keys could land in it. The front now goes back to the
+  user's window when this happens within about half a second of the click. (#3770)
+
+- **Terminals hidden while wmux starts show the right letter spacing when
+  you come back to them.** If the app font finished loading while a terminal
+  was in a background workspace or behind a page, the terminal could come
+  back with letters drawn too wide or too narrow until something redrew it.
+  It now redraws its letters with the loaded font as soon as it is shown. (#3775)
+
+- **Closing a pane on Windows no longer closes windowed programs it started.** Closing a pane, or its shell exiting, ended every program the pane had started, an unsaved Notepad window included, and shutting down wmux did the same. Now programs with a window, or with a console window of their own, keep running with everything they started. Programs attached to the pane's console get its close event, and background programs still running 2 seconds later are stopped, as on macOS and Linux. Settings → Terminal → "Keep background processes when a pane closes" now applies on Windows too: with it on, only the shell ends. Shutting down wmux ends only the pane shells. (#3777)
+
+- **`browser_repl` no longer sends the next snippet to a worker that has
+  already reported its exit between runs.** The next call could fail while
+  the old process was still cleaning up, most often on Windows. It now waits
+  for that process to close and starts a fresh runtime; if the process does
+  not close in time, that run does not start and the call says so. (#3788)
+
+- **Messages reach a Codex CLI 0.177 pane whose input box is empty.** wmux
+  read the line Codex 0.177 draws under its input box as text someone had
+  typed, so a message to an idle Codex pane was refused with "the agent's
+  input box already holds a draft", and a Chat view send waited as busy. An
+  empty box now reads as empty; a box with text in it is still left alone. (#3789)
+
+- **A crash or force-stop of wmux's background process no longer closes windowed programs started from a pane on Windows.** When the process that holds the terminals crashed, or was ended (for example with End task in Task Manager), every program a pane had started ended with it, an unsaved Notepad window included. Now programs with a window, or with a console window of their own, keep running with everything they started, and the rest are stopped at once. With Settings → Terminal → "Keep background processes when a pane closes" on, only the shells end. This needs the default terminal engine; ending the whole process tree still ends everything. (#3790)
+
+- **A message sent to Codex CLI while it is working is no longer left
+  unsent in its input box.** Codex kept a message typed during a turn in its
+  input box, and nothing sent it once the turn ended. A message to a Codex pane
+  in the middle of a turn is now kept and typed after the turn ends, within a
+  minute; one wmux cannot keep (a hand-off, or a very long text) is refused
+  with the reason instead of being typed. Messages to Claude Code are typed as
+  before. (#3792)
+
+- **Prefix shortcuts work while typing in Korean.** With a Hangul input
+  source on, the key after the prefix (Ctrl+B), such as `d` to hide the window
+  or `c` for a new workspace, showed "Unknown" and did nothing. Now a letter
+  or digit key runs its shortcut whatever character the input source gives
+  for it, so Cyrillic and Greek layouts work the same way. A character typed
+  with Option or AltGr is not read as its key's letter. (#3794)
+
+- **A pane that comes back after a restart sees a running Codex CLI 0.177.**
+  wmux did not recognise Codex 0.177's input box on a restored pane's screen,
+  so the offer to resume the agent stayed up while Codex was already running
+  there. (#3798)
+
+- `task_close` no longer fails on the agent's side when you take more than 10 seconds to answer its prompt. (#3813)
+
+- A task started by another task now gets the "reaches the repository through its parent" answer from `task_push`, even when its origin is a local folder. (#3813)
+
+- A task's close or pull request prompt that was queued behind another prompt no longer counts down past the time wmux waits for your answer. Before, approving it near the end of its countdown did nothing. (#3813)
+
+- **Full-screen redraws use far less CPU when output arrives faster than the
+  screen can draw it.** Each time a held frame went over its size limit, wmux
+  scanned every queued byte again for an unfinished escape sequence; it now
+  scans only what arrived since the last time. (#3842)
+
+- **Claude Code tool calls no longer wait two minutes when nobody can approve them remotely.** With `wmux web --allow-input` running and no viewer or paired device able to answer, every tool call used to sit at the permission gate for 120 s before going on to Claude Code's own permission prompt. It now goes on at once. When a viewer with input, or a paired phone that may approve, is there, the gate waits for their answer as before. (#3847)
+
+### Security
+
+- **Links from remote machine panes can no longer reach your own computer through alternate spellings of localhost,** such as `localhost.` with a trailing dot or IPv6 forms of a loopback address. (#3730)
+
+- **The link warning shows the destination host on its own line, and ignores Open for a moment after it appears,** so a long address cannot hide the domain and a double-click cannot confirm it. (#3730)
+
 ## [4.19.0] — 2026-12-08
 
 ### Added
