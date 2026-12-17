@@ -2874,6 +2874,29 @@ describe('WebTerminalServer', () => {
       expect(server.hasGateAnswerer).toBe(false);
     });
 
+    it('a stream whose response already ended has nobody behind it', async () => {
+      withRoster();
+      await startRW();
+      // The state a stream is in between its close and its removal (a pending
+      // stream whose first screen is still queued, say).
+      const streams = (server as unknown as { eventClients: Set<unknown>; pendingStreams: Set<unknown> });
+      const operator = { kind: 'operator' };
+      const ended = { res: { destroyed: false, writableEnded: true }, principal: operator, detach: () => undefined };
+      const destroyed = { res: { destroyed: true, writableEnded: false }, principal: operator, detach: () => undefined };
+      streams.pendingStreams.add(ended);
+      streams.eventClients.add(destroyed);
+      try {
+        expect(server.hasGateAnswerer).toBe(false);
+        const open = { res: { destroyed: false, writableEnded: false }, principal: operator, detach: () => undefined };
+        streams.eventClients.add(open);
+        expect(server.hasGateAnswerer).toBe(true);
+        streams.eventClients.delete(open);
+      } finally {
+        streams.pendingStreams.delete(ended);
+        streams.eventClients.delete(destroyed);
+      }
+    });
+
     it('a roster it cannot list or read counts as an answerer, so the gate waits as before', async () => {
       await startRW();
       // This resolver has no list(): the roster cannot be read.

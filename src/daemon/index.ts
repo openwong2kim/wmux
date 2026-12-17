@@ -6349,6 +6349,9 @@ function registerRpcHandlers(
       // or paired device holding the input grant, the call goes straight to
       // the session's own permission flow instead of waiting out the deadline.
       if (!shouldArmGate({ answerable: gateAnswerable, hasAnswerer: () => webTerminalServer?.hasGateAnswerer === true })) {
+        // A gate that could be answered but has nobody to answer it: the tool
+        // start still retires a stale question, as the gated path does.
+        if (gateAnswerable()) ingest.retireStaleQuestionOnToolStart(signal);
         // Claude Code's own post-turn fork (recap, prompt suggestion) is not
         // the pane's turn: as tool_started it relit an idle pane for good.
         if (!isInternalForkPayload(signal.payload)) ingest.handle({ ...signal, kind: 'agent.tool_started' });

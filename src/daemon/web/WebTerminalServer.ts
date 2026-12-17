@@ -1924,8 +1924,12 @@ export class WebTerminalServer {
    */
   get hasGateAnswerer(): boolean {
     if (!this.canResolveGates) return false;
-    for (const streams of [this.clients, this.pendingStreams, this.eventClients] as Iterable<{ principal: WebPrincipal }>[]) {
-      for (const stream of streams) if (this.mayInput(stream.principal)) return true;
+    for (const streams of [this.clients, this.pendingStreams, this.eventClients] as Iterable<{ res: http.ServerResponse; principal: WebPrincipal }>[]) {
+      // A stream whose response already ended (closing, or waiting on its
+      // first screen after the caller left) has nobody behind it.
+      for (const stream of streams) {
+        if (!stream.res.destroyed && !stream.res.writableEnded && this.mayInput(stream.principal)) return true;
+      }
     }
     const list = this.deps.devices?.list;
     if (!list) return true;

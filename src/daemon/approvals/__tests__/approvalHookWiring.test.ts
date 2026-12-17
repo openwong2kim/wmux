@@ -113,6 +113,16 @@ describe('hook → approval registry wiring', () => {
     expect(approvals.retired).toEqual(['pty-a']);
   });
 
+  it('#3846 — a tool start the gate does not hold (nobody to answer) still retires a question that is gone; the question itself does not', () => {
+    const { ingest, approvals } = makeIngest();
+
+    ingest.retireStaleQuestionOnToolStart(makeSignal({ kind: 'agent.awaiting_permission', payload: { tool_name: 'Bash' } }));
+    ingest.retireStaleQuestionOnToolStart(makeSignal({ kind: 'agent.awaiting_permission', payload: { tool_name: 'AskUserQuestion' } }));
+    ingest.retireStaleQuestionOnToolStart(makeSignal({ kind: 'agent.awaiting_permission', payload: {} }));
+
+    expect(approvals.retired).toEqual(['pty-a']);
+  });
+
   it('a hook awaiting_input that EMITS creates a request', () => {
     const { ingest, approvals } = makeIngest();
 

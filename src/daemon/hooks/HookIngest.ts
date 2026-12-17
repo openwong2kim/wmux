@@ -933,6 +933,12 @@ function openCodeRequestId(signal: AgentSignal): string | undefined {
   return signal.agent === 'opencode' && typeof raw === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(raw) ? raw : undefined;
 }
 
+/** A tool start that may retire a stale question on its pane: any named tool but the question itself. */
+function retiresStaleQuestion(signal: AgentSignal): boolean {
+  const toolName = signal.payload?.tool_name;
+  return typeof toolName === 'string' && toolName !== 'AskUserQuestion';
+}
+
 export class HookIngest {
   readonly router: HookSignalRouter;
   private readonly meter: SignalLatencyMeter;
@@ -1164,6 +1170,23 @@ export class HookIngest {
   }
 
   /**
+   * #3846 — the stale-question retirement a gated tool start runs (see
+   * handlePermissionGate), for a tool start the gate does not hold because
+   * nobody can answer it. Routed the same way; nothing else is touched.
+   */
+  retireStaleQuestionOnToolStart(signal: AgentSignal): void {
+    if (!retiresStaleQuestion(signal) || isInternalForkPayload(signal.payload)) return;
+    let sessionId: string | null | undefined;
+    try {
+      sessionId = routeSignal(signal, this.deps.listLiveSessions(), this.deps).sessionId;
+    } catch {
+      return;
+    }
+    if (!sessionId || this.foreignProcessReason(signal, sessionId)) return;
+    this.deps.approvals?.retireStaleQuestion?.(sessionId);
+  }
+
+  /**
    * #783 — handle a PreToolUse permission-gate signal from the bridge. Called
    * by the `daemon.hooks.signal` RPC handler INSTEAD of `handle()` for
    * `agent.awaiting_permission` signals, because the daemon decides gate vs
@@ -1262,7 +1285,7 @@ export class HookIngest {
     // Another tool is starting on this pane: a question Esc'd away earlier may
     // still be on record. The registry retires it only if the screen shows it
     // gone — a subagent's tool can run while the lead's question is up.
-    if (toolName !== null && toolName !== 'AskUserQuestion') {
+    if (retiresStaleQuestion(signal)) {
       this.deps.approvals?.retireStaleQuestion?.(sessionId);
     }
     const gatedTools = this.deps.gateConfig?.().gatedTools ?? [];
