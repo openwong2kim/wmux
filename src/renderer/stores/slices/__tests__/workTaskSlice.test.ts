@@ -255,6 +255,29 @@ describe('workTaskSlice', () => {
       expect(lineage.mock.calls.map((c) => c[0].length)).toEqual([512, 1]);
       expect(store.getState().taskLedgerEnded).toEqual({ 'child-0': true, 'child-512': true });
     });
+
+    it('keeps the checks of open tasks from the same read, shape-checked; a failed read keeps the last answer', async () => {
+      store.setState({ workspaces: [{ id: 'child-a' }, { id: 'child-b' }, { id: 'child-c' }, { id: 'child-d' }] } as never);
+      const red = { grade: 'red', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc', failing: ['lint'] };
+      const lineage = vi.fn(async () => ({
+        'child-a': { owner: 'o', at: 1, prChecks: red },
+        'child-b': { owner: 'o', at: 1, prChecks: { grade: 'green', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
+        'child-c': { owner: 'o', at: 1, prChecks: { grade: 'pending', url: 'https://github.com/o/r/pull/7', prNumber: -1, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
+        'child-d': { owner: 'o', at: 1, prChecks: { grade: 'pending', url: 'javascript:alert(1)', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
+      }));
+      (globalThis as { window?: unknown }).window = { electronAPI: { fanout: { lineage } } };
+      await store.getState().refreshTaskLedgerEnded();
+      expect(store.getState().taskPrChecks).toEqual({ 'child-a': red });
+      const kept = store.getState().taskPrChecks;
+      await store.getState().refreshTaskLedgerEnded();
+      expect(store.getState().taskPrChecks).toBe(kept);
+      lineage.mockRejectedValueOnce(new Error('main not ready'));
+      await store.getState().refreshTaskLedgerEnded();
+      expect(store.getState().taskPrChecks).toEqual({ 'child-a': red });
+      lineage.mockResolvedValueOnce({ 'child-a': { owner: 'o', at: 1 } } as never);
+      await store.getState().refreshTaskLedgerEnded();
+      expect(store.getState().taskPrChecks).toEqual({});
+    });
   });
 });
 

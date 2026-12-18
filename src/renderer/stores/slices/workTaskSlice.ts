@@ -25,7 +25,7 @@ import { unwrapRpc } from '../../utils/unwrapRpc';
 import { listMissionsByOwner } from '../../../shared/missionListBatch';
 import { unpinNestedTasks } from '../../utils/sidebarLayout';
 import { provenanceFromAudit, sameProvenance, type FanoutAuditLike, type FanoutProvenance } from '../../utils/fanoutProvenance';
-import { sameFanoutOrigin, sanitizeFanoutOrigin, type FanoutOrigin } from '../../../shared/fanoutOrigin';
+import { readLineageChecks, sameFanoutOrigin, sameLineageChecks, sanitizeFanoutOrigin, type FanoutLineageChecks, type FanoutOrigin } from '../../../shared/fanoutOrigin';
 
 /** The mission bridge useRpcBridge installs (reads + the close used for workspace-lifetime binding). */
 interface MissionRpcBridge {
@@ -162,7 +162,11 @@ export interface WorkTaskSlice {
    * it. Refreshed with every mission pass.
    */
   taskLedgerEnded: Record<string, true>;
-  /** Re-read `taskLedgerEnded` for the open workspaces. Every mission pass
+  /** Task workspace id → the checks of the PRs its open task's report named,
+   *  pending or red, from FANOUT_LINEAGE's `prChecks` (Fleet's Ready to
+   *  review row). Read with `taskLedgerEnded`. */
+  taskPrChecks: Record<string, FanoutLineageChecks>;
+  /** Re-read `taskLedgerEnded` and `taskPrChecks` for the open workspaces. Every mission pass
    *  runs it, and the sidebar's bulk close runs it once more right before it
    *  re-checks each task. A failed read keeps the last answer. */
   refreshTaskLedgerEnded: () => Promise<void>;
@@ -231,6 +235,7 @@ export const createWorkTaskSlice: StateCreator<
   fanoutOrigin: {},
   fanoutLineage: {},
   taskLedgerEnded: {},
+  taskPrChecks: {},
   fanoutRefreshSettled: false,
 
   markFanoutRefreshSettled: () =>
@@ -246,6 +251,7 @@ export const createWorkTaskSlice: StateCreator<
       delete state.fanoutProvenance[workspaceId];
       delete state.fanoutOrigin[workspaceId];
       delete state.taskLedgerEnded[workspaceId];
+      delete state.taskPrChecks[workspaceId];
     }),
 
   noteFanoutSpawn: (workspaceId, ownerWorkspaceId, origin) =>
@@ -399,6 +405,7 @@ export const createWorkTaskSlice: StateCreator<
     if (!lineage) return;
     const ids = get().workspaces.map((w) => w.id);
     const ended: Record<string, true> = {};
+    const checks: Record<string, FanoutLineageChecks> = {};
     for (let i = 0; i < ids.length; i += LINEAGE_IDS_PER_CALL) {
       let raw: unknown;
       try {
@@ -407,15 +414,21 @@ export const createWorkTaskSlice: StateCreator<
         return; // main not ready — the next pass retries
       }
       if (!raw || typeof raw !== 'object') return;
-      for (const [id, entry] of Object.entries(raw as Record<string, { ledgerEnded?: unknown }>)) {
+      for (const [id, entry] of Object.entries(raw as Record<string, { ledgerEnded?: unknown; prChecks?: unknown }>)) {
         if (entry?.ledgerEnded === true) ended[id] = true;
+        const c = readLineageChecks(entry?.prChecks);
+        if (c) checks[id] = c;
       }
     }
     set((state: StoreState) => {
       const prev = Object.keys(state.taskLedgerEnded);
       const next = Object.keys(ended);
-      if (prev.length === next.length && next.every((id) => state.taskLedgerEnded[id])) return;
-      state.taskLedgerEnded = ended;
+      if (prev.length !== next.length || !next.every((id) => state.taskLedgerEnded[id])) state.taskLedgerEnded = ended;
+      const prevChecks = Object.keys(state.taskPrChecks);
+      const nextChecks = Object.keys(checks);
+      if (prevChecks.length !== nextChecks.length || !nextChecks.every((id) => sameLineageChecks(state.taskPrChecks[id], checks[id]))) {
+        state.taskPrChecks = checks;
+      }
     });
   },
 

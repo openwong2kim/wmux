@@ -3084,6 +3084,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-11 | A connection gains "Max calls per task" (default none: no limit). A signed-in connection's gateway counts a task's forwarded calls per connection and refuses one past the limit without forwarding it, with "<connection> reached its limit of N calls for this task. Do not retry; report back."; the task's rows and work item show the count and "limit reached" (Components › Bots). Phase 2 — a declared cost per tool and a credit ceiling — is not built | An unattended worker could loop a paid tool on the owner's account. Main only sees the calls it forwards, so the field is offered on remote connections and counted for signed-in ones; a resumed worker of the same task goes on counting |
 | 2026-12-11 | Delegated decision (#3033): a Bots-page folder's rows sit one step in on the `--border-soft` guide of the Sidebar's workspace groups (9px, rows 4px past it); unfiled rows keep the list's depth. Amends Bots › Folders and Sidebar › Groups (2026-11-29: "Bots-page folders stay unindented") | Unfiled rows below a folder sat at the same depth as its members and read as part of it; the two lists now draw a group the same way |
 | 2026-12-11 | A pane with messages wmux holds for it shows one `N held` chip in the tab strip's flow beside the Paused and Hand chips, in `--text-sub` with no colour; the pane that sent the task shows the same chip with "Waiting for <receiver>" (Components › Held chip) | A held message used to be invisible until it was typed, and lost on an app restart. Now it survives the restart, and both ends of the task can see it waiting. It is quiet because wmux, not the person, acts on it |
+| 2026-12-18 | Fleet's Ready to review row adds "Waiting on checks" / "Checks failed: <names>" from main's grade of the PR the task's report named, as plain meta text; the row is never hidden for it. The "ready for review" line to the pane that started the fan-out waits for those checks, up to Settings › Git safety "Wait for checks before ready for review" (30 min; 0 = at once) | Done means green (#1904): a task whose PR is still red or running read as done. Text, not a colour or a hidden row, keeps close, merge and Create PR one step away while saying why it is not done yet |
 
 ### Desktop conversation view
 
@@ -3591,7 +3592,10 @@ green check + "Finished", task title, owner workspace · branch (mono), files
 changed and +/− lines from a counts-only read (nothing drawn until it lands;
 "Changes unavailable" if it fails — never a partial total),
 `PR #N · state` when the metadata poll has one (or "PR linked" from the task
-record) and time since the agents finished. Row click / Enter / d = Open diff
+record), "Waiting on checks" or "Checks failed: <names>" while the checks of
+the PR the task's report named still run or failed (main's grade of its head;
+plain meta text, no colour, and dropped once the poll sees the PR on a newer
+head; the row stays listed either way) and time since the agents finished. Row click / Enter / d = Open diff
 (the task diff surface); ⋮ also holds Open PR or Create PR (p), Jump to task
 (j) and Close task (Backspace). Create PR and Close confirm inline with Cancel
 first and focused; Close is the task close path and keeps a dirty or unpushed

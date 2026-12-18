@@ -152,6 +152,7 @@ export default function FleetView() {
   // id list is the shared selector the sidebar rollup counts with (#1508).
   const reviewIds = useStore(useShallow(selectReviewQueueIds));
   const surfaceTurnEndAt = useStore((s) => s.surfaceTurnEndAt);
+  const taskPrChecks = useStore((s) => s.taskPrChecks);
   const surfaceStoppedBy = useStore((s) => s.surfaceStoppedBy);
   const setFleetFocusReview = useStore((s) => s.setFleetFocusReview);
   const fleetFocusReview = useStore((s) => s.fleetFocusReview);
@@ -333,12 +334,13 @@ export default function FleetView() {
     };
   }, [groups, filter, query, missions, showSettled, settledIds]);
   // Rows re-derive when a task's record, its workspace (name, metadata.pr —
-  // both live on the workspaces array) or a turn-end stamp changes. The
+  // both live on the workspaces array), its reported PR's checks or a
+  // turn-end stamp changes. The
   // output stamp (fallback for panes finished before stamping existed) is read
   // on the minute tick, as for the board. Membership comes from reviewIds.
   const reviewQueue = useMemo(
     () => (reviewIds.length === 0 ? [] : selectReviewQueue(useStore.getState()).filter((entry) => !isBotTask(entry.workspaceId, botOwners))),
-    [reviewIds, workspaces, botOwners, missions, surfaceTurnEndAt, now],
+    [reviewIds, workspaces, botOwners, missions, surfaceTurnEndAt, taskPrChecks, now],
   );
   // Cached change counts for tasks that left the queue are dropped.
   useEffect(() => {

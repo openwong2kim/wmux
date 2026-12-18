@@ -33,7 +33,9 @@ import { fanoutDepthVerdict, getFanOutGuards, launchedAuditTask, promptDigest, t
 import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { isOpenLedgerStatus } from '../../../daemon/ledger/TaskLedger';
-import type { LedgerStatus } from '../../../shared/ledger';
+import type { LedgerEntry, LedgerStatus } from '../../../shared/ledger';
+import { shownPrGrade } from '../../../shared/botTask';
+import { prStatusEnabled } from '../../metadata/prStatusSetting';
 import type { FanoutLineageEntry } from '../../../shared/fanoutOrigin';
 import {
   loadFanoutDepth,
@@ -139,6 +141,42 @@ export function markLedgerEnded(
   return entries;
 }
 
+/** Give each answered entry whose task is still open the checks of the PRs
+ *  its report named (FanoutLineageChecks): Fleet's Ready to review row says
+ *  "Waiting on checks" or "Checks failed". A pending grade no watch followed
+ *  to the end reads as unsettled (shownPrGrade, as on the Bots page) and adds
+ *  nothing; neither does a failed read, nor anything while "Show pull request
+ *  status" is off (nothing is graded then). */
+export function markPrChecks(
+  entries: Record<string, FanoutLineageEntry>,
+  rowOf: (taskWorkspaceId: string) => Pick<LedgerEntry, 'status' | 'prGrades'> | null | undefined,
+  opts: { now?: number; enabled?: boolean } = {},
+): Record<string, FanoutLineageEntry> {
+  if (opts.enabled === false) return entries;
+  const now = opts.now ?? Date.now();
+  for (const [id, entry] of Object.entries(entries)) {
+    let row: Pick<LedgerEntry, 'status' | 'prGrades'> | null | undefined = null;
+    try {
+      row = rowOf(id);
+    } catch {
+      row = null;
+    }
+    if (!row || !isOpenLedgerStatus(row.status)) continue;
+    const grades = Object.entries(row.prGrades ?? {}).map(([url, g]) => [url, { ...g, grade: shownPrGrade(g, now) }] as const);
+    const found = grades.find(([, g]) => g.grade === 'red') ?? grades.find(([, g]) => g.grade === 'pending');
+    if (!found) continue;
+    const [url, shown] = found;
+    entry.prChecks = {
+      grade: shown.grade === 'red' ? 'red' : 'pending',
+      url,
+      prNumber: shown.prNumber,
+      headSha: shown.headSha,
+      ...(shown.grade === 'red' && shown.failing?.length ? { failing: [...shown.failing] } : {}),
+    };
+  }
+  return entries;
+}
+
 export function registerFanOutHandler(service: FanOutService, getWindow?: () => BrowserWindow | null): () => void {
   // The Fleet Approvals tab's "recent unattended fan-outs" list.
   ipcMain.removeHandler(IPC.FANOUT_AUDIT_RECENT);
@@ -157,7 +195,8 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     wrapHandler(IPC.FANOUT_LINEAGE, async (_event: Electron.IpcMainInvokeEvent, ids: unknown) => {
       if (!Array.isArray(ids)) return {};
       const wanted = ids.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(0, 512);
-      return markLedgerEnded(getFanOutGuards().lineageFor(wanted), (id) => getTaskLedger().findByTaskWorkspace(id)?.status ?? null);
+      const rowOf = (id: string) => getTaskLedger().findByTaskWorkspace(id);
+      return markPrChecks(markLedgerEnded(getFanOutGuards().lineageFor(wanted), (id) => rowOf(id)?.status ?? null), rowOf, { enabled: prStatusEnabled() });
     }),
   );
 

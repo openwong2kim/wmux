@@ -154,6 +154,25 @@ describe('FleetView — Ready to review', () => {
     expect(row.querySelector('[data-fleet-elapsed]')?.textContent).toBe('5m');
   });
 
+  it('says a task\'s checks still run or failed, as text, and keeps the row', async () => {
+    act(() => { useStore.setState({ taskPrChecks: { 'ws-t1': { grade: 'pending', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } } }); });
+    mount();
+    await settle();
+    let row = reviewRow('ws-t1')!;
+    expect(row.querySelector('[data-fleet-review-checks]')?.textContent).toBe('Waiting on checks');
+    expect(row.getAttribute('aria-label')).toContain('Waiting on checks');
+    act(() => { useStore.setState({ taskPrChecks: { 'ws-t1': { grade: 'red', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc', failing: ['lint', 'unit'] } } }); });
+    await settle();
+    row = reviewRow('ws-t1')!;
+    const checks = row.querySelector<HTMLElement>('[data-fleet-review-checks]')!;
+    expect(checks.textContent).toBe('Checks failed: lint, unit');
+    expect(checks.getAttribute('style')).toBeNull();
+    expect(checks.className).toBe('');
+    act(() => { useStore.setState({ taskPrChecks: {} }); });
+    await settle();
+    expect(reviewRow('ws-t1')!.querySelector('[data-fleet-review-checks]')).toBeNull();
+  });
+
   it('names the requester: workspace › requesting pane, else who started it', async () => {
     act(() => { useStore.setState({ fanoutOrigin: { 'ws-t1': { kind: 'pane', paneId: 'po', surfaceId: 's-po', label: 'w0-0' } } }); });
     mount();
