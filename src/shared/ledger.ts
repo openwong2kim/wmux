@@ -146,7 +146,8 @@ export interface LedgerEntry {
 /** How a PR's checks stood when main last read them:
  *  - green / red: settled (required checks, or every check when none is required);
  *  - pending: still running (read again until they settle, for up to 2 h);
- *  - none: no check ran on the head within those 2 h;
+ *  - none: no check on the head in the first reads, or by the last (a check
+ *    that starts later within those 2 h grades it again);
  *  - unsettled: still running after 2 h, or not watched (too many PRs at once);
  *  - closed: merged or closed before its checks settled. */
 export type LedgerPrGradeValue = 'green' | 'red' | 'pending' | 'none' | 'unsettled' | 'closed';

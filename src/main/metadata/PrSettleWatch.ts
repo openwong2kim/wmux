@@ -5,7 +5,8 @@
 // - reads at 0, 30 s, 1, 2, 4, 8, 15 and 30 min after the watch started,
 //   then every 15 min up to 2 h (PR_SETTLE_SCHEDULE_MS);
 // - green, red or closed ends it; still pending after the last read records
-//   `unsettled`, and no check at all by then records `none`;
+//   `unsettled`; no check at all PR_SETTLE_NONE_READS reads in a row records
+//   `none` (the watch goes on: a check that starts later grades it again);
 // - every task of the watch gets each new grade (`record`); a task joining a
 //   running watch gets the last grade at once; a record that answers false
 //   (the row is gone) drops that task, and a watch with no task left ends;
@@ -24,7 +25,7 @@
 // - a draft with no check is final at once (`none`): a repository that runs
 //   no check on a draft would otherwise read as pending for the whole 2 h;
 // - every read is also told to `observe`, per task, as a verdict on the raw
-//   grade, before the none → pending rewrite above: `settled` (green, red,
+//   grade, before the rewrites above: `settled` (green, red,
 //   closed, a draft with no check, PR_SETTLE_NONE_READS reads in a row with
 //   no check, or the watch's last read), `pending`, or `failed` (the read
 //   failed). The caller nudge hold (deck/reviewNudgeHold.ts) runs on it; a
@@ -43,8 +44,9 @@ export const PR_SETTLE_SCHEDULE_MS: readonly number[] = [
 export const PR_SETTLE_WATCH_MAX = 20;
 export const PR_SETTLE_RECORD_TRIES = 3;
 export const PR_SETTLE_RECORD_RETRY_MS = 30_000;
-/** Reads in a row with no check at all after which `observe` is told the PR
- *  settled (a repository with no CI): the 0 s, 30 s and 1 min reads. */
+/** Reads in a row with no check at all after which the PR is graded `none`
+ *  and `observe` is told it settled (a repository with no CI): the 0 s,
+ *  30 s and 1 min reads. */
 export const PR_SETTLE_NONE_READS = 3;
 
 /** One read of a watched PR, as `observe` is told it. */
@@ -175,7 +177,7 @@ export class PrSettleWatch {
       if (draftNone) grade = 'none';
       else if (lastStep && grade === 'pending') grade = 'unsettled';
       else if (w.once && grade === 'none') grade = 'unsettled';
-      else if (!lastStep && grade === 'none') grade = 'pending';
+      else if (!lastStep && grade === 'none' && w.noneRun < PR_SETTLE_NONE_READS) grade = 'pending';
       const same = w.last && w.last.grade === grade && w.last.headSha === read.headSha
         && (w.last.failing ?? []).join('\0') === (read.failing ?? []).join('\0');
       if (!same) {

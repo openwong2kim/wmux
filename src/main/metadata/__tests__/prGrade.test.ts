@@ -252,14 +252,18 @@ describe('startPrGrading', () => {
 });
 
 describe('PrSettleWatch observe (the review line hold)', () => {
-  it('is told the raw grade: no check a few reads in a row settles, while the ledger still keeps pending', async () => {
-    const r = rig([{ grade: 'none', headSha: HEAD }]);
+  it('no check a few reads in a row settles and is graded none; the watch goes on, and a check that starts grades it again', async () => {
+    const r = rig([{ grade: 'none', headSha: HEAD }, { grade: 'none', headSha: HEAD }, { grade: 'none', headSha: HEAD }, pending, { grade: 'green', headSha: HEAD }]);
     r.watch.watch('t1', URL1);
     for (let i = 0; i < PR_SETTLE_NONE_READS; i++) await r.run();
     expect(r.observed.map((x) => x.verdict)).toEqual(['pending', 'pending', 'settled']);
     expect(r.observed.at(-1)?.at).toBe(PR_SETTLE_SCHEDULE_MS[PR_SETTLE_NONE_READS - 1]);
-    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['pending']);
+    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['pending', 'none']);
     expect(r.watch.size()).toBe(1);
+    await r.run();
+    await r.run();
+    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['pending', 'none', 'pending', 'green']);
+    expect(r.watch.size()).toBe(0);
   });
 
   it('a draft with no check is final at once: none is kept and the watch ends', async () => {

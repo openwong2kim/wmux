@@ -547,11 +547,15 @@ export function registerMetadataHandlers(
     fixCycles,
   );
   // Done means green: the PRs a task's report names are graded after it, and
-  // the "ready for review" line held for them is decided by those reads. A
-  // stop (quit, this handler registering again) or the setting going off
-  // sends every held line: nothing would decide them any more.
+  // the "ready for review" line held for them is decided by those reads. This
+  // handler registering again, or the setting going off, sends every held
+  // line. A quit does not: the next start holds those reports again from
+  // their pending grades, and a line sent now would be sent twice.
   const todos = prCiTodos;
-  stopPrGrading?.();
+  if (stopPrGrading) {
+    stopPrGrading();
+    reviewNudgeHolds.releaseAll();
+  }
   const stopGrading = startPrGrading({
     onTransition: (fn) => getTaskLedger().onTransition(fn),
     recordPrGrade: (id, url, grade) => getTaskLedger().recordPrGrade(id, url, grade),
@@ -572,7 +576,6 @@ export function registerMetadataHandlers(
   stopPrGrading = () => {
     offTurnedOff();
     stopGrading();
-    reviewNudgeHolds.releaseAll();
   };
   ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
   ipcMain.handle(IPC.PR_CI_TODOS_LIST, wrapHandler(IPC.PR_CI_TODOS_LIST, async (event) => {

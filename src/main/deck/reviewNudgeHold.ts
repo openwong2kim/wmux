@@ -21,7 +21,9 @@
 //   the row is still that report (review_requested, same rev) before it
 //   writes, so a task the brain bounced, or that moved on, gets nothing.
 // - A newer report of the same task replaces the hold without sending it.
-// - `releaseAll` (grading switched off or stopped) sends every held line.
+// - `releaseAll` (pull request status switched off, or grading started over)
+//   sends every held line. A quit does not: the next start holds the reports
+//   whose grade is still pending again (fanoutCallerNotify.ts).
 // A worker's own turn end still sends "updated" while a hold is on
 // (fanoutCallerStopNotify.ts): only the review line waits.
 
