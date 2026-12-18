@@ -38,12 +38,18 @@ import { handleAskPerson, handleHandoffAnswer, handleHandoffList, handleHandoffS
 
 let dir = '';
 let botN = 0;
+// Every router a test starts follows the module-wide decision store, so one
+// left running reacts to every later test's decision writes, in a dir that is
+// gone. Each is disposed when its test ends, passed or failed.
+const routers: HandoffRouter[] = [];
+const tracked = (r: HandoffRouter): HandoffRouter => { routers.push(r); return r; };
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wp5-roomrpc-'));
 });
 
 afterEach(() => {
+  for (const r of routers.splice(0)) r.dispose();
   setHandoffRouter(null);
   try {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -519,7 +525,7 @@ describe('room.post', () => {
     const far = bot('ws2', 'triage');
     const off = bot('ws1', 'maintainer', { enabled: false });
     const s = setup([lead, verifier, far, off]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     setHandoffRouter(router);
     s.wake.id = { wakeId: 'w-ment-1', attempt: 1 };
@@ -769,7 +775,7 @@ describe('a question a bot asks about an owner message answers it, raised now or
     s.ports.currentWake = () => ({ wakeId: 'w-q', attempt: 1, ownerCardId: m.id });
     s.ports.currentWakeThread = () => 'general' as never;
     const file = path.join(dir, 'factory', HANDOFFS_FILENAME);
-    const router = new HandoffRouter({ file, decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file, decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     const first = await handleAskPerson({ title: 'Ship now?' }, asBot(lead), { router: () => router, signedIn: () => false }) as { ok: boolean; decisionId?: string };
     // The thread holds the lead's open question: the verifier's waits.
@@ -783,7 +789,7 @@ describe('a question a bot asks about an owner message answers it, raised now or
     expect(await handleQuestionClose({ cardId: q.id }, asBot(lead), { router: () => router, signedIn: () => false })).toMatchObject({ ok: true });
     expect(questions()).toHaveLength(1);
     s.ports.currentWake = () => null;
-    const restarted = new HandoffRouter({ file, decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const restarted = tracked(new HandoffRouter({ file, decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await restarted.start();
     expect(questions().map((c) => [c.title, c.replyTo])).toEqual([['Ship now?', m.id], ['Run the slow suite first?', m.id]]);
   });
@@ -808,7 +814,7 @@ describe('one PR is one thread however the caller spells it', () => {
     handleRoomRead({ workspaceId: 'ws1', threadId: 'pr:Acme/App#12', markThroughSeq: 3 }, OPERATOR, s.deps);
     expect(s.writer.summary('ws1', canonical).unread).toBe(0);
     // Handoffs and questions store the canonical thread too.
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     const deps = { router: () => router, signedIn: () => false };
     expect(handleHandoffSend({ kind: 'dispatch', toWorkspaceId: 'ws1', title: 'go', body: '', threadId: 'pr:Acme/App#12' }, asBot(moa), deps)).toMatchObject({ ok: true, threadId: canonical });
     const ask = await handleAskPerson({ title: 'order?', threadId: 'pr:Acme/App#12' }, asBot(lead), deps);
@@ -894,7 +900,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     const lead = bot('ws1', 'lead');
     const dev = bot('ws1', 'lead');
     const s = setup([lead, dev]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     const deps = { router: () => router, signedIn: () => true };
     for (const kind of ['dispatch', 'result']) {
       expect(handleHandoffSend({ kind, toBotId: dev.id, title: 'the notes', body: 'what it read' }, asBot(lead), deps))
@@ -907,7 +913,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
   it('asks the owner only in its own 1:1: a question aimed nowhere lands there, one aimed at General or a task thread is refused', async () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     const dm = `dm:${lead.id}`;
     // The signed-in task's report wake runs in its task thread.
     s.wake.thread = 'task:t-signed';
@@ -938,7 +944,7 @@ describe('a delegate woken in a thread its dispatch opened posts there', () => {
         ? { id: 'grp-00000009', workspaceId: 'ws1', name: 'Ship', memberIds, threadId: GROUP as ThreadId, createdAt: 1, updatedAt: 1 }
         : null) };
     }
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     setHandoffRouter(router);
     const said = (groupMembers ? GROUP : `dm:${lead.id}`) as ThreadId;
@@ -1156,7 +1162,7 @@ describe('room.resolve', () => {
   it('answering a question card resolves its decision and wakes the bot that asked', async () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     setHandoffRouter(router);
     const ask = await handleAskPerson({ title: 'Merge?', body: '', threadId: 'task:t9' }, asBot(lead), { router: () => router, signedIn: () => false }) as { decisionId: string };
@@ -1258,7 +1264,7 @@ describe('human.correction from the owner\'s answers', () => {
   it('answering a bot question with any offered option records nothing; an answer outside the options is a question-override', async () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     setHandoffRouter(router);
     await handleAskPerson({ title: 'Merge?', body: '', threadId: 'task:a', options: ['Merge now', 'Wait'] }, asBot(lead), { router: () => router, signedIn: () => false });
@@ -1282,7 +1288,7 @@ describe('human.correction from the owner\'s answers', () => {
   it('words outside the options answer a question that invites them: the greeting, an "own words" option or wording; no override', async () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     setHandoffRouter(router);
     // The greeting, asked in the bot's first (intro) wake.
@@ -1325,7 +1331,7 @@ describe('human.correction from the owner\'s answers', () => {
   it('an override answered through handoff.answer (the phone path) is recorded too; a dismissal is not', async () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     setHandoffRouter(router);
     const ask = await handleAskPerson({ title: 'Merge?', body: '', threadId: 'task:a', options: ['Merge now', 'Wait'] }, asBot(lead), { router: () => router, signedIn: () => false }) as { handoffId: string };
@@ -1340,7 +1346,7 @@ describe('handoff.* / ask.person auth', () => {
   it('send and ask are a bot\'s; answer and list are the operator\'s; nobody else', async () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     const deps = { router: () => router, signedIn: () => false };
     for (const ctx of [WIRE, undefined]) {
       expect(handleHandoffSend({ kind: 'result', title: 'x', body: '' }, ctx, deps)).toMatchObject({ code: 'not_bot' });
@@ -1430,7 +1436,7 @@ describe('long room card text is shortened as the last step', () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
     s.ports.currentWakeThread = () => 'general' as never;
-    const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined });
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
     await router.start();
     try {
       const { title, text } = across();
