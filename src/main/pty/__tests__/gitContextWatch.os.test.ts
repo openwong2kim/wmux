@@ -14,6 +14,8 @@ import {
   REMOTE_POLL_MAX_MS,
   UNC_READER,
   offLoopReadersFor,
+  leavesLocalDiskAt,
+  type LinkFs,
   type Probe,
   type ProbeAnswer,
   type ProbeIo,
@@ -1494,13 +1496,14 @@ describe('offLoop readers per platform', () => {
    * disks, or throws. No real drive is classified. (Only reads under the cwd
    * count: off Windows, path.dirname cannot walk up a Windows path.)
    */
-  async function keysOnWindows(localFixedDrive: (root: string) => boolean, cwd: string): Promise<string[]> {
+  async function keysOnWindows(localFixedDrive: (root: string) => boolean, cwd: string, linkFs?: LinkFs): Promise<string[]> {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     const keys: string[] = [];
     const w = new GitContextWatcher(fakeWatchFactory().factory, {
       offLoop: true,
       localFixedDrive,
+      linkFs,
       readers: (share) => new InProcessProbeReader(async ({ op, path: p }) => {
         if (p.startsWith(cwd)) keys.push(share);
         return op === 'stat' ? 'missing' : null;
@@ -1539,6 +1542,100 @@ describe('offLoop readers per platform', () => {
 
   it('a WSL share keeps its own reader, whatever the drive check says', async () => {
     expect(await keysOnWindows(() => true, '\\\\wsl.localhost\\Ubuntu\\home\\me')).toEqual(['ubuntu']);
+  });
+
+  /**
+   * A fake drive for leavesLocalDiskAt: `links` maps a path to its link
+   * target (as readlink returns it); every other path is a plain directory
+   * unless listed in `missing` or `denied`. Paths compare case-insensitively.
+   */
+  function fakeLinkFs(links: Record<string, string>, opts: { missing?: string[]; denied?: string[] } = {}): LinkFs & { lstated: string[] } {
+    const lower = (m: Record<string, string>) => new Map(Object.entries(m).map(([k, v]) => [k.toLowerCase(), v]));
+    const linkMap = lower(links);
+    const fail = (code: string) => Object.assign(new Error(code), { code });
+    const lstated: string[] = [];
+    return {
+      lstated,
+      lstat: async (p) => {
+        lstated.push(p);
+        const id = p.toLowerCase();
+        if (opts.missing?.some((m) => m.toLowerCase() === id)) throw fail('ENOENT');
+        if (opts.denied?.some((m) => m.toLowerCase() === id)) throw fail('EACCES');
+        return { isSymbolicLink: () => linkMap.has(id) } as fs.Stats;
+      },
+      readlink: async (p) => {
+        const target = linkMap.get(p.toLowerCase());
+        if (target === undefined) throw fail('EINVAL');
+        return target;
+      },
+    };
+  }
+
+  const cdLocal = (drive: string) => drive === 'C' || drive === 'D';
+
+  it('finds where a path leaves the local disk through a junction or a symbolic link', async () => {
+    // No link along the path: read here.
+    expect(await leavesLocalDiskAt('C:\\work\\repo\\.git', cdLocal, fakeLinkFs({}))).toBeNull();
+    // A junction to a \\server\share path, as Node reports it.
+    expect(await leavesLocalDiskAt('C:\\link\\repo\\.git', cdLocal, fakeLinkFs({ 'C:\\link': '\\\\fs\\team' }))).toBe('C:\\link');
+    // A .git that is a symbolic link to a remote gitdir, in its device spelling.
+    expect(await leavesLocalDiskAt('C:\\repo\\.git\\HEAD', cdLocal, fakeLinkFs({ 'C:\\repo\\.git': '\\\\?\\UNC\\fs\\gitdirs\\repo' }))).toBe('C:\\repo\\.git');
+    // A link to a drive that is not a local fixed disk.
+    expect(await leavesLocalDiskAt('C:\\z\\repo', cdLocal, fakeLinkFs({ 'C:\\z': 'Z:\\team' }))).toBe('C:\\z');
+  });
+
+  it('follows a link that stays on local fixed disks, relative or chained, without reading past the disk', async () => {
+    const linkFs = fakeLinkFs({ 'C:\\a': 'D:\\b', 'D:\\b\\rel': '..\\c', 'D:\\c\\far': '\\\\?\\C:\\work' });
+    expect(await leavesLocalDiskAt('C:\\a\\rel\\far\\repo\\.git', cdLocal, linkFs)).toBeNull();
+    expect(linkFs.lstated.at(-1)).toBe('C:\\work\\repo\\.git');
+    // A chain off the disk is blamed on its first link, and the share is never read.
+    const offDisk = fakeLinkFs({ 'C:\\a': 'D:\\b', 'D:\\b': '\\\\fs\\team' });
+    expect(await leavesLocalDiskAt('C:\\a\\repo', cdLocal, offDisk)).toBe('C:\\a');
+    expect(offDisk.lstated.some((p) => p.startsWith('\\\\'))).toBe(false);
+  });
+
+  it('a loop of links, or a component that cannot be read, is not provably local', async () => {
+    expect(await leavesLocalDiskAt('C:\\x\\repo', cdLocal, fakeLinkFs({ 'C:\\x': 'C:\\y', 'C:\\y': 'C:\\x' }))).toBe('C:\\x');
+    expect(await leavesLocalDiskAt('C:\\locked\\repo', cdLocal, fakeLinkFs({}, { denied: ['C:\\locked'] }))).toBe('C:\\locked');
+    // A component that does not exist: nothing past it can be reached.
+    expect(await leavesLocalDiskAt('C:\\gone\\repo\\.git', cdLocal, fakeLinkFs({}, { missing: ['C:\\gone'] }))).toBeNull();
+  });
+
+  it('keeps a reader process for a cwd on C: that a link takes to a share', async () => {
+    const local = (root: string) => root === 'C:\\';
+    expect(await keysOnWindows(local, 'C:\\link\\repo', fakeLinkFs({ 'C:\\link': '\\\\fs\\team' }))).toEqual([UNC_READER]);
+    expect(await keysOnWindows(local, 'C:\\work\\repo', fakeLinkFs({ 'C:\\other': '\\\\fs\\team' }))).toEqual(['']);
+  });
+
+  it('a pane polled through a link keeps one reader process, not a new one per round', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const made: string[] = [];
+    let rounds = 0;
+    const w = new GitContextWatcher(fakeWatchFactory().factory, {
+      offLoop: true,
+      localFixedDrive: (root) => root === 'C:\\',
+      linkFs: fakeLinkFs({ 'C:\\link': '\\\\fs\\team' }),
+      readers: (share) => {
+        made.push(share);
+        // Off Windows, path.join adds a '/', so match the cwd's reads by prefix.
+        return new InProcessProbeReader(async ({ op, path: p }) => {
+          if (op === 'stat' && p.startsWith('C:\\link\\repo') && p.endsWith('.git')) rounds++;
+          return op === 'stat' ? 'missing' : null;
+        });
+      },
+    });
+    watchers.push(w);
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      w.update('s1', 'C:\\link\\repo');
+      await vi.advanceTimersByTimeAsync(REMOTE_POLL_MS * 3 + 100);
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(process, 'platform', platform);
+    }
+    expect(rounds).toBeGreaterThanOrEqual(2);
+    expect(made).toEqual([UNC_READER]);
   });
 
   it('asks the drive check once per drive letter, not once per read', async () => {
