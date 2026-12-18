@@ -70,6 +70,7 @@ import FleetRequestPanel from './FleetRequestPanel';
 import PlanApprovalList from './PlanApprovalList';
 import AnsweredApprovals from './AnsweredApprovals';
 import { usePlanApprovals } from '../../hooks/usePlanApprovals';
+import { parseApprovalFocusKey } from './approvalFocusKey';
 import { useAnsweredApprovals } from '../../hooks/useAnsweredApprovals';
 import { flattenAgentText } from '../../../shared/assistantPreview';
 import { fleetAskOf, lastErrorLine, lastErrorLineIndex, promptChoices } from './nowDoing';
@@ -774,6 +775,10 @@ export default function FleetView() {
   // 패널 컨테이너(panelRef)가 아니라 항목 요소에 직접 걸어야 (1) 보조기술이 최초
   // 선택을 announce하고 (2) 탭에 카드가 하나뿐이어도 로빙 인덱스 클램프에 갇히지
   // 않는다. 마운트 효과와 로빙 효과가 공유하는 단일 포커스 경로.
+  // The Inbox's pending jump to one approval (consumed below, where it is
+  // explained). Read here: until it lands, no approvals row takes focus.
+  const fleetFocusApprovalKey = useStore((s) => s.fleetFocusApprovalKey);
+  const setFleetFocusApprovalKey = useStore((s) => s.setFleetFocusApprovalKey);
   const focusActiveItem = useCallback(() => {
     if (tab === 'fleet' && rovingKeys.length > 0) {
       const review = visibleReview.find((entry) => reviewRowKey(entry.workspaceId) === focusedKey);
@@ -781,7 +786,7 @@ export default function FleetView() {
         ? listRef.current?.querySelector<HTMLElement>(`[data-fleet-review-row][data-workspace-id="${attr(review.workspaceId)}"]`)
         : listRef.current?.querySelector<HTMLElement>(`[data-fleet-key="${attr(focusedKey)}"]`);
       if (el) { el.focus(); return true; }
-    } else if (tab === 'approvals' && inbox.length > 0) {
+    } else if (tab === 'approvals' && inbox.length > 0 && !fleetFocusApprovalKey) {
       const rows = bodyRef.current?.querySelectorAll<HTMLElement>('[role=option]');
       const el = rows && rows[inboxIdx];
       if (el) { el.focus(); return true; }
@@ -791,7 +796,7 @@ export default function FleetView() {
       if (el) { el.focus(); return true; }
     }
     return false;
-  }, [tab, focusedKey, visibleReview, inboxIdx, remoteIdx, rovingKeys.length, inbox.length, remoteInbox.length]);
+  }, [tab, focusedKey, visibleReview, inboxIdx, remoteIdx, rovingKeys.length, inbox.length, remoteInbox.length, fleetFocusApprovalKey]);
 
   // 마운트 효과([] deps)가 매 포커스 변경마다 재실행되지 않으면서도 최신 상태를
   // 읽도록, 최신 focusActiveItem 클로저를 ref에 보관한다.
@@ -928,6 +933,41 @@ export default function FleetView() {
       focusActiveItemRef.current();
     });
   }, [fleetFocusReview, reviewQueue, setFleetFocusReview]);
+
+  // The Inbox's jump to one approval: once the approvals tab lists it, select
+  // its row (a browser help request) or focus its Plan card. A key that never
+  // finds its item lapses after a few seconds without selecting anything; until
+  // then no approvals row takes focus (focusActiveItem), so Enter can never
+  // approve an unrelated row.
+  useEffect(() => {
+    if (!fleetFocusApprovalKey) return undefined;
+    const timer = window.setTimeout(() => {
+      if (useStore.getState().fleetFocusApprovalKey === fleetFocusApprovalKey) setFleetFocusApprovalKey(null);
+    }, FOCUS_REVIEW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [fleetFocusApprovalKey, setFleetFocusApprovalKey]);
+  useEffect(() => {
+    if (!fleetFocusApprovalKey || tab !== 'approvals') return;
+    const target = parseApprovalFocusKey(fleetFocusApprovalKey);
+    if (!target) {
+      setFleetFocusApprovalKey(null);
+      return;
+    }
+    if (target.kind === 'help') {
+      const idx = inbox.findIndex((item) => item.source === 'browserHelp' && item.requestId === target.id);
+      if (idx < 0) return;
+      setFleetFocusApprovalKey(null);
+      setInboxIdx(idx);
+      requestAnimationFrame(() => { focusActiveItemRef.current(); });
+      return;
+    }
+    const plan = plans.find((p) => p.id === target.id);
+    if (!plan) return;
+    setFleetFocusApprovalKey(null);
+    requestAnimationFrame(() => {
+      panelRef.current?.querySelector<HTMLElement>(`[data-plan-session="${attr(plan.sessionId)}"]`)?.focus();
+    });
+  }, [fleetFocusApprovalKey, tab, inbox, plans, setFleetFocusApprovalKey]);
 
 
   // An "Open conversation" link: select the task's row (its review row once

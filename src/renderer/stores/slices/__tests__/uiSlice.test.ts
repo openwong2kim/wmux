@@ -674,6 +674,14 @@ describe('UISlice — Fleet View overlay (S-C1)', () => {
     expect(store.getState().fleetViewVisible).toBe(true);
   });
 
+  it('fleetFocusApprovalKey is a one-shot handoff: null by default, set, then cleared', () => {
+    expect(store.getState().fleetFocusApprovalKey).toBeNull();
+    store.getState().setFleetFocusApprovalKey('approval:plan:p1');
+    expect(store.getState().fleetFocusApprovalKey).toBe('approval:plan:p1');
+    store.getState().setFleetFocusApprovalKey(null);
+    expect(store.getState().fleetFocusApprovalKey).toBeNull();
+  });
+
   it('opening Fleet View tears down inspect mode', () => {
     store.setState({ inspectModeActive: true });
     store.getState().toggleFleetView();

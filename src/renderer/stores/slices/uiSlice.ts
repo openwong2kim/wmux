@@ -338,6 +338,11 @@ export interface UISlice {
   // (focuses the first Ready to review row) and clears it. Session-only.
   fleetFocusReview: boolean;
   setFleetFocusReview: (focus: boolean) => void;
+  // One-shot request from the Inbox: the key of one pending approval,
+  // `approval:help:<requestId>` or `approval:plan:<planId>`. Fleet's approvals
+  // tab consumes it (focuses that row or Plan card) and clears it. Session-only.
+  fleetFocusApprovalKey: string | null;
+  setFleetFocusApprovalKey: (key: string | null) => void;
   // One-shot request from an "Open conversation" link (Moa's task cards and
   // Waiting on you, the deck ledger): a WorkTask id. Fleet consumes it — it
   // selects that task and shows its conversation — and clears it. Session-only.
@@ -1562,6 +1567,11 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
 
   setFleetFocusReview: (focus) => set((state) => {
     state.fleetFocusReview = focus;
+  }),
+
+  fleetFocusApprovalKey: null,
+  setFleetFocusApprovalKey: (key) => set((state) => {
+    state.fleetFocusApprovalKey = key;
   }),
 
   fleetFocusTask: null,

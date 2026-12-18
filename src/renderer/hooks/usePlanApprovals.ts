@@ -5,10 +5,17 @@ import type { PlanApprovalView } from '../../shared/planApproval';
  * Claude's pending plan dialogs (Fleet's Plan cards), read again on every
  * daemon approval change. A failed read shows none: a card must never stay up
  * for a dialog nobody can confirm is still there.
+ *
+ * `enabled` false reads nothing and returns none, so a surface that is not on
+ * screen (the Inbox while it is closed) holds no subscription.
  */
-export function usePlanApprovals(): PlanApprovalView[] {
+export function usePlanApprovals(enabled = true): PlanApprovalView[] {
   const [plans, setPlans] = useState<PlanApprovalView[]>([]);
   useEffect(() => {
+    if (!enabled) {
+      setPlans((held) => (held.length ? [] : held));
+      return undefined;
+    }
     const api = window.electronAPI?.planApprovals;
     if (!api) return undefined;
     let alive = true;
@@ -25,6 +32,6 @@ export function usePlanApprovals(): PlanApprovalView[] {
       alive = false;
       off();
     };
-  }, []);
+  }, [enabled]);
   return plans;
 }
