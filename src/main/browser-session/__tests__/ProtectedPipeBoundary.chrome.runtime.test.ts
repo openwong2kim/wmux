@@ -11,6 +11,7 @@ import type { CdpPipeMux } from '../CdpPipeMux';
 import type { CdpConnection } from '../CdpSocket';
 import { compileHostPolicy } from '../../../shared/browserHostPolicy';
 import { chromeForRuntimeSuite } from '../../../test-utils/runtimeChrome';
+import { collectTreeCpuTimes, tryNativeSnapshot, tryProcessCreatedAt } from '../../pty/winSnapshotNative';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 import { CHROME_TEARDOWN_TIMEOUT_MS, stopChrome, tempChromeProfile, type TempChromeProfile } from '../../../test-utils/chromeProfile';
 
@@ -74,19 +75,19 @@ const run = (cmd: string, args: string[]) => new Promise<{ code: number; stdout:
  */
 async function listeners(rootPid: number): Promise<string[]> {
   if (process.platform === 'win32') {
-    // Windows keeps a parent's id on its children after the parent exits, and
-    // reuses ids: a child counts only if it started after its parent did, so a
-    // process whose long-gone parent had Chrome's id is not taken for Chrome's.
-    const script = [
-      '$all = @(Get-CimInstance Win32_Process)',
-      '$born = @{}; foreach ($x in $all) { $born[[int]$x.ProcessId] = $x.CreationDate }',
-      `$p = @(${rootPid})`,
-      'do { $n = @($all | Where-Object { $p -contains $_.ParentProcessId -and $p -notcontains $_.ProcessId -and $_.CreationDate -ge $born[[int]$_.ParentProcessId] } | ForEach-Object { $_.ProcessId }); $p += $n } while ($n.Count)',
-      'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $p -contains $_.OwningProcess } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }',
-    ].join('; ');
-    const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
-    if (r.code !== 0) throw new Error(`reading listeners failed: ${r.stderr.trim()}`);
-    return r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    // In process, as the port watcher reads them (no PowerShell or WMI, whose
+    // first query on a busy runner can outlast any bound). Windows keeps a
+    // parent's id on its children after the parent exits, and reuses ids: a
+    // child counts only if it started after its parent did, so a process
+    // whose long-gone parent had Chrome's id is not taken for Chrome's.
+    const snapshot = tryNativeSnapshot();
+    if (!snapshot) throw new Error('reading listeners failed: the native process and listener snapshot is unavailable');
+    const tree = collectTreeCpuTimes(snapshot.procs, [rootPid], (pid) => {
+      const created = tryProcessCreatedAt(pid);
+      return created === null ? null : { created, cpu: 0n };
+    });
+    const pids = new Set([rootPid, ...tree.keys()]);
+    return snapshot.conns.filter((c) => pids.has(c.pid)).map((c) => `port ${c.port} (pid ${c.pid})`);
   }
   const ps = await run('ps', ['-A', '-o', 'pid=,ppid=']);
   if (ps.code !== 0) throw new Error(`ps failed: ${ps.stderr.trim()}`);

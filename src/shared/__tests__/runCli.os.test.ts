@@ -7,31 +7,27 @@ import { runCli } from '../runCli';
 
 const isWin = process.platform === 'win32';
 
-/**
- * Bound on the survivor probe below. Inside the case's own 20 s, after
- * runCli's 1.5 s, so a slow WMI answer fails with this probe's message rather
- * than as an unexplained case timeout.
- */
-const SURVIVOR_PROBE_MS = 15_000;
+/** Captured before any case fakes timers: the hang case polls on real time. */
+const realSetTimeout = globalThis.setTimeout;
 
-/**
- * How many node.exe processes still carry the hang shim's marker. Asked
- * asynchronously: a WMI query can take seconds on a busy runner, and a
- * synchronous one held the event loop, and with it the case's own timeout,
- * for all of that time.
- */
-function hangSurvivors(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "@(Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*wmux-runcli-hang-marker*' -and $_.Name -eq 'node.exe' }).Count"],
-    { encoding: 'utf8', windowsHide: true, timeout: SURVIVOR_PROBE_MS }, (error, stdout) => {
-      if (!error) { resolve(stdout.trim()); return; }
-      const { killed, code, signal } = error as Error & { killed?: boolean; code?: unknown; signal?: unknown };
-      reject(new Error(killed
-        ? `the survivor probe gave no answer within ${SURVIVOR_PROBE_MS} ms`
-        : `the survivor probe failed (code ${String(code)}, signal ${String(signal)}): ${error.message}`));
-    });
-  });
+/** Whether `pid` names a process that has not exited: signal 0 reads its exit code. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+/** The pid the node behind the hang shim writes once it runs. */
+async function hangPid(file: string): Promise<number> {
+  for (;;) {
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (/^\d+$/.test(text)) return Number(text);
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+  }
 }
 
 // #1619. An npm-installed CLI on Windows is a .cmd shim. Node's execFile cannot
@@ -55,7 +51,8 @@ describe.runIf(isWin)('runCli on Windows — real .cmd shims', () => {
     shim('wmuxloud', 'for /l %%i in (1,1,400) do @echo 0123456789012345678901234567890123456789');
     // The real CLI behind an npm shim is node.exe running a script, a
     // grandchild of the cmd.exe that cross-spawn starts.
-    shim('wmuxhang', `"${process.execPath}" -e "setTimeout(()=>{},60000)" wmux-runcli-hang-marker`);
+    // It writes its pid to WMUX_RUNCLI_HANG_PID once it runs.
+    shim('wmuxhang', `"${process.execPath}" -e "require('fs').writeFileSync(process.env.WMUX_RUNCLI_HANG_PID,String(process.pid));setTimeout(()=>{},60000)"`);
     env = { ...process.env, PATH: `${dir};${process.env.PATH ?? ''}` };
   });
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -120,9 +117,22 @@ describe.runIf(isWin)('runCli on Windows — real .cmd shims', () => {
   });
 
   it('on timeout kills the whole tree, including the node process behind the shim', async () => {
-    await expect(runCli('wmuxhang', [], { env, timeoutMs: 1500, maxBuffer: 64_000 }))
-      .rejects.toMatchObject({ code: 'ETIMEDOUT' });
-    expect(await hangSurvivors()).toBe('0');
+    const pidFile = path.join(dir, 'hang.pid');
+    // runCli's timers (the timeout and the kill grace) fire by hand, once the
+    // node behind the shim runs: a slow start then cannot leave the timeout a
+    // tree without that node to kill.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const run = runCli('wmuxhang', [], { env: { ...env, WMUX_RUNCLI_HANG_PID: pidFile }, timeoutMs: 1500, maxBuffer: 64_000 });
+      run.catch(() => undefined);
+      const pid = await hangPid(pidFile);
+      expect(alive(pid)).toBe(true);
+      vi.advanceTimersByTime(1500);
+      await expect(run).rejects.toMatchObject({ code: 'ETIMEDOUT' });
+      expect(alive(pid)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   }, 20_000);
 });
 
