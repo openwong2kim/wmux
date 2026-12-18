@@ -397,6 +397,35 @@ describe('fan-out tasks under the pane — review fixes', () => {
     expect(useStore.getState().toasts.some((x) => x.message === 'Task closed. Its folder was kept at /wt/m-t1.')).toBe(true);
   });
 
+  // A worker idling at its prompt after channel_mission_close closed its task
+  // reads `idle` once seen, never `complete`: the closed task counts by its
+  // turn-end stamp. A closed task whose agent runs a turn never counts.
+  it('Close finished counts a closed task whose agent rests at its prompt, not one with a live turn', async () => {
+    seed({ active: 'bee', status: { t1: 'idle', t2: 'running' } });
+    const mission = (id: string) => ({ id: `m-${id}`, title: id, status: 'closed', closedAt: NOW, owner: { verifiedWorkspaceId: 'w1' } });
+    act(() => useStore.setState({
+      missionByPaneGroup: { t1: mission('t1'), t2: mission('t2') },
+      surfaceTurnEndAt: { 'pty-t1': NOW - 60_000 },
+      toasts: [],
+    } as never));
+    const close = vi.fn(async (taskId: string) => ({ ok: true, taskId, archivePending: false }));
+    (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.workTask = { close };
+    act(() => root.render(<Sidebar />));
+    act(() => { chip().click(); });
+    act(() => { (group('pane:w1:p1')!.querySelector('[data-task-group-menu]') as HTMLButtonElement).click(); });
+    const item = document.querySelector('[data-close-finished]') as HTMLButtonElement;
+    expect(item.textContent).toBe('Close finished tasks (1)');
+    act(() => { item.click(); });
+    const confirm = document.querySelector('[data-workspace-close-confirm]') as HTMLElement;
+    const go = [...confirm.querySelectorAll('button')].find((b) => b.textContent !== 'Cancel') as HTMLButtonElement;
+    await act(async () => { go.click(); for (let i = 0; i < 20; i++) await Promise.resolve(); });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith('m-t1', 'w1');
+    const ids = useStore.getState().workspaces.map((w) => w.id);
+    expect(ids).not.toContain('t1');
+    expect(ids).toContain('t2');
+  });
+
   it('drops a closed pane\'s fold state and all of a removed owner\'s', () => {
     seed();
     act(() => useStore.setState({ sidebarTaskGroupExpanded: { 'pane:w1:p1': true, 'pane:w1:p2': false, 'closedPane:w1': true, 'pane:bee:bp': true } } as never));

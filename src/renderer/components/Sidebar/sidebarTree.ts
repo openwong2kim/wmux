@@ -23,7 +23,7 @@ import type { FanoutOrigin } from '../../../shared/fanoutOrigin';
 import type { WorkTask } from '../../../shared/workTask';
 import type { TranslationKey } from '../../i18n/locales/en';
 import { ORPHAN_GROUP_KEY, closedPaneFoldKey, paneTaskFoldKey } from '../../utils/sidebarLayout';
-import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
+import { getWorkspaceLeafPanes, getWorkspacePtyIds, type WorkspacePaneOwner } from '../../../shared/paneUtils';
 
 export interface SidebarTreeNode {
   id: string;
@@ -296,6 +296,59 @@ export function paneRowsFinished(rows: readonly { status: AgentStatus }[]): bool
   return rows.length > 0 && rows.every((row) => row.status === 'complete');
 }
 
+/** One agent row as the finished rules read it (a roster row fits). */
+export interface TaskPaneRow {
+  status: AgentStatus;
+  ptyId?: string;
+  subagents?: number;
+}
+
+/** The store fields the closed-task rule reads. Optional maps read as empty. */
+export interface TaskRestState {
+  workspaces: readonly ({ id: string } & Partial<WorkspacePaneOwner>)[];
+  missionByPaneGroup: Record<string, WorkTask | undefined>;
+  surfaceTurnEndAt?: Record<string, number>;
+  surfaceTurnOpenAt?: Record<string, number>;
+  agentAliveByPtyId?: Record<string, boolean>;
+  commandRunningByPtyId?: Record<string, boolean>;
+}
+
+/** A row whose agent has positively ended its turn and has not started
+ *  another: a turn-end status, a turn-end stamp with no open turn, or an
+ *  agent known gone. `idle` alone is not one: a working agent without the
+ *  turn-start hook reads idle too. */
+function rowAtRest(state: TaskRestState, row: TaskPaneRow): boolean {
+  if (row.status === 'running' || row.status === 'awaiting_input') return false;
+  if ((row.subagents ?? 0) > 0) return false;
+  if (row.status === 'complete' || row.status === 'waiting' || row.status === 'error') return true;
+  if (!row.ptyId) return false;
+  if (state.agentAliveByPtyId?.[row.ptyId] === false) return true;
+  return state.surfaceTurnEndAt?.[row.ptyId] !== undefined && state.surfaceTurnOpenAt?.[row.ptyId] === undefined;
+}
+
+/**
+ * A task is finished when every agent pane in it is `complete`
+ * (paneRowsFinished), or when its WorkTask was closed (channel_mission_close,
+ * a close from anywhere; never a detach) and nothing in it still works: at
+ * least one agent row, every row at rest (rowAtRest), and no other pane
+ * running a command (OSC 133). A worker idling at its prompt after its task
+ * closed reads `waiting` or `idle`, never `complete`, so the first rule alone
+ * never counted it. Still decided per pane, never from the workspace roll-up.
+ */
+export function taskFinished(state: TaskRestState, taskWorkspaceId: string, rows: readonly TaskPaneRow[]): boolean {
+  if (paneRowsFinished(rows)) return true;
+  const mission = state.missionByPaneGroup[taskWorkspaceId];
+  if (!mission || mission.status !== 'closed' || mission.detachedAt !== undefined) return false;
+  if (rows.length === 0 || !rows.every((row) => rowAtRest(state, row))) return false;
+  const ws = state.workspaces.find((w) => w.id === taskWorkspaceId);
+  if (!ws?.rootPane) return true;
+  // The task's own agents are the commands their shells run; ending them is
+  // what the close is for. Anything else running is work of its own.
+  const agents = new Set(rows.filter((r) => r.ptyId && state.agentAliveByPtyId?.[r.ptyId] !== false).map((r) => r.ptyId));
+  const ptyIds = getWorkspacePtyIds({ rootPane: ws.rootPane, stashedPanes: ws.stashedPanes });
+  return !ptyIds.some((ptyId) => !agents.has(ptyId) && state.commandRunningByPtyId?.[ptyId] === true);
+}
+
 export type CloseSkipReason = 'gone' | 'no-record' | 'detached' | 'moved' | 'not-finished';
 
 /** Why a task was kept instead of closed — shared by the sidebar's
@@ -311,16 +364,14 @@ export const CLOSE_SKIP_KEY: Record<CloseSkipReason, TranslationKey> = {
 /**
  * Re-check one task right before it is closed, against the CURRENT store:
  * it still exists, still has a task record, is not detached, still belongs
- * to the group it was listed under, and all its agent panes are complete.
+ * to the group it was listed under, and it is finished (taskFinished — a
+ * turn started since the list was drawn keeps it).
  */
 export function revalidateTaskForClose(
-  state: {
-    workspaces: readonly { id: string }[];
-    missionByPaneGroup: Record<string, WorkTask | undefined>;
-  },
+  state: TaskRestState,
   taskWorkspaceId: string,
   groupKey: string,
-  paneRows: (workspaceId: string) => readonly { status: AgentStatus }[],
+  paneRows: (workspaceId: string) => readonly TaskPaneRow[],
 ): { ok: true; mission: WorkTask } | { ok: false; reason: CloseSkipReason } {
   const live = new Set(state.workspaces.map((w) => w.id));
   if (!live.has(taskWorkspaceId)) return { ok: false, reason: 'gone' };
@@ -330,7 +381,7 @@ export function revalidateTaskForClose(
   const owner = mission.owner?.verifiedWorkspaceId ?? '';
   const belongs = groupKey === ORPHAN_GROUP_KEY ? !live.has(owner) : owner === groupKey;
   if (!belongs) return { ok: false, reason: 'moved' };
-  if (!paneRowsFinished(paneRows(taskWorkspaceId))) return { ok: false, reason: 'not-finished' };
+  if (!taskFinished(state, taskWorkspaceId, paneRows(taskWorkspaceId))) return { ok: false, reason: 'not-finished' };
   return { ok: true, mission };
 }
 

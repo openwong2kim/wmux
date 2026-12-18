@@ -4,7 +4,7 @@ import { buildSidebarTree, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpa
 import type { FanoutOrigin } from '../../../../shared/fanoutOrigin';
 import type { WorkTask } from '../../../../shared/workTask';
 import type { TaskLink } from '../../../utils/fanoutProvenance';
-import type { AgentStatus } from '../../../../shared/types';
+import type { AgentStatus, Pane } from '../../../../shared/types';
 
 const rows = (...ids: string[]) => ids.map((id) => ({ id }));
 const links = (map: Record<string, TaskLink>) => (id: string) => map[id] ?? null;
@@ -218,6 +218,33 @@ describe('revalidateTaskForClose', () => {
     expect(revalidateTaskForClose(state(mission('other')), 't', 'owner', done)).toEqual({ ok: false, reason: 'moved' });
     expect(revalidateTaskForClose(state(undefined), 't', 'owner', done)).toEqual({ ok: false, reason: 'no-record' });
     expect(revalidateTaskForClose(state(mission('owner'), ['owner']), 't', 'owner', done)).toEqual({ ok: false, reason: 'gone' });
+  });
+  // A worker idling at its prompt after its task was closed reads `waiting`
+  // or `idle`, never `complete`: closed + at rest counts, any live work keeps it.
+  it('passes a closed task whose agents are at rest, never one with live work', () => {
+    const closed = mission('owner', { status: 'closed' });
+    const rows = (status: AgentStatus, extra: { subagents?: number } = {}) => () => [{ status, ptyId: 'pty-t', ...extra }];
+    const at = (extra: Record<string, unknown>) => ({ ...state(closed), ...extra });
+    expect(revalidateTaskForClose(state(closed), 't', 'owner', rows('waiting'))).toMatchObject({ ok: true });
+    expect(revalidateTaskForClose(at({ surfaceTurnEndAt: { 'pty-t': 1 } }), 't', 'owner', rows('idle'))).toMatchObject({ ok: true });
+    expect(revalidateTaskForClose(at({ agentAliveByPtyId: { 'pty-t': false } }), 't', 'owner', rows('idle'))).toMatchObject({ ok: true });
+    // `idle` with no turn-end evidence may be a hook-less agent at work.
+    expect(revalidateTaskForClose(state(closed), 't', 'owner', rows('idle'))).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(at({ surfaceTurnEndAt: { 'pty-t': 1 }, surfaceTurnOpenAt: { 'pty-t': 2 } }), 't', 'owner', rows('idle'))).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(state(closed), 't', 'owner', running)).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(state(closed), 't', 'owner', rows('awaiting_input'))).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(state(closed), 't', 'owner', rows('waiting', { subagents: 2 }))).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(state(closed), 't', 'owner', () => [])).toEqual({ ok: false, reason: 'not-finished' });
+    // Another pane of the task runs a command of its own.
+    const twoPtys = {
+      id: 't',
+      rootPane: { id: 'p', type: 'leaf', surfaces: [{ id: 's1', ptyId: 'pty-t' }, { id: 's2', ptyId: 'pty-sh' }], activeSurfaceId: 's1' } as unknown as Pane,
+    };
+    const withShell = (running: boolean) => ({ workspaces: [{ id: 'owner' }, twoPtys], missionByPaneGroup: { t: closed }, commandRunningByPtyId: { 'pty-t': true, 'pty-sh': running } });
+    expect(revalidateTaskForClose(withShell(false), 't', 'owner', rows('waiting'))).toMatchObject({ ok: true });
+    expect(revalidateTaskForClose(withShell(true), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'not-finished' });
+    // An open task keeps the old rule: only `complete` counts.
+    expect(revalidateTaskForClose(state(mission('owner')), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'not-finished' });
   });
   it('treats the closed-owner group as "owner not open"', () => {
     expect(revalidateTaskForClose(state(mission('closed-ws')), 't', ORPHAN_GROUP_KEY, done)).toMatchObject({ ok: true });
