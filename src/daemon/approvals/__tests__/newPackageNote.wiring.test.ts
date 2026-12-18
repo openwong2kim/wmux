@@ -36,9 +36,19 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-/** Until each registry's gate record is in (its mutation runs on a chain). */
+/** The records each registry has written: it emits a change only once its write is done. */
+const written = new WeakMap<ApprovalRegistry, Set<string>>();
+
+/**
+ * Until each registry's gate record is in and written (its mutation runs on a
+ * chain): a write still running when afterEach removes tmpDir would put a file
+ * back into it.
+ */
 async function drain(...registries: ApprovalRegistry[]): Promise<void> {
-  await waitFor(() => registries.every((r) => r.list().pending.length > 0));
+  await waitFor(() => registries.every((r) => {
+    const records = pending(r);
+    return records.length > 0 && records.every((p) => written.get(r)?.has(p.id) === true);
+  }));
 }
 
 function gateSignal(command: string, extra: Record<string, unknown> = {}): AgentSignal {
@@ -59,6 +69,9 @@ function setup(lookup: Lookup | undefined) {
     writeToSession: () => true,
     now: () => 5_000,
   });
+  const created = new Set<string>();
+  written.set(registry, created);
+  registry.onEvent((event) => { if (event.type === 'create') created.add(event.request.id); });
   const sessions: HookIngestSession[] = [{ id: 'pty-a', cwd: project }];
   const ingest = new HookIngest({
     listLiveSessions: () => sessions,
@@ -86,10 +99,11 @@ describe('new-package line on a gate', () => {
 
   it('reads the hook\'s own cwd when it names a directory', async () => {
     const seen: string[] = [];
-    const { ingest } = setup(async (_c, cwd) => { seen.push(cwd); return undefined; });
+    const { registry, ingest } = setup(async (_c, cwd) => { seen.push(cwd); return undefined; });
     await gate(ingest, gateSignal('npm i x', { cwd: '/elsewhere/dir' }));
     await gate(ingest, gateSignal('npm i x', { cwd: 'relative' }));
     expect(seen).toEqual(['/elsewhere/dir', project]);
+    await drain(registry);
   });
 
   it('no line with the setting off (no lookup), for a known package, or for a WSL pane', async () => {
