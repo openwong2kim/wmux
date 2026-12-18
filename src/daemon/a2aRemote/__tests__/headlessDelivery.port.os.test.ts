@@ -52,7 +52,7 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
       "const id = process.argv[process.argv.indexOf('--session-id') + 1];",
       `const file = ${JSON.stringify(transcripts)} + '/' + id + '.jsonl';`,
       "process.stdin.setRawMode(true);",
-      // STUB_DIALOG=start: a permission dialog on screen for a while; =stay: one that never closes;
+      // STUB_DIALOG=start: a permission dialog on screen until the test leaves a .release file; =stay: one that never closes;
       // =enter: one opens the moment a paste ends.
       "const dialog = () => process.stdout.write('\\x1b[2J\\x1b[HBash command\\n\\n  uname -s\\n\\nDo you want to proceed?\\n\\u276f 1. Yes\\n  2. No\\n');",
       "const idle = () => process.stdout.write('\\x1b[2J\\x1b[Hready> ');",
@@ -60,7 +60,7 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
       // real limit menu (a recorded capture) is drawn; a lone Escape brings the prompt back.
       `const menu = ${JSON.stringify((JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'usageLimit', '__tests__', 'fixtures', 'claude-limit-menu-a.json'), 'utf8')) as { screen: string[] }).screen.join('\r\n'))};`,
       "let menuUp = false;",
-      "if (process.env.STUB_DIALOG === 'start') { dialog(); setTimeout(() => { idle(); fs.writeFileSync(file + '.cleared', ''); }, 2500); }",
+      "if (process.env.STUB_DIALOG === 'start') { dialog(); const t = setInterval(() => { if (!fs.existsSync(file + '.release')) return; clearInterval(t); idle(); fs.writeFileSync(file + '.cleared', ''); }, 50); }",
       "else if (process.env.STUB_DIALOG === 'stay') dialog(); else idle();",
       "fs.writeFileSync(file + '.ready', '');",
       "let buf = '';",
@@ -129,6 +129,17 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
     const file = path.join(transcripts, `${uuid}.jsonl`);
     // The stub is up (raw input on) when it leaves its marker.
     await waitFor(() => fs.existsSync(`${file}.ready`), WAIT_MS, 'the stub agent');
+    // Its first frame was written before that marker, but it reaches this daemon's screen through the
+    // PTY, on its own: a delivery started before it could read a blank screen as clear and type in.
+    const firstFrame = stubDialog === 'start' || stubDialog === 'stay' ? 'Do you want to proceed?' : 'ready>';
+    const drawn = async (): Promise<boolean> => {
+      const outcome = await queuedScreenText(mgr, sessionId);
+      return !!outcome?.ok && outcome.rows.some((r) => r.text.includes(firstFrame));
+    };
+    for (const end = Date.now() + WAIT_MS; !(await drawn());) {
+      if (Date.now() > end) throw new Error(`the stub's first frame (${firstFrame}) never reached the screen`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
 
     const rec: HeadlessStartRecordV1 = {
       v: 1, hostId: '22222222-2222-4222-8222-222222222222', spawnId: 'sp-0123abcd-4567-89ab-cdef-0123456789ab', agent: 'claude', repoPath: '/repo',
@@ -276,6 +287,8 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
     expect(h.verdicts[0]).toBe('dialog');
     expect(h.prompts()).toEqual([]);
     expect(h.marks.slice(0, 2)).toEqual([{ taskId: expect.any(String), attempted: true }, { taskId: expect.any(String), attempted: false }]);
+    // The dialog closes only now, so the refusal above never depended on when it was read.
+    fs.writeFileSync(`${h.file}.release`, '');
     await h.run(() => h.replies.length > 0);
     expect(fs.existsSync(`${h.file}.cleared`)).toBe(true);
     expect(h.results.at(-1)).toBe('sent');

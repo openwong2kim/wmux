@@ -198,11 +198,14 @@ describe('startDaemonViaLaunchd / pruneStaleDaemonJobs', () => {
     env,
   });
   const old = () => Date.now() - PRUNE_GRACE_MS - 1_000;
+  // A label's random part has 1296 values, so two labels minted for the same
+  // millisecond can be equal: each job of one test gets a millisecond of its own.
 
   it('prunes only jobs of this instance that are not running, never a live one', async () => {
-    const dead = newDaemonJobLabel(base, old());
-    const live = newDaemonJobLabel(base, old());
-    const orphan = newDaemonJobLabel(base, old());
+    const at = old();
+    const dead = newDaemonJobLabel(base, at);
+    const live = newDaemonJobLabel(base, at - 1);
+    const orphan = newDaemonJobLabel(base, at - 2);
     fs.writeFileSync(path.join(dir, `${dead}.plist`), '');
     fs.writeFileSync(path.join(dir, `${orphan}.plist`), '');
     fs.writeFileSync(path.join(dir, `${live}.plist`), '');
@@ -440,7 +443,7 @@ describe('startDaemonViaLaunchd / pruneStaleDaemonJobs', () => {
     const newer = newDaemonJobLabel(base, now - 60_000);
     const startedMeanwhile = newDaemonJobLabel(base, now - 50_000);
     const young = newDaemonJobLabel(base, now - 5_000);
-    const exited = newDaemonJobLabel(base, now - 60_000);
+    const exited = newDaemonJobLabel(base, now - 60_001);
     const { rt, jobs, calls } = fakeLaunchd();
     for (const q of [stale, newer, oldest, startedMeanwhile, young]) jobs.set(q, { pid: null, runs: 0, lastExit: null, status: 0 });
     jobs.set(exited, { pid: null, runs: 1, lastExit: 0, status: 0 });
@@ -459,8 +462,9 @@ describe('startDaemonViaLaunchd / pruneStaleDaemonJobs', () => {
   });
 
   it('never boots out a job launchd started since list, and waits on one print cannot report', async () => {
-    const started = newDaemonJobLabel(base, old());
-    const unreadable = newDaemonJobLabel(base, old());
+    const at = old();
+    const started = newDaemonJobLabel(base, at);
+    const unreadable = newDaemonJobLabel(base, at - 1);
     const { rt, jobs, calls } = fakeLaunchd();
     jobs.set(started, { pid: null, runs: 0, lastExit: null, status: 0 });
     jobs.set(unreadable, { pid: null, runs: 1, lastExit: 0, status: 0 });
