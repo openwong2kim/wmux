@@ -177,12 +177,18 @@ describe.runIf(core && posix)('native process walk and listening sockets parity 
   }
 
   it('walks every process ps lists, with the same parent and name', async () => {
+    // ps reads before and after the walk: a process that execs (a new name) or
+    // is reparented between them could be read either way by the walk, so it is
+    // left out, as one that exited is. Every row both ps reads agree on must match.
+    const before = psWalk();
     const native = (await core!.portSnapshot!()).processes;
     const ps = psWalk();
     let compared = 0;
     for (const row of native) {
       const other = ps.get(row.pid);
-      if (!other) continue; // exited between the reads
+      const earlier = before.get(row.pid);
+      if (!other || !earlier) continue; // started or exited between the reads
+      if (earlier.ppid !== other.ppid || earlier.name !== other.name) continue; // changed between the reads
       compared++;
       // Linux kernel threads (kthreadd, pid 2, and its children) rename
       // themselves at any moment (a kworker's name carries its current

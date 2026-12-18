@@ -350,6 +350,9 @@ export class PinnedTlsClient {
         opts.signal?.removeEventListener('abort', onAbort);
         req.destroy();
         socket.destroy();
+        // A streamed body ends with the exchange: when the answer came first (a refusal), the pipeline would let it
+        // go only once the request's close is processed, after the caller has already been answered.
+        if (payload !== undefined && !Buffer.isBuffer(payload)) payload.stream.destroy();
         if (outcome instanceof PinnedClientError) reject(outcome);
         else resolve(outcome);
       };

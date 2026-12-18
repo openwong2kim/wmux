@@ -1241,6 +1241,8 @@ describe('a follow-up on a task that ended completed, end to end', () => {
     await followUp(a, taskId, 'one more thing');
     await until(() => b.tasks.getTask(taskId)?.status.state === 'working');
     await until(() => a.tasks.getTask(taskId)?.status.state === 'working');
+    // B can tell A `working` before its ack of the streamed reply reaches A: read A's record once nothing is owed to B.
+    await until(() => a.delivery.outbox.pending(b.hostId).length === 0);
     expect(a.delivery.outbox.settled().filter((r) => r.envelope.kind === 'reply' && r.envelope.taskId === taskId).map((r) => r.envelope.reopen)).toEqual([true]);
     await moveB(b, taskId, 'completed');
     await until(() => a.tasks.getTask(taskId)?.status.state === 'completed');
@@ -1357,6 +1359,9 @@ describe('a record the server streamed and the joiner refused, end to end (strea
       expect(await b.rpc(A2A_REMOTE_RPC.state, { taskId, state: to })).toMatchObject({ ok: true });
     };
     let release: () => void = () => undefined;
+    // A applies what B streams one record at a time, each after the last one's ack: a record B still owes A (the
+    // delivery receipt, a link notice) would take the held ack and keep the state below from ever reaching A.
+    await until(() => b.delivery.outbox.pending(a.hostId).length === 0);
     acks = new Promise<void>((r) => { release = r; });
     await moveB('working');
     await until(() => a.tasks.getTask(taskId)?.status.state === 'working');
