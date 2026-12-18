@@ -1163,6 +1163,8 @@ export const pl = {
   'inbox.kind.task': "Zadanie",
   'inbox.kind.supervisor': "Nadzorca zadań",
   'inbox.kind.ci': 'CI nie przechodzi',
+  'inbox.kind.plan': 'Plan',
+  'inbox.kind.browserHelp': 'Pomoc w przeglądarce',
   'inbox.ci.pane': 'panel',
   'inbox.ci.openPullRequest': 'Otwórz pull request',
   'inbox.ci.paused': 'Nieudane pushe z rzędu: {count} · agent nie jest już powiadamiany',

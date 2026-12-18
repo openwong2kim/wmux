@@ -914,6 +914,8 @@ export const ko = {
   'inbox.kind.task': "작업",
   'inbox.kind.supervisor': "작업 감독자",
   'inbox.kind.ci': 'CI 실패',
+  'inbox.kind.plan': '계획',
+  'inbox.kind.browserHelp': '브라우저 도움 요청',
   'inbox.ci.pane': '판',
   'inbox.ci.openPullRequest': '풀 리퀘스트 열기',
   'inbox.ci.paused': '{count}번 연속 실패 · 에이전트에게 더 알리지 않음',

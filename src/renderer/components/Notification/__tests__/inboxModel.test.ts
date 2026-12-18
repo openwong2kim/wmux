@@ -2,7 +2,12 @@
 // from main's marks; an A2A task snoozed until it changes comes back once its
 // signature moves; picks that leave the list are dropped.
 import { describe, expect, it } from 'vitest';
-import { a2aEntries, a2aSig, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry, supervisorEntries, untrustedLine, type InboxEntry } from '../inboxModel';
+import {
+  a2aEntries, a2aSig, groupInbox, helpEntries, hideShadowedApprovalNotif, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
+  planEntries, supervisorEntries, untrustedLine, type InboxEntry,
+} from '../inboxModel';
+import type { PlanApprovalView } from '../../../../shared/planApproval';
+import type { Notification } from '../../../../shared/types';
 import { createInboxSelection } from '../inboxSelection';
 import { INBOX_LIMITS, type InboxRow } from '../../../../shared/inbox';
 import type { Task } from '../../../../shared/types';
@@ -114,5 +119,58 @@ describe('untrustedLine', () => {
     expect(Array.from(cut)).toHaveLength(200);
     expect(cut.endsWith('…')).toBe(true);
     expect(untrustedLine('abcdef', 4)).toBe('abc…');
+  });
+});
+
+describe('plan and browser help to-dos', () => {
+  const plan = (id: string, sessionId: string, createdAt: number): PlanApprovalView => ({
+    id, sessionId, agent: 'Claude Code', actions: [], answered: false, stopped: false, createdAt,
+  });
+  const help = (requestId: string) => ({ source: 'browserHelp' as const, key: `help:${requestId}`, requestId, prompt: 'Sign in', deadlineAt: 9 });
+  const approvalNotif = (id: string, ptyId: string, timestamp: number, category: Notification['category'] = 'approval'): InboxEntry =>
+    notificationEntry({ id, workspaceId: 'w', type: 'agent', title: 'Claude Code: Awaiting input', body: '', timestamp, read: false, ptyId, category });
+
+  it('are to-dos keyed approval:plan: and approval:help:, never an a2a: key', () => {
+    const [p] = planEntries([plan('a2a', 'pty-1', 7)]);
+    const [h] = helpEntries([help('a2a')], () => 3, () => 'w1');
+    expect([p.key, p.todo, p.read, p.at]).toEqual(['approval:plan:a2a', true, false, 7]);
+    expect([h.key, h.todo, h.read, h.at]).toEqual(['approval:help:a2a', true, false, 3]);
+    expect(h.source === 'help' && h.workspaceId).toBe('w1');
+    for (const e of [p, h]) expect(e.key.startsWith('a2a:')).toBe(false);
+  });
+
+  it('helpEntries keeps only browser help items, at their first-seen time', () => {
+    const seen = new Map([['approval:help:r1', 11]]);
+    const firstSeen = (key: string) => seen.get(key) ?? 99;
+    const mcp = { source: 'mcp' as const, key: 'mcp:1', promptId: '1', clientName: 'x', declaredCapabilities: [], isCritical: false };
+    expect(helpEntries([mcp, help('r1'), help('r2')], firstSeen, () => undefined).map((e) => [e.key, e.at]))
+      .toEqual([['approval:help:r1', 11], ['approval:help:r2', 99]]);
+  });
+
+  it('hides only the newest approval notification of a pane a plan lists', () => {
+    const entries = [
+      approvalNotif('old', 'pty-1', 1),
+      approvalNotif('new', 'pty-1', 5),
+      approvalNotif('turn', 'pty-1', 9, 'agent-turn'),
+      approvalNotif('other', 'pty-2', 6),
+    ];
+    const kept = hideShadowedApprovalNotif(entries, new Set(['pty-1'])).map((e) => e.key);
+    expect(kept).toEqual(['notif:old', 'notif:turn', 'notif:other']);
+    expect(hideShadowedApprovalNotif(entries, new Set())).toHaveLength(4);
+  });
+
+  it('cannot be read, archived, picked or snoozed', () => {
+    const rows = [...planEntries([plan('p1', 'pty-1', 1)]), ...helpEntries([help('r1')], () => 1, () => undefined)];
+    const picked = new Set(rows.map((e) => e.key));
+    for (const op of ['read', 'unread', 'archive'] as const) {
+      expect(inboxBulkPlan(rows, picked, op)).toEqual({ notifIds: [], supervisorIds: [], patches: [] });
+    }
+    for (const e of rows) expect(inboxSnoozable(e)).toBe(false);
+  });
+
+  it('an opened plan that left lingers, gone, at the end of Needs you', () => {
+    const [p] = planEntries([plan('p1', 'pty-1', 1)]);
+    const { todos } = groupInbox([], p);
+    expect(todos.map((e) => [e.key, e.gone])).toEqual([['approval:plan:p1', true]]);
   });
 });

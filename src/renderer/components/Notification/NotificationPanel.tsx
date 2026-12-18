@@ -15,11 +15,11 @@ import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import { IconBell, IconChevron, IconOrgChart, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
+import { IconBell, IconCheck, IconChevron, IconLock, IconOrgChart, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import {
-  a2aEntries, a2aQuestion, botEntries, botKindKey, ciEntries, groupInbox, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
-  supervisorEntries, untrustedLine,
+  a2aEntries, a2aQuestion, botEntries, botKindKey, ciEntries, groupInbox, helpEntries, hideShadowedApprovalNotif, inboxBulkPlan, inboxSnoozable,
+  inboxSnoozePatch, notificationEntry, planEntries, supervisorEntries, untrustedLine,
   type InboxBulkOp, type InboxEntry,
 } from './inboxModel';
 import { createInboxSelection, useInboxPicks } from './inboxSelection';
@@ -27,6 +27,8 @@ import { useInboxKeyboard } from './useInboxKeyboard';
 import { useInboxRows } from './useInboxRows';
 import { useSupervisorRecords } from './useSupervisorRecords';
 import { usePrCiTodos } from './usePrCiTodos';
+import { usePlanApprovals } from '../../hooks/usePlanApprovals';
+import { selectApprovalInbox } from '../../stores/selectors/approvalInbox';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
 
@@ -525,7 +527,12 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         >
           <div className="flex items-start gap-2.5">
             <span className="wmux-inbox-icon mt-[3px] shrink-0 text-[var(--text-sub)]" aria-hidden="true">
-              {entry.source === 'a2a' ? <IconUsers size={13} /> : entry.source === 'supervisor' ? <IconOrgChart size={13} /> : entry.source === 'ci' ? <IconWarning size={13} /> : <IconRobot size={13} />}
+              {entry.source === 'a2a' ? <IconUsers size={13} />
+                : entry.source === 'supervisor' ? <IconOrgChart size={13} />
+                : entry.source === 'ci' ? <IconWarning size={13} />
+                : entry.source === 'plan' ? <IconCheck size={13} />
+                : entry.source === 'help' ? <IconLock size={13} />
+                : <IconRobot size={13} />}
             </span>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between">
@@ -741,6 +748,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
 
 const NONE: Workspace[] = [];
 const EMPTY: Record<string, never> = {};
+const NO_IDS: string[] = [];
 /** A to-do's polite line stays this long. */
 const NOTE_MS = 4000;
 
@@ -796,13 +804,39 @@ export default function NotificationPanel() {
   const inbox = useInboxRows(notificationPanelVisible);
   const supervisor = useSupervisorRecords(notificationPanelVisible);
   const ciTodos = usePrCiTodos(notificationPanelVisible);
-  const entries = useMemo<InboxEntry[]>(() => [
-    ...sorted.map(notificationEntry),
-    ...botEntries(inbox.rows),
-    ...a2aEntries(a2aTasks, inbox.marks, Date.now(), isChannelMentionTask),
-    ...supervisorEntries(supervisor.records),
-    ...ciEntries(ciTodos),
-  ], [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records, ciTodos]);
+  // Approvals answered only in Fleet's approvals tab: browser help requests
+  // and Claude's plan dialogs. MCP prompts and A2A run requests are not
+  // listed: their dialog is already on screen over this panel.
+  const browserHelpRequests = useStore((s) => (s.notificationPanelVisible ? s.browserHelpRequests : EMPTY));
+  const browserHelpOrder = useStore((s) => (s.notificationPanelVisible ? s.browserHelpOrder : NO_IDS));
+  const helpItems = useMemo(() => selectApprovalInbox({
+    mcpPrompts: EMPTY, mcpPromptOrder: NO_IDS, pendingExecuteApprovals: EMPTY, pendingExecuteApprovalOrder: NO_IDS,
+    browserHelpRequests, browserHelpOrder,
+  }), [browserHelpRequests, browserHelpOrder]);
+  const plans = usePlanApprovals(notificationPanelVisible);
+  // A help request has no creation time: the first time the panel saw it
+  // stands in, so its rank holds for the visit.
+  const helpSeenRef = useRef(new Map<string, number>());
+  const entries = useMemo<InboxEntry[]>(() => {
+    const seen = helpSeenRef.current;
+    const help = helpEntries(helpItems, (key) => {
+      const at = seen.get(key) ?? Date.now();
+      seen.set(key, at);
+      return at;
+    }, (requestId) => browserHelpRequests[requestId]?.workspaceId);
+    const listedHelp = new Set(help.map((e) => e.key));
+    for (const key of [...seen.keys()]) if (!listedHelp.has(key)) seen.delete(key);
+    // A plan to-do stands for its pane's newest Needs-you notification.
+    return hideShadowedApprovalNotif([
+      ...sorted.map(notificationEntry),
+      ...botEntries(inbox.rows),
+      ...a2aEntries(a2aTasks, inbox.marks, Date.now(), isChannelMentionTask),
+      ...supervisorEntries(supervisor.records),
+      ...ciEntries(ciTodos),
+      ...help,
+      ...planEntries(plans),
+    ], new Set(plans.map((p) => p.sessionId)));
+  }, [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records, ciTodos, helpItems, browserHelpRequests, plans]);
   // Each row keeps the group it had when the visit saw it (orderInboxRows),
   // so reading one never moves it out from under the keyboard.
   const ranksRef = useRef<InboxRanks>(NO_INBOX_RANKS);
@@ -885,6 +919,22 @@ export default function NotificationPanel() {
           title: `${ws?.name ?? (ci.reportedBy ? untrustedLine(ci.reportedBy) : t('inbox.ci.pane'))} · ${t('inbox.kind.ci')}`,
           // The pause goes before the check names: the body is one clamped line.
           body: e.gone ? t('inbox.gone') : `#${ci.prNumber}${paused}${checks}`,
+        };
+      } else if (e.source === 'plan') {
+        const plan = e.plan;
+        const ws = workspaces.find((w) => w.id === plan.workspaceId)
+          ?? workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, plan.sessionId));
+        out[e.key] = {
+          title: [ws?.name, plan.agent, t('inbox.kind.plan')].filter(Boolean).join(' · '),
+          // The plan's title or the dialog's question: the agent's words.
+          body: e.gone ? t('inbox.gone') : untrustedLine(plan.summary || plan.question || ''),
+        };
+      } else if (e.source === 'help') {
+        const ws = workspaces.find((w) => w.id === e.workspaceId);
+        out[e.key] = {
+          title: [ws?.name, t('inbox.kind.browserHelp')].filter(Boolean).join(' · '),
+          // The agent's words: one plain line.
+          body: e.gone ? t('inbox.gone') : untrustedLine(e.help.prompt),
         };
       } else if (e.source === 'supervisor') {
         const r = e.record;
@@ -1187,6 +1237,16 @@ export default function NotificationPanel() {
     if (entry.source === 'notification') { handleNotifClick(entry.notif); return; }
     // Only a to-do lingers once it leaves: opening news keeps it.
     if (entry.todo) setOpened(entry);
+    // A plan dialog or a browser help request is answered in Fleet's
+    // approvals tab, never here: open it there on this item.
+    if (entry.source === 'plan' || entry.source === 'help') {
+      const st = useStore.getState();
+      st.setFleetFocusApprovalKey(entry.key);
+      st.setFleetActiveTab('approvals');
+      st.setFleetViewVisible(true);
+      st.setNotificationPanelVisible(false);
+      return;
+    }
     if (entry.source === 'ci') {
       // A paused PR no pane shows: its pull request is where to look.
       if (!entry.ci.ptyId) { void window.electronAPI?.shell?.openExternal?.(entry.ci.url); return; }

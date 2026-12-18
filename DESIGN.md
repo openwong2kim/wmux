@@ -389,6 +389,16 @@ navigates through it.
     closed; a pane's own to-do of the PR stands for it. No fix cycle is
     counted for it, and it is not kept across a restart (the task's row
     keeps the grade).
+  - **Approvals:** a Claude plan dialog and a browser help request are
+    Needs you to-dos: `<workspace> · <agent> · Plan` or `<workspace> ·
+    Browser help` over one plain line (the plan's title or the dialog's
+    question; the request's words), a muted icon, no countdown, no colour.
+    Enter opens Fleet › Approvals on that item; nothing is answered in the
+    Inbox. While a plan to-do lists a pane, that pane's newest Needs-you
+    notification row is hidden (the bell still counts it while unread).
+    MCP permission prompts and A2A run requests are not listed: their
+    modal dialog is already on screen over the panel. A pane's ordinary
+    terminal prompt stays its Needs-you notification row.
   - **Task supervisor record:** news, one per supervisor call
     that canceled anything, kept by main apart from notifications, so no
     workspace or category mute and no agent action hides it. The bot row's
@@ -3085,6 +3095,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-11 | Delegated decision (#3033): a Bots-page folder's rows sit one step in on the `--border-soft` guide of the Sidebar's workspace groups (9px, rows 4px past it); unfiled rows keep the list's depth. Amends Bots › Folders and Sidebar › Groups (2026-11-29: "Bots-page folders stay unindented") | Unfiled rows below a folder sat at the same depth as its members and read as part of it; the two lists now draw a group the same way |
 | 2026-12-11 | A pane with messages wmux holds for it shows one `N held` chip in the tab strip's flow beside the Paused and Hand chips, in `--text-sub` with no colour; the pane that sent the task shows the same chip with "Waiting for <receiver>" (Components › Held chip) | A held message used to be invisible until it was typed, and lost on an app restart. Now it survives the restart, and both ends of the task can see it waiting. It is quiet because wmux, not the person, acts on it |
 | 2026-12-18 | Fleet's Ready to review row adds "Waiting on checks" / "Checks failed: <names>" from main's grade of the PR the task's report named, as plain meta text; the row is never hidden for it. The "ready for review" line to the pane that started the fan-out waits for those checks, up to Settings › Git safety "Wait for checks before ready for review" (30 min; 0 = at once) | Done means green (#1904): a task whose PR is still red or running read as done. Text, not a colour or a hidden row, keeps close, merge and Create PR one step away while saying why it is not done yet |
+| 2026-12-19 | The Inbox lists Claude plan dialogs and browser help requests as Needs you to-dos: `<workspace> · <agent> · Plan` or `<workspace> · Browser help` over one plain line, a muted icon, no countdown, no colour. Enter opens Fleet › Approvals on that item; nothing is answered in the Inbox. While a plan to-do lists a pane, that pane's newest Needs-you notification row is hidden (the bell still counts it while unread). MCP permission prompts and A2A run requests are not listed: their modal dialog is already on screen over the panel. A pane's ordinary terminal prompt stays its Needs-you notification row. Amends Components › Inbox | One list of what waits on the person. These two were listed only in Fleet. Jump-only keeps one resolve path per source and the dialog plus Fleet as the two renditions |
 
 ### Desktop conversation view
 

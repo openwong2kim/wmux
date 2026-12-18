@@ -1203,6 +1203,8 @@ export const en = {
   'inbox.kind.task': "Task",
   'inbox.kind.supervisor': "Task supervisor",
   'inbox.kind.ci': 'CI failing',
+  'inbox.kind.plan': 'Plan',
+  'inbox.kind.browserHelp': 'Browser help',
   'inbox.ci.pane': 'pane',
   'inbox.ci.openPullRequest': 'Open pull request',
   'inbox.ci.paused': 'Failing pushes in a row: {count} · the agent is no longer nudged',
