@@ -129,6 +129,17 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
     const file = path.join(transcripts, `${uuid}.jsonl`);
     // The stub is up (raw input on) when it leaves its marker.
     await waitFor(() => fs.existsSync(`${file}.ready`), WAIT_MS, 'the stub agent');
+    // Its first frame was written before that marker, but it reaches this daemon's screen through the
+    // PTY, on its own: a delivery started before it could read a blank screen as clear and type in.
+    const firstFrame = stubDialog === 'start' || stubDialog === 'stay' ? 'Do you want to proceed?' : 'ready>';
+    const drawn = async (): Promise<boolean> => {
+      const outcome = await queuedScreenText(mgr, sessionId);
+      return !!outcome?.ok && outcome.rows.some((r) => r.text.includes(firstFrame));
+    };
+    for (const end = Date.now() + WAIT_MS; !(await drawn());) {
+      if (Date.now() > end) throw new Error(`the stub's first frame (${firstFrame}) never reached the screen`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
 
     const rec: HeadlessStartRecordV1 = {
       v: 1, hostId: '22222222-2222-4222-8222-222222222222', spawnId: 'sp-0123abcd-4567-89ab-cdef-0123456789ab', agent: 'claude', repoPath: '/repo',
