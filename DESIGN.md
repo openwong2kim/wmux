@@ -392,7 +392,8 @@ navigates through it.
   - **Approvals:** a Claude plan dialog and a browser help request are
     Needs you to-dos: `<workspace> · <agent> · Plan` or `<workspace> ·
     Browser help` over one plain line (the plan's title or the dialog's
-    question; the request's words), a muted icon, no countdown, no colour.
+    question, else "Plan ready for review"; the request's words), a muted
+    icon, no countdown, no colour.
     Enter opens Fleet › Approvals on that item; nothing is answered in the
     Inbox. While a plan to-do lists a pane, that pane's newest Needs-you
     notification row is hidden (the bell still counts it while unread).

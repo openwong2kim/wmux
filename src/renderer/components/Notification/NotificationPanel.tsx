@@ -9,7 +9,7 @@ import type { SecurityNotice } from '../../../shared/securityNotice';
 import type { ThreadId } from '../../../shared/room';
 import { findWorkspaceSurfaceByPtyId } from '../../utils/paneTraversal';
 import { describeNotificationSource, focusNotificationTarget, osToastBody } from '../../hooks/useNotificationListener';
-import { AGENT_IDENTITIES } from '../../../shared/agentIdentity';
+import { AGENT_IDENTITIES, agentRow } from '../../../shared/agentIdentity';
 import { INBOX_LIMITS, NO_INBOX_RANKS, orderInboxRows, type InboxRanks, type InboxRow } from '../../../shared/inbox';
 import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
@@ -924,10 +924,13 @@ export default function NotificationPanel() {
         const plan = e.plan;
         const ws = workspaces.find((w) => w.id === plan.workspaceId)
           ?? workspaces.find((w) => findWorkspaceSurfaceByPtyId(w, plan.sessionId));
+        const text = plan.summary || plan.question;
         out[e.key] = {
-          title: [ws?.name, plan.agent, t('inbox.kind.plan')].filter(Boolean).join(' · '),
-          // The plan's title or the dialog's question: the agent's words.
-          body: e.gone ? t('inbox.gone') : untrustedLine(plan.summary || plan.question || ''),
+          // The daemon names the agent by its slug: show its display name.
+          title: [ws?.name, agentRow(plan.agent)?.display ?? plan.agent, t('inbox.kind.plan')].filter(Boolean).join(' · '),
+          // The plan's title or the dialog's question (the agent's words);
+          // a dialog the daemon could not tie to its call has neither.
+          body: e.gone ? t('inbox.gone') : text ? untrustedLine(text) : t('fleet.plan.title'),
         };
       } else if (e.source === 'help') {
         const ws = workspaces.find((w) => w.id === e.workspaceId);

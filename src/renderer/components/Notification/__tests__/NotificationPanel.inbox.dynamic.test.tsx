@@ -516,6 +516,14 @@ describe('the Inbox', () => {
       expect(item('notif:na')).not.toBeNull();
     });
 
+    it('a plan names its agent by display name, and a plan with no text reads as ready for review', async () => {
+      plans = [{ ...plan, agent: 'claude', summary: undefined, question: undefined }];
+      await act(async () => { planChanged?.(); });
+      await settle();
+      expect(rowEl('approval:plan:plan-1').textContent).toContain('Claude Code · Plan');
+      expect(rowEl('approval:plan:plan-1').textContent).toContain('Plan ready for review');
+    });
+
     it('Enter opens Fleet\'s approvals tab on that item and answers nothing', async () => {
       await showPlan();
       rowEl('approval:plan:plan-1').focus();
