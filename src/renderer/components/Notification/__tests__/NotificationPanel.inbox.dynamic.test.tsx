@@ -12,9 +12,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import NotificationPanel from '../NotificationPanel';
 import { useStore } from '../../../stores';
 import type { InboxMark, InboxRow } from '../../../../shared/inbox';
-import type { Notification, Task, Workspace } from '../../../../shared/types';
+import type { Notification, Surface, Task, Workspace } from '../../../../shared/types';
 import type { RoomActorEntry } from '../../../stores/slices/roomSlice';
 import type { PlanApprovalView } from '../../../../shared/planApproval';
+import * as notificationListener from '../../../hooks/useNotificationListener';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -569,6 +570,122 @@ describe('the Inbox', () => {
       act(() => useStore.setState({ notificationPanelVisible: false }));
       await settle();
       expect(planChanged).toBeNull();
+    });
+  });
+
+  describe('terminal prompts', () => {
+    const surface = (id: string, ptyId: string): Surface => ({ id, ptyId, title: id, shell: 'zsh', cwd: '/' }) as Surface;
+    const ws = (id: string, name: string, surfaces: Surface[]): Workspace => ({
+      id, name, activePaneId: `${id}-p`, rootPane: { id: `${id}-p`, type: 'leaf', surfaces, activeSurfaceId: surfaces[0].id },
+    }) as Workspace;
+    const KEY = 'prompt:pty-w';
+    const count = (): string | null => host.querySelector('.ui-badge')?.textContent ?? null;
+    let saved: Pick<ReturnType<typeof useStore.getState>, 'workspaces' | 'surfaceAgent' | 'surfaceAgentStatus'>;
+    const waitOn = (pty: string, status: 'awaiting_input' | 'running' = 'awaiting_input'): void => {
+      act(() => useStore.setState((s) => { s.surfaceAgent = { ...s.surfaceAgent, [pty]: { name: 'Claude Code', status } }; }));
+    };
+    const approvalRow = (id: string, ptyId: string, timestamp: number): Notification => ({
+      id, workspaceId: 'ws-a', type: 'agent', title: 'Claude Code: Awaiting input', body: '', timestamp, read: false, ptyId, category: 'approval',
+    });
+
+    beforeEach(() => {
+      const st = useStore.getState();
+      saved = { workspaces: st.workspaces, surfaceAgent: st.surfaceAgent, surfaceAgentStatus: st.surfaceAgentStatus };
+      act(() => useStore.setState((s) => {
+        s.workspaces = [ws('ws-a', 'alpha', [surface('surf-w', 'pty-w'), surface('surf-x', 'pty-x')]), ws('ws-b', 'beta', [surface('surf-p', 'pty-p')])];
+        s.surfaceAgent = {};
+        s.surfaceAgentStatus = {};
+      }));
+    });
+    afterEach(() => {
+      useStore.setState((s) => {
+        s.workspaces = saved.workspaces;
+        s.surfaceAgent = saved.surfaceAgent;
+        s.surfaceAgentStatus = saved.surfaceAgentStatus;
+      });
+    });
+
+    it('a waiting pane is a Needs you to-do with a fixed line, and its approval row stands aside', () => {
+      act(() => useStore.setState((s) => { s.notifications = [...s.notifications, approvalRow('na', 'pty-w', 440)]; }));
+      expect(count()).toBe('5');
+      waitOn('pty-w');
+      expect(keysIn('todo')).toEqual([KEY, 'a2a:t1', CARD]);
+      expect(rowEl(KEY).textContent).toContain('alpha · Claude Code · Prompt');
+      expect(rowEl(KEY).textContent).toContain('Waiting on you in its terminal.');
+      expect(rowEl(KEY).getAttribute('aria-label')).toContain('alpha · Claude Code · Prompt, Waiting on you in its terminal.');
+      expect(item('notif:na')).toBeNull();
+      // The pane counts once: the to-do, not the row it stands for.
+      expect(count()).toBe('5');
+    });
+
+    it('it stays after the focus clears the unread map, and leaves once the pane runs again, handing focus on', () => {
+      act(() => useStore.setState((s) => { s.surfaceAgentStatus = { 'pty-w': 'awaiting_input' }; }));
+      waitOn('pty-w');
+      // Pane.tsx clears the unread map while the pane is focused.
+      act(() => useStore.setState((s) => { s.surfaceAgentStatus = {}; }));
+      expect(item(KEY)).not.toBeNull();
+      act(() => rowEl(KEY).focus());
+      waitOn('pty-w', 'running');
+      expect(item(KEY)).toBeNull();
+      expect(document.activeElement).toBe(rowEl(keysIn('todo')[0]));
+    });
+
+    it('Enter goes to the pane and closes the Inbox, answering nothing', () => {
+      const jump = vi.spyOn(notificationListener, 'focusNotificationTarget').mockReturnValue(true);
+      waitOn('pty-w');
+      rowEl(KEY).focus();
+      press(rowEl(KEY), { key: 'Enter', code: 'Enter' });
+      expect(jump).toHaveBeenCalledWith(expect.any(Function), { ptyId: 'pty-w', surfaceId: 'surf-w', workspaceId: 'ws-a' });
+      expect(useStore.getState().notificationPanelVisible).toBe(false);
+      expect(planApprovals.answer).not.toHaveBeenCalled();
+      jump.mockRestore();
+    });
+
+    it('no prompt row shows before the plans read answers; a plan pane then shows only its Plan row', async () => {
+      act(() => useStore.setState({ notificationPanelVisible: false }));
+      await settle();
+      let answer: (v: PlanApprovalView[]) => void = () => undefined;
+      planApprovals.list.mockImplementationOnce(() => new Promise<PlanApprovalView[]>((res) => { answer = res; }));
+      act(() => useStore.setState((s) => {
+        s.notifications = [...s.notifications, approvalRow('np', 'pty-p', 440)];
+        s.surfaceAgent = { 'pty-p': { name: 'Claude Code', status: 'awaiting_input' }, 'pty-w': { name: 'Claude Code', status: 'awaiting_input' } };
+      }));
+      act(() => useStore.setState({ notificationPanelVisible: true }));
+      expect(item('prompt:pty-p')).toBeNull();
+      expect(item(KEY)).toBeNull();
+      // Its notification row stays until then.
+      expect(item('notif:np')).not.toBeNull();
+      await act(async () => {
+        answer([{ id: 'plan-9', sessionId: 'pty-p', workspaceId: 'ws-b', agent: 'claude', actions: [], answered: false, stopped: false, createdAt: 450 }]);
+      });
+      await settle();
+      expect(item('prompt:pty-p')).toBeNull();
+      expect(item('approval:plan:plan-9')).not.toBeNull();
+      expect(item(KEY)).not.toBeNull();
+      expect(item('notif:np')).toBeNull();
+    });
+
+    it('a pane with no named agent and a turn-end question get no prompt row', () => {
+      act(() => useStore.setState((s) => {
+        s.surfaceAgentStatus = { 'pty-x': 'awaiting_input' };
+        s.surfacePendingQuestion = { 'pty-w': 'Which file?' };
+        s.surfaceAgent = { 'pty-w': { name: 'Claude Code', status: 'complete' } };
+      }));
+      expect(item('prompt:pty-x')).toBeNull();
+      expect(item(KEY)).toBeNull();
+      act(() => useStore.setState((s) => { s.surfacePendingQuestion = {}; }));
+    });
+
+    it('e, u, x and s do nothing on it, and say so', () => {
+      waitOn('pty-w');
+      rowEl(KEY).focus();
+      for (const [key, code] of [['e', 'KeyE'], ['u', 'KeyU'], ['x', 'KeyX']]) press(rowEl(KEY), { key, code });
+      expect(item(KEY)).not.toBeNull();
+      expect(host.querySelector('[data-inbox-pick]:checked')).toBeNull();
+      expect(host.querySelector('[data-inbox-note]')?.textContent).toContain('Answer it where it waits');
+      press(rowEl(KEY), { key: 's', code: 'KeyS' });
+      expect(host.querySelector('[data-inbox-note]')?.textContent).toContain('Only bot items and tasks can be snoozed here.');
+      expect(item(KEY)).not.toBeNull();
     });
   });
 });

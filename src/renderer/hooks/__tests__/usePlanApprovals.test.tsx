@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, createElement } from 'react';
 import type { PlanApprovalView } from '../../../shared/planApproval';
-import { usePlanApprovals } from '../usePlanApprovals';
+import { usePlanApprovals, usePlanApprovalsRead, type PlanApprovalsRead } from '../usePlanApprovals';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -72,5 +72,50 @@ describe('usePlanApprovals', () => {
     await render(true);
     expect(list).toHaveBeenCalledTimes(2);
     expect(seen).toEqual([plan]);
+  });
+});
+
+describe('usePlanApprovalsRead', () => {
+  let read: PlanApprovalsRead | null = null;
+  function ReadProbe({ enabled }: { enabled?: boolean }): null {
+    read = usePlanApprovalsRead(enabled);
+    return null;
+  }
+  const renderRead = async (enabled?: boolean): Promise<void> => {
+    await act(async () => { root!.render(createElement(ReadProbe, { enabled })); });
+  };
+  // The read answers only when the test says so.
+  const held = (): { resolve: (v: PlanApprovalView[]) => void; reject: (e: unknown) => void } => {
+    const out: { resolve: (v: PlanApprovalView[]) => void; reject: (e: unknown) => void } = { resolve: () => undefined, reject: () => undefined };
+    list.mockImplementation(() => new Promise<PlanApprovalView[]>((res, rej) => { out.resolve = res; out.reject = rej; }));
+    return out;
+  };
+
+  it('is unsettled until the first read resolves', async () => {
+    const pending = held();
+    await renderRead(true);
+    expect(read).toEqual({ plans: [], settled: false });
+    await act(async () => { pending.resolve([plan]); });
+    expect(read).toEqual({ plans: [plan], settled: true });
+  });
+
+  it('a failed first read settles with none', async () => {
+    const pending = held();
+    await renderRead(true);
+    expect(read?.settled).toBe(false);
+    await act(async () => { pending.reject(new Error('gone')); });
+    expect(read).toEqual({ plans: [], settled: true });
+  });
+
+  it('turning it off unsettles it; a reopen is unsettled until its own read answers', async () => {
+    await renderRead(true);
+    expect(read?.settled).toBe(true);
+    await renderRead(false);
+    expect(read).toEqual({ plans: [], settled: false });
+    const pending = held();
+    await renderRead(true);
+    expect(read?.settled).toBe(false);
+    await act(async () => { pending.resolve([]); });
+    expect(read).toEqual({ plans: [], settled: true });
   });
 });

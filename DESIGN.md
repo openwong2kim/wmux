@@ -398,8 +398,21 @@ navigates through it.
     Inbox. While a plan to-do lists a pane, that pane's newest Needs-you
     notification row is hidden (the bell still counts it while unread).
     MCP permission prompts and A2A run requests are not listed: their
-    modal dialog is already on screen over the panel. A pane's ordinary
-    terminal prompt stays its Needs-you notification row.
+    modal dialog is already on screen over the panel.
+  - **Terminal prompt:** a local pane whose agent waits on a terminal
+    prompt (a permission or "Do you want to proceed?" dialog, an
+    AskUserQuestion, a PreToolUse gate) is a Needs you to-do:
+    `<workspace> · <agent> · Prompt` over the fixed line "Waiting on you in
+    its terminal.", a muted terminal icon, no countdown, no colour, and no
+    screen or command text. Enter goes to the pane; nothing is answered in
+    the Inbox. It leaves when the pane stops waiting, wherever the prompt
+    was answered. One row per pane: a plan to-do, else a prompt to-do, else
+    the notification row; no prompt row shows before the plan dialogs are
+    read. The pane's newest Needs-you notification row is hidden while a
+    to-do lists it (the bell still counts it while unread). A turn that
+    ended on a question and a shell command waiting on stdin stay as they
+    are. Remote panes and bot workers are not listed. Like Fleet,
+    notification mutes do not hide it, and it cannot be snoozed.
   - **Task supervisor record:** news, one per supervisor call
     that canceled anything, kept by main apart from notifications, so no
     workspace or category mute and no agent action hides it. The bot row's
@@ -3097,6 +3110,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-11 | A pane with messages wmux holds for it shows one `N held` chip in the tab strip's flow beside the Paused and Hand chips, in `--text-sub` with no colour; the pane that sent the task shows the same chip with "Waiting for <receiver>" (Components › Held chip) | A held message used to be invisible until it was typed, and lost on an app restart. Now it survives the restart, and both ends of the task can see it waiting. It is quiet because wmux, not the person, acts on it |
 | 2026-12-18 | Fleet's Ready to review row adds "Waiting on checks" / "Checks failed: <names>" from main's grade of the PR the task's report named, as plain meta text; the row is never hidden for it. The "ready for review" line to the pane that started the fan-out waits for those checks, up to Settings › Git safety "Wait for checks before ready for review" (30 min; 0 = at once) | Done means green (#1904): a task whose PR is still red or running read as done. Text, not a colour or a hidden row, keeps close, merge and Create PR one step away while saying why it is not done yet |
 | 2026-12-19 | The Inbox lists Claude plan dialogs and browser help requests as Needs you to-dos: `<workspace> · <agent> · Plan` or `<workspace> · Browser help` over one plain line, a muted icon, no countdown, no colour. Enter opens Fleet › Approvals on that item; nothing is answered in the Inbox. While a plan to-do lists a pane, that pane's newest Needs-you notification row is hidden (the bell still counts it while unread). MCP permission prompts and A2A run requests are not listed: their modal dialog is already on screen over the panel. A pane's ordinary terminal prompt stays its Needs-you notification row. Amends Components › Inbox | One list of what waits on the person. These two were listed only in Fleet. Jump-only keeps one resolve path per source and the dialog plus Fleet as the two renditions |
+| 2026-12-19 | A local pane whose agent waits on a terminal prompt (a permission or "Do you want to proceed?" dialog, an AskUserQuestion, a PreToolUse gate) is a Needs you to-do: `<workspace> · <agent> · Prompt` over the fixed line "Waiting on you in its terminal.", a muted terminal icon, no countdown, no colour, and no screen or command text. Enter goes to the pane; nothing is answered in the Inbox. It leaves when the pane stops waiting, wherever the prompt was answered. One row per pane: a plan to-do, else a prompt to-do, else the notification row. The pane's newest Needs-you notification row is hidden while a to-do lists it (the bell still counts it while unread). A turn that ended on a question and a shell command waiting on stdin stay as they are. Remote panes and bot workers are not listed. Like Fleet, notification mutes do not hide it, and it cannot be snoozed. Replaces "A pane's ordinary terminal prompt stays its Needs-you notification row" | A prompt is the commonest thing that waits on the person, and the Inbox showed it only as news that stayed after the pane moved on. The renderer already holds the pane's waiting state, so the row lives and leaves with no new IPC. A fixed phrase keeps command lines and secrets on screen out of a floating list |
 
 ### Desktop conversation view
 

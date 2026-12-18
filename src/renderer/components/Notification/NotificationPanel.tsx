@@ -15,11 +15,11 @@ import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import { IconBell, IconCheck, IconChevron, IconLock, IconOrgChart, IconRobot, IconUsers, IconWarning, IconX } from '../icons';
+import { IconBell, IconCheck, IconChevron, IconLock, IconOrgChart, IconRobot, IconTerminal, IconUsers, IconWarning, IconX } from '../icons';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import {
-  a2aEntries, a2aQuestion, botEntries, botKindKey, ciEntries, groupInbox, helpEntries, hideShadowedApprovalNotif, inboxBulkPlan, inboxSnoozable,
-  inboxSnoozePatch, notificationEntry, planEntries, supervisorEntries, untrustedLine,
+  a2aEntries, a2aQuestion, botEntries, botKindKey, ciEntries, dropShadowedOpened, groupInbox, helpEntries, hideShadowedApprovalNotif, inboxBulkPlan,
+  inboxSnoozable, inboxSnoozePatch, notificationEntry, planEntries, promptEntries, supervisorEntries, untrustedLine,
   type InboxBulkOp, type InboxEntry,
 } from './inboxModel';
 import { createInboxSelection, useInboxPicks } from './inboxSelection';
@@ -27,7 +27,8 @@ import { useInboxKeyboard } from './useInboxKeyboard';
 import { useInboxRows } from './useInboxRows';
 import { useSupervisorRecords } from './useSupervisorRecords';
 import { usePrCiTodos } from './usePrCiTodos';
-import { usePlanApprovals } from '../../hooks/usePlanApprovals';
+import { usePlanApprovalsRead } from '../../hooks/usePlanApprovals';
+import { selectOwnerWorkspaces } from '../Sidebar/botTasks';
 import { selectApprovalInbox } from '../../stores/selectors/approvalInbox';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
@@ -532,6 +533,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
                 : entry.source === 'ci' ? <IconWarning size={13} />
                 : entry.source === 'plan' ? <IconCheck size={13} />
                 : entry.source === 'help' ? <IconLock size={13} />
+                : entry.source === 'prompt' ? <IconTerminal size={13} />
                 : <IconRobot size={13} />}
             </span>
             <div className="flex-1 min-w-0">
@@ -813,10 +815,34 @@ export default function NotificationPanel() {
     mcpPrompts: EMPTY, mcpPromptOrder: NO_IDS, pendingExecuteApprovals: EMPTY, pendingExecuteApprovalOrder: NO_IDS,
     browserHelpRequests, browserHelpOrder,
   }), [browserHelpRequests, browserHelpOrder]);
-  const plans = usePlanApprovals(notificationPanelVisible);
+  const { plans, settled: plansSettled } = usePlanApprovalsRead(notificationPanelVisible);
+  const planPtys = useMemo(() => new Set(plans.map((p) => p.sessionId)), [plans]);
+  // Panes whose agent waits on its terminal prompt, in the owner's
+  // workspaces (Fleet's set: no bot workers).
+  const ownerWorkspaces = useStore((s) => (s.notificationPanelVisible ? selectOwnerWorkspaces(s) : NONE));
   // A help request has no creation time: the first time the panel saw it
-  // stands in, so its rank holds for the visit.
+  // stands in, so its rank holds for the visit. A prompt to-do takes its
+  // pane's newest Needs-you notification's time, else the same.
   const helpSeenRef = useRef(new Map<string, number>());
+  const promptSeenRef = useRef(new Map<string, number>());
+  const prompts = useMemo<InboxEntry[]>(() => {
+    const seen = promptSeenRef.current;
+    // Until the first plans read answers, a plan dialog's pane would show
+    // as a prompt and then swap to its plan: list none before then.
+    if (!plansSettled) { seen.clear(); return []; }
+    const newestApproval = new Map<string, number>();
+    for (const n of sorted) {
+      if (n.category === 'approval' && n.ptyId && !newestApproval.has(n.ptyId)) newestApproval.set(n.ptyId, n.timestamp);
+    }
+    const out = promptEntries(ownerWorkspaces, surfaceAgent, surfaceAgentStatus, planPtys, (ptyId) => {
+      const at = newestApproval.get(ptyId) ?? seen.get(ptyId) ?? Date.now();
+      seen.set(ptyId, at);
+      return at;
+    });
+    const listed = new Set(out.map((e) => (e.source === 'prompt' ? e.ptyId : '')));
+    for (const pty of [...seen.keys()]) if (!listed.has(pty)) seen.delete(pty);
+    return out;
+  }, [plansSettled, sorted, ownerWorkspaces, surfaceAgent, surfaceAgentStatus, planPtys]);
   const entries = useMemo<InboxEntry[]>(() => {
     const seen = helpSeenRef.current;
     const help = helpEntries(helpItems, (key) => {
@@ -826,7 +852,9 @@ export default function NotificationPanel() {
     }, (requestId) => browserHelpRequests[requestId]?.workspaceId);
     const listedHelp = new Set(help.map((e) => e.key));
     for (const key of [...seen.keys()]) if (!listedHelp.has(key)) seen.delete(key);
-    // A plan to-do stands for its pane's newest Needs-you notification.
+    // A plan or prompt to-do stands for its pane's newest Needs-you notification.
+    const shadowed = new Set(planPtys);
+    for (const e of prompts) if (e.source === 'prompt') shadowed.add(e.ptyId);
     return hideShadowedApprovalNotif([
       ...sorted.map(notificationEntry),
       ...botEntries(inbox.rows),
@@ -835,8 +863,9 @@ export default function NotificationPanel() {
       ...ciEntries(ciTodos),
       ...help,
       ...planEntries(plans),
-    ], new Set(plans.map((p) => p.sessionId)));
-  }, [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records, ciTodos, helpItems, browserHelpRequests, plans]);
+      ...prompts,
+    ], shadowed);
+  }, [sorted, inbox.rows, inbox.marks, a2aTasks, supervisor.records, ciTodos, helpItems, browserHelpRequests, plans, planPtys, prompts]);
   // Each row keeps the group it had when the visit saw it (orderInboxRows),
   // so reading one never moves it out from under the keyboard.
   const ranksRef = useRef<InboxRanks>(NO_INBOX_RANKS);
@@ -845,7 +874,8 @@ export default function NotificationPanel() {
     ranksRef.current = notificationPanelVisible ? order.ranks : NO_INBOX_RANKS;
   }, [order, notificationPanelVisible]);
   const [opened, setOpened] = useState<InboxEntry | null>(null);
-  const groups = useMemo(() => groupInbox(order.ordered, opened), [order, opened]);
+  // A prompt to-do whose pane a plan now lists does not linger beside it.
+  const groups = useMemo(() => groupInbox(order.ordered, dropShadowedOpened(opened, planPtys)), [order, opened, planPtys]);
   // The Snoozed fold starts folded each visit; its rows join the keys open.
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [snoozingKey, setSnoozingKey] = useState<string | null>(null);
@@ -931,6 +961,13 @@ export default function NotificationPanel() {
           // The plan's title or the dialog's question (the agent's words);
           // a dialog the daemon could not tie to its call has neither.
           body: e.gone ? t('inbox.gone') : text ? untrustedLine(text) : t('fleet.plan.title'),
+        };
+      } else if (e.source === 'prompt') {
+        const ws = workspaces.find((w) => w.id === e.workspaceId);
+        out[e.key] = {
+          title: [ws?.name?.trim(), e.agent, t('inbox.kind.prompt')].filter(Boolean).join(' · '),
+          // A fixed line: the screen's text and the command never show here.
+          body: e.gone ? t('inbox.gone') : t('inbox.prompt.body'),
         };
       } else if (e.source === 'help') {
         const ws = workspaces.find((w) => w.id === e.workspaceId);
@@ -1273,6 +1310,12 @@ export default function NotificationPanel() {
       st.setFleetActiveTab('approvals');
       st.setFleetViewVisible(true);
       st.setNotificationPanelVisible(false);
+      return;
+    }
+    // A terminal prompt is answered in its pane: go there.
+    if (entry.source === 'prompt') {
+      focusNotificationTarget(() => useStore.getState(), { ptyId: entry.ptyId, surfaceId: entry.surfaceId, workspaceId: entry.workspaceId });
+      useStore.getState().setNotificationPanelVisible(false);
       return;
     }
     if (entry.source === 'ci') {

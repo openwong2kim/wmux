@@ -771,6 +771,8 @@ export const zh = {
   'inbox.kind.ci': 'CI 失败',
   'inbox.kind.plan': '计划',
   'inbox.kind.browserHelp': '浏览器求助',
+  'inbox.kind.prompt': '提示',
+  'inbox.prompt.body': '正在终端里等你回应。',
   'inbox.ci.pane': '窗格',
   'inbox.ci.openPullRequest': '打开拉取请求',
   'inbox.ci.paused': '连续 {count} 次推送失败 · 不再提醒代理',
