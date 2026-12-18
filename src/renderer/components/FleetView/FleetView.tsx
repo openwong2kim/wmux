@@ -246,6 +246,10 @@ export default function FleetView() {
     return () => window.clearInterval(id);
   }, []);
   const [inboxIdx, setInboxIdx] = useState(0);
+  // A Plan card holds focus (the Inbox's jump, the `a` key, the detail's
+  // link): the approvals row at inboxIdx keeps its tab stop but does not
+  // look selected, so only one item reads as the one you are on.
+  const [planCardFocused, setPlanCardFocused] = useState(false);
   const [remoteIdx, setRemoteIdx] = useState(0);
   // Selected terminal preview, populated only while its disclosure is open.
   const [tails, setTails] = useState<Record<string, string[]>>({});
@@ -629,6 +633,15 @@ export default function FleetView() {
   // Claude's plan dialogs (Plan cards), held by the daemon's approval registry.
   const plans = usePlanApprovals();
   const answered = useAnsweredApprovals();
+  // A focused Plan card that leaves (answered in its pane or on the phone)
+  // takes its focus with it: the row selection shows again.
+  useEffect(() => {
+    if (tab !== 'approvals') setPlanCardFocused(false);
+  }, [tab]);
+  useEffect(() => {
+    if (!planCardFocused) return;
+    if (!(document.activeElement instanceof HTMLElement && document.activeElement.closest('[data-plan-card]'))) setPlanCardFocused(false);
+  }, [plans, planCardFocused]);
 
   // LanLink PR-5 remote inbox — pure derivation of off-machine peer messages
   // (PR-2 built the slice + selector; this is the first consumer). dismissRemoteItem
@@ -1951,7 +1964,16 @@ export default function FleetView() {
 
       <div ref={bodyRef} className="wmux-board-body">
         {tab === 'approvals' || tab === 'remote' ? (
-          <div className="wmux-board-panel" data-fleet-panel={tab}>
+          <div
+            className="wmux-board-panel"
+            data-fleet-panel={tab}
+            onFocus={(e) => setPlanCardFocused(tab === 'approvals' && !!(e.target as HTMLElement).closest('[data-plan-card]'))}
+            // Focus leaving the panel (the summary chip, another page) ends it
+            // too; a move between a card's own controls does not.
+            onBlur={(e) => {
+              if (!(e.relatedTarget instanceof HTMLElement && e.relatedTarget.closest('[data-plan-card]'))) setPlanCardFocused(false);
+            }}
+          >
             <button type="button" className="wmux-board-back" onClick={() => setTab('fleet')} data-fleet-back>
               ← {t('fleetBoard.back')}
             </button>
@@ -1959,7 +1981,7 @@ export default function FleetView() {
               <>
                 <PlanApprovalList plans={plans} />
                 {inbox.length > 0 ? (
-                  <ApprovalInboxList items={inbox} focusedIdx={inboxIdx} onResolve={resolveInboxItem} onNavigate={() => { restoreFocusRef.current = null; }} />
+                  <ApprovalInboxList items={inbox} focusedIdx={inboxIdx} showSelection={!planCardFocused} onResolve={resolveInboxItem} onNavigate={() => { restoreFocusRef.current = null; }} />
                 ) : plans.length === 0 ? (
                   <p className="wmux-board-quiet">{t('fleet.approvals.empty')}</p>
                 ) : null}

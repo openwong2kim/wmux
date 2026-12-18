@@ -120,8 +120,9 @@ describe('FleetView — focus handoff to one approval', () => {
     await flush();
     expect(document.activeElement?.getAttribute('data-plan-session')).toBe('pty-9');
     expect(useStore.getState().fleetFocusApprovalKey).toBeNull();
-    // The inbox selection did not move, and Enter on the card answers no row.
-    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+    // The inbox selection did not move (row 0 keeps the tab stop), and Enter
+    // on the card answers no row.
+    expect(rows()[0].getAttribute('tabindex')).toBe('0');
     enterAnswersNothing();
   });
 
@@ -138,6 +139,48 @@ describe('FleetView — focus handoff to one approval', () => {
     await flush();
     expect(document.activeElement?.getAttribute('data-plan-session')).toBe('pty-9');
     expect(useStore.getState().fleetFocusApprovalKey).toBeNull();
+  });
+
+  it('while the handoff\'s Plan card holds focus, no approvals row is drawn as selected', async () => {
+    act(() => useStore.getState().setFleetFocusApprovalKey(planApprovalKey('plan-7')));
+    mount();
+    await flush();
+    plans = [plan];
+    await act(async () => { planChanged?.(); });
+    await flush();
+    expect(document.activeElement?.getAttribute('data-plan-id')).toBe('plan-7');
+    expect(rows().map((row) => row.getAttribute('aria-selected'))).toEqual(['false', 'false']);
+    // The first row keeps the tab stop, and looks selected again once it has focus.
+    expect(rows()[0].getAttribute('tabindex')).toBe('0');
+    act(() => rows()[0].focus());
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+    // Back on the card, then the plan is answered elsewhere: the selection shows again.
+    act(() => container.querySelector<HTMLElement>('[data-plan-id="plan-7"]')!.focus());
+    expect(rows()[0].getAttribute('aria-selected')).toBe('false');
+    plans = [];
+    await act(async () => { planChanged?.(); });
+    await flush();
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('focus leaving the panel, or the tab closing and reopening, shows the selection again', async () => {
+    plans = [plan];
+    mount();
+    await flush();
+    const card = (): HTMLElement => container.querySelector<HTMLElement>('[data-plan-id="plan-7"]')!;
+    act(() => card().focus());
+    expect(rows()[0].getAttribute('aria-selected')).toBe('false');
+    // Focus moves outside the panel (as to the Approvals summary chip).
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    act(() => outside.focus());
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+    // Close and reopen the tab with the card focused.
+    act(() => card().focus());
+    act(() => useStore.getState().setFleetActiveTab('fleet'));
+    act(() => useStore.getState().setFleetActiveTab('approvals'));
+    await flush();
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
   });
 
   it('a key that matches nothing lapses and leaves the selection on the first row', async () => {

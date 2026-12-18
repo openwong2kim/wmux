@@ -48,6 +48,10 @@ interface ApprovalInboxListProps {
   onNavigate?: () => void;
   items: InboxItem[];
   focusedIdx: number;
+  /** False while focus sits on something else in the tab (a Plan card): the
+   *  row at `focusedIdx` keeps the tab stop but is not drawn or announced as
+   *  selected. Defaults to true. */
+  showSelection?: boolean;
   onResolve: (item: InboxItem, approved: boolean) => void;
 }
 
@@ -62,7 +66,7 @@ function severityAccent(severity: RiskClassCopy['severity']): string {
   }
 }
 
-export default function ApprovalInboxList({ items, focusedIdx, onResolve, onNavigate }: ApprovalInboxListProps) {
+export default function ApprovalInboxList({ items, focusedIdx, showSelection = true, onResolve, onNavigate }: ApprovalInboxListProps) {
   const t = useT();
 
   // Resolve A2A sender/receiver workspace IDs to display names (mirrors
@@ -152,11 +156,11 @@ export default function ApprovalInboxList({ items, focusedIdx, onResolve, onNavi
       {items.length > 0 && (
       <div role="listbox" aria-label={t('fleet.tab.approvals')} className="flex flex-col gap-0.5">
       {items.map((item, idx) => {
-        const focused = idx === focusedIdx;
+        const focused = idx === focusedIdx && showSelection;
         const optionProps = {
           role: 'option' as const,
           'aria-selected': focused,
-          tabIndex: focused ? 0 : (-1 as const),
+          tabIndex: idx === focusedIdx ? 0 : (-1 as const),
           'data-inbox-row': true,
           'data-source': item.source,
         };
