@@ -84,6 +84,9 @@ export const WMUX_CLI_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   // resolves the workspace from the pane claim, never from the call
   'app.action',
   'app.action.list',
+  // a custom agent's own state report (`wmux agent report`, experimental);
+  // main resolves the pane from the verified caller pid, never from the call
+  'agent.report',
   // a2a identity resolution (`wmux` resolves its own pane identity)
   'a2a.resolve.identity',
   // A native Codex launch in this CLI's verified pane, never an arbitrary target.

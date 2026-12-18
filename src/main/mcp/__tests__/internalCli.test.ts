@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { WMUX_CLI_METHODS, WMUX_CLI_CLIENT_NAME, isInternalCliClient } from '../internalCli';
 import { METHOD_CAPABILITY, resolveRequiredCapability } from '../methodCapabilityMap';
+import { FIRST_PARTY_METHODS } from '../firstParty';
 import type { RpcMethod } from '../../../shared/rpc';
 
 // src/main/mcp/__tests__ -> src/cli
@@ -134,6 +135,9 @@ describe('WMUX_CLI_METHODS source invariant', () => {
       // a target elsewhere is refused, and a fenced worker cannot call it.
       'app.action',
       'app.action.list',
+      // `wmux agent report` (experimental): a custom agent's own state, for the
+      // pane main walks to from the verified caller pid; no target argument.
+      'agent.report',
     ]);
     const leaked = reserved
       .filter((m) => WMUX_CLI_METHODS.has(m))
@@ -162,6 +166,18 @@ describe('WMUX_CLI_METHODS source invariant', () => {
       `These reserved methods are granted but no longer called by src/cli/** — ` +
         `prune them (least privilege):\n  ${stale.join('\n  ')}`,
     ).toEqual([]);
+  });
+});
+
+describe('agent.report reaches the CLI lane only', () => {
+  it('is granted to the CLI, reserved, and absent from the first-party and MCP surfaces', () => {
+    expect(WMUX_CLI_METHODS.has('agent.report')).toBe(true);
+    expect(resolveRequiredCapability(METHOD_CAPABILITY['agent.report'], {})).toBe('wmux.internal');
+    expect(FIRST_PARTY_METHODS.has('agent.report')).toBe(false);
+    // v1 has no MCP tool: nothing under src/mcp calls the method.
+    const MCP_DIR = path.resolve(__dirname, '..', '..', '..', 'mcp');
+    const callers = collectTsFiles(MCP_DIR).filter((f) => fs.readFileSync(f, 'utf8').includes("'agent.report'"));
+    expect(callers).toEqual([]);
   });
 });
 

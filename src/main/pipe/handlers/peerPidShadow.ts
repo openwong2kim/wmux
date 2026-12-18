@@ -180,6 +180,37 @@ export function paneOfPeer(ctx: RpcContext): Promise<{ workspaceId: string; ptyI
   return paneOfPeerWalk ? paneOfPeerWalk(ctx) : Promise.resolve(null);
 }
 
+type ClaimedPaneWalk = (
+  kind: string,
+  ctx: RpcContext,
+  pid: number,
+  verdict: ClaimVerdict,
+) => Promise<{ workspaceId: string; ptyId: string } | null>;
+
+/** The pane main's walk finds for a claimed pid (a2a.rpc's walkClaimedPane), once registered. */
+let paneOfClaimWalk: ClaimedPaneWalk | null = null;
+
+/** Register (or, null, clear) how main walks a claimed caller pid to its pane. */
+export function setPaneOfClaim(walk: ClaimedPaneWalk | null): void {
+  paneOfClaimWalk = walk;
+}
+
+/**
+ * The pane the process `pid` runs in, by main's own walk, given checkClaim's
+ * verdict for `pid` on this connection. A claim taken from the OS peer
+ * (`same`) or taken as sent where no peer is read (`unchecked`, Windows) is
+ * walked; a refused claim, or one taken through the broker, gets null, as
+ * does any walk that reaches no live pane.
+ */
+export function paneOfClaim(
+  kind: string,
+  ctx: RpcContext,
+  pid: number,
+  verdict: ClaimVerdict,
+): Promise<{ workspaceId: string; ptyId: string } | null> {
+  return paneOfClaimWalk ? paneOfClaimWalk(kind, ctx, pid, verdict) : Promise.resolve(null);
+}
+
 /** main's startup peer read check (selfCheckPeerPid): null where the OS gives none. */
 export function notePeerReadCheck(verdict: string | null): void {
   if (verdict === null) peerRead = { state: 'not-read' };

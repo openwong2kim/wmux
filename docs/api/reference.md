@@ -26,7 +26,7 @@ returns `EPERM`. Wire framing: newline-delimited JSON, one object per line.
 
 ## RPC methods
 
-Total: **346** methods (`ALL_RPC_METHODS` in
+Total: **347** methods (`ALL_RPC_METHODS` in
 `src/shared/rpc.ts`). Capability and risk class are read from
 `src/main/mcp/methodCapabilityMap.ts`:
 
@@ -358,6 +358,7 @@ Total: **346** methods (`ALL_RPC_METHODS` in
 |---|---|---|
 | `agent.state` | `agent.state.read` | `agent-state` |
 | `agent.state.all` | `agent.state.read.all` | `agent-state-all` |
+| `agent.report` | `wmux.internal` |  |
 | `fleet.triage` | `terminal.read` | `terminal-content` |
 | `handOut.list` | `a2a.read` | `a2a` |
 | `handOut.add` | `a2a.send` | `a2a` |

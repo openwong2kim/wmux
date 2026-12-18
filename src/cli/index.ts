@@ -191,6 +191,16 @@ SYSTEM COMMANDS
   identify                          Show wmux app info
   capabilities                      List all supported RPC methods
 
+AGENT REPORT (experimental; a custom agent, or a process under it)
+  agent report --state <s>          Report the custom agent's state for its pane:
+                                    idle, working, done, blocked or error
+        [--kind <k>]                With blocked: permission, question or auth
+        [--progress <0-100>]        With working or blocked
+        [--seq <n>]                 Order reports (epoch milliseconds)
+        [--title <text>] [--msg <text>]
+                                    Exit 0 applied or stale, 1 refused,
+                                    3 not supported by this wmux
+
 CHANNEL COMMANDS (agent messaging — Channels v2 durable inbox)
   channel unread                    Your per-channel unread + mention counts
   channel read <ch> [--since <seq>] Print messages (id or name; oldest first)
@@ -420,6 +430,8 @@ async function main(): Promise<void> {
       await (await import('./commands/deck')).handleDeck(rest, jsonMode);
     } else if (cmd === 'channel') {
       await (await import('./commands/channel')).handleChannel(rest[0], rest.slice(1), jsonMode);
+    } else if (cmd === 'agent') {
+      await (await import('./commands/agentReport')).handleAgent(rest[0], rest.slice(1), jsonMode);
     } else if (cmd === 'task') {
       await (await import('./commands/task')).handleTask(rest[0], rest.slice(1), jsonMode);
     } else if (cmd === 'remote') {

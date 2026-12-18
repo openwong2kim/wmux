@@ -54,7 +54,7 @@ import { recordSentTask, recordTaskState, reopenedState, stateOfTask, workLinkFr
 import { getHandOutStore, type HandOutStore } from '../../handOut/handOutStore';
 import { isHandOutId } from '../../../shared/handOut';
 import { noteTrackReply } from '../../deck/trackRecordFeed';
-import { checkClaim, claimHeldRefusal, claimStartTime, claimStillHeld, paneOfPeer, setPaneOfPeer, type ClaimVerdict } from './peerPidShadow';
+import { checkClaim, claimHeldRefusal, claimStartTime, claimStillHeld, paneOfPeer, setPaneOfClaim, setPaneOfPeer, type ClaimVerdict } from './peerPidShadow';
 import { createSupervisorTaskHandlers } from './a2aSupervisorTasks';
 import type { TaskSupervisorGrant } from '../../../shared/a2aTaskSupervisor';
 import type { TaskSupervisorRecords } from '../../a2a/taskSupervisorRecord';
@@ -1020,6 +1020,33 @@ export function registerA2aRpc(
     if (pid === undefined || process.platform === 'win32') return null;
     const verdict = checkClaim('peerPid', ctx, pid);
     if (!verdict.ok || verdict.via !== 'same') return null;
+    return walkPidPane('peerPid', ctx, pid, verdict);
+  }
+  setPaneOfPeer(walkPeerPane);
+
+  /**
+   * The pane of a pid the caller claimed as its own, given checkClaim's
+   * verdict for it: the walk above, from that pid. A claim taken as `same`
+   * (the OS peer) or `unchecked` (Windows reads no peer) is walked; a refused
+   * claim, or one taken through the broker, is not.
+   */
+  async function walkClaimedPane(
+    kind: string,
+    ctx: RpcContext,
+    pid: number,
+    verdict: ClaimVerdict,
+  ): Promise<{ workspaceId: string; ptyId: string } | null> {
+    if (!verdict.ok || verdict.via === 'broker') return null;
+    return walkPidPane(kind, ctx, pid, verdict);
+  }
+  setPaneOfClaim(walkClaimedPane);
+
+  async function walkPidPane(
+    kind: string,
+    ctx: RpcContext,
+    pid: number,
+    verdict: ClaimVerdict,
+  ): Promise<{ workspaceId: string; ptyId: string } | null> {
     const startedAt = Date.now();
     const snapshotPromise = snapshotForCaller(pid);
     const scanned = await scanPidMap();
@@ -1042,9 +1069,8 @@ export function registerA2aRpc(
     // The anchors were judged live over one daemon connection: a reconnect
     // during the waits may have replaced the pane's shell.
     if (currentDaemonClient() !== client) return null;
-    return claimStillHeld('peerPid', ctx, pid, verdict) ? { workspaceId: hit.anchor.workspaceId, ptyId: hit.anchor.ptyId } : null;
+    return claimStillHeld(kind, ctx, pid, verdict) ? { workspaceId: hit.anchor.workspaceId, ptyId: hit.anchor.ptyId } : null;
   }
-  setPaneOfPeer(walkPeerPane);
 
   // a2a.resolve.identity — handled in main process (not renderer).
   // Returns PID → CURRENT workspaceId mappings so an MCP server can resolve
