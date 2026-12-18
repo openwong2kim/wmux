@@ -307,6 +307,8 @@ export interface TaskPaneRow {
 export interface TaskRestState {
   workspaces: readonly ({ id: string } & Partial<WorkspacePaneOwner>)[];
   missionByPaneGroup: Record<string, WorkTask | undefined>;
+  /** Task workspaces whose ledger row ended (workTaskSlice taskLedgerEnded). */
+  taskLedgerEnded?: Record<string, true | undefined>;
   surfaceTurnEndAt?: Record<string, number>;
   surfaceTurnOpenAt?: Record<string, number>;
   agentAliveByPtyId?: Record<string, boolean>;
@@ -350,16 +352,20 @@ export function taskWorkAtRest(state: TaskRestState, taskWorkspaceId: string, ro
 
 /**
  * A task is finished when every agent pane in it is `complete`
- * (paneRowsFinished), or when its WorkTask was closed (channel_mission_close,
- * a close from anywhere; never a detach) and its work is at rest
- * (taskWorkAtRest). A worker idling at its prompt after its task closed reads
- * `waiting` or `idle`, never `complete`, so the first rule alone never counted
- * it. Still decided per pane, never from the workspace roll-up.
+ * (paneRowsFinished), or when it ended and its work is at rest
+ * (taskWorkAtRest). Ended: its WorkTask was closed (channel_mission_close, a
+ * close from anywhere), or its ledger row ended (completed, failed or
+ * cancelled — a stop included) while the record stays open. Never a detach:
+ * a detached task runs on, though its ledger row reads cancelled. A worker
+ * idling at its prompt after its task ended reads `waiting` or `idle`, never
+ * `complete`, so the first rule alone never counted it. Still decided per
+ * pane, never from the workspace roll-up.
  */
 export function taskFinished(state: TaskRestState, taskWorkspaceId: string, rows: readonly TaskPaneRow[]): boolean {
   if (paneRowsFinished(rows)) return true;
   const mission = state.missionByPaneGroup[taskWorkspaceId];
-  if (!mission || mission.status !== 'closed' || mission.detachedAt !== undefined) return false;
+  if (!mission || mission.detachedAt !== undefined) return false;
+  if (mission.status !== 'closed' && !state.taskLedgerEnded?.[taskWorkspaceId]) return false;
   return taskWorkAtRest(state, taskWorkspaceId, rows);
 }
 

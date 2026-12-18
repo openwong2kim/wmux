@@ -222,6 +222,28 @@ describe('workTaskSlice', () => {
       expect(store.getState().getMissionForPaneGroup('child-keep')?.id).toBe('wtask-keep');
       expect(store.getState().getMissionForPaneGroup('child-parent-7')?.id).toBe('wtask-parent-7');
     });
+
+    // The ledger lives in main; the mission pass (the 15 s poll included)
+    // re-reads which task workspaces' ledger rows ended, for the sidebar's
+    // finished rule. A failed read keeps the last answer.
+    it('records the task workspaces whose ledger row ended, with every pass', async () => {
+      store.setState({ workspaces: [{ id: 'child-a' }, { id: 'child-b' }] } as never);
+      const lineage = vi.fn().mockResolvedValue({
+        'child-a': { owner: 'parent-1', at: 1, ledgerEnded: true },
+        'child-b': { owner: 'parent-1', at: 1 },
+      });
+      const list = vi.fn().mockResolvedValue({ ok: true, result: { ok: true, results: [] } });
+      (globalThis as { window?: unknown }).window = { __wmuxMissionRpc: { list }, electronAPI: { fanout: { lineage } } };
+      await store.getState().refreshMissionsForOwners(['parent-1']);
+      expect(lineage).toHaveBeenCalledWith(['child-a', 'child-b']);
+      expect(store.getState().taskLedgerEnded).toEqual({ 'child-a': true });
+      lineage.mockRejectedValueOnce(new Error('main not ready'));
+      await store.getState().refreshMissionsForOwners(['parent-1']);
+      expect(store.getState().taskLedgerEnded).toEqual({ 'child-a': true });
+      lineage.mockResolvedValueOnce({ 'child-a': { owner: 'parent-1', at: 1 } });
+      await store.getState().refreshMissionsForOwners(['parent-1']);
+      expect(store.getState().taskLedgerEnded).toEqual({});
+    });
   });
 });
 

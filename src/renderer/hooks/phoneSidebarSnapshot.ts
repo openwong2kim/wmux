@@ -76,7 +76,7 @@ import type { StoreState } from '../stores';
 import { resolveTaskLink } from '../utils/fanoutProvenance';
 import { selectBotTaskOwners, selectOwnerWorkspaces } from '../components/Sidebar/botTasks';
 import { computePaneAutoName, paneDisplayName } from '../utils/paneNaming';
-import { buildSidebarTree, paneRowsFinished, splitTasksByPane, taskRollup } from '../components/Sidebar/sidebarTree';
+import { buildSidebarTree, splitTasksByPane, taskFinished, taskRollup } from '../components/Sidebar/sidebarTree';
 import { selectWorkspaceAgentStatus, surfaceAttentionStatus } from '../stores/selectors/fleet';
 import { selectWorkspaceAgentRoster, agentSurfaceTitle } from '../stores/selectors/workspaceAgentRoster';
 import { isTaskReadyForReview } from '../stores/selectors/reviewQueue';
@@ -464,7 +464,7 @@ export function buildPhoneSidebarSnapshot(
         row.task.state = {
           needYou: (one?.needYou ?? 0) > 0,
           toReview: (one?.toReview ?? 0) > 0,
-          finished: paneRowsFinished(selectWorkspaceAgentRoster(state, id).rows),
+          finished: taskFinished(state, id, selectWorkspaceAgentRoster(state, id).rows),
         };
         const group = paneGroupOf.get(id);
         if (group) Object.assign(row.task, group);

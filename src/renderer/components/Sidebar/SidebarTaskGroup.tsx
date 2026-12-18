@@ -110,8 +110,8 @@ interface TaskGroupMenuProps {
 }
 
 /** Whether closing task `id` now would end work. An open task keeps
- *  workspaceBusy's rule; a closed one whose agents are not all `complete` is
- *  judged by taskFinished. After a Close and keep folder (`afterClose`) the
+ *  workspaceBusy's rule; an ended one (closed, or its ledger row ended) whose
+ *  agents are not all `complete` is judged by taskFinished. After a Close and keep folder (`afterClose`) the
  *  record is closed and detached by that close itself: only the work counts. */
 function taskWorkBusy(id: string, afterClose: boolean): boolean {
   const st = useStore.getState();
