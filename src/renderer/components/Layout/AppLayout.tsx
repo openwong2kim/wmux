@@ -533,6 +533,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     secretGuardEnabled: state.secretGuardEnabled,
     prStatusEnabled: state.prStatusEnabled,
     prFixCycleCap: state.prFixCycleCap,
+    reviewNudgeHoldMinutes: state.reviewNudgeHoldMinutes,
     spellcheckEnabled: state.spellcheckEnabled,
     siblingCollisionWatch: state.siblingCollisionWatch,
     siblingCollisionIntervalMin: state.siblingCollisionIntervalMin,

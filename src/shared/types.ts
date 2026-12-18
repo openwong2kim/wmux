@@ -1219,6 +1219,8 @@ export interface SessionData {
   prStatusEnabled?: boolean;
   /** Settings › Git safety "Fix cycles before asking you" (#1904): 0 = no cap. */
   prFixCycleCap?: number;
+  /** Settings › Git safety "Wait for checks before ready for review" (#1904), minutes: 0 = off. */
+  reviewNudgeHoldMinutes?: number;
   /** Settings › Language and updates "Spell check"; absent = on. */
   spellcheckEnabled?: boolean;
   /** Settings › General: mark panes whose sibling worktrees touch the same file. Absent = on. */

@@ -9,6 +9,25 @@ export function prStatusEnabled(): boolean {
   return enabled;
 }
 
+const turnedOff = new Set<() => void>();
+
 export function setPrStatusEnabled(on: boolean): void {
+  const was = enabled;
   enabled = on;
+  if (!was || on) return;
+  for (const fn of [...turnedOff]) {
+    try {
+      fn();
+    } catch {
+      // one listener does not stop the others
+    }
+  }
+}
+
+/** Run `fn` each time the setting goes from on to off. Returns the unsubscribe. */
+export function onPrStatusTurnedOff(fn: () => void): () => void {
+  turnedOff.add(fn);
+  return () => {
+    turnedOff.delete(fn);
+  };
 }

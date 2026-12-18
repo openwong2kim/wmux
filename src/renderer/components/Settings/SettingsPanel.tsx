@@ -1,5 +1,6 @@
 import { TerminalEngineSetting } from './TerminalEngineSetting';
 import { PR_FIX_CYCLE_CAP_MAX, PR_FIX_CYCLE_CAP_MIN } from '../../../shared/prFixCycleCap';
+import { REVIEW_NUDGE_HOLD_MINUTES_MAX, REVIEW_NUDGE_HOLD_MINUTES_MIN } from '../../../shared/reviewNudgeHold';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, normalizeFanoutAccountPoolSettings, type FanoutAccountPoolSettings } from '../../../shared/fanoutAccountPool';
 import { QuickCommandsSection } from './QuickCommandsSection';
 import { SecretHookSetting } from './SecretHookSetting';
@@ -1703,6 +1704,12 @@ function TabGeneral() {
     storeSetPrFixCycleCap(cap);
     window.electronAPI.settings.setPrFixCycleCap(cap);
   };
+  const reviewNudgeHoldMinutes = useStore((s) => s.reviewNudgeHoldMinutes);
+  const storeSetReviewNudgeHold = useStore((s) => s.setReviewNudgeHoldMinutes);
+  const setReviewNudgeHoldMinutes = (minutes: number) => {
+    storeSetReviewNudgeHold(minutes);
+    window.electronAPI.settings.setReviewNudgeHoldMinutes(minutes);
+  };
   const spellcheckEnabled = useStore((s) => s.spellcheckEnabled);
   const storeSetSpellcheck = useStore((s) => s.setSpellcheckEnabled);
   const setSpellcheckEnabled = (enabled: boolean) => {
@@ -1765,6 +1772,16 @@ function TabGeneral() {
             onChange={setPrFixCycleCap}
             min={PR_FIX_CYCLE_CAP_MIN}
             max={PR_FIX_CYCLE_CAP_MAX}
+            disabled={!prStatusEnabled}
+          />
+        </SettingRow>
+        <SettingRow id="reviewnudgehold" label={t('settings.reviewNudgeHold')} description={t('settings.reviewNudgeHoldDesc')}>
+          <SettingNumberInput
+            label={t('settings.reviewNudgeHold')}
+            value={reviewNudgeHoldMinutes}
+            onChange={setReviewNudgeHoldMinutes}
+            min={REVIEW_NUDGE_HOLD_MINUTES_MIN}
+            max={REVIEW_NUDGE_HOLD_MINUTES_MAX}
             disabled={!prStatusEnabled}
           />
         </SettingRow>

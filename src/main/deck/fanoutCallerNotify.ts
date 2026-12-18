@@ -43,6 +43,8 @@ import { WORKER_ENDED } from '../factory/workerRunEnds';
 import { WORKER_IDLE_SUMMARY } from './fanoutWorkerWatch';
 import { getTaskLedger } from './taskLedgerHost';
 import { onRemoteWaitInPlace, remoteReplyWaitText } from '../worktask/remoteFanout';
+import { gradedPrUrls, trustedPrHost } from '../metadata/prGradeHost';
+import { reviewNudgeHolds, type ReviewNudgeHolds } from './reviewNudgeHold';
 
 export interface FanoutCallerEvent {
   ownerWorkspaceId: string;
@@ -233,13 +235,36 @@ function withPane(workspaceId: string, origin: FanoutOrigin | undefined): { work
 /**
  * Tell the caller when a WORKER moves its own row to review_requested or
  * failed, or wmux moves it to input_required, while the owner has no brain.
- * Returns the unsubscribe.
+ * A review_requested naming a PR whose checks are still running waits for
+ * them (reviewNudgeHold.ts); holds of reports still waiting are rebuilt here
+ * at start. Returns the unsubscribe.
  */
 export function installFanoutCallerLedgerNotify(
   hasBrain: (ownerWorkspaceId: string) => boolean,
   notify: (ownerWorkspaceId: string, taskWorkspaceId: string, taskId: string, kind: string, seq: number) => void,
   instance?: TaskLedger,
+  holds: ReviewNudgeHolds = reviewNudgeHolds,
 ): () => void {
+  const ledger = instance ?? getTaskLedger();
+  // The held review line, sent only while the row is still that report.
+  const reviewLine = (entry: LedgerEntry) => (): void => {
+    const row = ledger.get(entry.id);
+    if (!row || row.status !== 'review_requested' || row.rev !== entry.rev || hasBrain(row.ownerWorkspaceId)) return;
+    notify(entry.ownerWorkspaceId, entry.taskWorkspaceId, entry.id, 'ledger.review_requested', entry.rev);
+  };
+  // A report still waiting on its checks when wmux last stopped: its grade
+  // is pending, so its line was never sent. Held again for the rest of the
+  // wait, counted from when the grade was first seen pending.
+  try {
+    for (const row of ledger.list({ openOnly: true })) {
+      if (row.status !== 'review_requested' || row.updatedBy.kind !== 'worker' || hasBrain(row.ownerWorkspaceId)) continue;
+      const pending = Object.entries(row.prGrades ?? {}).filter(([url, g]) => g.grade === 'pending' && trustedPrHost(url, row));
+      if (pending.length === 0) continue;
+      holds.hold(row.id, row.rev, pending.map(([url]) => url), reviewLine(row), Math.min(...pending.map(([, g]) => g.at)));
+    }
+  } catch {
+    // best effort: a hold not rebuilt only means its line is not sent
+  }
   // A row of another PC's task that already waited and now waits on
   // something someone must act on: it stays input_required, so no transition
   // below sees it.
@@ -251,7 +276,7 @@ export function installFanoutCallerLedgerNotify(
       // best effort
     }
   });
-  const offTransition = (instance ?? getTaskLedger()).onTransition((t) => {
+  const offTransition = ledger.onTransition((t) => {
     // A worker's own failed / review_requested, or wmux itself moving the row
     // to input_required: the worker's agent never started (#1919) or sits on a
     // first-run screen. Either way nobody is working the task until someone
@@ -275,6 +300,8 @@ export function installFanoutCallerLedgerNotify(
     if (!byWorker && !bySystem && !remoteFailed) return;
     try {
       if (hasBrain(t.entry.ownerWorkspaceId)) return;
+      if (byWorker && t.to === 'review_requested'
+        && holds.hold(t.entry.id, t.entry.rev, gradedPrUrls(t.entry, t.report), reviewLine(t.entry))) return;
       notify(t.entry.ownerWorkspaceId, t.entry.taskWorkspaceId, t.entry.id, `ledger.${t.to}`, t.entry.rev);
     } catch {
       // best effort

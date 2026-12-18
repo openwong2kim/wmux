@@ -6768,6 +6768,8 @@ export const en = {
   'settings.prStatusDesc': "Shows the pull request of each pane's branch. wmux asks the repository's host with your gh sign-in (gh pr view). Off: wmux does not look it up in the background; the Git page still does when you use it.",
   'settings.prFixCycleCap': "Fix cycles before asking you",
   'settings.prFixCycleCapDesc': "When a pane's pull request fails its checks, the agent that owns it is told so it can fix them. After this many failing pushes in a row, wmux stops telling the agent and puts the pull request in your Inbox instead. 0: no limit. Needs Show pull request status.",
+  'settings.reviewNudgeHold': "Wait for checks before ready for review",
+  'settings.reviewNudgeHoldDesc': "When a fan-out task reports it is ready for review with a pull request whose checks are still running, the pane that started it is told once the checks finish, or after this many minutes. The task itself is never held. 0: tell it at once. Needs Show pull request status.",
   'settings.spellcheck': "Spell check",
   'settings.spellcheckDesc': "Underlines misspelled words as you type. On Windows and Linux this downloads the dictionary for your language from Google. Turning it off takes effect at once; turning it back on takes effect after wmux restarts.",
   'settings.secretGuard': "Block passwords and keys in commits, pushes and PRs",

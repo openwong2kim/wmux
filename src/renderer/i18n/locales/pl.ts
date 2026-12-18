@@ -6696,6 +6696,8 @@ export const pl = {
   'settings.prStatusDesc': "Pokazuje pull request gałęzi każdego panelu. wmux pyta hosta repozytorium, używając Twojego logowania gh (gh pr view). Wyłączone: wmux nie sprawdza tego w tle; strona Git nadal sprawdza, gdy z niej korzystasz.",
   'settings.prFixCycleCap': "Próby naprawy przed zapytaniem Ciebie",
   'settings.prFixCycleCapDesc': "Gdy pull request panelu nie przejdzie kontroli, agent, który go prowadzi, dostaje o tym informację, aby je naprawić. Po tylu nieudanych pushach z rzędu wmux przestaje informować agenta i dodaje pull request do Twojej skrzynki. 0: bez limitu. Wymaga opcji Pokaż status pull requestu.",
+  'settings.reviewNudgeHold': "Czekaj na kontrole przed „gotowe do przeglądu”",
+  'settings.reviewNudgeHoldDesc': "Gdy zadanie fan-out zgłasza gotowość do przeglądu z pull requestem, którego kontrole jeszcze trwają, panel, który je uruchomił, dostaje informację po zakończeniu kontroli albo po tylu minutach. Samo zadanie nigdy nie jest wstrzymywane. 0: informuj od razu. Wymaga opcji Pokaż status pull requestu.",
   'settings.spellcheck': "Sprawdzanie pisowni",
   'settings.spellcheckDesc': "Podkreśla błędnie napisane słowa podczas pisania. W systemach Windows i Linux pobiera słownik dla Twojego języka od Google. Wyłączenie działa od razu; ponowne włączenie działa po ponownym uruchomieniu wmux.",
   'settings.secretGuard': "Blokuj hasła i klucze w commitach, pushach i PR",

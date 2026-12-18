@@ -672,6 +672,7 @@ const electronAPI = {
     setSecretGuardEnabled: (enabled: boolean) => ipcRenderer.send(IPC.SECRET_GUARD_ENABLED, enabled),
     setPrStatusEnabled: (enabled: boolean) => ipcRenderer.send(IPC.PR_STATUS_ENABLED, enabled),
     setPrFixCycleCap: (cap: number) => ipcRenderer.send(IPC.PR_FIX_CYCLE_CAP, cap),
+    setReviewNudgeHoldMinutes: (minutes: number) => ipcRenderer.send(IPC.REVIEW_NUDGE_HOLD_MINUTES, minutes),
     setSpellcheckEnabled: (enabled: boolean) => ipcRenderer.send(IPC.SPELLCHECK_ENABLED, enabled),
     // #1103 — null clears the choice (back to wsl.exe's system default).
     setDefaultWslDistro: (distro: string | null) => ipcRenderer.send(IPC.SETTINGS_DEFAULT_WSL_DISTRO, distro),

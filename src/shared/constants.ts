@@ -451,6 +451,7 @@ export const IPC = {
   // (main/metadata/prStatusSetting.ts), which runs `gh pr view`.
   PR_STATUS_ENABLED: 'settings:pr-status-enabled',
   PR_FIX_CYCLE_CAP: 'settings:pr-fix-cycle-cap',
+  REVIEW_NUDGE_HOLD_MINUTES: 'settings:review-nudge-hold-minutes',
   // Settings › Language and updates "Spell check" (main/spellcheckSetting.ts).
   SPELLCHECK_ENABLED: 'settings:spellcheck-enabled',
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',

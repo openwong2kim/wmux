@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { gradeChecks } from '../prChecksGrade';
-import { PR_SETTLE_RECORD_TRIES, PR_SETTLE_SCHEDULE_MS, PR_SETTLE_WATCH_MAX, PrSettleWatch } from '../PrSettleWatch';
+import { PR_SETTLE_NONE_READS, PR_SETTLE_RECORD_TRIES, PR_SETTLE_SCHEDULE_MS, PR_SETTLE_WATCH_MAX, PrSettleWatch, type PrSettleVerdict } from '../PrSettleWatch';
 import { reportTexts, startPrGrading, trustedPrHost } from '../prGradeHost';
 import { extractPrUrls } from '../../../shared/prDragRef';
 import type { ChecksGrade } from '../prChecksGrade';
@@ -74,10 +74,12 @@ function rig(reads: Array<ChecksGrade | null>, opts: { enabled?: () => boolean; 
   const timers: Array<{ at: number; fn: () => void; id: number }> = [];
   let next = 1;
   const recorded: Array<{ taskId: string; url: string; grade: LedgerPrGrade }> = [];
+  const observed: Array<{ taskId: string; verdict: PrSettleVerdict; at: number }> = [];
   const read = vi.fn(async () => (reads.length > 1 ? reads.shift()! : reads[0]));
   const watch = new PrSettleWatch({
     read,
     enabled: opts.enabled ?? (() => true),
+    observe: (taskId, _url, verdict) => { observed.push({ taskId, verdict, at: clock }); },
     record: async (taskId, url, grade) => {
       recorded.push({ taskId, url, grade });
       return opts.keep ? opts.keep(taskId) : true;
@@ -102,7 +104,7 @@ function rig(reads: Array<ChecksGrade | null>, opts: { enabled?: () => boolean; 
     await new Promise((r) => setTimeout(r, 0));
     return t.at;
   };
-  return { watch, recorded, read, run, timers };
+  return { watch, recorded, observed, read, run, timers };
 }
 
 const pending: ChecksGrade = { grade: 'pending', headSha: HEAD };
@@ -246,6 +248,46 @@ describe('startPrGrading', () => {
     await vi.waitFor(() => expect(recordPrGrade).toHaveBeenCalled(), { timeout: 5_000 });
     expect(red).not.toHaveBeenCalled();
     stop();
+  });
+});
+
+describe('PrSettleWatch observe (the review line hold)', () => {
+  it('is told the raw grade: no check a few reads in a row settles, while the ledger still keeps pending', async () => {
+    const r = rig([{ grade: 'none', headSha: HEAD }]);
+    r.watch.watch('t1', URL1);
+    for (let i = 0; i < PR_SETTLE_NONE_READS; i++) await r.run();
+    expect(r.observed.map((x) => x.verdict)).toEqual(['pending', 'pending', 'settled']);
+    expect(r.observed.at(-1)?.at).toBe(PR_SETTLE_SCHEDULE_MS[PR_SETTLE_NONE_READS - 1]);
+    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['pending']);
+    expect(r.watch.size()).toBe(1);
+  });
+
+  it('a draft with no check is final at once: none is kept and the watch ends', async () => {
+    const r = rig([{ grade: 'none', headSha: HEAD, draft: true }]);
+    r.watch.watch('t1', URL1);
+    await r.run();
+    expect(r.recorded.map((x) => x.grade.grade)).toEqual(['none']);
+    expect(r.observed.map((x) => x.verdict)).toEqual(['settled']);
+    expect(r.watch.size()).toBe(0);
+  });
+
+  it('a failed read is failed, a pending one pending, red settled; a joining task is told the last verdict', async () => {
+    const r = rig([null, pending, pending, { grade: 'red', headSha: HEAD, failing: ['lint'] }]);
+    r.watch.watch('t1', URL1);
+    await r.run();
+    await r.run();
+    r.watch.watch('t2', URL1);
+    expect(r.observed.map((x) => `${x.taskId}:${x.verdict}`)).toEqual(['t1:failed', 't1:pending']);
+    await Promise.resolve();
+    expect(r.observed.map((x) => `${x.taskId}:${x.verdict}`)).toEqual(['t1:failed', 't1:pending', 't2:pending']);
+    await r.run();
+    await r.run();
+    expect(r.observed.slice(-2).map((x) => `${x.taskId}:${x.verdict}`)).toEqual(['t1:settled', 't2:settled']);
+  });
+
+  it('a draft is flagged by gradeChecks', () => {
+    expect(gradeChecks({ ...facts([]), isDraft: true })).toEqual({ grade: 'none', headSha: HEAD, draft: true });
+    expect(gradeChecks({ ...facts([]), isDraft: false })).toEqual({ grade: 'none', headSha: HEAD });
   });
 });
 

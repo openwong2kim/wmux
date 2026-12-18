@@ -6350,6 +6350,8 @@ export const ko = {
   'settings.prStatusDesc': "각 판의 브랜치에 열린 풀 리퀘스트를 보여 줍니다. 내 gh 로그인으로 저장소 호스트에 물어봅니다(gh pr view). 끄면 백그라운드에서 조회하지 않고, Git 페이지를 쓸 때만 조회합니다.",
   'settings.prFixCycleCap': "나에게 넘기기 전 수정 횟수",
   'settings.prFixCycleCapDesc': "판의 풀 리퀘스트가 검사에 실패하면 그 PR을 맡은 에이전트에게 알려 고치게 합니다. 이 횟수만큼 연속으로 실패한 푸시가 쌓이면 에이전트에게 더 알리지 않고 받은편지함에 넣어 직접 보게 합니다. 0: 제한 없음. 풀 리퀘스트 상태 표시가 켜져 있어야 합니다.",
+  'settings.reviewNudgeHold': "리뷰 준비 알림 전 체크 대기",
+  'settings.reviewNudgeHoldDesc': "팬아웃 작업이 아직 체크가 돌고 있는 풀 리퀘스트로 리뷰 준비를 알리면, 작업을 시작한 판에는 체크가 끝난 뒤나 이 시간(분)이 지난 뒤에 알립니다. 작업 자체는 막지 않습니다. 0: 바로 알림. 풀 리퀘스트 상태 표시가 켜져 있어야 합니다.",
   'settings.spellcheck': "맞춤법 검사",
   'settings.spellcheckDesc': "입력하는 동안 틀린 단어에 밑줄을 긋습니다. Windows와 Linux에서는 내 언어의 사전을 Google에서 내려받습니다. 끄면 바로 적용되고, 다시 켜면 wmux를 다시 시작한 뒤 적용됩니다.",
   'settings.secretGuard': "커밋·푸시·PR에서 비밀번호와 키 막기",
