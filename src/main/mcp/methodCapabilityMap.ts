@@ -214,6 +214,9 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // The same projection for every local workspace. A separate grant: an
   // `agent.state.read` approval stays bound to the host's workspace.
   'agent.state.all': { capability: 'agent.state.read.all', riskClass: 'agent-state-all' },
+  // A custom agent's own state report (experimental). The CLI only, through
+  // the WMUX_CLI_METHODS tier; no plugin grant and no MCP tool reach it.
+  'agent.report': { capability: 'wmux.internal' },
   'fleet.triage': { capability: 'terminal.read', riskClass: 'terminal-content' },
   // The To hand out list: a read, and an add that a pick later sends on.
   'handOut.list': { capability: 'a2a.read', riskClass: 'a2a' },

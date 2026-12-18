@@ -490,6 +490,9 @@ export type RpcMethod =
   | 'agent.state'
   // The same hosted-plugin projection, for every local workspace.
   | 'agent.state.all'
+  // A custom agent's own state report (experimental, `wmux agent report`;
+  // main forwards it to the daemon's `daemon.agent.report`).
+  | 'agent.report'
   | 'fleet.triage'
   // The To hand out list (shared/handOut.ts): read it, add to it.
   | 'handOut.list'
@@ -930,6 +933,7 @@ export const ALL_RPC_METHODS = [
   'pane.resolveName',
   'agent.state',
   'agent.state.all',
+  'agent.report',
   'fleet.triage',
   'handOut.list',
   'handOut.add',

@@ -120,6 +120,12 @@ Validation limits live in `src/shared/types.ts` (PANE_METADATA_MAX_BYTES, PANE_M
 | `meta.setProgress` | `{ value, workspaceId? }` | stable | Workspace-level progress (shared display field). `value` is a number, clamped to 0–100. |
 | `meta.setSkills` | `{ skills }` | stable | A2A agent self-description for `a2a.discover`. |
 
+### Agent self-report (experimental)
+
+| Method | Params | Tier | Notes |
+|---|---|---|---|
+| `agent.report` | `{ callerPid: number, report: { state, kind?, progress?, seq?, title?, msg? } }` | experimental | `wmux agent report` only (the CLI lane; no plugin capability, no MCP tool). Sets a custom agent's state in its pane, as OSC 7501 would. No pane or workspace argument: main takes `callerPid` as the caller's own process (the connection's peer on macOS and Linux, as sent on Windows), walks it to its pane and forwards to the daemon's `daemon.agent.report` (internal). Returns `{ applied, reason?, lastSeq?, driving? }`; `reason` is one of `invalid-report`, `no-session`, `unverified-caller`, `not-tracked-yet`, `registry-agent`, `not-ancestor`, `ancestry-uncertain`, `rate-limited`, `stale-seq`, `daemon-too-old`. `state` is `idle`, `working`, `done`, `blocked` or `error`. See [How to report a custom agent's state](../how-to/report-agent-state.md). |
+
 ### Agent-to-Agent (A2A) surface
 
 | Method | Params | Tier | Notes |
