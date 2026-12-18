@@ -1086,6 +1086,11 @@ export class ComputerService {
     const coolingMs = this.abortedUntil - this.now();
     if (coolingMs > 0) fail('aborted', 'computer use was just stopped by the user');
     const ctx = this.deps.blockContext();
+    // openApp never reaches another wmux, even with allowOtherWmux: macOS opens
+    // a running app through its bundle, and every wmux shares one bundle id, so
+    // the activation could land on this instance before the after-launch
+    // check refuses it. Other wmux instances are driven through their windows.
+    const strict: BlockContext = { ...ctx, allowOtherWmux: false };
     const named = selectorBlockReasonFor(params.app, ctx);
     if (named) fail('app_blocked', `${params.app}: ${BLOCK_REASON_TEXT[named]}`);
     // A .app path can be named anything: judge it by its bundle id, and open
@@ -1107,12 +1112,15 @@ export class ComputerService {
     // With consent on, an app that is already running is asked about before
     // it is brought forward. One that is not running has nothing to show the
     // person yet, so it is asked about right after the launch.
-    if (this.deps.askPerApp()) {
+    const askPerApp = this.deps.askPerApp();
+    if (askPerApp || ctx.allowOtherWmux) {
       const running = await helper.request('resolveTarget', { app: params.app }).catch(() => null);
       this.assertCurrent(generation);
       if (running) {
         assertConsistent(running.app, running.window);
-        await this.vet(agent, running.app, running.window, generation);
+        const wmux = blockReasonFor(running.app, strict);
+        if (wmux) fail('app_blocked', `${running.app.name}: ${BLOCK_REASON_TEXT[wmux]}`);
+        if (askPerApp) await this.vet(agent, running.app, running.window, generation);
       }
     }
     const now = this.now();
@@ -1126,7 +1134,7 @@ export class ComputerService {
       return helper.request('openApp', { app: params.app, ...(marker && { marker }) });
     });
     this.assertCurrent(generation);
-    const reason = blockReasonFor(opened.app, this.deps.blockContext());
+    const reason = blockReasonFor(opened.app, { ...this.deps.blockContext(), allowOtherWmux: false });
     if (reason) fail('app_blocked', `${opened.app.name}: ${BLOCK_REASON_TEXT[reason]}`);
     if (opened.window) {
       assertConsistent(opened.app, opened.window);

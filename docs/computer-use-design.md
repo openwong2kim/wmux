@@ -470,10 +470,12 @@ a person was faster by hand, so the defaults moved:
     off by default) narrows this to the pids of the instance doing the
     driving, so an agent can test another profile or a dev build. The exe
     path check is skipped too, because another profile started from the same
-    install shares it. `openApp` still refuses a selector that names wmux
-    (name, bundle id, exe path), since it can resolve to this instance and
-    raise it; another instance is reached by `pid:N` or through
-    `listWindows`;
+    install shares it. `openApp` never opens or raises any wmux, with or
+    without the option: it refuses a selector that names wmux, and with the
+    option on it resolves a running target first and refuses a wmux before
+    anything launches, because macOS opens a running app through its bundle
+    and every wmux shares one bundle id. Another instance is driven through
+    its windows (`listWindows`, then window-scoped actions);
   - OS credential prompts: Credential UI / UAC consent on Windows,
     SecurityAgent and the login window on macOS.
 
