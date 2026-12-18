@@ -939,6 +939,11 @@ export default function FleetView() {
   // finds its item lapses after a few seconds without selecting anything; until
   // then no approvals row takes focus (focusActiveItem), so Enter can never
   // approve an unrelated row.
+  const planFocusFrameRef = useRef(0);
+  const dropApprovalRowFocus = useCallback(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.hasAttribute('data-inbox-row') && panelRef.current?.contains(active)) panelRef.current.focus();
+  }, []);
   useEffect(() => {
     if (!fleetFocusApprovalKey) return undefined;
     const timer = window.setTimeout(() => {
@@ -955,19 +960,30 @@ export default function FleetView() {
     }
     if (target.kind === 'help') {
       const idx = inbox.findIndex((item) => item.source === 'browserHelp' && item.requestId === target.id);
-      if (idx < 0) return;
+      if (idx < 0) {
+        // Not listed yet: an approvals row that already holds focus gives it
+        // to the panel, so nothing answers it in the meantime.
+        dropApprovalRowFocus();
+        return;
+      }
       setFleetFocusApprovalKey(null);
       setInboxIdx(idx);
       requestAnimationFrame(() => { focusActiveItemRef.current(); });
       return;
     }
-    const plan = plans.find((p) => p.id === target.id);
-    if (!plan) return;
+    if (!plans.some((p) => p.id === target.id)) {
+      dropApprovalRowFocus();
+      return;
+    }
     setFleetFocusApprovalKey(null);
-    requestAnimationFrame(() => {
-      panelRef.current?.querySelector<HTMLElement>(`[data-plan-session="${attr(plan.sessionId)}"]`)?.focus();
+    cancelAnimationFrame(planFocusFrameRef.current);
+    planFocusFrameRef.current = requestAnimationFrame(() => {
+      // A newer jump owns focus now.
+      if (useStore.getState().fleetFocusApprovalKey !== null) return;
+      panelRef.current?.querySelector<HTMLElement>(`[data-plan-id="${attr(target.id)}"]`)?.focus();
     });
-  }, [fleetFocusApprovalKey, tab, inbox, plans, setFleetFocusApprovalKey]);
+  }, [fleetFocusApprovalKey, tab, inbox, plans, setFleetFocusApprovalKey, dropApprovalRowFocus]);
+  useEffect(() => () => cancelAnimationFrame(planFocusFrameRef.current), []);
 
 
   // An "Open conversation" link: select the task's row (its review row once
@@ -1187,6 +1203,13 @@ export default function FleetView() {
         setDetailOpen((open) => !open);
         return;
       }
+      // While the Inbox's jump to one approval is pending, the selected row
+      // is not the one named: its keys answer nothing until the jump lands.
+      if (tab === 'approvals' && inbox.length > 0 && onOptionRow && fleetFocusApprovalKey && (e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Delete')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (tab === 'approvals' && inbox.length > 0 && onOptionRow) {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -1334,7 +1357,7 @@ export default function FleetView() {
     }, [tab, setTab, rovingKeys, grid, inbox, inboxIdx, remoteInbox, remoteIdx, dismissRemoteItem, setVisible,
       editor, reviewEditor, closeEditor, detailOpen, visibleRows, focusedKey, focusedTicket, verbsFor, selectKey,
       focusedReview, openReviewDiff, openReviewEditor, jumpToReviewTask, plans, handOutRemove, handOutAdding, closeHandOutForm,
-      handOutPick, closeHandOutPick]);
+      handOutPick, closeHandOutPick, fleetFocusApprovalKey]);
 
   // Summary strip: account usage, the next scheduled run, phones watching.
   // Under the strip: memory pressure, only while it is warning or worse.

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { PlanApprovalView } from '../../shared/planApproval';
 
+const NONE: PlanApprovalView[] = [];
+
 /**
  * Claude's pending plan dialogs (Fleet's Plan cards), read again on every
  * daemon approval change. A failed read shows none: a card must never stay up
@@ -33,5 +35,6 @@ export function usePlanApprovals(enabled = true): PlanApprovalView[] {
       off();
     };
   }, [enabled]);
-  return plans;
+  // Disabled reads as none from its first render, before the effect drops them.
+  return enabled ? plans : NONE;
 }

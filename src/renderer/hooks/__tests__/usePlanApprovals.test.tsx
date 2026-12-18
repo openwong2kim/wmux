@@ -16,12 +16,14 @@ const plan: PlanApprovalView = {
 
 let root: Root | null = null;
 let seen: PlanApprovalView[] = [];
+let renders: PlanApprovalView[][] = [];
 let list: ReturnType<typeof vi.fn>;
 let off: ReturnType<typeof vi.fn>;
 let onChanged: ReturnType<typeof vi.fn>;
 
 function Probe({ enabled }: { enabled?: boolean }): null {
   seen = usePlanApprovals(enabled);
+  renders.push(seen);
   return null;
 }
 
@@ -31,6 +33,7 @@ async function render(enabled?: boolean): Promise<void> {
 
 beforeEach(() => {
   seen = [];
+  renders = [];
   list = vi.fn(async () => [plan]);
   off = vi.fn();
   onChanged = vi.fn(() => off);
@@ -60,7 +63,10 @@ describe('usePlanApprovals', () => {
   it('turning it off unsubscribes and drops the plans; turning it on reads again', async () => {
     await render(true);
     expect(seen).toEqual([plan]);
+    renders = [];
     await render(false);
+    // Already none on the first disabled render.
+    expect(renders[0]).toEqual([]);
     expect(off).toHaveBeenCalledTimes(1);
     expect(seen).toEqual([]);
     await render(true);

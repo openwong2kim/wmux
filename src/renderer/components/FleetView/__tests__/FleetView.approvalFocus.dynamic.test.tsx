@@ -156,6 +156,21 @@ describe('FleetView — focus handoff to one approval', () => {
     expect(rows()[1].getAttribute('aria-selected')).toBe('false');
   });
 
+  it('a key set while an approvals row holds focus takes focus off it until the item is listed', async () => {
+    mount();
+    await flush();
+    expect(document.activeElement).toBe(rows()[0]);
+    act(() => useStore.getState().setFleetFocusApprovalKey(planApprovalKey('plan-7')));
+    await flush();
+    expect(document.activeElement?.hasAttribute('data-inbox-row')).toBe(false);
+    enterAnswersNothing();
+    // Even a row focused by hand answers nothing while the jump is pending.
+    act(() => rows()[0].focus());
+    enterAnswersNothing();
+    act(() => { rows()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })); });
+    expect(useStore.getState().browserHelpOrder).toEqual(['r1', 'r2']);
+  });
+
   it('waits for the approvals tab before consuming the key', async () => {
     act(() => useStore.setState({ fleetActiveTab: 'fleet' }));
     act(() => useStore.getState().setFleetFocusApprovalKey(helpApprovalKey('r2')));
