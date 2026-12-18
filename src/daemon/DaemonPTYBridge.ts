@@ -7,6 +7,7 @@ import type { AgentStatus } from '../shared/types';
 import { OutputInterpreter, type OutputModes } from './OutputInterpreter';
 import { TerminalNotificationParser } from '../main/pty/oscNotification';
 import { AgentDetector, drawsCodexBanner, type AgentEventStatus } from '../main/pty/AgentDetector';
+import { EvidenceRing, type EvidenceEntry, type EvidenceOutcome, type EvidenceSource, type StatusBranch } from '../shared/detectExplain';
 import { ActivityMonitor } from '../main/pty/ActivityMonitor';
 import { parseOsc7Cwd, detectPromptCwd } from '../main/pty/cwdDetect';
 import { ClaudeTitleTurnEdge, sanitizeTitle, TitleForwardGate } from '../main/pty/titleDetect';
@@ -165,6 +166,11 @@ function tailBytes(tail: RingBuffer | null): { bytes: Buffer; lost: number } {
   const cut = Math.min(lf === -1 ? data.length : lf + 1, esc === -1 ? data.length : esc);
   return { bytes: data.subarray(cut), lost: lost + cut };
 }
+
+/** What reported a status to noteAgentStatus, as explainStatus shows it (#1904). */
+export type StatusEvidence = { source: EvidenceSource } & Pick<EvidenceEntry, 'rule' | 'label' | 'kind'>;
+const PROGRAM_EVIDENCE: StatusEvidence = { source: 'program' };
+const TITLE_EVIDENCE: StatusEvidence = { source: 'title' };
 
 export class DaemonPTYBridge extends EventEmitter {
   private outputInterpreter: OutputInterpreter | null = null;
@@ -523,6 +529,10 @@ export class DaemonPTYBridge extends EventEmitter {
    * `waiting` would otherwise overwrite the `awaiting_input` that must stay.
    */
   private awaitingHuman = false;
+  /** Why the pane shows its status (#1904): the reports that set it, newest last. */
+  private readonly evidence = new EvidenceRing();
+  /** The outcome of the detector event being emitted, set by the daemon's arbitration while that emit runs. */
+  private emittingDetectorOutcome: EvidenceOutcome | null = null;
   /** #1463 — the hook fire time (`AgentSignal.ts`) of the AskUserQuestion that
    *  put this pane in `awaitingHuman`; null when anything else did (a
    *  permission dialog, a detector match). Only such a question may be
@@ -864,6 +874,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.settledStatus = null;
     this.awaitingHuman = false;
     this.submittedTurnPending = true;
+    this.recordEvidence('running', { source: 'input' }, 'applied');
     if (this.resizeGuardTimer) {
       clearTimeout(this.resizeGuardTimer);
       this.resizeGuardTimer = null;
@@ -927,15 +938,23 @@ export class DaemonPTYBridge extends EventEmitter {
    * Apply an authoritative detector/hook lifecycle edge inside the daemon.
    * Terminal states settle the turn and block later byte-only redraws;
    * explicit running activity opens the gate again for autonomous work.
-   * `source: 'program'` is the agent's own OSC 7501 report (applyProgramState):
-   * it opens and closes the episode itself. While such reports drive the pane,
-   * a screen read (detector, title) may still raise a dialog but no longer
-   * settles or runs the turn.
+   * `evidence.source: 'program'` is the agent's own OSC 7501 report
+   * (applyProgramState): it opens and closes the episode itself. While such
+   * reports drive the pane, a screen read (detector, title) may still raise a
+   * dialog but no longer settles or runs the turn.
+   * `evidence` is also what explainStatus reports for this call: left out, a
+   * hook when `authoritative`, otherwise the detector; `null`, the caller
+   * records it itself.
    */
-  noteAgentStatus(status: AgentEventStatus, authoritative = false, questionAt?: number, provisional = false, signalTs?: number, source?: 'program'): void {
+  noteAgentStatus(status: AgentEventStatus, authoritative = false, questionAt?: number, provisional = false, signalTs?: number, evidence?: StatusEvidence | null): void {
     this.flushPendingDetection();
-    const program = source === 'program';
-    if (!authoritative && !program && this.programMutesScreen(status)) return;
+    const program = evidence?.source === 'program';
+    const report = evidence === null ? null : evidence ?? { source: authoritative ? 'hook' : 'detector' };
+    if (!authoritative && !program && this.programMutesScreen(status)) {
+      if (report) this.recordEvidence(status, report, 'muted-by-program');
+      return;
+    }
+    if (report) this.recordEvidence(status, report, 'applied');
     this.spinnerArmedCycle = false;
     if (authoritative) this.spinnerOpenedTurn = false;
     // #1463 — any hook is turn evidence. SessionStart re-sets `preTurn` after
@@ -1366,7 +1385,7 @@ export class DaemonPTYBridge extends EventEmitter {
         if (!this.awaitingFromHook) this.titleRaisedAwaiting = true;
         return;
       }
-      this.noteAgentStatus('awaiting_input');
+      this.noteAgentStatus('awaiting_input', false, undefined, false, undefined, TITLE_EVIDENCE);
       this.titleRaisedAwaiting = true;
       this.emit('agent', {
         sessionId,
@@ -1384,7 +1403,7 @@ export class DaemonPTYBridge extends EventEmitter {
     // No spinner: the turn ended with the box (withdrawn, or denied). The
     // resumed cycle would wait for output that may never come, so the pane
     // settles at its prompt now, as the detector's idle prompt settles it.
-    this.noteAgentStatus('waiting');
+    this.noteAgentStatus('waiting', false, undefined, false, undefined, TITLE_EVIDENCE);
     this.emit('agent', {
       sessionId,
       event: { agent: agentRow(slug)?.display ?? slug, status: 'waiting', message: 'Waiting for input' },
@@ -1468,6 +1487,7 @@ export class DaemonPTYBridge extends EventEmitter {
     const wasOpen = this.turnOpen;
     this.openTurn(true, heldAt);
     if (!wasOpen) this.spinnerOpenedTurn = true;
+    this.recordEvidence('running', { source: 'spinner' }, 'applied');
     // The turn's next output reports `running` through onActive, as a hook's
     // running edge does, but keeps the detector's dedup like the settled
     // branch's promotion: the idle chrome still on screen must not answer
@@ -1497,6 +1517,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.closeTurn(true);
     this.settledStatus = this.spinnerSettledStatus ?? (preTurn ? null : 'complete');
     this.explicitTerminalStatus = this.settledStatus !== null;
+    if (this.settledStatus) this.recordEvidence(this.settledStatus, { source: 'spinner' }, 'applied');
     this.spinnerSettledStatus = null;
     this.spinnerArmedCycle = false;
     if (this.activityMonitor && this.sessionId) {
@@ -1741,7 +1762,7 @@ export class DaemonPTYBridge extends EventEmitter {
         }
         return;
       }
-      this.noteAgentStatus('awaiting_input', false, undefined, false, undefined, 'program');
+      this.noteAgentStatus('awaiting_input', false, undefined, false, undefined, PROGRAM_EVIDENCE);
       if (selfReport) this.awaitingFromSelfReport = true;
       this.emit('agent', { sessionId, event: { agent, status: 'awaiting_input', message: PROGRAM_BLOCKED_MESSAGE[record.kind ?? 'none'] } });
       return;
@@ -1756,7 +1777,7 @@ export class DaemonPTYBridge extends EventEmitter {
       ? selfReport.peer === 'same' && this.awaitingFromSelfReport
       : this.awaitingFromProgram || !this.awaitingFromHook)) this.clearAwaiting('screen-cleared');
     if (record.state === 'working') {
-      this.noteAgentStatus('running', false, undefined, false, undefined, 'program');
+      this.noteAgentStatus('running', false, undefined, false, undefined, PROGRAM_EVIDENCE);
       this.armProgramQuietCheck(sessionId);
       // A repeat keeps the renderer's activity stamp fresh, as the Codex
       // spinner title does (CODEX_SPINNER_REFRESH_MS).
@@ -1781,7 +1802,7 @@ export class DaemonPTYBridge extends EventEmitter {
       && Date.now() - this.lastTurnStartedAt < DaemonPTYBridge.PROGRAM_REPEAT_GRACE_MS) return;
     this.programStateAt = record.updatedAt;
     const wasSettled = this.explicitTerminalStatus;
-    this.noteAgentStatus(status, false, undefined, false, undefined, 'program');
+    this.noteAgentStatus(status, false, undefined, false, undefined, PROGRAM_EVIDENCE);
     this.emit('agent', { sessionId, event: { agent, status, message: PROGRAM_SETTLED_MESSAGE[record.state] } });
     // At the prompt before any turn (the agent booting), as the detector's idle prompt reports it.
     if (status === 'waiting' && !wasSettled && this.isPreTurn()) this.emit('idle', { sessionId, preTurn: true });
@@ -1927,6 +1948,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.awaitingHuman = false;
     this.awaitingQuestionAt = null;
     if (this.settledStatus === 'awaiting_input') this.settledStatus = 'waiting';
+    this.recordEvidence('waiting', { source: 'input' }, 'applied');
   }
 
   /** The root OSC 7501 record (a copy), or undefined. */
@@ -2143,6 +2165,7 @@ export class DaemonPTYBridge extends EventEmitter {
       this.awaitingHuman = false;
       this.awaitingQuestionAt = null;
       if (this.settledStatus === 'awaiting_input') this.settledStatus = 'waiting';
+      this.recordEvidence('waiting', { source: 'input' }, 'applied');
     }
     this.closeTurn();
   }
@@ -2310,7 +2333,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.flushPendingDetection();
     const atIdlePrompt = this.explicitTerminalStatus && this.settledStatus === 'waiting' && !this.awaitingHuman;
     const { preTurn, turnEvidenceAt, turnOpen, turnSeq, turnOpenedAt, prevTurnOpenedAt, turnSoftClosed, codexBootWindow, bootEpisode, byteOpenedTurn, spinnerOpenedTurn, lastFailure } = this;
-    this.noteAgentStatus('running', true);
+    this.noteAgentStatus('running', true, undefined, false, undefined, { source: 'hook', kind: 'agent.session_start' });
     this.codexBootWindow = codexBootWindow;
     // The session start is not turn evidence itself: a duplicate delivery of
     // it must neither clear nor re-set the state the first one left. Nor does
@@ -2551,6 +2574,7 @@ export class DaemonPTYBridge extends EventEmitter {
         this.closeTurn(true);
         this.settledStatus = root.state === 'idle' ? 'waiting' : 'complete';
         this.explicitTerminalStatus = true;
+        this.recordEvidence(this.settledStatus, { source: 'silence' }, 'applied');
         this.emit('idle', { sessionId: ptyId, ...(this.preTurn ? { preTurn: true } : {}) });
         return;
       }
@@ -2807,7 +2831,8 @@ export class DaemonPTYBridge extends EventEmitter {
 
     // Agent detection. Apply status priority before forwarding the event so a
     // same-chunk/full-screen redraw cannot race a terminal state back to running.
-    this.agentUnsubscribe = agentDetector.onEvent((agentEvent) => {
+    this.agentUnsubscribe = agentDetector.onEventWithMeta((agentEvent, meta) => {
+      const report: StatusEvidence = { source: 'detector', ...(meta ? { rule: meta.rule } : {}), ...(meta?.label !== undefined ? { label: meta.label } : {}) };
       // A program reporting its own status owns the turn. A dialog read off
       // the screen still counts: one the program does not report must not go
       // unseen.
@@ -2816,13 +2841,27 @@ export class DaemonPTYBridge extends EventEmitter {
       if (this.programStatusSeen && (isCustomProgramKey(this.programAgentSlug)
         ? !!agentDisplayToSlug(agentEvent.agent)
         : agentDisplayToSlug(agentEvent.agent) !== this.programAgentSlug)) this.endProgramStatusEpisode();
-      if (this.programMutesScreen(agentEvent.status)) return;
+      if (this.programMutesScreen(agentEvent.status)) {
+        this.recordEvidence(agentEvent.status, report, 'muted-by-program');
+        return;
+      }
       const wasSettled = this.explicitTerminalStatus;
       // The question line of a box the agent's title (noteTitleAwaitingHuman)
       // or its own `blocked` report already raised: the same dialog, told once.
       const sameDialog = agentEvent.status === 'awaiting_input' && this.awaitingHuman && (this.titleRaisedAwaiting || this.awaitingFromProgram);
-      this.noteAgentStatus(agentEvent.status);
-      if (!sameDialog) this.emit('agent', { sessionId, event: agentEvent });
+      this.noteAgentStatus(agentEvent.status, false, undefined, false, undefined, null);
+      if (sameDialog) this.recordEvidence(agentEvent.status, report, 'same-dialog');
+      else {
+        // The daemon arbitrates the event while it is emitted (markLastDetectorOutcome).
+        const outer = this.emittingDetectorOutcome;
+        this.emittingDetectorOutcome = 'applied';
+        try {
+          this.emit('agent', { sessionId, event: agentEvent });
+        } finally {
+          this.recordEvidence(agentEvent.status, report, this.emittingDetectorOutcome);
+          this.emittingDetectorOutcome = outer;
+        }
+      }
       // #1463 — the agent's idle prompt, before any turn. The status above
       // ends the byte cycle, so no silence idle follows it, and main withholds
       // a detector `waiting` on a hook-reporting pane: without this the boot
@@ -3348,11 +3387,48 @@ export class DaemonPTYBridge extends EventEmitter {
   /** Authoritative status snapshot used when the desktop reconnects. */
   getAgentStatus(): AgentStatus {
     this.flushPendingDetection();
-    if (this.awaitingHuman) return 'awaiting_input';
-    if (this.settledStatus) return this.settledStatus;
-    if (this.programWorking()) return 'running';
-    if (this.sessionId && this.activityMonitor?.isActive(this.sessionId)) return 'running';
+    return this.statusFor(this.statusBranch());
+  }
+
+  /** Which branch of the status decision answers now; getAgentStatus is built on it. */
+  private statusBranch(): StatusBranch {
+    if (this.awaitingHuman) return 'awaiting';
+    if (this.settledStatus) return 'settled';
+    if (this.programWorking()) return 'program-working';
+    if (this.sessionId && this.activityMonitor?.isActive(this.sessionId)) return 'activity';
     return 'idle';
+  }
+
+  private statusFor(branch: StatusBranch): AgentStatus {
+    switch (branch) {
+      case 'awaiting': return 'awaiting_input';
+      case 'settled': return this.settledStatus ?? 'idle';
+      case 'program-working':
+      case 'activity': return 'running';
+      case 'idle': return 'idle';
+    }
+  }
+
+  /** #1904 — the status, the branch that decided it, and the recorded reports, newest first. */
+  explainStatus(): { status: AgentStatus; branch: StatusBranch; evidence: EvidenceEntry[] } {
+    this.flushPendingDetection();
+    const branch = this.statusBranch();
+    return { status: this.statusFor(branch), branch, evidence: this.evidence.snapshot() };
+  }
+
+  /**
+   * The daemon's arbitration of the detector event being emitted now. Taken
+   * only while that emit runs, so a title or program event, which reaches
+   * the same handler, never relabels a detector report.
+   */
+  markLastDetectorOutcome(outcome: EvidenceOutcome): void {
+    // A no-op inside the analysis that emits the event (drain is not re-entered).
+    this.flushPendingDetection();
+    if (this.emittingDetectorOutcome !== null) this.emittingDetectorOutcome = outcome;
+  }
+
+  private recordEvidence(status: AgentEventStatus, report: StatusEvidence, outcome: EvidenceOutcome): void {
+    this.evidence.push({ t: Date.now(), status, outcome, ...report });
   }
 
   /** Whether the bridge is currently dropping PTY output. */
