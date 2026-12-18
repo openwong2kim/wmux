@@ -244,6 +244,17 @@ describe('workTaskSlice', () => {
       await store.getState().refreshMissionsForOwners(['parent-1']);
       expect(store.getState().taskLedgerEnded).toEqual({});
     });
+
+    it('asks in chunks the lineage handler answers whole (512 ids), one map from all of them', async () => {
+      const ids = Array.from({ length: 513 }, (_, i) => `child-${i}`);
+      store.setState({ workspaces: ids.map((id) => ({ id })) } as never);
+      const lineage = vi.fn(async (asked: string[]) =>
+        Object.fromEntries(asked.filter((id) => id === 'child-0' || id === 'child-512').map((id) => [id, { owner: 'o', at: 1, ledgerEnded: true }])));
+      (globalThis as { window?: unknown }).window = { electronAPI: { fanout: { lineage } } };
+      await store.getState().refreshTaskLedgerEnded();
+      expect(lineage.mock.calls.map((c) => c[0].length)).toEqual([512, 1]);
+      expect(store.getState().taskLedgerEnded).toEqual({ 'child-0': true, 'child-512': true });
+    });
   });
 });
 

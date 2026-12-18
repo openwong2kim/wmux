@@ -182,6 +182,9 @@ function TaskGroupMenu({ ownerKey, finishedIds, nameOf, toReview = 0, groupName,
     const keptFolders: string[] = [];
     let closed = 0;
     try {
+      // The ledger flags come from a 15 s poll: re-read them first, so a task
+      // whose ledger row went back to working since is not closed as ended.
+      await useStore.getState().refreshTaskLedgerEnded?.();
       for (const id of ids) {
         // Moa's HQ and the last workspace are never closed: refused (with the
         // reason) before the task close can remove a worktree or dispose a session.

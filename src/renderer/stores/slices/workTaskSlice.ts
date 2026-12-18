@@ -50,35 +50,8 @@ function applyMissionListReply(get: () => StoreState, parentWorkspaceId: string,
   get().setMissions(parentWorkspaceId, rawTasks as WorkTask[]);
 }
 
-/** Re-read which open task workspaces' ledger rows ended (FANOUT_LINEAGE's
- *  `ledgerEnded`), riding the mission pass so the 15 s poll keeps it fresh.
- *  A failed read keeps the last answer; an unchanged one writes nothing. */
-async function refreshTaskLedgerEnded(
-  get: () => StoreState,
-  set: (fn: (state: StoreState) => void) => void,
-): Promise<void> {
-  const lineage = (window as unknown as {
-    electronAPI?: { fanout?: { lineage?: (ids: string[]) => Promise<unknown> } };
-  }).electronAPI?.fanout?.lineage;
-  if (!lineage) return;
-  let raw: unknown;
-  try {
-    raw = await lineage(get().workspaces.map((w) => w.id));
-  } catch {
-    return; // main not ready — the next pass retries
-  }
-  if (!raw || typeof raw !== 'object') return;
-  const ended: Record<string, true> = {};
-  for (const [id, entry] of Object.entries(raw as Record<string, { ledgerEnded?: unknown }>)) {
-    if (entry?.ledgerEnded === true) ended[id] = true;
-  }
-  set((state) => {
-    const prev = Object.keys(state.taskLedgerEnded);
-    const next = Object.keys(ended);
-    if (prev.length === next.length && next.every((id) => state.taskLedgerEnded[id])) return;
-    state.taskLedgerEnded = ended;
-  });
-}
+/** FANOUT_LINEAGE answers at most this many ids per call (fanout.handler.ts). */
+const LINEAGE_IDS_PER_CALL = 512;
 
 /**
  * 모든 부모별 캐시를 훑어 `paneGroupId → WorkTask` 역인덱스를 재구성한다. 태스크
@@ -189,6 +162,10 @@ export interface WorkTaskSlice {
    * it. Refreshed with every mission pass.
    */
   taskLedgerEnded: Record<string, true>;
+  /** Re-read `taskLedgerEnded` for the open workspaces. Every mission pass
+   *  runs it, and the sidebar's bulk close runs it once more right before it
+   *  re-checks each task. A failed read keeps the last answer. */
+  refreshTaskLedgerEnded: () => Promise<void>;
   /** #1481 — the first lineage + missions refresh has finished. Until then the
    *  sidebar cannot tell an orphaned task from one whose records are loading. */
   fanoutRefreshSettled: boolean;
@@ -412,7 +389,34 @@ export const createWorkTaskSlice: StateCreator<
       parentWorkspaceIds,
     );
     for (const [owner, reply] of replies) applyMissionListReply(get, owner, reply);
-    await refreshTaskLedgerEnded(get, set);
+    await get().refreshTaskLedgerEnded();
+  },
+
+  refreshTaskLedgerEnded: async () => {
+    const lineage = (window as unknown as {
+      electronAPI?: { fanout?: { lineage?: (ids: string[]) => Promise<unknown> } };
+    }).electronAPI?.fanout?.lineage;
+    if (!lineage) return;
+    const ids = get().workspaces.map((w) => w.id);
+    const ended: Record<string, true> = {};
+    for (let i = 0; i < ids.length; i += LINEAGE_IDS_PER_CALL) {
+      let raw: unknown;
+      try {
+        raw = await lineage(ids.slice(i, i + LINEAGE_IDS_PER_CALL));
+      } catch {
+        return; // main not ready — the next pass retries
+      }
+      if (!raw || typeof raw !== 'object') return;
+      for (const [id, entry] of Object.entries(raw as Record<string, { ledgerEnded?: unknown }>)) {
+        if (entry?.ledgerEnded === true) ended[id] = true;
+      }
+    }
+    set((state: StoreState) => {
+      const prev = Object.keys(state.taskLedgerEnded);
+      const next = Object.keys(ended);
+      if (prev.length === next.length && next.every((id) => state.taskLedgerEnded[id])) return;
+      state.taskLedgerEnded = ended;
+    });
   },
 
   getMissionForPaneGroup: (paneGroupId) => {
