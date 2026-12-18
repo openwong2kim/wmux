@@ -304,6 +304,7 @@ import { toResumeCommand, resumeGrammarFor, resumeOfferForRecovered, mergeResume
 import type { ResumeBinding } from '../shared/agentResume';
 import { alignResumeCwd } from './alignResumeCwd';
 import { agentDisplayToSlug, agentRow, AGENT_SLUG_SET, isAgentSlug } from '../shared/agentIdentity';
+import { DAEMON_AGENT_REPORT_METHOD, SelfReportGate } from '../shared/agentSelfReport';
 import type { AgentEventStatus } from '../main/pty/AgentDetector';
 import { DIALOG_RECHECK_MS, HookIngest, identifiedAgentPid, shellAtPrompt, type HookArbitration } from './hooks/HookIngest';
 import { ExternalSessionRegistry } from './externalSessions/ExternalSessionRegistry';
@@ -473,6 +474,9 @@ function getAnswerReceipts(): AnswerReceiptStore {
 // The phone's first message to Moa when no Moa pane exists yet (`moa.wake`).
 // Its own receipt file, so a wake id never meets an approval answer's.
 let moaWakeReceipts: AnswerReceiptStore | null = null;
+// Agent self-report (experimental, `daemon.agent.report`): its checks and
+// counters, built with the process tracker in main(); daemon.ping reads the counters.
+let selfReportGate: SelfReportGate | null = null;
 let moaWake: MoaWakeService | null = null;
 function getMoaWake(): MoaWakeService {
   return moaWake ??= new MoaWakeService({
@@ -3198,6 +3202,7 @@ function registerRpcHandlers(
     // Stop process monitoring
     processMonitor.unwatch(p.id);
     agentProcessTracker.disarm(p.id);
+    selfReportGate?.forgetSession(p.id);
 
     // X8 belt: the session:destroyed event below also disarms, but a
     // destroy of an id the manager no longer holds (restart-failure edge)
@@ -7838,6 +7843,8 @@ function registerRpcHandlers(
         memory: collectDaemonMemoryDiagnostics(sessionManager.listManagedSessions(), sessionPipes),
         socketSendBuffers: socketSendBufferDiagnostics(),
       } : {}),
+      // Agent self-report outcomes by reason, counts only (`wmux doctor`).
+      ...(params?.includeAgentReports === true && selfReportGate ? { agentReports: selfReportGate.counters() } : {}),
     };
   });
 
@@ -9069,6 +9076,7 @@ function wireEvents(
     try {
       processMonitor.unwatch(payload.id);
       agentProcessTracker.disarm(payload.id);
+      selfReportGate?.forgetSession(payload.id);
     } catch (err) {
       log('warn', `session:died unwatch failed for ${payload.id}:`, err);
     }
@@ -9128,6 +9136,7 @@ function wireEvents(
     try {
       processMonitor.unwatch(payload.id);
       agentProcessTracker.disarm(payload.id);
+      selfReportGate?.forgetSession(payload.id);
     } catch (err) {
       log('warn', `session:interrupted unwatch failed for ${payload.id}:`, err);
     }
@@ -11567,7 +11576,10 @@ async function main(): Promise<void> {
     sessionManager.getSession(id)?.bridge.setCustomAgentSource(() => agentProcessTracker.customAgentFor(id));
   };
   for (const session of sessionManager.listSessions()) installCustomAgentSource(session.id);
-  agentProcessTracker.setCustomAgentExitListener((id) => sessionManager.getSession(id)?.bridge.noteCustomAgentEnded());
+  agentProcessTracker.setCustomAgentExitListener((id) => {
+    sessionManager.getSession(id)?.bridge.noteCustomAgentEnded();
+    selfReportGate?.forgetSession(id);
+  });
   agentProcessTracker.setCustomAgentStartListener((id) => {
     const managed = sessionManager.getSession(id);
     managed?.bridge.noteCustomAgentStarted();
@@ -11581,6 +11593,25 @@ async function main(): Promise<void> {
     }
   });
   sessionManager.on('session:created', (payload: { session: { id: string } }) => installCustomAgentSource(payload.session.id));
+  // Agent self-report (experimental): main forwards a report with the pane it
+  // resolved from the caller's pid and how it checked that pid. Applied only
+  // while a custom agent is live in the pane and the caller is that agent or
+  // runs under it (shared/agentSelfReport.ts lists every check).
+  const reportGate = new SelfReportGate({
+    pane: (id) => {
+      const managed = sessionManager.getSession(id);
+      return managed && (managed.meta.state === 'attached' || managed.meta.state === 'detached') ? managed.bridge : undefined;
+    },
+    registryAgentAlive: (id) => {
+      const identity = agentProcessTracker.identityFor(id);
+      return identity?.alive === true && identity.slug !== undefined;
+    },
+    customAgentPid: (id) => agentProcessTracker.customAgentPidFor(id),
+    // A process table that cannot be read does not tell: refused, never applied.
+    ancestry: (callerPid, agentPid) => agentProcessTracker.ancestryOf(callerPid, agentPid).catch(() => 'uncertain' as const),
+  });
+  selfReportGate = reportGate;
+  pipeServer.onRpc(DAEMON_AGENT_REPORT_METHOD, async (params) => reportGate.handle(params));
   // Whether a session is a WSL pane whose agent is live right now, for main's
   // browser-identity check of a WSL pane (Windows cannot walk Linux processes,
   // so main asks the daemon, which follows that agent from inside the distro).

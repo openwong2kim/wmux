@@ -36,7 +36,9 @@ export interface ProgramStatusRecord extends Omit<ProgramStatusReport, 'state'> 
 }
 
 const STATES = new Set(['idle', 'working', 'done', 'blocked', 'error', 'clear']);
-const KINDS = new Set(['permission', 'question', 'auth']);
+export const PROGRAM_STATES: ReadonlySet<string> = new Set(['idle', 'working', 'done', 'blocked', 'error']);
+export const PROGRAM_BLOCKED_KINDS: ReadonlySet<string> = new Set(['permission', 'question', 'auth']);
+const KINDS = PROGRAM_BLOCKED_KINDS;
 /** `ESC ] 7501 ;` plus a two-byte `ESC \` terminator around the payload. */
 const MAX_PAYLOAD_BYTES = 4096 - 9;
 const MAX_KEY_BYTES = 16;
@@ -45,6 +47,10 @@ const MAX_ID_BYTES = 128;
 const MAX_ID_DEPTH = 8;
 const TEXT_LIMITS = { title: { encoded: 256, decoded: 192 }, msg: { encoded: 2732, decoded: 2048 } } as const;
 export const MAX_PROGRAM_STATUS_RECORDS = 256;
+/** An out-of-band seq baseline with no seq applied for this long is cleared. */
+export const SELF_REPORT_SEQ_BASELINE_MS = 30_000;
+/** This many stale seq reports in a row clear the baseline. */
+export const SELF_REPORT_STALE_RUN_LIMIT = 5;
 
 const KEY = /^[a-z]+$/;
 const VALUE = /^[A-Za-z0-9_.,+/=-]*$/;
@@ -75,6 +81,17 @@ function decodeText(value: string, limits: { encoded: number; decoded: number })
     return null;
   }
   if (CONTROL.test(text)) return null;
+  return text.replace(INVISIBLE, '');
+}
+
+/**
+ * Plain text for `title` / `msg` that did not come base64-encoded (an
+ * out-of-band report, see shared/agentSelfReport.ts), held to the same rules
+ * a decoded one is: the byte limit, no control character, and bidi and
+ * zero-width characters removed. Null when it breaks a rule.
+ */
+export function cleanProgramText(text: string, key: 'title' | 'msg'): string | null {
+  if (Buffer.byteLength(text) > TEXT_LIMITS[key].decoded || CONTROL.test(text)) return null;
   return text.replace(INVISIBLE, '');
 }
 
@@ -138,6 +155,12 @@ export function parseProgramStatus(payload: string): ProgramStatusReport | null 
  */
 export class ProgramStatusStore {
   private readonly records = new Map<string, ProgramStatusRecord>();
+  /**
+   * Ordering of out-of-band reports (shared/agentSelfReport.ts): the last seq
+   * applied, when, and how many stale ones arrived in a row since. OSC 7501
+   * reports carry no seq (PTY bytes are already ordered) and never touch it.
+   */
+  private seq: { last: number; at: number; staleRun: number } | null = null;
 
   get size(): number {
     return this.records.size;
@@ -179,5 +202,43 @@ export class ProgramStatusStore {
 
   clear(): void {
     this.records.clear();
+    this.resetSeq();
+  }
+
+  /** The baseline seq, or undefined when none is set. */
+  lastSeq(): number | undefined {
+    return this.seq?.last;
+  }
+
+  /**
+   * Whether a report with `seq` may apply. A report without one always may
+   * and leaves the baseline alone. The first seq sets the baseline; after
+   * that only a higher one applies. The baseline clears after
+   * SELF_REPORT_SEQ_BASELINE_MS with no seq applied, or once
+   * SELF_REPORT_STALE_RUN_LIMIT stale reports arrived in a row, so a reporter
+   * that restarted its counter (or sent MAX_SAFE_INTEGER) is not refused for
+   * good: the next report sets a new baseline.
+   */
+  admitSeq(seq: number | undefined, now: number): { ok: true } | { ok: false; lastSeq: number } {
+    if (seq === undefined) return { ok: true };
+    const base = this.seq;
+    if (!base || now - base.at >= SELF_REPORT_SEQ_BASELINE_MS || now < base.at) {
+      this.seq = null;
+      return { ok: true };
+    }
+    if (seq > base.last) return { ok: true };
+    base.staleRun += 1;
+    if (base.staleRun >= SELF_REPORT_STALE_RUN_LIMIT) this.seq = null;
+    return { ok: false, lastSeq: base.last };
+  }
+
+  /** A report with `seq` was applied: it is the new baseline. */
+  noteSeq(seq: number, now: number): void {
+    this.seq = { last: seq, at: now, staleRun: 0 };
+  }
+
+  /** The agent episode ended (or the terminal reset): the next seq starts afresh. */
+  resetSeq(): void {
+    this.seq = null;
   }
 }
