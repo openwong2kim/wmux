@@ -1034,6 +1034,31 @@ export default function NotificationPanel() {
       (row ?? closeBtnRef.current)?.focus({ preventScroll: true });
     });
   }, [listed]);
+  // A focused row that leaves (a plan or help request answered elsewhere, a
+  // task that stopped waiting) would drop focus to the page: the row now in
+  // its place takes it, else the one above, else Close.
+  const focusedRowRef = useRef<{ key: string; at: number } | null>(null);
+  const orderedKeysRef = useRef(orderedKeys);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!notificationPanelVisible || !list) return undefined;
+    const onFocusIn = (e: FocusEvent) => {
+      const key = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-inbox-key]')?.dataset.inboxKey;
+      focusedRowRef.current = key ? { key, at: orderedKeysRef.current.indexOf(key) } : null;
+    };
+    list.addEventListener('focusin', onFocusIn);
+    return () => list.removeEventListener('focusin', onFocusIn);
+  }, [notificationPanelVisible]);
+  useEffect(() => {
+    orderedKeysRef.current = orderedKeys;
+    const held = focusedRowRef.current;
+    if (!held || orderedKeys.includes(held.key)) return;
+    focusedRowRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const next = orderedKeys[Math.min(Math.max(held.at, 0), orderedKeys.length - 1)];
+    ((next ? rowFocusTarget(listRef.current, next) : null) ?? closeBtnRef.current)?.focus({ preventScroll: true });
+  }, [orderedKeys]);
   const dropPicks = useCallback((): boolean => {
     if (selection.keys().size === 0) return false;
     selection.clear();

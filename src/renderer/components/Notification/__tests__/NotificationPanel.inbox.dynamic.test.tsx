@@ -545,6 +545,17 @@ describe('the Inbox', () => {
       expect(browserHelp.resolve).not.toHaveBeenCalled();
     });
 
+    it('a focused row that leaves hands focus to the row now in its place, not the page', () => {
+      act(() => useStore.getState().addBrowserHelpRequest({ requestId: 'r3', workspaceId: 'ws-a', prompt: 'Sign in', deadlineAt: Date.now() + 60_000 }));
+      const keys = keysIn('todo');
+      const at = keys.indexOf('approval:help:r3');
+      act(() => rowEl('approval:help:r3').focus());
+      // Answered in Fleet, or timed out: main's BROWSER_HELP_CLOSED.
+      act(() => useStore.getState().removeBrowserHelpRequest('r3'));
+      expect(item('approval:help:r3')).toBeNull();
+      expect(document.activeElement).toBe(rowEl(keysIn('todo')[at]));
+    });
+
     it('e, u and x do nothing on them, and say so', async () => {
       await showPlan();
       rowEl('approval:plan:plan-1').focus();
