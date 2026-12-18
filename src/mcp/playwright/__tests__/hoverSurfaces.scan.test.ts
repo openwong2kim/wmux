@@ -262,6 +262,46 @@ describe('the phase-1 scan when the rule walk stops early', () => {
     expect(scan().map((el) => el.id)).toEqual(['account']);
   });
 
+  it('[fix] reads a small page whole when the renderer stalls before its first rule', () => {
+    // A loaded CI runner: the renderer is descheduled (or collecting garbage)
+    // right after the walk starts, so every later reading is past the budget.
+    // The walk used to stop before the `:hover` rule and mark only the account
+    // button: "marked=[button#avatar]" on a fixture with a nav submenu.
+    let calls = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? 0 : 1_000));
+    mount(
+      '<nav><ul><li id="products"><a href="#p" id="lnk">Products</a>' +
+        '<ul class="sub" data-zero-box><li><a href="#s" data-zero-box>Shoes</a></li></ul></li></ul></nav>' +
+        '<button id="account" aria-haspopup="menu">Account</button>',
+    );
+    style('nav > ul { display: flex }\nnav li { position: relative }\nnav li > ul.sub { display: none }\n' +
+      'nav li:hover > ul.sub { display: block }');
+
+    expect(scan().map((el) => el.id).sort()).toEqual(['account', 'lnk']);
+  });
+
+  it('[fix] scores every trigger of a small page when the renderer stalls mid-scoring', () => {
+    // The mirror case: the stall falls after scoring starts. CSS triggers are
+    // scored first, so the declared one after them used to be dropped
+    // ("expected ['a#nav-products'] to include 'button#avatar'").
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    mount(
+      '<nav><ul><li id="products"><a href="#p" id="lnk">Products</a>' +
+        '<ul class="sub" data-zero-box><li><a href="#s" data-zero-box>Shoes</a></li></ul></li></ul></nav>' +
+        '<button id="account" aria-haspopup="menu">Account</button>',
+    );
+    style('nav li:hover > ul.sub { display: block }');
+    const realClosest = Element.prototype.closest;
+    // `closest('[inert]')` is the first thing scoring asks of each candidate.
+    vi.spyOn(Element.prototype, 'closest').mockImplementation(function (this: Element, selector: string) {
+      if (selector === '[inert]') now += 1_000;
+      return realClosest.call(this, selector);
+    });
+
+    expect(scan().map((el) => el.id).sort()).toEqual(['account', 'lnk']);
+  });
+
   it('[fix] forces no layout on a page with no hover rule and no candidate', () => {
     mount('<p>text</p>');
     style('.a { color: red }');
