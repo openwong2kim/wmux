@@ -52,7 +52,7 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
       "const id = process.argv[process.argv.indexOf('--session-id') + 1];",
       `const file = ${JSON.stringify(transcripts)} + '/' + id + '.jsonl';`,
       "process.stdin.setRawMode(true);",
-      // STUB_DIALOG=start: a permission dialog on screen for a while; =stay: one that never closes;
+      // STUB_DIALOG=start: a permission dialog on screen until the test leaves a .release file; =stay: one that never closes;
       // =enter: one opens the moment a paste ends.
       "const dialog = () => process.stdout.write('\\x1b[2J\\x1b[HBash command\\n\\n  uname -s\\n\\nDo you want to proceed?\\n\\u276f 1. Yes\\n  2. No\\n');",
       "const idle = () => process.stdout.write('\\x1b[2J\\x1b[Hready> ');",
@@ -60,7 +60,7 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
       // real limit menu (a recorded capture) is drawn; a lone Escape brings the prompt back.
       `const menu = ${JSON.stringify((JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'usageLimit', '__tests__', 'fixtures', 'claude-limit-menu-a.json'), 'utf8')) as { screen: string[] }).screen.join('\r\n'))};`,
       "let menuUp = false;",
-      "if (process.env.STUB_DIALOG === 'start') { dialog(); setTimeout(() => { idle(); fs.writeFileSync(file + '.cleared', ''); }, 2500); }",
+      "if (process.env.STUB_DIALOG === 'start') { dialog(); const t = setInterval(() => { if (!fs.existsSync(file + '.release')) return; clearInterval(t); idle(); fs.writeFileSync(file + '.cleared', ''); }, 50); }",
       "else if (process.env.STUB_DIALOG === 'stay') dialog(); else idle();",
       "fs.writeFileSync(file + '.ready', '');",
       "let buf = '';",
@@ -287,6 +287,8 @@ describe.skipIf(!posix)('the headless task delivery, for real', () => {
     expect(h.verdicts[0]).toBe('dialog');
     expect(h.prompts()).toEqual([]);
     expect(h.marks.slice(0, 2)).toEqual([{ taskId: expect.any(String), attempted: true }, { taskId: expect.any(String), attempted: false }]);
+    // The dialog closes only now, so the refusal above never depended on when it was read.
+    fs.writeFileSync(`${h.file}.release`, '');
     await h.run(() => h.replies.length > 0);
     expect(fs.existsSync(`${h.file}.cleared`)).toBe(true);
     expect(h.results.at(-1)).toBe('sent');
