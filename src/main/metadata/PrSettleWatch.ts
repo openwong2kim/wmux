@@ -108,11 +108,13 @@ export class PrSettleWatch {
     if (this.disposed || !this.deps.enabled()) return;
     const running = this.watches.get(url);
     if (running) {
-      if (running.tasks.has(taskId)) return;
-      running.tasks.add(taskId);
-      if (running.last) this.tell(running, taskId, running.last);
-      // After the caller's own transition listeners ran: one of them may be
-      // the hold this verdict is for.
+      if (!running.tasks.has(taskId)) {
+        running.tasks.add(taskId);
+        if (running.last) this.tell(running, taskId, running.last);
+      }
+      // A task joining, or the same task reporting again: told the last
+      // verdict after the caller's own transition listeners ran (one of them
+      // may be the hold it is for).
       const verdict = running.verdict;
       if (verdict) void Promise.resolve().then(() => this.observe(taskId, url, verdict));
       return;

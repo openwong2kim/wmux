@@ -289,6 +289,16 @@ describe('PrSettleWatch observe (the review line hold)', () => {
     expect(r.observed.slice(-2).map((x) => `${x.taskId}:${x.verdict}`)).toEqual(['t1:settled', 't2:settled']);
   });
 
+  it('the same task reporting again is told the last verdict', async () => {
+    const r = rig([{ grade: 'none', headSha: HEAD }]);
+    r.watch.watch('t1', URL1);
+    for (let i = 0; i < PR_SETTLE_NONE_READS; i++) await r.run();
+    expect(r.observed.at(-1)?.verdict).toBe('settled');
+    r.watch.watch('t1', URL1);
+    await Promise.resolve();
+    expect(r.observed.map((x) => x.verdict)).toEqual(['pending', 'pending', 'settled', 'settled']);
+  });
+
   it('a draft is flagged by gradeChecks', () => {
     expect(gradeChecks({ ...facts([]), isDraft: true })).toEqual({ grade: 'none', headSha: HEAD, draft: true });
     expect(gradeChecks({ ...facts([]), isDraft: false })).toEqual({ grade: 'none', headSha: HEAD });

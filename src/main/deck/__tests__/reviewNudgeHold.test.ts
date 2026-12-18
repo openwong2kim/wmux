@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { installFanoutCallerLedgerNotify } from '../fanoutCallerNotify';
-import { ReviewNudgeHolds } from '../reviewNudgeHold';
+import { ReviewNudgeHolds, fileHoldStore, readHeldLineRecords, type HeldLineRecord, type ReviewNudgeHoldStore } from '../reviewNudgeHold';
 import { PrSettleWatch } from '../../metadata/PrSettleWatch';
 import type { ChecksGrade } from '../../metadata/prChecksGrade';
 import { onPrStatusTurnedOff, setPrStatusEnabled } from '../../metadata/prStatusSetting';
@@ -52,6 +52,9 @@ describe('the "ready for review" line waits for the reported PR\'s checks', () =
   let holds: ReviewNudgeHolds;
   let calls: unknown[][];
   let off: () => void;
+  let kept: HeldLineRecord[];
+  const store: ReviewNudgeHoldStore = { load: () => kept.map((r) => ({ ...r, urls: [...r.urls] })), save: (r) => { kept = r; } };
+  const newHolds = () => new ReviewNudgeHolds({ capMs: () => cap, enabled: () => on, store, now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer });
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-review-hold-'));
@@ -60,7 +63,8 @@ describe('the "ready for review" line waits for the reported PR\'s checks', () =
     c = clockRig();
     cap = CAP;
     on = true;
-    holds = new ReviewNudgeHolds({ capMs: () => cap, enabled: () => on, now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer });
+    kept = [];
+    holds = newHolds();
     calls = [];
     off = installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger, holds);
   });
@@ -199,27 +203,91 @@ describe('the "ready for review" line waits for the reported PR\'s checks', () =
     expect(c.timers).toHaveLength(0);
   });
 
-  it('(d) a start holds a waiting report again for the rest of the wait; releaseAll sends every held line', async () => {
+  it('(d) a start holds again only the lines still held, for the rest of their wait', async () => {
     await report(`done: ${URL1}`);
+    expect(kept).toEqual([{ taskId: 'wtask-1', rev: 2, since: 0, urls: [URL1] }]);
+    off();
+    // A restart 10 min on: a fresh hold set over the same rows and store.
+    c.setClock(10 * 60_000);
+    c.timers.length = 0;
+    holds = newHolds();
+    off = installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger, holds);
+    expect(holds.size()).toBe(1);
+    expect(c.timers.map((t) => t.at)).toEqual([CAP]);
+    holds.observed('wtask-1', URL1, 'settled');
+    expect(calls).toEqual([LINE]);
+    expect(kept).toEqual([]);
+    // Sent: a further start holds nothing, whatever the grade says.
     await ledger.recordPrGrade('wtask-1', URL1, { prNumber: 42, headSha: HEAD, grade: 'pending', at: 0 });
     off();
-    // A restart: a fresh hold set and listener over the same rows, 10 min on.
-    c.setClock(10 * 60_000);
-    const after = new ReviewNudgeHolds({ capMs: () => cap, enabled: () => on, now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer });
-    off = installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger, after);
-    expect(after.size()).toBe(1);
-    expect(c.timers.at(-1)?.at).toBe(CAP);
-    after.releaseAll();
+    holds = newHolds();
+    off = installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger, holds);
+    expect(holds.size()).toBe(0);
     expect(calls).toEqual([LINE]);
-    expect(after.size()).toBe(0);
   });
 
-  it('a report the brain set is not held again at start', async () => {
+  it('a start after the wait ran out sends the line then; a row that moved on gets nothing', async () => {
+    await report(`done: ${URL1}`);
+    off();
+    c.setClock(CAP + 1);
+    holds = newHolds();
+    off = installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger, holds);
+    expect(calls).toEqual([LINE]);
+    expect(holds.size()).toBe(0);
+    expect(kept).toEqual([]);
+
+    await ledger.update({ id: 'wtask-1', status: 'working', actor: BRAIN, expectedRev: 2 });
+    await report(`again: ${URL1}`, 3);
+    await ledger.update({ id: 'wtask-1', status: 'input_required', actor: BRAIN, expectedRev: 4, summary: 'why?' });
+    off();
+    holds = newHolds();
+    off = installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger, holds);
+    expect(holds.size()).toBe(0);
+    expect(calls).toEqual([LINE]);
+    expect(kept).toEqual([]);
+  });
+
+  it('a change of the wait applies to held lines: shorter moves the timer, 0 sends now', async () => {
+    await report(`done: ${URL1}`);
+    c.setClock(4 * 60_000);
+    cap = 10 * 60_000;
+    holds.reschedule();
+    expect(c.timers.map((t) => t.at)).toEqual([10 * 60_000]);
+    cap = 3 * 60_000;
+    holds.reschedule();
+    expect(calls).toEqual([LINE]);
+    expect(holds.size()).toBe(0);
+  });
+
+  it('pull request status off: releaseAll sends every held line once', async () => {
+    await report(`done: ${URL1}`);
+    holds.releaseAll();
+    holds.releaseAll();
+    expect(calls).toEqual([LINE]);
+    expect(kept).toEqual([]);
+  });
+
+  it('a report the brain set is not held', async () => {
     await ledger.update({ id: 'wtask-1', status: 'review_requested', actor: BRAIN, expectedRev: 1, summary: `done: ${URL1}` });
-    await ledger.recordPrGrade('wtask-1', URL1, { prNumber: 42, headSha: HEAD, grade: 'pending', at: 0 });
-    const a = new ReviewNudgeHolds({ capMs: () => cap, enabled: () => on, now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer });
-    installFanoutCallerLedgerNotify(() => false, () => undefined, ledger, a)();
-    expect(a.size()).toBe(0);
+    expect(holds.size()).toBe(0);
+    expect(kept).toEqual([]);
+  });
+});
+
+describe('the held line store', () => {
+  it('keeps records across a reload and drops what is not shaped', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-review-hold-store-'));
+    try {
+      const file = path.join(dir, 'holds.json');
+      const s = fileHoldStore(() => file);
+      expect(s.load()).toEqual([]);
+      s.save([{ taskId: 't1', rev: 2, since: 5, urls: [URL1] }]);
+      expect(fileHoldStore(() => file).load()).toEqual([{ taskId: 't1', rev: 2, since: 5, urls: [URL1] }]);
+      expect(readHeldLineRecords({ holds: [{ taskId: 't1', rev: 'x', since: 1, urls: [URL1] }, { taskId: 't2', rev: 1, since: 1, urls: [] }, null] })).toEqual([]);
+      expect(readHeldLineRecords('nope')).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

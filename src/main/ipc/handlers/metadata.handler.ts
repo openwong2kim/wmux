@@ -547,15 +547,12 @@ export function registerMetadataHandlers(
     fixCycles,
   );
   // Done means green: the PRs a task's report names are graded after it, and
-  // the "ready for review" line held for them is decided by those reads. This
-  // handler registering again, or the setting going off, sends every held
-  // line. A quit does not: the next start holds those reports again from
-  // their pending grades, and a line sent now would be sent twice.
+  // the "ready for review" line held for them is decided by those reads (the
+  // watches this start re-arms for pending grades included). Switching pull
+  // request status off sends every held line; a stop sends nothing, the held
+  // lines are kept (deck/reviewNudgeHold.ts).
   const todos = prCiTodos;
-  if (stopPrGrading) {
-    stopPrGrading();
-    reviewNudgeHolds.releaseAll();
-  }
+  stopPrGrading?.();
   const stopGrading = startPrGrading({
     onTransition: (fn) => getTaskLedger().onTransition(fn),
     recordPrGrade: (id, url, grade) => getTaskLedger().recordPrGrade(id, url, grade),
