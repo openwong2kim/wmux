@@ -29,6 +29,7 @@ import type { CanonicalAgentIdentity } from './canonicalAgent';
 import type { TurnFailure } from '../shared/phoneTurnFailure';
 import type { ApprovalScreenReader } from '../shared/approvalScreen';
 import { PROGRAM_STATUS_OSC, ProgramStatusStore, parseProgramStatus, type ProgramStatusRecord } from './programStatus';
+import type { SelfReport, SelfReportPeer, SelfReportResult } from '../shared/agentSelfReport';
 import { noteScreenOutput } from './screenCheckpoint';
 import { isLoopSaturated } from './loopSaturation';
 import type { DeskAnswerKey } from './approvals/deskAnswer';
@@ -1003,6 +1004,11 @@ export class DaemonPTYBridge extends EventEmitter {
         this.titleRaisedAwaiting = false;
         this.awaitingFromHook = false;
         this.awaitingFromProgram = false;
+        this.awaitingFromSelfReport = false;
+      } else if (!program) {
+        // The screen or a hook shows the dialog an out-of-band report raised:
+        // it is no longer that report's alone to release.
+        this.awaitingFromSelfReport = false;
       }
       if (authoritative) this.awaitingFromHook = true;
       if (program && !this.awaitingHuman) this.awaitingFromProgram = true;
@@ -1390,6 +1396,13 @@ export class DaemonPTYBridge extends EventEmitter {
   private awaitingFromHook = false;
   /** The open dialog was raised by the program's own `blocked` report. */
   private awaitingFromProgram = false;
+  /** That report came out of band (applySelfReport) and nothing else has
+   *  shown the dialog since: only a later checked out-of-band report may
+   *  release it. */
+  private awaitingFromSelfReport = false;
+  /** The root record was last written out of band (applySelfReport), and
+   *  how main checked that caller; null when OSC 7501 wrote it. */
+  private rootFromSelfReport: SelfReportPeer | null = null;
 
   /** How often a still-spinning Codex title re-reports running (well inside
    *  the renderer's 120 s activity window). */
@@ -1620,6 +1633,7 @@ export class DaemonPTYBridge extends EventEmitter {
     if (!report) return;
     const prior = this.programStatusSeen ? this.programStatus.root() : undefined;
     this.programStatus.apply(report, Date.now());
+    if (report.id === undefined) this.rootFromSelfReport = null;
     const root = this.programStatus.root();
     if (!root) {
       // `clear` (or eviction) took the root: the heuristics take the pane back.
@@ -1708,23 +1722,39 @@ export class DaemonPTYBridge extends EventEmitter {
    * need nothing new: `working` runs the turn, `blocked` waits on a human,
    * `idle` / `done` / `error` settle it. `title` and `msg` are stored only.
    */
-  private applyProgramState(record: ProgramStatusRecord, prior: ProgramStatusRecord | undefined, agent: string, sessionId: string): void {
+  private applyProgramState(
+    record: ProgramStatusRecord,
+    prior: ProgramStatusRecord | undefined,
+    agent: string,
+    sessionId: string,
+    selfReport?: { peer: SelfReportPeer },
+  ): void {
     const changed = record.state !== prior?.state;
     if (record.state === 'blocked' || record.state === 'working') this.programStateAt = record.updatedAt;
     if (record.state === 'blocked') {
-      // The dialog the screen or a hook already raised: the program now answers for it too.
+      // The dialog the screen or a hook already raised: the program now
+      // answers for it too. An out-of-band report claims no dialog it did not raise.
       if (this.awaitingHuman) {
-        this.awaitingFromProgram = true;
+        if (!selfReport) {
+          this.awaitingFromProgram = true;
+          this.awaitingFromSelfReport = false;
+        }
         return;
       }
       this.noteAgentStatus('awaiting_input', false, undefined, false, undefined, 'program');
+      if (selfReport) this.awaitingFromSelfReport = true;
       this.emit('agent', { sessionId, event: { agent, status: 'awaiting_input', message: PROGRAM_BLOCKED_MESSAGE[record.kind ?? 'none'] } });
       return;
     }
     // Not blocked: a dialog the program reported, or one only the screen
     // raised, is over, released the way a screen read that finds it gone
     // releases it. A hook's own dialog the program never reported stays the hook's.
-    if (this.awaitingHuman && (this.awaitingFromProgram || !this.awaitingFromHook)) this.clearAwaiting('screen-cleared');
+    // An out-of-band report releases only the dialog it raised itself, and
+    // none when main could not check its caller (`unchecked`): that one ends
+    // with the episode or on a checked report.
+    if (this.awaitingHuman && (selfReport
+      ? selfReport.peer === 'same' && this.awaitingFromSelfReport
+      : this.awaitingFromProgram || !this.awaitingFromHook)) this.clearAwaiting('screen-cleared');
     if (record.state === 'working') {
       this.noteAgentStatus('running', false, undefined, false, undefined, 'program');
       this.armProgramQuietCheck(sessionId);
@@ -1738,6 +1768,10 @@ export class DaemonPTYBridge extends EventEmitter {
     }
     // `error` settles as a neutral turn end: main words an `error` status as
     // an API failure, which a program's own `error` need not be.
+    // An out-of-band settle behind a dialog it could not release is stored
+    // only: the dialog stays the pane's status, and a settle event now would
+    // tell main otherwise.
+    if (selfReport && this.awaitingHuman) return;
     const status = record.state === 'idle' ? 'waiting' : 'complete';
     if (!changed && this.explicitTerminalStatus && this.settledStatus === status) return;
     // The same settle again right after a submit (or a hook) started a turn:
@@ -1761,6 +1795,9 @@ export class DaemonPTYBridge extends EventEmitter {
 
   /** Applies the root record stored before the tracker saw the agent alive. */
   private applyStoredProgramStatus(root: ProgramStatusRecord): void {
+    // An out-of-band root is applied when it arrives or never: it is not
+    // replayed under OSC 7501 rules for an agent that started later.
+    if (this.rootFromSelfReport) return;
     const pane = this.paneAgent();
     if (!pane || !this.sessionId) return;
     this.programStatusSeen = true;
@@ -1809,7 +1846,14 @@ export class DaemonPTYBridge extends EventEmitter {
         this.armProgramQuietCheck(sessionId, left);
         return;
       }
-      this.handBackProgramStatus();
+      // An out-of-band `working` going quiet hands the pane back but keeps a
+      // dialog still up behind it: that report could not release it (one the
+      // screen, a hook or OSC 7501 raised, or its own when main could not
+      // check it; a checked `working` releases its own). The dialog is still
+      // up, so the turn is not over either.
+      const keepDialog = this.rootFromSelfReport !== null && this.awaitingHuman;
+      this.handBackProgramStatus(keepDialog);
+      if (keepDialog) return;
       // The turn the silence held open ends too (softly: a later running
       // edge resumes it), or main would keep reading it as mid-turn.
       this.closeTurn(true);
@@ -1852,12 +1896,14 @@ export class DaemonPTYBridge extends EventEmitter {
   private endProgramStatusEpisode(): void {
     this.programEpisodeEndAt = Date.now();
     this.programStatus.dropTransient();
+    this.programStatus.resetSeq();
     this.handBackProgramStatus();
   }
 
   /** RIS: every record goes. */
   private resetProgramStatus(): void {
     this.programStatus.clear();
+    this.rootFromSelfReport = null;
     this.handBackProgramStatus();
   }
 
@@ -1866,13 +1912,17 @@ export class DaemonPTYBridge extends EventEmitter {
    * released quietly (as a lost server releases one): nobody answered it,
    * so no `answered` (which main reads as the turn resuming) is sent.
    */
-  private handBackProgramStatus(): void {
+  private handBackProgramStatus(keepDialog = false): void {
     this.programStatusSeen = false;
     this.programAgentSlug = null;
     if (this.programQuietTimer) clearTimeout(this.programQuietTimer);
     this.programQuietTimer = null;
+    // Kept: its flags stay too, so the episode's end still releases it.
+    if (keepDialog) return;
+    // An out-of-band raise sets awaitingFromProgram as well (noteAgentStatus 'program').
     const raised = this.awaitingFromProgram;
     this.awaitingFromProgram = false;
+    this.awaitingFromSelfReport = false;
     if (!raised || !this.awaitingHuman || this.awaitingFromHook) return;
     this.awaitingHuman = false;
     this.awaitingQuestionAt = null;
@@ -1905,6 +1955,16 @@ export class DaemonPTYBridge extends EventEmitter {
     this.flushPendingDetection();
     const reported = isCustomProgramKey(this.programAgentSlug) && this.programStatusSeen;
     if (reported) this.endProgramStatusEpisode();
+    else {
+      // Already handed back (the quiet check): its out-of-band ordering and
+      // a working / blocked root it reported go with it all the same, and a
+      // dialog it raised is released quietly.
+      this.programStatus.resetSeq();
+      if (this.rootFromSelfReport) {
+        this.programStatus.dropTransient();
+        this.handBackProgramStatus();
+      }
+    }
     // Its turn goes with it (one it reported, or one its title held), so an
     // agent that replaces it starts its own.
     if (!this.trackedAgent?.slug && this.turnOpen && (reported || this.spinnerOpenedTurn)) this.endSpinnerTurn();
@@ -1924,6 +1984,38 @@ export class DaemonPTYBridge extends EventEmitter {
   private paneCustomAgent(): { name: string; titleSpinner: boolean } | undefined {
     if (this.trackedAgent?.alive && this.trackedAgent.slug) return undefined;
     return this.customAgentSource?.() ?? undefined;
+  }
+
+  /**
+   * An out-of-band report of the pane's custom agent (shared/agentSelfReport.ts),
+   * its caller already checked by the daemon's handler. Applied to the same
+   * root record and with the same events an OSC 7501 report is, only while a
+   * custom agent is live in the pane (a registry agent has hooks and OSC), in
+   * `seq` order, and with stricter dialog rules (applyProgramState).
+   */
+  applySelfReport(report: SelfReport, options: { peer: SelfReportPeer }): SelfReportResult {
+    this.flushPendingDetection();
+    const refuse = (reason: SelfReportResult['reason'], lastSeq?: number): SelfReportResult =>
+      ({ applied: false, reason, ...(lastSeq !== undefined ? { lastSeq } : {}), driving: this.programStatusSeen });
+    if (!this.sessionId) return refuse('no-session');
+    if (this.trackedAgent?.alive && this.trackedAgent.slug) return refuse('registry-agent');
+    const custom = this.paneCustomAgent();
+    if (!custom) return refuse('not-tracked-yet');
+    const now = Date.now();
+    const admitted = this.programStatus.admitSeq(report.seq, now);
+    if (!admitted.ok) return refuse('stale-seq', admitted.lastSeq);
+    const { seq, ...fields } = report;
+    const prior = this.programStatusSeen ? this.programStatus.root() : undefined;
+    this.programStatus.apply(fields, now);
+    if (seq !== undefined) this.programStatus.noteSeq(seq, now);
+    const root = this.programStatus.root();
+    this.rootFromSelfReport = options.peer;
+    if (root) {
+      this.programStatusSeen = true;
+      this.programAgentSlug = customProgramKey(custom.name);
+      this.applyProgramState(root, prior, custom.name, this.sessionId, { peer: options.peer });
+    }
+    return { applied: true, driving: this.programStatusSeen };
   }
 
   setApprovalScreenReader(reader: ApprovalScreenReader): void {
@@ -2830,7 +2922,8 @@ export class DaemonPTYBridge extends EventEmitter {
       const risCarry = this.outputEndsWithEsc;
       this.outputEndsWithEsc = data.endsWith('\x1b');
       let risAfterReports = false;
-      if (this.programStatus.size > 0 || this.programStatusSeen || data.includes('\x1b]7501;')) {
+      if (this.programStatus.size > 0 || this.programStatusSeen || this.programStatus.lastSeq() !== undefined
+        || data.includes('\x1b]7501;')) {
         const risAt = Math.max(data.lastIndexOf('\x1bc'), risCarry && data.startsWith('c') ? 0 : -1);
         if (risAt >= 0) {
           if (risAt > data.lastIndexOf('\x1b]7501;')) risAfterReports = true;
@@ -3382,6 +3475,8 @@ export class DaemonPTYBridge extends EventEmitter {
     this.programStatus.clear();
     this.outputEndsWithEsc = false;
     this.awaitingFromProgram = false;
+    this.awaitingFromSelfReport = false;
+    this.rootFromSelfReport = null;
     this.lastTitle = '';
     this.lastTitleAt = 0;
     this.titleForward = new TitleForwardGate();

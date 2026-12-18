@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { MAX_PROGRAM_STATUS_RECORDS, ProgramStatusStore, parseProgramStatus } from '../programStatus';
+import {
+  MAX_PROGRAM_STATUS_RECORDS,
+  ProgramStatusStore,
+  SELF_REPORT_SEQ_BASELINE_MS,
+  SELF_REPORT_STALE_RUN_LIMIT,
+  parseProgramStatus,
+} from '../programStatus';
 
 const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
@@ -105,5 +111,71 @@ describe('ProgramStatusStore', () => {
     store.apply({ state: 'working', id: 'extra' }, 1000);
     expect(store.size).toBe(MAX_PROGRAM_STATUS_RECORDS);
     expect(store.root()?.state).toBe('idle');
+  });
+});
+
+describe('ProgramStatusStore seq (out-of-band ordering)', () => {
+  /** Admit and, when admitted, apply: what the bridge does with a report. */
+  const send = (store: ProgramStatusStore, seq: number | undefined, now: number) => {
+    const admitted = store.admitSeq(seq, now);
+    if (admitted.ok && seq !== undefined) store.noteSeq(seq, now);
+    return admitted;
+  };
+
+  it('applies a higher seq and refuses an equal or lower one', () => {
+    const store = new ProgramStatusStore();
+    expect(send(store, 5, 0)).toEqual({ ok: true });
+    expect(send(store, 6, 10)).toEqual({ ok: true });
+    expect(send(store, 6, 20)).toEqual({ ok: false, lastSeq: 6 });
+    expect(send(store, 4, 30)).toEqual({ ok: false, lastSeq: 6 });
+    expect(store.lastSeq()).toBe(6);
+  });
+
+  it('a report without seq is admitted and keeps the baseline', () => {
+    const store = new ProgramStatusStore();
+    send(store, 5, 0);
+    expect(send(store, undefined, 10)).toEqual({ ok: true });
+    expect(store.lastSeq()).toBe(5);
+    expect(send(store, 5, 20)).toEqual({ ok: false, lastSeq: 5 });
+  });
+
+  it('after MAX_SAFE, a restarted counter is stale until five stale reports in a row, then sets a new baseline', () => {
+    const store = new ProgramStatusStore();
+    send(store, Number.MAX_SAFE_INTEGER, 0);
+    for (let i = 1; i <= SELF_REPORT_STALE_RUN_LIMIT; i++) {
+      expect(send(store, i, i)).toEqual({ ok: false, lastSeq: Number.MAX_SAFE_INTEGER });
+    }
+    expect(send(store, 6, 10)).toEqual({ ok: true });
+    expect(store.lastSeq()).toBe(6);
+  });
+
+  it('an applied report resets the stale run', () => {
+    const store = new ProgramStatusStore();
+    send(store, 100, 0);
+    for (let i = 1; i < SELF_REPORT_STALE_RUN_LIMIT; i++) send(store, i, i);
+    send(store, 101, 10);
+    for (let i = 1; i < SELF_REPORT_STALE_RUN_LIMIT; i++) expect(send(store, i, 10 + i).ok).toBe(false);
+    expect(store.lastSeq()).toBe(101);
+  });
+
+  it('after MAX_SAFE, a restarted counter applies once no seq was applied for 30 s', () => {
+    const store = new ProgramStatusStore();
+    send(store, Number.MAX_SAFE_INTEGER, 0);
+    expect(send(store, 1, SELF_REPORT_SEQ_BASELINE_MS - 1).ok).toBe(false);
+    expect(send(store, 2, SELF_REPORT_SEQ_BASELINE_MS)).toEqual({ ok: true });
+    expect(store.lastSeq()).toBe(2);
+  });
+
+  it('clear and resetSeq drop the baseline; dropTransient alone does not', () => {
+    const store = new ProgramStatusStore();
+    send(store, 9, 0);
+    store.dropTransient();
+    expect(store.lastSeq()).toBe(9);
+    store.resetSeq();
+    expect(store.lastSeq()).toBeUndefined();
+    send(store, 9, 0);
+    store.clear();
+    expect(store.lastSeq()).toBeUndefined();
+    expect(send(store, 1, 1)).toEqual({ ok: true });
   });
 });

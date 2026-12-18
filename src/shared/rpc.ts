@@ -1613,6 +1613,13 @@ export interface DaemonSetResumeBindingParams {
   resumeBinding: ResumeBinding;
 }
 
+/**
+ * Agent self-report (experimental): `daemon.agent.report`, which main calls
+ * with the pane it resolved from a verified caller pid. A token-only string
+ * method, outside the RpcMethod union; the contract lives in agentSelfReport.ts.
+ */
+export type { DaemonAgentReportParams, SelfReportResult as DaemonAgentReportResult } from './agentSelfReport';
+
 export interface DaemonResizeParams {
   id: string;
   cols: number;

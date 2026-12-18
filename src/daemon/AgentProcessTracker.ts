@@ -451,6 +451,48 @@ export function selectCustomAgentProcess(
   return undefined;
 }
 
+/**
+ * Whether `callerPid` is `agentPid` or runs under it, from one process table,
+ * by following ppids up from the caller. A caller missing from the table, a
+ * chain that ends (pid 1, a reparented or detached process) or loops before
+ * the agent is `not-ancestor`.
+ *
+ * `dated` (Windows, which never reparents): a ppid can name a dead parent
+ * whose pid a later process reused, and a child is never older than its
+ * parent, so a link whose child is older than the parent's current holder is
+ * cut (`not-ancestor` unless the chain still reaches the agent another way,
+ * which it cannot). A link whose two creation times tie at millisecond
+ * resolution, or where either is unknown, does not tell: a chain that reaches
+ * the agent through one is `uncertain`. Pure — exported for tests.
+ */
+export function walkAncestry(
+  entries: ReadonlyArray<ProcessTreeEntry>,
+  callerPid: number,
+  agentPid: number,
+  dated: boolean,
+): 'ancestor' | 'not-ancestor' | 'uncertain' {
+  const byPid = new Map<number, ProcessTreeEntry>();
+  for (const e of entries) byPid.set(e.pid, e);
+  let cur = byPid.get(callerPid);
+  let sure = true;
+  const seen = new Set<number>();
+  while (cur) {
+    if (cur.pid === agentPid) return sure ? 'ancestor' : 'uncertain';
+    if (seen.has(cur.pid) || cur.ppid === cur.pid) return 'not-ancestor';
+    seen.add(cur.pid);
+    const parent = byPid.get(cur.ppid);
+    if (!parent) return 'not-ancestor';
+    if (dated) {
+      const born = cur.created;
+      const parentBorn = parent.created;
+      if (born !== undefined && parentBorn !== undefined && born < parentBorn) return 'not-ancestor';
+      if (born === undefined || parentBorn === undefined || born === parentBorn) sure = false;
+    }
+    cur = parent;
+  }
+  return 'not-ancestor';
+}
+
 /** The picked process: `pid` always (liveness), `slug` only when the image
  *  or command line identifies the agent. */
 export interface AgentProcessPick {
@@ -1149,6 +1191,27 @@ export class AgentProcessTracker {
   customAgentFor(sessionId: string): CustomAgentSpec | undefined {
     const label = this.customLabels.get(sessionId);
     return label ? this.customSpecs?.().get(label.name) : undefined;
+  }
+
+  /** The pid of the custom agent the tracker watches alive in the pane:
+   *  set exactly when customAgentFor answers. */
+  customAgentPidFor(sessionId: string): number | undefined {
+    const label = this.customLabels.get(sessionId);
+    return label && this.customSpecs?.().get(label.name) ? label.pid : undefined;
+  }
+
+  /** Whether `callerPid` is `agentPid` or runs under it (walkAncestry), from
+   *  a process table started no earlier than this call, so a caller that
+   *  started just before it is in it. A read already in flight from before
+   *  the call is waited out, and the next one is shared: concurrent callers
+   *  cost one table between them. Dated on Windows. Throws when the table
+   *  cannot be read. */
+  async ancestryOf(callerPid: number, agentPid: number): Promise<'ancestor' | 'not-ancestor' | 'uncertain'> {
+    const since = Date.now();
+    const stale = this.snapshotInFlight && this.snapshotStartedAt < since ? this.snapshotInFlight : null;
+    if (stale) await stale.catch(() => undefined);
+    const table = await this.snapshot();
+    return walkAncestry(table, callerPid, agentPid, this.platform === 'win32');
   }
 
   /** Told when the custom agent the pane ran exits or is replaced. */
