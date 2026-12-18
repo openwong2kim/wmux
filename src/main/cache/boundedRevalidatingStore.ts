@@ -19,6 +19,8 @@
  * (`GitSyncStatusCache`, `PrStatusCache`, `transcriptProbeCache`) and only the
  * third one got the guard right, because only the third one was mutation-tested
  * for it. Three owners, three chances to omit it. One owner, one test.
+ * (In wmux itself only the two metadata caches use this store today; the
+ * `transcriptProbeCache` referred to below lives in the fork it came from.)
  *
  * What it deliberately does NOT own, because the three call sites genuinely
  * disagree and a shared answer would be a lie:

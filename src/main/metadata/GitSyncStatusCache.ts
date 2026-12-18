@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import type { GitSyncStatus } from '../../shared/types';
 import { normalizeWorktreePath } from '../../shared/workTask';
 import { getExecEnv } from '../../shared/execEnv';
+import { BoundedRevalidatingStore } from '../cache/boundedRevalidatingStore';
 
 const execFileAsync = promisify(execFile);
 
@@ -30,8 +31,6 @@ const execFileAsync = promisify(execFile);
 
 const TTL_MS = 15_000;
 const GIT_TIMEOUT_MS = 10_000;
-/** Cache ceiling — evicts oldest entries; sized far above realistic pane counts. */
-const MAX_ENTRIES = 256;
 
 interface CacheEntry {
   value: GitSyncStatus | null;
@@ -76,7 +75,13 @@ export function parseShortstat(stdout: string): { added: number; removed: number
 }
 
 export class GitSyncStatusCache {
-  private cache = new Map<string, CacheEntry>();
+  /**
+   * The bound, FIFO eviction and the identity guard on settled writes live in
+   * the store, shared with PrStatusCache. What stays here is this cache's own
+   * policy: callers await the fetch, and a failed fetch is a real answer (null)
+   * cached for the TTL like any other.
+   */
+  private store = new BoundedRevalidatingStore<CacheEntry>();
 
   constructor(
     private now: () => number = Date.now,
@@ -93,46 +98,49 @@ export class GitSyncStatusCache {
    */
   async get(cwd: string): Promise<GitSyncStatus | null> {
     const key = normalizeWorktreePath(cwd);
-    const entry = this.cache.get(key);
+    const entry = this.store.peek(key);
     const now = this.now();
     if (entry) {
       if (entry.pending) return entry.pending;
       if (now - entry.fetchedAt < TTL_MS) return entry.value;
     }
 
-    const pending = this.fetch(cwd)
-      .then((value) => {
-        this.cache.set(key, { value, fetchedAt: this.now(), pending: null });
-        return value;
-      })
-      .catch(() => {
-        this.cache.set(key, { value: null, fetchedAt: this.now(), pending: null });
-        return null;
-      });
-    this.cache.set(key, {
+    // The entry this fetch belongs to. Held by reference so the settle below
+    // can be refused if the map has moved on — an `invalidate` from the git
+    // watcher, a `clear`, or an eviction, any of which can land while git runs.
+    const next: CacheEntry = {
       value: entry?.value ?? null,
       fetchedAt: entry?.fetchedAt ?? 0,
-      pending,
-    });
-    this.evictIfNeeded();
+      pending: null,
+    };
+    // Installed before the fetch starts, so the entry the settle matches against
+    // always exists by then.
+    this.store.insert(key, next);
+    const pending = (async () => {
+      // `fetch` already resolves null on every failure path; the catch is a
+      // belt on top of that, not a second error rule.
+      const value = await this.fetch(cwd).catch(() => null);
+      // Clock read stays outside the mutate, so the mutate is assignments only
+      // and cannot throw (this cache's contract is that it never throws).
+      const fetchedAt = this.now();
+      this.store.settle(key, next, (slot) => {
+        slot.value = value;
+        slot.fetchedAt = fetchedAt;
+        slot.pending = null;
+      });
+      return value;
+    })();
+    next.pending = pending;
     return pending;
   }
 
   /** Drop one entry so the next poll refetches (branch switch, post-commit). */
   invalidate(cwd: string): void {
-    this.cache.delete(normalizeWorktreePath(cwd));
+    this.store.drop(normalizeWorktreePath(cwd));
   }
 
   clear(): void {
-    this.cache.clear();
-  }
-
-  private evictIfNeeded(): void {
-    while (this.cache.size > MAX_ENTRIES) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest === undefined) break;
-      this.cache.delete(oldest);
-    }
+    this.store.clear();
   }
 
   private async fetch(cwd: string): Promise<GitSyncStatus | null> {
