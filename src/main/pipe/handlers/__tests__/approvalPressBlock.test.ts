@@ -373,7 +373,9 @@ describe('no record, an approval dialog on screen', () => {
       const res = await call();
       expect(res.ok).toBe(false);
       expect(res.error).toContain(`policy (${reason})`);
+      expect(res.error).toContain('A human answers it in the pane.');
       expect(res.error).toContain('tell your user');
+      expect(res.error).not.toContain('Fleet');
       expect(res.error).not.toContain('deck_ask_decision');
     }
     expect(w.writes).toHaveLength(0);

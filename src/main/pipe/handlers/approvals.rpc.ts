@@ -293,12 +293,14 @@ export function folderTrustUnknownMessage(op: string, ptyId: string, read: 'scre
   return `${op}: pane "${ptyId}" has no screen that reads whole (none was read, or a trust question's choices are cut too short), so a folder-trust prompt cannot be ruled out; retry once the pane is shown wide enough.`;
 }
 
-/** The refusal raw input gets when an approval is on screen and policy is off. */
+/** The refusal raw input gets when an approval is on screen and policy is off.
+ *  No approval record backs this prompt, so it is in no approvals list: only
+ *  the pane answers it. */
 export function approvalGateMessage(op: string, ptyId: string, reason: string): string {
   return (
     `${op}: pane "${ptyId}" is showing an approval prompt, and this workspace's policy ` +
     `(${reason}) does not let an automated caller answer it — refusing raw input. ` +
-    `${HUMAN_ANSWERS_IT} ` +
+    'A human answers it in the pane. If you need it answered, tell your user; do not type at it. ' +
     'ctrl+c and escape still stop the worker.'
   );
 }
