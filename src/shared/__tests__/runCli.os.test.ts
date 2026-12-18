@@ -21,11 +21,17 @@ function alive(pid: number): boolean {
   }
 }
 
-/** The pid the node behind the hang shim writes once it runs. */
-async function hangPid(file: string): Promise<number> {
+/** The pid the node behind the hang shim writes once it runs. Fails when
+ *  `run` settles first (that node never started) or by `withinMs` real time. */
+async function hangPid(file: string, run: Promise<unknown>, withinMs: number): Promise<number> {
+  let settled: string | null = null;
+  run.then(() => { settled = 'it resolved'; }, (error: unknown) => { settled = `it rejected: ${String(error)}`; });
+  const until = Date.now() + withinMs;
   for (;;) {
     const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     if (/^\d+$/.test(text)) return Number(text);
+    if (settled !== null) throw new Error(`runCli settled before the node behind the shim wrote its pid: ${settled}`);
+    if (Date.now() > until) throw new Error(`the node behind the shim wrote no pid to ${file} within ${withinMs} ms`);
     await new Promise((resolve) => realSetTimeout(resolve, 20));
   }
 }
@@ -117,7 +123,8 @@ describe.runIf(isWin)('runCli on Windows — real .cmd shims', () => {
   });
 
   it('on timeout kills the whole tree, including the node process behind the shim', async () => {
-    const pidFile = path.join(dir, 'hang.pid');
+    // Its own folder per attempt: a retry never reads an earlier attempt's pid.
+    const pidFile = path.join(fs.mkdtempSync(path.join(dir, 'attempt-')), 'hang.pid');
     // runCli's timers (the timeout and the kill grace) fire by hand, once the
     // node behind the shim runs: a slow start then cannot leave the timeout a
     // tree without that node to kill.
@@ -125,7 +132,7 @@ describe.runIf(isWin)('runCli on Windows — real .cmd shims', () => {
     try {
       const run = runCli('wmuxhang', [], { env: { ...env, WMUX_RUNCLI_HANG_PID: pidFile }, timeoutMs: 1500, maxBuffer: 64_000 });
       run.catch(() => undefined);
-      const pid = await hangPid(pidFile);
+      const pid = await hangPid(pidFile, run, 15_000);
       expect(alive(pid)).toBe(true);
       vi.advanceTimersByTime(1500);
       await expect(run).rejects.toMatchObject({ code: 'ETIMEDOUT' });
