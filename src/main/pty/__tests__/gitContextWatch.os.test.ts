@@ -1283,7 +1283,12 @@ describe('GitContextWatcher on a WSL share (#2407)', () => {
     const root = tmp();
     initFakeRepo(root, 'main');
     const openingIo: ProbeIo = (probe) => (probe.op === 'open' ? Promise.resolve('opened') : localIo(probe));
-    const w = new GitContextWatcher(fake.factory, { isRemote: () => true, io: openingIo, offLoop: true });
+    // No links: on Windows a real lstat walk would outlast settle()'s microtasks.
+    const noLinks: LinkFs = {
+      lstat: async () => ({ isSymbolicLink: () => false }) as fs.Stats,
+      readlink: async () => { throw new Error('not a link'); },
+    };
+    const w = new GitContextWatcher(fake.factory, { isRemote: () => true, io: openingIo, offLoop: true, linkFs: noLinks });
     watchers.push(w);
     w.on('git', (e) => events.push(e));
     w.update('s1', root);
@@ -1635,7 +1640,10 @@ describe('offLoop readers per platform', () => {
       Object.defineProperty(process, 'platform', platform);
     }
     expect(rounds).toBeGreaterThanOrEqual(2);
-    expect(made).toEqual([UNC_READER]);
+    // On Windows the walk up from the cwd also reads C:\, a local path, through
+    // the in-process reader; that reader costs nothing to make. Only one reader
+    // process may be started.
+    expect(made.filter((share) => share === UNC_READER)).toEqual([UNC_READER]);
   });
 
   it('asks the drive check once per drive letter, not once per read', async () => {
