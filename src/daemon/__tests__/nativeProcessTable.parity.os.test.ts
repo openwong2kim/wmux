@@ -177,12 +177,23 @@ describe.runIf(core && posix)('native process walk and listening sockets parity 
   }
 
   it('walks every process ps lists, with the same parent and name', async () => {
+    // ps reads before and after the walk: a process that execs (a new name) or
+    // is reparented between them could be read either way by the walk, so it is
+    // left out, as one that exited is. Every row both ps reads agree on must match.
+    const before = psWalk();
     const native = (await core!.portSnapshot!()).processes;
     const ps = psWalk();
     let compared = 0;
+    let inFlux = 0;
     for (const row of native) {
       const other = ps.get(row.pid);
       if (!other) continue; // exited between the reads
+      const earlier = before.get(row.pid);
+      // Started or changed between the reads: not a row the walk could miss, so not counted against it either.
+      if (!earlier || earlier.ppid !== other.ppid || earlier.name !== other.name) {
+        inFlux++;
+        continue;
+      }
       compared++;
       // Linux kernel threads (kthreadd, pid 2, and its children) rename
       // themselves at any moment (a kworker's name carries its current
@@ -194,7 +205,8 @@ describe.runIf(core && posix)('native process walk and listening sockets parity 
       // ps pads ucomm, so a name's own trailing blank is lost there.
       expect({ pid: row.pid, ppid: row.ppid, name: row.name.trimEnd() }).toEqual({ pid: row.pid, ...other });
     }
-    expect(compared).toBeGreaterThan(native.length * 0.9);
+    // Strictly greater: a walk with nothing stable to compare fails.
+    expect(compared).toBeGreaterThan((native.length - inFlux) * 0.9);
     expect(native.some((r) => r.pid === process.pid && r.ppid === process.ppid)).toBe(true);
     // processTable(false) is the same walk.
     expect((await core!.processTable!(false)).some((r) => r.pid === process.pid && r.ppid === process.ppid)).toBe(true);

@@ -613,6 +613,26 @@ describe('PinnedTlsClient — streamed upload', () => {
     else expect(got).toEqual({ status: 404, json: { ok: false } });
     expect(body.destroyed).toBe(true);
   });
+
+  it('an answer read while the body is still being sent ends the upload as the call settles', async () => {
+    // A raw server that answers once the head is in and keeps reading: only the client closes, so no reset can
+    // come before the answer (an HTTP server would end the socket after it, the client having asked `close`).
+    const server = tls.createServer({ cert: CERT_A, key: KEY_A }, (sock) => {
+      let head = '';
+      sock.on('data', (chunk: Buffer) => {
+        if (head.includes('\r\n\r\n')) return;
+        head += chunk.toString('latin1');
+        if (head.includes('\r\n\r\n')) sock.write('HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{"ok":false}');
+      });
+      sock.on('error', () => { /* the client's hang-up is expected */ });
+    });
+    track(server, new Set());
+    const port = await listen(server);
+    const body = Readable.from((function* () { for (let i = 0; i < 256; i++) yield Buffer.alloc(64 * 1024); })());
+    const got = await client({ port }).putStream('/up', body, { bytes: 256 * 64 * 1024, timeoutMs: 5_000 });
+    expect(got).toEqual({ status: 404, json: { ok: false } });
+    expect(body.destroyed).toBe(true);
+  });
 });
 
 describe('probeUnpinned — the tailnet discovery probe', () => {
