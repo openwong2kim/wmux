@@ -807,10 +807,17 @@ describe('a flood from one PC', () => {
   });
 
   it('refusal audit lines are capped per PC in a window', async () => {
-    const rig = fakeRig({ command: 'ls' });
-    for (let i = 0; i < APPROVAL_AUDIT_REFUSALS_PER_WINDOW + 10; i++) await rig.approvals.take(HOST, TASK, `ap-${i}`, deny('ffffffffffffffff'));
-    expect(rig.logs.filter((l) => l.startsWith('[a2a-remote] approval task='))).toHaveLength(APPROVAL_AUDIT_REFUSALS_PER_WINDOW);
-    expect(rig.logs.filter((l) => l.includes('more refusals in this minute are not logged'))).toHaveLength(1);
+    // The cap is under test, not the disk: each refusal's receipt is kept as always, only its file is
+    // not rewritten. Eighty fsynced rewrites outran the whole test budget on a busy Windows runner.
+    const save = vi.spyOn(AnswerReceiptStore.prototype as unknown as { save(): Promise<void> }, 'save').mockResolvedValue(undefined);
+    try {
+      const rig = fakeRig({ command: 'ls' });
+      for (let i = 0; i < APPROVAL_AUDIT_REFUSALS_PER_WINDOW + 10; i++) await rig.approvals.take(HOST, TASK, `ap-${i}`, deny('ffffffffffffffff'));
+      expect(rig.logs.filter((l) => l.startsWith('[a2a-remote] approval task='))).toHaveLength(APPROVAL_AUDIT_REFUSALS_PER_WINDOW);
+      expect(rig.logs.filter((l) => l.includes('more refusals in this minute are not logged'))).toHaveLength(1);
+    } finally {
+      save.mockRestore();
+    }
   });
 });
 
