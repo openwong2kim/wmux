@@ -95,7 +95,7 @@ describe('AgentProcessTracker custom agent pid and ancestry', () => {
 
   it('gives the custom agent\'s pid exactly while customAgentFor answers', async () => {
     const table = [entry(SHELL, 1, 'zsh'), entry(200, SHELL, 'tern'), entry(300, 200, 'node')];
-    const tracker = new AgentProcessTracker(watcher, async () => table);
+    const tracker = new AgentProcessTracker(watcher, async () => table, undefined, undefined, {}, 'linux');
     tracker.setCustomAgentNames(() => new Map([['tern', 'Tern']]));
     expect(tracker.customAgentPidFor('s1')).toBeUndefined();
     tracker.armIfAgent('s1', SHELL);
@@ -113,7 +113,7 @@ describe('AgentProcessTracker custom agent pid and ancestry', () => {
 
   it('gives the shell pid when the pane root is the custom agent', async () => {
     const table = [entry(SHELL, 1, 'tern'), entry(300, SHELL, 'node')];
-    const tracker = new AgentProcessTracker(watcher, async () => table);
+    const tracker = new AgentProcessTracker(watcher, async () => table, undefined, undefined, {}, 'linux');
     tracker.setCustomAgentNames(() => new Map([['tern', 'Tern']]));
     tracker.setCustomAgentSpecs(() => new Map([['tern', { name: 'Tern', titleSpinner: false, stem: 'tern' }]]));
     tracker.armIfAgent('s1', SHELL);
@@ -137,7 +137,7 @@ describe('AgentProcessTracker custom agent pid and ancestry', () => {
       calls += 1;
       if (calls === 1) return new Promise((r) => { release = r; });
       return Promise.resolve([entry(200, SHELL, 'tern'), entry(300, 200, 'node')]);
-    });
+    }, undefined, undefined, {}, 'linux');
     vi.useFakeTimers({ now: 1_000 });
     try {
       // A probe's read is in flight, from before the caller started (it does not list the caller).
@@ -161,7 +161,7 @@ describe('AgentProcessTracker custom agent pid and ancestry', () => {
       calls += 1;
       if (calls === 1) return new Promise((r) => { release = r; });
       return Promise.resolve(rows);
-    });
+    }, undefined, undefined, {}, 'linux');
     vi.useFakeTimers({ now: 1_000 });
     try {
       const old = tracker.commandLineOf(1_000);

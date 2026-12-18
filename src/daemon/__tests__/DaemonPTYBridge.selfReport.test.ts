@@ -157,6 +157,14 @@ describe('DaemonPTYBridge.applySelfReport', () => {
       expect(send({ state: 'working', seq: 1 })).toMatchObject({ applied: true });
     });
 
+    it('a terminal reset (RIS) resets a baseline left after an OSC 7501 clear', () => {
+      send({ state: 'working', seq: 100 });
+      feed(osc('state=clear'));
+      expect(bridge.getProgramStatus()).toBeUndefined();
+      feed('\x1bc');
+      expect(send({ state: 'working', seq: 1 })).toMatchObject({ applied: true });
+    });
+
     it('a terminal reset (RIS) resets the baseline', () => {
       send({ state: 'working', seq: 100 });
       feed('\x1bc');
@@ -186,9 +194,8 @@ describe('DaemonPTYBridge.applySelfReport', () => {
       expect(send({ state: 'idle' })).toMatchObject({ applied: true });
       expect(bridge.isAwaitingHuman()).toBe(true);
       expect(bridge.getAgentStatus()).toBe('awaiting_input');
-      // The settle is still reported, as an OSC 7501 settle behind a hook's
-      // dialog is; the dialog stays the pane's status.
-      expect(events).toEqual([{ type: 'agent', agent: 'Tern', status: 'waiting', message: expect.any(String) }]);
+      // Stored, not reported: the dialog stays the pane's status.
+      expect(events).toEqual([]);
     });
 
     it('a blocked report on a dialog already up claims nothing, so its idle does not release it', () => {
@@ -217,9 +224,11 @@ describe('DaemonPTYBridge.applySelfReport', () => {
     it('with an unchecked caller, an idle releases nothing, its own dialog included', () => {
       send({ state: 'blocked', kind: 'permission' }, 'unchecked');
       expect(bridge.isAwaitingHuman()).toBe(true);
+      events = [];
       send({ state: 'idle' }, 'unchecked');
       expect(bridge.isAwaitingHuman()).toBe(true);
       expect(bridge.getAgentStatus()).toBe('awaiting_input');
+      expect(events).toEqual([]);
       // A checked report releases the one an out-of-band report raised.
       send({ state: 'idle' }, 'same');
       expect(bridge.isAwaitingHuman()).toBe(false);

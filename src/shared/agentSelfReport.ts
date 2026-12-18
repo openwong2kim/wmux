@@ -191,10 +191,10 @@ export class SelfReportGate {
 
   private async check(params: unknown): Promise<SelfReportResult> {
     const p = (typeof params === 'object' && params !== null ? params : {}) as Partial<Record<keyof DaemonAgentReportParams, unknown>>;
-    const normalized = normalizeSelfReport(p.report);
-    if (!normalized.ok) return { applied: false, reason: 'invalid-report', driving: false };
     const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
     const pane = sessionId ? this.deps.pane(sessionId) : undefined;
+    const normalized = normalizeSelfReport(p.report);
+    if (!normalized.ok) return { applied: false, reason: 'invalid-report', driving: pane?.isProgramStatusDriving() ?? false };
     if (!pane) return { applied: false, reason: 'no-session', driving: false };
     const refuse = (reason: SelfReportReason): SelfReportResult => ({ applied: false, reason, driving: pane.isProgramStatusDriving() });
     const callerPid = p.callerPid;

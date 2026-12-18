@@ -1768,6 +1768,10 @@ export class DaemonPTYBridge extends EventEmitter {
     }
     // `error` settles as a neutral turn end: main words an `error` status as
     // an API failure, which a program's own `error` need not be.
+    // An out-of-band settle behind a dialog it could not release is stored
+    // only: the dialog stays the pane's status, and a settle event now would
+    // tell main otherwise.
+    if (selfReport && this.awaitingHuman) return;
     const status = record.state === 'idle' ? 'waiting' : 'complete';
     if (!changed && this.explicitTerminalStatus && this.settledStatus === status) return;
     // The same settle again right after a submit (or a hook) started a turn:
@@ -2918,7 +2922,8 @@ export class DaemonPTYBridge extends EventEmitter {
       const risCarry = this.outputEndsWithEsc;
       this.outputEndsWithEsc = data.endsWith('\x1b');
       let risAfterReports = false;
-      if (this.programStatus.size > 0 || this.programStatusSeen || data.includes('\x1b]7501;')) {
+      if (this.programStatus.size > 0 || this.programStatusSeen || this.programStatus.lastSeq() !== undefined
+        || data.includes('\x1b]7501;')) {
         const risAt = Math.max(data.lastIndexOf('\x1bc'), risCarry && data.startsWith('c') ? 0 : -1);
         if (risAt >= 0) {
           if (risAt > data.lastIndexOf('\x1b]7501;')) risAfterReports = true;

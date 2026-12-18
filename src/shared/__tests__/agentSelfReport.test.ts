@@ -140,6 +140,12 @@ describe('SelfReportGate', () => {
     expect(ancestry).not.toHaveBeenCalled();
   });
 
+  it('a malformed report gives the pane\'s own driving state', async () => {
+    const { call } = setup();
+    await call();
+    expect(await call({ report: { state: 'nope' } })).toEqual({ applied: false, reason: 'invalid-report', driving: true });
+  });
+
   it('refuses a caller main did not check: no pid, or no peer verdict (an env hint alone)', async () => {
     const { pane, call } = setup();
     expect(await call({ callerPid: undefined })).toMatchObject({ applied: false, reason: 'unverified-caller' });
