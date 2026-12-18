@@ -132,7 +132,7 @@ const RESTORE_SETTLE_MS = 2_000;
 /** How often a protected profile's download guard re-asserts deny. */
 const DOWNLOAD_DENY_REASSERT_MS = 250;
 /** Why a launch probe ended (main/browser-session/ChromeLauncher.ts verifyProxyRoute). */
-type ProbeOutcome = 'routed' | 'navigation-failed' | 'tab-gone' | 'no-tab' | 'no-answer' | 'cdp-error';
+type ProbeOutcome = 'routed' | 'navigation-failed' | 'answered-elsewhere' | 'tab-gone' | 'no-tab' | 'no-answer' | 'cdp-error';
 
 // Tab-target watcher: Chrome 111+ exposes a `tab` target per browser tab, and
 // a tab target's id does NOT change when Chrome swaps the page target inside
@@ -2618,14 +2618,16 @@ export class ChromeLauncher implements ChromeBackendClient {
    * asks the proxy, and is not handed out as protected.
    *
    * The answer comes from what Chrome DID, not from a clock: the proxy saw the
-   * probe (routed), or Chrome finished the probe tab's navigation some other
-   * way — an error page, because `.invalid` never resolves without the proxy —
-   * or lost the tab (not routed). A fixed few-second wait used to decide "not
-   * routed" while a cold Chrome (a fresh profile on a busy Windows runner) had
-   * not even issued the request yet, refusing a correctly routed browser.
+   * probe (routed), or Chrome finished the probe navigation some other way —
+   * `Page.navigate` answers once the navigation has a response or has failed,
+   * and an error page is what `.invalid` gets without the proxy — or lost the
+   * tab (not routed). A clock used to decide "not routed" 10 s after the tab
+   * opened, while a routed Chrome on a stalled runner had not yet sent the
+   * probe, refusing a correctly routed browser.
    * `tabBy` bounds opening the probe tab (a cold Chrome can take seconds to
-   * make its first one); the probe's own bound, which only stops a Chrome that
-   * never reports anything, runs from when the tab exists.
+   * make its first one). The only other bound stops a Chrome that never
+   * reports anything: it ends `probeMs` after `tabBy`, where the check's
+   * allowance always ended.
    */
   private async verifyProxyRoute(tabBy: number): Promise<void> {
     const proxy = this.proxy;
@@ -2662,7 +2664,7 @@ export class ChromeLauncher implements ChromeBackendClient {
       const created = await Promise.race([
         (async () => {
           await socket.send('Target.setDiscoverTargets', { discover: true });
-          return (await socket.send('Target.createTarget', { url: probe.url, background: true })) as { targetId?: unknown } | null;
+          return (await socket.send('Target.createTarget', { url: 'about:blank', background: true })) as { targetId?: unknown } | null;
         })(),
         tabLate,
       ]);
@@ -2670,8 +2672,21 @@ export class ChromeLauncher implements ChromeBackendClient {
       targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
       if (!targetId) why = 'no-tab';
       else {
-        // From the tab on, wait for Chrome to say (an explicit override wins in tests).
-        why = await Promise.race([probe.seen(probeMs).then((seen) => (seen ? 'routed' : 'no-answer') as ProbeOutcome), outcome]);
+        const tab = targetId;
+        // Chrome's own report of where the probe went: Page.navigate answers
+        // once the navigation has its response or has failed. A routed probe
+        // reaches the proxy before Chrome can have any answer to it.
+        const navigated = (async (): Promise<ProbeOutcome> => {
+          const attached = (await socket.send('Target.attachToTarget', { targetId: tab, flatten: true })) as { sessionId?: unknown } | null;
+          if (typeof attached?.sessionId !== 'string') return 'cdp-error';
+          const nav = (await socket.send('Page.navigate', { url: probe.url }, attached.sessionId)) as { errorText?: unknown } | null;
+          return typeof nav?.errorText === 'string' && nav.errorText ? 'navigation-failed' : 'answered-elsewhere';
+        })().catch((): ProbeOutcome => 'cdp-error');
+        why = await Promise.race([
+          probe.seen(Math.max(0, tabBy + probeMs - Date.now())).then((seen) => (seen ? 'routed' : 'no-answer') as ProbeOutcome),
+          navigated,
+          outcome,
+        ]);
         // A failed navigation can be reported a beat before the proxy's own
         // accounting; a probe the proxy did see is still routed.
         if (why !== 'routed' && (await probe.seen(0))) why = 'routed';

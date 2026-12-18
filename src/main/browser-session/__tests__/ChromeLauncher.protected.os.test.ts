@@ -89,19 +89,23 @@ vi.mock('../CdpSocket', async () => {
         state.onGuardArm = null;
         await hook();
       }
-      if (method === 'Target.createTarget' && !state.routeViaProxy && state.reportErrorPage) {
+      const probeTab = (!state.routeViaProxy && state.reportErrorPage) || (state.routeViaProxy && state.proxyPort);
+      if (method === 'Target.createTarget' && probeTab) return { targetId: 'probe-target' };
+      if (method === 'Target.attachToTarget' && probeTab) return { sessionId: 'probe-session' };
+      if (method === 'Page.navigate' && !state.routeViaProxy && state.reportErrorPage) {
         // Not routed: `.invalid` fails to resolve and Chrome shows its error page.
         setTimeout(() => this.handlers.get('Target.targetInfoChanged')?.({
           targetInfo: { targetId: 'probe-target', url: 'chrome-error://chromewebdata/' },
         }), 20);
-        return { targetId: 'probe-target' };
+        return { frameId: 'probe-frame', errorText: 'net::ERR_NAME_NOT_RESOLVED' };
       }
-      if (method === 'Target.createTarget' && state.routeViaProxy && state.proxyPort) {
+      if (method === 'Page.navigate' && state.routeViaProxy && state.proxyPort) {
         // The fake Chrome loads the URL through its proxy, as the real one does
-        // (after `probeDelayMs`, like a cold Chrome on a busy runner).
+        // (after `probeDelayMs`, like a cold Chrome on a busy runner), and
+        // answers once the proxy's 204 is in: an aborted navigation.
         const http = await import('node:http');
         const delay = state.probeDelayMs;
-        const go = (done: () => void = () => undefined) => {
+        const go = (done: () => void) => {
           const req = http.request(
             { host: '127.0.0.1', port: state.proxyPort, method: 'GET', path: (params as { url: string }).url },
             (res) => {
@@ -113,10 +117,10 @@ vi.mock('../CdpSocket', async () => {
           req.end();
         };
         await new Promise<void>((resolve) => {
-          if (delay) { setTimeout(() => go(), delay); resolve(); return; }
-          go(resolve);
+          if (delay) setTimeout(() => go(resolve), delay);
+          else go(resolve);
         });
-        return { targetId: 'probe-target' };
+        return { frameId: 'probe-frame', errorText: 'net::ERR_ABORTED' };
       }
       return {};
     }
@@ -234,7 +238,7 @@ describe('ChromeLauncher — protected profiles', () => {
     });
     // The route was proven: a probe tab was opened through the proxy and closed.
     const probe = sockets.find((x) => x.sent.some((m) => m.method === 'Target.createTarget'));
-    expect(probe?.sent.map((x) => x.method)).toEqual(['Target.setDiscoverTargets', 'Target.createTarget', 'Target.closeTarget']);
+    expect(probe?.sent.map((x) => x.method)).toEqual(['Target.setDiscoverTargets', 'Target.createTarget', 'Target.attachToTarget', 'Page.navigate', 'Target.closeTarget']);
     expect(probe?.closed).toBe(true);
     await launcher.dispose({ immediate: true });
   });

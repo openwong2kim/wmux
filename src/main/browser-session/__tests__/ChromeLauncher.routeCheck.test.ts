@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A protected start proves its traffic reaches the proxy with a probe tab.
-// A cold Chrome can take seconds to open that tab; the probe's own bound runs
-// from when the tab exists, so a slow tab does not eat it. A fake transport
-// and proxy stand in for Chrome.
+// A cold Chrome can take seconds to open that tab, and a stalled runner can
+// hold the probe itself for longer than 10 s. The answer is the proxy seeing
+// the probe, or Chrome reporting the navigation ended elsewhere; a clock only
+// stops a Chrome that reports nothing. A fake transport and proxy stand in
+// for Chrome.
 
 vi.mock('electron', () => ({ app: { getVersion: () => '0.0.0' }, autoUpdater: {}, ipcMain: {}, net: {}, shell: {} }));
 
@@ -15,19 +17,25 @@ const later = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeou
 
 /**
  * A Chrome that opens the probe tab after `tabMs` and whose request reaches
- * the proxy `probeMs` after that (never, for Infinity).
+ * the proxy `probeMs` after the navigation starts (never, for Infinity). The
+ * proxy answers 204, which Chrome reports as an aborted navigation. With
+ * `elsewhereMs`, something other than the proxy answers the probe then.
  */
-function rig(tabMs: number, probeMs: number) {
+function rig(tabMs: number, probeMs: number, elsewhereMs?: number) {
   let hitAt = Infinity;
+  const never = new Promise<never>(() => undefined);
   const socket = {
     on: () => () => undefined,
     close: () => undefined,
     send: (method: string) => {
-      if (method !== 'Target.createTarget') return Promise.resolve({});
-      return later(tabMs, { targetId: 'PROBE' }).then((r) => {
+      if (method === 'Target.createTarget') return later(tabMs, { targetId: 'PROBE' });
+      if (method === 'Target.attachToTarget') return Promise.resolve({ sessionId: 'S' });
+      if (method === 'Page.navigate') {
+        if (elsewhereMs !== undefined) return later(elsewhereMs, { frameId: 'F' });
         hitAt = Date.now() + probeMs;
-        return r;
-      });
+        return Number.isFinite(probeMs) ? later(probeMs + 50, { frameId: 'F', errorText: 'net::ERR_ABORTED' }) : never;
+      }
+      return Promise.resolve({});
     },
   };
   const transport = {
@@ -80,10 +88,28 @@ describe('verifyProxyRoute: the probe tab and the probe', () => {
     expect(await outcome(verify(Date.now() + 10_000), 20_000)).toBeNull();
   });
 
-  it('a probe the proxy never sees is still refused, once its bound runs out after the tab', async () => {
+  it('a probe the proxy never sees, from a Chrome that reports nothing, is refused once the check\'s allowance runs out', async () => {
     const verify = rig(9_000, Infinity);
-    const result = outcome(verify(Date.now() + 30_000), 40_000);
-    expect(await result).toBe('route-check: proxy route not proven (no-answer)');
+    let result: string | null | undefined;
+    const done = outcome(verify(Date.now() + 30_000), 0).then((r) => { result = r; });
+    // Still waiting well past where a clock started at the tab (9 s + 10 s) had refused.
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_001);
+    await done;
+    expect(result).toBe('route-check: proxy route not proven (no-answer)');
+  });
+
+  // A stalled Windows runner held a routed probe for more than 10 s after its
+  // tab opened (issue #3841): the proxy saw it, after the clock had refused.
+  it('a routed probe that reaches the proxy 15 s after its tab is proven', async () => {
+    const verify = rig(10, 15_000);
+    expect(await outcome(verify(Date.now() + 30_000), 16_000)).toBeNull();
+  });
+
+  it('a probe answered by something other than the proxy is refused as soon as Chrome says so', async () => {
+    const verify = rig(10, Infinity, 500);
+    expect(await outcome(verify(Date.now() + 30_000), 600)).toBe('route-check: proxy route not proven (answered-elsewhere)');
   });
 
   it('a fast tab and probe are proven at once', async () => {
