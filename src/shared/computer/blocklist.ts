@@ -6,7 +6,9 @@
 //   - password managers: an agent reading or typing into a vault is the worst
 //     case for a prompt-injected screen.
 //   - wmux itself: an agent could click its own approval dialog, or type into
-//     another agent's pane.
+//     another agent's pane. Opt-in `allowOtherWmux` narrows this to the wmux
+//     instance doing the driving, so an agent may test another profile or a
+//     dev build.
 //   - OS credential / elevation prompts: consent must come from the person.
 // Terminals, system settings and other agent apps are allowed. Password
 // managers inside a browser share their host's process and are not caught.
@@ -91,15 +93,24 @@ export interface BlockContext {
   selfPids?: ReadonlySet<number>;
   /** Lower-cased executable path of this wmux instance. */
   selfExePath?: string;
+  /**
+   * Settings › Computer use › Allow other wmux windows (opt-in). When true,
+   * only this instance is blocked, by `selfPids`: other wmux instances (another
+   * profile, a dev build) are judged like any other app. The exe path and the
+   * name/bundle match are skipped because another profile started from the
+   * same install shares both with this one.
+   */
+  allowOtherWmux?: boolean;
 }
 
 /** Returns why `app` is blocked, or null when computer use may target it. */
 export function blockReasonFor(app: Pick<AppInfo, 'pid' | 'path' | 'bundleId'>, ctx: BlockContext = {}): BlockReason | null {
   if (ctx.selfPids?.has(app.pid)) return 'wmux';
-  if (ctx.selfExePath && app.path.toLowerCase() === ctx.selfExePath) return 'wmux';
+  if (!ctx.allowOtherWmux && ctx.selfExePath && app.path.toLowerCase() === ctx.selfExePath) return 'wmux';
 
   const exe = basename(app.path);
   for (const entry of BLOCKLIST) {
+    if (ctx.allowOtherWmux && entry.reason === 'wmux') continue;
     if (entry.exe?.includes(exe)) return entry.reason;
     if (app.bundleId && entry.bundle?.some((p) => bundleMatches(p, app.bundleId as string))) return entry.reason;
   }
@@ -111,6 +122,11 @@ export function blockReasonFor(app: Pick<AppInfo, 'pid' | 'path' | 'bundleId'>, 
  * path, or `pid:N`) names a blocked app, or null. Checked before anything is
  * launched; the app the helper resolved is checked again afterwards, so a
  * selector this misses is still refused, only after the launch.
+ *
+ * `allowOtherWmux` does not loosen this check: a name, bundle id or exe path
+ * that spells wmux can resolve to this instance, and opening it would raise
+ * this instance's window before the after-launch check refuses it. Another
+ * instance is reached by `pid:N` or through listWindows instead.
  */
 export function selectorBlockReasonFor(selector: string, ctx: BlockContext = {}): BlockReason | null {
   const lower = selector.trim().toLowerCase();

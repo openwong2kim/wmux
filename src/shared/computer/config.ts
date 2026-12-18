@@ -57,7 +57,16 @@ export function readComputerUseOverlay(configPath: string = computerUseConfigPat
   return readBooleanKey(configPath, 'overlay') !== false;
 }
 
-function readBooleanKey(configPath: string, key: 'askPerApp' | 'overlay'): boolean | undefined {
+/**
+ * Let agents drive other wmux instances (another profile, a dev build); the
+ * instance doing the driving stays blocked. Opt-in: anything but a literal
+ * `true` keeps every wmux window blocked.
+ */
+export function readComputerUseAllowOtherWmux(configPath: string = computerUseConfigPath()): boolean {
+  return readBooleanKey(configPath, 'allowOtherWmux') === true;
+}
+
+function readBooleanKey(configPath: string, key: 'askPerApp' | 'overlay' | 'allowOtherWmux'): boolean | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'), (k, value) =>
@@ -98,6 +107,8 @@ export interface ComputerUseSettingsPayload {
   askPerApp?: boolean;
   /** Agent cursor and window halo while an agent drives (default on). */
   overlay?: boolean;
+  /** Agents may drive other wmux instances; this one stays blocked (opt-in; default off). */
+  allowOtherWmux?: boolean;
   /**
    * The helper's OS grants, from its last hello or capabilities read. Absent
    * when the helper could not be asked (off, missing, unsupported).

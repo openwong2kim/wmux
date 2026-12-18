@@ -34,6 +34,7 @@ export interface ComputerUseSettingsPatch {
   enabled?: boolean;
   askPerApp?: boolean;
   overlay?: boolean;
+  allowOtherWmux?: boolean;
 }
 
 /**
@@ -53,7 +54,7 @@ export function writeComputerUseSettings(patch: ComputerUseSettingsPatch, config
   } catch {
     // missing or not JSON: start fresh
   }
-  for (const key of ['enabled', 'askPerApp', 'overlay'] as const) {
+  for (const key of ['enabled', 'askPerApp', 'overlay', 'allowOtherWmux'] as const) {
     if (typeof patch[key] === 'boolean') config[key] = patch[key];
   }
   const tmpPath = `${configPath}.tmp`;

@@ -464,7 +464,16 @@ a person was faster by hand, so the defaults moved:
   Blocked apps are always marked and blank.
 - **Hard blocklist in main, not only in the helper.** It covers:
   - password managers (by exe, bundle id and, for `openApp`, app name);
-  - wmux itself;
+  - wmux itself: this instance by pid and exe path, and every other wmux
+    by exe basename and bundle id. Opt-in `allowOtherWmux` in
+    `computer-use.json` (Settings › Computer use › Allow other wmux windows,
+    off by default) narrows this to the pids of the instance doing the
+    driving, so an agent can test another profile or a dev build. The exe
+    path check is skipped too, because another profile started from the same
+    install shares it. `openApp` still refuses a selector that names wmux
+    (name, bundle id, exe path), since it can resolve to this instance and
+    raise it; another instance is reached by `pid:N` or through
+    `listWindows`;
   - OS credential prompts: Credential UI / UAC consent on Windows,
     SecurityAgent and the login window on macOS.
 

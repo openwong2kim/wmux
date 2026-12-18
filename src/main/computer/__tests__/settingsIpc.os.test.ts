@@ -10,7 +10,7 @@ const APP = '/Applications/wmux.app/Contents/Resources/computer-use-macos/wmux C
 
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
-  file: { enabled: false, askPerApp: undefined as boolean | undefined, overlay: undefined as boolean | undefined },
+  file: { enabled: false, askPerApp: undefined as boolean | undefined, overlay: undefined as boolean | undefined, allowOtherWmux: undefined as boolean | undefined },
   writes: [] as unknown[],
   verify: vi.fn(async (_command: string) => undefined),
   execFile: vi.fn(),
@@ -38,6 +38,7 @@ vi.mock('../../../shared/computer/config', () => ({
   readComputerUseEnabled: () => h.file.enabled,
   readComputerUseAskPerApp: () => h.file.askPerApp === true,
   readComputerUseOverlay: () => h.file.overlay !== false,
+  readComputerUseAllowOtherWmux: () => h.file.allowOtherWmux === true,
 }));
 vi.mock('../settings', () => ({
   helperStatus: () => 'ready',
@@ -86,7 +87,7 @@ async function load(platform: NodeJS.Platform = 'darwin') {
 
 beforeEach(() => {
   h.handlers.clear();
-  h.file = { enabled: false, askPerApp: undefined, overlay: undefined };
+  h.file = { enabled: false, askPerApp: undefined, overlay: undefined, allowOtherWmux: undefined };
   h.writes = [];
   h.probes = [];
   h.probe.permissions = { accessibility: true, screenRecording: false };
@@ -109,6 +110,15 @@ describe('Settings › Computer use options', () => {
     expect(await set({ overlay: false })).toMatchObject({ askPerApp: true, overlay: false });
     expect(service.reconfigure).toHaveBeenCalledTimes(1);
     expect(h.writes).toEqual([{ askPerApp: true }, { overlay: false }]);
+  });
+
+  it('reads allowOtherWmux off by default, writes it as a patch, and pushes nothing to the helper', async () => {
+    const { get, set, service } = await load();
+    expect(await get()).toMatchObject({ allowOtherWmux: false });
+    expect(await set({ allowOtherWmux: true })).toMatchObject({ allowOtherWmux: true });
+    expect(service.reconfigure).not.toHaveBeenCalled();
+    expect(h.writes).toEqual([{ allowOtherWmux: true }]);
+    await expect(set({ allowOtherWmux: 1 })).rejects.toThrow(/allowOtherWmux must be a boolean/);
   });
 
   it('still takes the bare boolean switch, and refuses a malformed patch', async () => {

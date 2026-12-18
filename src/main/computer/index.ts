@@ -8,6 +8,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, shell } from 'electron';
 import { platformChoice } from '../../shared/platform';
 import { IPC, getWmuxHomeDir } from '../../shared/constants';
 import {
+  readComputerUseAllowOtherWmux,
   readComputerUseAskPerApp,
   readComputerUseEnabled,
   readComputerUseOverlay,
@@ -343,6 +344,7 @@ export function createComputerService(deps: { requestConsent: ConsentRequester }
     blockContext: () => ({
       selfPids: new Set(app.getAppMetrics().map((m) => m.pid).concat(process.pid)),
       selfExePath: process.execPath.toLowerCase(),
+      allowOtherWmux: readComputerUseAllowOtherWmux(),
     }),
     markers: agentMarkers(),
     ...(helperPath && { desktop: desktopDeps(helperPath) }),
@@ -399,7 +401,7 @@ function patchFrom(value: unknown): ComputerUseSettingsPatch {
   if (typeof value === 'boolean') return { enabled: value };
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('expected a settings patch');
   const patch: ComputerUseSettingsPatch = {};
-  for (const key of ['enabled', 'askPerApp', 'overlay'] as const) {
+  for (const key of ['enabled', 'askPerApp', 'overlay', 'allowOtherWmux'] as const) {
     const v = (value as Record<string, unknown>)[key];
     if (v === undefined) continue;
     if (typeof v !== 'boolean') throw new Error(`${key} must be a boolean`);
@@ -451,6 +453,7 @@ export function registerComputerUseIpc(
       stopKeyStatus: key.status(),
       askPerApp: readComputerUseAskPerApp(),
       overlay: readComputerUseOverlay(),
+      allowOtherWmux: readComputerUseAllowOtherWmux(),
       ...(permissions && { permissions }),
       ...(appPath && { helperAppPath: appPath }),
       ...(error && { error }),

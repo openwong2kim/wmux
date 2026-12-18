@@ -2527,6 +2527,8 @@ export const zh = {
   'settings.computerUseConsentDesc': '代理第一次想查看或操作某个应用时，wmux 会询问你；答复在 wmux 重启或按下停止键之前一直有效。关闭时，代理可以使用任何未被阻止的应用。',
   'settings.computerUseBlocked': '始终禁止',
   'settings.computerUseBlockedDesc': '密码管理器、wmux 本身，以及系统登录和管理员权限提示。',
+  'settings.computerUseOtherWmux': '允许其他 wmux 窗口',
+  'settings.computerUseOtherWmuxDesc': '代理可以操作另一个 wmux 实例（例如第二个配置文件或开发版本）来测试它。运行代理的 wmux 始终被阻止。关闭时，所有 wmux 窗口都被阻止。',
   'settings.computerUseRestartNote': '已经在运行的代理需要重启后才会应用此更改。',
   'settings.computerUseNoHelperNote': '此 wmux 版本尚未包含适用于此系统的辅助程序，因此无法开启电脑操控。它将在后续版本中提供。',
   'settings.computerUseUnsupportedNote': 'wmux 没有适用于此系统的辅助程序，因此无法开启电脑操控。',
