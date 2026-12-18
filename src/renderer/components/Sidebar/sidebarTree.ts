@@ -23,7 +23,7 @@ import type { FanoutOrigin } from '../../../shared/fanoutOrigin';
 import type { WorkTask } from '../../../shared/workTask';
 import type { TranslationKey } from '../../i18n/locales/en';
 import { ORPHAN_GROUP_KEY, closedPaneFoldKey, paneTaskFoldKey } from '../../utils/sidebarLayout';
-import { getWorkspaceLeafPanes, getWorkspacePtyIds, type WorkspacePaneOwner } from '../../../shared/paneUtils';
+import { getLeafPanes, getWorkspaceLeafPanes, getWorkspacePtyIds, type WorkspacePaneOwner } from '../../../shared/paneUtils';
 
 export interface SidebarTreeNode {
   id: string;
@@ -311,6 +311,7 @@ export interface TaskRestState {
   surfaceTurnOpenAt?: Record<string, number>;
   agentAliveByPtyId?: Record<string, boolean>;
   commandRunningByPtyId?: Record<string, boolean>;
+  surfaceAgent?: Record<string, { name?: string } | undefined>;
 }
 
 /** A row whose agent has positively ended its turn and has not started
@@ -327,26 +328,39 @@ function rowAtRest(state: TaskRestState, row: TaskPaneRow): boolean {
 }
 
 /**
- * A task is finished when every agent pane in it is `complete`
- * (paneRowsFinished), or when its WorkTask was closed (channel_mission_close,
- * a close from anywhere; never a detach) and nothing in it still works: at
- * least one agent row, every row at rest (rowAtRest), and no other pane
- * running a command (OSC 133). A worker idling at its prompt after its task
- * closed reads `waiting` or `idle`, never `complete`, so the first rule alone
- * never counted it. Still decided per pane, never from the workspace roll-up.
+ * Nothing in a task's workspace still works: at least one agent row, every row
+ * at rest (rowAtRest), no agent in a stashed pane's other tabs (the roster
+ * shows a stashed pane by one tab, so their status is unseen), and no other
+ * pane running a command (OSC 133). Says nothing about the task record.
  */
-export function taskFinished(state: TaskRestState, taskWorkspaceId: string, rows: readonly TaskPaneRow[]): boolean {
-  if (paneRowsFinished(rows)) return true;
-  const mission = state.missionByPaneGroup[taskWorkspaceId];
-  if (!mission || mission.status !== 'closed' || mission.detachedAt !== undefined) return false;
+export function taskWorkAtRest(state: TaskRestState, taskWorkspaceId: string, rows: readonly TaskPaneRow[]): boolean {
   if (rows.length === 0 || !rows.every((row) => rowAtRest(state, row))) return false;
   const ws = state.workspaces.find((w) => w.id === taskWorkspaceId);
   if (!ws?.rootPane) return true;
+  const rowPtys = new Set(rows.map((r) => r.ptyId));
+  const unseenAgent = (ws.stashedPanes ?? []).some((entry) => !!entry?.pane && getLeafPanes(entry.pane).some((leaf) => leaf.surfaces.some((s) =>
+    !!s.ptyId && !rowPtys.has(s.ptyId) && !!state.surfaceAgent?.[s.ptyId]?.name && state.agentAliveByPtyId?.[s.ptyId] !== false)));
+  if (unseenAgent) return false;
   // The task's own agents are the commands their shells run; ending them is
   // what the close is for. Anything else running is work of its own.
   const agents = new Set(rows.filter((r) => r.ptyId && state.agentAliveByPtyId?.[r.ptyId] !== false).map((r) => r.ptyId));
   const ptyIds = getWorkspacePtyIds({ rootPane: ws.rootPane, stashedPanes: ws.stashedPanes });
   return !ptyIds.some((ptyId) => !agents.has(ptyId) && state.commandRunningByPtyId?.[ptyId] === true);
+}
+
+/**
+ * A task is finished when every agent pane in it is `complete`
+ * (paneRowsFinished), or when its WorkTask was closed (channel_mission_close,
+ * a close from anywhere; never a detach) and its work is at rest
+ * (taskWorkAtRest). A worker idling at its prompt after its task closed reads
+ * `waiting` or `idle`, never `complete`, so the first rule alone never counted
+ * it. Still decided per pane, never from the workspace roll-up.
+ */
+export function taskFinished(state: TaskRestState, taskWorkspaceId: string, rows: readonly TaskPaneRow[]): boolean {
+  if (paneRowsFinished(rows)) return true;
+  const mission = state.missionByPaneGroup[taskWorkspaceId];
+  if (!mission || mission.status !== 'closed' || mission.detachedAt !== undefined) return false;
+  return taskWorkAtRest(state, taskWorkspaceId, rows);
 }
 
 export type CloseSkipReason = 'gone' | 'no-record' | 'detached' | 'moved' | 'not-finished';

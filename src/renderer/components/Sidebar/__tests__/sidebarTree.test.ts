@@ -243,6 +243,19 @@ describe('revalidateTaskForClose', () => {
     const withShell = (running: boolean) => ({ workspaces: [{ id: 'owner' }, twoPtys], missionByPaneGroup: { t: closed }, commandRunningByPtyId: { 'pty-t': true, 'pty-sh': running } });
     expect(revalidateTaskForClose(withShell(false), 't', 'owner', rows('waiting'))).toMatchObject({ ok: true });
     expect(revalidateTaskForClose(withShell(true), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'not-finished' });
+    // A stashed pane shows in the roster by one tab: an agent in its other tab is unseen.
+    const stashed = {
+      id: 't',
+      rootPane: { id: 'p', type: 'leaf', surfaces: [], activeSurfaceId: '' } as unknown as Pane,
+      stashedPanes: [{ pane: { id: 'sp', type: 'leaf', surfaces: [{ id: 's1', ptyId: 'pty-t' }, { id: 's2', ptyId: 'pty-2' }], activeSurfaceId: 's1' } as unknown as Pane }],
+    };
+    const withStash = (alive: boolean) => ({
+      workspaces: [{ id: 'owner' }, stashed], missionByPaneGroup: { t: closed },
+      surfaceAgent: { 'pty-t': { name: 'Claude Code' }, 'pty-2': { name: 'Codex' } },
+      agentAliveByPtyId: { 'pty-2': alive },
+    });
+    expect(revalidateTaskForClose(withStash(true), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(withStash(false), 't', 'owner', rows('waiting'))).toMatchObject({ ok: true });
     // An open task keeps the old rule: only `complete` counts.
     expect(revalidateTaskForClose(state(mission('owner')), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'not-finished' });
   });
