@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { markLedgerEnded, markPrChecks, normalizeRequest } from '../fanout.handler';
+import { PR_GRADE_PENDING_STALE_MS } from '../../../../shared/botTask';
 
 function baseRaw(overrides?: Record<string, unknown>) {
   return {
@@ -91,9 +92,18 @@ describe('markPrChecks — FANOUT_LINEAGE tells Fleet a ready task still waits o
         if (id === 'ws-throw') throw new Error('ledger down');
         return rows[id] as never;
       },
+      { now: 60_000 },
     );
     expect(out['ws-red'].prChecks).toEqual({ grade: 'red', url: PR(2), prNumber: 2, headSha: HEAD, failing: ['lint'] });
     expect(out['ws-run'].prChecks).toEqual({ grade: 'pending', url: PR(3), prNumber: 3, headSha: HEAD });
     expect(Object.keys(out).filter((id) => out[id].prChecks)).toEqual(['ws-red', 'ws-run']);
+  });
+
+  it('a pending grade no watch followed to the end adds nothing, nor does anything while pull request status is off', () => {
+    const row = { status: 'review_requested', prGrades: { [PR(3)]: { ...g('pending', 3), at: 0 } } } as never;
+    const entry = () => ({ owner: 'ws-owner', at: 1 });
+    expect(markPrChecks({ a: entry() }, () => row, { now: 60_000 }).a.prChecks?.grade).toBe('pending');
+    expect(markPrChecks({ a: entry() }, () => row, { now: PR_GRADE_PENDING_STALE_MS + 1 }).a.prChecks).toBeUndefined();
+    expect(markPrChecks({ a: entry() }, () => row, { now: 60_000, enabled: false }).a.prChecks).toBeUndefined();
   });
 });
