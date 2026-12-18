@@ -222,6 +222,39 @@ describe('workTaskSlice', () => {
       expect(store.getState().getMissionForPaneGroup('child-keep')?.id).toBe('wtask-keep');
       expect(store.getState().getMissionForPaneGroup('child-parent-7')?.id).toBe('wtask-parent-7');
     });
+
+    // The ledger lives in main; the mission pass (the 15 s poll included)
+    // re-reads which task workspaces' ledger rows ended, for the sidebar's
+    // finished rule. A failed read keeps the last answer.
+    it('records the task workspaces whose ledger row ended, with every pass', async () => {
+      store.setState({ workspaces: [{ id: 'child-a' }, { id: 'child-b' }] } as never);
+      const lineage = vi.fn().mockResolvedValue({
+        'child-a': { owner: 'parent-1', at: 1, ledgerEnded: true },
+        'child-b': { owner: 'parent-1', at: 1 },
+      });
+      const list = vi.fn().mockResolvedValue({ ok: true, result: { ok: true, results: [] } });
+      (globalThis as { window?: unknown }).window = { __wmuxMissionRpc: { list }, electronAPI: { fanout: { lineage } } };
+      await store.getState().refreshMissionsForOwners(['parent-1']);
+      expect(lineage).toHaveBeenCalledWith(['child-a', 'child-b']);
+      expect(store.getState().taskLedgerEnded).toEqual({ 'child-a': true });
+      lineage.mockRejectedValueOnce(new Error('main not ready'));
+      await store.getState().refreshMissionsForOwners(['parent-1']);
+      expect(store.getState().taskLedgerEnded).toEqual({ 'child-a': true });
+      lineage.mockResolvedValueOnce({ 'child-a': { owner: 'parent-1', at: 1 } });
+      await store.getState().refreshMissionsForOwners(['parent-1']);
+      expect(store.getState().taskLedgerEnded).toEqual({});
+    });
+
+    it('asks in chunks the lineage handler answers whole (512 ids), one map from all of them', async () => {
+      const ids = Array.from({ length: 513 }, (_, i) => `child-${i}`);
+      store.setState({ workspaces: ids.map((id) => ({ id })) } as never);
+      const lineage = vi.fn(async (asked: string[]) =>
+        Object.fromEntries(asked.filter((id) => id === 'child-0' || id === 'child-512').map((id) => [id, { owner: 'o', at: 1, ledgerEnded: true }])));
+      (globalThis as { window?: unknown }).window = { electronAPI: { fanout: { lineage } } };
+      await store.getState().refreshTaskLedgerEnded();
+      expect(lineage.mock.calls.map((c) => c[0].length)).toEqual([512, 1]);
+      expect(store.getState().taskLedgerEnded).toEqual({ 'child-0': true, 'child-512': true });
+    });
   });
 });
 

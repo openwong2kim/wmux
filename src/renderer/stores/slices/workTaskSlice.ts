@@ -50,6 +50,9 @@ function applyMissionListReply(get: () => StoreState, parentWorkspaceId: string,
   get().setMissions(parentWorkspaceId, rawTasks as WorkTask[]);
 }
 
+/** FANOUT_LINEAGE answers at most this many ids per call (fanout.handler.ts). */
+const LINEAGE_IDS_PER_CALL = 512;
+
 /**
  * 모든 부모별 캐시를 훑어 `paneGroupId → WorkTask` 역인덱스를 재구성한다. 태스크
  * 총량은 워크스페이스당 open 캡(256)·fan-out 캡(8)으로 바운드되므로 전량 재구성이
@@ -151,6 +154,18 @@ export interface WorkTaskSlice {
    * the caller. Only live workspaces are asked for and kept.
    */
   fanoutLineage: Record<string, string>;
+  /**
+   * Task workspace id → true when its task's ledger row ended (completed,
+   * failed or cancelled), from FANOUT_LINEAGE's `ledgerEnded`. The ledger
+   * lives in main; a task it ended may keep an OPEN WorkTask record, and the
+   * sidebar's finished rule (sidebarTree.ts taskFinished) reads this to count
+   * it. Refreshed with every mission pass.
+   */
+  taskLedgerEnded: Record<string, true>;
+  /** Re-read `taskLedgerEnded` for the open workspaces. Every mission pass
+   *  runs it, and the sidebar's bulk close runs it once more right before it
+   *  re-checks each task. A failed read keeps the last answer. */
+  refreshTaskLedgerEnded: () => Promise<void>;
   /** #1481 — the first lineage + missions refresh has finished. Until then the
    *  sidebar cannot tell an orphaned task from one whose records are loading. */
   fanoutRefreshSettled: boolean;
@@ -215,6 +230,7 @@ export const createWorkTaskSlice: StateCreator<
   fanoutSpawnOwner: {},
   fanoutOrigin: {},
   fanoutLineage: {},
+  taskLedgerEnded: {},
   fanoutRefreshSettled: false,
 
   markFanoutRefreshSettled: () =>
@@ -229,6 +245,7 @@ export const createWorkTaskSlice: StateCreator<
       delete state.fanoutLineage[workspaceId];
       delete state.fanoutProvenance[workspaceId];
       delete state.fanoutOrigin[workspaceId];
+      delete state.taskLedgerEnded[workspaceId];
     }),
 
   noteFanoutSpawn: (workspaceId, ownerWorkspaceId, origin) =>
@@ -372,6 +389,34 @@ export const createWorkTaskSlice: StateCreator<
       parentWorkspaceIds,
     );
     for (const [owner, reply] of replies) applyMissionListReply(get, owner, reply);
+    await get().refreshTaskLedgerEnded();
+  },
+
+  refreshTaskLedgerEnded: async () => {
+    const lineage = (window as unknown as {
+      electronAPI?: { fanout?: { lineage?: (ids: string[]) => Promise<unknown> } };
+    }).electronAPI?.fanout?.lineage;
+    if (!lineage) return;
+    const ids = get().workspaces.map((w) => w.id);
+    const ended: Record<string, true> = {};
+    for (let i = 0; i < ids.length; i += LINEAGE_IDS_PER_CALL) {
+      let raw: unknown;
+      try {
+        raw = await lineage(ids.slice(i, i + LINEAGE_IDS_PER_CALL));
+      } catch {
+        return; // main not ready — the next pass retries
+      }
+      if (!raw || typeof raw !== 'object') return;
+      for (const [id, entry] of Object.entries(raw as Record<string, { ledgerEnded?: unknown }>)) {
+        if (entry?.ledgerEnded === true) ended[id] = true;
+      }
+    }
+    set((state: StoreState) => {
+      const prev = Object.keys(state.taskLedgerEnded);
+      const next = Object.keys(ended);
+      if (prev.length === next.length && next.every((id) => state.taskLedgerEnded[id])) return;
+      state.taskLedgerEnded = ended;
+    });
   },
 
   getMissionForPaneGroup: (paneGroupId) => {

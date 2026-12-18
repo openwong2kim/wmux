@@ -1,6 +1,6 @@
 // #1481 — fan-out nesting, rollup, default expansion and "finished".
 import { describe, expect, it, vi } from 'vitest';
-import { buildSidebarTree, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, splitTasksByPane, taskRollup, withTimeout, ORPHAN_GROUP_KEY } from '../sidebarTree';
+import { buildSidebarTree, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, splitTasksByPane, taskFinished, taskRollup, withTimeout, ORPHAN_GROUP_KEY } from '../sidebarTree';
 import type { FanoutOrigin } from '../../../../shared/fanoutOrigin';
 import type { WorkTask } from '../../../../shared/workTask';
 import type { TaskLink } from '../../../utils/fanoutProvenance';
@@ -258,6 +258,19 @@ describe('revalidateTaskForClose', () => {
     expect(revalidateTaskForClose(withStash(false), 't', 'owner', rows('waiting'))).toMatchObject({ ok: true });
     // An open task keeps the old rule: only `complete` counts.
     expect(revalidateTaskForClose(state(mission('owner')), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'not-finished' });
+  });
+  // A task whose ledger row ended (stopped, cancelled, failed, completed)
+  // keeps an OPEN record; it counts like a closed one, never with live work
+  // and never once detached (a detach also ends the ledger row).
+  it('passes an open task whose ledger row ended once its agents are at rest', () => {
+    const rows = (status: AgentStatus) => () => [{ status, ptyId: 'pty-t' }];
+    const ended = (m: WorkTask) => ({ ...state(m), taskLedgerEnded: { t: true as const } });
+    expect(revalidateTaskForClose(ended(mission('owner')), 't', 'owner', rows('waiting'))).toMatchObject({ ok: true });
+    expect(revalidateTaskForClose(ended(mission('owner')), 't', 'owner', running)).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(ended(mission('owner')), 't', 'owner', rows('awaiting_input'))).toEqual({ ok: false, reason: 'not-finished' });
+    expect(revalidateTaskForClose(ended(mission('owner', { status: 'closed', detachedAt: 1 })), 't', 'owner', rows('waiting'))).toEqual({ ok: false, reason: 'detached' });
+    expect(taskFinished(ended(mission('owner', { status: 'closed', detachedAt: 1 })), 't', rows('waiting')())).toBe(false);
+    expect(taskFinished({ ...state(undefined), taskLedgerEnded: { t: true } }, 't', rows('waiting')())).toBe(false);
   });
   it('treats the closed-owner group as "owner not open"', () => {
     expect(revalidateTaskForClose(state(mission('closed-ws')), 't', ORPHAN_GROUP_KEY, done)).toMatchObject({ ok: true });

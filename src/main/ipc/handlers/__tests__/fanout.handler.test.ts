@@ -5,7 +5,7 @@
 // 프롬프트가 오배달됐다. 페어링 후 필터링으로 고쳤으므로 그 회귀를 여기서 고정한다.
 
 import { describe, it, expect } from 'vitest';
-import { normalizeRequest } from '../fanout.handler';
+import { markLedgerEnded, normalizeRequest } from '../fanout.handler';
 
 function baseRaw(overrides?: Record<string, unknown>) {
   return {
@@ -52,5 +52,22 @@ describe('normalizeRequest — titles/taskPrompts 인덱스 정렬 (§7 리뷰)'
   it('repoPath 없으면 거부', () => {
     const res = normalizeRequest({ titles: ['A'] });
     expect('error' in res).toBe(true);
+  });
+});
+
+describe('markLedgerEnded — FANOUT_LINEAGE tells the sidebar which tasks the ledger ended', () => {
+  it('flags only answered entries whose ledger row ended; a failed read flags none', () => {
+    const status: Record<string, string> = { 'ws-stop': 'cancelled', 'ws-fail': 'failed', 'ws-done': 'completed', 'ws-run': 'working', 'ws-rev': 'review_requested', 'ws-gone': 'cancelled' };
+    const entry = () => ({ owner: 'ws-owner', at: 1 });
+    const out = markLedgerEnded(
+      { 'ws-stop': entry(), 'ws-fail': entry(), 'ws-done': entry(), 'ws-run': entry(), 'ws-rev': entry(), 'ws-none': entry(), 'ws-throw': entry() },
+      (id) => {
+        if (id === 'ws-throw') throw new Error('ledger down');
+        return (status[id] ?? null) as never;
+      },
+    );
+    expect(Object.keys(out).filter((id) => out[id].ledgerEnded)).toEqual(['ws-stop', 'ws-fail', 'ws-done']);
+    // Never invents an entry from a ledger row: nesting reads these entries.
+    expect(out['ws-gone']).toBeUndefined();
   });
 });

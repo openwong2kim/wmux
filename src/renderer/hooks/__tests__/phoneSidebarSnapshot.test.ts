@@ -190,6 +190,25 @@ describe('buildPhoneSidebarSnapshot — workspace rows', () => {
     }
   });
 
+  // The desktop's finished rule (taskFinished): an open task whose ledger row
+  // ended counts once its agent rests, never while a turn runs.
+  it('counts an open task whose ledger row ended as finished, as the desktop does', () => {
+    const owner = workspace('owner', [leaf('po', [surface('so', 'pty-o')])]);
+    const resting = workspace('t1', [leaf('p1', [surface('s1', 'pty-1')])]);
+    const busy = workspace('t2', [leaf('p2', [surface('s2', 'pty-2')])]);
+    const s = state({
+      workspaces: [owner, resting, busy],
+      missions: { t1: mission('task-1', 'owner'), t2: mission('task-2', 'owner') },
+      status: { 'pty-1': 'waiting', 'pty-2': 'running' },
+    });
+    const finished = (st: StoreState) => new Map(buildPhoneSidebarSnapshot(st).workspaces.map((w) => [w.id, w.task?.state?.finished]));
+    const open = finished(s);
+    expect([open.get('t1'), open.get('t2')]).toEqual([false, false]);
+    const ended = finished({ ...s, taskLedgerEnded: { t1: true, t2: true } } as StoreState);
+    expect(ended.get('t1')).toBe(true);
+    expect(ended.get('t2')).toBe(false);
+  });
+
   it('draws a task whose owner is itself a nested task top-level (depth 1 only)', () => {
     const grand = workspace('grand', [leaf('pg', [surface('sg', 'pty-g')])]);
     const mid = workspace('mid', [leaf('pm', [surface('sm', 'pty-m')])]);

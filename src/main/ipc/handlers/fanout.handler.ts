@@ -31,6 +31,10 @@ function asOrchRole(raw: unknown): string {
 import type { FanOutRequest, FanOutResult, FanOutService } from '../../worktask/FanOutService';
 import { fanoutDepthVerdict, getFanOutGuards, launchedAuditTask, promptDigest, type FanOutGuards } from '../../worktask/fanoutGuards';
 import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { isOpenLedgerStatus } from '../../../daemon/ledger/TaskLedger';
+import type { LedgerStatus } from '../../../shared/ledger';
+import type { FanoutLineageEntry } from '../../../shared/fanoutOrigin';
 import {
   loadFanoutDepth,
   loadFanoutHourlyTaskCap,
@@ -115,6 +119,26 @@ export function clearTaskSupervisorForClosedWorkspace(
   return true;
 }
 
+/** Flag the lineage entries whose task's ledger row ended (completed,
+ *  failed, cancelled): the sidebar counts such a task as finished once its
+ *  work is at rest, though its WorkTask record may still be open. Only
+ *  entries the lineage already answers are flagged; a failed read flags none. */
+export function markLedgerEnded(
+  entries: Record<string, FanoutLineageEntry>,
+  statusOf: (taskWorkspaceId: string) => LedgerStatus | null,
+): Record<string, FanoutLineageEntry> {
+  for (const [id, entry] of Object.entries(entries)) {
+    let status: LedgerStatus | null = null;
+    try {
+      status = statusOf(id);
+    } catch {
+      status = null;
+    }
+    if (status && !isOpenLedgerStatus(status)) entry.ledgerEnded = true;
+  }
+  return entries;
+}
+
 export function registerFanOutHandler(service: FanOutService, getWindow?: () => BrowserWindow | null): () => void {
   // The Fleet Approvals tab's "recent unattended fan-outs" list.
   ipcMain.removeHandler(IPC.FANOUT_AUDIT_RECENT);
@@ -133,7 +157,7 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     wrapHandler(IPC.FANOUT_LINEAGE, async (_event: Electron.IpcMainInvokeEvent, ids: unknown) => {
       if (!Array.isArray(ids)) return {};
       const wanted = ids.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(0, 512);
-      return getFanOutGuards().lineageFor(wanted);
+      return markLedgerEnded(getFanOutGuards().lineageFor(wanted), (id) => getTaskLedger().findByTaskWorkspace(id)?.status ?? null);
     }),
   );
 

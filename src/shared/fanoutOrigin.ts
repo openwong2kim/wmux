@@ -47,12 +47,15 @@ export interface FanoutOrigin {
 
 /** One task workspace's durable stamp as FANOUT_LINEAGE answers it. `botId`
  *  names the bot whose worker it is (the bot origin, from the stamp or, when
- *  the stamp lacks it, from the task ledger's dispatch record). */
+ *  the stamp lacks it, from the task ledger's dispatch record). `ledgerEnded`:
+ *  the task's ledger row ended (completed, failed or cancelled), even while
+ *  its WorkTask record stays open. */
 export interface FanoutLineageEntry {
   owner: string;
   at: number;
   origin?: FanoutOrigin;
   botId?: string;
+  ledgerEnded?: true;
 }
 
 const ID_MAX = 128;

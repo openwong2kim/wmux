@@ -110,8 +110,8 @@ interface TaskGroupMenuProps {
 }
 
 /** Whether closing task `id` now would end work. An open task keeps
- *  workspaceBusy's rule; a closed one whose agents are not all `complete` is
- *  judged by taskFinished. After a Close and keep folder (`afterClose`) the
+ *  workspaceBusy's rule; an ended one (closed, or its ledger row ended) whose
+ *  agents are not all `complete` is judged by taskFinished. After a Close and keep folder (`afterClose`) the
  *  record is closed and detached by that close itself: only the work counts. */
 function taskWorkBusy(id: string, afterClose: boolean): boolean {
   const st = useStore.getState();
@@ -182,6 +182,9 @@ function TaskGroupMenu({ ownerKey, finishedIds, nameOf, toReview = 0, groupName,
     const keptFolders: string[] = [];
     let closed = 0;
     try {
+      // The ledger flags come from a 15 s poll: re-read them first, so a task
+      // whose ledger row went back to working since is not closed as ended.
+      await useStore.getState().refreshTaskLedgerEnded?.();
       for (const id of ids) {
         // Moa's HQ and the last workspace are never closed: refused (with the
         // reason) before the task close can remove a worktree or dispose a session.
