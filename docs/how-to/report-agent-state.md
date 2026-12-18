@@ -28,8 +28,9 @@ wmux agent report --state idle
 | `--title`, `--msg` | Short text, with the same limits as OSC 7501. |
 | `--json` | Print the result as JSON. |
 
-Each flag takes `--flag value` or `--flag=value`. Any other flag or argument
-is an error. There is no pane argument: wmux finds the pane from the process
+Each flag but `--json` takes a value, as `--flag value` or `--flag=value`;
+`--json` stands alone. Write a value that starts with `-`, such as a message,
+as `--msg=-x`. Any other flag or argument is an error. There is no pane argument: wmux finds the pane from the process
 that runs the command.
 
 The states mean the same as in [OSC 7501](custom-agents.md#its-status-in-the-sidebar),
@@ -44,8 +45,8 @@ and a report feeds the same sidebar, Fleet and notifications. There is no
 | `1` | Refused. The reason is printed; see the table below. Also a usage error. |
 | `3` | This wmux does not support agent report: the app, or its background service, is older. |
 
-To check for support before reporting, look for `agent.report` in
-`wmux capabilities`.
+`wmux capabilities` lists `agent.report` when the app supports it. It does not
+check the background service, so handle exit code 3 on every report as well.
 
 ## What is accepted
 
@@ -71,7 +72,7 @@ and OSC 7501.
 | --- | --- | --- |
 | `invalid-report` | A field is missing, unknown or out of range. | Fix the flags. |
 | `no-session` | The process does not run in a wmux pane. | Run it from inside the pane. |
-| `unverified-caller` | wmux could not confirm which process sent the report. | Run the command directly, not through another client. |
+| `unverified-caller` | wmux could not confirm which process sent the report: the call came through another client, or the process's pid is not the one the host sees (another pid namespace). | Run the command directly, on the host's pid namespace. |
 | `not-tracked-yet` | wmux has not found a custom agent in the pane yet. | Retry with backoff, about 1 s apart, for up to 30 s. A report that is refused is never applied later. In a pane with no custom agent this never clears. |
 | `registry-agent` | The pane runs a built-in agent. | Use that agent's hooks or OSC 7501. |
 | `not-ancestor` | The process is not the custom agent's process and does not run under it. | Report from the agent or a process it started. |
@@ -83,10 +84,12 @@ and OSC 7501.
 ## Ordering
 
 Reports from separate processes can arrive out of order. `--seq` keeps only
-the newest one from a reporter:
+the newest one. The pane has one last value, shared by every process that
+reports for it, so processes that send `--seq` in one pane use one sequence:
 
-- Send epoch milliseconds (`date +%s000`, `Date.now()`), so a reporter that
-  restarts is above its earlier values.
+- Send a number that goes up with every report, including across restarts:
+  for example epoch milliseconds, plus 1 when two reports would get the same
+  value. Two reports with the same value are not both applied.
 - After the first report with a `--seq`, a report is applied only when its
   `--seq` is higher than the last one applied. A lower or equal one is
   `stale-seq`.
@@ -121,13 +124,13 @@ exits.
 
 ## Not supported
 
-These are refused as `not-ancestor`:
+These are refused:
 
 - A process in another Linux pid namespace, such as a container or
-  `unshare`, whose pid does not match the host's.
-- A process that was moved out from under the agent: reparented to init or a
+  `unshare`, whose pid does not match the host's: `unverified-caller`.
+- As `not-ancestor`: a process that was moved out from under the agent: reparented to init or a
   subreaper, or detached (`setsid` with a double fork).
-- An agent on another machine reached over ssh.
+- As `not-ancestor`: an agent on another machine reached over ssh.
 
 ## See also
 

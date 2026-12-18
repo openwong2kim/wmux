@@ -47,6 +47,13 @@ describe('parseAgentReportArgs', () => {
     });
   });
 
+  it('takes a text value that starts with dashes', () => {
+    expect(parseAgentReportArgs(['--state', 'idle', '--msg', '--waiting', '--title', '-x'])).toEqual({
+      ok: true,
+      report: { state: 'idle', title: '-x', msg: '--waiting' },
+    });
+  });
+
   it.each([
     [['--state', 'idle', '--pane', 'daemon-b'], 'unknown flag "--pane"'],
     [['--state', 'idle', '--to=daemon-b'], 'unknown flag "--to"'],

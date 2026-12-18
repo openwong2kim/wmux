@@ -50,7 +50,9 @@ export function parseAgentReportArgs(args: readonly string[]): ParsedReport {
       value = args[i + 1];
       i++;
     }
-    if (value === undefined || (eq === -1 && value.startsWith('--'))) return { ok: false, error: `--${name} requires a value` };
+    // Free text (--title, --msg) takes the next argument as it is, dashes included.
+    const text = name === 'title' || name === 'msg';
+    if (value === undefined || (eq === -1 && !text && value.startsWith('--'))) return { ok: false, error: `--${name} requires a value` };
     if (values.has(name as ReportFlag)) return { ok: false, error: `--${name} given twice` };
     values.set(name as ReportFlag, value);
   }
