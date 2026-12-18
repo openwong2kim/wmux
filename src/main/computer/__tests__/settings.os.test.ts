@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { computerUseConfigPath, readComputerUseAskPerApp, readComputerUseEnabled, readComputerUseOverlay } from '../../../shared/computer/config';
+import { computerUseConfigPath, readComputerUseAllowOtherWmux, readComputerUseAskPerApp, readComputerUseEnabled, readComputerUseOverlay } from '../../../shared/computer/config';
 import { getConfigPath } from '../../../daemon/config';
 import { helperStatus, writeComputerUseEnabled, writeComputerUseSettings } from '../settings';
 
@@ -43,6 +43,16 @@ describe('computer use settings', () => {
     expect(readComputerUseAskPerApp(file)).toBe(true);
     expect(readComputerUseOverlay(file)).toBe(false);
     expect(readComputerUseEnabled(file)).toBe(true);
+  });
+
+  it('reads allowOtherWmux off unless the file says a literal true, and writes it alone', () => {
+    expect(readComputerUseAllowOtherWmux(tempConfig())).toBe(false);
+    expect(readComputerUseAllowOtherWmux(tempConfig('{ nope'))).toBe(false);
+    expect(readComputerUseAllowOtherWmux(tempConfig('{"allowOtherWmux":"true"}'))).toBe(false);
+    const file = tempConfig(JSON.stringify({ enabled: true, askPerApp: true }));
+    writeComputerUseSettings({ allowOtherWmux: true }, file);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ enabled: true, askPerApp: true, allowOtherWmux: true });
+    expect(readComputerUseAllowOtherWmux(file)).toBe(true);
   });
 
   it('creates a missing file and replaces an unreadable one', () => {

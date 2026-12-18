@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ComputerError } from '../../../shared/computer/errors';
+import type { BlockContext } from '../../../shared/computer/blocklist';
 import { SNAPSHOT_TTL_MS, type ActionResult, type AppInfo, type AppState, type HelperMethod, type WindowInfo } from '../../../shared/computer/protocol';
 import { ApprovalQueue } from '../../mcp/ApprovalQueue';
 import type { PluginTrustStore } from '../../mcp/PluginTrustStore';
@@ -711,6 +712,7 @@ describe('openApp', () => {
     askPerApp?: boolean;
     running?: boolean;
     bundleIds?: Record<string, string | null>;
+    blockContext?: BlockContext;
   } = {}) {
     const calls: Array<{ method: HelperMethod; params: unknown }> = [];
     const opened = opts.opens ?? textEdit;
@@ -739,7 +741,7 @@ describe('openApp', () => {
       createHelper: () => helper,
       requestConsent: consent,
       stopKey: fakeStopKey(),
-      blockContext: () => ({}),
+      blockContext: () => opts.blockContext ?? {},
       platform: 'darwin',
     });
     return { service, calls, consent };
@@ -813,6 +815,24 @@ describe('openApp', () => {
     const cold = openAppService({ askPerApp: true });
     await cold.service.openApp(AGENT_A, { app: 'TextEdit' });
     expect(cold.consent).toHaveBeenCalledTimes(1);
+  });
+
+  it('never opens another wmux, even with allowOtherWmux, and checks that before the launch', async () => {
+    // Every wmux shares one bundle id, so macOS could raise this instance instead.
+    const sibling: AppInfo = { id: 'com.electron.wmux', name: 'wmux', pid: 40, path: '/Applications/wmux.app', bundleId: 'com.electron.wmux' };
+    const blockContext: BlockContext = { selfPids: new Set([1]), allowOtherWmux: true };
+    for (const askPerApp of [false, true]) {
+      const { service, calls, consent } = openAppService({ opens: sibling, running: true, askPerApp, blockContext });
+      expect(await codeOf(service.openApp(AGENT_A, { app: 'pid:40' })), `askPerApp ${askPerApp}`).toBe('app_blocked');
+      expect(calls.map((c) => c.method)).toEqual(['capabilities', 'resolveTarget']);
+      expect(consent).not.toHaveBeenCalled();
+    }
+    // Launched by a selector that named something else: still refused afterwards.
+    const late = openAppService({ opens: sibling, blockContext });
+    expect(await codeOf(late.service.openApp(AGENT_A, { app: 'Other' }))).toBe('app_blocked');
+    // Any other app opens as before.
+    const other = openAppService({ blockContext });
+    expect((await other.service.openApp(AGENT_A, { app: 'TextEdit' })).app.id).toBe('com.apple.TextEdit');
   });
 
   it('is refused on computer.act-style control calls that carry a snapshot', async () => {

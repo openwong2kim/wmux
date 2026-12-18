@@ -1769,6 +1769,8 @@ export const ko = {
   'settings.computerUseConsentDesc': '에이전트가 어떤 앱을 처음 보거나 조작하려 할 때 wmux가 묻습니다. 답은 wmux를 다시 시작하거나 정지 키를 누를 때까지 유지됩니다. 끄면 차단되지 않은 앱은 모두 쓸 수 있습니다.',
   'settings.computerUseBlocked': '항상 차단',
   'settings.computerUseBlockedDesc': '비밀번호 관리자, wmux 자신, 시스템 로그인·관리자 권한 창.',
+  'settings.computerUseOtherWmux': '다른 wmux 창 허용',
+  'settings.computerUseOtherWmuxDesc': '에이전트가 두 번째 프로필이나 개발 빌드 같은 다른 wmux 인스턴스를 조작해 테스트할 수 있습니다. 에이전트를 실행 중인 wmux는 항상 차단됩니다. 끄면 모든 wmux 창이 차단됩니다.',
   'settings.computerUseRestartNote': '이미 실행 중인 에이전트는 다시 시작해야 변경 사항이 적용됩니다.',
   'settings.computerUseNoHelperNote': '이 wmux 빌드에는 아직 이 OS용 헬퍼가 없어 컴퓨터 사용을 켤 수 없습니다. 이후 릴리스에서 제공됩니다.',
   'settings.computerUseUnsupportedNote': '이 OS용 헬퍼가 없어 컴퓨터 사용을 켤 수 없습니다.',

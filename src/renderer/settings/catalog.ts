@@ -248,6 +248,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'computerusestop', tab: 'computer-use', labelKey: 'settings.computerUseStopKey', descKey: 'settings.computerUseStopKeyDesc', synonyms: 'computer use stop abort kill emergency hotkey 정지 중단' },
   { id: 'computeruseask', tab: 'computer-use', labelKey: 'settings.computerUseConsent', descKey: 'settings.computerUseConsentDesc', synonyms: 'computer use consent ask each app prompt permission 앱마다 묻기 동의' },
   { id: 'computeruseoverlay', tab: 'computer-use', labelKey: 'settings.computerUseOverlay', descKey: 'settings.computerUseOverlayDesc', synonyms: 'computer use agent cursor halo overlay highlight 테두리' },
+  { id: 'computeruseotherwmux', tab: 'computer-use', labelKey: 'settings.computerUseOtherWmux', descKey: 'settings.computerUseOtherWmuxDesc', synonyms: 'computer use other wmux instance profile dev build self control test 다른 wmux 자기 제어 프로필' },
   { id: 'siteguides', tab: 'browser', labelKey: 'settings.siteGuides', descKey: 'settings.siteGuidesDesc', synonyms: 'browser site guides notes chrome agent' },
 
   { id: 'paireddevices', tab: 'remote', labelKey: 'web.devicesTitle', descKey: 'web.devicesSubtitle', synonyms: 'phone mobile device paired revoke remote web 휴대폰 기기' },

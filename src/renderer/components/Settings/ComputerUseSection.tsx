@@ -15,7 +15,7 @@ export function formatStopKey(accelerator: string, mac: boolean): string {
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
 type PermissionOp = 'request' | 'reset' | 'reveal';
-type OptionKey = 'askPerApp' | 'overlay';
+type OptionKey = 'askPerApp' | 'overlay' | 'allowOtherWmux';
 
 // ─── Computer use tab — whether agents may see and drive other desktop apps ───
 // The settings live in ~/.wmux/computer-use.json (main owns the write), because
@@ -205,6 +205,14 @@ export function TabComputerUse() {
       )}
       <SettingsSection title={t('settings.computerUseSafety')}>
         <SettingRow label={t('settings.computerUseBlocked')} description={t('settings.computerUseBlockedDesc')} />
+        <SettingRow id="computeruseotherwmux" label={t('settings.computerUseOtherWmux')} description={t('settings.computerUseOtherWmuxDesc')}>
+          <Switch
+            checked={state?.allowOtherWmux ?? false}
+            onCheckedChange={(next) => save({ allowOtherWmux: next })}
+            aria-label={t('settings.computerUseOtherWmux')}
+            disabled={!state}
+          />
+        </SettingRow>
       </SettingsSection>
       <SettingNote>{t('settings.computerUseRestartNote')}</SettingNote>
     </div>

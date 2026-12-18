@@ -2327,6 +2327,8 @@ export const pl = {
   'settings.computerUseConsentDesc': 'Gdy agent po raz pierwszy chce zobaczyć lub obsłużyć aplikację, wmux pyta Ciebie; odpowiedź obowiązuje do ponownego uruchomienia wmux lub naciśnięcia klawisza zatrzymania. Wyłączone: agenci mogą używać każdej niezablokowanej aplikacji.',
   'settings.computerUseBlocked': 'Nigdy niedozwolone',
   'settings.computerUseBlockedDesc': 'Menedżery haseł, sam wmux oraz systemowe okna logowania i uprawnień administratora.',
+  'settings.computerUseOtherWmux': 'Zezwalaj na inne okna wmux',
+  'settings.computerUseOtherWmuxDesc': 'Agenci mogą obsługiwać inną instancję wmux, na przykład drugi profil lub wersję deweloperską, aby ją testować. wmux, w którym działa agent, pozostaje zawsze zablokowany. Wyłączone: każde okno wmux jest zablokowane.',
   'settings.computerUseRestartNote': 'Działający już agenci uwzględnią zmianę po ponownym uruchomieniu.',
   'settings.computerUseNoHelperNote': 'Ta wersja wmux nie zawiera jeszcze programu pomocniczego dla tego systemu, więc nie można włączyć sterowania komputerem. Pojawi się w późniejszym wydaniu.',
   'settings.computerUseUnsupportedNote': 'wmux nie ma programu pomocniczego dla tego systemu, więc nie można włączyć sterowania komputerem.',

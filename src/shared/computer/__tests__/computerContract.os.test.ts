@@ -265,6 +265,28 @@ describe('blocklist', () => {
     expect(blockReasonFor(app('C:\\Apps\\Renamed.exe'), { selfExePath: 'c:\\apps\\renamed.exe' })).toBe('wmux');
   });
 
+  it('with allowOtherWmux, blocks only this instance and lets other wmux instances through', () => {
+    const ctx = { selfPids: new Set([42]), selfExePath: 'c:\\program files\\wmux\\wmux.exe', allowOtherWmux: true };
+    // This instance, by pid, whatever its exe.
+    expect(blockReasonFor(app('C:\\Program Files\\wmux\\wmux.exe', undefined, 42), ctx)).toBe('wmux');
+    expect(blockReasonFor(app('/Applications/wmux.app', 'com.electron.wmux', 42), ctx)).toBe('wmux');
+    // Another profile from the same install shares the exe path; a dev build or
+    // another install has its own. Both are judged like any other app.
+    expect(blockReasonFor(app('C:\\Program Files\\wmux\\wmux.exe', undefined, 7), ctx)).toBeNull();
+    expect(blockReasonFor(app('D:\\dev\\wmux\\out\\wmux.exe', undefined, 8), ctx)).toBeNull();
+    expect(blockReasonFor(app('/Applications/wmux.app', 'com.electron.wmux', 9), ctx)).toBeNull();
+    // The rest of the list is untouched.
+    expect(blockReasonFor(app('C:\\Program Files\\KeePassXC\\KeePassXC.exe', undefined, 10), ctx)).toBe('password-manager');
+    expect(blockReasonFor(app('C:\\Windows\\System32\\consent.exe', undefined, 11), ctx)).toBe('credential-prompt');
+  });
+
+  it('without allowOtherWmux, blocks every wmux instance', () => {
+    const ctx = { selfPids: new Set([42]), selfExePath: 'c:\\program files\\wmux\\wmux.exe' };
+    expect(blockReasonFor(app('C:\\Program Files\\wmux\\wmux.exe', undefined, 7), ctx)).toBe('wmux');
+    expect(blockReasonFor(app('D:\\dev\\wmux\\out\\wmux.exe', undefined, 8), ctx)).toBe('wmux');
+    expect(blockReasonFor(app('/Applications/wmux.app', 'com.electron.wmux', 9), { ...ctx, allowOtherWmux: false })).toBe('wmux');
+  });
+
   it('blocks UAC and credential prompts', () => {
     expect(blockReasonFor(app('C:\\Windows\\System32\\consent.exe'))).toBe('credential-prompt');
     expect(blockReasonFor(app('/System/Library/Frameworks/Security.framework/SecurityAgent.app', 'com.apple.SecurityAgent'))).toBe('credential-prompt');
@@ -347,6 +369,15 @@ describe('openApp selector check', () => {
     expect(selectorBlockReasonFor('com.electron.wmux')).toBe('wmux');
     expect(selectorBlockReasonFor('/apps/renamed.app', { selfExePath: '/apps/renamed.app' })).toBe('wmux');
     expect(selectorBlockReasonFor('pid:42', { selfPids: new Set([42]) })).toBe('wmux');
+  });
+
+  it('still refuses a wmux name, bundle id or own exe path with allowOtherWmux, but not another pid', () => {
+    const ctx = { selfPids: new Set([42]), selfExePath: 'c:\\program files\\wmux\\wmux.exe', allowOtherWmux: true };
+    expect(selectorBlockReasonFor('wmux', ctx)).toBe('wmux');
+    expect(selectorBlockReasonFor('com.electron.wmux', ctx)).toBe('wmux');
+    expect(selectorBlockReasonFor('C:\\Program Files\\wmux\\wmux.exe', ctx)).toBe('wmux');
+    expect(selectorBlockReasonFor('pid:42', ctx)).toBe('wmux');
+    expect(selectorBlockReasonFor('pid:7', ctx)).toBeNull();
   });
 
   it('lets other selectors through', () => {

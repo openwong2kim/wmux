@@ -2382,6 +2382,8 @@ export const en = {
   'settings.computerUseConsentDesc': 'The first time an agent wants to see or control an app, wmux asks you; the answer lasts until wmux restarts or you press the stop key. Off: agents may use any app that is not blocked.',
   'settings.computerUseBlocked': 'Never allowed',
   'settings.computerUseBlockedDesc': 'Password managers, wmux itself, and system sign-in or administrator prompts.',
+  'settings.computerUseOtherWmux': 'Allow other wmux windows',
+  'settings.computerUseOtherWmuxDesc': 'Agents may drive another wmux instance, such as a second profile or a dev build, to test it. The wmux running the agent always stays blocked. Off: every wmux window is blocked.',
   'settings.computerUseRestartNote': 'Agents that are already running pick up the change when they restart.',
   'settings.computerUseNoHelperNote': 'This wmux build does not include the helper for this OS yet, so computer use cannot be turned on. It comes in a later release.',
   'settings.computerUseUnsupportedNote': 'wmux has no helper for this OS, so computer use cannot be turned on.',
