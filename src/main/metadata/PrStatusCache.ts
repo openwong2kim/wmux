@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import type { PrStatus } from '../../shared/types';
 import { normalizeWorktreePath } from '../../shared/workTask';
 import { getExecEnv } from '../../shared/execEnv';
+import { BoundedRevalidatingStore } from '../cache/boundedRevalidatingStore';
 
 const execFileAsync = promisify(execFile);
 
@@ -32,8 +33,6 @@ function cacheKey(cwd: string, branch: string): string {
 
 const TTL_MS = 5 * 60 * 1000;
 const GH_TIMEOUT_MS = 10_000;
-/** Cache ceiling — evicts oldest entries; sized far above realistic pane counts. */
-const MAX_ENTRIES = 256;
 
 interface CacheEntry {
   value: PrStatus | null;
@@ -91,7 +90,15 @@ export function mapGhPrView(json: GhPrViewJson): PrStatus | null {
 }
 
 export class PrStatusCache {
-  private cache = new Map<string, CacheEntry>();
+  /**
+   * The bound, FIFO eviction and the identity guard on settled writes live in
+   * the store, shared with GitSyncStatusCache. What stays here is this cache's
+   * own policy: callers await the fetch, and a failed fetch is a real answer
+   * (null) cached for the TTL like any other. `ghMissingAt` stays outside the
+   * store: it is process-wide and latched inside `fetch`, so an ENOENT that
+   * settles after an `invalidate` still latches.
+   */
+  private store = new BoundedRevalidatingStore<CacheEntry>();
   /** When gh last failed with ENOENT; lookups stay silent until TTL_MS later, then reprobe. */
   private ghMissingAt: number | null = null;
 
@@ -119,27 +126,39 @@ export class PrStatusCache {
     const now = this.now();
     if (this.ghMissingAt !== null && now - this.ghMissingAt < TTL_MS) return null;
     const key = cacheKey(cwd, branch);
-    const entry = this.cache.get(key);
+    const entry = this.store.peek(key);
     if (entry) {
       if (entry.pending) return entry.pending;
       if (now - entry.fetchedAt < TTL_MS) return entry.value;
     }
 
-    const pending = this.fetch(cwd)
-      .then(({ value, failed }) => {
-        this.cache.set(key, { value, failed, fetchedAt: this.now(), pending: null });
-        return value;
-      })
-      .catch(() => {
-        this.cache.set(key, { value: null, failed: true, fetchedAt: this.now(), pending: null });
-        return null;
-      });
-    this.cache.set(key, {
+    // The entry this fetch belongs to. Held by reference so the settle below
+    // can be refused if the map has moved on — the PR-creation `invalidate`,
+    // a `clear`, or an eviction, any of which can land while gh runs.
+    const next: CacheEntry = {
       value: entry?.value ?? null,
       fetchedAt: entry?.fetchedAt ?? 0,
-      pending,
-    });
-    this.evictIfNeeded();
+      pending: null,
+    };
+    // Installed before the fetch starts, so the entry the settle matches against
+    // always exists by then.
+    this.store.insert(key, next);
+    const pending = (async () => {
+      // `fetch` already resolves on every failure path; the catch is a belt on
+      // top of that, not a second error rule.
+      const { value, failed } = await this.fetch(cwd).catch(() => ({ value: null, failed: true }));
+      // Clock read stays outside the mutate, so the mutate is assignments only
+      // and cannot throw (this cache's contract is that it never throws).
+      const fetchedAt = this.now();
+      this.store.settle(key, next, (slot) => {
+        slot.value = value;
+        slot.failed = failed;
+        slot.fetchedAt = fetchedAt;
+        slot.pending = null;
+      });
+      return value;
+    })();
+    next.pending = pending;
     return pending;
   }
 
@@ -152,31 +171,23 @@ export class PrStatusCache {
     const pr = await this.get(cwd, branch);
     if (pr) return { pr, failed: false };
     const gone = this.ghMissingAt !== null && this.now() - this.ghMissingAt < TTL_MS;
-    return { pr: null, failed: gone || this.cache.get(cacheKey(cwd, branch))?.failed === true };
+    return { pr: null, failed: gone || this.store.peek(cacheKey(cwd, branch))?.failed === true };
   }
 
   /** Whether the last lookup for this checkout failed (gh missing, network,
    *  auth) rather than finding no PR: a null from `get` then says nothing. */
   lookupFailed(cwd: string, branch: string): boolean {
     if (this.ghMissingAt !== null && this.now() - this.ghMissingAt < TTL_MS) return true;
-    return this.cache.get(cacheKey(cwd, branch))?.failed === true;
+    return this.store.peek(cacheKey(cwd, branch))?.failed === true;
   }
 
   /** Drop a single cache entry (used when the branch changes so the next poll refetches). */
   invalidate(cwd: string, branch: string): void {
-    this.cache.delete(cacheKey(cwd, branch));
+    this.store.drop(cacheKey(cwd, branch));
   }
 
   clear(): void {
-    this.cache.clear();
-  }
-
-  private evictIfNeeded(): void {
-    while (this.cache.size > MAX_ENTRIES) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest === undefined) break;
-      this.cache.delete(oldest);
-    }
+    this.store.clear();
   }
 
   private async fetch(cwd: string): Promise<{ value: PrStatus | null; failed: boolean }> {

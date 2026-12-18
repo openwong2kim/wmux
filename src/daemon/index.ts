@@ -3033,6 +3033,10 @@ function registerRpcHandlers(
       } catch (err) {
         log('warn', `Failed to stop session pipe for ${id}:`, err);
       }
+      // A concurrent daemon.attachSession may have installed a new pipe while
+      // we yielded at pipe.stop(). That attach is newer than this detach: leave
+      // its pipe in place and the session attached.
+      if (sessionPipes.get(id) !== pipe) return;
       sessionPipes.delete(id);
     }
     sessionManager.detachSession(id);

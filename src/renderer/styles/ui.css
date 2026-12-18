@@ -2976,7 +2976,9 @@ html[data-glass] .wmux-shell-body:not([data-sidebar="hidden"]).flex-row-reverse 
   color: var(--text-sub);
 }
 .wmux-sidebar [data-git-signal-line] *:not([data-git-diff]) { color: inherit !important; }
-.wmux-sidebar [data-roster-list] button { background: transparent !important; }
+/* :not(.ui-btn) — a task row's close confirmation is a DOM descendant of the
+   row, and a transparent fill turned its solid danger Close button invisible. */
+.wmux-sidebar [data-roster-list] button:not(.ui-btn) { background: transparent !important; }
 
 /* Tabs: the bar alone marks the active tab — no fill under it. */
 .wmux-surface-tab[data-active="true"],
