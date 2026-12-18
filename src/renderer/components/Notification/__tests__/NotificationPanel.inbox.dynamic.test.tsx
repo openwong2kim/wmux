@@ -14,6 +14,7 @@ import { useStore } from '../../../stores';
 import type { InboxMark, InboxRow } from '../../../../shared/inbox';
 import type { Notification, Task, Workspace } from '../../../../shared/types';
 import type { RoomActorEntry } from '../../../stores/slices/roomSlice';
+import type { PlanApprovalView } from '../../../../shared/planApproval';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,6 +68,14 @@ let root: Root;
 let rows: InboxRow[];
 let marks: Record<string, InboxMark>;
 let botEvent: (() => void) | null;
+let plans: PlanApprovalView[] = [];
+let planChanged: (() => void) | null = null;
+const planApprovals = {
+  list: vi.fn(async () => plans),
+  answer: vi.fn(async () => ({ ok: true as const })),
+  onChanged: vi.fn((cb: () => void) => { planChanged = cb; return () => { planChanged = null; }; }),
+};
+const browserHelp = { resolve: vi.fn(async () => undefined) };
 const factory = {
   inboxList: vi.fn(async () => ({ ok: true as const, items: rows, marks })),
   inboxMark: vi.fn(async (patches: Array<{ key: string }>) => ({ ok: true as const, results: patches.map((p) => ({ key: p.key, ok: true as const })) })),
@@ -92,7 +101,10 @@ beforeEach(async () => {
   botEvent = null;
   for (const f of Object.values(factory)) f.mockClear();
   factory.inboxList.mockImplementation(async () => ({ ok: true as const, items: rows, marks }));
-  vi.stubGlobal('electronAPI', { factory, rooms: { onEvent: () => () => undefined } });
+  plans = [];
+  planChanged = null;
+  for (const f of [...Object.values(planApprovals), browserHelp.resolve]) f.mockClear();
+  vi.stubGlobal('electronAPI', { factory, planApprovals, browserHelp, rooms: { onEvent: () => () => undefined } });
   useStore.setState((s) => {
     s.notifications = [notif('n1', 250, false), notif('n2', 50, true)];
     s.unreadBySurfaceId = {};
@@ -119,6 +131,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   useStore.setState((s) => {
     s.notifications = [];
+    s.browserHelpRequests = {};
+    s.browserHelpOrder = [];
+    s.fleetFocusApprovalKey = null;
+    s.fleetViewVisible = false;
     s.a2aTasks = {};
     s.roomActors = {};
     s.botsOpenAsk = null;
@@ -450,6 +466,109 @@ describe('the Inbox', () => {
       expect(patches.map((p) => [p.key, p.op])).toEqual([[LOOK, 'snooze'], [ITEM, 'snooze']]);
       expect(patches.every((p) => typeof p.until === 'number')).toBe(true);
       expect(host.querySelector('[data-inbox-bulk]')).toBeNull();
+    });
+  });
+
+  describe('plan dialogs and browser help requests', () => {
+    const plan: PlanApprovalView = {
+      id: 'plan-1', sessionId: 'pty-p', workspaceId: 'ws-a', agent: 'Claude Code', summary: 'Refactor\nthe parser',
+      actions: [], answered: false, stopped: false, createdAt: 450,
+    };
+    const count = (): string | null => host.querySelector('.ui-badge')?.textContent ?? null;
+    const showPlan = async (): Promise<void> => {
+      plans = [plan];
+      await act(async () => { planChanged?.(); });
+      await settle();
+    };
+
+    it('a browser help request appears while the panel is open and leaves when it closes, with no reopen', () => {
+      act(() => useStore.getState().addBrowserHelpRequest({ requestId: 'r1', workspaceId: 'ws-a', prompt: 'Sign in,\nthen press Done', deadlineAt: Date.now() + 60_000 }));
+      expect(keysIn('todo')).toContain('approval:help:r1');
+      expect(rowEl('approval:help:r1').textContent).toContain('Browser help');
+      // The agent's words as one plain line.
+      expect(rowEl('approval:help:r1').textContent).toContain('Sign in, then press Done');
+      // As main's BROWSER_HELP_CLOSED does.
+      act(() => useStore.getState().removeBrowserHelpRequest('r1'));
+      expect(item('approval:help:r1')).toBeNull();
+    });
+
+    it('a plan dialog is a to-do that stands for its pane\'s newest Needs-you notification, and leaves when the feed drops it', async () => {
+      act(() => useStore.setState((s) => {
+        s.notifications = [
+          ...s.notifications,
+          { id: 'na', workspaceId: 'ws-a', type: 'agent', title: 'Claude Code: Awaiting input', body: '', timestamp: 440, read: false, ptyId: 'pty-p', category: 'approval' },
+        ];
+      }));
+      expect(item('notif:na')).not.toBeNull();
+      expect(count()).toBe('5');
+      await showPlan();
+      expect(keysIn('todo')).toEqual(['approval:plan:plan-1', 'a2a:t1', CARD]);
+      expect(rowEl('approval:plan:plan-1').textContent).toContain('Claude Code · Plan');
+      expect(rowEl('approval:plan:plan-1').textContent).toContain('Refactor the parser');
+      expect(item('notif:na')).toBeNull();
+      // The plan counts once; the notification it stands for does not.
+      expect(count()).toBe('5');
+      // Answered in the terminal or on the phone: the feed drops it.
+      plans = [];
+      await act(async () => { planChanged?.(); });
+      await settle();
+      expect(item('approval:plan:plan-1')).toBeNull();
+      expect(item('notif:na')).not.toBeNull();
+    });
+
+    it('a plan names its agent by display name, and a plan with no text reads as ready for review', async () => {
+      plans = [{ ...plan, agent: 'claude', summary: undefined, question: undefined }];
+      await act(async () => { planChanged?.(); });
+      await settle();
+      expect(rowEl('approval:plan:plan-1').textContent).toContain('Claude Code · Plan');
+      expect(rowEl('approval:plan:plan-1').textContent).toContain('Plan ready for review');
+    });
+
+    it('Enter opens Fleet\'s approvals tab on that item and answers nothing', async () => {
+      await showPlan();
+      rowEl('approval:plan:plan-1').focus();
+      press(rowEl('approval:plan:plan-1'), { key: 'Enter' });
+      const st = useStore.getState();
+      expect(st.fleetFocusApprovalKey).toBe('approval:plan:plan-1');
+      expect(st.fleetActiveTab).toBe('approvals');
+      expect(st.fleetViewVisible).toBe(true);
+      expect(st.notificationPanelVisible).toBe(false);
+      expect(planApprovals.answer).not.toHaveBeenCalled();
+      expect(browserHelp.resolve).not.toHaveBeenCalled();
+    });
+
+    it('Enter on a browser help row names that request', () => {
+      act(() => useStore.getState().addBrowserHelpRequest({ requestId: 'r2', workspaceId: 'ws-a', prompt: 'Solve it', deadlineAt: Date.now() + 60_000 }));
+      act(() => { rowEl('approval:help:r2').click(); });
+      expect(useStore.getState().fleetFocusApprovalKey).toBe('approval:help:r2');
+      expect(useStore.getState().browserHelpOrder).toEqual(['r2']);
+      expect(browserHelp.resolve).not.toHaveBeenCalled();
+    });
+
+    it('a focused row that leaves hands focus to the row now in its place, not the page', () => {
+      act(() => useStore.getState().addBrowserHelpRequest({ requestId: 'r3', workspaceId: 'ws-a', prompt: 'Sign in', deadlineAt: Date.now() + 60_000 }));
+      const keys = keysIn('todo');
+      const at = keys.indexOf('approval:help:r3');
+      act(() => rowEl('approval:help:r3').focus());
+      // Answered in Fleet, or timed out: main's BROWSER_HELP_CLOSED.
+      act(() => useStore.getState().removeBrowserHelpRequest('r3'));
+      expect(item('approval:help:r3')).toBeNull();
+      expect(document.activeElement).toBe(rowEl(keysIn('todo')[at]));
+    });
+
+    it('e, u and x do nothing on them, and say so', async () => {
+      await showPlan();
+      rowEl('approval:plan:plan-1').focus();
+      for (const [key, code] of [['e', 'KeyE'], ['u', 'KeyU'], ['x', 'KeyX']]) press(rowEl('approval:plan:plan-1'), { key, code });
+      expect(item('approval:plan:plan-1')).not.toBeNull();
+      expect(host.querySelector('[data-inbox-pick]:checked')).toBeNull();
+      expect(host.querySelector('[data-inbox-note]')?.textContent).toContain('Answer it where it waits');
+    });
+
+    it('a closed panel holds no plan subscription', async () => {
+      act(() => useStore.setState({ notificationPanelVisible: false }));
+      await settle();
+      expect(planChanged).toBeNull();
     });
   });
 });

@@ -15,11 +15,17 @@
 // - task supervisor records (main/a2a/taskSupervisorInbox.ts): news, with
 //   their own `read`, kept by main apart from notifications so no mute or
 //   agent action hides one.
+// - Claude plan dialogs (the daemon's approval registry) and browser help
+//   requests (browserHelpSlice): to-dos that Fleet's approvals tab answers;
+//   Enter opens Fleet on them.
 // A to-do is answered where it lives: it is never read, unread, archived
 // or picked here, and it leaves once its source closes it.
 import type { Notification, Task } from '../../../shared/types';
 import type { TaskSupervisorInboxRecord } from '../../../shared/a2aTaskSupervisor';
 import type { PrCiTodo } from '../../../shared/prCiTodo';
+import type { PlanApprovalView } from '../../../shared/planApproval';
+import type { InboxItem as ApprovalItem } from '../../stores/selectors/approvalInbox';
+import { helpApprovalKey, planApprovalKey } from '../FleetView/approvalFocusKey';
 import {
   INBOX_LIMITS, inboxKey, inboxMarkState,
   type InboxMark, type InboxMarkPatch, type InboxRow,
@@ -41,7 +47,12 @@ export type InboxEntry =
   | (EntryBase & { source: 'bot'; row: InboxRow })
   | (EntryBase & { source: 'a2a'; task: Task; sig: string })
   | (EntryBase & { source: 'supervisor'; record: TaskSupervisorInboxRecord })
-  | (EntryBase & { source: 'ci'; ci: PrCiTodo });
+  | (EntryBase & { source: 'ci'; ci: PrCiTodo })
+  | (EntryBase & { source: 'help'; help: BrowserHelpItem; workspaceId?: string })
+  | (EntryBase & { source: 'plan'; plan: PlanApprovalView });
+
+/** A browser help request as Fleet's approvals list holds it. */
+export type BrowserHelpItem = Extract<ApprovalItem, { source: 'browserHelp' }>;
 
 export const notifKey = (id: string): string => `notif:${id}`;
 
@@ -62,6 +73,51 @@ export const ciKey = (key: string): string => `ci:${key}`;
  *  leave once the checks go green, the PR closes or no pane shows it. */
 export function ciEntries(todos: readonly PrCiTodo[]): InboxEntry[] {
   return todos.map((ci) => ({ source: 'ci', key: ciKey(ci.key), todo: true, read: false, at: ci.at, ci }));
+}
+
+/** Browser help requests (Fleet's approval rows of that source): to-dos.
+ *  A request carries no creation time, so `firstSeen(key)` gives the time
+ *  the panel first saw it, which keeps its rank for the visit;
+ *  `workspaceOf` names the workspace that asked. */
+export function helpEntries(
+  items: readonly ApprovalItem[],
+  firstSeen: (key: string) => number,
+  workspaceOf: (requestId: string) => string | undefined,
+): InboxEntry[] {
+  const out: InboxEntry[] = [];
+  for (const help of items) {
+    if (help.source !== 'browserHelp') continue;
+    const key = helpApprovalKey(help.requestId);
+    const workspaceId = workspaceOf(help.requestId);
+    out.push({ source: 'help', key, todo: true, read: false, at: firstSeen(key), help, ...(workspaceId ? { workspaceId } : {}) });
+  }
+  return out;
+}
+
+/** Claude's pending plan dialogs: to-dos, newest by when the dialog opened. */
+export function planEntries(plans: readonly PlanApprovalView[]): InboxEntry[] {
+  return plans.map((plan) => ({ source: 'plan', key: planApprovalKey(plan.id), todo: true, read: false, at: plan.createdAt, plan }));
+}
+
+/**
+ * The entries without the Needs-you notification a plan to-do stands for:
+ * for each pane a plan lists (`planPtys`), its newest `approval`
+ * notification is left out; older ones stay. Rendering only: the record and
+ * its read state are untouched, and it is listed again once the plan
+ * leaves. Pure.
+ */
+export function hideShadowedApprovalNotif(entries: readonly InboxEntry[], planPtys: ReadonlySet<string>): InboxEntry[] {
+  if (planPtys.size === 0) return [...entries];
+  const newest = new Map<string, Notification>();
+  for (const e of entries) {
+    if (e.source !== 'notification') continue;
+    const n = e.notif;
+    if (n.category !== 'approval' || !n.ptyId || !planPtys.has(n.ptyId)) continue;
+    const held = newest.get(n.ptyId);
+    if (!held || n.timestamp > held.timestamp) newest.set(n.ptyId, n);
+  }
+  const hidden = new Set([...newest.values()].map((n) => n.id));
+  return entries.filter((e) => e.source !== 'notification' || !hidden.has(e.notif.id));
 }
 
 /** The longest untrusted text a row shows (a supervisor's reason). */
