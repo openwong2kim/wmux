@@ -158,12 +158,16 @@ describe.skipIf(!posix).each(ENGINES)('a pane\'s processes on the %s engine', (e
     const id = `hup-${engine}-trap`;
     const mgr = await shell(id);
     const marker = path.join(cwd, `${id}.marker`);
+    // A retry reuses the name: never read an earlier attempt's marker.
+    fs.rmSync(marker, { force: true });
     // An agent saving its transcript on SIGHUP: a second of work, then a file.
     const program = await start(mgr, id, 'program', (s, p) => `sh ${s} ${p} ${marker}`, [
-      'echo $$ > "$1"; marker=$2',
+      'marker=$2',
       // The master's close can hang it up again; that must not cut the work short.
       'on_hup() { trap \'\' HUP; sleep 1; echo saved > "$marker"; exit 0; }',
       'trap on_hup HUP',
+      // Its pid only once the trap is set: start() returns on it, and the pane may close at once.
+      'echo $$ > "$1"',
       'while :; do sleep 0.1; done',
       '',
     ].join('\n'));
