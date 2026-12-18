@@ -1005,6 +1005,10 @@ export class DaemonPTYBridge extends EventEmitter {
         this.awaitingFromHook = false;
         this.awaitingFromProgram = false;
         this.awaitingFromSelfReport = false;
+      } else if (!program) {
+        // The screen or a hook shows the dialog an out-of-band report raised:
+        // it is no longer that report's alone to release.
+        this.awaitingFromSelfReport = false;
       }
       if (authoritative) this.awaitingFromHook = true;
       if (program && !this.awaitingHuman) this.awaitingFromProgram = true;
@@ -1392,9 +1396,13 @@ export class DaemonPTYBridge extends EventEmitter {
   private awaitingFromHook = false;
   /** The open dialog was raised by the program's own `blocked` report. */
   private awaitingFromProgram = false;
-  /** That report came out of band (applySelfReport): only a later verified
-   *  out-of-band report may release the dialog, and only this one. */
+  /** That report came out of band (applySelfReport) and nothing else has
+   *  shown the dialog since: only a later checked out-of-band report may
+   *  release it. */
   private awaitingFromSelfReport = false;
+  /** The root record was last written out of band (applySelfReport), and
+   *  how main checked that caller; null when OSC 7501 wrote it. */
+  private rootFromSelfReport: SelfReportPeer | null = null;
 
   /** How often a still-spinning Codex title re-reports running (well inside
    *  the renderer's 120 s activity window). */
@@ -1625,6 +1633,7 @@ export class DaemonPTYBridge extends EventEmitter {
     if (!report) return;
     const prior = this.programStatusSeen ? this.programStatus.root() : undefined;
     this.programStatus.apply(report, Date.now());
+    if (report.id === undefined) this.rootFromSelfReport = null;
     const root = this.programStatus.root();
     if (!root) {
       // `clear` (or eviction) took the root: the heuristics take the pane back.
@@ -1726,7 +1735,10 @@ export class DaemonPTYBridge extends EventEmitter {
       // The dialog the screen or a hook already raised: the program now
       // answers for it too. An out-of-band report claims no dialog it did not raise.
       if (this.awaitingHuman) {
-        if (!selfReport) this.awaitingFromProgram = true;
+        if (!selfReport) {
+          this.awaitingFromProgram = true;
+          this.awaitingFromSelfReport = false;
+        }
         return;
       }
       this.noteAgentStatus('awaiting_input', false, undefined, false, undefined, 'program');
@@ -1741,7 +1753,7 @@ export class DaemonPTYBridge extends EventEmitter {
     // none when main could not check its caller (`unchecked`): that one ends
     // with the episode or on a checked report.
     if (this.awaitingHuman && (selfReport
-      ? selfReport.peer === 'same' && this.awaitingFromSelfReport && !this.awaitingFromHook
+      ? selfReport.peer === 'same' && this.awaitingFromSelfReport
       : this.awaitingFromProgram || !this.awaitingFromHook)) this.clearAwaiting('screen-cleared');
     if (record.state === 'working') {
       this.noteAgentStatus('running', false, undefined, false, undefined, 'program');
@@ -1779,6 +1791,9 @@ export class DaemonPTYBridge extends EventEmitter {
 
   /** Applies the root record stored before the tracker saw the agent alive. */
   private applyStoredProgramStatus(root: ProgramStatusRecord): void {
+    // An out-of-band root is applied when it arrives or never: it is not
+    // replayed under OSC 7501 rules for an agent that started later.
+    if (this.rootFromSelfReport) return;
     const pane = this.paneAgent();
     if (!pane || !this.sessionId) return;
     this.programStatusSeen = true;
@@ -1827,7 +1842,14 @@ export class DaemonPTYBridge extends EventEmitter {
         this.armProgramQuietCheck(sessionId, left);
         return;
       }
-      this.handBackProgramStatus();
+      // An out-of-band `working` going quiet hands the pane back but keeps a
+      // dialog still up behind it: that report could not release it (one the
+      // screen, a hook or OSC 7501 raised, or its own when main could not
+      // check it; a checked `working` releases its own). The dialog is still
+      // up, so the turn is not over either.
+      const keepDialog = this.rootFromSelfReport !== null && this.awaitingHuman;
+      this.handBackProgramStatus(keepDialog);
+      if (keepDialog) return;
       // The turn the silence held open ends too (softly: a later running
       // edge resumes it), or main would keep reading it as mid-turn.
       this.closeTurn(true);
@@ -1877,6 +1899,7 @@ export class DaemonPTYBridge extends EventEmitter {
   /** RIS: every record goes. */
   private resetProgramStatus(): void {
     this.programStatus.clear();
+    this.rootFromSelfReport = null;
     this.handBackProgramStatus();
   }
 
@@ -1885,12 +1908,15 @@ export class DaemonPTYBridge extends EventEmitter {
    * released quietly (as a lost server releases one): nobody answered it,
    * so no `answered` (which main reads as the turn resuming) is sent.
    */
-  private handBackProgramStatus(): void {
+  private handBackProgramStatus(keepDialog = false): void {
     this.programStatusSeen = false;
     this.programAgentSlug = null;
     if (this.programQuietTimer) clearTimeout(this.programQuietTimer);
     this.programQuietTimer = null;
-    const raised = this.awaitingFromProgram || this.awaitingFromSelfReport;
+    // Kept: its flags stay too, so the episode's end still releases it.
+    if (keepDialog) return;
+    // An out-of-band raise sets awaitingFromProgram as well (noteAgentStatus 'program').
+    const raised = this.awaitingFromProgram;
     this.awaitingFromProgram = false;
     this.awaitingFromSelfReport = false;
     if (!raised || !this.awaitingHuman || this.awaitingFromHook) return;
@@ -1925,9 +1951,16 @@ export class DaemonPTYBridge extends EventEmitter {
     this.flushPendingDetection();
     const reported = isCustomProgramKey(this.programAgentSlug) && this.programStatusSeen;
     if (reported) this.endProgramStatusEpisode();
-    // Its out-of-band ordering goes with it even when the quiet check had
-    // already handed the pane back: the next agent's reporter starts afresh.
-    else this.programStatus.resetSeq();
+    else {
+      // Already handed back (the quiet check): its out-of-band ordering and
+      // a working / blocked root it reported go with it all the same, and a
+      // dialog it raised is released quietly.
+      this.programStatus.resetSeq();
+      if (this.rootFromSelfReport) {
+        this.programStatus.dropTransient();
+        this.handBackProgramStatus();
+      }
+    }
     // Its turn goes with it (one it reported, or one its title held), so an
     // agent that replaces it starts its own.
     if (!this.trackedAgent?.slug && this.turnOpen && (reported || this.spinnerOpenedTurn)) this.endSpinnerTurn();
@@ -1972,6 +2005,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.programStatus.apply(fields, now);
     if (seq !== undefined) this.programStatus.noteSeq(seq, now);
     const root = this.programStatus.root();
+    this.rootFromSelfReport = options.peer;
     if (root) {
       this.programStatusSeen = true;
       this.programAgentSlug = customProgramKey(custom.name);
@@ -3437,6 +3471,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.outputEndsWithEsc = false;
     this.awaitingFromProgram = false;
     this.awaitingFromSelfReport = false;
+    this.rootFromSelfReport = null;
     this.lastTitle = '';
     this.lastTitleAt = 0;
     this.titleForward = new TitleForwardGate();

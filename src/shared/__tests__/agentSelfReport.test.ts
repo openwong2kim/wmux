@@ -228,6 +228,13 @@ describe('SelfReportGate', () => {
     expect(await call()).toMatchObject({ applied: true });
   });
 
+  it('charges the rate limit before the process table is read, so a burst of new callers costs a bounded number of reads', async () => {
+    const { ancestry, call } = setup();
+    const results = await Promise.all(Array.from({ length: 50 }, (_, i) => call({ callerPid: 2_000 + i, callerStartedAt: undefined })));
+    expect(results.filter((r) => r.reason === 'rate-limited')).toHaveLength(50 - SELF_REPORT_RATE_LIMIT);
+    expect(ancestry).toHaveBeenCalledTimes(SELF_REPORT_RATE_LIMIT);
+  });
+
   it('a caller with the daemon token and a caller pid under the pane\'s agent is applied as a checked report', async () => {
     // The daemon trusts main's `peer`; a direct caller that sends `same` is
     // applied within the program-status bounds. One naming a process outside

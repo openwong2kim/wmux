@@ -138,14 +138,38 @@ describe('AgentProcessTracker custom agent pid and ancestry', () => {
       if (calls === 1) return new Promise((r) => { release = r; });
       return Promise.resolve([entry(200, SHELL, 'tern'), entry(300, 200, 'node')]);
     });
-    // A probe's read is in flight, from before the caller started.
     vi.useFakeTimers({ now: 1_000 });
     try {
+      // A probe's read is in flight, from before the caller started (it does not list the caller).
       const old = tracker.commandLineOf(300);
       vi.setSystemTime(1_005);
-      await expect(tracker.ancestryOf(300, 200)).resolves.toBe('ancestor');
-      expect(calls).toBe(2);
+      const verdict = tracker.ancestryOf(300, 200);
       release([]);
+      await expect(verdict).resolves.toBe('ancestor');
+      expect(calls).toBe(2);
+      await old;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('concurrent callers share one fresh table read, also behind a read already in flight', async () => {
+    let release: (rows: ProcessTreeEntry[]) => void = () => undefined;
+    let calls = 0;
+    const rows = [entry(200, SHELL, 'tern'), ...Array.from({ length: 30 }, (_, i) => entry(1_000 + i, 200, 'node'))];
+    const tracker = new AgentProcessTracker(watcher, () => {
+      calls += 1;
+      if (calls === 1) return new Promise((r) => { release = r; });
+      return Promise.resolve(rows);
+    });
+    vi.useFakeTimers({ now: 1_000 });
+    try {
+      const old = tracker.commandLineOf(1_000);
+      vi.setSystemTime(1_005);
+      const verdicts = Promise.all(Array.from({ length: 30 }, (_, i) => tracker.ancestryOf(1_000 + i, 200)));
+      release([]);
+      expect((await verdicts).every((v) => v === 'ancestor')).toBe(true);
+      expect(calls).toBe(2);
       await old;
     } finally {
       vi.useRealTimers();

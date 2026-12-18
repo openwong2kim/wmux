@@ -15,11 +15,12 @@
  *     (retryable: the tracker names a new agent within seconds);
  *   - that agent is one of the operator's custom agents, not a registry
  *     agent (those have hooks and OSC 7501): `registry-agent`;
+ *   - at most SELF_REPORT_RATE_LIMIT reports a second per session:
+ *     `rate-limited` (charged before the process table is read, so it bounds
+ *     those reads too);
  *   - the caller is the custom agent's process or runs under it:
  *     `not-ancestor`, or `ancestry-uncertain` where the process table cannot
  *     tell (Windows, a parent and child started in the same millisecond);
- *   - at most SELF_REPORT_RATE_LIMIT reports a second per session:
- *     `rate-limited`;
  *   - a `seq` above the last one applied: `stale-seq`.
  *
  * `seq` only orders one reporter's reports (see ProgramStatusStore.admitSeq).
@@ -203,13 +204,13 @@ export class SelfReportGate {
     const agentPid = this.deps.customAgentPid(sessionId);
     if (this.deps.registryAgentAlive(sessionId)) return refuse('registry-agent');
     if (agentPid === undefined) return refuse('not-tracked-yet');
+    if (!this.admitRate(sessionId)) return refuse('rate-limited');
     const startedAt = typeof p.callerStartedAt === 'number' && Number.isFinite(p.callerStartedAt) ? p.callerStartedAt : undefined;
     const verdict = await this.ancestry(sessionId, callerPid, startedAt, agentPid);
     // The agent ended or was replaced while the table was read.
     if (this.deps.customAgentPid(sessionId) !== agentPid || this.deps.registryAgentAlive(sessionId)) return refuse('not-tracked-yet');
     if (verdict === 'not-ancestor') return refuse('not-ancestor');
     if (verdict === 'uncertain') return refuse('ancestry-uncertain');
-    if (!this.admitRate(sessionId)) return refuse('rate-limited');
     return pane.applySelfReport(normalized.report, { peer });
   }
 

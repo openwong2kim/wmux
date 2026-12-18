@@ -199,6 +199,13 @@ describe('DaemonPTYBridge.applySelfReport', () => {
       expect(bridge.getAgentStatus()).toBe('awaiting_input');
     });
 
+    it('a blocked report on a hook\'s dialog claims nothing an OSC 7501 report could then release', () => {
+      bridge.noteAgentStatus('awaiting_input', true);
+      send({ state: 'blocked', kind: 'permission' });
+      feed(osc('state=working'));
+      expect(bridge.isAwaitingHuman()).toBe(true);
+    });
+
     it('its own blocked, then its own idle, releases the dialog', () => {
       send({ state: 'blocked', kind: 'question' });
       expect(bridge.isAwaitingHuman()).toBe(true);
@@ -231,6 +238,24 @@ describe('DaemonPTYBridge.applySelfReport', () => {
       expect(bridge.isAwaitingHuman()).toBe(true);
     });
 
+    it('a dialog it raised that the screen, a hook or OSC 7501 then shows is no longer its to release', () => {
+      const confirmations: Array<[string, () => void]> = [
+        ['screen', () => bridge.noteAgentStatus('awaiting_input')],
+        ['hook', () => bridge.noteAgentStatus('awaiting_input', true)],
+        ['osc', () => feed(osc('state=blocked:kind=permission'))],
+      ];
+      for (const [, confirm] of confirmations) {
+        send({ state: 'blocked', kind: 'permission' });
+        confirm();
+        send({ state: 'idle' });
+        expect(bridge.isAwaitingHuman()).toBe(true);
+        expect(bridge.getAgentStatus()).toBe('awaiting_input');
+        // Answered: the next case starts with no dialog up.
+        bridge.clearAwaiting('screen-cleared');
+        expect(bridge.isAwaitingHuman()).toBe(false);
+      }
+    });
+
     it('never releases a dialog an OSC 7501 report raised', () => {
       feed(osc('state=blocked:kind=permission'));
       expect(bridge.isAwaitingHuman()).toBe(true);
@@ -240,6 +265,59 @@ describe('DaemonPTYBridge.applySelfReport', () => {
       // The program's own report still does.
       feed(osc('state=working'));
       expect(bridge.isAwaitingHuman()).toBe(false);
+    });
+
+    describe('when its working goes quiet for 5 min', () => {
+      const QUIET = 5 * 60_000 + 1;
+
+      it('keeps a dialog an OSC 7501 report raised, and the turn behind it', () => {
+        feed(osc('state=blocked:kind=permission'));
+        send({ state: 'working' });
+        events = [];
+        vi.advanceTimersByTime(QUIET);
+        expect(bridge.isProgramStatusDriving()).toBe(false);
+        expect(bridge.isAwaitingHuman()).toBe(true);
+        expect(bridge.getAgentStatus()).toBe('awaiting_input');
+        expect(events.filter((e) => e.type === 'idle')).toEqual([]);
+        // The agent's end still releases it.
+        bridge.noteCustomAgentEnded();
+        expect(bridge.isAwaitingHuman()).toBe(false);
+      });
+
+      it('keeps a screen dialog an OSC 7501 report also claimed', () => {
+        bridge.noteAgentStatus('awaiting_input');
+        feed(osc('state=blocked:kind=permission'));
+        send({ state: 'working' });
+        vi.advanceTimersByTime(QUIET);
+        expect(bridge.isAwaitingHuman()).toBe(true);
+      });
+
+      it('keeps its own dialog when main could not check the caller', () => {
+        send({ state: 'blocked', kind: 'permission' }, 'unchecked');
+        send({ state: 'working' }, 'unchecked');
+        vi.advanceTimersByTime(QUIET);
+        expect(bridge.isAwaitingHuman()).toBe(true);
+      });
+
+    });
+
+    it('a root it reported is not replayed for a registry agent the tracker names later', () => {
+      send({ state: 'working' });
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      expect(bridge.isProgramStatusDriving()).toBe(false);
+      bridge.noteAgentProcess({ slug: 'claude', pid: 4242, alive: true });
+      expect(bridge.isProgramStatusDriving()).toBe(false);
+    });
+
+    it('a working or blocked root it reported is not replayed for a custom agent that starts later', () => {
+      send({ state: 'working' });
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      expect(bridge.isProgramStatusDriving()).toBe(false);
+      bridge.noteCustomAgentEnded();
+      expect(bridge.getProgramStatus()).toBeUndefined();
+      bridge.noteCustomAgentStarted();
+      expect(bridge.isProgramStatusDriving()).toBe(false);
+      expect(bridge.getAgentStatus()).not.toBe('running');
     });
   });
 });

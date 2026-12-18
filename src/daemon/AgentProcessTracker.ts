@@ -1202,12 +1202,15 @@ export class AgentProcessTracker {
 
   /** Whether `callerPid` is `agentPid` or runs under it (walkAncestry), from
    *  a process table started no earlier than this call, so a caller that
-   *  started just before it is in it. Dated on Windows. Throws when the
-   *  table cannot be read. */
+   *  started just before it is in it. A read already in flight from before
+   *  the call is waited out, and the next one is shared: concurrent callers
+   *  cost one table between them. Dated on Windows. Throws when the table
+   *  cannot be read. */
   async ancestryOf(callerPid: number, agentPid: number): Promise<'ancestor' | 'not-ancestor' | 'uncertain'> {
     const since = Date.now();
-    const table = await (this.snapshotInFlight && this.snapshotStartedAt >= since ? this.snapshotInFlight
-      : this.snapshotInFlight ? this.enumerate() : this.snapshot());
+    const stale = this.snapshotInFlight && this.snapshotStartedAt < since ? this.snapshotInFlight : null;
+    if (stale) await stale.catch(() => undefined);
+    const table = await this.snapshot();
     return walkAncestry(table, callerPid, agentPid, this.platform === 'win32');
   }
 
