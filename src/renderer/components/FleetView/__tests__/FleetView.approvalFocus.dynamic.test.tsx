@@ -163,6 +163,26 @@ describe('FleetView — focus handoff to one approval', () => {
     expect(rows()[0].getAttribute('aria-selected')).toBe('true');
   });
 
+  it('focus leaving the panel, or the tab closing and reopening, shows the selection again', async () => {
+    plans = [plan];
+    mount();
+    await flush();
+    const card = (): HTMLElement => container.querySelector<HTMLElement>('[data-plan-id="plan-7"]')!;
+    act(() => card().focus());
+    expect(rows()[0].getAttribute('aria-selected')).toBe('false');
+    // Focus moves outside the panel (as to the Approvals summary chip).
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    act(() => outside.focus());
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+    // Close and reopen the tab with the card focused.
+    act(() => card().focus());
+    act(() => useStore.getState().setFleetActiveTab('fleet'));
+    act(() => useStore.getState().setFleetActiveTab('approvals'));
+    await flush();
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+  });
+
   it('a key that matches nothing lapses and leaves the selection on the first row', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     act(() => useStore.getState().setFleetFocusApprovalKey(helpApprovalKey('gone')));

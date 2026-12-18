@@ -636,6 +636,9 @@ export default function FleetView() {
   // A focused Plan card that leaves (answered in its pane or on the phone)
   // takes its focus with it: the row selection shows again.
   useEffect(() => {
+    if (tab !== 'approvals') setPlanCardFocused(false);
+  }, [tab]);
+  useEffect(() => {
     if (!planCardFocused) return;
     if (!(document.activeElement instanceof HTMLElement && document.activeElement.closest('[data-plan-card]'))) setPlanCardFocused(false);
   }, [plans, planCardFocused]);
@@ -1965,6 +1968,11 @@ export default function FleetView() {
             className="wmux-board-panel"
             data-fleet-panel={tab}
             onFocus={(e) => setPlanCardFocused(tab === 'approvals' && !!(e.target as HTMLElement).closest('[data-plan-card]'))}
+            // Focus leaving the panel (the summary chip, another page) ends it
+            // too; a move between a card's own controls does not.
+            onBlur={(e) => {
+              if (!(e.relatedTarget instanceof HTMLElement && e.relatedTarget.closest('[data-plan-card]'))) setPlanCardFocused(false);
+            }}
           >
             <button type="button" className="wmux-board-back" onClick={() => setTab('fleet')} data-fleet-back>
               ← {t('fleetBoard.back')}
