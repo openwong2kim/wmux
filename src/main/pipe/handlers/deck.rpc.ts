@@ -31,17 +31,6 @@ import type { RpcRouter } from '../RpcRouter';
 import { resolvePtyOwnerWorkspace, resolveSurfaceOwnerWorkspace } from '../../workspace/ptyOwnership';
 import { botTokenBinding, commanderTokenWorkspace } from '../../deck/commanderTrust';
 import {
-  loadWorkspaceDecision,
-  raiseDecision,
-  replaceStaleDecision,
-  resolveDecision,
-  isDecisionStale,
-  isMainOwnedDecision,
-  type WorkspaceDecision,
-} from '../../deck/deckDecisionStore';
-import { loadWorkspaceMode } from '../../deck/deckAutonomyStore';
-import { hasReExamineLease } from '../../deck/reExamineLease';
-import {
   completeActiveDeckWork,
   loadActiveDeckWork,
 } from '../../deck/deckWorkStore';
@@ -52,18 +41,9 @@ import { DEFAULT_MAX_SNAPSHOT_AGE_MS, isOutstandingWorkerPane } from '../../deck
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { isReclaimedWorkerPane } from '../../factory/workerReclaim';
 import type { TaskLedger } from '../../../daemon/ledger/TaskLedger';
-import { attachDecisionToTask, carryDecision } from '../../workLink/decisionLink';
 
-/** Minimum characters a self-resolve resolution must carry. The re-examine
- *  prompt demands the brain CITE the binding rule/basis that settles the
- *  decision; the server can't parse that intent, so it demands substance — a
- *  bare "yes"/"done" is refused. Not NLP, just a floor against empty self-grants. */
-const MIN_SELF_RESOLVE_CHARS = 20;
 const MIN_WORK_SUMMARY_CHARS = 8;
 const MIN_WORK_VERIFICATION_CHARS = 12;
-/** How long a pending decision stays fresh before it may be replaced or
- *  self-resolved (the retired heartbeat store's default). */
-const DECISION_TTL_MS = 30 * 60_000;
 
 /** Pull a task's canonical state from either renderer or daemon query shape. */
 function readTaskState(task: unknown): string | null {
@@ -276,158 +256,5 @@ export function registerDeckRpc(router: RpcRouter, getWindow: GetWindow, deps: D
     const completed = completeActiveDeckWork(ws, work);
     if (!completed) return { ok: false, error: 'active_work_changed' };
     return { ok: true, workId: work.id, summary, verification };
-  });
-
-  // `deck.requestDecision` is how the commander brain RAISES a decision gate —
-  // it pauses its own working loop and asks the human operator to settle a fork
-  // it should not settle itself. Auth is the same per-spawn commander token; a
-  // missing/stale token (or a non-commander MCP client, which never has one)
-  // is rejected. The pending decision is persisted (deckDecisionStore) and the
-  // wake-suppression check (CommanderEventCoalescer / DeckScheduler) blocks
-  // auto-advance until a human resolves it. At most one active decision per
-  // workspace: a second raise while one is pending is refused, not stacked.
-  router.register('deck.requestDecision', async (params) => {
-    const ws = commanderTokenWorkspace(params['token']);
-    if (!ws) {
-      throw new Error('deck.requestDecision: not a live commander session');
-    }
-    const question = params['question'];
-    if (typeof question !== 'string' || question.trim().length === 0) {
-      throw new Error('deck.requestDecision: missing required param "question"');
-    }
-    const options = Array.isArray(params['options'])
-      ? (params['options'] as unknown[]).filter((s): s is string => typeof s === 'string')
-      : [];
-    const context = typeof params['context'] === 'string' ? (params['context'] as string) : '';
-    // Optional A2A task the decision is about: shown on that task's work link.
-    // Best-effort — a missing or foreign task never fails the raise.
-    const taskId = typeof params['taskId'] === 'string' && params['taskId'] ? params['taskId'] : undefined;
-    const existing = loadWorkspaceDecision(ws);
-    let decision: WorkspaceDecision | null;
-    // A main-owned card (an issue proposal, a Moa hand-off) is never replaced
-    // by a brain's question, stale or not: only a human answers it.
-    if (existing && isMainOwnedDecision(existing)) {
-      return { ok: false, error: 'decision_pending', id: existing.id };
-    }
-    if (existing && existing.status === 'pending') {
-      // STALE REPLACE (WP3): the re-examine turn explicitly offers "re-raise a
-      // sharper question, which replaces this one". That contract only exists
-      // when the pending decision is actually STALE (past the TTL) — a fresh
-      // pending decision still refuses a second raise, so the brain cannot
-      // stack or churn decisions inside a normal turn. The replace itself is a
-      // COMPARE-AND-SWAP inside one serialized store mutation (3-way review
-      // round 2): if the human's resolve wins the race, the CAS fails and their
-      // answer stays intact — we refuse instead of overwriting it.
-      const ttlMs = DECISION_TTL_MS;
-      if (!isDecisionStale(existing, ttlMs)) {
-        return { ok: false, error: 'decision_pending', id: existing.id };
-      }
-      decision = await replaceStaleDecision(ws, existing.id, ttlMs, {
-        question,
-        options,
-        context,
-      });
-      if (!decision) {
-        // CAS lost — the decision was resolved/cleared/replaced concurrently.
-        return { ok: false, error: 'decision_pending', id: existing.id };
-      }
-      // The replacement has a new id; without a task_id it stays on the old one's links.
-      if (!taskId) {
-        await carryDecision(existing.id, decision.id);
-        return { ok: true, id: decision.id };
-      }
-      return { ok: true, id: decision.id, ...(await attachDecisionToTask(ws, taskId, decision.id)) };
-    }
-    decision = await raiseDecision(ws, { question, options, context });
-    // Fail CLOSED: if nothing was persisted (write failure, or the question
-    // sanitized to empty), do NOT tell the brain the decision was raised — it
-    // would end its turn believing the loop is blocked while hasPendingDecision
-    // stays false and the loop auto-resumes without waiting (3-way review).
-    if (!decision) {
-      return { ok: false, error: 'raise_failed' };
-    }
-    if (!taskId) return { ok: true, id: decision.id };
-    return { ok: true, id: decision.id, ...(await attachDecisionToTask(ws, taskId, decision.id)) };
-  });
-
-  // `deck.resolveDecision` is how the commander brain resolves its OWN stale
-  // pending decision (WP3) — the escape hatch for a decision that has blocked the
-  // workspace's wake loop past the TTL with no human answer. It is ONLY valid
-  // after the heartbeat's re-examine turn tells the brain it may self-resolve,
-  // and the server enforces every precondition (a tool-description rule is not
-  // enough): ALL of the following must hold or the resolve is refused with a
-  // condition-specific error:
-  //   (i)   the workspace mode is 'auto' — assist/off may never self-resolve;
-  //   (ii)  the pending decision is actually STALE (age > decisionTtlMs) — the
-  //         brain cannot resolve a fresh decision it just raised this turn;
-  //   (iii) the resolution is substantive (>= MIN_SELF_RESOLVE_CHARS) so it can
-  //         carry the cited rule/basis, not a bare self-grant.
-  // Auth is the same per-spawn commander token as requestDecision; a non-commander
-  // caller has none and fails closed. On success the pending decision flips to
-  // resolved (deckDecisionStore); the brain — already awake in the re-examine turn
-  // — proceeds, and that turn's end consumes the resolved record (deck.handler).
-  router.register('deck.resolveDecision', async (params) => {
-    const ws = commanderTokenWorkspace(params['token']);
-    if (!ws) {
-      throw new Error('deck.resolveDecision: not a live commander session');
-    }
-    const id = typeof params['id'] === 'string' ? params['id'] : '';
-    if (!id) {
-      throw new Error('deck.resolveDecision: missing required param "id"');
-    }
-    const resolution = typeof params['resolution'] === 'string' ? params['resolution'].trim() : '';
-
-    // Load the current decision once — the id must match the ACTIVE pending one.
-    const current = loadWorkspaceDecision(ws);
-    // A main-owned card (an issue proposal, a Moa hand-off) is answered only by
-    // a human through main; no brain resolves one, whatever slot it sits in.
-    if (current && current.id === id && isMainOwnedDecision(current)) {
-      return { ok: false, error: 'main_owned' };
-    }
-    if (!current || current.status !== 'pending' || current.id !== id) {
-      return { ok: false, error: 'not_pending' };
-    }
-    // (0) TURN LEASE (round-5 review P1) — self-resolve is valid ONLY inside
-    // the heartbeat's re-examine turn for exactly this decision. The commander
-    // token is valid across every turn of the session, so without this check an
-    // ordinary turn (a human chat while a stale decision is pending) could pass
-    // the mode/TTL/substance gates and self-resolve outside the re-examine
-    // framing. The lease is granted/revoked by the re-examine turn itself.
-    if (!hasReExamineLease(ws, id)) {
-      return { ok: false, error: 'no_reexamine_lease' };
-    }
-    // (i) mode gate — `danger` only (the mode formerly called `auto`).
-    if (loadWorkspaceMode(ws) !== 'danger') {
-      return { ok: false, error: 'mode_not_auto' };
-    }
-    // (ii) age gate — must be stale per the configured TTL. POLARITY GUARD
-    // (3-way review): isDecisionStale treats a lost clock (raisedAt <= 0, the
-    // sanitize fallback) as "stale immediately", which is the conservative
-    // choice for the heartbeat re-examine (wake early) but the DANGEROUS one
-    // here (self-resolve early). For the self-resolve gate a lost clock must
-    // fail CLOSED: without a trustworthy age we cannot prove the TTL elapsed,
-    // so the decision stays human-only.
-    if (!(current.raisedAt > 0)) {
-      return { ok: false, error: 'not_stale' };
-    }
-    const ttlMs = DECISION_TTL_MS;
-    if (!isDecisionStale(current, ttlMs)) {
-      return { ok: false, error: 'not_stale' };
-    }
-    // (iii) substance gate — the resolution must cite a basis, not be empty/bare.
-    if (resolution.length < MIN_SELF_RESOLVE_CHARS) {
-      return { ok: false, error: 'insufficient_basis' };
-    }
-    // Tag the provenance: a self-resolve is the BRAIN's answer, and only a
-    // brain-resolved record may be consumed by the re-examine turn that made it.
-    // A human's resolution (default 'human') must always survive to a resume
-    // turn (3-way review round 2 — never drop the human's answer).
-    const resolved = await resolveDecision(ws, id, resolution, undefined, 'brain');
-    // resolveDecision re-checks id+pending under its write lock; a null here means
-    // a concurrent resolve/clear won the race — surface it as not_pending.
-    if (!resolved || resolved.status !== 'resolved') {
-      return { ok: false, error: 'not_pending' };
-    }
-    return { ok: true, id: resolved.id };
   });
 }

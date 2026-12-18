@@ -301,7 +301,7 @@ describe('terminal_send at a pane holding an approval', () => {
 
 describe('a press the operator\'s POLICY refused', () => {
   it.each(['autonomy-off', 'press-capability-off'])(
-    'on %s: escalates, offers no typed path, and unlocks nothing',
+    'on %s: tells the caller to hand it to its user, offers no typed path, and unlocks nothing',
     async (pressRefusal) => {
       w = wire({
         pending: [{ ...OWNED, toolName: 'Bash' }],
@@ -315,8 +315,10 @@ describe('a press the operator\'s POLICY refused', () => {
         result?: { reason: string; note?: string; escalate?: string; typedFallback?: string };
       };
       expect(press.ok).toBe(true);
-      expect(press.result).toMatchObject({ reason: pressRefusal, escalate: 'deck_ask_decision' });
-      expect(press.result?.note).toContain('deck_ask_decision');
+      expect(press.result?.reason).toBe(pressRefusal);
+      expect(press.result).not.toHaveProperty('escalate');
+      expect(press.result?.note).toContain('tell your user');
+      expect(press.result?.note).not.toContain('deck_ask_decision');
       expect(press.result?.typedFallback).toBeUndefined();
       expect(PRESS_POLICY_REFUSALS.has(pressRefusal)).toBe(true);
       expect((await asBrain('input.send', { ptyId: 'pty-w', text: '1', submit: true })).ok).toBe(false);
@@ -339,10 +341,11 @@ describe('a press the operator\'s POLICY refused', () => {
     },
   );
 
-  it('the block message points at deck_ask_decision, not at typing again', async () => {
+  it('the block message tells the caller to hand it to its user, not to type again', async () => {
     w = wire({ pending: [OWNED] });
     const res = await asBrain('input.send', { ptyId: 'pty-w', text: '1' });
-    expect(res.error).toContain('deck_ask_decision');
+    expect(res.error).toContain('tell your user');
+    expect(res.error).not.toContain('deck_ask_decision');
     expect(res.error).not.toContain('you may type again');
   });
 });
@@ -370,7 +373,8 @@ describe('no record, an approval dialog on screen', () => {
       const res = await call();
       expect(res.ok).toBe(false);
       expect(res.error).toContain(`policy (${reason})`);
-      expect(res.error).toContain('deck_ask_decision');
+      expect(res.error).toContain('tell your user');
+      expect(res.error).not.toContain('deck_ask_decision');
     }
     expect(w.writes).toHaveLength(0);
     // Stop keys and the human are never refused.
@@ -493,7 +497,9 @@ describe('a terminal_prompt record (the agent\'s own dialog)', () => {
       const res = await caller('input.send', { ptyId: 'pty-w', text: '1' });
       expect(res.ok).toBe(false);
       expect(res.error).toContain("agent's own permission dialog");
-      expect(res.error).toContain('A human answers this in the pane');
+      expect(res.error).toContain('A human answers it — in the pane');
+      expect(res.error).toContain('tell your user');
+      expect(res.error).not.toContain('deck_ask_decision');
       expect(res.error).toContain('"Bash"');
       expect(res.error).not.toContain('approval_press');
     }

@@ -157,17 +157,22 @@ export function parsePressParams(params: Record<string, unknown>): PressTarget |
   };
 }
 
+/** What a caller refused at an approval prompt is told to do instead. */
+const HUMAN_ANSWERS_IT =
+  'A human answers it — in the pane, or from the approvals list in Fleet or a paired phone. ' +
+  'If you need it answered, tell your user; do not type at it.';
+
 /**
  * Hints for the refusals a caller can actually do something about. A brain that
  * is told `press-capability-off` and nothing else will retry the same call.
  */
 export const PRESS_REFUSAL_HINTS: Readonly<Record<string, string>> = {
   'not-a-task-workspace':
-    'this pane is not a delegated fan-out worker — a human owns it, so ask them with deck_ask_decision',
+    'this pane is not a delegated fan-out worker — a human owns it, so tell your user',
   'autonomy-off':
-    "this worker's workspace has autonomy off — do not type or send keys at the prompt; raise it with deck_ask_decision",
+    "this worker's workspace has autonomy off — do not type or send keys at the prompt; tell your user",
   'press-capability-off':
-    'approval-press is off for this worker (its owner runs in assist, or a loop narrowed the capability) — raise it with deck_ask_decision',
+    'approval-press is off for this worker (its owner runs in assist, or a loop narrowed the capability) — tell your user',
   'detector-only':
     'this prompt was only guessed at from the screen, not reported by a hook, so it will not be pressed',
   'prompt-gone': 'the prompt is no longer on screen — read the pane again before deciding',
@@ -177,10 +182,10 @@ export const PRESS_REFUSAL_HINTS: Readonly<Record<string, string>> = {
     'the daemon has no workspace facts to judge this pane by; the desktop app may have just started',
   'answer-in-terminal':
     "this is the agent's own terminal dialog: a human answers it, in the pane or from a paired phone. " +
-    'No automated press reaches it — raise it with deck_ask_decision if the operator is needed',
+    'No automated press reaches it — tell your user if you need it answered',
   'needs-v2':
     'this question is multi-select or has several questions, and one key press cannot answer it — ' +
-    'deny cancels it; otherwise a human answers it in the pane, so raise it with deck_ask_decision',
+    'deny cancels it; otherwise a human answers it in the pane, so tell your user',
   'critical-risk':
     'this approval is flagged critical, so no automated caller approves it. It is already in the ' +
     "human's approval inbox (Fleet, the phone) — do not raise a separate decision for it",
@@ -188,7 +193,7 @@ export const PRESS_REFUSAL_HINTS: Readonly<Record<string, string>> = {
     'this worker has no single open owner whose mode wmux can read, so no automated approve lands',
   'owner-autonomy-off': "this worker's owner has autonomy off — a human answers it",
   'owner-not-danger':
-    "this worker's owner is not in danger mode, so its approvals are a human's — raise it with deck_ask_decision",
+    "this worker's owner is not in danger mode, so its approvals are a human's — tell your user",
   'attribution-inexact':
     'this prompt was tied to the pane by its workspace or folder, not by the pane id, so it may come from ' +
     'an agent wmux did not launch — a human answers it',
@@ -196,13 +201,13 @@ export const PRESS_REFUSAL_HINTS: Readonly<Record<string, string>> = {
     'wmux is still handing the daemon a policy change (a mode or task just changed) — read the pane and try again in a moment',
 };
 
-// ─── Policy refusals escalate; raw input follows live state ────────────────
+// ─── Policy refusals go to a human; raw input follows live state ────────────────
 //
 // `terminal_send` / `terminal_send_key` are blocked on a pane holding an
 // approval record, because typing at an approval prompt is the thing
 // `approval_press` replaces. When the OPERATOR'S POLICY refuses the press
 // (autonomy off, approval pressing off), the answer is the operator's to give:
-// the caller escalates with `deck_ask_decision`. A refusal unlocks nothing.
+// the caller tells its user, and a human answers it. A refusal unlocks nothing.
 //
 // A record is not the only sign of an approval. A gate record expires when the
 // gate defers to the agent's own dialog, and that dialog can be on screen with
@@ -293,7 +298,7 @@ export function approvalGateMessage(op: string, ptyId: string, reason: string): 
   return (
     `${op}: pane "${ptyId}" is showing an approval prompt, and this workspace's policy ` +
     `(${reason}) does not let an automated caller answer it — refusing raw input. ` +
-    'A human answers it in the pane; raise it with deck_ask_decision. ' +
+    `${HUMAN_ANSWERS_IT} ` +
     'ctrl+c and escape still stop the worker.'
   );
 }
@@ -360,9 +365,8 @@ export function approvalBlockMessage(op: string, ptyId: string, record: PendingA
     const tool = safeRecordText(record.toolName ?? '', 40);
     return (
       `${op}: pane "${ptyId}" is showing the agent's own permission dialog` +
-      `${tool ? ` for tool "${tool}"` : ''} — refusing to type at it. A human answers this ` +
-      'in the pane (or from a paired phone); no tool presses it. Raise it with ' +
-      'deck_ask_decision if you need the operator.'
+      `${tool ? ` for tool "${tool}"` : ''} — refusing to type at it. No tool presses it. ` +
+      HUMAN_ANSWERS_IT
     );
   }
   const toolName = safeRecordText(record.toolName ?? '', 40);
@@ -377,7 +381,7 @@ export function approvalBlockMessage(op: string, ptyId: string, record: PendingA
     `Answer it with approval_press({ ptyId: "${ptyId}", decision: "approve" | "deny" }), which ` +
     'resolves the approval record and presses the option that record specifies. ' +
     'If the press is refused because the operator has autonomy or approval-press off ' +
-    'for this worker, the block stays — raise it with deck_ask_decision.'
+    `for this worker, the block stays. ${HUMAN_ANSWERS_IT}`
   );
 }
 
@@ -505,7 +509,7 @@ export function registerApprovalsRpc(
         note:
           'that pane is not a task workspace you delegated (the task ledger has no entry naming ' +
           'you as its owner). Answering another orchestrator\'s worker, or a human\'s own pane, ' +
-          'is not something this tool does — raise it with deck_ask_decision instead.',
+          'is not something this tool does — tell your user instead.',
       };
     }
 
@@ -522,7 +526,6 @@ export function registerApprovalsRpc(
           approvalId,
           ptyId: targetPtyId,
           note: PRESS_REFUSAL_HINTS[stop],
-          ...(stop === 'owner-not-danger' ? { escalate: 'deck_ask_decision' } : {}),
         };
       }
     }
@@ -556,14 +559,13 @@ export function registerApprovalsRpc(
     const reason = result?.pressRefusal ?? result?.reason ?? 'not-found';
 
     // A policy refusal is the operator's call: nothing is unlocked, and the
-    // caller is pointed at the escalation path.
+    // note tells the caller to hand it to its user.
     return {
       ok: false,
       reason,
       approvalId,
       ptyId: targetPtyId,
       ...(PRESS_REFUSAL_HINTS[reason] ? { note: PRESS_REFUSAL_HINTS[reason] } : {}),
-      ...(PRESS_POLICY_REFUSALS.has(reason) ? { escalate: 'deck_ask_decision' } : {}),
     };
   });
 }
