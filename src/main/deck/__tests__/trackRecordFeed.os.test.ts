@@ -75,12 +75,21 @@ function harness(opts: { moa?: boolean } = {}) {
   };
 }
 
+/** Stop the feed and let the store's queued writes land before the dir goes:
+ *  a write still in flight recreates a file inside the dir being removed. */
+async function teardown(h: ReturnType<typeof harness>): Promise<void> {
+  h.state.moa = false;
+  h.feed.sync();
+  await h.store.flush();
+  fs.rmSync(h.dir, { recursive: true, force: true });
+}
+
 const row = (h: ReturnType<typeof harness>, ws = 'ws-a', agent = 'claude') =>
   rollupRows(h.store.read(), h.state.now, 4).find((r) => r.workspaceId === ws && r.agent === agent);
 
 describe('track record feed', () => {
   let h: ReturnType<typeof harness>;
-  afterEach(() => { fs.rmSync(h.dir, { recursive: true, force: true }); });
+  afterEach(() => teardown(h));
 
   describe('Moa off', () => {
     beforeEach(() => { h = harness({ moa: false }); });
@@ -254,7 +263,7 @@ describe('track record feed', () => {
 
 describe('Moa off, then on again', () => {
   let h: ReturnType<typeof harness>;
-  afterEach(() => { fs.rmSync(h.dir, { recursive: true, force: true }); });
+  afterEach(() => teardown(h));
 
   it('settles work that finished while off, without a missed stall', () => {
     h = harness();
@@ -357,13 +366,13 @@ describe('track record store', () => {
     expect(new TrackRecordStore(dir).read().weeks).toEqual([]);
   });
 
-  it('keeps 12 weeks on the tick', () => {
+  it('keeps 12 weeks on the tick', async () => {
     const h2 = harness();
     for (let i = 0; i < TRACK_RETENTION_WEEKS + 2; i += 1) {
       h2.store.mutate((d) => { d.weeks.push({ weekStart: addWeeks(weekStartOf(NOW), -i), rows: [], interruptions: { decisions: 1, approvals: 0 }, slowest: [], missedStalls: [], questions: [] }); });
     }
     h2.feed.sync();
     expect(h2.store.read().weeks).toHaveLength(TRACK_RETENTION_WEEKS);
-    fs.rmSync(h2.dir, { recursive: true, force: true });
+    await teardown(h2);
   });
 });
