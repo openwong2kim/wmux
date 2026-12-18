@@ -1,4 +1,5 @@
-import { prStatusEnabled } from '../../metadata/prStatusSetting';
+import { onPrStatusTurnedOff, prStatusEnabled } from '../../metadata/prStatusSetting';
+import { reviewNudgeHolds } from '../../deck/reviewNudgeHold';
 import { ipcMain, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import { IPC } from '../../../shared/constants';
@@ -545,10 +546,14 @@ export function registerMetadataHandlers(
     Date.now,
     fixCycles,
   );
-  // Done means green: the PRs a task's report names are graded after it.
+  // Done means green: the PRs a task's report names are graded after it, and
+  // the "ready for review" line held for them is decided by those reads (the
+  // watches this start re-arms for pending grades included). Switching pull
+  // request status off sends every held line; a stop sends nothing, the held
+  // lines are kept (deck/reviewNudgeHold.ts).
   const todos = prCiTodos;
   stopPrGrading?.();
-  stopPrGrading = startPrGrading({
+  const stopGrading = startPrGrading({
     onTransition: (fn) => getTaskLedger().onTransition(fn),
     recordPrGrade: (id, url, grade) => getTaskLedger().recordPrGrade(id, url, grade),
     // The owner/repo come from the URL; gh only needs a folder to run in.
@@ -561,8 +566,14 @@ export function registerMetadataHandlers(
       const win = getWindow();
       if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed' });
     },
+    observe: (taskId, url, verdict) => reviewNudgeHolds.observed(taskId, url, verdict),
     log: (message) => console.warn(message),
   });
+  const offTurnedOff = onPrStatusTurnedOff(() => reviewNudgeHolds.releaseAll());
+  stopPrGrading = () => {
+    offTurnedOff();
+    stopGrading();
+  };
   ipcMain.removeHandler(IPC.PR_CI_TODOS_LIST);
   ipcMain.handle(IPC.PR_CI_TODOS_LIST, wrapHandler(IPC.PR_CI_TODOS_LIST, async (event) => {
     if (!isMainWindowSender(event, getWindow())) return [];

@@ -97,6 +97,7 @@ import { setDefaultShellMirror } from '../pty/defaultShellMirror';
 import { setSecretGuardEnabled } from '../git/secretGuardSetting';
 import { setPrStatusEnabled } from '../metadata/prStatusSetting';
 import { setPrFixCycleCap } from '../metadata/prFixCycleSetting';
+import { setReviewNudgeHoldMinutes } from '../deck/reviewNudgeHold';
 import { setSpellcheckEnabled } from '../spellcheckSetting';
 import { updateUnreadBadge } from '../tray';
 import { updateTaskbarState } from '../taskbarStatus';
@@ -408,6 +409,10 @@ export function registerAllHandlers(
   ipcMain.on(IPC.PR_FIX_CYCLE_CAP, (_event: Electron.IpcMainEvent, cap: unknown) => {
     setPrFixCycleCap(cap);
     prCiTodosSettingChanged();
+  });
+  ipcMain.removeAllListeners(IPC.REVIEW_NUDGE_HOLD_MINUTES);
+  ipcMain.on(IPC.REVIEW_NUDGE_HOLD_MINUTES, (_event: Electron.IpcMainEvent, minutes: unknown) => {
+    setReviewNudgeHoldMinutes(minutes);
   });
   ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
   ipcMain.on(IPC.SPELLCHECK_ENABLED, (_event: Electron.IpcMainEvent, enabled: unknown) => setSpellcheckEnabled(enabled !== false));
@@ -759,6 +764,7 @@ export function registerAllHandlers(
     ipcMain.removeAllListeners(IPC.SECRET_GUARD_ENABLED);
     ipcMain.removeAllListeners(IPC.PR_STATUS_ENABLED);
     ipcMain.removeAllListeners(IPC.PR_FIX_CYCLE_CAP);
+    ipcMain.removeAllListeners(IPC.REVIEW_NUDGE_HOLD_MINUTES);
     ipcMain.removeAllListeners(IPC.SPELLCHECK_ENABLED);
     ipcMain.removeAllListeners(IPC.WINDOW_HIDE);
     ipcMain.removeAllListeners(IPC.WINDOW_FLASH_FRAME);

@@ -5870,6 +5870,8 @@ export const zh = {
   'settings.prStatusDesc': "显示每个窗格所在分支的拉取请求。wmux 使用你的 gh 登录向仓库托管方查询（gh pr view）。关闭后不会在后台查询；你使用 Git 页面时仍会查询。",
   'settings.prFixCycleCap': "转交给你之前的修复次数",
   'settings.prFixCycleCapDesc': "窗格的拉取请求未通过检查时，会通知负责它的代理去修复。连续这么多次推送都失败后，wmux 不再通知代理，而是把这个拉取请求放进你的收件箱。0：不限制。需要开启“显示拉取请求状态”。",
+  'settings.reviewNudgeHold': "等待检查后再通知可审查",
+  'settings.reviewNudgeHoldDesc': "扇出任务报告可审查、而其拉取请求的检查仍在运行时，启动它的窗格会在检查结束后收到通知，最长等待这么多分钟。任务本身不会被拦下。0：立即通知。需要开启“显示拉取请求状态”。",
   'settings.spellcheck': "拼写检查",
   'settings.spellcheckDesc': "输入时为拼写错误的单词加下划线。在 Windows 和 Linux 上，会从 Google 下载你所用语言的词典。关闭立即生效；重新开启需在 wmux 重启后生效。",
   'settings.secretGuard': "在提交、推送和 PR 中拦截密码和密钥",

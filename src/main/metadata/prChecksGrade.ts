@@ -9,7 +9,10 @@
 // - a list cut short (more checks than were read) is never green: red when a
 //   failure was seen in it, pending otherwise (the merge lane's rule,
 //   deck/moaMergeFacts.ts);
-// - a merged or closed PR whose checks did not settle is `closed`.
+// - a merged or closed PR whose checks did not settle is `closed`;
+// - a draft says so (`draft`): a repository that runs no check on a draft
+//   leaves it `none` until it is marked ready, and the watch takes that as
+//   final rather than waiting on checks that will not start.
 // Not donePrVerdict: no review, merge state or label is read here.
 
 import type { PrLaneFacts } from '../../shared/prReview';
@@ -20,9 +23,11 @@ export interface ChecksGrade {
   headSha: string;
   /** Red only: the failing check names. */
   failing?: string[];
+  /** The PR is a draft. */
+  draft?: true;
 }
 
-export function gradeChecks(facts: Pick<PrLaneFacts, 'state' | 'headRefOid' | 'checksHeadOid' | 'checks' | 'checksTruncated'>): ChecksGrade {
+export function gradeChecks(facts: Pick<PrLaneFacts, 'state' | 'headRefOid' | 'checksHeadOid' | 'checks' | 'checksTruncated'> & { isDraft?: boolean }): ChecksGrade {
   const headSha = facts.headRefOid;
   const graded = ((): ChecksGrade => {
     if (facts.checksHeadOid && facts.checksHeadOid !== headSha) return { grade: 'pending', headSha };
@@ -35,5 +40,5 @@ export function gradeChecks(facts: Pick<PrLaneFacts, 'state' | 'headRefOid' | 'c
     return { grade: 'green', headSha };
   })();
   if (facts.state !== 'OPEN' && (graded.grade === 'pending' || graded.grade === 'none')) return { grade: 'closed', headSha };
-  return graded;
+  return facts.isDraft === true ? { ...graded, draft: true } : graded;
 }

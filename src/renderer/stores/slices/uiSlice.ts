@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand';
 import { PR_FIX_CYCLE_CAP_DEFAULT, clampPrFixCycleCap } from '../../../shared/prFixCycleCap';
+import { REVIEW_NUDGE_HOLD_MINUTES_DEFAULT, clampReviewNudgeHoldMinutes } from '../../../shared/reviewNudgeHold';
 import type { StoreState } from '../index';
 import { sanitizeClaudeEffort } from '../../../shared/claudeModels';
 import {
@@ -1103,6 +1104,9 @@ export interface UISlice {
   /** Settings › Git safety "Fix cycles before asking you" (#1904): 0 = no cap. */
   prFixCycleCap: number;
   setPrFixCycleCap: (cap: number) => void;
+  /** Settings › Git safety "Wait for checks before ready for review" (#1904), minutes: 0 = off. */
+  reviewNudgeHoldMinutes: number;
+  setReviewNudgeHoldMinutes: (minutes: number) => void;
   /** Settings › Language and updates "Spell check"; on by default
    *  (main/spellcheckSetting.ts). */
   spellcheckEnabled: boolean;
@@ -2666,6 +2670,10 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   prFixCycleCap: PR_FIX_CYCLE_CAP_DEFAULT,
   setPrFixCycleCap: (cap) => set((state) => {
     state.prFixCycleCap = clampPrFixCycleCap(cap);
+  }),
+  reviewNudgeHoldMinutes: REVIEW_NUDGE_HOLD_MINUTES_DEFAULT,
+  setReviewNudgeHoldMinutes: (minutes) => set((state) => {
+    state.reviewNudgeHoldMinutes = clampReviewNudgeHoldMinutes(minutes);
   }),
   spellcheckEnabled: true,
   setSpellcheckEnabled: (enabled) => set((state) => {

@@ -1,5 +1,6 @@
 import { isPhoneWorkspaceId, PHONE_WORKSPACE_REQUEST_LIMIT } from '../../../shared/phoneWorkspaceRequests';
 import { clampPrFixCycleCap } from '../../../shared/prFixCycleCap';
+import { clampReviewNudgeHoldMinutes } from '../../../shared/reviewNudgeHold';
 import type { StateCreator } from 'zustand';
 import { sanitizeClaudeEffort } from '../../../shared/claudeModels';
 import type { StoreState } from '../index';
@@ -1264,6 +1265,10 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       if (typeof data.prFixCycleCap === 'number') {
         state.prFixCycleCap = clampPrFixCycleCap(data.prFixCycleCap);
         window.electronAPI.settings.setPrFixCycleCap?.(state.prFixCycleCap);
+      }
+      if (typeof data.reviewNudgeHoldMinutes === 'number') {
+        state.reviewNudgeHoldMinutes = clampReviewNudgeHoldMinutes(data.reviewNudgeHoldMinutes);
+        window.electronAPI.settings.setReviewNudgeHoldMinutes?.(state.reviewNudgeHoldMinutes);
       }
       if (typeof data.spellcheckEnabled === 'boolean') {
         state.spellcheckEnabled = data.spellcheckEnabled;

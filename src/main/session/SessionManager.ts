@@ -285,6 +285,20 @@ export class SessionManager {
     }
   }
 
+  /** The persisted Settings › Git safety "Wait for checks before ready for
+   *  review" (minutes), read at boot like the fix-cycle cap below; null when
+   *  none is saved. */
+  readReviewNudgeHoldMinutes(): number | null {
+    try {
+      const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
+        validate: SessionManager.isSessionData,
+      });
+      return typeof loaded?.reviewNudgeHoldMinutes === 'number' ? loaded.reviewNudgeHoldMinutes : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The persisted Settings › Git safety "Fix cycles before asking you",
    *  read at boot so the saved cap holds before the renderer restores; null
    *  when none is saved. */

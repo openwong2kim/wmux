@@ -5,7 +5,8 @@
 // - reads at 0, 30 s, 1, 2, 4, 8, 15 and 30 min after the watch started,
 //   then every 15 min up to 2 h (PR_SETTLE_SCHEDULE_MS);
 // - green, red or closed ends it; still pending after the last read records
-//   `unsettled`, and no check at all by then records `none`;
+//   `unsettled`; no check at all PR_SETTLE_NONE_READS reads in a row records
+//   `none` (the watch goes on: a check that starts later grades it again);
 // - every task of the watch gets each new grade (`record`); a task joining a
 //   running watch gets the last grade at once; a record that answers false
 //   (the row is gone) drops that task, and a watch with no task left ends;
@@ -20,7 +21,15 @@
 //   runs only the rest of its schedule;
 // - a grade the ledger failed to keep is tried again, up to
 //   PR_SETTLE_RECORD_TRIES times, PR_SETTLE_RECORD_RETRY_MS apart;
-// - timers are unref'd, and dispose() (quit) clears them.
+// - timers are unref'd, and dispose() (quit) clears them;
+// - a draft with no check is final at once (`none`): a repository that runs
+//   no check on a draft would otherwise read as pending for the whole 2 h;
+// - every read is also told to `observe`, per task, as a verdict on the raw
+//   grade, before the rewrites above: `settled` (green, red,
+//   closed, a draft with no check, PR_SETTLE_NONE_READS reads in a row with
+//   no check, or the watch's last read), `pending`, or `failed` (the read
+//   failed). The caller nudge hold (deck/reviewNudgeHold.ts) runs on it; a
+//   task joining a running watch is told the last verdict right after.
 
 import type { LedgerPrGrade } from '../../shared/ledger';
 import type { ChecksGrade } from './prChecksGrade';
@@ -35,6 +44,13 @@ export const PR_SETTLE_SCHEDULE_MS: readonly number[] = [
 export const PR_SETTLE_WATCH_MAX = 20;
 export const PR_SETTLE_RECORD_TRIES = 3;
 export const PR_SETTLE_RECORD_RETRY_MS = 30_000;
+/** Reads in a row with no check at all after which the PR is graded `none`
+ *  and `observe` is told it settled (a repository with no CI): the 0 s,
+ *  30 s and 1 min reads. */
+export const PR_SETTLE_NONE_READS = 3;
+
+/** One read of a watched PR, as `observe` is told it. */
+export type PrSettleVerdict = 'settled' | 'pending' | 'failed';
 
 export interface PrSettleWatchDeps {
   /** The PR's checks as one grade, or null when the read failed. */
@@ -42,6 +58,8 @@ export interface PrSettleWatchDeps {
   /** Keep the grade for a task: false when the task is gone (stop telling it). */
   record(taskId: string, url: string, grade: LedgerPrGrade): Promise<boolean>;
   enabled(): boolean;
+  /** Every read, per task of the watch (see the header). Never throws back. */
+  observe?(taskId: string, url: string, verdict: PrSettleVerdict): void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -58,6 +76,10 @@ interface Watch {
   last: LedgerPrGrade | null;
   /** Read once, over the cap: not followed after that read. */
   once: boolean;
+  /** Reads in a row that found no check. */
+  noneRun: number;
+  /** The last read's verdict (`observe`), for a task that joins. */
+  verdict: PrSettleVerdict | null;
 }
 
 const SETTLED = new Set<LedgerPrGrade['grade']>(['green', 'red', 'closed']);
@@ -86,9 +108,15 @@ export class PrSettleWatch {
     if (this.disposed || !this.deps.enabled()) return;
     const running = this.watches.get(url);
     if (running) {
-      if (running.tasks.has(taskId)) return;
-      running.tasks.add(taskId);
-      if (running.last) this.tell(running, taskId, running.last);
+      if (!running.tasks.has(taskId)) {
+        running.tasks.add(taskId);
+        if (running.last) this.tell(running, taskId, running.last);
+      }
+      // A task joining, or the same task reporting again: told the last
+      // verdict after the caller's own transition listeners ran (one of them
+      // may be the hold it is for).
+      const verdict = running.verdict;
+      if (verdict) void Promise.resolve().then(() => this.observe(taskId, url, verdict));
       return;
     }
     const once = this.followed() >= PR_SETTLE_WATCH_MAX;
@@ -96,7 +124,7 @@ export class PrSettleWatch {
     const elapsed = this.now() - startedAt;
     const next = PR_SETTLE_SCHEDULE_MS.findIndex((ms) => ms >= elapsed);
     const step = next < 0 ? PR_SETTLE_SCHEDULE_MS.length - 1 : next;
-    const w: Watch = { url, tasks: new Set([taskId]), startedAt, step, timer: null, reading: false, last: null, once };
+    const w: Watch = { url, tasks: new Set([taskId]), startedAt, step, timer: null, reading: false, last: null, once, noneRun: 0, verdict: null };
     this.watches.set(url, w);
     this.schedule(w);
   }
@@ -143,18 +171,25 @@ export class PrSettleWatch {
     w.reading = false;
     if (this.watches.get(w.url) !== w) return;
     const lastStep = w.once || w.step >= PR_SETTLE_SCHEDULE_MS.length - 1;
+    const draftNone = read?.grade === 'none' && read.draft === true;
+    w.noneRun = read?.grade === 'none' ? w.noneRun + 1 : read ? 0 : w.noneRun;
+    w.verdict = verdictOf(read, lastStep, w.noneRun);
     if (read) {
       let grade: LedgerPrGrade['grade'] = read.grade;
-      if (lastStep && grade === 'pending') grade = 'unsettled';
+      if (draftNone) grade = 'none';
+      else if (lastStep && grade === 'pending') grade = 'unsettled';
       else if (w.once && grade === 'none') grade = 'unsettled';
-      else if (!lastStep && grade === 'none') grade = 'pending';
+      else if (!lastStep && grade === 'none' && w.noneRun < PR_SETTLE_NONE_READS) grade = 'pending';
       const same = w.last && w.last.grade === grade && w.last.headSha === read.headSha
         && (w.last.failing ?? []).join('\0') === (read.failing ?? []).join('\0');
       if (!same) {
         w.last = { prNumber: prNumberOf(w.url), headSha: read.headSha, grade, ...(grade === 'red' && read.failing?.length ? { failing: read.failing } : {}), at: this.now() };
         for (const taskId of [...w.tasks]) this.tell(w, taskId, w.last);
       }
-      if (SETTLED.has(grade)) return this.end(w);
+      this.observeAll(w);
+      if (SETTLED.has(grade) || draftNone) return this.end(w);
+    } else {
+      this.observeAll(w);
     }
     if (lastStep) {
       // The last read failed: a pending grade did not settle in time.
@@ -166,6 +201,18 @@ export class PrSettleWatch {
     }
     w.step += 1;
     this.schedule(w);
+  }
+
+  private observeAll(w: Watch): void {
+    if (w.verdict) for (const taskId of [...w.tasks]) this.observe(taskId, w.url, w.verdict);
+  }
+
+  private observe(taskId: string, url: string, verdict: PrSettleVerdict): void {
+    try {
+      this.deps.observe?.(taskId, url, verdict);
+    } catch (err) {
+      this.deps.log?.(`[pr-grade] observe ${url} failed: ${String(err)}`);
+    }
   }
 
   private tell(w: Watch, taskId: string, grade: LedgerPrGrade, tries = 1): void {
@@ -190,6 +237,15 @@ export class PrSettleWatch {
     w.timer = null;
     if (this.watches.get(w.url) === w) this.watches.delete(w.url);
   }
+}
+
+/** A read as `observe` is told it. The watch's last read settles it either way. */
+function verdictOf(read: ChecksGrade | null, lastStep: boolean, noneRun: number): PrSettleVerdict {
+  if (lastStep) return 'settled';
+  if (!read) return 'failed';
+  if (read.grade === 'pending') return 'pending';
+  if (read.grade === 'none') return read.draft === true || noneRun >= PR_SETTLE_NONE_READS ? 'settled' : 'pending';
+  return 'settled';
 }
 
 function prNumberOf(url: string): number {

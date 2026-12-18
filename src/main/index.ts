@@ -162,6 +162,7 @@ import { denyMediaOutsideMainWindow } from './browser-session/mediaPermission';
 import { installSpellcheckSetting } from './spellcheckSetting';
 import { setPrStatusEnabled } from './metadata/prStatusSetting';
 import { setPrFixCycleCap } from './metadata/prFixCycleSetting';
+import { setReviewNudgeHoldMinutes } from './deck/reviewNudgeHold';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
 import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
@@ -2378,6 +2379,8 @@ if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
 {
   const savedCap = sessionManager.readPrFixCycleCap();
   if (savedCap !== null) setPrFixCycleCap(savedCap);
+  const savedHold = sessionManager.readReviewNudgeHoldMinutes();
+  if (savedHold !== null) setReviewNudgeHoldMinutes(savedHold);
 }
 ipcMain.handle('browser:clear-private-session', async () => {
   await clearPrivateBrowserSession();

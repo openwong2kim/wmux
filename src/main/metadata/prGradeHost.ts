@@ -24,7 +24,7 @@ import { LEDGER_PR_GRADES_MAX } from '../../shared/ledger';
 import { extractPrUrls, prUrlParts } from '../../shared/prDragRef';
 import type { PrLaneFacts, PrReviewRead } from '../../shared/prReview';
 import { gradeChecks, type ChecksGrade } from './prChecksGrade';
-import { PR_SETTLE_SCHEDULE_MS, PrSettleWatch } from './PrSettleWatch';
+import { PR_SETTLE_SCHEDULE_MS, PrSettleWatch, type PrSettleVerdict } from './PrSettleWatch';
 import type { LedgerTransition } from '../../daemon/ledger/TaskLedger';
 import { normalizeRepoKey } from '../../shared/repoKey';
 
@@ -42,6 +42,8 @@ export interface PrGradeHostDeps {
   now?: () => number;
   /** A bot task's grade changed. */
   botTaskChanged(): void;
+  /** Every read of a watched PR, per task (PrSettleWatch `observe`). */
+  observe?(taskId: string, url: string, verdict: PrSettleVerdict): void;
   log?: (message: string) => void;
 }
 
@@ -81,11 +83,18 @@ export function trustedPrHost(url: string, entry: Pick<LedgerEntry, 'dispatch'>)
   return host === 'github.com' || host === normalizeRepoKey(entry.dispatch?.repoKey)?.split('/')[0];
 }
 
+/** The PRs a report names that main grades: at most LEDGER_PR_GRADES_MAX,
+ *  on a trusted host only. Pure. */
+export function gradedPrUrls(entry: Pick<LedgerEntry, 'dispatch'>, report: LedgerTransitionReport | undefined): string[] {
+  return extractPrUrls(reportTexts(report), LEDGER_PR_GRADES_MAX).filter((url) => trustedPrHost(url, entry));
+}
+
 /** Start grading; returns the stop (quit, or the handler registering again). */
 export function startPrGrading(deps: PrGradeHostDeps): () => void {
   const watch = new PrSettleWatch({
     read: (url) => readChecksGrade(deps.laneFacts, url),
     enabled: deps.enabled,
+    observe: deps.observe,
     log: deps.log,
     record: async (taskId, url, grade) => {
       const kept = await deps.recordPrGrade(taskId, url, grade);
@@ -112,9 +121,7 @@ export function startPrGrading(deps: PrGradeHostDeps): () => void {
   const off = deps.onTransition((t) => {
     if (t.to !== 'review_requested' && t.to !== 'completed') return;
     if (!deps.enabled()) return;
-    for (const url of extractPrUrls(reportTexts(t.report), LEDGER_PR_GRADES_MAX)) {
-      if (trustedPrHost(url, t.entry)) watch.watch(t.entry.id, url);
-    }
+    for (const url of gradedPrUrls(t.entry, t.report)) watch.watch(t.entry.id, url);
   });
   return () => {
     off();
