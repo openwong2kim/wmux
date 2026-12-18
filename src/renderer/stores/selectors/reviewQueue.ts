@@ -47,13 +47,22 @@ export interface ReviewQueueEntry {
 
 /**
  * The checks a row shows: main's grade of the reported PR, unless the
- * metadata poll already sees that PR on another head (a push after the grade
- * was read: the grade is about a commit that is no longer the PR's). Pure.
+ * metadata poll sees that same PR (by URL: a report may name another
+ * repository's PR of the same number) merged or closed, or on another head (a
+ * push after the grade was read: the grade is about a commit that is no
+ * longer the PR's). Pure.
  */
 export function shownReviewChecks(checks: FanoutLineageChecks | undefined, pr: PrStatus | undefined): FanoutLineageChecks | undefined {
   if (!checks) return undefined;
-  if (pr && pr.number === checks.prNumber && pr.headSha && pr.headSha.toLowerCase() !== checks.headSha.toLowerCase()) return undefined;
+  if (!pr || !samePrUrl(pr.url, checks.url)) return checks;
+  if (pr.state === 'merged' || pr.state === 'closed') return undefined;
+  if (pr.headSha && pr.headSha.toLowerCase() !== checks.headSha.toLowerCase()) return undefined;
   return checks;
+}
+
+function samePrUrl(a: string, b: string): boolean {
+  const norm = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
+  return norm(a) === norm(b);
 }
 
 /** True when the workspace is an open fan-out task whose agents all finished. */

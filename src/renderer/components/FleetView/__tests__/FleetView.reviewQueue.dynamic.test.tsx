@@ -155,13 +155,13 @@ describe('FleetView — Ready to review', () => {
   });
 
   it('says a task\'s checks still run or failed, as text, and keeps the row', async () => {
-    act(() => { useStore.setState({ taskPrChecks: { 'ws-t1': { grade: 'pending', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } } }); });
+    act(() => { useStore.setState({ taskPrChecks: { 'ws-t1': { grade: 'pending', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } } }); });
     mount();
     await settle();
     let row = reviewRow('ws-t1')!;
     expect(row.querySelector('[data-fleet-review-checks]')?.textContent).toBe('Waiting on checks');
     expect(row.getAttribute('aria-label')).toContain('Waiting on checks');
-    act(() => { useStore.setState({ taskPrChecks: { 'ws-t1': { grade: 'red', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc', failing: ['lint', 'unit'] } } }); });
+    act(() => { useStore.setState({ taskPrChecks: { 'ws-t1': { grade: 'red', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc', failing: ['lint', 'unit'] } } }); });
     await settle();
     row = reviewRow('ws-t1')!;
     const checks = row.querySelector<HTMLElement>('[data-fleet-review-checks]')!;

@@ -50,6 +50,8 @@ export interface FanoutOrigin {
  *  names), else pending when any still runs. Absent otherwise. */
 export interface FanoutLineageChecks {
   grade: 'pending' | 'red';
+  /** The PR's URL as the report named it (the grade's key). */
+  url: string;
   prNumber: number;
   /** The head commit the checks were read on. */
   headSha: string;
@@ -65,18 +67,19 @@ export function readLineageChecks(v: unknown): FanoutLineageChecks | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (o.grade !== 'pending' && o.grade !== 'red') return null;
+  if (typeof o.url !== 'string' || o.url.length > 512 || !/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+$/i.test(o.url)) return null;
   if (typeof o.prNumber !== 'number' || !Number.isInteger(o.prNumber) || o.prNumber <= 0) return null;
   if (typeof o.headSha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(o.headSha)) return null;
   const failing = o.grade === 'red' && Array.isArray(o.failing)
     ? o.failing.filter((n): n is string => typeof n === 'string' && n.length > 0).map((n) => n.slice(0, CHECK_NAME_MAX)).slice(0, CHECKS_FAILING_MAX)
     : [];
-  return { grade: o.grade, prNumber: o.prNumber, headSha: o.headSha, ...(failing.length > 0 ? { failing } : {}) };
+  return { grade: o.grade, url: o.url, prNumber: o.prNumber, headSha: o.headSha, ...(failing.length > 0 ? { failing } : {}) };
 }
 
 /** Whether two `prChecks` values say the same. */
 export function sameLineageChecks(a: FanoutLineageChecks | undefined, b: FanoutLineageChecks | undefined): boolean {
   if (!a || !b) return a === b;
-  return a.grade === b.grade && a.prNumber === b.prNumber && a.headSha === b.headSha
+  return a.grade === b.grade && a.url === b.url && a.prNumber === b.prNumber && a.headSha === b.headSha
     && (a.failing ?? []).join('\0') === (b.failing ?? []).join('\0');
 }
 

@@ -154,11 +154,13 @@ export function markPrChecks(
       row = null;
     }
     if (!row || !isOpenLedgerStatus(row.status)) continue;
-    const grades = Object.values(row.prGrades ?? {});
-    const shown = grades.find((g) => g.grade === 'red') ?? grades.find((g) => g.grade === 'pending');
-    if (!shown) continue;
+    const grades = Object.entries(row.prGrades ?? {});
+    const found = grades.find(([, g]) => g.grade === 'red') ?? grades.find(([, g]) => g.grade === 'pending');
+    if (!found) continue;
+    const [url, shown] = found;
     entry.prChecks = {
       grade: shown.grade === 'red' ? 'red' : 'pending',
+      url,
       prNumber: shown.prNumber,
       headSha: shown.headSha,
       ...(shown.grade === 'red' && shown.failing?.length ? { failing: [...shown.failing] } : {}),

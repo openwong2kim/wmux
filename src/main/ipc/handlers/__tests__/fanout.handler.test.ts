@@ -74,11 +74,12 @@ describe('markLedgerEnded — FANOUT_LINEAGE tells the sidebar which tasks the l
 
 describe('markPrChecks — FANOUT_LINEAGE tells Fleet a ready task still waits on its checks', () => {
   const HEAD = 'cccccccccccccccccccccccccccccccccccccccc';
+  const PR = (n: number) => `https://github.com/acme/app/pull/${n}`;
   const g = (grade: string, prNumber: number, failing?: string[]) => ({ prNumber, headSha: HEAD, grade, at: 1, ...(failing ? { failing } : {}) });
   it('red over pending, only on an open task; green, none and an ended task add nothing; a failed read adds nothing', () => {
     const rows: Record<string, unknown> = {
-      'ws-red': { status: 'review_requested', prGrades: { a: g('pending', 1), b: g('red', 2, ['lint']) } },
-      'ws-run': { status: 'review_requested', prGrades: { a: g('green', 1), b: g('pending', 3) } },
+      'ws-red': { status: 'review_requested', prGrades: { [PR(1)]: g('pending', 1), [PR(2)]: g('red', 2, ['lint']) } },
+      'ws-run': { status: 'review_requested', prGrades: { [PR(1)]: g('green', 1), [PR(3)]: g('pending', 3) } },
       'ws-ok': { status: 'review_requested', prGrades: { a: g('green', 1), b: g('none', 2) } },
       'ws-done': { status: 'completed', prGrades: { a: g('red', 1, ['lint']) } },
       'ws-bare': { status: 'working' },
@@ -91,8 +92,8 @@ describe('markPrChecks — FANOUT_LINEAGE tells Fleet a ready task still waits o
         return rows[id] as never;
       },
     );
-    expect(out['ws-red'].prChecks).toEqual({ grade: 'red', prNumber: 2, headSha: HEAD, failing: ['lint'] });
-    expect(out['ws-run'].prChecks).toEqual({ grade: 'pending', prNumber: 3, headSha: HEAD });
+    expect(out['ws-red'].prChecks).toEqual({ grade: 'red', url: PR(2), prNumber: 2, headSha: HEAD, failing: ['lint'] });
+    expect(out['ws-run'].prChecks).toEqual({ grade: 'pending', url: PR(3), prNumber: 3, headSha: HEAD });
     expect(Object.keys(out).filter((id) => out[id].prChecks)).toEqual(['ws-red', 'ws-run']);
   });
 });

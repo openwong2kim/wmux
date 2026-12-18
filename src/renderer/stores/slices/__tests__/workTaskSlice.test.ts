@@ -257,12 +257,13 @@ describe('workTaskSlice', () => {
     });
 
     it('keeps the checks of open tasks from the same read, shape-checked; a failed read keeps the last answer', async () => {
-      store.setState({ workspaces: [{ id: 'child-a' }, { id: 'child-b' }, { id: 'child-c' }] } as never);
-      const red = { grade: 'red', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc', failing: ['lint'] };
+      store.setState({ workspaces: [{ id: 'child-a' }, { id: 'child-b' }, { id: 'child-c' }, { id: 'child-d' }] } as never);
+      const red = { grade: 'red', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc', failing: ['lint'] };
       const lineage = vi.fn(async () => ({
         'child-a': { owner: 'o', at: 1, prChecks: red },
-        'child-b': { owner: 'o', at: 1, prChecks: { grade: 'green', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
-        'child-c': { owner: 'o', at: 1, prChecks: { grade: 'pending', prNumber: -1, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
+        'child-b': { owner: 'o', at: 1, prChecks: { grade: 'green', url: 'https://github.com/o/r/pull/7', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
+        'child-c': { owner: 'o', at: 1, prChecks: { grade: 'pending', url: 'https://github.com/o/r/pull/7', prNumber: -1, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
+        'child-d': { owner: 'o', at: 1, prChecks: { grade: 'pending', url: 'javascript:alert(1)', prNumber: 7, headSha: 'cccccccccccccccccccccccccccccccccccccccc' } },
       }));
       (globalThis as { window?: unknown }).window = { electronAPI: { fanout: { lineage } } };
       await store.getState().refreshTaskLedgerEnded();
