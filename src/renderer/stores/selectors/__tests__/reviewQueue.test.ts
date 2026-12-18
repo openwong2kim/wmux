@@ -5,6 +5,7 @@ import {
   reviewQueueEntry,
   selectReviewQueue,
   selectReviewQueueIds,
+  shownReviewChecks,
 } from '../reviewQueue';
 import { taskRollup } from '../../../components/Sidebar/sidebarTree';
 import type { StoreState } from '../../index';
@@ -180,6 +181,36 @@ describe('reviewQueueEntry', () => {
 });
 
 // #1508 parity — the sidebar rollup and the Fleet section count the same tasks.
+describe('reviewQueueEntry checks', () => {
+  const HEAD = 'cccccccccccccccccccccccccccccccccccccccc';
+  const ready = (checks: unknown, pr?: unknown) => {
+    const s = state({
+      workspaces: [workspace('t1', [leaf('a', 'p1')], pr ? { metadata: { pr } } as never : {})],
+      missions: { t1: mission('task-1', 'owner') },
+      status: { p1: 'complete' },
+    });
+    Object.assign(s, { taskPrChecks: checks ? { t1: checks } : {} });
+    return s;
+  };
+
+  it('a task whose checks still run or failed stays listed and says so', () => {
+    const pending = { grade: 'pending', prNumber: 7, headSha: HEAD };
+    expect(isTaskReadyForReview(ready(pending), 't1')).toBe(true);
+    expect(reviewQueueEntry(ready(pending), 't1')?.checks).toEqual(pending);
+    const red = { grade: 'red', prNumber: 7, headSha: HEAD, failing: ['lint'] };
+    expect(reviewQueueEntry(ready(red), 't1')?.checks).toEqual(red);
+    expect(reviewQueueEntry(ready(undefined), 't1')).not.toHaveProperty('checks');
+  });
+
+  it('a grade of a head the PR moved past is not shown', () => {
+    const red = { grade: 'red', prNumber: 7, headSha: HEAD, failing: ['lint'] };
+    const pr = (headSha: string) => ({ number: 7, state: 'open', checks: 'pending', url: 'https://github.com/o/r/pull/7', headSha });
+    expect(reviewQueueEntry(ready(red, pr('d'.repeat(40))), 't1')).not.toHaveProperty('checks');
+    expect(reviewQueueEntry(ready(red, pr(HEAD.toUpperCase())), 't1')?.checks).toEqual(red);
+    expect(shownReviewChecks(red as never, { number: 8, state: 'open', checks: null, url: 'u', headSha: 'd'.repeat(40) })).toEqual(red);
+  });
+});
+
 describe('sidebar rollup parity', () => {
   it('counts the same ready tasks the Fleet queue lists', () => {
     const s = state({

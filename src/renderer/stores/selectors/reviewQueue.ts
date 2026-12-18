@@ -9,10 +9,13 @@
 //     sidebar's "Close finished tasks" uses — `paneRowsFinished`; idle never
 //     counts, a task with no agent pane is not finished).
 // It leaves the queue when an agent starts again, asks for input, or the task
-// is closed or detached. A bot's worker is never in it: it is the Bots page's,
+// is closed or detached. The checks of the PR its report named never take it
+// out: a row whose checks still run or failed says so (`checks`), and stays
+// listed so it can still be opened, closed or merged. A bot's worker is never in it: it is the Bots page's,
 // as in Fleet and the sidebar (Sidebar/botTasks.ts).
 
 import type { PrStatus } from '../../../shared/types';
+import type { FanoutLineageChecks } from '../../../shared/fanoutOrigin';
 import type { StoreState } from '../index';
 import { paneRowsFinished } from '../../components/Sidebar/sidebarTree';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
@@ -38,6 +41,19 @@ export interface ReviewQueueEntry {
   prUrl?: string;
   /** When the task's last agent finished (turn-end stamp, else last output). */
   completedAt?: number;
+  /** The reported PR's checks still run or failed (main's grade). */
+  checks?: FanoutLineageChecks;
+}
+
+/**
+ * The checks a row shows: main's grade of the reported PR, unless the
+ * metadata poll already sees that PR on another head (a push after the grade
+ * was read: the grade is about a commit that is no longer the PR's). Pure.
+ */
+export function shownReviewChecks(checks: FanoutLineageChecks | undefined, pr: PrStatus | undefined): FanoutLineageChecks | undefined {
+  if (!checks) return undefined;
+  if (pr && pr.number === checks.prNumber && pr.headSha && pr.headSha.toLowerCase() !== checks.headSha.toLowerCase()) return undefined;
+  return checks;
 }
 
 /** True when the workspace is an open fan-out task whose agents all finished. */
@@ -81,6 +97,7 @@ export function reviewQueueEntry(state: StoreState, workspaceId: string): Review
     if (typeof at === 'number' && Number.isFinite(at) && (completedAt === undefined || at > completedAt)) completedAt = at;
   }
   const pr = ws.metadata?.pr ?? undefined;
+  const checks = shownReviewChecks(state.taskPrChecks?.[workspaceId], pr);
   return {
     workspaceId,
     taskId: mission.id,
@@ -93,6 +110,7 @@ export function reviewQueueEntry(state: StoreState, workspaceId: string): Review
     ...(pr ? { pr } : {}),
     ...(mission.prUrl ? { prUrl: mission.prUrl } : {}),
     ...(completedAt !== undefined ? { completedAt } : {}),
+    ...(checks ? { checks } : {}),
   };
 }
 

@@ -271,13 +271,20 @@ function FleetReviewRow({ entry, focused, now, onFocus, onOpenDiff, onJump, onEd
       ? t('fleet.review.noChanges')
       : t(summary.files === 1 ? 'fleet.review.filesOne' : 'fleet.review.files', { count: summary.files })
     : summary === null ? t('fleet.review.changesUnavailable') : undefined;
+  const checksText = entry.checks
+    ? entry.checks.grade === 'red'
+      ? entry.checks.failing?.length
+        ? t('fleet.review.checksFailedNamed', { names: entry.checks.failing.join(', ') })
+        : t('fleet.review.checksFailed')
+      : t('fleet.review.checksPending')
+    : undefined;
   const busyText = busy === 'close' ? t('fleet.review.closing') : busy === 'pr' ? t('fleet.review.creatingPr') : undefined;
   const prText = entry.pr
     ? t('fleet.review.prState', { number: entry.pr.number, state: t(PR_STATE_KEY[entry.pr.state]) })
     : prUrl ? t(isMergeRequestUrl(prUrl) ? 'fleet.review.mrLinked' : 'fleet.review.prLinked') : undefined;
   const label = [entry.title, t('fleet.review.statusLabel'), requester.includesOwner ? undefined : owner, requester.text, entry.branch,
     changeText && summary && summary.files > 0 ? `${changeText}, +${summary.additions} −${summary.deletions}` : changeText,
-    prText, busyText, entry.outputDir && !entry.branch ? t('fleet.review.openFolder') : t('fleet.review.openDiff')].filter(Boolean).join(', ');
+    prText, checksText, busyText, entry.outputDir && !entry.branch ? t('fleet.review.openFolder') : t('fleet.review.openDiff')].filter(Boolean).join(', ');
 
   // worktree:false tasks have a folder, not a branch: "Open diff" opens the
   // folder and there is no PR verb.
@@ -353,6 +360,7 @@ function FleetReviewRow({ entry, focused, now, onFocus, onOpenDiff, onJump, onEd
           <span className="wmux-fleet-meta">
             {busyText && <span data-fleet-review-busy={busy}>{busyText}</span>}
             {prText && <span data-fleet-review-pr={entry.pr?.state ?? 'linked'}>{prText}</span>}
+            {checksText && <span data-fleet-review-checks={entry.checks?.grade}>{checksText}</span>}
             {elapsed && <span data-fleet-elapsed>{elapsed}</span>}
           </span>
         </span>

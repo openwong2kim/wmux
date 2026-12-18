@@ -45,17 +45,53 @@ export interface FanoutOrigin {
   gatewayConnectors?: string[];
 }
 
+/** The checks of the PRs an open task's report named, as main last graded
+ *  them (LedgerEntry.prGrades): red when any is red (its failing check
+ *  names), else pending when any still runs. Absent otherwise. */
+export interface FanoutLineageChecks {
+  grade: 'pending' | 'red';
+  prNumber: number;
+  /** The head commit the checks were read on. */
+  headSha: string;
+  /** Red only. */
+  failing?: string[];
+}
+
+const CHECKS_FAILING_MAX = 10;
+const CHECK_NAME_MAX = 200;
+
+/** A FANOUT_LINEAGE `prChecks` value checked for shape, or null. */
+export function readLineageChecks(v: unknown): FanoutLineageChecks | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (o.grade !== 'pending' && o.grade !== 'red') return null;
+  if (typeof o.prNumber !== 'number' || !Number.isInteger(o.prNumber) || o.prNumber <= 0) return null;
+  if (typeof o.headSha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(o.headSha)) return null;
+  const failing = o.grade === 'red' && Array.isArray(o.failing)
+    ? o.failing.filter((n): n is string => typeof n === 'string' && n.length > 0).map((n) => n.slice(0, CHECK_NAME_MAX)).slice(0, CHECKS_FAILING_MAX)
+    : [];
+  return { grade: o.grade, prNumber: o.prNumber, headSha: o.headSha, ...(failing.length > 0 ? { failing } : {}) };
+}
+
+/** Whether two `prChecks` values say the same. */
+export function sameLineageChecks(a: FanoutLineageChecks | undefined, b: FanoutLineageChecks | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.grade === b.grade && a.prNumber === b.prNumber && a.headSha === b.headSha
+    && (a.failing ?? []).join('\0') === (b.failing ?? []).join('\0');
+}
+
 /** One task workspace's durable stamp as FANOUT_LINEAGE answers it. `botId`
  *  names the bot whose worker it is (the bot origin, from the stamp or, when
  *  the stamp lacks it, from the task ledger's dispatch record). `ledgerEnded`:
  *  the task's ledger row ended (completed, failed or cancelled), even while
- *  its WorkTask record stays open. */
+ *  its WorkTask record stays open. `prChecks`: see FanoutLineageChecks. */
 export interface FanoutLineageEntry {
   owner: string;
   at: number;
   origin?: FanoutOrigin;
   botId?: string;
   ledgerEnded?: true;
+  prChecks?: FanoutLineageChecks;
 }
 
 const ID_MAX = 128;

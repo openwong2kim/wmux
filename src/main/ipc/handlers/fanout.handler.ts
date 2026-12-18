@@ -33,7 +33,7 @@ import { fanoutDepthVerdict, getFanOutGuards, launchedAuditTask, promptDigest, t
 import { effectiveFanoutDepth } from '../../worktask/fanoutWorkerPolicy';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { isOpenLedgerStatus } from '../../../daemon/ledger/TaskLedger';
-import type { LedgerStatus } from '../../../shared/ledger';
+import type { LedgerEntry, LedgerStatus } from '../../../shared/ledger';
 import type { FanoutLineageEntry } from '../../../shared/fanoutOrigin';
 import {
   loadFanoutDepth,
@@ -139,6 +139,34 @@ export function markLedgerEnded(
   return entries;
 }
 
+/** Give each answered entry whose task is still open the checks of the PRs
+ *  its report named (FanoutLineageChecks): Fleet's Ready to review row says
+ *  "Waiting on checks" or "Checks failed". A failed read adds nothing. */
+export function markPrChecks(
+  entries: Record<string, FanoutLineageEntry>,
+  rowOf: (taskWorkspaceId: string) => Pick<LedgerEntry, 'status' | 'prGrades'> | null | undefined,
+): Record<string, FanoutLineageEntry> {
+  for (const [id, entry] of Object.entries(entries)) {
+    let row: Pick<LedgerEntry, 'status' | 'prGrades'> | null | undefined = null;
+    try {
+      row = rowOf(id);
+    } catch {
+      row = null;
+    }
+    if (!row || !isOpenLedgerStatus(row.status)) continue;
+    const grades = Object.values(row.prGrades ?? {});
+    const shown = grades.find((g) => g.grade === 'red') ?? grades.find((g) => g.grade === 'pending');
+    if (!shown) continue;
+    entry.prChecks = {
+      grade: shown.grade === 'red' ? 'red' : 'pending',
+      prNumber: shown.prNumber,
+      headSha: shown.headSha,
+      ...(shown.grade === 'red' && shown.failing?.length ? { failing: [...shown.failing] } : {}),
+    };
+  }
+  return entries;
+}
+
 export function registerFanOutHandler(service: FanOutService, getWindow?: () => BrowserWindow | null): () => void {
   // The Fleet Approvals tab's "recent unattended fan-outs" list.
   ipcMain.removeHandler(IPC.FANOUT_AUDIT_RECENT);
@@ -157,7 +185,8 @@ export function registerFanOutHandler(service: FanOutService, getWindow?: () => 
     wrapHandler(IPC.FANOUT_LINEAGE, async (_event: Electron.IpcMainInvokeEvent, ids: unknown) => {
       if (!Array.isArray(ids)) return {};
       const wanted = ids.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(0, 512);
-      return markLedgerEnded(getFanOutGuards().lineageFor(wanted), (id) => getTaskLedger().findByTaskWorkspace(id)?.status ?? null);
+      const rowOf = (id: string) => getTaskLedger().findByTaskWorkspace(id);
+      return markPrChecks(markLedgerEnded(getFanOutGuards().lineageFor(wanted), (id) => rowOf(id)?.status ?? null), rowOf);
     }),
   );
 
