@@ -53,6 +53,7 @@ vi.hoisted(() => {
 const unsub = () => () => undefined;
 let emitData: ((ptyId: string, data: string, replay?: boolean) => void) | null = null;
 const resize = vi.fn<(id: string, cols: number, rows: number) => Promise<undefined>>(async () => undefined);
+const reconnect = vi.fn<(id: string, opts?: unknown) => Promise<{ success: boolean }>>(async () => ({ success: true }));
 // Laid-out size of every element; 0 models a display:none slot.
 let layoutSize = 800;
 
@@ -87,7 +88,7 @@ beforeAll(() => {
         onData: (cb: typeof emitData) => { emitData = cb; return () => undefined; },
         onFlushComplete: unsub, onExit: unsub, onRestarted: unsub,
         resize,
-        reconnect: vi.fn(async () => ({ success: true })),
+        reconnect,
         setViewerVisibility: vi.fn(),
         write: vi.fn(async () => undefined),
         list: vi.fn(async () => []),
@@ -165,6 +166,22 @@ afterEach(() => {
   setDaemonModeActive(false);
 });
 
+/**
+ * Until a fresh mount's first-resize gate opens and its attach settles, the
+ * pane holds its PTY resizes, and a teardown disposes it instead of parking it
+ * (the park ladder in useTerminal), so a split mounts a fresh terminal. The
+ * gate opens on frames and the font, not on output, so this waits for the
+ * attach itself: its call, its answer, then one task for the hook's promise
+ * reactions to that answer.
+ */
+async function attached(ptyId: string): Promise<void> {
+  await act(async () => {
+    await vi.waitFor(() => expect(reconnect.mock.calls.some(([id]) => id === ptyId)).toBe(true), { timeout: 5_000 });
+    await reconnect.mock.results[reconnect.mock.calls.findIndex(([id]) => id === ptyId)]?.value;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 async function mount(ptyId: string): Promise<(shown: boolean, observerByTest?: boolean) => Promise<void>> {
   const { useTerminal } = await import('../useTerminal');
   function Harness({ shown }: { shown: boolean }) {
@@ -178,6 +195,7 @@ async function mount(ptyId: string): Promise<(shown: boolean, observerByTest?: b
   root = r;
   await act(async () => { r.render(<Harness shown />); });
   await act(async () => { await vi.waitFor(() => expect(termRef?.current?.cols).toBe(40), { timeout: 10_000 }); });
+  await attached(ptyId);
   return async (shown, observerByTest = false) => {
     layoutSize = shown ? 800 : 0;
     if (!shown) {
@@ -441,6 +459,7 @@ describe('useTerminal split while covered (adoption into a covered slot)', { tim
       await act(async () => { await vi.waitFor(() => expect(termRef?.current?.cols).toBe(40), { timeout: 10_000 }); });
       const term = termRef?.current;
       if (!term) throw new Error('no terminal');
+      await attached(id);
       await writeLive(term, id, lines(0, 100));
       // Cover.
       layoutSize = 0;
