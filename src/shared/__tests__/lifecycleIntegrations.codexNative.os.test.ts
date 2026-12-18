@@ -100,6 +100,30 @@ function fakeNative(dir: string, pins?: { hooks?: string; notify?: string; threa
   return fakeExecutable(dir, { owned: true, line: `wmux-codex protocol 1 hooks ${p.hooks} notify ${p.notify} thread ${p.thread}` });
 }
 
+/**
+ * Delete `file` (or, recursive, a directory) once Windows lets it go. Right
+ * after a copy of the stand-in has run, another process on the machine can
+ * hold it open without delete sharing for a while (nothing in this suite
+ * does): until it closes it, a delete fails with EBUSY, and removing the tree
+ * around it with EPERM, and a rename fails as well. Nothing else shows when
+ * it closes, so the delete itself is the check, within a bound. Any other
+ * error is thrown at once.
+ */
+async function removeOnceReleased(target: string, opts: { recursive?: boolean } = {}): Promise<void> {
+  const until = Date.now() + 15_000;
+  for (;;) {
+    try {
+      if (opts.recursive) fs.rmSync(target, { recursive: true, force: true });
+      else fs.unlinkSync(target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!isWin || (code !== 'EBUSY' && code !== 'EPERM') || Date.now() > until) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 function writeCodexConfig(text: string): string {
   const p = codexTarget.configPath(home);
   fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -144,12 +168,12 @@ beforeEach(() => {
   if (isWin) process.env.NODE_OPTIONS = `${saved.NODE_OPTIONS ?? ''} --require "${PRELOAD.replace(/\\/g, '/')}"`.trim();
 });
 
-afterEach(() => {
+afterEach(async () => {
   for (const [k, v] of Object.entries(saved)) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
-  fs.rmSync(home, { recursive: true, force: true });
+  await removeOnceReleased(home, { recursive: true });
 });
 
 describe('installLifecycleIntegrations — the Codex native form', () => {
@@ -212,7 +236,7 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(hookBlock().native).toBeNull();
   });
 
-  it('upgrades an existing node install in place, and is idempotent after', () => {
+  it('upgrades an existing node install in place, and is idempotent after', async () => {
     writeCodexConfig('# mine\nmodel = "o3"\n');
     installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
     const nodeText = readConfig();
@@ -230,7 +254,7 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
     expect(readConfig()).toBe(nativeText);
     // With no copy either, the exact node text comes back.
-    fs.unlinkSync(out.codexNative.hooks!);
+    await removeOnceReleased(out.codexNative.hooks!);
     installLifecycleIntegrations(pathsWith(null), { codexVersionOutput: VERSION_OK });
     expect(readConfig()).toBe(nodeText);
   });
@@ -248,12 +272,12 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(out.codexNative.notify);
   });
 
-  it('a downgrade never leaves an entry naming a binary that is gone', () => {
+  it('a downgrade never leaves an entry naming a binary that is gone', async () => {
     writeCodexConfig('model = "o3"\n');
     const paths = pathsWith(fakeNative(home));
     const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
     logFiring();
-    fs.unlinkSync(out.codexNative.notify!);
+    await removeOnceReleased(out.codexNative.notify!);
     expect(statusLifecycleIntegrations(paths).codexNotify.state).toBe('stale');
     expect(statusLifecycleIntegrations(paths).codexHooks.state).toBe('stale');
     // An older caller that knows nothing of the native form (the app's boot

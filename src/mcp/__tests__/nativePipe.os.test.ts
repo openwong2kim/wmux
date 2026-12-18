@@ -292,6 +292,11 @@ describe.runIf(pipe)('native pipe listener through NativePipeSocket', () => {
       socket.resume();
       await closed(socket);
     }
+    // The baseline is the idle listener: its accept thread alone. A conn's
+    // I/O thread reports `close` before it returns, and an earlier case's
+    // closed listener ends its threads off the JS thread, so a count read
+    // right after either can still include them.
+    await vi.waitFor(() => expect(workers()).toBe(1), { timeout: 10_000 });
     const baseWorkers = workers();
     const baseHandles = handles();
     for (let i = 0; i < 1000; i++) {
