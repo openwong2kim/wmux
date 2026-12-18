@@ -73,10 +73,16 @@ class ProtectedPipeChrome extends FakeBrowser {
       this.reply(c, '"result":{"browserContextId":"CTX1"}');
       return;
     }
-    if (c.method === 'Target.createTarget' && this.proxyPort && String(c.params.url).startsWith('http')) {
-      const req = http.request({ host: '127.0.0.1', port: this.proxyPort, method: 'GET', path: String(c.params.url) }, (res) => res.resume());
-      req.on('error', () => undefined);
+    if (c.method === 'Page.navigate' && this.proxyPort && String(c.params.url).startsWith('http')) {
+      // Answered once the proxy's 204 is in, as Chrome reports an aborted navigation.
+      const done = () => this.reply(c, '"result":{"frameId":"F","errorText":"net::ERR_ABORTED"}');
+      const req = http.request({ host: '127.0.0.1', port: this.proxyPort, method: 'GET', path: String(c.params.url) }, (res) => {
+        res.resume();
+        res.on('end', done);
+      });
+      req.on('error', done);
       req.end();
+      return;
     }
     super.handle(c);
   }
