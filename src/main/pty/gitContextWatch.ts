@@ -304,9 +304,10 @@ export const HOST_READER_IDLE_MS = 30_000;
  * whole Electron runtime (about 85 MB) started again on every cd after it
  * idles out. Only a path on a local fixed disk is read here: anything else
  * (`\\server\share`, a mapped network, SUBST or removable drive letter, a
- * path whose drive cannot be classified) can stall with no way to stop it,
- * so it keeps a reader process of its own (key UNC_READER), killed at its
- * deadline. Linux keeps the macOS behaviour (unchanged; no measurement
+ * path whose drive cannot be classified, a local path that a junction or
+ * symbolic link takes off the disk, see leavesLocalDiskAt) can stall with
+ * no way to stop it, so it keeps a reader process of its own (key
+ * UNC_READER), killed at its deadline. Linux keeps the macOS behaviour (unchanged; no measurement
  * there).
  */
 export function offLoopReadersFor(platform: NodeJS.Platform): ProbeReaderFactory {
@@ -329,9 +330,95 @@ export const UNC_READER = '\\\\unc';
 /** How long a drive letter's local-fixed-disk answer is trusted before it is asked again. */
 export const DRIVE_KIND_TTL_MS = 60_000;
 
+/** Paths whose link answer is kept at once; the cache starts over past this. */
+const MAX_LINK_KINDS = 1_024;
+
 /** The distro whose share `p` is on, lower-cased; '' for any other path. */
 function shareOf(p: string): string {
   return /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)/i.exec(p)?.[1].toLowerCase() ?? '';
+}
+
+/** The two link reads leavesLocalDiskAt makes; neither follows the link it is asked about. */
+export interface LinkFs {
+  lstat: (p: string) => Promise<fs.Stats>;
+  readlink: (p: string) => Promise<string>;
+}
+
+const realLinkFs: LinkFs = {
+  lstat: (p) => fs.promises.lstat(p),
+  readlink: (p) => fs.promises.readlink(p),
+};
+
+/** Links followed along one path before it is given up on as not provably local. */
+const MAX_LINK_HOPS = 16;
+
+/**
+ * A Windows link target as a plain path: the `\\?\` and `\??\` prefixes a
+ * reparse point can carry are dropped, so `\\?\UNC\server\share` reads as
+ * `\\server\share` and `\??\C:\x` as `C:\x`.
+ */
+function plainLinkTarget(target: string): string {
+  const unc = /^[\\/]{2}[?.][\\/]UNC[\\/]/i.exec(target) ?? /^\\\?\?\\UNC\\/i.exec(target);
+  if (unc) return `\\\\${target.slice(unc[0].length)}`;
+  const device = /^(?:[\\/]{2}[?.][\\/]|\\\?\?\\)/.exec(target);
+  return device ? target.slice(device[0].length) : target;
+}
+
+/**
+ * Where reading Windows path `p` leaves the local fixed disk, link by link,
+ * or null when it does not. A drive letter alone does not say so:
+ * `C:\link\repo` may be a junction or a symbolic link to `\\server\share`,
+ * and so may a `.git` inside a repo. Each component is read with lstat,
+ * which looks at a link without following it, from the drive root down; a
+ * link is read with readlink (its target, again without following it) and
+ * the walk goes on from that target, so no read here reaches past the local
+ * disk. The answer is the prefix of `p` from which nothing is provably
+ * local: the first link along it whose chain ends off a drive `onLocalDisk`
+ * accepts (or runs past MAX_LINK_HOPS), or the first component that cannot
+ * be read for any reason but its absence (`p` itself when its own drive is
+ * not accepted). A component that does not exist ends the walk as local:
+ * nothing past it can be reached.
+ */
+export async function leavesLocalDiskAt(
+  p: string,
+  onLocalDisk: (drive: string) => boolean,
+  linkFs: LinkFs = realLinkFs,
+): Promise<string | null> {
+  let current = p;
+  let firstLink: string | null = null;
+  for (let hops = 0; hops <= MAX_LINK_HOPS; hops++) {
+    const drive = /^([A-Za-z]):(?:[\\/]|$)/.exec(current)?.[1].toUpperCase();
+    if (!drive || !onLocalDisk(drive)) return firstLink ?? p;
+    const parts = current.slice(2).split(/[\\/]+/).filter((part) => part.length > 0);
+    let prefix = `${drive}:\\`;
+    let next: string | null = null;
+    for (let i = 0; i < parts.length; i++) {
+      prefix = path.win32.join(prefix, parts[i]);
+      let stats: fs.Stats;
+      try {
+        stats = await linkFs.lstat(prefix);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        return code === 'ENOENT' || code === 'ENOTDIR' ? null : firstLink ?? prefix;
+      }
+      if (!stats.isSymbolicLink()) continue;
+      firstLink ??= prefix;
+      let target: string;
+      try {
+        target = plainLinkTarget(await linkFs.readlink(prefix));
+      } catch {
+        return firstLink;
+      }
+      const absolute = /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(target)
+        ? target
+        : path.win32.resolve(path.win32.dirname(prefix), target);
+      next = path.win32.join(absolute, ...parts.slice(i + 1));
+      break;
+    }
+    if (next === null) return null;
+    current = next;
+  }
+  return firstLink ?? p;
 }
 
 /** Settles with `work`'s value, or `undefined` once `ms` pass first or `work` fails. */
@@ -476,6 +563,16 @@ export class GitContextWatcher extends EventEmitter {
   private readonly localFixedDrive: (root: string) => boolean;
   /** Per drive letter (upper case): whether it is a local fixed disk, and when that was asked. */
   private readonly driveKinds = new Map<string, { local: boolean; at: number }>();
+  private readonly linkFs: LinkFs | undefined;
+  /** Per path on a local fixed disk (lower case): when its links were last found to stay on the disk (leavesLocalDiskAt). */
+  private readonly localPaths = new Map<string, number>();
+  /**
+   * Per prefix (lower case) from which reads leave the local disk through a
+   * link (leavesLocalDiskAt): when that was found. Every path under it is
+   * read by the UNC_READER process, and readerKey keeps that reader for a
+   * pane watched there.
+   */
+  private readonly offDiskPrefixes = new Map<string, number>();
   /** One reader per share in use ('' for host paths); closed once unused. */
   private readonly readers = new Map<string, ProbeReader>();
   /** The WSL-share cwd each session waits on; a superseded one is dropped. */
@@ -509,6 +606,8 @@ export class GitContextWatcher extends EventEmitter {
       offLoop?: boolean;
       /** Test seam: whether a drive root (`C:\\`) is a local fixed disk (see onLocalFixedDrive). */
       localFixedDrive?: (root: string) => boolean;
+      /** Test seam: the link reads leavesLocalDiskAt makes. */
+      linkFs?: LinkFs;
     } = {},
   ) {
     super();
@@ -516,6 +615,7 @@ export class GitContextWatcher extends EventEmitter {
     this.isRemote = remote.isRemote ?? ((cwd) => WSL_SHARE.test(cwd));
     this.offLoop = remote.offLoop === true;
     this.localFixedDrive = remote.localFixedDrive ?? onLocalFixedDrive;
+    this.linkFs = remote.linkFs;
     const io = remote.io;
     this.makeReader = remote.readers
       ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReadersFor(process.platform) : defaultReaders);
@@ -642,14 +742,25 @@ export class GitContextWatcher extends EventEmitter {
   /**
    * Which reader answers for `p`: its WSL distro, '' for a path on a local
    * fixed disk, and UNC_READER for every other Windows path (offLoop on
-   * Windows only): a network path, a mapped, SUBST or removable drive, or a
-   * drive that cannot be classified.
+   * Windows only): a network path, a mapped, SUBST or removable drive, a
+   * drive that cannot be classified, or a local path last found to lead
+   * through a link off the local disk (see checkLinks).
    */
   private readerKey(p: string): string {
     const share = shareOf(p);
     if (share || !this.offLoop || process.platform !== 'win32') return share;
     const drive = /^([A-Za-z]):[\\/]/.exec(p)?.[1].toUpperCase();
-    return drive && this.onLocalFixedDisk(drive) ? '' : UNC_READER;
+    if (!drive || !this.onLocalFixedDisk(drive)) return UNC_READER;
+    return this.offDiskPrefixOf(p.toLowerCase(), Date.now()) ? UNC_READER : '';
+  }
+
+  /** Whether a fresh off-disk prefix covers `id` (a lower-cased path). */
+  private offDiskPrefixOf(id: string, now: number): boolean {
+    for (const [prefix, at] of this.offDiskPrefixes) {
+      if (now - at >= DRIVE_KIND_TTL_MS) continue;
+      if (id === prefix || id.startsWith(prefix.endsWith('\\') ? prefix : `${prefix}\\`)) return true;
+    }
+    return false;
   }
 
   /** Whether a drive letter is a local fixed disk, asked at most once per DRIVE_KIND_TTL_MS; false when the check fails. */
@@ -663,9 +774,47 @@ export class GitContextWatcher extends EventEmitter {
     return local;
   }
 
+  /**
+   * Whether a path readerKey sends to this process still needs
+   * leavesLocalDiskAt: only offLoop on Windows, and only once per
+   * DRIVE_KIND_TTL_MS per path, so a polled HEAD is checked again at most
+   * once a minute.
+   */
+  private needsLinkCheck(p: string): boolean {
+    if (!this.offLoop || process.platform !== 'win32') return false;
+    const checked = this.localPaths.get(p.toLowerCase());
+    return checked === undefined || Date.now() - checked >= DRIVE_KIND_TTL_MS;
+  }
+
+  /**
+   * A path on a local fixed disk is read in this process only once
+   * leavesLocalDiskAt has found that no link along it leads off the disk;
+   * otherwise the prefix it leaves from is noted, and readerKey sends every
+   * path under it to the UNC_READER process.
+   */
+  private async checkLinks(p: string): Promise<void> {
+    const offAt = await leavesLocalDiskAt(p, (drive) => this.onLocalFixedDisk(drive), this.linkFs)
+      .catch(() => p);
+    const now = Date.now();
+    if (offAt === null) {
+      if (this.localPaths.size >= MAX_LINK_KINDS) this.localPaths.clear();
+      this.localPaths.set(p.toLowerCase(), now);
+      return;
+    }
+    if (this.offDiskPrefixes.size >= MAX_LINK_KINDS) this.offDiskPrefixes.clear();
+    this.offDiskPrefixes.set(offAt.toLowerCase(), now);
+  }
+
   /** Through the share's own reader, so one wedged distro holds up only its panes. */
   private probe(probe: Probe, signal?: AbortSignal): Promise<ProbeAnswer> {
     const share = this.readerKey(probe.path);
+    if (share === '' && this.needsLinkCheck(probe.path)) {
+      return this.checkLinks(probe.path).then(() => this.readWith(this.readerKey(probe.path), probe, signal));
+    }
+    return this.readWith(share, probe, signal);
+  }
+
+  private readWith(share: string, probe: Probe, signal?: AbortSignal): Promise<ProbeAnswer> {
     let reader = this.readers.get(share);
     if (!reader) this.readers.set(share, reader = this.makeReader(share));
     return reader.read(probe, signal);
