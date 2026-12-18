@@ -15,51 +15,26 @@ import {
   mintCommanderToken,
   __resetCommanderTrustForTesting,
 } from '../../../deck/commanderTrust';
-import {
-  grantReExamineLease,
-  __resetReExamineLeasesForTesting,
-} from '../../../deck/reExamineLease';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
+import type { RpcMethod } from '../../../../shared/rpc';
 
 const { sendToRendererMock } = vi.hoisted(() => ({ sendToRendererMock: vi.fn() }));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
 
-// WP3 self-resolve gate reads three stores (mode / heartbeat TTL / decision).
-// Mock the two config stores and the decision read/write; keep the pure helpers
-// (isDecisionStale, renderDecisionBlock, raiseDecision) real via importActual so
-// the gate's staleness math and requestDecision keep exercising real code.
-type Decision = import('../../../deck/deckDecisionStore').WorkspaceDecision;
-const {
-  modeMock,
-  ttlMock,
-  decisionRef,
-  resolveDecisionMock,
-  raiseDecisionMock,
-  replaceStaleDecisionMock,
-} = vi.hoisted(() => ({
-  modeMock: vi.fn<() => 'off' | 'assist' | 'danger'>(() => 'danger'),
-  ttlMock: vi.fn<() => number>(() => 30 * 60_000),
-  decisionRef: { current: null as Decision | null },
-  resolveDecisionMock: vi.fn(),
+// Spies on the decision store's writers, so a test can prove a dispatch left
+// deck-decisions.json untouched.
+const { raiseDecisionMock, resolveDecisionMock, replaceStaleDecisionMock } = vi.hoisted(() => ({
   raiseDecisionMock: vi.fn(),
+  resolveDecisionMock: vi.fn(),
   replaceStaleDecisionMock: vi.fn(),
-}));
-vi.mock('../../../deck/deckAutonomyStore', () => ({
-  loadWorkspaceMode: (_ws: string) => modeMock(),
-}));
-vi.mock('../../../deck/deckHeartbeatStore', () => ({
-  loadDeckHeartbeat: () => ({ enabled: true, intervalMs: 180_000, decisionTtlMs: ttlMock() }),
 }));
 vi.mock('../../../deck/deckDecisionStore', async (orig) => {
   const actual = await orig<typeof import('../../../deck/deckDecisionStore')>();
   return {
     ...actual,
-    loadWorkspaceDecision: (_ws: string) => decisionRef.current,
-    resolveDecision: (ws: string, id: string, resolution: string) =>
-      resolveDecisionMock(ws, id, resolution),
-    raiseDecision: (ws: string, args: unknown) => raiseDecisionMock(ws, args),
-    replaceStaleDecision: (ws: string, expectedId: string, ttlMs: number, args: unknown) =>
-      replaceStaleDecisionMock(ws, expectedId, ttlMs, args),
+    raiseDecision: (...args: unknown[]) => raiseDecisionMock(...args),
+    resolveDecision: (...args: unknown[]) => resolveDecisionMock(...args),
+    replaceStaleDecision: (...args: unknown[]) => replaceStaleDecisionMock(...args),
   };
 });
 
@@ -315,333 +290,36 @@ describe('deck.resolveCommanderWorkspace', () => {
   });
 });
 
-// deck.resolveDecision — the WP3 brain self-resolve of a STALE pending decision.
-// Server-enforced 3-condition gate: mode must be 'auto', the decision must be
-// stale (age > TTL), and the resolution must be substantive (>= 20 chars). Each
-// failing condition alone rejects with its OWN error string.
-describe('deck.resolveDecision (WP3 self-resolve gate)', () => {
-  const TTL = 30 * 60_000;
-  const GOOD_RESOLUTION = 'Per CLAUDE.md: PRs never bump the version, so no bump.';
-
-  const stalePending = (id = 'dec-1'): Decision => ({
-    id,
-    question: 'Bump version?',
-    options: [],
-    context: '',
-    status: 'pending',
-    raisedAt: Date.now() - TTL - 60_000, // an hour-ish old → stale
-  });
-
-  const resolve = (
-    router: RpcRouter,
-    params: Record<string, unknown>,
-  ): Promise<{ ok: boolean; result?: unknown; error?: unknown }> =>
-    router.dispatch({ id: '1', method: 'deck.resolveDecision', params }) as Promise<{
-      ok: boolean;
-      result?: unknown;
-      error?: unknown;
-    }>;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    __resetCommanderTrustForTesting();
-    __resetReExamineLeasesForTesting();
-    // Restore the "all conditions pass" defaults after clearAllMocks. The
-    // re-examine lease (round-5 gate 0) is granted so the mode/TTL/substance
-    // conditions below are each exercised in isolation.
-    grantReExamineLease('ws-1', 'dec-1');
-    modeMock.mockReturnValue('danger');
-    ttlMock.mockReturnValue(TTL);
-    decisionRef.current = stalePending();
-    resolveDecisionMock.mockImplementation(
-      async (_ws: string, id: string, resolution: string) => {
-        const cur = decisionRef.current;
-        if (!cur || cur.id !== id || cur.status !== 'pending') return null;
-        const next: Decision = { ...cur, status: 'resolved', resolution, resolvedAt: Date.now() };
-        decisionRef.current = next;
-        return next;
-      },
-    );
-  });
-
-  it('resolves when ALL three conditions hold, and the pending clears', async () => {
-    const token = mintCommanderToken('ws-1');
-    const res = await resolve(setup(), { token, id: 'dec-1', resolution: GOOD_RESOLUTION });
-    expect(res.ok).toBe(true);
-    expect((res.result as { ok: boolean; id: string })).toEqual({ ok: true, id: 'dec-1' });
-    expect(resolveDecisionMock).toHaveBeenCalledWith('ws-1', 'dec-1', GOOD_RESOLUTION);
-    expect(decisionRef.current?.status).toBe('resolved');
-  });
-
-  it('rejects a non-auto workspace with mode_not_auto (mode condition alone)', async () => {
-    modeMock.mockReturnValue('assist');
-    const token = mintCommanderToken('ws-1');
-    const res = await resolve(setup(), { token, id: 'dec-1', resolution: GOOD_RESOLUTION });
-    expect((res.result as { ok: boolean; error: string })).toEqual({
-      ok: false,
-      error: 'mode_not_auto',
-    });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-    expect(decisionRef.current?.status).toBe('pending');
-  });
-
-  it('rejects a fresh (not-yet-stale) decision with not_stale (age condition alone)', async () => {
-    decisionRef.current = { ...stalePending(), raisedAt: Date.now() }; // age ~0
-    const token = mintCommanderToken('ws-1');
-    const res = await resolve(setup(), { token, id: 'dec-1', resolution: GOOD_RESOLUTION });
-    expect((res.result as { ok: boolean; error: string })).toEqual({
-      ok: false,
-      error: 'not_stale',
-    });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a too-short resolution with insufficient_basis (substance condition alone)', async () => {
-    const token = mintCommanderToken('ws-1');
-    const res = await resolve(setup(), { token, id: 'dec-1', resolution: 'yes' });
-    expect((res.result as { ok: boolean; error: string })).toEqual({
-      ok: false,
-      error: 'insufficient_basis',
-    });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a call OUTSIDE a live re-examine turn with no_reexamine_lease (round-5 gate 0)', async () => {
-    __resetReExamineLeasesForTesting(); // no re-examine turn is running
-    const token = mintCommanderToken('ws-1');
-    const res = await resolve(setup(), { token, id: 'dec-1', resolution: GOOD_RESOLUTION });
-    expect((res.result as { ok: boolean; error: string })).toEqual({
-      ok: false,
-      error: 'no_reexamine_lease',
-    });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a lease for a DIFFERENT decision id (lease is decision-scoped)', async () => {
-    __resetReExamineLeasesForTesting();
-    grantReExamineLease('ws-1', 'dec-other'); // re-examine running, but for another decision
-    const token = mintCommanderToken('ws-1');
-    const res = await resolve(setup(), { token, id: 'dec-1', resolution: GOOD_RESOLUTION });
-    expect((res.result as { ok: boolean; error: string })).toEqual({
-      ok: false,
-      error: 'no_reexamine_lease',
-    });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a mismatched / absent pending decision id with not_pending', async () => {
-    const token = mintCommanderToken('ws-1');
-    const wrongId = await resolve(setup(), { token, id: 'other', resolution: GOOD_RESOLUTION });
-    expect((wrongId.result as { error: string }).error).toBe('not_pending');
-
-    decisionRef.current = null;
-    const none = await resolve(setup(), { token, id: 'dec-1', resolution: GOOD_RESOLUTION });
-    expect((none.result as { error: string }).error).toBe('not_pending');
-  });
-
-  it('throws (fails closed) without a live commander token', async () => {
-    const token = mintCommanderToken('ws-1');
-    const router = setup();
-    for (const params of [
-      { id: 'dec-1', resolution: GOOD_RESOLUTION }, // no token
-      { token: 'guessed', id: 'dec-1', resolution: GOOD_RESOLUTION },
-      { token, id: '', resolution: GOOD_RESOLUTION }, // live token but missing id
-    ]) {
-      const res = await resolve(router, params);
-      expect(res.ok).toBe(false);
-    }
-  });
-});
-
-// ─── 3-way review regression coverage ────────────────────────────────────────
-
-// Lost-clock polarity guard: isDecisionStale treats raisedAt<=0 as "stale
-// immediately" (conservative for the heartbeat — wake early), but for the
-// SELF-RESOLVE gate that polarity is dangerous (resolve early). The RPC must
-// fail CLOSED on a lost clock: without a trustworthy age the TTL cannot be
-// proven elapsed, so the decision stays human-only.
-describe('deck.resolveDecision — lost-clock polarity guard', () => {
-  const TTL = 30 * 60_000;
-  const GOOD_RESOLUTION = 'Per deck-policy.md: worktree rule settles this question.';
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    __resetCommanderTrustForTesting();
-    __resetReExamineLeasesForTesting();
-    grantReExamineLease('ws-1', 'dec-0'); // gate 0 satisfied — the polarity is under test
-    modeMock.mockReturnValue('danger');
-    ttlMock.mockReturnValue(TTL);
-  });
-
-  it('rejects raisedAt=0 (sanitize fallback) with not_stale even though isDecisionStale says stale', async () => {
-    decisionRef.current = {
-      id: 'dec-0',
-      question: 'Where?',
-      options: [],
-      context: '',
-      status: 'pending',
-      raisedAt: 0, // lost clock — reads as epoch-old to isDecisionStale
-    };
-    const router = new RpcRouter();
-    registerDeckRpc(router, () => fakeWindow);
-    const token = mintCommanderToken('ws-1');
-    const res = (await router.dispatch({
-      id: '1',
-      method: 'deck.resolveDecision',
-      params: { token, id: 'dec-0', resolution: GOOD_RESOLUTION },
-    })) as { ok: boolean; result?: unknown };
-    expect((res.result as { ok: boolean; error: string })).toEqual({
-      ok: false,
-      error: 'not_stale',
-    });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-  });
-});
-
-// Stale replace: the re-examine prompt offers "re-raise a sharper question,
-// which replaces this one". That contract only exists for a STALE pending
-// decision — a fresh pending one still refuses a second raise (no stacking).
-describe('deck.requestDecision — stale replace', () => {
-  const TTL = 30 * 60_000;
-
-  const pendingAgedMs = (ageMs: number): Decision => ({
-    id: 'dec-old',
-    question: 'Old question?',
-    options: [],
-    context: '',
-    status: 'pending',
-    raisedAt: Date.now() - ageMs,
-  });
-
-  const request = (
-    router: RpcRouter,
-    params: Record<string, unknown>,
-  ): Promise<{ ok: boolean; result?: unknown }> =>
-    router.dispatch({ id: '1', method: 'deck.requestDecision', params }) as Promise<{
-      ok: boolean;
-      result?: unknown;
-    }>;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    __resetCommanderTrustForTesting();
-    ttlMock.mockReturnValue(TTL);
-    raiseDecisionMock.mockImplementation(async (_ws: string, args: { question: string }) => ({
-      id: 'dec-new',
-      question: args.question,
-      options: [],
-      context: '',
-      status: 'pending' as const,
-      raisedAt: Date.now(),
-    }));
-  });
-
-  it('refuses a second raise while a FRESH decision is pending (no stacking)', async () => {
-    decisionRef.current = pendingAgedMs(60_000); // 1 min old — fresh
-    const token = mintCommanderToken('ws-1');
-    const res = await request(setup(), { token, question: 'Sharper question?' });
-    expect((res.result as { ok: boolean; error: string; id: string })).toEqual({
-      ok: false,
-      error: 'decision_pending',
-      id: 'dec-old',
-    });
-    expect(raiseDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it('REPLACES a STALE pending decision via the CAS (never last-writer-wins raise)', async () => {
-    decisionRef.current = pendingAgedMs(TTL + 60_000); // past the TTL — stale
-    replaceStaleDecisionMock.mockResolvedValue({
-      id: 'dec-new',
-      question: 'Sharper question?',
-      options: [],
-      context: '',
-      status: 'pending' as const,
-      raisedAt: Date.now(),
-    });
-    const token = mintCommanderToken('ws-1');
-    const res = await request(setup(), { token, question: 'Sharper question?' });
-    expect((res.result as { ok: boolean; id: string })).toEqual({ ok: true, id: 'dec-new' });
-    // The replace must go through the CAS, NOT the last-writer-wins raise —
-    // raiseDecision would overwrite a concurrent human resolve (round 2 P1).
-    expect(replaceStaleDecisionMock).toHaveBeenCalledWith(
-      'ws-1',
-      'dec-old',
-      TTL,
-      expect.objectContaining({ question: 'Sharper question?' }),
-    );
-    expect(raiseDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it('refuses when the CAS loses (human resolved concurrently) — answer preserved', async () => {
-    decisionRef.current = pendingAgedMs(TTL + 60_000); // stale at check time
-    replaceStaleDecisionMock.mockResolvedValue(null); // ...but the human's resolve won the write
-    const token = mintCommanderToken('ws-1');
-    const res = await request(setup(), { token, question: 'Sharper question?' });
-    expect((res.result as { ok: boolean; error: string; id: string })).toEqual({
-      ok: false,
-      error: 'decision_pending',
-      id: 'dec-old',
-    });
-    expect(raiseDecisionMock).not.toHaveBeenCalled();
-  });
-});
-
-describe('main-owned cards — no brain resolves or raises one', () => {
+// The brain decision RPCs were removed: no shipped component could reach them.
+// Whoever calls them now, commander or bot, gets an unknown method and the
+// decision store is never written.
+describe('removed decision RPCs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     __resetCommanderTrustForTesting();
   });
 
-  it('deck.resolveDecision refuses a bot\'s ask_person card even in danger mode with a lease', async () => {
-    decisionRef.current = {
-      id: 'dec-h', question: 'Which branch?', options: ['main', 'dev'], context: '',
-      status: 'pending', raisedAt: Date.now() - 3 * 60 * 60_000, origin: 'ask_person', ref: 'h1', handoffId: 'h1',
-    };
-    modeMock.mockReturnValue('danger');
-    const token = mintCommanderToken('ws-1');
-    grantReExamineLease('ws-1', 'dec-h');
-    const res = (await setup().dispatch({
-      id: '1', method: 'deck.resolveDecision',
-      params: { token, id: 'dec-h', resolution: 'main — a binding rule settles this.' },
-    })) as { result?: { ok: boolean; error?: string } };
-    expect(res.result).toEqual({ ok: false, error: 'main_owned' });
-    expect(resolveDecisionMock).not.toHaveBeenCalled();
-  });
+  const tokens = () => [
+    mintCommanderToken('ws-1'),
+    mintBotToken({ workspaceId: 'ws-1', botId: 'bot-0000abcd', role: 'lead' }),
+  ];
 
-  it('deck.requestDecision never forwards an origin from the wire', async () => {
-    decisionRef.current = null;
-    raiseDecisionMock.mockResolvedValue({ id: 'd', question: 'q', options: [], context: '', status: 'pending', raisedAt: 1 });
-    const token = mintCommanderToken('ws-1');
-    await setup().dispatch({
-      id: '1', method: 'deck.requestDecision',
-      params: { token, question: 'q', origin: 'ask_person', ref: 'x' },
+  for (const method of ['deck.requestDecision', 'deck.resolveDecision']) {
+    it(`${method} is an unknown method for a commander and a bot`, async () => {
+      for (const token of tokens()) {
+        const res = await setup().dispatch({
+          id: '1',
+          // No longer an RpcMethod: the wire still carries any string.
+          method: method as RpcMethod,
+          params: { token, question: 'Ship it?', id: 'dec-1', resolution: 'A long enough basis to resolve.' },
+        });
+        expect(res).toEqual({ id: '1', ok: false, error: `Unknown method: ${method}` });
+      }
+      expect(raiseDecisionMock).not.toHaveBeenCalled();
+      expect(resolveDecisionMock).not.toHaveBeenCalled();
+      expect(replaceStaleDecisionMock).not.toHaveBeenCalled();
     });
-    const args = raiseDecisionMock.mock.calls[0][1] as Record<string, unknown>;
-    expect(args).not.toHaveProperty('origin');
-    expect(args).not.toHaveProperty('ref');
-  });
-});
-
-describe('main-owned cards — a stale one is never replaced by a brain question', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    __resetCommanderTrustForTesting();
-  });
-
-  it('deck.requestDecision refuses to replace a TTL-expired ask_person card', async () => {
-    decisionRef.current = {
-      id: 'dec-h', question: 'Which branch?', options: ['main', 'dev'], context: '',
-      status: 'pending', raisedAt: Date.now() - 24 * 60 * 60_000, origin: 'ask_person', ref: 'h1', handoffId: 'h1',
-    };
-    ttlMock.mockReturnValue(60_000);
-    const token = mintCommanderToken('ws-1');
-    const res = (await setup().dispatch({
-      id: '1', method: 'deck.requestDecision', params: { token, question: 'Replace it?' },
-    })) as { result?: unknown };
-    expect(res.result).toEqual({ ok: false, error: 'decision_pending', id: 'dec-h' });
-    expect(replaceStaleDecisionMock).not.toHaveBeenCalled();
-    expect(raiseDecisionMock).not.toHaveBeenCalled();
-  });
+  }
 });
 
 // #2398 — a pane whose terminal has not started has no pty: a commander's or

@@ -545,8 +545,6 @@ export type RpcMethod =
   | 'deck.resolvePaneRoute'
   | 'deck.resolveCommanderWorkspace'
   | 'deck.completeWork'
-  | 'deck.requestDecision'
-  | 'deck.resolveDecision'
   | 'deck.state.prune'
   | 'browser.tabs'
   | 'browser.open'
@@ -975,8 +973,6 @@ export const ALL_RPC_METHODS = [
   'deck.resolvePaneRoute',
   'deck.resolveCommanderWorkspace',
   'deck.completeWork',
-  'deck.requestDecision',
-  'deck.resolveDecision',
   'deck.state.prune',
   'browser.tabs',
   'browser.open',

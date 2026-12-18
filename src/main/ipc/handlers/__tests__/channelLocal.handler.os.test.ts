@@ -28,7 +28,6 @@ const { teardownMock } = vi.hoisted(() => ({
 
 vi.mock('../../../deck/deckWorkspaceTeardown', () => ({
   teardownWorkspaceDeckState: (workspaceId: string, opts?: unknown) => teardownMock(workspaceId, opts),
-  surfaceStrandedWork: vi.fn(),
 }));
 
 const recordTaskStateMock = vi.fn(async () => undefined);

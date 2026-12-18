@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { deliberateSleep } from '../../../test-utils/waitFor';
 
 // Teardown, archive and race logic is what these cases check, not crash
 // durability. deckWorkStore writes with `durable: true`; on windows-latest each
@@ -13,7 +12,7 @@ vi.mock('../../../daemon/util/atomicWrite', async (importOriginal) => {
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { teardownWorkspaceDeckState, surfaceStrandedWork } from '../deckWorkspaceTeardown';
+import { teardownWorkspaceDeckState } from '../deckWorkspaceTeardown';
 import { setWorkspaceMode, loadDeckAutonomy, getDeckAutonomyPath } from '../deckAutonomyStore';
 import {
   beginOrContinueDeckWork,
@@ -137,55 +136,6 @@ describe('deckWorkspaceTeardown — teardownWorkspaceDeckState', () => {
     expect(logLines.some((l) => l.startsWith('[autonomy]') && l.includes('deleted'))).toBe(true);
   });
 
-});
-
-describe('surfaceStrandedWork shared function', () => {
-  it('raises a decision when dropped work has pending A2A tasks', async () => {
-    const work: ActiveDeckWork = {
-      id: 'work-1',
-      workspaceId: 'ws-test',
-      objective: 'do research',
-      followUps: [],
-      startedAt: Date.now(),
-      updatedAt: Date.now(),
-      a2aTasks: {
-        'task-1': {
-          taskId: 'task-1',
-          to: 'agent-1',
-          state: 'working',
-          updatedAt: Date.now(),
-        },
-      },
-    };
-
-    surfaceStrandedWork('ws-test', work, 'cleared', dir);
-    // raiseDecision is fire-and-forget and writes the decision file; a fixed
-    // 20 ms sleep lost that race once on the loaded Windows shard.
-    const decision = await vi.waitFor(() => {
-      const d = loadWorkspaceDecision('ws-test', dir);
-      expect(d).not.toBeNull();
-      return d;
-    }, { timeout: 10_000 });
-    expect(decision?.question).toContain('Cancel those tasks, or leave them running?');
-    expect(decision?.options).toEqual(['Cancel the old tasks', 'Leave them running']);
-  });
-
-  it('does not raise a decision when work has no pending A2A tasks', async () => {
-    const work: ActiveDeckWork = {
-      id: 'work-2',
-      workspaceId: 'ws-test-2',
-      objective: 'clean work',
-      followUps: [],
-      startedAt: Date.now(),
-      updatedAt: Date.now(),
-      a2aTasks: {},
-    };
-
-    surfaceStrandedWork('ws-test-2', work, 'cleared', dir);
-    await deliberateSleep(20, 'negative: no decision is raised');
-
-    expect(loadWorkspaceDecision('ws-test-2', dir)).toBeNull();
-  });
 });
 
 describe('deckWorkspaceTeardown — archive before clearing (workspace removal)', () => {

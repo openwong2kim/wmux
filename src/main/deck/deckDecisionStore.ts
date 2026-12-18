@@ -1,13 +1,11 @@
 // ─── Command Deck — durable decision gate (M1) ──────────────────────────────
 //
-// A brain-raised, restart-surviving "I need a human decision" checkpoint. The
-// orchestrator brain calls the MCP tool `deck_ask_decision` (→ pipe RPC
-// `deck.requestDecision`) when it hits a fork only a human should settle; the
-// pending decision is persisted here and BLOCKS that workspace's auto-wake loop
-// (CommanderEventCoalescer / DeckScheduler consult `hasPendingDecision`) until a
-// human resolves it in the Deck UI (ipcMain `deck:decision:resolve`). On resolve
-// the brain resumes with the resolution injected into its next turn
-// (`withLoopContext` → `renderDecisionBlock`).
+// A restart-surviving "a human needs to decide this" checkpoint. The records
+// raised today are the cards of a bot's `ask_person` questions (origin
+// 'ask_person'): main raises each one in a room thread and acts on the
+// human's answer. A record with no origin was raised by the retired v1
+// orchestrator brain; nothing answers it any more, and
+// `expireUnanswerableDecisions` drops it at start.
 //
 // Because it is an atomic JSON file in the wmux data dir — the exact pattern of
 // deck-loop-state.json — it survives an app close / reboot for FREE: no extra
@@ -85,8 +83,8 @@ export interface WorkspaceDecision {
  *  no brain ever sees or resolves the card. */
 export type DecisionOrigin = 'ask_person';
 
-/** Origins whose cards main answers. Never set from the wire (deck.requestDecision
- *  takes no origin), never shown to a brain, never resolvable by one. */
+/** Origins whose cards main answers. Set only by main (no RPC takes an
+ *  origin), never shown to a brain, never resolvable by one. */
 export const MAIN_OWNED_ORIGINS: readonly DecisionOrigin[] = ['ask_person'];
 
 /** Origins of cards Moa raised (its issue proposals, hand-offs and goal
@@ -268,7 +266,7 @@ export function loadThreadDecision(workspaceId: string, threadId: ThreadId, dir?
 }
 
 /** A card main answers (a bot's ask_person question): never shown to a
- *  brain, never re-examined, never resolvable through deck.resolveDecision. */
+ *  brain, never re-examined, never resolvable by one. */
 export function isMainOwnedDecision(d: Pick<WorkspaceDecision, 'origin'> | null | undefined): boolean {
   return !!d?.origin && MAIN_OWNED_ORIGINS.includes(d.origin);
 }

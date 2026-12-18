@@ -2797,7 +2797,7 @@ if (COMMANDER_MODE) {
   // presses the keystroke that record specifies — never text from this call.
   registerCommanderOnly(
     'approval_press',
-    "Answer an approval prompt on a fan-out worker YOU delegated. Give the worker's ptyId (or an approvalId from an approval event) plus an explicit decision, and the daemon resolves its pending approval record: it re-reads the pane, presses the option the record specifies, and writes the decision to history. Use this instead of terminal_send — a typed digit is not an approval and is refused on a pane that has one pending. Refusal reasons: not-your-task (the pane is not one of your delegated task workspaces), ambiguous (that pane holds several pending approvals — name the approvalId from the list it returns), press-capability-off / autonomy-off (the operator has not granted unattended presses for that worker — raise it with deck_ask_decision), prompt-gone (read the pane again).",
+    "Answer an approval prompt on a fan-out worker YOU delegated. Give the worker's ptyId (or an approvalId from an approval event) plus an explicit decision, and the daemon resolves its pending approval record: it re-reads the pane, presses the option the record specifies, and writes the decision to history. Use this instead of terminal_send — a typed digit is not an approval and is refused on a pane that has one pending. Refusal reasons: not-your-task (the pane is not one of your delegated task workspaces), ambiguous (that pane holds several pending approvals — name the approvalId from the list it returns), press-capability-off / autonomy-off (the operator has not granted unattended presses for that worker — tell your user), prompt-gone (read the pane again).",
     {
       ptyId: z
         .string()

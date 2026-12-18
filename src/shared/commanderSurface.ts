@@ -199,12 +199,10 @@ export const COMMANDER_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   'input.sendKey',
   'input.readScreen',
   'terminal.readEvents',
-  // command deck routing / identity / decision gate
+  // command deck routing / identity / work completion
   'deck.resolvePaneRoute',
   'deck.resolveCommanderWorkspace',
   'deck.completeWork',
-  'deck.requestDecision',
-  'deck.resolveDecision',
   // events
   'events.poll',
   // agent-to-agent + channels + missions

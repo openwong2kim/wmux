@@ -266,7 +266,8 @@ describe('approval.press', () => {
 
     expect(res.ok).toBe(false);
     expect(res.reason).toBe('press-capability-off');
-    expect(res.note).toContain('deck_ask_decision');
+    expect(res.note).toContain('tell your user');
+    expect(res.note).not.toContain('deck_ask_decision');
   });
 
   it('says plainly that nothing is pending on that pane instead of pressing blind', async () => {

@@ -331,12 +331,6 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // Final-response barrier for a direct human request. Own commander-token auth
   // plus server-side worker/A2A checks make a separate capability redundant.
   'deck.completeWork': { capability: null },
-  // Brain-raised decision gate. Carries its OWN commander-token auth
-  // (deck.rpc.ts), so no capability gate — same posture as the deck.resolve* pair.
-  'deck.requestDecision': { capability: null },
-  // Brain self-resolve of a stale decision (WP3). Same commander-token auth +
-  // server-side auto/staleness/substance gate, so no capability gate either.
-  'deck.resolveDecision': { capability: null },
   // Orphan Deck state prune (`wmux deck state --prune --yes`). Runs inside the
   // app so its writes share the stores' in-process locks and caches; it
   // deletes state, so it carries the same internal gate as workspace.close.

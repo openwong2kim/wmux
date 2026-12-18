@@ -22,15 +22,11 @@ import {
   archiveDeckWork,
   clearActiveDeckWork,
   loadActiveDeckWork,
-  hasPendingDeckWorkA2aTasks,
-  renderStrandedDeckWorkBlock,
 } from './deckWorkStore';
 import { deleteWorkspaceAutonomy } from './deckAutonomyStore';
 import {
   loadWorkspaceDecision,
   clearWorkspaceDecisions,
-  hasPendingDecision,
-  raiseDecision,
 } from './deckDecisionStore';
 
 const WORKSPACE_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -52,50 +48,6 @@ export interface TeardownOptions {
   archiveActiveWork?: boolean;
   onStrandedWork?: (work: ActiveDeckWork) => void;
   log?: (line: string) => void;
-}
-
-/**
- * Surface a dropped or superseded work record with outstanding A2A tasks
- * as a decision, preserving the decision-gate pattern from deck.handler.ts.
- */
-export function surfaceStrandedWork(
-  workspaceId: string,
-  work: ActiveDeckWork,
-  reason: 'superseded' | 'cleared',
-  dir?: string,
-): void {
-  try {
-    if (!hasPendingDeckWorkA2aTasks(work)) {
-      // eslint-disable-next-line no-console
-      console.warn(`[deck] ${reason} work record ${work.id} (no delegated tasks outstanding)`);
-      return;
-    }
-    if (hasPendingDecision(workspaceId, dir)) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        `[deck] ${reason} work record ${work.id} has outstanding A2A tasks; ` +
-        'a decision is already pending, not replacing it',
-      );
-      return;
-    }
-    const question = reason === 'superseded'
-      ? 'A newer request replaced an earlier one that still has delegated tasks running. ' +
-        'Cancel those tasks, or adopt them into the new request?'
-      : 'Starting a new session dropped a request that still has delegated tasks running. ' +
-        'Cancel those tasks, or leave them running?';
-    void raiseDecision(workspaceId, {
-      question,
-      options: reason === 'superseded'
-        ? ['Cancel the old tasks', 'Adopt them into the current request']
-        : ['Cancel the old tasks', 'Leave them running'],
-      context: renderStrandedDeckWorkBlock(work),
-    }, dir).catch(() => {
-      /* best-effort — log is the fallback record */
-    });
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.warn('[deck] failed to surface stranded work:', err);
-  }
 }
 
 /**
