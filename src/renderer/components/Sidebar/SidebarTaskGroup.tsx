@@ -27,7 +27,7 @@ import { HIT_TARGET_24 } from '../hitArea';
 import Popover from '../ui/Popover';
 import { placePopover } from '../AgentToolbar/placePopover';
 import { CloseWorkspaceConfirm, type CloseConfirmAnchor } from './WorkspaceItem';
-import { CLOSE_SKIP_KEY as SKIP_KEY, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, taskRollup, withTimeout, type PaneTaskSplit } from './sidebarTree';
+import { CLOSE_SKIP_KEY as SKIP_KEY, closedPaneFoldKey, descendantTaskIds, isTaskGroupExpanded, paneRowsFinished, paneTaskFoldKey, revalidateTaskForClose, selectOwnerPaneTaskSplit, taskFinished, taskRollup, taskWorkAtRest, withTimeout, type PaneTaskSplit } from './sidebarTree';
 import { selectWorkspaceAgentRoster } from '../../stores/selectors/workspaceAgentRoster';
 import { useTaskChildren } from './taskChildrenContext';
 import { isTaskReadyForReview } from '../../stores/selectors/reviewQueue';
@@ -65,8 +65,9 @@ function useTaskGroupModel({ taskIds, foldKey, ownerActive }: TaskGroupModelArgs
   const treeIds = useMemo(() => [...taskIds, ...descendantTaskIds(taskChildren, taskIds)], [taskIds, taskChildren]);
   const statuses = useStore(useShallow((s) => treeIds.map((id) => selectWorkspaceAgentStatus(s, id))));
   // #1481 review — finished is decided per agent PANE, never from the
-  // workspace roll-up (where `complete` outranks `running`).
-  const finishedFlags = useStore(useShallow((s) => taskIds.map((id) => paneRowsFinished(selectWorkspaceAgentRoster(s, id).rows))));
+  // workspace roll-up (where `complete` outranks `running`). A closed task
+  // whose agents are at rest counts too (taskFinished).
+  const finishedFlags = useStore(useShallow((s) => taskIds.map((id) => taskFinished(s, id, selectWorkspaceAgentRoster(s, id).rows))));
   // Ready to review — the same predicate as Fleet's section (#1508 parity).
   const readyFlags = useStore(useShallow((s) => treeIds.map((id) => isTaskReadyForReview(s, id))));
   const remembered = useStore((s) => s.sidebarTaskGroupExpanded[foldKey]);
@@ -106,6 +107,17 @@ interface TaskGroupMenuProps {
   groupName: string;
   onCloseWorkspace: (id: string) => void;
   className: string;
+}
+
+/** Whether closing task `id` now would end work. An open task keeps
+ *  workspaceBusy's rule; a closed one whose agents are not all `complete` is
+ *  judged by taskFinished. After a Close and keep folder (`afterClose`) the
+ *  record is closed and detached by that close itself: only the work counts. */
+function taskWorkBusy(id: string, afterClose: boolean): boolean {
+  const st = useStore.getState();
+  const rows = selectWorkspaceAgentRoster(st, id).rows;
+  if (paneRowsFinished(rows)) return workspaceBusy(id);
+  return afterClose ? !taskWorkAtRest(st, id, rows) : !taskFinished(st, id, rows);
 }
 
 const stopBubble = (event: { stopPropagation: () => void }) => event.stopPropagation();
@@ -205,7 +217,7 @@ function TaskGroupMenu({ ownerKey, finishedIds, nameOf, toReview = 0, groupName,
               const again = revalidateTaskForClose(now, id, ownerKey, (wsId) => selectWorkspaceAgentRoster(now, wsId).rows);
               if (!again.ok) return `${name}: ${t(SKIP_KEY[again.reason])}`;
             }
-            return workspaceBusy(id) ? `${name}: ${t(SKIP_KEY['not-finished'])}` : null;
+            return taskWorkBusy(id, afterClose) ? `${name}: ${t(SKIP_KEY['not-finished'])}` : null;
           });
           if (res.ok) {
             onCloseWorkspace(id);
