@@ -1302,6 +1302,7 @@ export class DaemonPTYBridge extends EventEmitter {
       this.settledStatus = null;
       this.submittedTurnPending = false;
     }
+    this.recordEvidence('running', { source: 'spinner' }, 'applied');
     // No turn is open (a detector settled it, or a late launch edge of another
     // agent ended it) while the title spins: the title opens one, and its
     // frame dropping ends it again (endSpinnerTurn), whichever path the next
@@ -1947,8 +1948,10 @@ export class DaemonPTYBridge extends EventEmitter {
     if (!raised || !this.awaitingHuman || this.awaitingFromHook) return;
     this.awaitingHuman = false;
     this.awaitingQuestionAt = null;
-    if (this.settledStatus === 'awaiting_input') this.settledStatus = 'waiting';
-    this.recordEvidence('waiting', { source: 'input' }, 'applied');
+    if (this.settledStatus === 'awaiting_input') {
+      this.settledStatus = 'waiting';
+      this.recordEvidence('waiting', { source: 'input' }, 'applied');
+    }
   }
 
   /** The root OSC 7501 record (a copy), or undefined. */
@@ -2164,8 +2167,10 @@ export class DaemonPTYBridge extends EventEmitter {
     if (this.awaitingHuman) {
       this.awaitingHuman = false;
       this.awaitingQuestionAt = null;
-      if (this.settledStatus === 'awaiting_input') this.settledStatus = 'waiting';
-      this.recordEvidence('waiting', { source: 'input' }, 'applied');
+      if (this.settledStatus === 'awaiting_input') {
+        this.settledStatus = 'waiting';
+        this.recordEvidence('waiting', { source: 'input' }, 'applied');
+      }
     }
     this.closeTurn();
   }
@@ -3425,6 +3430,15 @@ export class DaemonPTYBridge extends EventEmitter {
     // A no-op inside the analysis that emits the event (drain is not re-entered).
     this.flushPendingDetection();
     if (this.emittingDetectorOutcome !== null) this.emittingDetectorOutcome = outcome;
+  }
+
+  /**
+   * A detector completion the daemon held (`pending`) and, once its window
+   * expired, suppressed because the pane's identity contradicts it.
+   */
+  noteSuppressedHeldDetector(status: AgentEventStatus): void {
+    this.flushPendingDetection();
+    this.recordEvidence(status, { source: 'detector' }, 'suppressed-identity');
   }
 
   private recordEvidence(status: AgentEventStatus, report: StatusEvidence, outcome: EvidenceOutcome): void {

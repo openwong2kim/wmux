@@ -118,6 +118,43 @@ describe('DaemonPTYBridge — explainStatus', () => {
     expect(explained().evidence[0].outcome).toBe('pending');
   });
 
+  it('a released dialog records waiting only when the release sets it', () => {
+    bridge.noteAgentStatus('awaiting_input', true, undefined, false, undefined, { source: 'hook', kind: 'agent.awaiting_input' });
+    bridge.noteServerLost();
+    expect(explained()).toMatchObject({ status: 'waiting', branch: 'settled' });
+    expect(explained().evidence[0]).toMatchObject({ source: 'input', status: 'waiting' });
+
+    // A running hook behind the dialog cleared the settled status: the release sets no `waiting`.
+    bridge.noteAgentStatus('awaiting_input', true, undefined, false, undefined, { source: 'hook', kind: 'agent.awaiting_input' });
+    bridge.noteAgentStatus('running', true, undefined, false, undefined, { source: 'hook', kind: 'agent.activity' });
+    bridge.noteServerLost();
+    expect(explained().status).not.toBe('waiting');
+    expect(explained().evidence[0]).toMatchObject({ source: 'hook', status: 'running', kind: 'agent.activity' });
+  });
+
+  it('a Codex running title that reopens a settled pane is recorded as the spinner', () => {
+    const title = (t: string) => `\x1b]0;${t}\x07`;
+    bridge.noteAgentProcess({ slug: 'codex', alive: true });
+    feed('\x1b[?2004h\x1b[?1049h\x1b[9;1H│ >_ OpenAI Codex (v0.149.1)            │\r\n');
+    feed('ready\r\n');
+    vi.advanceTimersByTime(6_000);
+    bridge.noteInput('first task\r');
+    feed('working on it\r\n');
+    vi.advanceTimersByTime(7_000);
+    for (let i = 0; i < 10; i++) {
+      feed(title(`${'⠋⠙⠹⠸'[i % 4]} AAA quality pass | Heartbound`));
+      vi.advanceTimersByTime(100);
+    }
+    expect(explained().status).toBe('running');
+    expect(explained().evidence.some((e) => e.source === 'spinner' && e.status === 'running')).toBe(true);
+  });
+
+  it('a held completion that identity suppresses at expiry is recorded as suppressed', () => {
+    bridge.noteSuppressedHeldDetector('complete');
+    expect(explained().evidence[0]).toMatchObject({ source: 'detector', status: 'complete', outcome: 'suppressed-identity' });
+    expect(explained().branch).toBe('idle');
+  });
+
   it('a question the title already raised is recorded as the same dialog', () => {
     bridge.noteAgentProcess({ slug: 'claude', alive: true });
     feed(CLAUDE_CHROME);

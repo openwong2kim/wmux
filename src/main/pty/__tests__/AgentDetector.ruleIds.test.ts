@@ -50,4 +50,16 @@ describe('detector rule ids', () => {
     // A plain listener gets the event alone, as before.
     expect(plain).toEqual(seen.map(([e]) => e));
   });
+
+  it('a function unsubscribed from onEventWithMeta and registered again with onEvent gets the event alone', () => {
+    const det = new AgentDetector();
+    const args: number[] = [];
+    const fn = (...a: unknown[]) => { args.push(a.length); };
+    det.onEventWithMeta(fn)();
+    det.onEvent(fn);
+    det.feed('Claude Code v2.1.172\n');
+    det.feed('  bypass permissions on\n');
+    expect(args.length).toBeGreaterThan(0);
+    expect(new Set(args)).toEqual(new Set([1]));
+  });
 });

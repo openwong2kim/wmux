@@ -1,6 +1,7 @@
 import type { AgentStatus } from '../../shared/types';
 import type { TranscriptPage, TranscriptStatus } from '../../shared/transcript/turnEvents';
 import type { ChatTurn } from '../chat/chatBridge';
+import type { StatusEvidence } from '../DaemonPTYBridge';
 
 /** The bridge surface the settle reads and writes (DaemonPTYBridge). */
 export interface OpenCodeIdleBridge {
@@ -9,7 +10,7 @@ export interface OpenCodeIdleBridge {
   hasHookReports(): boolean;
   /** When the current episode's evidence began: its submit, or its opening edge. */
   getTurnEvidenceStartedAt(): number;
-  noteAgentStatus(status: 'complete' | 'awaiting_input'): void;
+  noteAgentStatus(status: 'complete' | 'awaiting_input', authoritative?: boolean, questionAt?: number, provisional?: boolean, signalTs?: number, evidence?: StatusEvidence | null): void;
   noteTranscriptTurnEnd(at: number): void;
 }
 
@@ -132,7 +133,8 @@ export class OpenCodeIdleSettler {
       source: 'detector',
       decision: 'internal',
     });
-    bridge.noteAgentStatus(settledStatus);
+    // The plugin's transcript decided it, not a screen rule (`wmux doctor detect --explain`).
+    bridge.noteAgentStatus(settledStatus, false, undefined, false, undefined, { source: 'transcript' });
     // The plugin confirmed the end: close the episode for good, so the next
     // submit starts a new turn instead of resuming this one.
     if (ended) bridge.noteTranscriptTurnEnd(this.now());

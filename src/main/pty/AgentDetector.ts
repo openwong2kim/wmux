@@ -1554,7 +1554,11 @@ export class AgentDetector {
   /** onEvent, with the rule that produced each event as a second argument. */
   onEventWithMeta(callback: AgentEventMetaCallback): () => void {
     this.metaCallbacks.add(callback);
-    return this.onEvent(callback);
+    const unsubscribe = this.onEvent(callback);
+    return () => {
+      unsubscribe();
+      this.metaCallbacks.delete(callback);
+    };
   }
 
   private emitEvent(event: AgentEvent, meta: AgentEventMeta): void {

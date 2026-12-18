@@ -55,7 +55,7 @@ describe('OpenCodeIdleSettler (#1621)', () => {
     const { settler, emit } = setup(b, [pluginRead('complete', { startedAt: 1_200 })]);
     expect(await settler.onIdle('p')).toBe('complete');
     expect(emit).toHaveBeenCalledWith('p', expect.objectContaining({ status: 'complete', source: 'detector', decision: 'internal' }));
-    expect(b.noteAgentStatus).toHaveBeenCalledWith('complete');
+    expect(b.noteAgentStatus).toHaveBeenCalledWith('complete', false, undefined, false, undefined, { source: 'transcript' });
     // A plugin-confirmed end is final.
     expect(b.noteTranscriptTurnEnd).toHaveBeenCalled();
   });

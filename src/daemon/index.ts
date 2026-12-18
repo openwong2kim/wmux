@@ -6253,7 +6253,10 @@ function registerRpcHandlers(
         const screenSlug = agentDisplayToSlug(data.agent);
         // `false` also tells HookIngest not to record a terminal_prompt for it.
         const screenName = sessionManager.getSession(sessionId)?.bridge.getLastAgent();
-        if (detectorSuppressedBy(canonicalIdentityFor(agentProcessTracker, sessionId, screenName ? agentDisplayToSlug(screenName) : undefined), screenSlug)) return false;
+        if (detectorSuppressedBy(canonicalIdentityFor(agentProcessTracker, sessionId, screenName ? agentDisplayToSlug(screenName) : undefined), screenSlug)) {
+          sessionManager.getSession(sessionId)?.bridge.noteSuppressedHeldDetector(data.status as AgentEventStatus);
+          return false;
+        }
         sessionManager.getSession(sessionId)?.bridge.noteAgentStatus(data.status as AgentEventStatus);
         const event: DaemonEvent = { type: 'agent.event', sessionId, data };
         pipeServer.broadcast(event);
