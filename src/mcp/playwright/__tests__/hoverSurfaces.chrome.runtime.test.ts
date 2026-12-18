@@ -163,6 +163,23 @@ for (const mode of MODES) {
     };
   };
 
+  /**
+   * Send this browser's first mouse event before a probe, and wait for Chrome
+   * to acknowledge it.
+   *
+   * On the Windows runner the first input event a fresh Chrome gets can take
+   * far longer to be acknowledged than any later one: 1.1 s in a diagnostic
+   * run, every later move there ~16 ms. The failing runs (#3841) spent the
+   * first trigger's whole 15 s slice on a round trip that did not answer, so
+   * the account menu, hovered first, came back unanswered while the nav
+   * submenu, hovered second, was listed; a first event held that long gives
+   * exactly that line. One move to the point the probe starts from pays it
+   * before the probe, not inside it. Unbounded on purpose: a browser that
+   * never takes input fails the test on the test's own timeout.
+   */
+  const deliverFirstInput = (snap: Snap): Promise<unknown> =>
+    snap.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 20, y: 20 });
+
   describe(`phase 1 against real Chrome (${mode.name})`, () => {
     it('marks only the nav item that has a submenu, on its link', async (ctx) => {
       if (h.skipUnless(ctx)) return;
@@ -208,6 +225,7 @@ for (const mode of MODES) {
       if (h.skipUnless(ctx)) return;
       const snap = await openAndScan();
       try {
+        await deliverFirstInput(snap);
         let pointer = { x: 20, y: 20 };
         const outcome = await probeHoverSurfaces(snap.client, snap.candidates, {
           currentUrl: () => snap.url(),
@@ -306,6 +324,7 @@ for (const mode of MODES) {
       if (h.skipUnless(ctx)) return;
       const snap = await openAndScan();
       try {
+        await deliverFirstInput(snap);
         let pointer = { x: 20, y: 20 };
         const outcome = await probeHoverSurfaces(snap.client, snap.candidates, {
           currentUrl: () => snap.url(),
@@ -388,6 +407,7 @@ for (const mode of MODES) {
       if (h.skipUnless(ctx)) return;
       const snap = await openAndScan();
       try {
+        await deliverFirstInput(snap);
         const started = Date.now();
         const outcome = await probeHoverSurfaces(snap.client, snap.candidates, {
           currentUrl: () => snap.url(),

@@ -60,11 +60,29 @@ export const HOVER_SCAN_LIMITS = {
   MAX_CSS_RULES: 4000,
   /**
    * Wall-clock budget for each of the in-page scan's two passes — the rule walk,
-   * then the scoring of what it found (scoreBudgetExhausted) — so the in-page
-   * ceiling is twice this, plus one settle of the page's own pending layout
-   * when the scan reads a box at all.
+   * then the scoring of what it found (scoreBudgetExhausted) — so past the
+   * floors below, the in-page ceiling is twice this, plus one settle of the
+   * page's own pending layout when the scan reads a box at all.
    */
   SCAN_BUDGET_MS: 60,
+  /**
+   * Rules the walk always reads, and candidates the scoring pass always
+   * scores, before SCAN_BUDGET_MS may stop either of them.
+   *
+   * The wall clock measures the machine as well as the scan. A renderer that
+   * was descheduled, or paused for a garbage collection, for 60 ms anywhere in
+   * the walk lost every rule after that point, so on a loaded machine a page
+   * with a dozen rules intermittently lost its CSS menu's marker (and, when the
+   * pause fell in scoring, the next trigger's): a CI runner showed both, on a
+   * fixture whose whole scan takes a few milliseconds. The clock is there for
+   * pages with thousands of rules, so it starts to count only past these
+   * floors. They stay small because the first rules are not free either: each
+   * `:hover` reveal rule costs a `querySelectorAll` and up to 200 visibility
+   * reads, and the evaluate's own timeout (COLLECT_BUDGET_MS) still bounds a
+   * page whose every rule is one.
+   */
+  MIN_CSS_RULES: 64,
+  MIN_SCORED: 24,
   /** Triggers whose handles are kept for phase 2 / marked in the tree. */
   MAX_TRACKED_TRIGGERS: 24,
   /**
@@ -77,9 +95,9 @@ export const HOVER_SCAN_LIMITS = {
    * degrade the snapshot gracefully — it removes every marker from it, silently.
    * 800 ms was enough on a warm developer machine and not on a loaded CI runner,
    * where the whole suite came back with zero candidates and no way to tell that
-   * from a page with no hover menus (CI, 2026-09-18). The in-page scan is still
-   * capped at SCAN_BUDGET_MS, so this buys tolerance for slow round trips, not
-   * for slow pages.
+   * from a page with no hover menus (CI, 2026-09-18). Past its floors the
+   * in-page scan is still capped at SCAN_BUDGET_MS, so this buys tolerance for
+   * slow round trips, not for slow pages.
    */
   COLLECT_BUDGET_MS: 2500,
   /** Cleanup gets its own budget so a used-up collection still releases. */
@@ -197,10 +215,11 @@ export const HAS_SUBMENU_DOM_MARKER = ' [has-submenu]';
  *
  * Its own function so the bound is pinned by a unit test rather than only
  * observable against a live page, and so the page and this side cannot
- * disagree about where the line is.
+ * disagree about where the line is. `rulesSeen` counts the rule about to be
+ * read, so the first MIN_CSS_RULES rules are read whatever the clock says.
  */
 export function scanBudgetExhausted(rulesSeen: number, elapsedMs: number): boolean {
-  return rulesSeen >= 4000 || elapsedMs >= 60;
+  return rulesSeen >= 4000 || (rulesSeen > 64 && elapsedMs >= 60);
 }
 
 /**
@@ -214,10 +233,11 @@ export function scanBudgetExhausted(rulesSeen: number, elapsedMs: number): boole
  * already found, `aria-haspopup` ones included. Every page with MAX_CSS_RULES
  * rules or more lost all its markers that way, and a loaded CI runner lost them
  * intermittently (#1597). The rule count is not a scoring cost, so it is not
- * part of this bound.
+ * part of this bound. `scored` is the candidates already scored: the first
+ * MIN_SCORED are scored whatever the clock says.
  */
-export function scoreBudgetExhausted(elapsedMs: number): boolean {
-  return elapsedMs >= 60;
+export function scoreBudgetExhausted(scored: number, elapsedMs: number): boolean {
+  return scored >= 24 && elapsedMs >= 60;
 }
 
 /** One `:hover` rule, split into who is hovered and what that reveals. */
@@ -755,7 +775,7 @@ export function buildHoverTriggerScanExpression(opts?: { elementsOnly?: boolean 
   for (let i = 0; i < candidates.length; i++) {
     // Bounded because getComputedStyle + getBoundingClientRect per candidate can
     // each force a style recalc and a layout; the wall clock is what stops it.
-    if (scoreExhausted(Date.now() - scoringStarted)) break;
+    if (scoreExhausted(i, Date.now() - scoringStarted)) break;
     const el = candidates[i];
     const tag = String(el.tagName || '').toLowerCase();
     let inert = false;

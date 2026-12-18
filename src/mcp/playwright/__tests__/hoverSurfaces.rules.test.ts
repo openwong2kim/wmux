@@ -217,16 +217,19 @@ describe('isHoverTriggerEligible: element kinds that are never marked', () => {
 // ---------------------------------------------------------------------------
 
 describe('scanBudgetExhausted: the phase-1 bound', () => {
-  const { MAX_CSS_RULES, SCAN_BUDGET_MS } = HOVER_SCAN_LIMITS;
+  const { MAX_CSS_RULES, MIN_CSS_RULES, SCAN_BUDGET_MS } = HOVER_SCAN_LIMITS;
 
   const TABLE: [number, number, boolean][] = [
     [0, 0, false],
     [MAX_CSS_RULES - 1, 0, false],
     [MAX_CSS_RULES, 0, true],
     [MAX_CSS_RULES + 1, 0, true],
-    [0, SCAN_BUDGET_MS - 1, false],
-    [0, SCAN_BUDGET_MS, true],
-    [0, SCAN_BUDGET_MS + 500, true],
+    [MIN_CSS_RULES + 1, SCAN_BUDGET_MS - 1, false],
+    [MIN_CSS_RULES + 1, SCAN_BUDGET_MS, true],
+    [MIN_CSS_RULES + 1, SCAN_BUDGET_MS + 500, true],
+    // The first MIN_CSS_RULES are read however long the machine took to get there.
+    [1, SCAN_BUDGET_MS + 500, false],
+    [MIN_CSS_RULES, SCAN_BUDGET_MS + 500, false],
     // Either half is enough on its own.
     [MAX_CSS_RULES, SCAN_BUDGET_MS, true],
   ];
@@ -242,16 +245,23 @@ describe('scanBudgetExhausted: the phase-1 bound', () => {
     // so they are two spellings of one number. This is the tripwire for a drift.
     expect(scanBudgetExhausted(MAX_CSS_RULES, 0)).toBe(true);
     expect(scanBudgetExhausted(MAX_CSS_RULES - 1, SCAN_BUDGET_MS - 1)).toBe(false);
+    expect(scanBudgetExhausted(MIN_CSS_RULES, SCAN_BUDGET_MS)).toBe(false);
+    expect(scanBudgetExhausted(MIN_CSS_RULES + 1, SCAN_BUDGET_MS)).toBe(true);
   });
 });
 
 describe('scoreBudgetExhausted: the scoring bound (#1597)', () => {
-  const { SCAN_BUDGET_MS } = HOVER_SCAN_LIMITS;
+  const { MIN_SCORED, SCAN_BUDGET_MS } = HOVER_SCAN_LIMITS;
 
-  it('is the wall clock alone, on the same number as the walk', () => {
-    expect(scoreBudgetExhausted(0)).toBe(false);
-    expect(scoreBudgetExhausted(SCAN_BUDGET_MS - 1)).toBe(false);
-    expect(scoreBudgetExhausted(SCAN_BUDGET_MS)).toBe(true);
+  it('is the wall clock, on the same number as the walk, past the floor', () => {
+    expect(scoreBudgetExhausted(MIN_SCORED, 0)).toBe(false);
+    expect(scoreBudgetExhausted(MIN_SCORED, SCAN_BUDGET_MS - 1)).toBe(false);
+    expect(scoreBudgetExhausted(MIN_SCORED, SCAN_BUDGET_MS)).toBe(true);
+  });
+
+  it('scores the first MIN_SCORED candidates however long the machine took', () => {
+    expect(scoreBudgetExhausted(0, SCAN_BUDGET_MS + 500)).toBe(false);
+    expect(scoreBudgetExhausted(MIN_SCORED - 1, SCAN_BUDGET_MS + 500)).toBe(false);
   });
 });
 
