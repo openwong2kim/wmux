@@ -15,8 +15,11 @@ import { CHROME_TEARDOWN_TIMEOUT_MS, stopChrome, tempChromeProfile, type TempChr
 // proxy answers and waits for Chrome's own report of that navigation. Here the
 // proxy's handling of the probe request is replaced per case, to stand in for
 // a slow machine (the request held 12 s) and for a Chrome whose traffic does
-// not end at the proxy (dropped, answered by something else, tab closed).
-// Only a probe the proxy itself saw starts protected.
+// not end at the proxy (dropped, answered by something else, tab closed). One
+// Chrome is told to bypass any proxy. Only a probe the proxy itself saw starts
+// protected. A refusal's cause says whether Chrome reported the outcome
+// (navigation-failed, answered-elsewhere, tab-gone) or the clock ran out
+// (no-answer); the clock's own deadline is pinned in ChromeLauncher.routeCheck.test.ts.
 // ---------------------------------------------------------------------------
 
 const CASE_TIMEOUT_MS = 60_000;
@@ -67,7 +70,7 @@ function route(url: string | undefined, socket: Duplex, go: () => void, answerEl
   }
 }
 
-function launch(name: string): { launcher: ChromeLauncher; profile: TempChromeProfile } {
+function launch(name: string, args: string[] = []): { launcher: ChromeLauncher; profile: TempChromeProfile } {
   const profile = tempChromeProfile('wmux-route-check-');
   current = profile;
   launcher = new ChromeLauncher(profile.dir, {
@@ -78,14 +81,14 @@ function launch(name: string): { launcher: ChromeLauncher; profile: TempChromePr
       matcher: () => compileHostPolicy({ mode: 'allowlist', allow: ['a.test'], block: [] }),
       resolve: (_host, p) => ({ host: '127.0.0.1', port: p }),
     }),
-    extraArgs: ['--headless=new', '--use-mock-keychain', '--password-store=basic'],
+    extraArgs: ['--headless=new', '--use-mock-keychain', '--password-store=basic', ...args],
   });
   return { launcher, profile };
 }
 
 /** The refusal's cause, or null when the start was protected. */
-async function routeCheck(name: string): Promise<string | null> {
-  const { launcher: l } = launch(name);
+async function routeCheck(name: string, args: string[] = []): Promise<string | null> {
+  const { launcher: l } = launch(name, args);
   try {
     await l.ensureRunning();
     expect(l.isProtected()).toBe(true);
@@ -148,20 +151,23 @@ describe('the route check of a protected start (real Chrome)', { timeout: CASE_T
     expect(await routeCheck('route-held')).toBeNull();
   });
 
-  it('refuses at once when the probe is dropped before the proxy sees it', async (ctx) => {
+  it('refuses, as Chrome reports, when the probe is dropped before the proxy sees it', async (ctx) => {
     if (skipUnless(ctx)) return;
     handling = 'dropped';
-    const t0 = Date.now();
     expect(await routeCheck('route-dropped')).toBe('route-check: proxy route not proven (navigation-failed)');
-    expect(Date.now() - t0).toBeLessThan(10_000);
   });
 
-  it('refuses at once when something other than the proxy answers the probe', async (ctx) => {
+  it('refuses, as Chrome reports, when something other than the proxy answers the probe', async (ctx) => {
     if (skipUnless(ctx)) return;
     handling = 'elsewhere';
-    const t0 = Date.now();
     expect(await routeCheck('route-elsewhere')).toBe('route-check: proxy route not proven (answered-elsewhere)');
-    expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+
+  // Chrome reads --no-proxy-server over --proxy-server: its traffic never
+  // reaches the proxy, as with a managed policy or a proxy extension.
+  it('refuses a Chrome whose traffic bypasses the proxy', async (ctx) => {
+    if (skipUnless(ctx)) return;
+    expect(await routeCheck('route-bypass', ['--no-proxy-server'])).toMatch(/^route-check: proxy route not proven \((navigation-failed|answered-elsewhere)\)$/);
   });
 
   it('refuses when the probe tab goes away before the proxy sees the probe', async (ctx) => {
@@ -173,12 +179,10 @@ describe('the route check of a protected start (real Chrome)', { timeout: CASE_T
   });
 
   // The check's allowance: the probe tab by the start ceiling (30 s from the
-  // launch), then 10 s. Measured to the second, it is the last bound left.
+  // launch), then 10 s. It is the only bound left.
   it('refuses a probe Chrome never reports on, once the check\'s allowance runs out', async (ctx) => {
     if (skipUnless(ctx)) return;
     handling = 'silent';
-    const t0 = Date.now();
     expect(await routeCheck('route-silent')).toBe('route-check: proxy route not proven (no-answer)');
-    expect(Date.now() - t0).toBeLessThan(45_000);
   });
 });
