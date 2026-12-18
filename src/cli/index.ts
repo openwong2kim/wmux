@@ -245,6 +245,11 @@ DIAGNOSTICS
                                     the hook, from the opt-in local log
                                     (diagnostics.detectionAgreement in config.json)
          [--since <7d>] [--grace <5s>] [--sample <n>]
+  doctor detect --explain <#pane|ptyId>
+                                    Why a pane shows its agent state: the rule
+                                    or input that set it, from the background
+                                    service (no screen text). A ptyId works
+                                    without the app
   secrets check-staged              Refuse a commit that adds a .env file, a
                                     private key or an API key (the pre-commit
                                     hook wmux installs runs this)
@@ -318,6 +323,7 @@ EXAMPLES
   wmux doctor --json
   wmux doctor --performance
   wmux doctor detect --stats --since 7d
+  wmux doctor detect --explain '#w1-2' --json
   wmux role resolve Builder --json
   wmux deck state --orphans
   wmux deck state --prune --yes
