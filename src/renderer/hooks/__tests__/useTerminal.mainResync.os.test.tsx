@@ -13,8 +13,7 @@ import type { Terminal } from '@xterm/xterm';
 import { createRoot, type Root } from 'react-dom/client';
 import { FitAddon } from '@xterm/addon-fit';
 import { setDaemonModeActive } from '../../daemon/daemonMode';
-import { deliberateSleep } from '../../../test-utils/waitFor';
-import { isTerminalDirty } from '../../terminal/terminalOutputScheduler';
+import { getQueuedCharCount, isTerminalDirty } from '../../terminal/terminalOutputScheduler';
 import { createReplayResetGate } from '../../../main/ipc/handlers/replayResetGate';
 import { xtermKittyFlags } from '../../terminal/kittyKeyboard';
 
@@ -90,6 +89,8 @@ let termRef: MutableRefObject<Terminal | null> | null = null;
 let host: HTMLDivElement | null = null;
 let propose: ReturnType<typeof vi.spyOn> | null = null;
 let setShown: ((visible: boolean) => Promise<void>) | null = null;
+// Whether the mounted pane is shown: a hidden pane's retained backlog never drains.
+let paneShown = true;
 
 
 beforeEach(() => {
@@ -112,7 +113,21 @@ afterEach(() => {
   setDaemonModeActive(false);
 });
 
-const settle = () => act(async () => { await deliberateSleep(50, 'lets xterm parse the writes under act; nothing polled'); });
+// Waits until xterm has parsed everything the hook wrote so far. A fixed sleep
+// was not enough: xterm parses a write in slices of about 12 ms and resumes on
+// a timer, so on a busy runner the sleep could end between the RIS of a
+// repaint and the replay and kitty flags written behind it. First a task
+// boundary, for the writes the hook makes from promise reactions (a resync or
+// reconnect answer). Then the scheduler's queue, which a shown pane drains.
+// Then an empty write, whose callback xterm runs only after every earlier
+// write is parsed.
+const settle = () => act(async () => {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const term = termRef?.current;
+  if (!term) return;
+  if (paneShown) await vi.waitFor(() => expect(getQueuedCharCount(term)).toBe(0), { timeout: 5_000 });
+  await new Promise<void>((resolve) => term.write('', resolve));
+});
 
 async function mount(ptyId: string, { visible = true, scrollbackFile }: { visible?: boolean; scrollbackFile?: string } = {}): Promise<void> {
   const { useTerminal } = await import('../useTerminal');
@@ -126,11 +141,13 @@ async function mount(ptyId: string, { visible = true, scrollbackFile }: { visibl
   root = createRoot(host);
   const key = 'first';
   let shown = visible;
+  paneShown = visible;
   await act(async () => { root!.render(<Harness key={key} shown={shown} />); });
   await settle();
   // A workspace switch: the same mount hidden or shown.
   setShown = async (v: boolean) => {
     shown = v;
+    paneShown = v;
     layoutSize = v ? 800 : 0;
     await act(async () => { root!.render(<Harness key={key} shown={shown} />); });
     await settle();
