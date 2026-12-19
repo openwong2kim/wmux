@@ -129,6 +129,28 @@ interface AgentEventPayload {
    * probe — so a bridge that reaches the daemon directly loses none of them.
    */
   signal?: AgentSignal;
+  /**
+   * Stamped by the daemon (DaemonPTYBridge.applyProgramState) on a custom
+   * agent's own report that closes a turn: the self-report RPC or in-band
+   * OSC 7501. Only these are published, as `agent.lifecycle` with
+   * `source:'program'`; `via` stays here and is never published. Absent from
+   * an older daemon, which then publishes no custom-agent turn end at all.
+   */
+  customTurnEnd?: { name?: unknown; via?: unknown };
+}
+
+/**
+ * A custom agent's turn end publishes at most once per pane in this window:
+ * in-band OSC 7501 has no rate limit of its own, and a reporter that flaps
+ * must not roll the 1024-event ring.
+ */
+const PROGRAM_STOP_THROTTLE_MS = 2_000;
+
+/** The custom agent's name from the daemon's turn-end stamp, or null. */
+function customTurnEndName(ev: AgentEventPayload): string | null {
+  const stamp = ev.customTurnEnd;
+  if (!stamp || typeof stamp !== 'object') return null;
+  return typeof stamp.name === 'string' && stamp.name.length > 0 ? stamp.name : null;
 }
 
 /**
@@ -360,6 +382,8 @@ export class DaemonNotificationRouter {
   }
   /** Rate limit for the vetoed-turn-end trace — see VETO_TRACE_THROTTLE_MS. */
   private vetoTraceThrottle = createLeadingEdgeThrottle(VETO_TRACE_THROTTLE_MS);
+  /** See PROGRAM_STOP_THROTTLE_MS. */
+  private programStopThrottle = createLeadingEdgeThrottle(PROGRAM_STOP_THROTTLE_MS, () => this.now());
 
   constructor(
     private daemonClient: DaemonClient,
@@ -477,10 +501,18 @@ export class DaemonNotificationRouter {
       /** The ingested envelope, for side effects keyed on the original kind. */
       signal?: AgentSignal | null;
     } | null = null,
+    /** The daemon's customTurnEnd stamp, read by customTurnEndName. */
+    customAgent: string | null = null,
   ): Promise<void> {
     try {
       const slug = agentDisplayToSlug(agentName);
-      if (!slug) return;
+      if (!slug) {
+        // No registry agent: only a custom agent's own turn end, stamped by
+        // the daemon, is published. Nothing unstamped (an older daemon, a
+        // settle with no turn behind it) and no other kind.
+        if (customAgent && kind === 'agent.stop') await this.emitProgramStop(ptyId, customAgent);
+        return;
+      }
       // Sync ledger write first — parity with PTYBridge local-mode timing.
       // recordDetector is cheap (in-memory Map ops); it must precede the
       // ~50-200ms workspace.list round-trip to match local-mode semantics.
@@ -522,6 +554,27 @@ export class DaemonNotificationRouter {
     } catch (err) {
       console.warn('[DaemonNotificationRouter] emitDetectorLifecycle error:', err);
     }
+  }
+
+  /**
+   * A custom agent's reported turn end, as `source:'program'`. It has no slug
+   * (`agent:null`) and no dedup ledger, so no HookSignalRouter write: the
+   * daemon already decided it is a turn end, and the throttle bounds repeats.
+   */
+  private async emitProgramStop(ptyId: string, customAgent: string): Promise<void> {
+    if (!this.programStopThrottle.allow(`${ptyId}:program-stop`)) return;
+    const workspaceId = await this.resolveWorkspaceIdForPty(ptyId);
+    if (!workspaceId) return;
+    eventBus.emit({
+      type: 'agent.lifecycle',
+      workspaceId,
+      ptyId,
+      kind: 'agent.stop',
+      source: 'program',
+      agent: null,
+      customAgent,
+      decision: 'emit',
+    });
   }
 
   /**
@@ -1271,6 +1324,7 @@ export class DaemonNotificationRouter {
                 signal: hookSignal,
               }
               : null,
+            customTurnEndName(ev),
           );
         }
       } catch (err) {

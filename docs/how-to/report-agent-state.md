@@ -37,6 +37,12 @@ The states mean the same as in [OSC 7501](custom-agents.md#its-status-in-the-sid
 and a report feeds the same sidebar, Fleet and notifications. There is no
 `clear` state.
 
+A report that ends a turn is also published on the event bus as an
+`agent.lifecycle` event with `source: 'program'` (experimental; see
+[Its turn ends on the event bus](custom-agents.md#its-turn-ends-on-the-event-bus)).
+Report `--state working` when a turn starts: a `done` with no turn open, such
+as one sent before the first turn, does not count as a turn end.
+
 ## Exit codes
 
 | Code | Meaning |

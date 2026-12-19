@@ -1484,3 +1484,94 @@ describe('DaemonNotificationRouter — osc133 lifecycle tee', () => {
     }
   });
 });
+
+describe('DaemonNotificationRouter — custom agent turn end (source:"program")', () => {
+  const stampedStop = (over: Record<string, unknown> = {}) => ({
+    sessionId: 'pty-a',
+    event: {
+      agent: 'Tern', status: 'complete', message: 'Done', source: 'detector',
+      customTurnEnd: { name: 'Tern', via: 'rpc' }, ...over,
+    },
+  });
+
+  it('a stamped stop of an agent with no slug publishes one program stop, without via', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop());
+      await flushMicrotasks();
+      const events = pollLifecycle();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        type: 'agent.lifecycle', workspaceId: 'ws-1', ptyId: 'pty-a', kind: 'agent.stop',
+        source: 'program', agent: null, customAgent: 'Tern', decision: 'emit',
+      });
+      expect(JSON.stringify(events[0])).not.toContain('via');
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('the same stop with no stamp (an older daemon) publishes nothing', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop({ customTurnEnd: undefined }));
+      captured.agent!({ sessionId: 'pty-b', event: { agent: 'Tern', status: 'waiting', message: 'Ready', customTurnEnd: { via: 'osc' } } });
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([]);
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('a stamp on a status that is not a stop publishes nothing', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop({ status: 'awaiting_input', message: 'Waiting on you' }));
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([]);
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('a registry agent stays a detector event even with a stamp', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop({ agent: 'Claude Code', customTurnEnd: { name: 'Claude Code', via: 'osc' } }));
+      await flushMicrotasks();
+      const events = pollLifecycle();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ source: 'detector', agent: 'claude' });
+      expect(events[0]).not.toHaveProperty('customAgent');
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('five stamped stops on one pane inside 2 s publish one; the next window publishes again', async () => {
+    let clock = 1_000_000;
+    const captured: CapturedListeners = {};
+    const fakeDaemon = {
+      on: vi.fn((event: string, cb: (payload: never) => void) => {
+        if (event === 'session:agent') captured.agent = cb as CapturedListeners['agent'];
+      }),
+      off: vi.fn(),
+    } as unknown as DaemonClient;
+    const router = new DaemonNotificationRouter(fakeDaemon, () => null, () => stubHookRouter('emit'), () => clock);
+    router.start();
+    try {
+      for (let i = 0; i < 5; i++) {
+        captured.agent!(stampedStop({ customTurnEnd: { name: 'Tern', via: 'osc' } }));
+        clock += 300;
+      }
+      await flushMicrotasks();
+      expect(pollLifecycle()).toHaveLength(1);
+      clock += 2_000;
+      captured.agent!(stampedStop());
+      await flushMicrotasks();
+      expect(pollLifecycle()).toHaveLength(2);
+    } finally {
+      router.stop();
+    }
+  });
+});

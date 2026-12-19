@@ -33,14 +33,13 @@ There are exactly **eight** event types (`WmuxEventType` in
 `program`; `agent` is a slug (`claude`, `codex`, …), or `null` for `osc133`
 shell commands and for `program`.
 
-`source: 'program'` is **experimental** and **not emitted yet**. It is
-reserved for a turn end that a [custom agent](custom-agents.md) reports
-itself, through [`wmux agent report`](report-agent-state.md) or OSC 7501.
-Such an event will arrive as `kind: 'agent.stop'` with `decision: 'emit'`,
-`agent: null`, and the agent's name in `customAgent`. Turn ends that wmux
-only infers for a custom agent (its title spinner, quiet output) will not be
-published. If you need a slug, filter on `source` rather than assuming
-`agent` is set.
+`source: 'program'` is **experimental**. It is a turn end that a
+[custom agent](custom-agents.md) reported itself, through
+[`wmux agent report`](report-agent-state.md) or OSC 7501. It always arrives
+as `kind: 'agent.stop'` with `decision: 'emit'`, `agent: null`, and the
+agent's name in `customAgent`. Turn ends that wmux only infers for a custom
+agent (its title spinner, quiet output) are not published. If you need a
+slug, filter on `source` rather than assuming `agent` is set.
 
 `agent.stop_failure` is a turn that ENDED on an API error — a turn boundary
 like `agent.stop`, but nothing finished. It is never collapsed into
