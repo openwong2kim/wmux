@@ -12,12 +12,14 @@
 // each is first used.
 
 import { envSetsKey, isNewSessionLaunch, launchInlineEnvKeys } from '../../shared/accountQuota';
+import type { AgentSlugWith } from '../../shared/agentIdentity';
 import type { AccountQuotaGateDeps, QuotaLaunchOptions } from './accountQuotaGate';
 import { getAccountRotationService, type LaunchPlace, type RotationDecision } from './AccountRotationService';
 import { VENDOR_ENV_KEYS, type Vendor } from './accountStore';
 import { AGY_LAUNCH_ACCOUNTS } from './agyLaunchAccounts';
 
-export type LaunchAgent = 'claude' | 'codex' | 'agy';
+/** The agents whose registry row declares an account mechanism (`accounts`): claude, codex, agy. */
+export type LaunchAgent = AgentSlugWith<'accounts'>;
 
 export type LaunchDecision =
   | { kind: 'keep' }
