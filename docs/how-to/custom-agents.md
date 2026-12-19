@@ -82,29 +82,6 @@ window title that starts with a braille spinner frame (`⠋`, `⠙`, …) or `�
 followed by a space reads as working, and the frame going away ends the turn.
 Off, the title is only a title.
 
-## Its turn ends on the event bus
-
-**Experimental.** When a custom agent reports the end of a turn itself, with
-OSC 7501 or [`wmux agent report`](report-agent-state.md), `events.poll` and
-`wmux_events_poll` publish an `agent.lifecycle` event:
-
-```json
-{ "type": "agent.lifecycle", "kind": "agent.stop", "source": "program",
-  "agent": null, "customAgent": "Tern", "decision": "emit" }
-```
-
-- A turn end is a `done`, `idle` or `error` that follows `working` or
-  `blocked`, or that arrives while a turn wmux saw start is still open. A
-  `done` printed before the first turn, or an `idle` right after a `done`,
-  is not a turn end and publishes nothing.
-- `error` is published as `agent.stop`, not `agent.stop_failure`: the agent
-  ended its turn, and wmux does not know why.
-- Turn ends that wmux reads from the title spinner or from quiet output are
-  not published. They change the sidebar only.
-- A pane that reports several turn ends within about 2 seconds publishes one.
-
-See [How to react to events](react-to-events.md) for the polling loop.
-
 ## After a restart
 
 A pane recovers as a shell. If its last agent was a custom agent that is still
