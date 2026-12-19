@@ -362,6 +362,34 @@ describe('QuotaService', () => {
     expect(r3.readings[0].deltas[0].deltaPct).toBe(30); // 50 - 20
   });
 
+  it('agy\'s same-capture trait: a reading of the same sensor capture has no delta and writes no new last check', async () => {
+    let now = 1000000;
+    let fraction = 0.8;
+    const capturedAt = 1000000;
+    setupAgySettings();
+    const service = new QuotaService({
+      homeDir: tmpHome,
+      now: () => now,
+      readAgyFile: async () =>
+        JSON.stringify({
+          quota: { 'gemini-5h': { remaining_fraction: fraction, reset_time: '2026-10-01T05:00:00.000Z' } },
+          quotaCapturedAtMs: capturedAt,
+        }),
+    });
+    const quotaDir = path.join(tmpHome, '.wmux', 'quota');
+
+    const first = await service.readQuota({ providers: ['agy'] });
+    const windowId = first.readings[0].quota.windows[0].id;
+    const stored = (await loadLastCheckStore(quotaDir))[`agy:${windowId}`];
+    expect(stored).toMatchObject({ checkedAtMs: 1000000, quotaCapturedAtMs: capturedAt });
+
+    now += 60000;
+    fraction = 0.4;
+    const again = await service.readQuota({ providers: ['agy'] });
+    expect(again.readings[0].deltas[0]).toMatchObject({ windowId, deltaPct: null, windowReset: false, previousCheckedAtMs: 1000000 });
+    expect((await loadLastCheckStore(quotaDir))[`agy:${windowId}`]).toEqual(stored);
+  });
+
   it('gracefully handles missing or corrupt last-check.json', async () => {
     const quotaDir = path.join(tmpHome, '.wmux', 'quota');
     fs.mkdirSync(quotaDir, { recursive: true });
