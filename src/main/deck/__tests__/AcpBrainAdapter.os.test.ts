@@ -1042,3 +1042,58 @@ describe('AcpBrainAdapter (My Hermes, own mode)', () => {
     adapter.dispose();
   });
 });
+
+// Wire pins for the Brain-side ACP client (#1904 PR1): what it declares on
+// `initialize`, and how it refuses client methods it does not implement.
+describe('AcpBrainAdapter wire', () => {
+  /** A minimal agent; `onPrompt` runs on session/prompt before the turn ends. */
+  function wireAgent(onPrompt?: (c: FakeChild) => void) {
+    const children: FakeChild[] = [];
+    const spawnFn = () => {
+      const child = new FakeChild((c, msg) => {
+        const id = msg.id as number;
+        if (msg.method === 'initialize') c.emitLine({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } });
+        else if (msg.method === 'session/new') c.emitLine({ jsonrpc: '2.0', id, result: { sessionId: 's' } });
+        else if (msg.method === 'session/prompt') {
+          onPrompt?.(c);
+          c.emitLine({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+        }
+      });
+      children.push(child);
+      return child as unknown as ChildProcessWithoutNullStreams;
+    };
+    return { spawnFn, children };
+  }
+
+  it('sends initialize first, with protocolVersion 1 and fs false/false (never a truthy fs or terminal)', async () => {
+    const { spawnFn, children } = wireAgent();
+    const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn });
+    adapter.start({});
+    await collect(adapter.send('go'));
+    const first = children[0].sent[0].msg;
+    expect(first.method).toBe('initialize');
+    const params = first.params as Record<string, Record<string, Record<string, unknown>>>;
+    expect(params.protocolVersion).toBe(1);
+    // Exact shape: moving to the chat side's `{}` is a deliberate wire change.
+    expect(params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false } });
+    expect(params.clientCapabilities.fs?.readTextFile).toBeFalsy();
+    expect(params.clientCapabilities.fs?.writeTextFile).toBeFalsy();
+    expect(params.clientCapabilities.terminal).toBeFalsy();
+    adapter.dispose();
+  });
+
+  it('refuses fs/read_text_file and terminal/create with -32601 under the request id', async () => {
+    const { spawnFn, children } = wireAgent((c) => {
+      c.emitLine({ jsonrpc: '2.0', id: 'agent-fs-1', method: 'fs/read_text_file', params: { sessionId: 's', path: '/etc/hosts' } });
+      c.emitLine({ jsonrpc: '2.0', id: 'agent-term-1', method: 'terminal/create', params: { sessionId: 's', command: 'ls' } });
+    });
+    const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn });
+    adapter.start({});
+    expect((await collect(adapter.send('go'))).map((e) => e.type)).toEqual(['turn-end']);
+    for (const [id, method] of [['agent-fs-1', 'fs/read_text_file'], ['agent-term-1', 'terminal/create']]) {
+      const reply = children[0].sent.find((s) => s.msg.id === id)?.msg;
+      expect(reply).toEqual({ jsonrpc: '2.0', id, error: { code: -32601, message: `client does not support ${method}` } });
+    }
+    adapter.dispose();
+  });
+});
