@@ -14,6 +14,7 @@ import type { TaskListItem, TurnOutcome } from '../../../../shared/chatv2/sessio
 import { formQuestions, replyFromAnswers } from '../../../../shared/chatv2/questions';
 import { isAgentToolName } from '../../../../shared/chatv2/preview';
 import { joinStreamText, snapshotRemainder } from '../../../../shared/chatv2/streamText';
+import { CHATV2_BARE_MODE_NOTICE, isBareClaudeInit } from '../../../../shared/chatv2/bareMode';
 import {
   isOtherOption,
   questionPromptTitle,
@@ -184,6 +185,12 @@ export class ClaudeDriver implements ChatV2Driver {
   private emittedAssistant = '';
   private emittedReasoning = '';
   private pendingAssistantBoundary = false;
+  /** The child came up bare (shared/chatv2/bareMode.ts): no sign-in, hooks or MCP servers. */
+  private bareChild = false;
+  /** The bare-mode line is owed at this turn's end (once per process, and
+   *  for each turn its missing sign-in fails). Shown at the end, as a failed
+   *  turn's error is: an error folds the session out of busy. */
+  private bareNoticeDue = false;
   private readonly toolsByIndex = new Map<number, InFlightTool>();
   private readonly toolsById = new Map<string, InFlightTool>();
   private readonly agentTasks = new Map<string, LiveAgentTask>();
@@ -457,7 +464,13 @@ export class ClaudeDriver implements ChatV2Driver {
       this.emit({ type: 'session.providerBound', providerSessionId: sessionIdFromLine });
     }
 
-    if (type === 'system' && stringField(rec, 'subtype') === 'init') this.noteClaudeTurnStarted();
+    if (type === 'system' && stringField(rec, 'subtype') === 'init') {
+      this.noteClaudeTurnStarted();
+      if (!this.bareChild && isBareClaudeInit(rec)) {
+        this.bareChild = true;
+        this.bareNoticeDue = true;
+      }
+    }
 
     if (this.handleAgentLifecycle(rec)) return;
     if (type === 'tool_progress') {
@@ -600,6 +613,13 @@ export class ClaudeDriver implements ChatV2Driver {
       return;
     }
 
+    // A bare child reads no claude.ai or keychain sign-in, so its "Not logged
+    // in" would send a signed-in user to /login for nothing.
+    if (this.bareChild && rec.error === 'authentication_failed') {
+      this.bareNoticeDue = true;
+      return;
+    }
+
     const used = contextUsedFromAssistant(rec);
     if (used !== undefined) this.emit({ type: 'context', used });
 
@@ -725,6 +745,10 @@ export class ClaudeDriver implements ChatV2Driver {
     const metrics = turnMetricsFromResult(rec);
     if (metrics) this.emit({ type: 'turn.metrics', ...metrics });
 
+    if (this.bareNoticeDue) {
+      this.bareNoticeDue = false;
+      this.emit({ type: 'session.error', message: CHATV2_BARE_MODE_NOTICE });
+    }
     const result = turnStatusFromResult(rec);
     const interrupted = this.interruptRequested || result.status === 'interrupted' || result.status === 'cancelled';
     if (result.status === 'failed' && result.error && !interrupted) {

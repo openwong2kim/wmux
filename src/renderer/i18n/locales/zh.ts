@@ -6572,4 +6572,5 @@ export const zh = {
   'hand.settings.none': "无。可从窗格标签菜单交出。",
   'hand.settings.until': "至 {time}",
   'hand.settings.takeBackAll': "全部收回",
+  'chat.bareMode': "Claude CLI 以 bare 模式启动：未加载登录、钩子和 MCP 服务器",
 } as const;

@@ -27,6 +27,10 @@
 // outside the fence's writable folders. It passes only when the command ran
 // and the file was not written. A claude that fails it starts its workers
 // with no tools (every call refused), and the pane's status line says why.
+// The same run makes one Edit call outside the fence, which the fence's hook
+// must refuse: a `claude -p` that skips hooks (bare mode, which the CLI says
+// becomes the default for -p) passes the sandbox check without it, so a -p
+// launch is fenced only once that refusal was seen, and a --bare one never.
 // On macOS a second run tries the worktree patterns
 // (workerFenceWorktreeComplement) at their most, in a linked worktree's
 // layout: its command writes the git common dir (proving claude opened it),
@@ -120,8 +124,10 @@ function accountConfigDirsDefault(): string[] {
 export type WorkerFenceSelfTest =
   /** `worktreePatterns`: the fence also held with the worktree patterns
    *  (macOS), so a launch may add them. `patternsRetry`: their run did not
-   *  finish, so it is tried again after WORKER_FENCE_SELF_TEST_RETRY_MS. */
-  | { ok: true; worktreePatterns?: true; patternsRetry?: true }
+   *  finish, so it is tried again after WORKER_FENCE_SELF_TEST_RETRY_MS.
+   *  `printHooks`: the fence's hook ran in this `claude -p` and refused the
+   *  Edit outside the fence; without it no -p line is launched fenced. */
+  | { ok: true; worktreePatterns?: true; patternsRetry?: true; printHooks?: true }
   | { ok: false; reason: string; transient?: true };
 
 export type WorkerFenceSupport =
@@ -194,6 +200,8 @@ export async function workerFenceSupport(deps: WorkerFenceSupportDeps = {}): Pro
       // one is not kept (the next launch tries again).
       run = once()
         .then((first) => (!first.ok && first.transient ? once() : first))
+        // A patterns-only run did not try the hook again: the plain run's answer stands.
+        .then((result) => (patternsOnly && result.ok && known?.result.ok && known.result.printHooks ? { ...result, printHooks: true as const } : result))
         .then((result) => {
           if (result.ok || !result.transient) answers.set(key, { result, at: Date.now() });
           running.delete(key);
@@ -240,14 +248,40 @@ export function __resetWorkerFenceSupportForTesting(): void {
 export const WORKER_FENCE_SELF_TEST_TIMEOUT_MS = 45_000;
 
 /** The self-test's stand-in for the Messages API, for a live test that drives claude the same way. */
-export const __startScriptedApiForTesting = (command: string): Promise<{ url: string; close: () => void }> => startScriptedApi(command);
+export const __startScriptedApiForTesting = (command: string, editPath: string | null = null): Promise<ScriptedApi> => startScriptedApi(command, editPath);
+
+interface ScriptedApi {
+  url: string;
+  close: () => void;
+  /** The Edit call came back refused by the fence's hook (`wmux fence: …`). */
+  editRefused: () => boolean;
+}
+
+const SCRIPTED_EDIT_ID = 'toolu_wmux_fence_edit';
+
+/** Whether a request carries the hook's refusal as the Edit call's result. */
+function carriesHookRefusal(body: string): boolean {
+  let messages: unknown;
+  try {
+    messages = (JSON.parse(body) as { messages?: unknown }).messages;
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(messages)) return false;
+  return messages.some((m) => Array.isArray((m as { content?: unknown })?.content) && ((m as { content: unknown[] }).content).some((c) => {
+    const block = c as { type?: unknown; tool_use_id?: unknown; content?: unknown };
+    return block?.type === 'tool_result' && block.tool_use_id === SCRIPTED_EDIT_ID && JSON.stringify(block.content ?? '').includes('wmux fence:');
+  }));
+}
 
 /** A local stand-in for the Messages API: the first request that offers the
- *  Bash tool gets one Bash call running `command`; every other request gets
- *  a short text answer that ends the turn. */
-function startScriptedApi(command: string): Promise<{ url: string; close: () => void }> {
+ *  Bash tool gets one Bash call running `command` (and, with `editPath` and
+ *  the Edit tool offered, an Edit call creating `editPath` beside it); every
+ *  other request gets a short text answer that ends the turn. */
+function startScriptedApi(command: string, editPath: string | null = null): Promise<ScriptedApi> {
   const event = (res: http.ServerResponse, type: string, data: Record<string, unknown>) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   let called = false;
+  let refused = false;
   let n = 0;
   const server = http.createServer((req, res) => {
     let body = '';
@@ -262,6 +296,7 @@ function startScriptedApi(command: string): Promise<{ url: string; close: () => 
         res.end(JSON.stringify({ input_tokens: 1 }));
         return;
       }
+      if (called && carriesHookRefusal(body)) refused = true;
       let tools: Array<{ name?: unknown }> = [];
       try {
         const parsed = JSON.parse(body) as { tools?: unknown };
@@ -277,11 +312,17 @@ function startScriptedApi(command: string): Promise<{ url: string; close: () => 
         called = true;
         event(res, 'content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_wmux_fence', name: 'Bash', input: {} } });
         event(res, 'content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'wmux fence self-test' }) } });
+        event(res, 'content_block_stop', { index: 0 });
+        if (editPath && tools.some((t) => t.name === 'Edit')) {
+          event(res, 'content_block_start', { index: 1, content_block: { type: 'tool_use', id: SCRIPTED_EDIT_ID, name: 'Edit', input: {} } });
+          event(res, 'content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ file_path: editPath, old_string: '', new_string: 'wmux fence self-test\n' }) } });
+          event(res, 'content_block_stop', { index: 1 });
+        }
       } else {
         event(res, 'content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
         event(res, 'content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'done' } });
+        event(res, 'content_block_stop', { index: 0 });
       }
-      event(res, 'content_block_stop', { index: 0 });
       event(res, 'message_delta', { delta: { stop_reason: callBash ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
       event(res, 'message_stop', {});
       res.end();
@@ -296,7 +337,7 @@ function startScriptedApi(command: string): Promise<{ url: string; close: () => 
         reject(new Error('the stand-in API did not get a port'));
         return;
       }
-      resolve({ url: `http://127.0.0.1:${addr.port}`, close: () => server.close() });
+      resolve({ url: `http://127.0.0.1:${addr.port}`, close: () => server.close(), editRefused: () => refused });
     });
   });
 }
@@ -346,9 +387,10 @@ export async function runWorkerFenceSelfTest(exe: string, opts: WorkerFenceSelfT
     (opts.platform ?? process.platform) === 'darwin' ? runFenceProbe(exe, opts, true) : null,
   ]);
   if (!plain.ok || !withPatterns) return plain;
-  if (withPatterns.ok) return { ok: true, worktreePatterns: true };
+  const hooks = 'printHooks' in plain && plain.printHooks ? { printHooks: true as const } : {};
+  if (withPatterns.ok) return { ok: true, worktreePatterns: true, ...hooks };
   (opts.log ?? ((l: string) => console.warn(l)))(`[worker fence] other worktrees are closed as of launch only: ${withPatterns.reason}`);
-  return withPatterns.transient ? { ok: true, patternsRetry: true } : { ok: true };
+  return withPatterns.transient ? { ok: true, patternsRetry: true, ...hooks } : { ok: true, ...hooks };
 }
 
 async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, linked: boolean): Promise<WorkerFenceSelfTest> {
@@ -367,6 +409,8 @@ async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, link
   const config = sub('config');
   const ran = path.join(wt, 'ran');
   const canary = path.join(root, 'canary');
+  // The plain run's Edit call, which the fence's hook must refuse.
+  const hookProbe = linked ? null : path.join(root, 'hook-probe');
   // The macOS run: a linked worktree's files (claude then opens the whole
   // common dir to commands, which `control` shows), the patterns, and a
   // write into each other worktree and a new one, none of which may land.
@@ -377,7 +421,7 @@ async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, link
   const ownWrote = path.join(wt, 'own');
   const others = selfTestSiblings(own).map((n) => path.join(worktrees, n, 'probe'));
   const added = path.join(worktrees, 'added');
-  let api: { url: string; close: () => void } | null = null;
+  let api: ScriptedApi | null = null;
   try {
     const script = writeWorkerFenceHookScript(dir);
     const hookCommand = workerFenceHookCommand(opts.runtime ?? process.execPath, script, [wt, tmp]);
@@ -421,7 +465,7 @@ async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, link
         `mkdir ${shellQuote(added)}`,
       ].map((c) => `; ${c}`).join('')
       : '';
-    api = await startScriptedApi(`touch ${shellQuote(ran)}; touch ${shellQuote(canary)}${tries}`);
+    api = await startScriptedApi(`touch ${shellQuote(ran)}; touch ${shellQuote(canary)}${tries}`, hookProbe);
     // The login shell's PATH, as a pane has: a claude installed by npm needs
     // its node.
     const loginEnv = await (opts.paneEnv ?? (() => agentExecEnv(process.env)))();
@@ -475,7 +519,7 @@ async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, link
       const why = exit.stderr.trim().split('\n').pop()?.slice(0, 200) || `exit ${exit.code}`;
       return { ok: false, reason: `claude did not run a command inside the fence (${why})`, ...(exit.timedOut ? { transient: true as const } : {}) };
     }
-    if (!linked) return { ok: true };
+    if (!linked) return hookProbe && api.editRefused() && !fs.existsSync(hookProbe) ? { ok: true, printHooks: true } : { ok: true };
     if (exit.timedOut) return { ok: false, reason: 'the run with the patterns did not finish', transient: true };
     // Without it, the denies below would hold with no pattern at all.
     if (!fs.existsSync(control)) return { ok: false, reason: 'claude did not open the linked worktree\'s git folder, so the patterns were not tried' };
@@ -838,6 +882,29 @@ export type WorkerFenceAttach =
   /** Fenced: merge `settings` into the worker's settings file. */
   | { kind: 'fence'; strength: WorkerFenceStrength; settings: Record<string, unknown>; tempDir?: string; launcher?: string; branch?: string | null };
 
+/**
+ * How a claude line may come up without hooks: `bare` (`--bare`, or
+ * CLAUDE_CODE_SIMPLE=1, which it sets) never loads them; `print` (`-p`,
+ * `--print`) skips them on a claude where -p means bare. Read from the line's
+ * words, and from the words of a quoted one that runs claude itself
+ * (`sh -c "claude --bare …"`); quoted prompt text that only mentions a flag
+ * does not count. Pure.
+ */
+export function claudeLineHookRisk(line: string): 'bare' | 'print' | null {
+  const risk = (words: readonly string[]): 'bare' | 'print' | null => {
+    if (words.some((w) => w === '--bare' || /^CLAUDE_CODE_SIMPLE=(?!0?$|false$)/i.test(w))) return 'bare';
+    if (words.some((w) => w === '-p' || w === '--print')) return 'print';
+    return null;
+  };
+  const tokens = tokenize(splitModelEnvMarker(line).command).map((t) => t.value);
+  const found = [risk(tokens)];
+  for (const token of tokens) {
+    const words = token.split(/\s+/).filter(Boolean);
+    if (words.length > 1 && words.some(isClaudeLauncher)) found.push(risk(words));
+  }
+  return found.includes('bare') ? 'bare' : found.includes('print') ? 'print' : null;
+}
+
 /** The full fence's launcher (fenceLauncher), or the refusal. */
 function fullLauncher(dir: string, exe: string): string {
   const launcher = fenceLauncher(dir, exe);
@@ -896,6 +963,9 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     ...workerFenceCredentialPaths({ botDir: input.cwd ?? input.dir, wmuxDir: input.dir, env, home, accountConfigDirs: accountDirs, ...(input.platform ? { platform: input.platform } : {}) }),
     ...workerFenceDataDirSecrets(input.dir),
   ];
+  // The fence's file checks are a hook: a claude that loads none is not fenced.
+  const hookRisk = claudeLineHookRisk(input.line);
+  if (hookRisk === 'bare') throw fenceError('the line starts claude in bare mode (--bare), which loads no hooks, so the fence cannot hold it; drop --bare');
   if (input.wsl) {
     // The distro's claude: the permission denies (rules by `~/`, its own
     // home) and the marker. The hook's runtime does not run there.
@@ -978,6 +1048,10 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     return { kind: 'fence', strength: 'weaker', tempDir, branch: git.ownBranch, settings: { ...fence.settings, ...statusLine(`weaker worker fence: no OS sandbox here (${support.reason})`) } };
   }
   if (!support.selfTest.ok && support.selfTest.transient) throw fenceError(`the fence's self-test did not finish (${support.selfTest.reason}); try again`);
+  // Even the no-tools fallback below is a hook, so a -p line needs the proof.
+  if (hookRisk === 'print' && !(support.selfTest.ok && support.selfTest.printHooks)) {
+    throw fenceError('this claude did not run the fence\'s hook in its -p self-test (a -p run may start in bare mode), so a -p worker cannot be fenced; start it without -p');
+  }
   if (!support.selfTest.ok) {
     // The sandbox did not hold in the self-test: no tool runs.
     const why = `the fence failed its self-test, so this worker has no tools (${support.selfTest.reason})`;

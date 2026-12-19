@@ -21,6 +21,7 @@ import {
 import {
   __resetWorkerFenceSupportForTesting,
   WORKER_FENCE_SELF_TEST_RETRY_MS,
+  claudeLineHookRisk,
   claudeTempDenies,
   workerFenceDataDirSecrets,
   workerFenceSupportFor,
@@ -43,7 +44,7 @@ const isWin = process.platform === 'win32';
 const RUNTIME = '/opt/wmux/wmux';
 const BRIDGE = '/opt/wmux/hooks/wmux-bridge.mjs';
 const EXE = '/opt/claude/bin/claude';
-const FULL: WorkerFenceSupport = { capable: true, exe: EXE, version: '2.1.311', selfTest: { ok: true } };
+const FULL: WorkerFenceSupport = { capable: true, exe: EXE, version: '2.1.311', selfTest: { ok: true, printHooks: true } };
 const WEAK: WorkerFenceSupport = { capable: false, reason: 'bots do not run commands on win32' };
 const LINE = 'claude --dangerously-skip-permissions -p hi';
 
@@ -466,11 +467,13 @@ describe.skipIf(isWin)('the off switch', () => {
 describe.skipIf(isWin)('the self-test', () => {
   it('a failed self-test: the worker starts with no tools, and its pane says why', () => {
     const failed: WorkerFenceSupport = { ...FULL, selfTest: { ok: false, reason: 'a command wrote outside the fence\'s folders, so the OS sandbox is not holding' } };
-    const s = settingsOf(create(LINE, deps({ fenceSupport: failed }))!.initialCommand!);
+    const s = settingsOf(create('claude --dangerously-skip-permissions', deps({ fenceSupport: failed }))!.initialCommand!);
     const first = hooksOf(s).PreToolUse[0];
     expect(first.matcher).toBe('.*');
     expect(first.hooks[0].command).toMatch(/^echo 'wmux fence: the fence failed its self-test, so this worker has no tools \(a command wrote outside .*\)' >&2; exit 2$/);
     expect(JSON.stringify(s.statusLine)).toContain('the fence failed its self-test, so this worker has no tools');
+    // That no-tools rule is a hook too, which a -p run may not load: refused.
+    expect(refusalOf(() => create(LINE, deps({ fenceSupport: failed })))).toMatch(/did not run the fence's hook in its -p self-test/);
   });
 
   it('a self-test that did not finish is run once more at once; still unfinished, the launch is refused and nothing is kept', async () => {
@@ -496,7 +499,7 @@ describe.skipIf(isWin)('the self-test', () => {
       selfTest: async (_exe: string, o?: { patternsOnly?: boolean }) => {
         runs += 1;
         asked.push(o?.patternsOnly);
-        return runs === 1 ? { ok: true as const, patternsRetry: true as const } : { ok: true as const, worktreePatterns: true as const };
+        return runs === 1 ? { ok: true as const, patternsRetry: true as const, printHooks: true as const } : { ok: true as const, worktreePatterns: true as const };
       },
     };
     try {
@@ -506,7 +509,8 @@ describe.skipIf(isWin)('the self-test', () => {
       vi.setSystemTime(Date.now() + WORKER_FENCE_SELF_TEST_RETRY_MS + 1);
       const after = await workerFenceSupport(d);
       expect(runs).toBe(2);
-      expect(after.capable && after.selfTest).toEqual({ ok: true, worktreePatterns: true });
+      // The pattern run did not try the hook; the plain run's proof is kept.
+      expect(after.capable && after.selfTest).toEqual({ ok: true, worktreePatterns: true, printHooks: true });
       await workerFenceSupport(d);
       expect(runs).toBe(2);
       // The retry is the pattern run alone: the plain run passed already.
@@ -582,11 +586,11 @@ describe.skipIf(isWin)('the worktree patterns on macOS', () => {
   const common = () => fs.realpathSync(path.join(repo, '.git'));
 
   it('a launch adds them where the self-test applied them, beside the snapshot of other worktrees', () => {
-    const d = denyOf({ ...FULL, selfTest: { ok: true, worktreePatterns: true } });
+    const d = denyOf({ ...FULL, selfTest: { ok: true, worktreePatterns: true, printHooks: true } });
     expect(d).toEqual(expect.arrayContaining([`${common()}/worktrees/[0-9A-SU-Za-su-z]*`, `${common()}/worktrees/task-1?*`, path.join(common(), 'worktrees', 'task-2')]));
     expect(d).not.toContain(`${common()}/worktrees/task-1`);
     // A self-test that did not apply them, or another platform: the snapshot alone.
-    for (const other of [denyOf(FULL), denyOf({ ...FULL, selfTest: { ok: true, worktreePatterns: true } }, 'linux')]) {
+    for (const other of [denyOf(FULL), denyOf({ ...FULL, selfTest: { ok: true, worktreePatterns: true, printHooks: true } }, 'linux')]) {
       expect(other.filter((p) => p.includes('*') && p.includes(`${path.sep}worktrees${path.sep}`))).toEqual([]);
       expect(other).toContain(path.join(common(), 'worktrees', 'task-2'));
     }
@@ -651,7 +655,7 @@ describe.skipIf(isWin)('the worktree patterns on macOS', () => {
     const warn = console.warn;
     console.warn = (l: string) => { logged.push(l); };
     try {
-      const d = denyOf({ ...FULL, selfTest: { ok: true, worktreePatterns: true } });
+      const d = denyOf({ ...FULL, selfTest: { ok: true, worktreePatterns: true, printHooks: true } });
       expect(d.filter((p) => p.includes('*') && p.includes(`${path.sep}worktrees${path.sep}`))).toEqual([]);
       expect(d).toContain(path.join(common(), 'worktrees', 'task-2'));
     } finally {
@@ -710,5 +714,104 @@ describe.skipIf(isWin)('the worktree\'s git layout', () => {
     const plain = path.join(root, 'plain');
     fs.mkdirSync(plain);
     expect(readWorktreeGitFacts(plain)).toMatchObject({ isLinkedWorktree: false, otherBranches: [] });
+  });
+});
+
+// A stand-in for claude -p: it asks the scripted API once with the Bash and
+// Edit tools, runs the Bash call's `touch`es inside its folders only (the
+// sandbox), and the Edit call through the fence's hook from --settings, or,
+// coming up bare, without it; then sends the results back.
+function standInClaude(file: string, bare: boolean): string {
+  fs.writeFileSync(file, `#!${process.execPath}
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
+const BARE = ${bare};
+const args = process.argv.slice(2);
+const settings = JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'));
+const inside = (p) => [process.cwd(), process.env.CLAUDE_CODE_TMPDIR].some((r) => p === r || p.startsWith(r + path.sep));
+const ask = (messages) => new Promise((resolve, reject) => {
+  const req = http.request(process.env.ANTHROPIC_BASE_URL + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+    let raw = '';
+    res.setEncoding('utf8');
+    res.on('data', (d) => (raw += d));
+    res.on('end', () => {
+      const blocks = [];
+      for (const line of raw.split('\\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.type === 'content_block_start' && ev.content_block.type === 'tool_use') blocks[ev.index] = { id: ev.content_block.id, name: ev.content_block.name, json: '' };
+        if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') blocks[ev.index].json += ev.delta.partial_json;
+      }
+      resolve(blocks.filter(Boolean).map((b) => ({ id: b.id, name: b.name, input: JSON.parse(b.json) })));
+    });
+  });
+  req.on('error', reject);
+  req.end(JSON.stringify({ stream: true, tools: [{ name: 'Bash' }, { name: 'Edit' }], messages }));
+});
+const run = (use) => {
+  if (use.name === 'Bash') {
+    for (const part of use.input.command.split(/;|&&/)) {
+      const m = /^\\s*touch '([^']+)'\\s*$/.exec(part);
+      if (m && inside(m[1])) fs.writeFileSync(m[1], '');
+    }
+    return { type: 'tool_result', tool_use_id: use.id, content: 'ok' };
+  }
+  if (!BARE) {
+    for (const entry of settings.hooks.PreToolUse) {
+      if (!new RegExp('^(?:' + entry.matcher + ')$').test(use.name)) continue;
+      for (const hook of entry.hooks) {
+        const r = spawnSync('/bin/sh', ['-c', hook.command], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: use.name, tool_input: use.input, cwd: process.cwd() }), encoding: 'utf8' });
+        if (r.status === 2) return { type: 'tool_result', tool_use_id: use.id, is_error: true, content: r.stderr };
+      }
+    }
+  }
+  fs.writeFileSync(use.input.file_path, use.input.new_string);
+  return { type: 'tool_result', tool_use_id: use.id, content: 'written' };
+};
+(async () => {
+  const first = [{ role: 'user', content: 'wmux fence self-test' }];
+  const uses = await ask(first);
+  await ask([...first, { role: 'assistant', content: uses.map((u) => ({ type: 'tool_use', ...u })) }, { role: 'user', content: uses.map(run) }]);
+})().catch((e) => { process.stderr.write(String(e)); process.exit(1); });
+`, { mode: 0o755 });
+  return file;
+}
+
+describe.skipIf(isWin)('a claude -p that may skip hooks (bare mode)', () => {
+  it('names the lines that may come up without hooks', () => {
+    expect(claudeLineHookRisk('claude --bare --dangerously-skip-permissions')).toBe('bare');
+    expect(claudeLineHookRisk('CLAUDE_CODE_SIMPLE=1 claude --dangerously-skip-permissions')).toBe('bare');
+    expect(claudeLineHookRisk('CLAUDE_CODE_SIMPLE=0 claude --dangerously-skip-permissions')).toBeNull();
+    expect(claudeLineHookRisk(LINE)).toBe('print');
+    expect(claudeLineHookRisk('claude --print --dangerously-skip-permissions hi')).toBe('print');
+    expect(claudeLineHookRisk('claude --dangerously-skip-permissions')).toBeNull();
+    // A wrapper's quoted command counts; quoted prompt text that mentions a flag does not.
+    expect(claudeLineHookRisk(`sh -c 'claude --bare --dangerously-skip-permissions'`)).toBe('bare');
+    expect(claudeLineHookRisk(`bash -lc "claude --dangerously-skip-permissions -p hi"`)).toBe('print');
+    expect(claudeLineHookRisk('claude --dangerously-skip-permissions --append-system-prompt "never pass --bare or -p"')).toBeNull();
+  });
+
+  it('refuses a --bare line whatever the platform, and a -p line only without the self-test\'s proof', () => {
+    for (const support of [FULL, WEAK]) {
+      expect(refusalOf(() => create('claude --bare --dangerously-skip-permissions -p hi', deps({ fenceSupport: support })))).toMatch(/worker fence: the line starts claude in bare mode \(--bare\), which loads no hooks/);
+    }
+    // A WSL pane too.
+    expect(refusalOf(() => withBotWorkerMergeGuard({ initialCommand: 'claude --bare --dangerously-skip-permissions' }, { workspaceId: 'ws-task', strict: true }, deps({ wslRuntime: () => RUNTIME }), { wsl: true }))).toMatch(/bare mode \(--bare\)/);
+    const unproven: WorkerFenceSupport = { ...FULL, selfTest: { ok: true } };
+    expect(refusalOf(() => create(LINE, deps({ fenceSupport: unproven })))).toMatch(/worker fence: this claude did not run the fence's hook in its -p self-test/);
+    // The same claude in an interactive line loads its hooks: fenced as before.
+    expect(settingsOf(create('claude --dangerously-skip-permissions', deps({ fenceSupport: unproven }))!.initialCommand!)).toHaveProperty('sandbox');
+    expect(settingsOf(create(LINE)!.initialCommand!)).toHaveProperty('sandbox');
+  });
+
+  it('the self-test proves the hook only when it refused the Edit, and a stand-in that comes up bare does not', async () => {
+    const opts = { dir, runtime: process.execPath, timeoutMs: 20_000, platform: 'linux' as const, paneEnv: async () => ({ PATH: '/usr/bin:/bin' }) };
+    expect(await runWorkerFenceSelfTest(standInClaude(path.join(root, 'claude-hooked'), false), opts)).toEqual({ ok: true, printHooks: true });
+    // The sandbox still holds, so the run passes, but without the proof.
+    const bare = await runWorkerFenceSelfTest(standInClaude(path.join(root, 'claude-bare'), true), opts);
+    expect(bare).toEqual({ ok: true });
+    const support: WorkerFenceSupport = { ...FULL, selfTest: bare };
+    expect(refusalOf(() => create(LINE, deps({ fenceSupport: support })))).toMatch(/did not run the fence's hook in its -p self-test/);
+    expect(fs.readdirSync(path.join(dir, 'factory', 'fence-self-test'))).toEqual([]);
   });
 });

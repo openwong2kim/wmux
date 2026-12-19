@@ -297,6 +297,7 @@ export const en = {
   'chat.chat': "Chat",
   'chat.conversation': "Conversation",
   'chat.loading': "Loading conversation…",
+  'chat.bareMode': "Claude CLI started in bare mode: sign-in, hooks and MCP servers were not loaded",
   'chat.loadEarlier': "Load earlier messages",
   'chat.unavailable': "This session has no readable conversation yet",
   'chat.reason.no-hook': "Start an agent with its wmux integration enabled to see this terminal’s conversation here.",

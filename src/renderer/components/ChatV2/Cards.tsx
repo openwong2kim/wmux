@@ -3,6 +3,8 @@ import type { Block } from '../../../shared/chatv2/session';
 import { answersFromReply, type FormAnswers } from '../../../shared/chatv2/questions';
 import { isOtherOption, type UserQuestionPrompt, type UserQuestionReply } from '../../../shared/chatv2/userQuestion';
 import { CHATV2_ANSWER_ARM_MS } from '../../../shared/chatv2/limits';
+import { CHATV2_BARE_MODE_NOTICE } from '../../../shared/chatv2/bareMode';
+import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
@@ -269,7 +271,10 @@ export function readableError(raw: string): string {
 
 /** A turn that ended on an error: what happened in words, the raw text behind Details, and Retry for the last one. */
 export function ErrorCard({ text, onRetry, enter }: { text: string; onRetry?: () => Promise<boolean>; enter?: boolean }) {
-  const readable = readableError(text);
+  const t = useT();
+  // A claude -p child that came up bare (the daemon's fixed line), in the reader's language.
+  const bare = text.trim() === CHATV2_BARE_MODE_NOTICE;
+  const readable = bare ? t('chat.bareMode') : readableError(text);
   // One retry per click: the card goes when the new turn starts; a send that did not go offers it again.
   const [retried, setRetried] = useState(false);
   const retry = () => {
@@ -288,7 +293,8 @@ export function ErrorCard({ text, onRetry, enter }: { text: string; onRetry?: ()
           </details>
         )}
       </div>
-      {onRetry && <button type="button" className="wmux-chatv2-btn" data-chatv2-retry disabled={retried} onClick={retry}>{S.retry}</button>}
+      {/* Sending again starts the same bare child: no Retry for it. */}
+      {onRetry && !bare && <button type="button" className="wmux-chatv2-btn" data-chatv2-retry disabled={retried} onClick={retry}>{S.retry}</button>}
     </div>
   );
 }

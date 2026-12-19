@@ -342,6 +342,7 @@ export const pl = {
   'chat.chat': 'Czat',
   'chat.conversation': 'Rozmowa',
   'chat.loading': 'Wczytywanie rozmowy…',
+  'chat.bareMode': 'Claude CLI uruchomił się w trybie bare: logowanie, hooki i serwery MCP nie zostały wczytane',
   'chat.loadEarlier': 'Wczytaj wcześniejsze wiadomości',
   'chat.unavailable': 'Ta sesja nie ma jeszcze czytelnej rozmowy',
   'chat.reason.no-hook': 'Uruchom Claude Code w tym terminalu, aby zobaczyć rozmowę.',
