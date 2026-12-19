@@ -14,6 +14,7 @@ import type { TaskListItem, TurnOutcome } from '../../../../shared/chatv2/sessio
 import { formQuestions, replyFromAnswers } from '../../../../shared/chatv2/questions';
 import { isAgentToolName } from '../../../../shared/chatv2/preview';
 import { joinStreamText, snapshotRemainder } from '../../../../shared/chatv2/streamText';
+import { CHATV2_BARE_MODE_NOTICE, isBareClaudeInit } from '../../../../shared/chatv2/bareMode';
 import {
   isOtherOption,
   questionPromptTitle,
@@ -184,6 +185,10 @@ export class ClaudeDriver implements ChatV2Driver {
   private emittedAssistant = '';
   private emittedReasoning = '';
   private pendingAssistantBoundary = false;
+  /** The child came up bare (shared/chatv2/bareMode.ts): no sign-in, hooks or MCP servers. */
+  private bareChild = false;
+  /** The bare-mode line was shown in this turn. */
+  private bareNoticeInTurn = false;
   private readonly toolsByIndex = new Map<number, InFlightTool>();
   private readonly toolsById = new Map<string, InFlightTool>();
   private readonly agentTasks = new Map<string, LiveAgentTask>();
@@ -457,7 +462,13 @@ export class ClaudeDriver implements ChatV2Driver {
       this.emit({ type: 'session.providerBound', providerSessionId: sessionIdFromLine });
     }
 
-    if (type === 'system' && stringField(rec, 'subtype') === 'init') this.noteClaudeTurnStarted();
+    if (type === 'system' && stringField(rec, 'subtype') === 'init') {
+      this.noteClaudeTurnStarted();
+      if (!this.bareChild && isBareClaudeInit(rec)) {
+        this.bareChild = true;
+        this.showBareNotice();
+      }
+    }
 
     if (this.handleAgentLifecycle(rec)) return;
     if (type === 'tool_progress') {
@@ -512,6 +523,13 @@ export class ClaudeDriver implements ChatV2Driver {
     this.turnOutcome = 'completed';
     this.usageLimit = null;
     this.interruptRequested = false;
+    this.bareNoticeInTurn = false;
+  }
+
+  /** Once per process at its init, and again for a turn its missing sign-in fails. */
+  private showBareNotice(): void {
+    this.bareNoticeInTurn = true;
+    this.emit({ type: 'session.error', message: CHATV2_BARE_MODE_NOTICE });
   }
 
   private handleStreamEvent(rec: Record<string, unknown>): void {
@@ -597,6 +615,13 @@ export class ClaudeDriver implements ChatV2Driver {
       for (const use of assistantToolUses(rec)) {
         this.noteSubagentTool(rec, use.id, use.name, use.input);
       }
+      return;
+    }
+
+    // A bare child reads no claude.ai or keychain sign-in, so its "Not logged
+    // in" would send a signed-in user to /login for nothing.
+    if (this.bareChild && rec.error === 'authentication_failed') {
+      if (!this.bareNoticeInTurn) this.showBareNotice();
       return;
     }
 

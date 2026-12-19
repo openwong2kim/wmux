@@ -304,6 +304,7 @@ export const ko = {
   'chat.chat': "대화",
   'chat.conversation': "대화 기록",
   'chat.loading': "대화를 불러오는 중…",
+  'chat.bareMode': "Claude CLI가 bare 모드로 시작됐어요: 로그인, 훅, MCP 서버를 불러오지 않았어요",
   'chat.loadEarlier': "이전 메시지 불러오기",
   'chat.unavailable': "아직 읽을 수 있는 대화 기록이 없습니다",
   'chat.reason.no-hook': "wmux 연동을 활성화한 에이전트를 이 터미널에서 실행하면 같은 대화를 볼 수 있습니다.",
