@@ -80,6 +80,21 @@ describe('WMUX_CLI_METHODS source invariant', () => {
     ).toEqual([]);
   });
 
+  it('covers the main-pipe methods the CLI calls through an injected `rpc(` (the sendRequest regex cannot see them)', () => {
+    // resolveExplicitTarget takes the sender as a parameter, so a `#name`
+    // target reached pane.resolveName with no sendRequest literal in sight.
+    const re = /\brpc\(\s*'([a-zA-Z0-9_.]+)'/g;
+    const viaRpc = new Set<string>();
+    for (const file of collectTsFiles(CLI_DIR)) {
+      const src = fs.readFileSync(file, 'utf8');
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(src)) !== null) viaRpc.add(m[1]);
+    }
+    expect(viaRpc.has('pane.resolveName')).toBe(true);
+    const missing = [...viaRpc].filter((m) => VALID_METHODS.has(m) && !WMUX_CLI_METHODS.has(m as RpcMethod)).sort();
+    expect(missing).toEqual([]);
+  });
+
   it('covers the remote verbs that name their main-pipe method through a constant (the regex above cannot see them)', () => {
     for (const m of ['a2a.remote.spawn', 'a2a.remote.spawnStatus', 'a2a.remote.answer', 'a2a.remote.approve'] as const) {
       expect(WMUX_CLI_METHODS.has(m as RpcMethod)).toBe(true);

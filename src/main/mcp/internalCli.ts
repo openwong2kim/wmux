@@ -62,6 +62,9 @@ export const WMUX_CLI_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'surface.focus',
   'surface.close',
   'pane.list',
+  // A `#name` target (`wmux send --to '#w1-2'`, `wmux doctor detect --explain '#w1-2'`):
+  // src/cli/commands/input.ts resolveExplicitTarget, through an injected rpc.
+  'pane.resolveName',
   'pane.split',
   'pane.focus',
   // `wmux remote spawn` / `wmux remote spawn-status` / `wmux remote answer` / `wmux remote approve`
