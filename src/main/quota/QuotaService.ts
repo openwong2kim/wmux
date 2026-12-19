@@ -51,6 +51,14 @@ export interface QuotaServiceDeps {
   mkdir?: (dirPath: string) => Promise<void>;
 }
 
+/** Where one provider's quota reading comes from, and how its readings compare. */
+interface QuotaSource {
+  read(): Promise<ProviderQuota>;
+  /** The reading is a sensor record that may be read again unchanged: one whose
+   *  capture time equals the last check's has no delta and is not stored again. */
+  sameCaptureSkipsDelta: boolean;
+}
+
 export class QuotaService {
   private readonly deps: QuotaServiceDeps;
 
@@ -94,31 +102,9 @@ export class QuotaService {
     for (const provider of wanted) {
       let quota: ProviderQuota;
       try {
-        if (provider === 'claude') {
-          quota = await readClaudeQuota({
-            now: this.now,
-            homeDir: this.homeDir,
-            loadCredential: this.deps.loadClaudeCred,
-            fetchClaude: this.deps.fetchClaude,
-            scanTranscripts: this.deps.scanClaudeTranscripts,
-            transcriptScanDeps: this.deps.transcriptScanDeps,
-          });
-        } else if (provider === 'codex') {
-          quota = await readCodexQuota({
-            now: this.now,
-            homeDir: this.homeDir,
-            readCodex: this.deps.readCodex,
-            scanTranscripts: this.deps.scanCodexTranscripts,
-            transcriptScanDeps: this.deps.transcriptScanDeps,
-          });
-        } else if (provider === 'agy') {
-          quota = await readAgyQuota({
-            now: this.now,
-            homeDir: this.homeDir,
-            readAgyFile: this.deps.readAgyFile,
-            readAgySettings: this.deps.readAgySettings,
-            installSensorFn: this.deps.installAgySensorFn,
-          });
+        const source = this.quotaSource(provider);
+        if (source) {
+          quota = await source.read();
         } else {
           quota = {
             provider,
@@ -161,14 +147,14 @@ export class QuotaService {
               window.resetAtMs !== null &&
               window.resetAtMs - prev.resetAtMs > 60_000;
 
-            const agyUnchanged =
-              provider === 'agy' &&
+            const sameCapture =
+              this.quotaSource(provider)?.sameCaptureSkipsDelta === true &&
               prev.quotaCapturedAtMs != null &&
               quota.capturedAtMs != null &&
               prev.quotaCapturedAtMs === quota.capturedAtMs;
 
             let deltaPct: number | null = null;
-            if (!windowReset && !agyUnchanged && window.usedPct !== null && prev.usedPct !== null) {
+            if (!windowReset && !sameCapture && window.usedPct !== null && prev.usedPct !== null) {
               deltaPct = window.usedPct - prev.usedPct;
             }
 
@@ -219,7 +205,7 @@ export class QuotaService {
             const key = lastCheckKey(reading.quota.provider, window.id);
             const prev = lastCheckStore[key];
             if (
-              reading.quota.provider === 'agy' &&
+              this.quotaSource(reading.quota.provider)?.sameCaptureSkipsDelta === true &&
               prev?.quotaCapturedAtMs &&
               reading.quota.capturedAtMs &&
               prev.quotaCapturedAtMs === reading.quota.capturedAtMs
@@ -246,6 +232,47 @@ export class QuotaService {
     }
 
     return { readings };
+  }
+
+  private quotaSource(provider: QuotaProviderId): QuotaSource | undefined {
+    switch (provider) {
+      case 'claude':
+        return {
+          sameCaptureSkipsDelta: false,
+          read: () => readClaudeQuota({
+            now: this.now,
+            homeDir: this.homeDir,
+            loadCredential: this.deps.loadClaudeCred,
+            fetchClaude: this.deps.fetchClaude,
+            scanTranscripts: this.deps.scanClaudeTranscripts,
+            transcriptScanDeps: this.deps.transcriptScanDeps,
+          }),
+        };
+      case 'codex':
+        return {
+          sameCaptureSkipsDelta: false,
+          read: () => readCodexQuota({
+            now: this.now,
+            homeDir: this.homeDir,
+            readCodex: this.deps.readCodex,
+            scanTranscripts: this.deps.scanCodexTranscripts,
+            transcriptScanDeps: this.deps.transcriptScanDeps,
+          }),
+        };
+      case 'agy':
+        return {
+          sameCaptureSkipsDelta: true,
+          read: () => readAgyQuota({
+            now: this.now,
+            homeDir: this.homeDir,
+            readAgyFile: this.deps.readAgyFile,
+            readAgySettings: this.deps.readAgySettings,
+            installSensorFn: this.deps.installAgySensorFn,
+          }),
+        };
+      default:
+        return undefined;
+    }
   }
 
   async getAgySensorStatus(): Promise<AgySensorStatus> {
