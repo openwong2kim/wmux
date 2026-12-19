@@ -200,13 +200,15 @@ const asPaneAgent = (method: string, params: Record<string, unknown>): Promise<A
   w.router.dispatch({ id: '1', method, params } as never, { externalWire: true }) as Promise<Answer>;
 
 describe('terminal_send at a pane holding an approval', () => {
-  it('refuses the brain, and names approval_press with the pane id', async () => {
+  it('refuses the brain, names the pane, and says a human answers it', async () => {
     w = wire({ pending: [{ ...OWNED, toolName: 'Bash' }] });
 
     const res = await asBrain('input.send', { ptyId: 'pty-w', text: '1', submit: true });
 
     expect(res.ok).toBe(false);
-    expect(res.error).toContain('approval_press({ ptyId: "pty-w"');
+    expect(res.error).toContain('pane "pty-w"');
+    expect(res.error).toContain('A human answers it');
+    expect(res.error).not.toContain('approval_press');
     expect(res.error).toContain('Bash');
     expect(w.writes).toHaveLength(0);
   });
@@ -241,7 +243,8 @@ describe('terminal_send at a pane holding an approval', () => {
     const res = await asBrain('input.sendKey', { ptyId: 'pty-w', key: 'enter' });
 
     expect(res.ok).toBe(false);
-    expect(res.error).toContain('approval_press');
+    expect(res.error).toContain('A human answers it');
+    expect(res.error).not.toContain('approval_press');
     expect(w.writes).toHaveLength(0);
   });
 
@@ -276,7 +279,8 @@ describe('terminal_send at a pane holding an approval', () => {
 
     expect(res.ok).toBe(false);
     expect(res.error).toContain('refusing to type at an approval prompt');
-    expect(res.error).toContain('the human answers this prompt in the pane');
+    expect(res.error).toContain('A human answers it');
+    expect(res.error).not.toContain('approval_press');
     expect(w.writes).toHaveLength(0);
   });
 

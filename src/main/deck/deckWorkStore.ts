@@ -475,7 +475,7 @@ export function hasPendingDeckWorkA2aTasks(work: ActiveDeckWork): boolean {
 /** Render a record that has just LEFT the store — superseded by a newer human
  * request, or dropped by a conversation clear.
  *
- * Deliberately NOT `renderActiveDeckWorkBlock`: that block's live variant ends
+ * Deliberately NOT the [active-work] block: that block's live variant ended
  * in ownership imperatives ("You OWN this request… Continue delegating"), which
  * is precisely wrong for a record nobody owns any more — it would re-issue a
  * deleted request as an order the moment we quoted it back to the human. This
@@ -508,74 +508,6 @@ export function operatorDecisionContext(context: string): string {
   if (!/^\[(?:active-work(?: PARKED)?|dropped-work)\] id: /.test(context)) return context;
   const objective = /^objective: (.*)$/m.exec(context)?.[1]?.trim();
   return objective ? `Earlier request: "${objective}"` : '';
-}
-
-/** Trusted runtime context. The objective/follow-ups originated from the human;
- * A2A rows are pointers only and carry no worker-authored body text. */
-export function renderActiveDeckWorkBlock(work: ActiveDeckWork): string {
-  const parked = isDeckWorkParked(work);
-  const lines = [
-    `[active-work${parked ? ' PARKED' : ''}] id: ${work.id}`,
-    `objective: ${work.objective}`,
-  ];
-  if (work.followUps.length > 0) {
-    lines.push('human follow-ups:');
-    for (const followUp of work.followUps) lines.push(`- ${followUp}`);
-  }
-  const tasks = Object.values(work.a2aTasks).sort((a, b) => a.updatedAt - b.updatedAt);
-  if (tasks.length > 0) {
-    lines.push('tracked A2A tasks (query canonical state before acting):');
-    for (const task of tasks) {
-      const verified = task.verifiedItemCount === undefined
-        ? ''
-        : ` verified-evidence=${task.verifiedItemCount}`;
-      lines.push(`- task=${task.taskId} to=${task.to} state=${task.state}${verified}`);
-    }
-  }
-  if (parked) {
-    // The PARKED variant carries no imperative. The record predates this app
-    // launch, so the ownership language ("you OWN this", "continue delegating")
-    // would be an order to act on a request nobody has re-confirmed since the
-    // restart — which is how #733 drove `claude --continue` into a pane four
-    // seconds after boot. The id and objective stay so the human can recognise
-    // the request and so a resume keeps the same work item.
-    lines.push(
-      'This request predates the current wmux session, so it is PARKED: it is recorded but NOT authorization to act.',
-      'Do not resume, delegate, or drive any pane for it on your own. Its state may be stale and its workers may be gone.',
-      'Ask the human whether to resume or drop it (deck_ask_decision) and wait for the answer. Their next instruction wins;',
-      'if they confirm it, the request becomes active again and normal ownership rules resume from there.',
-    );
-    return lines.join('\n');
-  }
-  lines.push(
-    'You OWN this request until it is actually finished. Progress prose and a model turn ending do NOT finish it.',
-    'Continue delegating, unblock workers, inspect artifacts, and run or delegate independent verification.',
-    'Only after every required pane/A2A task is complete and the acceptance checks pass, call',
-    'deck_complete_work({summary, verification}). The server rejects finalization while tracked work is outstanding.',
-    'Do not tell the operator the work is done unless that tool call succeeds; that one final report is all they',
-    'hear, so no progress reports. Settle forks yourself (lookups first, then production impact). Use',
-    'deck_ask_decision only for taste, a release, an irreversible outside action, a security-boundary change or',
-    'ambiguous operator intent, with your recommended option first, and leave this work active.',
-  );
-  return lines.join('\n');
-}
-
-/** One-line stand-in for an [active-work] block this conversation has already
- *  seen, byte-identical. The visible TUI brain re-types its whole prompt on
- *  screen, and the full block — objective, every follow-up, every A2A row,
- *  the ownership imperatives — re-sent on every wake was the largest recurring
- *  injection in a supervision loop. The id keeps the reminder correlatable
- *  with the full block earlier in the conversation; the two imperatives that
- *  must survive summarization (still ACTIVE, only deck_complete_work finishes
- *  it) are restated because they are the contract, not context.
- *
- *  Never used for a PARKED record: parking changes what the block MEANS (a
- *  prohibition, not ownership), so a parked record always renders in full. */
-export function renderActiveDeckWorkReminderLine(work: ActiveDeckWork): string {
-  return (
-    `[active-work] id: ${work.id} — unchanged since your last turn (full contract earlier in this conversation). ` +
-    'Still ACTIVE: you still own it, and only a successful deck_complete_work({summary, verification}) finishes it.'
-  );
 }
 
 export function getDeckWorkArchivePath(dir: string = getWmuxDir()): string {

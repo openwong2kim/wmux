@@ -25,7 +25,8 @@ import {
   MAX_ARCHIVED_DECK_WORKS,
   type ActiveDeckWork,
 } from '../deckWorkStore';
-import { raiseDecision, loadWorkspaceDecision, getDeckDecisionPath } from '../deckDecisionStore';
+import { loadWorkspaceDecision, getDeckDecisionPath } from '../deckDecisionStore';
+import { raiseDecision } from './fixtures/legacyDecision';
 import * as deckDecisionStore from '../deckDecisionStore';
 
 

@@ -12,7 +12,8 @@ import {
   installLedgerChannelEmitter,
   setTaskLedgerForTests,
 } from '../taskLedgerHost';
-import { raiseDecision, composeDecisionContext, DECISION_LEDGER_PREFIX_MAX_CHARS, DECISION_LIMITS } from '../deckDecisionStore';
+import { composeDecisionContext, DECISION_LEDGER_PREFIX_MAX_CHARS, DECISION_LIMITS } from '../deckDecisionStore';
+import { raiseDecision } from './fixtures/legacyDecision';
 import { sanitizeFanoutOrigin } from '../../../shared/fanoutOrigin';
 import { taskSignedIn } from '../../../shared/ledger';
 

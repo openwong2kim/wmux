@@ -19,7 +19,8 @@ vi.mock('electron', () => ({
 import { IPC } from '../../../../shared/constants';
 import { GENERAL_THREAD } from '../../../../shared/room';
 import { registerDeckHandler } from '../deck.handler';
-import { loadWorkspaceDecision, raiseDecision, raiseThreadDecisionIfFree } from '../../../deck/deckDecisionStore';
+import { loadWorkspaceDecision, raiseThreadDecisionIfFree } from '../../../deck/deckDecisionStore';
+import { raiseDecision } from '../../../deck/__tests__/fixtures/legacyDecision';
 
 let dir: string;
 let dispose: () => void;

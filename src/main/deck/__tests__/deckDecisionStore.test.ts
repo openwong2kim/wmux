@@ -3,9 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  raiseDecision,
   raiseDecisionIfFree,
-  replaceStaleDecision,
   hasBrainBlockingDecision,
   resolveDecision,
   clearDecision,
@@ -15,13 +13,13 @@ import {
   isMainOwnedDecision,
   hasPendingDecision,
   renderDecisionBlock,
-  renderStaleDecisionBlock,
   isDecisionStale,
   getDeckDecisionPath,
   onDecisionsChanged,
   DECISION_LIMITS,
   type WorkspaceDecision,
 } from '../deckDecisionStore';
+import { raiseDecision } from './fixtures/legacyDecision';
 
 let dir: string;
 beforeEach(() => {
@@ -241,119 +239,6 @@ describe('isDecisionStale', () => {
   });
 });
 
-describe('renderStaleDecisionBlock', () => {
-  const base: WorkspaceDecision = {
-    id: 'dec-42',
-    question: 'Force-push to main?',
-    options: ['yes', 'no'],
-    context: 'CI is red',
-    status: 'pending',
-    raisedAt: 0,
-  };
-
-  it('danger mode carries the self-resolve instruction and the id', () => {
-    const out = renderStaleDecisionBlock(base, { ttlMinutes: 30, mode: 'danger' });
-    expect(out).toContain('STALE');
-    expect(out).toContain('30+ minutes');
-    expect(out).toContain('Force-push to main?');
-    expect(out).toContain('options: yes | no');
-    expect(out).toContain('id: dec-42');
-    expect(out).toContain('deck_resolve_decision');
-    expect(out).toContain('DANGER mode');
-  });
-
-  it('assist mode does NOT offer self-resolve (restate/wait only)', () => {
-    const out = renderStaleDecisionBlock(base, { ttlMinutes: 30, mode: 'assist' });
-    expect(out).toContain('STALE');
-    expect(out).not.toContain('deck_resolve_decision');
-    expect(out).toContain('may NOT resolve this yourself');
-  });
-
-  it('off mode also withholds self-resolve', () => {
-    const out = renderStaleDecisionBlock(base, { ttlMinutes: 30, mode: 'off' });
-    expect(out).not.toContain('deck_resolve_decision');
-  });
-});
-
-// ─── 3-way review round 2 — CAS replace + resolution provenance ──────────────
-
-describe('replaceStaleDecision (compare-and-swap)', () => {
-  const TTL = 30 * 60_000;
-
-  const seedPending = (raisedAt: number, id = 'dec-old'): void => {
-    writeFileSync(
-      getDeckDecisionPath(dir),
-      JSON.stringify({
-        'ws-1': {
-          id,
-          question: 'Old question?',
-          options: [],
-          context: '',
-          status: 'pending',
-          raisedAt,
-        },
-      }),
-    );
-  };
-
-  it('replaces a STALE pending decision atomically', async () => {
-    seedPending(Date.now() - TTL - 60_000);
-    const next = await replaceStaleDecision(
-      'ws-1',
-      'dec-old',
-      TTL,
-      { question: 'Sharper question?' },
-      dir,
-    );
-    expect(next).toMatchObject({ question: 'Sharper question?', status: 'pending' });
-    expect(next!.id).not.toBe('dec-old');
-    expect(loadWorkspaceDecision('ws-1', dir)).toMatchObject({ question: 'Sharper question?' });
-  });
-
-  it('refuses a FRESH pending decision (CAS re-checks staleness at write time)', async () => {
-    seedPending(Date.now() - 60_000); // 1 min old
-    const next = await replaceStaleDecision(
-      'ws-1',
-      'dec-old',
-      TTL,
-      { question: 'Sharper question?' },
-      dir,
-    );
-    expect(next).toBeNull();
-    expect(loadWorkspaceDecision('ws-1', dir)).toMatchObject({ question: 'Old question?' });
-  });
-
-  it('refuses an id mismatch (decision was already replaced)', async () => {
-    seedPending(Date.now() - TTL - 60_000, 'dec-other');
-    const next = await replaceStaleDecision(
-      'ws-1',
-      'dec-old',
-      TTL,
-      { question: 'Sharper question?' },
-      dir,
-    );
-    expect(next).toBeNull();
-  });
-
-  it("NEVER overwrites the human's concurrent resolve — their answer survives", async () => {
-    seedPending(Date.now() - TTL - 60_000);
-    // The human resolves between the brain's check and its replace attempt.
-    await resolveDecision('ws-1', 'dec-old', 'Human said: use the worktree.', dir);
-    const next = await replaceStaleDecision(
-      'ws-1',
-      'dec-old',
-      TTL,
-      { question: 'Sharper question?' },
-      dir,
-    );
-    expect(next).toBeNull(); // CAS lost
-    expect(loadWorkspaceDecision('ws-1', dir)).toMatchObject({
-      status: 'resolved',
-      resolution: 'Human said: use the worktree.',
-    });
-  });
-});
-
 describe('resolution provenance (resolvedBy)', () => {
   it('defaults to human, tags brain when asked, and round-trips through sanitize', async () => {
     const d1 = (await raiseDecision('ws-1', { question: 'Q1?' }, dir))!;
@@ -388,20 +273,6 @@ describe('renderDecisionBlock provenance (round 3)', () => {
 });
 
 describe('main-owned cards in the store', () => {
-  it('replaceStaleDecision never swaps out a stale ask_person card, and the origin survives a reload', async () => {
-    writeFileSync(
-      getDeckDecisionPath(dir),
-      JSON.stringify({
-        'ws-1': {
-          id: 'dec-h', question: 'Which branch?', options: ['main', 'dev'], context: '',
-          status: 'pending', raisedAt: 1, origin: 'ask_person', ref: 'h1', handoffId: 'h1',
-        },
-      }),
-    );
-    expect(await replaceStaleDecision('ws-1', 'dec-h', 60_000, { question: 'Mine now?' }, dir)).toBeNull();
-    expect(loadWorkspaceDecision('ws-1', dir)).toMatchObject({ id: 'dec-h', origin: 'ask_person' });
-  });
-
   it('drops a card Moa raised in an earlier version on load: nothing can answer it, so it frees its slot', async () => {
     writeFileSync(
       getDeckDecisionPath(dir),

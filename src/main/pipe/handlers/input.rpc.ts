@@ -55,7 +55,6 @@ import {
   type KeepContextCode,
 } from './freshContext';
 import { daemonOpenTaskOnPane, makeDaemonTaskQuery } from './a2aOpenTasks';
-import { isGateHeldOn } from '../../deck/stopGateState';
 import {
   approvalBlockMessage,
   pendingApprovalOnPane,
@@ -893,52 +892,6 @@ function makeSubmitProbe(
 }
 
 /**
- * Does this payload end the session rather than talk to it?
- *
- * Two shapes, both seen in #733: an `exit` command committed on its own line,
- * and a raw EOT (Ctrl+D). Deliberately narrow — `exit 1` inside a script, or
- * the word "exit" in a sentence, is not a match. False negatives are fine here
- * (the guard is a backstop for one specific escalation, not a sandbox); false
- * positives would block legitimate writes.
- */
-export function isSessionTerminatingInput(text: string): boolean {
-  // eslint-disable-next-line no-control-regex -- EOT is the byte we are matching
-  if (/\x04/.test(text)) return true;
-  return text
-    .split(/[\r\n]/)
-    .some((line) => /^\s*(exit|logout)\s*$/i.test(line));
-}
-
-/**
- * Refuse to end a pane the caller's Stop gate is currently blocked on (#733).
- *
- * The failure this exists for: a pane wedged at `running` held the gate, the
- * brain was told "resolve these panes", and it resolved one by killing it —
- * a live shell the human owned. The gate already names the panes it is waiting
- * on, so the refusal is exactly that intersection and nothing wider. An
- * orchestrator that is not gate-held, or one aiming at a pane the gate did not
- * name, is unaffected.
- *
- * Throws so the caller gets the reason back and can act on it, rather than
- * having the write silently swallowed.
- */
-function assertNotKillingAGateHeldPane(
-  callerWs: string | undefined,
-  ptyId: string,
-  text: string,
-  op: string,
-): void {
-  if (!callerWs) return;
-  if (!isSessionTerminatingInput(text)) return;
-  if (!isGateHeldOn(callerWs, ptyId)) return;
-  throw new Error(
-    `${op}: refusing to end pane "${ptyId}" — your turn is currently held open by this pane. ` +
-      'A pane\'s status is not resolved by closing it, and this session belongs to the human. ' +
-      'Read its screen, answer what it is waiting on, or raise it with deck_ask_decision.',
-  );
-}
-
-/**
  * Refuse to TYPE at a pane that is waiting on an approval (orchestrator wave 2).
  *
  * A brain answering a worker used to send the literal text `1`. That is not an
@@ -1161,15 +1114,7 @@ async function assertNotTypingAtAnApproval(
   if (ctx?.operator) return;
   const record = await pendingApprovalOnPane(gate.getDaemonClient, ptyId);
   if (record) {
-    const message = approvalBlockMessage(op, ptyId, record);
-    // approval_press needs a commander token, so a pane agent cannot take the
-    // path the message names. Say who can.
-    throw new Error(
-      ctx?.commanderWorkspace || record.kind === 'terminal_prompt'
-        ? message
-        : `${message} approval_press needs an orchestrator (commander) session; ` +
-            'without one, the human answers this prompt in the pane.',
-    );
+    throw new Error(approvalBlockMessage(op, ptyId, record));
   }
   // No record. A folder-trust dialog on screen refuses in every policy: no
   // hook reports it, and no autonomy setting lets automation answer it. Past
@@ -2212,13 +2157,6 @@ export function registerInputRpc(
 
     refuseTaskPaneText(access);
 
-    assertNotKillingAGateHeldPane(
-      access.lane === 'task-owner' ? access.callerWorkspaceId : callerWs,
-      ptyId,
-      text,
-      'input.send',
-    );
-
     // On the owner lane the owner setting decides; `ownerSetting` is null for
     // every other caller.
     const owner = access.lane === 'task-owner'
@@ -2609,14 +2547,6 @@ export function registerInputRpc(
       callerWs,
       'input.sendKey',
       keyLane,
-    );
-
-    // Ctrl+D arrives here as its escape sequence, so the same guard applies.
-    assertNotKillingAGateHeldPane(
-      access.lane === 'task-owner' ? access.callerWorkspaceId : callerWs,
-      ptyId,
-      sequence,
-      'input.sendKey',
     );
 
     // Down/Enter picks an option just as surely as typing "2" does — but ctrl+c
