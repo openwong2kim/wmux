@@ -49,6 +49,15 @@ describe('storeAccountLoginStatus stays in main', () => {
     expect(daemon.has('main/claude/claudeCredential.ts')).toBe(false);
   });
 
+  it('the launch-accounts seam stays in main: the daemon entry reaches neither its table nor agy\'s row', () => {
+    const daemon = valueImportClosure(path.join(SRC, 'daemon', 'index.ts'));
+    expect(daemon.has('main/account/launchAccounts.ts')).toBe(false);
+    expect(daemon.has('main/account/agyLaunchAccounts.ts')).toBe(false);
+    // The pure provider facts the daemon bundles never import the seam either.
+    const providers = valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountProviders.ts'));
+    expect([...providers].filter((f) => /launchAccounts|agyLaunchAccounts/.test(f))).toEqual([]);
+  });
+
   it('storeAccountProviders stays pure: it imports no file, keychain or credential reader', () => {
     const providers = valueImportClosure(path.join(SRC, 'main', 'account', 'storeAccountProviders.ts'));
     expect([...providers].filter((f) => /claudeCredential|storeAccountLoginStatus/.test(f))).toEqual([]);

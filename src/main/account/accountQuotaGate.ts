@@ -4,19 +4,11 @@
 
 import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import { stripPromptFileArgument } from '../../shared/promptFileArgument';
-import {
-  envSetsKey,
-  heldLaunchNotice,
-  isCompoundLine,
-  isNewSessionLaunch,
-  launchInlineEnvKeys,
-  launchOptionValue,
-  launchStem,
-} from '../../shared/accountQuota';
-import { agyModelFamily, type AgyLaunchDecision, type AgyModelFamily } from '../../shared/agyAccounts';
-import { getAccountRotationService, type LaunchPlace, type RotationDecision } from './AccountRotationService';
-import { getAgyAccountService } from './AgyAccountService';
-import { VENDOR_ENV_KEYS, type Vendor } from './accountStore';
+import { heldLaunchNotice, isCompoundLine, launchStem } from '../../shared/accountQuota';
+import type { AgyLaunchDecision, AgyModelFamily } from '../../shared/agyAccounts';
+import type { LaunchPlace, RotationDecision } from './AccountRotationService';
+import type { Vendor } from './accountStore';
+import { LAUNCH_ACCOUNTS, launchAccountsFor, type LaunchAccountsProvider } from './launchAccounts';
 
 export interface QuotaLaunchOptions {
   workspaceId?: string;
@@ -62,30 +54,43 @@ export async function withAccountQuota<T extends QuotaLaunchOptions>(
 ): Promise<T | undefined> {
   if (!options?.initialCommand || options.ignoreAccountBinding === true) return options;
   const { marker, command } = splitModelEnvMarker(options.initialCommand);
-  const stem = launchStem(command);
-  if (stem === 'agy') return deps.wsl ? options : withAgyAccountQuota(options, { prepareLaunch: deps.prepareAgyLaunch });
-  if (stem !== 'claude' && stem !== 'codex') return options;
-  if (!isNewSessionLaunch(stem, command)) return options;
-  const key = VENDOR_ENV_KEYS[stem];
-  if (options.accountId !== undefined || launchInlineEnvKeys(command).includes(key)
-    || envSetsKey(options.env, key, deps.platform ?? process.platform)) return options;
+  const provider = launchAccountsFor(launchStem(command));
+  if (!provider) return options;
+  return gateLaunch(provider, options, marker, command, deps);
+}
+
+/**
+ * Ask the agent's row of the launch-accounts table about this launch and apply
+ * its answer: a switch adds the account's env and names the account (an agy
+ * switch has neither, so the launch is returned as it came); a hold replaces
+ * the launch with a notice, unless the line runs other commands too.
+ */
+async function gateLaunch<T extends QuotaLaunchOptions>(
+  provider: LaunchAccountsProvider,
+  options: T,
+  marker: string,
+  command: string,
+  deps: AccountQuotaGateDeps,
+): Promise<T> {
+  const { agent, logTag } = provider;
   try {
-    const prepare = deps.prepareLaunch ?? ((v: Vendor, ws: string | undefined, p?: LaunchPlace) => getAccountRotationService().prepareLaunch(v, ws, p));
-    // A WSL launch with no place given is one whose place is unknown, never a native one.
-    const place = deps.place ?? (deps.wsl ? { wsl: null } : undefined);
-    const decision = await (place ? prepare(stem, options.workspaceId, place) : prepare(stem, options.workspaceId));
-    if (decision.kind === 'switch') return { ...options, env: { ...options.env, ...decision.env }, accountId: decision.accountId };
-    if (decision.kind === 'hold') {
-      // Holding replaces the launch; never drop commands chained after it.
-      if (isCompoundLine(stripPromptFileArgument(command))) {
-        console.warn(`[account-rotation] ${stem} accounts are all out of quota, but the launch line runs other commands too: launching unchanged`);
-        return options;
-      }
-      console.warn(`[account-rotation] ${stem} launch held: every registered ${stem} account is out of quota`);
-      return { ...options, initialCommand: marker + heldLaunchNotice(stem, decision.availableAtMs, decision.grouped ? 'group' : 'all') };
+    const decision = await provider.prepareLaunch({ command, options, deps });
+    if (!decision || decision.kind === 'keep') return options;
+    if (decision.kind === 'switch') {
+      if (decision.env === undefined && decision.accountId === undefined) return options;
+      return { ...options, env: { ...options.env, ...decision.env }, accountId: decision.accountId };
     }
+    // Holding replaces the launch; never drop commands chained after it.
+    if (isCompoundLine(stripPromptFileArgument(command))) {
+      console.warn(`${logTag} ${agent} accounts are all out of quota, but the launch line runs other commands too: launching unchanged`);
+      return options;
+    }
+    console.warn(decision.scope === 'active'
+      ? `${logTag} ${agent} launch held: the active ${agent} account is out of quota and may not be switched away from`
+      : `${logTag} ${agent} launch held: every registered ${agent} account is out of quota`);
+    return { ...options, initialCommand: marker + heldLaunchNotice(agent, decision.availableAtMs, decision.scope) };
   } catch (err) {
-    console.warn(`[account-rotation] launch gate failed, launching unchanged: ${String(err)}`);
+    console.warn(`${logTag} launch gate failed, launching unchanged: ${String(err)}`);
   }
   return options;
 }
@@ -110,24 +115,6 @@ export async function withAgyAccountQuota<T extends QuotaLaunchOptions>(
 ): Promise<T | undefined> {
   if (!options?.initialCommand) return options;
   const { marker, command } = splitModelEnvMarker(options.initialCommand);
-  if (launchStem(command) !== 'agy' || !isNewSessionLaunch('agy', command)) return options;
-  try {
-    // Only the quota of the model family this launch runs on decides (`--model`, else agy's Gemini default).
-    const family = agyModelFamily(launchOptionValue(command, '--model'));
-    const prepare = deps.prepareLaunch ?? ((f: AgyModelFamily) => getAgyAccountService().prepareLaunch(f));
-    const decision = await prepare(family);
-    if (decision.ok) return options;
-    if (isCompoundLine(stripPromptFileArgument(command))) {
-      console.warn('[agy-accounts] agy accounts are all out of quota, but the launch line runs other commands too: launching unchanged');
-      return options;
-    }
-    const scope = decision.reason === 'active-exhausted' ? 'active' : 'all';
-    console.warn(scope === 'active'
-      ? '[agy-accounts] agy launch held: the active agy account is out of quota and may not be switched away from'
-      : '[agy-accounts] agy launch held: every registered agy account is out of quota');
-    return { ...options, initialCommand: marker + heldLaunchNotice('agy', decision.availableAtMs, scope) };
-  } catch (err) {
-    console.warn(`[agy-accounts] launch gate failed, launching unchanged: ${String(err)}`);
-  }
-  return options;
+  if (launchStem(command) !== 'agy') return options;
+  return gateLaunch(LAUNCH_ACCOUNTS.agy, options, marker, command, { prepareAgyLaunch: deps.prepareLaunch });
 }
