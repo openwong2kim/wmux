@@ -25,12 +25,21 @@ There are exactly **eight** event types (`WmuxEventType` in
 | `workspace.metadata.changed` | `metadata`, `patch` |
 | `process.started` | `ptyId`, `pid?`, `shell` |
 | `process.exited` | `ptyId`, `exitCode`, `signal?` |
-| `agent.lifecycle` | `ptyId`, `kind`, `source`, `agent`, `decision`, `exitCode?` |
+| `agent.lifecycle` | `ptyId`, `kind`, `source`, `agent`, `customAgent?`, `decision`, `exitCode?` |
 
 `agent.lifecycle` carries **`ptyId`, not `paneId`**: its `kind` is one of
 `agent.stop` / `agent.subagent_stop` / `agent.awaiting_input` /
-`agent.stop_failure`; its `source` is `hook` / `detector` / `osc133`; `agent`
-is a slug (`claude`, `codex`, …) or `null` for `osc133` shell commands.
+`agent.stop_failure`; its `source` is `hook` / `detector` / `osc133` /
+`program`; `agent` is a slug (`claude`, `codex`, …), or `null` for `osc133`
+shell commands and for `program`.
+
+`source: 'program'` is **experimental**. It is a turn end that a
+[custom agent](custom-agents.md) reported itself, through
+[`wmux agent report`](report-agent-state.md) or OSC 7501. It always arrives
+as `kind: 'agent.stop'` with `decision: 'emit'`, `agent: null`, and the
+agent's name in `customAgent`. Turn ends that wmux only infers for a custom
+agent (its title spinner, quiet output) are not published. If you need a
+slug, filter on `source` rather than assuming `agent` is set.
 
 `agent.stop_failure` is a turn that ENDED on an API error — a turn boundary
 like `agent.stop`, but nothing finished. It is never collapsed into

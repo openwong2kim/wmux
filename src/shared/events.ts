@@ -284,13 +284,28 @@ export interface AgentLifecycleEvent extends WmuxEventBase {
    * above for rationale.
    */
   kind: 'agent.stop' | 'agent.subagent_stop' | 'agent.awaiting_input' | 'agent.stop_failure';
-  source: 'hook' | 'detector' | 'osc133';
   /**
-   * Canonical agent slug. `null` only when `source:'osc133'` and no agent
-   * context is known for the PTY (e.g. plain shell command in a non-agent
-   * pane). Hook and detector sources always carry a non-null agent.
+   * 'program' (experimental) — a turn end the agent itself reported, through
+   * the agent self-report RPC or in-band OSC 7501. Today only custom agents
+   * (Settings → Agents) produce it, only as `kind:'agent.stop'` with
+   * `decision:'emit'`, and only when the report closes an open turn. Turn
+   * ends wmux infers for a custom agent (title spinner, quiet output) are
+   * never published. Registry agents' OSC 7501 settles stay `'detector'`.
+   */
+  source: 'hook' | 'detector' | 'osc133' | 'program';
+  /**
+   * Canonical agent slug. `null` when `source:'osc133'` and no agent context
+   * is known for the PTY (e.g. plain shell command in a non-agent pane), and
+   * always `null` for `source:'program'` (a custom agent has no slug; its
+   * name is in `customAgent`). Hook and detector sources always carry a
+   * non-null agent. Consumers that need a slug filter on `source`.
    */
   agent: AgentSlug | null;
+  /**
+   * `source:'program'` only: the custom agent's name, as the operator set it
+   * in Settings → Agents. Absent for every other source.
+   */
+  customAgent?: string;
   /**
    * 'emit' = HookSignalRouter decided to fan out a notification.
    * 'dedup' = a same-pane same-kind signal already emitted within the

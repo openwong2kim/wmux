@@ -56,6 +56,16 @@ async function turnEnd(ptyId = PTY): Promise<void> {
   await sweepFanoutCallerNudges();
 }
 
+/** A custom agent's reported turn end (`source:'program'`). Its `agent` is
+ *  null and counts every read: a consumer must decide without it. */
+type ProgramStop = { kind: 'agent.stop'; source: 'program'; customAgent: string; decision: 'emit'; agent: null };
+function programStop<T extends object>(base: T): { ev: T & ProgramStop; agentReads: () => number } {
+  let reads = 0;
+  const ev = { ...base, kind: 'agent.stop', source: 'program', customAgent: 'Tern', decision: 'emit' } as unknown as T & ProgramStop;
+  Object.defineProperty(ev, 'agent', { enumerable: true, get: () => { reads += 1; return null; } });
+  return { ev, agentReads: () => reads };
+}
+
 let session: ReturnType<typeof vi.fn>;
 let submit: ReturnType<typeof vi.fn>;
 const lines = (): string[] => submit.mock.calls.map((c) => (c[0] as { text: string }).text);
@@ -228,6 +238,20 @@ describe('fan-out caller nudge', () => {
     noteFanoutCallerLifecycle({ kind: 'agent.stop_failure', source: 'hook', ptyId: PTY });
     await sweepFanoutCallerNudges();
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("the caller's own custom agent turn end (source program) arms the queue without reading agent", async () => {
+    agent('running');
+    receiveFanoutCallerEvent(pointer('t1', 1));
+    agent('waiting');
+    noteFanoutCallerLifecycle({ kind: 'agent.stop', source: 'osc133', ptyId: PTY });
+    await sweepFanoutCallerNudges();
+    expect(submit).not.toHaveBeenCalled();
+    const { ev, agentReads } = programStop({ ptyId: PTY });
+    noteFanoutCallerLifecycle(ev);
+    await sweepFanoutCallerNudges();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(agentReads()).toBe(0);
   });
 
   it('idle at receipt but running when the window closes: queued until the turn ends', async () => {

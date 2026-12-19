@@ -44,6 +44,16 @@ const effect = (over: Partial<MergeEffect> = {}): MergeEffect => ({
   expectHead: SHA, approvedBy: 'lane', status: 'done', attempt: 1, createdAt: 1, updatedAt: 9_000, ...over,
 });
 
+/** A custom agent's reported turn end (`source:'program'`). Its `agent` is
+ *  null and counts every read: a consumer must decide without it. */
+type ProgramStop = { kind: 'agent.stop'; source: 'program'; customAgent: string; decision: 'emit'; agent: null };
+function programStop<T extends object>(base: T): { ev: T & ProgramStop; agentReads: () => number } {
+  let reads = 0;
+  const ev = { ...base, kind: 'agent.stop', source: 'program', customAgent: 'Tern', decision: 'emit' } as unknown as T & ProgramStop;
+  Object.defineProperty(ev, 'agent', { enumerable: true, get: () => { reads += 1; return null; } });
+  return { ev, agentReads: () => reads };
+}
+
 const keyOf = (d: FactDraft | null): string | null => (d ? factDedupeKey(d) : null);
 
 const BOT_DISPATCH = { dispatch: { origin: { kind: 'bot', botId: 'bot-lead1' }, preset: 'default' } } as const;
@@ -51,6 +61,13 @@ const BOT_DISPATCH = { dispatch: { origin: { kind: 'bot', botId: 'bot-lead1' }, 
 describe('factFromBusEvent', () => {
   const task = (status: LedgerStatus = 'working', over: Partial<LedgerEntry> = BOT_DISPATCH) =>
     (ws: string) => (ws === 'ws-task' ? entry({ status, ...over }) : null);
+
+  it('a custom agent turn end (source program) on an open bot task makes no fact and never reads agent', () => {
+    const { ev, agentReads } = programStop({ seq: 1, ts: 7_000, workspaceId: 'ws-task', type: 'agent.lifecycle', ptyId: 'pty-1' });
+    // Even with a refusal as its last tool result, only a hook stop is a pane.idle turn end.
+    expect(factFromBusEvent(ev as unknown as WmuxEvent, task(), () => 'denied')).toBeNull();
+    expect(agentReads()).toBe(0);
+  });
 
   it('agent.awaiting_input on an open bot task pane → pane.needs_input for the owner workspace', () => {
     const d = factFromBusEvent(lifecycle(), task());
