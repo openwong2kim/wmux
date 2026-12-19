@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { watchTarget } from '../../shared/watchTarget';
 import { wslPathToHost } from '../../mcp/wslPaths';
+import { onLocalFixedDrive } from '../../shared/netWinPaths';
 import { ChildProbeReader, InProcessProbeReader, TAIL_MAX_BYTES, type ProbeReader, type ProbeReaderFactory } from './shareReader';
 
 /**
@@ -290,16 +291,43 @@ export const HOST_READER_IDLE_MS = 30_000;
 
 /**
  * Readers for a watcher that never touches a pane's paths on its own thread
- * (`offLoop`): every path, a host drive included, is read in a reader
- * process. On macOS an open() under a privacy-protected folder (Desktop,
+ * (`offLoop`). On macOS every path, a host drive included, is read in a
+ * reader process: an open() under a privacy-protected folder (Desktop,
  * Documents, Downloads, iCloud, removable volumes) waits on the system's
  * consent check, with no deadline, for whatever process is responsible for
  * the caller. An in-process async read stuck there would hold one of
  * libuv's four fs threads for good; a reader process is killed at its
  * deadline instead.
+ *
+ * Windows has no such check, so a host drive is read in this process, as
+ * the desktop app's own watcher always has: a reader process there is a
+ * whole Electron runtime (about 85 MB) started again on every cd after it
+ * idles out. Only a path on a local fixed disk is read here: anything else
+ * (`\\server\share`, a mapped network, SUBST or removable drive letter, a
+ * path whose drive cannot be classified) can stall with no way to stop it,
+ * so it keeps a reader process of its own (key UNC_READER), killed at its
+ * deadline. Linux keeps the macOS behaviour (unchanged; no measurement
+ * there).
  */
-const offLoopReaders: ProbeReaderFactory = (share) =>
-  share ? new ChildProbeReader() : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+export function offLoopReadersFor(platform: NodeJS.Platform): ProbeReaderFactory {
+  return (share) => {
+    if (share === UNC_READER) return new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+    if (share) return new ChildProbeReader();
+    return platform === 'win32'
+      ? new InProcessProbeReader(answerAsync)
+      : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+  };
+}
+
+/**
+ * The reader key of a Windows path that is not a WSL share and not on a
+ * local fixed disk, when host paths are read in this process (see
+ * offLoopReadersFor).
+ */
+export const UNC_READER = '\\\\unc';
+
+/** How long a drive letter's local-fixed-disk answer is trusted before it is asked again. */
+export const DRIVE_KIND_TTL_MS = 60_000;
 
 /** The distro whose share `p` is on, lower-cased; '' for any other path. */
 function shareOf(p: string): string {
@@ -445,6 +473,9 @@ export class GitContextWatcher extends EventEmitter {
   /** Never read or watch a pane's path on this thread (see the class doc). */
   private readonly offLoop: boolean;
   private readonly makeReader: ProbeReaderFactory;
+  private readonly localFixedDrive: (root: string) => boolean;
+  /** Per drive letter (upper case): whether it is a local fixed disk, and when that was asked. */
+  private readonly driveKinds = new Map<string, { local: boolean; at: number }>();
   /** One reader per share in use ('' for host paths); closed once unused. */
   private readonly readers = new Map<string, ProbeReader>();
   /** The WSL-share cwd each session waits on; a superseded one is dropped. */
@@ -471,15 +502,23 @@ export class GitContextWatcher extends EventEmitter {
    */
   constructor(
     watchFactory: GitWatchFactory = defaultWatchFactory,
-    remote: { isRemote?: (cwd: string) => boolean; io?: ProbeIo; readers?: ProbeReaderFactory; offLoop?: boolean } = {},
+    remote: {
+      isRemote?: (cwd: string) => boolean;
+      io?: ProbeIo;
+      readers?: ProbeReaderFactory;
+      offLoop?: boolean;
+      /** Test seam: whether a drive root (`C:\\`) is a local fixed disk (see onLocalFixedDrive). */
+      localFixedDrive?: (root: string) => boolean;
+    } = {},
   ) {
     super();
     this.watchFactory = watchFactory;
     this.isRemote = remote.isRemote ?? ((cwd) => WSL_SHARE.test(cwd));
     this.offLoop = remote.offLoop === true;
+    this.localFixedDrive = remote.localFixedDrive ?? onLocalFixedDrive;
     const io = remote.io;
     this.makeReader = remote.readers
-      ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReaders : defaultReaders);
+      ?? (io ? () => new InProcessProbeReader(io) : this.offLoop ? offLoopReadersFor(process.platform) : defaultReaders);
   }
 
   /** @param mapGitDir See GitDirMapper; kept for every later re-resolve. */
@@ -600,9 +639,33 @@ export class GitContextWatcher extends EventEmitter {
     return generation !== undefined && this.generations.get(sessionId) === generation;
   }
 
+  /**
+   * Which reader answers for `p`: its WSL distro, '' for a path on a local
+   * fixed disk, and UNC_READER for every other Windows path (offLoop on
+   * Windows only): a network path, a mapped, SUBST or removable drive, or a
+   * drive that cannot be classified.
+   */
+  private readerKey(p: string): string {
+    const share = shareOf(p);
+    if (share || !this.offLoop || process.platform !== 'win32') return share;
+    const drive = /^([A-Za-z]):[\\/]/.exec(p)?.[1].toUpperCase();
+    return drive && this.onLocalFixedDisk(drive) ? '' : UNC_READER;
+  }
+
+  /** Whether a drive letter is a local fixed disk, asked at most once per DRIVE_KIND_TTL_MS; false when the check fails. */
+  private onLocalFixedDisk(drive: string): boolean {
+    const now = Date.now();
+    const known = this.driveKinds.get(drive);
+    if (known && now - known.at < DRIVE_KIND_TTL_MS) return known.local;
+    let local = false;
+    try { local = this.localFixedDrive(`${drive}:\\`); } catch { local = false; }
+    this.driveKinds.set(drive, { local, at: now });
+    return local;
+  }
+
   /** Through the share's own reader, so one wedged distro holds up only its panes. */
   private probe(probe: Probe, signal?: AbortSignal): Promise<ProbeAnswer> {
-    const share = shareOf(probe.path);
+    const share = this.readerKey(probe.path);
     let reader = this.readers.get(share);
     if (!reader) this.readers.set(share, reader = this.makeReader(share));
     return reader.read(probe, signal);
@@ -626,10 +689,10 @@ export class GitContextWatcher extends EventEmitter {
     const used = new Set<string>();
     for (const watch of this.sessions.values()) {
       if (!watch.remote) continue;
-      used.add(shareOf(watch.cwd));
-      if (watch.repo) used.add(shareOf(watch.repo.gitDir));
+      used.add(this.readerKey(watch.cwd));
+      if (watch.repo) used.add(this.readerKey(watch.repo.gitDir));
     }
-    for (const target of this.pending.values()) used.add(shareOf(target.cwd));
+    for (const target of this.pending.values()) used.add(this.readerKey(target.cwd));
     for (const [share, reader] of this.readers) {
       if (used.has(share) || reader.outstanding > 0) continue;
       reader.close();
