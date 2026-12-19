@@ -40,8 +40,10 @@ and a report feeds the same sidebar, Fleet and notifications. There is no
 A report that ends a turn is also published on the event bus as an
 `agent.lifecycle` event with `source: 'program'` (experimental; see
 [Its turn ends on the event bus](custom-agents.md#its-turn-ends-on-the-event-bus)).
-Report `--state working` when a turn starts: a `done` with no turn open, such
-as one sent before the first turn, does not count as a turn end.
+A pane publishes at most one such event every 2 seconds, so a second turn end
+inside that window is not published. Report `--state working` when a turn
+starts: a `done` with no turn open, such as one sent before the first turn,
+does not count as a turn end.
 
 ## Exit codes
 

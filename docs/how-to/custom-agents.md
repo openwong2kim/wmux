@@ -97,6 +97,9 @@ OSC 7501 or [`wmux agent report`](report-agent-state.md), `events.poll` and
   `blocked`, or that arrives while a turn wmux saw start is still open. A
   `done` printed before the first turn, or an `idle` right after a `done`,
   is not a turn end and publishes nothing.
+- Report `working` when a turn starts. Without it, the first prompt after
+  the agent starts (including one passed on its command line) is not a turn
+  wmux saw start, and a later turn counts only until its output goes quiet.
 - `error` is published as `agent.stop`, not `agent.stop_failure`: the agent
   ended its turn, and wmux does not know why.
 - Turn ends that wmux reads from the title spinner or from quiet output are

@@ -91,11 +91,20 @@ describe('customTurnEnd stamp', () => {
     expect(stamped()).toHaveLength(1);
   });
 
-  it('a done-only reporter is stamped when a turn is open', () => {
+  it('a done-only reporter: its first turn after launch is a boot episode; a later turn still open is stamped', () => {
     start();
     expect(bridge.isTurnOpen()).toBe(true);
     send({ state: 'done' });
+    expect(stamped()).toEqual([]);
+    // Without `working`, a program pane ends a submit once its output goes
+    // quiet; a done past the repeat grace and before then ends the turn.
+    bridge.noteInput('second task\r');
+    feed('working on the second task\r\n');
+    vi.advanceTimersByTime(3_000);
+    expect(bridge.isTurnOpen()).toBe(true);
+    send({ state: 'done' });
     expect(events.at(-1)).toMatchObject({ status: 'complete', customTurnEnd: { name: 'Tern', via: 'rpc' } });
+    expect(stamped()).toHaveLength(1);
   });
 
   it('a bare done during boot (no turn yet) is not stamped', () => {
@@ -114,6 +123,20 @@ describe('customTurnEnd stamp', () => {
     }
     vi.advanceTimersByTime(20_000);
     expect(bridge.isTurnOpen()).toBe(false);
+    send({ state: 'done' });
+    expect(events.at(-1)).toMatchObject({ status: 'complete' });
+    expect(stamped()).toEqual([]);
+  });
+
+  it('a done after a byte-only boot paint (launched from the shell, no submit) is not stamped', () => {
+    start({ submitted: false });
+    // The shell starts the agent (OSC 133 C), and the agent paints its boot screen.
+    feed('\x1b]133;C\x07');
+    for (let i = 0; i < 8; i++) {
+      feed(`${'boot paint '.repeat(40)}\r\n`);
+      vi.advanceTimersByTime(100);
+    }
+    vi.advanceTimersByTime(3_000);
     send({ state: 'done' });
     expect(events.at(-1)).toMatchObject({ status: 'complete' });
     expect(stamped()).toEqual([]);

@@ -562,9 +562,10 @@ export class DaemonNotificationRouter {
    * daemon already decided it is a turn end, and the throttle bounds repeats.
    */
   private async emitProgramStop(ptyId: string, customAgent: string): Promise<void> {
-    if (!this.programStopThrottle.allow(`${ptyId}:program-stop`)) return;
     const workspaceId = await this.resolveWorkspaceIdForPty(ptyId);
-    if (!workspaceId) return;
+    // The window is taken only by a stop that is published: one whose pane
+    // did not resolve must not drop the next one.
+    if (!workspaceId || !this.programStopThrottle.allow(`${ptyId}:program-stop`)) return;
     eventBus.emit({
       type: 'agent.lifecycle',
       workspaceId,

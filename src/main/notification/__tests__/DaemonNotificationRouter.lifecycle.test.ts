@@ -1548,6 +1548,34 @@ describe('DaemonNotificationRouter — custom agent turn end (source:"program")'
     }
   });
 
+  it('a stop whose pane does not resolve publishes nothing and does not use up the 2 s window', async () => {
+    let clock = 1_000_000;
+    const captured: CapturedListeners = {};
+    const fakeDaemon = {
+      on: vi.fn((event: string, cb: (payload: never) => void) => {
+        if (event === 'session:agent') captured.agent = cb as CapturedListeners['agent'];
+      }),
+      off: vi.fn(),
+    } as unknown as DaemonClient;
+    const router = new DaemonNotificationRouter(fakeDaemon, () => null, () => stubHookRouter('emit'), () => clock);
+    router.start();
+    try {
+      sendToRendererMock.mockResolvedValueOnce([]);
+      captured.agent!({ ...stampedStop(), sessionId: 'pty-z' });
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([]);
+      clock += 500;
+      // The pane appears in a new workspace list (the router drops its cache on a workspace change).
+      router.invalidateWorkspaceCache();
+      sendToRendererMock.mockResolvedValueOnce([{ id: 'ws-2', name: 'W2', activePtyId: 'pty-z', ptyIds: ['pty-z'] }]);
+      captured.agent!({ ...stampedStop(), sessionId: 'pty-z' });
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([expect.objectContaining({ source: 'program', ptyId: 'pty-z', workspaceId: 'ws-2' })]);
+    } finally {
+      router.stop();
+    }
+  });
+
   it('five stamped stops on one pane inside 2 s publish one; the next window publishes again', async () => {
     let clock = 1_000_000;
     const captured: CapturedListeners = {};

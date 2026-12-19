@@ -1807,9 +1807,11 @@ export class DaemonPTYBridge extends EventEmitter {
     // (`agent.lifecycle` with `source:'program'`): a settle that follows its
     // own `working` / `blocked`, or that lands while a turn is open. Read
     // before noteAgentStatus, which closes the turn. A settle with no turn
-    // behind it (a `done` at boot, an `idle` after a `done`) is not stamped.
-    // `via` stays on the daemon→main wire; main never publishes it.
-    const wasTurnOpen = this.turnOpen;
+    // behind it (a `done` at boot, an `idle` after a `done`) is not stamped,
+    // nor is one that ends only the boot paint after the shell started the
+    // agent (bootEpisode: no submit since). `via` stays on the daemon→main
+    // wire; main never publishes it.
+    const wasTurnOpen = this.turnOpen && !this.bootEpisode;
     const turnEnd = isCustomProgramKey(this.programAgentSlug)
       && (prior?.state === 'working' || prior?.state === 'blocked' || wasTurnOpen);
     this.noteAgentStatus(status, false, undefined, false, undefined, PROGRAM_EVIDENCE);
