@@ -352,7 +352,7 @@ export async function pendingApprovalOnPane(
 }
 
 /**
- * The refusal a blocked `terminal_send` gets. Names the tool that replaces it.
+ * The refusal a blocked `terminal_send` gets. Says who answers the prompt.
  *
  * Both record fields are UNTRUSTED — a tool name off the hook envelope and a
  * question the worker's agent printed — and this string lands in the CALLER's
@@ -380,10 +380,7 @@ export function approvalBlockMessage(op: string, ptyId: string, record: PendingA
       : 'an approval prompt';
   return (
     `${op}: pane "${ptyId}" is waiting on ${what} — refusing to type at an approval prompt. ` +
-    `Answer it with approval_press({ ptyId: "${ptyId}", decision: "approve" | "deny" }), which ` +
-    'resolves the approval record and presses the option that record specifies. ' +
-    'If the press is refused because the operator has autonomy or approval-press off ' +
-    `for this worker, the block stays. ${HUMAN_ANSWERS_IT}`
+    HUMAN_ANSWERS_IT
   );
 }
 

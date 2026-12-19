@@ -27,7 +27,7 @@
 // array; a v1 file's single object per workspace reads as that workspace's
 // `general` thread, and the next write stores it as v2. The workspace keys are
 // unchanged, so readers of the keys alone keep working. The original API
-// (loadWorkspaceDecision, raise*, replaceStaleDecision, resolveDecision,
+// (loadWorkspaceDecision, raise*, resolveDecision,
 // clear*Decision, loadDeckDecisions) addresses the `general` thread and keeps
 // its one-per-workspace behaviour there. The *Thread* API addresses any
 // thread; `clearWorkspaceDecisions` removes every thread (teardown).
@@ -36,7 +36,6 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicReadJSONSync, atomicWriteJSON } from '../../daemon/util/atomicWrite';
-import type { AgentMode } from './deckAutonomyStore';
 import { GENERAL_THREAD, parseThreadId, type ThreadId } from '../../shared/room';
 
 export type DecisionStatus = 'pending' | 'resolved';
@@ -382,30 +381,6 @@ export function composeDecisionContext(prefix: string, context: string): string 
   return `${head}${context.slice(0, Math.max(0, room))}`.trim();
 }
 
-export async function raiseDecision(
-  workspaceId: string,
-  args: { question: string; options?: string[]; context?: string },
-  dir?: string,
-): Promise<WorkspaceDecision | null> {
-  const question = args.question.trim();
-  if (!question) return null;
-  const rawContext = typeof args.context === 'string' ? args.context.trim() : '';
-  const context = composeDecisionContext('', rawContext);
-  return mutate(
-    workspaceId,
-    () => ({
-      id: randomUUID(),
-      question: question.slice(0, DECISION_LIMITS.MAX_QUESTION_CHARS),
-      options: sanitizeOptions(args.options),
-      context,
-      status: 'pending',
-      raisedAt: Date.now(),
-      threadId: GENERAL_THREAD,
-    }),
-    dir,
-  );
-}
-
 /**
  * Raise a decision only while the workspace has none pending, checked inside
  * the store's serialization (a load-then-raise could clobber a question raised
@@ -443,58 +418,6 @@ export async function raiseDecisionIfFree(
     dir,
   );
   return raised ? result : null;
-}
-
-/**
- * REPLACE a STALE pending decision with a sharper question — compare-and-swap
- * inside ONE serialized mutation (3-way review round 2): the existing record
- * must still be the expected id, still pending, and still stale under `ttlMs`
- * AT WRITE TIME. Without this, a load→check→raise sequence races the human's
- * resolve: their answer lands between the check and the raise, and the raise
- * (last-writer-wins) silently overwrites the RESOLVED record with a fresh
- * pending one — discarding the human's answer. Returns the new pending decision,
- * or null when the CAS failed (caller should treat it as "no replace happened";
- * the human's resolution, if that is what won, stays intact on disk).
- */
-export async function replaceStaleDecision(
-  workspaceId: string,
-  expectedId: string,
-  ttlMs: number,
-  args: { question: string; options?: string[]; context?: string },
-  dir?: string,
-): Promise<WorkspaceDecision | null> {
-  const question = args.question.trim();
-  if (!question || !expectedId) return null;
-  let swapped = false;
-  const result = await mutate(
-    workspaceId,
-    (prev) => {
-      if (
-        !prev ||
-        prev.status !== 'pending' ||
-        prev.id !== expectedId ||
-        isMainOwnedDecision(prev) ||
-        !isDecisionStale(prev, ttlMs)
-      ) {
-        return prev; // CAS failed — leave whatever is there (incl. a human resolve) intact
-      }
-      swapped = true;
-      return {
-        id: randomUUID(),
-        question: question.slice(0, DECISION_LIMITS.MAX_QUESTION_CHARS),
-        options: sanitizeOptions(args.options),
-        context:
-          typeof args.context === 'string'
-            ? args.context.trim().slice(0, DECISION_LIMITS.MAX_CONTEXT_CHARS)
-            : '',
-        status: 'pending',
-        raisedAt: Date.now(),
-        threadId: GENERAL_THREAD,
-      };
-    },
-    dir,
-  );
-  return swapped ? result : null;
 }
 
 /** Resolve a pending decision, but ONLY when the id matches the active one and
@@ -816,56 +739,4 @@ export function isDecisionStale(
   if (d.status !== 'pending') return false;
   if (!Number.isFinite(ttlMs) || ttlMs <= 0) return false;
   return now - d.raisedAt > ttlMs;
-}
-
-/**
- * Render the STALE re-examine variant of a pending decision block (WP3). Unlike
- * renderDecisionBlock's plain "BLOCKED — wait" pending text, this tells the brain
- * the decision has gone unanswered for N+ minutes and it must re-examine NOW:
- *
- *   - in `auto` mode, if a BINDING policy rule / standing convention settles the
- *     question, it may resolve its OWN decision via deck_resolve_decision({id,
- *     resolution}) — citing that rule — and proceed;
- *   - in any mode it may instead re-raise a sharper question (deck_ask_decision,
- *     which replaces this one) or keep waiting;
- *   - under assist/off it may NOT self-resolve (server-enforced) — restate/improve
- *     only.
- *
- * Trusted context (the brain's own decision), prepended to the re-examine turn.
- * Kept SEPARATE from renderDecisionBlock so that function's output stays
- * byte-identical for its existing callers (withLoopContext, the UI hydrate).
- */
-export function renderStaleDecisionBlock(
-  d: WorkspaceDecision,
-  opts: { ttlMinutes: number; mode: AgentMode },
-): string {
-  const mins = Math.max(1, Math.round(opts.ttlMinutes));
-  const parts = [
-    `[decision] STALE — this decision you raised has been PENDING for ${mins}+ minutes ` +
-      'with no human answer. Re-examine it NOW:',
-    `  ${d.question}`,
-  ];
-  if (d.options.length > 0) parts.push(`  options: ${d.options.join(' | ')}`);
-  if (d.context) parts.push(`  context: ${d.context}`);
-  parts.push(`  id: ${d.id}`);
-  if (opts.mode === 'danger') {
-    parts.push(
-      'You are in DANGER mode. If a BINDING policy rule or a standing convention actually ' +
-        'settles this question, resolve it YOURSELF: call ' +
-        'deck_resolve_decision({ id, resolution }) with the resolution STATING the rule/basis ' +
-        'that settles it, then act on it and proceed. EXCEPTION: if this decision concerns a ' +
-        'risky or irreversible action (destructive commands, force-push, deploys, deletions), ' +
-        'self-resolve is NOT for it — that class always waits for the human, no matter how ' +
-        'stale. If NOTHING settles it, either re-raise a ' +
-        'sharper question with deck_ask_decision (which replaces this one) or keep waiting — do ' +
-        'NOT invent an answer just to unblock yourself.',
-    );
-  } else {
-    parts.push(
-      'You may NOT resolve this yourself in this mode — only the human can. Either re-raise a ' +
-        'sharper, better-framed question with deck_ask_decision (which replaces this one) so the ' +
-        'human has what they need, or keep waiting. Do not act on the question until it is resolved.',
-    );
-  }
-  return parts.join('\n');
 }

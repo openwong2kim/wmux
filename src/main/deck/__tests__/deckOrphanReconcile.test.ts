@@ -30,10 +30,8 @@ import {
   setWorkspaceMode,
   getDeckAutonomyPath,
 } from '../deckAutonomyStore';
-import {
-  raiseDecision,
-  loadWorkspaceDecision,
-} from '../deckDecisionStore';
+import { loadWorkspaceDecision } from '../deckDecisionStore';
+import { raiseDecision } from './fixtures/legacyDecision';
 import {
   getWorkspaceMirror,
   __resetWorkspaceMirrorForTest,

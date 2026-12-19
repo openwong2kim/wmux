@@ -14,11 +14,11 @@ import {
   loadWorkspaceDecision,
   loadWorkspaceDecisions,
   onDecisionsChanged,
-  raiseDecision,
   raiseThreadDecisionIfFree,
   resolveDecision,
   resolveThreadDecision,
 } from '../deckDecisionStore';
+import { raiseDecision } from './fixtures/legacyDecision';
 import { GENERAL_THREAD } from '../../../shared/room';
 import { atomicWriteJSON } from '../../../daemon/util/atomicWrite';
 

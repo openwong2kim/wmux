@@ -23,18 +23,14 @@ vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
 
 // Spies on the decision store's writers, so a test can prove a dispatch left
 // deck-decisions.json untouched.
-const { raiseDecisionMock, resolveDecisionMock, replaceStaleDecisionMock } = vi.hoisted(() => ({
-  raiseDecisionMock: vi.fn(),
+const { resolveDecisionMock } = vi.hoisted(() => ({
   resolveDecisionMock: vi.fn(),
-  replaceStaleDecisionMock: vi.fn(),
 }));
 vi.mock('../../../deck/deckDecisionStore', async (orig) => {
   const actual = await orig<typeof import('../../../deck/deckDecisionStore')>();
   return {
     ...actual,
-    raiseDecision: (...args: unknown[]) => raiseDecisionMock(...args),
     resolveDecision: (...args: unknown[]) => resolveDecisionMock(...args),
-    replaceStaleDecision: (...args: unknown[]) => replaceStaleDecisionMock(...args),
   };
 });
 
@@ -315,9 +311,7 @@ describe('removed decision RPCs', () => {
         });
         expect(res).toEqual({ id: '1', ok: false, error: `Unknown method: ${method}` });
       }
-      expect(raiseDecisionMock).not.toHaveBeenCalled();
       expect(resolveDecisionMock).not.toHaveBeenCalled();
-      expect(replaceStaleDecisionMock).not.toHaveBeenCalled();
     });
   }
 });

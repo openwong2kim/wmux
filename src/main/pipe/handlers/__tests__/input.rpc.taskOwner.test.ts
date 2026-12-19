@@ -514,13 +514,14 @@ describe('commander lane on send / sendKey', () => {
     expect(w.writes).toEqual([{ ptyId: 'pty-task', data: 'go on' }]);
   });
 
-  it('is refused at an approval prompt under ownerAnswers off, and pointed at approval_press', async () => {
+  it('is refused at an approval prompt under ownerAnswers off, and told a human answers it', async () => {
     const w = wire({ ownerAnswers: 'off', pending: [{ id: 'ap-1', sessionId: 'pty-task', workspaceId: 'ws-task', toolName: 'Bash' }] });
 
     const res = await asBrain(w, 'input.send', { workspaceId: 'ws-owner', ptyId: 'pty-task', text: '1' });
 
     expect(res.ok).toBe(false);
-    expect(res.error).toContain('approval_press({ ptyId: "pty-task"');
+    expect(res.error).toContain('pane "pty-task"');
+    expect(res.error).toContain('A human answers it');
     expect(w.writes).toHaveLength(0);
   });
 

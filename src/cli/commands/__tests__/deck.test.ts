@@ -22,10 +22,8 @@ import {
   setWorkspaceMode,
   getDeckAutonomyPath,
 } from '../../../main/deck/deckAutonomyStore';
-import {
-  raiseDecision,
-  loadWorkspaceDecision,
-} from '../../../main/deck/deckDecisionStore';
+import { loadWorkspaceDecision } from '../../../main/deck/deckDecisionStore';
+import { raiseDecision } from '../../../main/deck/__tests__/fixtures/legacyDecision';
 import type { RpcResponse } from '../../../shared/rpc';
 import { reconcileOrphanDeckState } from '../../../main/deck/deckOrphanReconcile';
 

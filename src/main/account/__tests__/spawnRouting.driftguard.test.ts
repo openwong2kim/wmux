@@ -30,7 +30,6 @@ const KNOWN_VENDOR_SPAWN_PATHS = [
  *  the out-of-quota hold reach them too. */
 const BACKGROUND_SPAWN_PATHS = [
   'src/main/deck/ClaudeSdkAdapter.ts',
-  'src/main/deck/ClaudePtyBrainAdapter.ts',
   'src/main/a2a/ClaudeWorker.ts',
 ];
 

@@ -20,8 +20,6 @@ import {
   loadActiveDeckWork,
   loadActiveDeckWorks,
   hasPendingDeckWorkA2aTasks,
-  renderActiveDeckWorkBlock,
-  renderActiveDeckWorkReminderLine,
   renderStrandedDeckWorkBlock,
   getDeckWorkPath,
   setDeckWorkBootId,
@@ -528,57 +526,8 @@ describe('deckWorkStore — boot-scoped permission (parked records)', () => {
   });
 });
 
-describe('renderActiveDeckWorkReminderLine', () => {
-  it('names the id and restates the two imperatives that must survive summarization', () => {
-    beginOrContinueDeckWork('ws-1', 'ship the roster', dir, 1_000);
-    const work = loadActiveDeckWork('ws-1', dir)!;
-    const line = renderActiveDeckWorkReminderLine(work);
-    expect(line).toContain('[active-work]');
-    expect(line).toContain(work.id);
-    expect(line).toMatch(/still ACTIVE/i);
-    expect(line).toContain('deck_complete_work');
-    // A reminder, not the contract: the objective and follow-ups stay out.
-    expect(line).not.toContain('ship the roster');
-  });
-});
-
-describe('renderActiveDeckWorkBlock', () => {
-  it('carries the objective, follow-ups and the finalization instruction', () => {
-    beginOrContinueDeckWork('ws-1', 'ship the roster', dir, 1_000);
-    beginOrContinueDeckWork('ws-1', 'and translate it', dir, 2_000);
-    const block = renderActiveDeckWorkBlock(loadActiveDeckWork('ws-1', dir)!);
-    expect(block).toContain('[active-work]');
-    expect(block).toContain('ship the roster');
-    expect(block).toContain('and translate it');
-    // The brain must be told that a turn ending is not completion.
-    expect(block).toContain('deck_complete_work');
-    expect(block).toMatch(/do NOT finish it/i);
-  });
-
-  it('asks only for the closed list of forks, with a recommendation, and forbids progress reports', () => {
-    beginOrContinueDeckWork('ws-1', 'ship the roster', dir, 1_000);
-    const flat = renderActiveDeckWorkBlock(loadActiveDeckWork('ws-1', dir)!).replace(/\s+/g, ' ');
-    expect(flat).toContain('that one final report is all they hear, so no progress reports.');
-    expect(flat).toContain('Settle forks yourself (lookups first, then production impact).');
-    expect(flat).toContain('Use deck_ask_decision only for taste, a release, an irreversible outside action, a security-boundary change or ambiguous operator intent, with your recommended option first, and leave this work active.');
-    expect(flat).not.toContain('If blocked on a real human fork');
-  });
-
-  it('lists tracked tasks as POINTERS and tells the brain to query canonical state', () => {
-    beginOrContinueDeckWork('ws-1', 'objective', dir, 1_000);
-    recordDeckWorkA2aTask(
-      'ws-1',
-      { taskId: 'task-9', to: 'ws-worker', state: 'completed', ts: 2_000, verifiedItemCount: 0 },
-      dir,
-    );
-    const block = renderActiveDeckWorkBlock(loadActiveDeckWork('ws-1', dir)!);
-    expect(block).toContain('task=task-9');
-    expect(block).toContain('to=ws-worker');
-    expect(block).toContain('verified-evidence=0');
-    expect(block).toMatch(/query canonical state/i);
-  });
-
-  it('renderStrandedDeckWorkBlock states what was dropped and issues NO orders', () => {
+describe('renderStrandedDeckWorkBlock', () => {
+  it('states what was dropped and issues NO orders', () => {
     // A record that has left the store cannot be handed back to the brain
     // through the active block: its live variant ends in "You OWN this
     // request… Continue delegating", which would re-issue a deleted request as
@@ -606,21 +555,6 @@ describe('renderActiveDeckWorkBlock', () => {
     expect(block).not.toContain('You OWN');
     expect(block).not.toContain('Continue delegating');
     expect(block).not.toContain('deck_complete_work');
-  });
-
-  it('PARKED renders without the ownership imperatives, keeping id and objective', () => {
-    beginOrContinueDeckWork('ws-1', 'Recover my agents after the reboot', dir, 1_000);
-    setDeckWorkBootId('boot-next');
-    const work = loadActiveDeckWork('ws-1', dir)!;
-    const block = renderActiveDeckWorkBlock(work);
-    // The human must still be able to recognise the request in the block.
-    expect(block).toContain(work.id);
-    expect(block).toContain('Recover my agents after the reboot');
-    expect(block).toContain('PARKED');
-    expect(block).toMatch(/predates the current wmux session/i);
-    // The two sentences that turned a stale record into an order.
-    expect(block).not.toContain('You OWN');
-    expect(block).not.toContain('Continue delegating');
   });
 });
 
