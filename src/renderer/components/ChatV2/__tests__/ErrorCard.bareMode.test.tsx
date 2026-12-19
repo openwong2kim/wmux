@@ -42,15 +42,17 @@ describe('ErrorCard and the bare-mode line', () => {
     }
   });
 
-  it('shows the line in the reader\'s language, with the English text behind Details', () => {
-    act(() => root.render(<ErrorCard text={CHATV2_BARE_MODE_NOTICE} />));
+  it('shows the line in the reader\'s language, with the English text behind Details, and no Retry', () => {
+    act(() => root.render(<ErrorCard text={CHATV2_BARE_MODE_NOTICE} onRetry={async () => true} />));
+    expect(host.querySelector('[data-chatv2-retry]')).toBeNull();
     const shown = host.querySelector('.wmux-chatv2-error-body > span')?.textContent;
     expect(shown).toBe(ko['chat.bareMode']);
     expect(host.querySelector('.wmux-chatv2-error-raw pre')?.textContent).toBe(CHATV2_BARE_MODE_NOTICE);
   });
 
   it('shows any other error as it did', () => {
-    act(() => root.render(<ErrorCard text="Claude turn failed." />));
+    act(() => root.render(<ErrorCard text="Claude turn failed." onRetry={async () => true} />));
+    expect(host.querySelector('[data-chatv2-retry]')).not.toBeNull();
     expect(host.querySelector('.wmux-chatv2-error-body > span')?.textContent).toBe('Claude turn failed.');
     expect(host.querySelector('.wmux-chatv2-error-raw')).toBeNull();
   });

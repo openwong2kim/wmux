@@ -409,7 +409,7 @@ async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, link
   const config = sub('config');
   const ran = path.join(wt, 'ran');
   const canary = path.join(root, 'canary');
-  // The plain run's Edit outside the fence, which only the hook stops.
+  // The plain run's Edit call, which the fence's hook must refuse.
   const hookProbe = linked ? null : path.join(root, 'hook-probe');
   // The macOS run: a linked worktree's files (claude then opens the whole
   // common dir to commands, which `control` shows), the patterns, and a
@@ -885,13 +885,24 @@ export type WorkerFenceAttach =
 /**
  * How a claude line may come up without hooks: `bare` (`--bare`, or
  * CLAUDE_CODE_SIMPLE=1, which it sets) never loads them; `print` (`-p`,
- * `--print`) skips them on a claude where -p means bare. Pure.
+ * `--print`) skips them on a claude where -p means bare. Read from the line's
+ * words, and from the words of a quoted one that runs claude itself
+ * (`sh -c "claude --bare …"`); quoted prompt text that only mentions a flag
+ * does not count. Pure.
  */
 export function claudeLineHookRisk(line: string): 'bare' | 'print' | null {
-  const words = tokenize(splitModelEnvMarker(line).command).flatMap((t) => t.value.split(/\s+/)).filter(Boolean);
-  if (words.some((w) => w === '--bare' || /^CLAUDE_CODE_SIMPLE=(?!0?$|false$)/i.test(w))) return 'bare';
-  if (words.some((w) => w === '-p' || w === '--print')) return 'print';
-  return null;
+  const risk = (words: readonly string[]): 'bare' | 'print' | null => {
+    if (words.some((w) => w === '--bare' || /^CLAUDE_CODE_SIMPLE=(?!0?$|false$)/i.test(w))) return 'bare';
+    if (words.some((w) => w === '-p' || w === '--print')) return 'print';
+    return null;
+  };
+  const tokens = tokenize(splitModelEnvMarker(line).command).map((t) => t.value);
+  const found = [risk(tokens)];
+  for (const token of tokens) {
+    const words = token.split(/\s+/).filter(Boolean);
+    if (words.length > 1 && words.some(isClaudeLauncher)) found.push(risk(words));
+  }
+  return found.includes('bare') ? 'bare' : found.includes('print') ? 'print' : null;
 }
 
 /** The full fence's launcher (fenceLauncher), or the refusal. */
@@ -952,6 +963,9 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     ...workerFenceCredentialPaths({ botDir: input.cwd ?? input.dir, wmuxDir: input.dir, env, home, accountConfigDirs: accountDirs, ...(input.platform ? { platform: input.platform } : {}) }),
     ...workerFenceDataDirSecrets(input.dir),
   ];
+  // The fence's file checks are a hook: a claude that loads none is not fenced.
+  const hookRisk = claudeLineHookRisk(input.line);
+  if (hookRisk === 'bare') throw fenceError('the line starts claude in bare mode (--bare), which loads no hooks, so the fence cannot hold it; drop --bare');
   if (input.wsl) {
     // The distro's claude: the permission denies (rules by `~/`, its own
     // home) and the marker. The hook's runtime does not run there.
@@ -960,9 +974,6 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     return { kind: 'fence', strength: 'weaker', settings: { permissions: { deny }, ...statusLine('weaker worker fence: a WSL pane has no file hook and no OS sandbox') } };
   }
   if (!input.cwd) throw fenceError('the worker has no folder to fence');
-  // The fence's file checks are a hook: a claude that loads none is not fenced.
-  const hookRisk = claudeLineHookRisk(input.line);
-  if (hookRisk === 'bare') throw fenceError('the line starts claude in bare mode (--bare), which loads no hooks, so the fence cannot hold it; drop --bare');
   const support = input.support;
   if (!support) throw fenceError('this computer\'s fence support was not checked yet; try again');
   if (!support.capable && support.transient) throw fenceError(`this computer has the OS sandbox, but the fence cannot start now (${support.reason}); try again`);

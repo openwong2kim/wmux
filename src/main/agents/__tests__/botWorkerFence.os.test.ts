@@ -720,7 +720,7 @@ describe.skipIf(isWin)('the worktree\'s git layout', () => {
 // A stand-in for claude -p: it asks the scripted API once with the Bash and
 // Edit tools, runs the Bash call's `touch`es inside its folders only (the
 // sandbox), and the Edit call through the fence's hook from --settings, or,
-// coming up bare, straight to disk; then sends the results back.
+// coming up bare, without it; then sends the results back.
 function standInClaude(file: string, bare: boolean): string {
   fs.writeFileSync(file, `#!${process.execPath}
 'use strict';
@@ -785,12 +785,18 @@ describe.skipIf(isWin)('a claude -p that may skip hooks (bare mode)', () => {
     expect(claudeLineHookRisk(LINE)).toBe('print');
     expect(claudeLineHookRisk('claude --print --dangerously-skip-permissions hi')).toBe('print');
     expect(claudeLineHookRisk('claude --dangerously-skip-permissions')).toBeNull();
+    // A wrapper's quoted command counts; quoted prompt text that mentions a flag does not.
+    expect(claudeLineHookRisk(`sh -c 'claude --bare --dangerously-skip-permissions'`)).toBe('bare');
+    expect(claudeLineHookRisk(`bash -lc "claude --dangerously-skip-permissions -p hi"`)).toBe('print');
+    expect(claudeLineHookRisk('claude --dangerously-skip-permissions --append-system-prompt "never pass --bare or -p"')).toBeNull();
   });
 
   it('refuses a --bare line whatever the platform, and a -p line only without the self-test\'s proof', () => {
     for (const support of [FULL, WEAK]) {
       expect(refusalOf(() => create('claude --bare --dangerously-skip-permissions -p hi', deps({ fenceSupport: support })))).toMatch(/worker fence: the line starts claude in bare mode \(--bare\), which loads no hooks/);
     }
+    // A WSL pane too.
+    expect(refusalOf(() => withBotWorkerMergeGuard({ initialCommand: 'claude --bare --dangerously-skip-permissions' }, { workspaceId: 'ws-task', strict: true }, deps({ wslRuntime: () => RUNTIME }), { wsl: true }))).toMatch(/bare mode \(--bare\)/);
     const unproven: WorkerFenceSupport = { ...FULL, selfTest: { ok: true } };
     expect(refusalOf(() => create(LINE, deps({ fenceSupport: unproven })))).toMatch(/worker fence: this claude did not run the fence's hook in its -p self-test/);
     // The same claude in an interactive line loads its hooks: fenced as before.

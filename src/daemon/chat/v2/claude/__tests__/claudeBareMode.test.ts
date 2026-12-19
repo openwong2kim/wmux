@@ -45,7 +45,7 @@ describe('a bare claude -p child', () => {
     expect(isBareClaudeInit(noTools)).toBe(false);
   });
 
-  it('shows the bare-mode line once at init, and in place of "Not logged in"', async () => {
+  it('shows the bare-mode line once for a bare init, and in place of "Not logged in"', async () => {
     const t = await started();
     await t.driver.send({ text: 'hi', attachments: [] });
     t.fake.out(fixture.bareInit);
@@ -74,6 +74,10 @@ describe('a bare claude -p child', () => {
     t.fake.out({ type: 'assistant', session_id: fixture.bareInit.session_id, message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
     t.fake.result();
     await until(() => t.events.some((e) => e.type === 'turn.ended'));
+    // At the turn's end, not at init: an error there would fold the
+    // session out of busy while the child is still working.
+    const types = t.events.map((e) => e.type);
+    expect(types.indexOf('session.error')).toBeGreaterThan(types.indexOf('message.delta'));
     // A later init line from the same child adds nothing.
     t.fake.out(fixture.bareInit);
     await tick(20);

@@ -187,8 +187,10 @@ export class ClaudeDriver implements ChatV2Driver {
   private pendingAssistantBoundary = false;
   /** The child came up bare (shared/chatv2/bareMode.ts): no sign-in, hooks or MCP servers. */
   private bareChild = false;
-  /** The bare-mode line was shown in this turn. */
-  private bareNoticeInTurn = false;
+  /** The bare-mode line is owed at this turn's end (once per process, and
+   *  for each turn its missing sign-in fails). Shown at the end, as a failed
+   *  turn's error is: an error folds the session out of busy. */
+  private bareNoticeDue = false;
   private readonly toolsByIndex = new Map<number, InFlightTool>();
   private readonly toolsById = new Map<string, InFlightTool>();
   private readonly agentTasks = new Map<string, LiveAgentTask>();
@@ -466,7 +468,7 @@ export class ClaudeDriver implements ChatV2Driver {
       this.noteClaudeTurnStarted();
       if (!this.bareChild && isBareClaudeInit(rec)) {
         this.bareChild = true;
-        this.showBareNotice();
+        this.bareNoticeDue = true;
       }
     }
 
@@ -523,13 +525,6 @@ export class ClaudeDriver implements ChatV2Driver {
     this.turnOutcome = 'completed';
     this.usageLimit = null;
     this.interruptRequested = false;
-    this.bareNoticeInTurn = false;
-  }
-
-  /** Once per process at its init, and again for a turn its missing sign-in fails. */
-  private showBareNotice(): void {
-    this.bareNoticeInTurn = true;
-    this.emit({ type: 'session.error', message: CHATV2_BARE_MODE_NOTICE });
   }
 
   private handleStreamEvent(rec: Record<string, unknown>): void {
@@ -621,7 +616,7 @@ export class ClaudeDriver implements ChatV2Driver {
     // A bare child reads no claude.ai or keychain sign-in, so its "Not logged
     // in" would send a signed-in user to /login for nothing.
     if (this.bareChild && rec.error === 'authentication_failed') {
-      if (!this.bareNoticeInTurn) this.showBareNotice();
+      this.bareNoticeDue = true;
       return;
     }
 
@@ -750,6 +745,10 @@ export class ClaudeDriver implements ChatV2Driver {
     const metrics = turnMetricsFromResult(rec);
     if (metrics) this.emit({ type: 'turn.metrics', ...metrics });
 
+    if (this.bareNoticeDue) {
+      this.bareNoticeDue = false;
+      this.emit({ type: 'session.error', message: CHATV2_BARE_MODE_NOTICE });
+    }
     const result = turnStatusFromResult(rec);
     const interrupted = this.interruptRequested || result.status === 'interrupted' || result.status === 'cancelled';
     if (result.status === 'failed' && result.error && !interrupted) {
