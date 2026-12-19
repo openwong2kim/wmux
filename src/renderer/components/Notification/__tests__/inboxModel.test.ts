@@ -3,14 +3,15 @@
 // signature moves; picks that leave the list are dropped.
 import { describe, expect, it } from 'vitest';
 import {
-  a2aEntries, a2aSig, groupInbox, helpEntries, hideShadowedApprovalNotif, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch, notificationEntry,
-  planEntries, supervisorEntries, untrustedLine, type InboxEntry,
+  a2aEntries, a2aSig, dropShadowedOpened, groupInbox, helpEntries, hideShadowedApprovalNotif, inboxBulkPlan, inboxSnoozable, inboxSnoozePatch,
+  notificationEntry, planEntries, promptEntries, supervisorEntries, untrustedLine, type InboxEntry,
 } from '../inboxModel';
+import { selectOwnerWorkspaces } from '../../Sidebar/botTasks';
+import type { FanoutOrigin } from '../../../../shared/fanoutOrigin';
 import type { PlanApprovalView } from '../../../../shared/planApproval';
-import type { Notification } from '../../../../shared/types';
+import type { AgentStatus, Notification, Surface, Task, Workspace } from '../../../../shared/types';
 import { createInboxSelection } from '../inboxSelection';
 import { INBOX_LIMITS, type InboxRow } from '../../../../shared/inbox';
-import type { Task } from '../../../../shared/types';
 
 const bot = (key: string, todo: boolean, read = false): InboxEntry => ({
   source: 'bot', key, todo, read, at: 1,
@@ -172,5 +173,89 @@ describe('plan and browser help to-dos', () => {
     const [p] = planEntries([plan('p1', 'pty-1', 1)]);
     const { todos } = groupInbox([], p);
     expect(todos.map((e) => [e.key, e.gone])).toEqual([['approval:plan:p1', true]]);
+  });
+});
+
+describe('terminal prompt to-dos', () => {
+  const surface = (id: string, ptyId: string, over: Partial<Surface> = {}): Surface =>
+    ({ id, ptyId, title: id, shell: 'zsh', cwd: '/', ...over }) as Surface;
+  const ws = (id: string, surfaces: Surface[], stashed: Surface[] = []): Workspace => ({
+    id, name: id, activePaneId: `${id}-p1`,
+    rootPane: { id: `${id}-p1`, type: 'leaf', surfaces, activeSurfaceId: surfaces[0]?.id ?? '' },
+    ...(stashed.length ? { stashedPanes: [{ pane: { id: `${id}-p2`, type: 'leaf', surfaces: stashed, activeSurfaceId: stashed[0].id } }] } : {}),
+  }) as Workspace;
+  const waiting = (name = 'Claude Code'): { name: string; status: AgentStatus } => ({ name, status: 'awaiting_input' });
+  const NO_PLANS = new Set<string>();
+  const at = (): number => 7;
+  const keys = (entries: InboxEntry[]): string[] => entries.map((e) => e.key);
+
+  it('the lifecycle status alone lists the pane, after the focus cleared the unread map', () => {
+    const [e] = promptEntries([ws('w1', [surface('s1', 'pty-1')])], { 'pty-1': waiting() }, {}, NO_PLANS, at);
+    expect(e).toMatchObject({ source: 'prompt', key: 'prompt:pty-1', todo: true, read: false, at: 7, ptyId: 'pty-1', surfaceId: 's1', workspaceId: 'w1', agent: 'Claude Code' });
+  });
+
+  it('the unread map lists a named agent, but no name lists none', () => {
+    const w = [ws('w1', [surface('s1', 'pty-1')])];
+    expect(keys(promptEntries(w, { 'pty-1': { name: 'Codex', status: 'running' } }, { 'pty-1': 'awaiting_input' }, NO_PLANS, at))).toEqual(['prompt:pty-1']);
+    expect(promptEntries(w, {}, { 'pty-1': 'awaiting_input' }, NO_PLANS, at)).toEqual([]);
+    expect(promptEntries(w, { 'pty-1': { name: '  ', status: 'awaiting_input' } }, {}, NO_PLANS, at)).toEqual([]);
+  });
+
+  it('a turn that ended on a question, or a shell prompt, lists none: neither is read', () => {
+    // Both raise awaiting_input on Fleet only through their own maps; the
+    // pane's own status is a settled one.
+    const w = [ws('w1', [surface('s1', 'pty-1')])];
+    expect(promptEntries(w, { 'pty-1': { name: 'Claude Code', status: 'complete' } }, { 'pty-1': 'complete' }, NO_PLANS, at)).toEqual([]);
+    expect(promptEntries(w, {}, {}, NO_PLANS, at)).toEqual([]);
+  });
+
+  it('a remote surface lists none, even with a waiting status under its pty', () => {
+    const w = [ws('w1', [surface('s1', 'pty-r', { remoteHostId: 'host-1' })])];
+    expect(promptEntries(w, { 'pty-r': waiting() }, { 'pty-r': 'awaiting_input' }, NO_PLANS, at)).toEqual([]);
+  });
+
+  it("a bot worker's workspace lists none once Fleet's owner set leaves it out", () => {
+    const workspaces = [ws('w-owner', [surface('s1', 'pty-1')]), ws('w-bot', [surface('s2', 'pty-2')])];
+    const fanoutOrigin = { 'w-bot': { kind: 'bot', botId: 'bot-1' } as unknown as FanoutOrigin };
+    const owners = selectOwnerWorkspaces({ workspaces, fanoutOrigin });
+    expect(keys(promptEntries(owners, { 'pty-1': waiting(), 'pty-2': waiting() }, {}, NO_PLANS, at))).toEqual(['prompt:pty-1']);
+  });
+
+  it('a pane a plan lists gets no prompt to-do', () => {
+    const w = [ws('w1', [surface('s1', 'pty-1'), surface('s2', 'pty-2')])];
+    expect(keys(promptEntries(w, { 'pty-1': waiting(), 'pty-2': waiting() }, {}, new Set(['pty-1']), at))).toEqual(['prompt:pty-2']);
+  });
+
+  it('a background tab and a stashed pane each list their own row; browser tabs none', () => {
+    const w = [ws('w1', [surface('s1', 'pty-1'), surface('s2', 'pty-2'), surface('b1', '', { surfaceType: 'browser' })], [surface('s3', 'pty-3')])];
+    const sa = { 'pty-2': waiting(), 'pty-3': waiting('Codex') };
+    expect(keys(promptEntries(w, sa, {}, NO_PLANS, at))).toEqual(['prompt:pty-2', 'prompt:pty-3']);
+  });
+
+  it('the order is stable for the same time', () => {
+    const w = [ws('w1', [surface('s1', 'pty-b'), surface('s2', 'pty-a')])];
+    const sa = { 'pty-a': waiting(), 'pty-b': waiting() };
+    expect(keys(promptEntries(w, sa, {}, NO_PLANS, at))).toEqual(keys(promptEntries(w, sa, {}, NO_PLANS, at)));
+    expect(keys(promptEntries(w, sa, {}, NO_PLANS, at))).toEqual(['prompt:pty-b', 'prompt:pty-a']);
+  });
+
+  it("hides a prompt pane's newest approval row, keeps older ones and agent-turn rows", () => {
+    const n = (id: string, ts: number, category: Notification['category']): InboxEntry =>
+      notificationEntry({ id, workspaceId: 'w1', type: 'agent', title: 't', body: '', timestamp: ts, read: false, ptyId: 'pty-1', category });
+    const [prompt] = promptEntries([ws('w1', [surface('s1', 'pty-1')])], { 'pty-1': waiting() }, {}, NO_PLANS, at);
+    // The union of the panes plans list and the panes prompt to-dos list.
+    const out = hideShadowedApprovalNotif([n('old', 1, 'approval'), n('new', 3, 'approval'), n('turn', 4, 'agent-turn'), prompt], new Set(['pty-plan', 'pty-1']));
+    expect(keys(out)).toEqual(['notif:old', 'notif:turn', 'prompt:pty-1']);
+  });
+
+  it('an opened prompt to-do stops lingering once a plan lists its pane', () => {
+    const [prompt] = promptEntries([ws('w1', [surface('s1', 'pty-1')])], { 'pty-1': waiting() }, {}, NO_PLANS, at);
+    expect(dropShadowedOpened(prompt, new Set(['pty-1']))).toBeNull();
+    expect(dropShadowedOpened(prompt, new Set(['pty-2']))).toBe(prompt);
+    expect(dropShadowedOpened(null, new Set(['pty-1']))).toBeNull();
+    const other = bot('card:w:c1', true);
+    expect(dropShadowedOpened(other, new Set(['pty-1']))).toBe(other);
+    // groupInbox keeps no gone row for it.
+    expect(groupInbox([], dropShadowedOpened(prompt, new Set(['pty-1']))).todos).toEqual([]);
   });
 });

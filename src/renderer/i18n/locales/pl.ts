@@ -1165,6 +1165,8 @@ export const pl = {
   'inbox.kind.ci': 'CI nie przechodzi',
   'inbox.kind.plan': 'Plan',
   'inbox.kind.browserHelp': 'Pomoc w przeglądarce',
+  'inbox.kind.prompt': 'Monit',
+  'inbox.prompt.body': 'Czeka na ciebie w swoim terminalu.',
   'inbox.ci.pane': 'panel',
   'inbox.ci.openPullRequest': 'Otwórz pull request',
   'inbox.ci.paused': 'Nieudane pushe z rzędu: {count} · agent nie jest już powiadamiany',

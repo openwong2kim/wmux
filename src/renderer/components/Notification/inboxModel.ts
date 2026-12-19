@@ -18,14 +18,17 @@
 // - Claude plan dialogs (the daemon's approval registry) and browser help
 //   requests (browserHelpSlice): to-dos that Fleet's approvals tab answers;
 //   Enter opens Fleet on them.
+// - a local pane whose agent waits on its terminal prompt (the pane's
+//   lifecycle status): a to-do that Enter takes to the pane.
 // A to-do is answered where it lives: it is never read, unread, archived
 // or picked here, and it leaves once its source closes it.
-import type { Notification, Task } from '../../../shared/types';
+import type { AgentStatus, Notification, Task, Workspace } from '../../../shared/types';
 import type { TaskSupervisorInboxRecord } from '../../../shared/a2aTaskSupervisor';
 import type { PrCiTodo } from '../../../shared/prCiTodo';
 import type { PlanApprovalView } from '../../../shared/planApproval';
 import type { InboxItem as ApprovalItem } from '../../stores/selectors/approvalInbox';
 import { helpApprovalKey, planApprovalKey } from '../FleetView/approvalFocusKey';
+import { collectWorkspaceTerminalSurfaces } from '../../utils/paneTraversal';
 import {
   INBOX_LIMITS, inboxKey, inboxMarkState,
   type InboxMark, type InboxMarkPatch, type InboxRow,
@@ -49,7 +52,8 @@ export type InboxEntry =
   | (EntryBase & { source: 'supervisor'; record: TaskSupervisorInboxRecord })
   | (EntryBase & { source: 'ci'; ci: PrCiTodo })
   | (EntryBase & { source: 'help'; help: BrowserHelpItem; workspaceId?: string })
-  | (EntryBase & { source: 'plan'; plan: PlanApprovalView });
+  | (EntryBase & { source: 'plan'; plan: PlanApprovalView })
+  | (EntryBase & { source: 'prompt'; ptyId: string; surfaceId: string; workspaceId: string; agent: string });
 
 /** A browser help request as Fleet's approvals list holds it. */
 export type BrowserHelpItem = Extract<ApprovalItem, { source: 'browserHelp' }>;
@@ -99,11 +103,51 @@ export function planEntries(plans: readonly PlanApprovalView[]): InboxEntry[] {
   return plans.map((plan) => ({ source: 'plan', key: planApprovalKey(plan.id), todo: true, read: false, at: plan.createdAt, plan }));
 }
 
+export const promptKey = (ptyId: string): string => `prompt:${ptyId}`;
+
 /**
- * The entries without the Needs-you notification a plan to-do stands for:
- * for each pane a plan lists (`planPtys`), its newest `approval`
+ * Local panes whose agent waits on its terminal prompt: to-dos, one per
+ * pane. The pane's lifecycle status (`surfaceAgent`) outlives the focus
+ * clear of the unread map, so the row stays while the pane waits, focused
+ * or not; the unread map covers a status that came before that. A pane with
+ * no named agent, a remote pane and a pane a plan lists (`planPtys`) get
+ * none; a turn that ended on a question and a shell command waiting on
+ * stdin are not read here at all. `workspaces` is the owner's (no bot
+ * workers); `at(ptyId)` gives each row its time. Pure.
+ */
+export function promptEntries(
+  workspaces: readonly Workspace[],
+  surfaceAgent: Readonly<Record<string, { name: string; status: AgentStatus } | undefined>>,
+  surfaceAgentStatus: Readonly<Record<string, AgentStatus | undefined>>,
+  planPtys: ReadonlySet<string>,
+  at: (ptyId: string) => number,
+): InboxEntry[] {
+  const out: InboxEntry[] = [];
+  for (const ws of workspaces) {
+    for (const surface of collectWorkspaceTerminalSurfaces(ws)) {
+      const ptyId = surface.ptyId;
+      if (!ptyId || surface.remoteHostId || planPtys.has(ptyId)) continue;
+      const agent = surfaceAgent[ptyId];
+      const name = agent?.name?.trim();
+      if (!name) continue;
+      if (agent?.status !== 'awaiting_input' && surfaceAgentStatus[ptyId] !== 'awaiting_input') continue;
+      out.push({ source: 'prompt', key: promptKey(ptyId), todo: true, read: false, at: at(ptyId), ptyId, surfaceId: surface.id, workspaceId: ws.id, agent: name });
+    }
+  }
+  return out;
+}
+
+/** The opened to-do, unless it is a prompt to-do whose pane a plan now
+ *  lists: the plan row stands for that pane, so it does not linger. Pure. */
+export function dropShadowedOpened(opened: InboxEntry | null, planPtys: ReadonlySet<string>): InboxEntry | null {
+  return opened?.source === 'prompt' && planPtys.has(opened.ptyId) ? null : opened;
+}
+
+/**
+ * The entries without the Needs-you notification a plan or prompt to-do
+ * stands for: for each pane one lists (`planPtys`), its newest `approval`
  * notification is left out; older ones stay. Rendering only: the record and
- * its read state are untouched, and it is listed again once the plan
+ * its read state are untouched, and it is listed again once the to-do
  * leaves. Pure.
  */
 export function hideShadowedApprovalNotif(entries: readonly InboxEntry[], planPtys: ReadonlySet<string>): InboxEntry[] {

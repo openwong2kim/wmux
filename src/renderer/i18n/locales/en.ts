@@ -1205,6 +1205,8 @@ export const en = {
   'inbox.kind.ci': 'CI failing',
   'inbox.kind.plan': 'Plan',
   'inbox.kind.browserHelp': 'Browser help',
+  'inbox.kind.prompt': 'Prompt',
+  'inbox.prompt.body': 'Waiting on you in its terminal.',
   'inbox.ci.pane': 'pane',
   'inbox.ci.openPullRequest': 'Open pull request',
   'inbox.ci.paused': 'Failing pushes in a row: {count} · the agent is no longer nudged',

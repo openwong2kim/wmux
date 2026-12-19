@@ -916,6 +916,8 @@ export const ko = {
   'inbox.kind.ci': 'CI 실패',
   'inbox.kind.plan': '계획',
   'inbox.kind.browserHelp': '브라우저 도움 요청',
+  'inbox.kind.prompt': '프롬프트',
+  'inbox.prompt.body': '터미널에서 답을 기다리고 있어요.',
   'inbox.ci.pane': '판',
   'inbox.ci.openPullRequest': '풀 리퀘스트 열기',
   'inbox.ci.paused': '{count}번 연속 실패 · 에이전트에게 더 알리지 않음',
