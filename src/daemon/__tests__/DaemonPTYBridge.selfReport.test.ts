@@ -108,7 +108,12 @@ describe('DaemonPTYBridge.applySelfReport', () => {
       bridge.on('active', () => events.push({ type: 'active' }));
       bridge.on('idle', () => events.push({ type: 'idle' }));
       const viaRpc = run('rpc');
-      expect(viaRpc).toEqual(viaOsc);
+      // Only the turn-end stamp tells the two apart, by its `via`.
+      const via = (r: typeof viaOsc) => r.events.map((e) => (e as { customTurnEnd?: { via: string } }).customTurnEnd?.via ?? null);
+      expect(via(viaOsc).filter(Boolean)).toEqual(['osc']);
+      expect(via(viaRpc).filter(Boolean)).toEqual(['rpc']);
+      const unstamped = (r: typeof viaOsc) => ({ ...r, events: r.events.map(({ customTurnEnd: _c, ...e }: { customTurnEnd?: unknown } & typeof r.events[number]) => e) });
+      expect(unstamped(viaRpc)).toEqual(unstamped(viaOsc));
       expect(viaRpc.events.filter((e) => e.type === 'agent').map((e) => e.status)).toEqual(['awaiting_input', 'complete', 'waiting']);
     });
   });

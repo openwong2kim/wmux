@@ -3,7 +3,7 @@
   "profiles": {
     "full": {
       "maxListBytes": 86000,
-      "wireResultSha256": "cfda88b5d51de6d5c2f3c4d7a4face705e0955646d460fd9977e17715707606e",
+      "wireResultSha256": "707d60ca0fe23d63b46f6f2e2a54afadacd3a30e6c0a335799bf915dc07f4e27",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -100,7 +100,7 @@
     },
     "core": {
       "maxListBytes": 55000,
-      "wireResultSha256": "208a45ee9a4bff2babca97d9c0e61602f1f8e316f32bc5d7e2bb981b13e35eea",
+      "wireResultSha256": "d5ba26f0b888504ff779ceea097e3a927b6f30b6a249860a00eab4557fdd4a1b",
       "instructionSha256": "4a87aa8208502b84c23fd41c6c2594b91c7e368ad187f14d4905164448548f4a",
       "toolNames": [
         "terminal_read",
@@ -165,7 +165,7 @@
     },
     "commander": {
       "maxListBytes": 60000,
-      "wireResultSha256": "f128a2e3ff720c8b7850ff0df0fc73e05ab00bfecf226e92f0510507896ec67c",
+      "wireResultSha256": "37ef08c468c5a8c4c9916bb29bd5e2d58df13a7adb7c76f837de93ed636b0db6",
       "instructionSha256": "a6ca1e79b13dc33fb5d4ce6478ed5019a111254511cb3fe38c43ad7c4f9715f2",
       "toolNames": [
         "terminal_read",

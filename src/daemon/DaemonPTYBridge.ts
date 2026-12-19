@@ -1803,8 +1803,31 @@ export class DaemonPTYBridge extends EventEmitter {
       && Date.now() - this.lastTurnStartedAt < DaemonPTYBridge.PROGRAM_REPEAT_GRACE_MS) return;
     this.programStateAt = record.updatedAt;
     const wasSettled = this.explicitTerminalStatus;
+    // A custom agent's own turn end, stamped for main's event bus
+    // (`agent.lifecycle` with `source:'program'`). Read before noteAgentStatus,
+    // which closes the turn. After the launch (bootEpisode: no prompt
+    // submitted into the agent since it started), only an explicit `done` /
+    // `error` that follows its own `working` / `blocked` is a turn end: that
+    // is a worker launched on its prompt finishing it. An `idle` there is the
+    // agent ready after loading, and output alone is its boot paint. Past the
+    // launch, a settle that follows `working` / `blocked` or lands in an open
+    // turn is one. A settle with no turn behind it (a `done` at boot, an
+    // `idle` after a `done`) is never stamped. `via` stays on the daemon→main
+    // wire; main never publishes it.
+    const reportedTurn = prior?.state === 'working' || prior?.state === 'blocked';
+    const turnEnd = isCustomProgramKey(this.programAgentSlug) && (this.bootEpisode
+      ? reportedTurn && record.state !== 'idle'
+      : reportedTurn || this.turnOpen);
     this.noteAgentStatus(status, false, undefined, false, undefined, PROGRAM_EVIDENCE);
-    this.emit('agent', { sessionId, event: { agent, status, message: PROGRAM_SETTLED_MESSAGE[record.state] } });
+    this.emit('agent', {
+      sessionId,
+      event: {
+        agent,
+        status,
+        message: PROGRAM_SETTLED_MESSAGE[record.state],
+        ...(turnEnd ? { customTurnEnd: { name: agent, via: selfReport ? 'rpc' : 'osc' } } : {}),
+      },
+    });
     // At the prompt before any turn (the agent booting), as the detector's idle prompt reports it.
     if (status === 'waiting' && !wasSettled && this.isPreTurn()) this.emit('idle', { sessionId, preTurn: true });
     // #2264 — Claude Code (the agent whose title tells its turns) reports

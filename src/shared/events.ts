@@ -285,13 +285,13 @@ export interface AgentLifecycleEvent extends WmuxEventBase {
    */
   kind: 'agent.stop' | 'agent.subagent_stop' | 'agent.awaiting_input' | 'agent.stop_failure';
   /**
-   * 'program' (experimental, not emitted yet) — reserved for a turn end the
-   * agent itself reports, through the agent self-report RPC or in-band OSC
-   * 7501. Only custom agents (Settings → Agents) are to produce it, only as
-   * `kind:'agent.stop'` with `decision:'emit'`, and only when the report
-   * closes an open turn. Turn ends wmux infers for a custom agent (title
-   * spinner, quiet output) are never published. Registry agents' OSC 7501
-   * settles stay `'detector'`.
+   * 'program' (experimental) — a turn end the agent itself reported, through
+   * the agent self-report RPC or in-band OSC 7501. Only custom agents (Settings
+   * › Roles & fan-out › Custom agents) produce it, as `kind:'agent.stop'` with
+   * `decision:'emit'`, and only when the report closes an open turn
+   * (DaemonPTYBridge's customTurnEnd stamp). Turn ends wmux infers for a
+   * custom agent (title spinner, quiet output) are never published. Registry
+   * agents' OSC 7501 settles stay `'detector'`.
    */
   source: 'hook' | 'detector' | 'osc133' | 'program';
   /**

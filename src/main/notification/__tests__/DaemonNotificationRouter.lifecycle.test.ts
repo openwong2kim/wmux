@@ -1441,7 +1441,7 @@ describe('DaemonNotificationRouter — osc133 lifecycle tee', () => {
     // the just-completed command. PTYBridge local-mode snapshots
     // `agentDetector.getLastAgent()` synchronously before any await;
     // daemon-mode must match.
-    let resolveWorkspaceListRpc: (value: typeof FIXTURE_WORKSPACE_LIST) => void = () => {};
+    let resolveWorkspaceListRpc: (value: typeof FIXTURE_WORKSPACE_LIST) => void = () => undefined;
     sendToRendererMock.mockImplementationOnce(
       () => new Promise((res) => { resolveWorkspaceListRpc = res; }),
     );
@@ -1482,5 +1482,159 @@ describe('DaemonNotificationRouter — osc133 lifecycle tee', () => {
     } finally {
       router.stop();
     }
+  });
+});
+
+describe('DaemonNotificationRouter — custom agent turn end (source:"program")', () => {
+  const stampedStop = (over: Record<string, unknown> = {}) => ({
+    sessionId: 'pty-a',
+    event: {
+      agent: 'Tern', status: 'complete', message: 'Done', source: 'detector',
+      customTurnEnd: { name: 'Tern', via: 'rpc' }, ...over,
+    },
+  });
+
+  it('a stamped stop of an agent with no slug publishes one program stop, without via', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop());
+      await flushMicrotasks();
+      const events = pollLifecycle();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        type: 'agent.lifecycle', workspaceId: 'ws-1', ptyId: 'pty-a', kind: 'agent.stop',
+        source: 'program', agent: null, customAgent: 'Tern', decision: 'emit',
+      });
+      expect(JSON.stringify(events[0])).not.toContain('via');
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('the same stop with no stamp (an older daemon) publishes nothing', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop({ customTurnEnd: undefined }));
+      captured.agent!({ sessionId: 'pty-b', event: { agent: 'Tern', status: 'waiting', message: 'Ready', customTurnEnd: { via: 'osc' } } });
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([]);
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('a stamp on a status that is not a stop publishes nothing', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop({ status: 'awaiting_input', message: 'Waiting on you' }));
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([]);
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('a registry agent stays a detector event even with a stamp', async () => {
+    const { router, captured } = makeRouter({ hookRouter: stubHookRouter('emit') });
+    try {
+      captured.agent!(stampedStop({ agent: 'Claude Code', customTurnEnd: { name: 'Claude Code', via: 'osc' } }));
+      await flushMicrotasks();
+      const events = pollLifecycle();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ source: 'detector', agent: 'claude' });
+      expect(events[0]).not.toHaveProperty('customAgent');
+    } finally {
+      router.stop();
+    }
+  });
+
+  it('a stop whose pane does not resolve publishes nothing and does not use up the 2 s window', async () => {
+    let clock = 1_000_000;
+    const captured: CapturedListeners = {};
+    const fakeDaemon = {
+      on: vi.fn((event: string, cb: (payload: never) => void) => {
+        if (event === 'session:agent') captured.agent = cb as CapturedListeners['agent'];
+      }),
+      off: vi.fn(),
+    } as unknown as DaemonClient;
+    const router = new DaemonNotificationRouter(fakeDaemon, () => null, () => stubHookRouter('emit'), () => clock);
+    router.start();
+    try {
+      sendToRendererMock.mockResolvedValueOnce([]);
+      captured.agent!({ ...stampedStop(), sessionId: 'pty-z' });
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([]);
+      clock += 500;
+      // The pane appears in a new workspace list (the router drops its cache on a workspace change).
+      router.invalidateWorkspaceCache();
+      sendToRendererMock.mockResolvedValueOnce([{ id: 'ws-2', name: 'W2', activePtyId: 'pty-z', ptyIds: ['pty-z'] }]);
+      captured.agent!({ ...stampedStop(), sessionId: 'pty-z' });
+      await flushMicrotasks();
+      expect(pollLifecycle()).toEqual([expect.objectContaining({ source: 'program', ptyId: 'pty-z', workspaceId: 'ws-2' })]);
+    } finally {
+      router.stop();
+    }
+  });
+
+  describe('rate bound (leading and trailing, 2 s per pane)', () => {
+    let clock: number;
+    let captured: CapturedListeners;
+    let router: DaemonNotificationRouter;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      clock = 1_000_000;
+      captured = {};
+      const fakeDaemon = {
+        on: vi.fn((event: string, cb: (payload: never) => void) => {
+          if (event === 'session:agent') captured.agent = cb as CapturedListeners['agent'];
+        }),
+        off: vi.fn(),
+      } as unknown as DaemonClient;
+      router = new DaemonNotificationRouter(fakeDaemon, () => null, () => stubHookRouter('emit'), () => clock);
+      router.start();
+    });
+    afterEach(() => {
+      router.stop();
+      vi.useRealTimers();
+    });
+    /** Let the pending lookups settle at the current time, then move both clocks. */
+    const tick = async (ms: number) => {
+      await flushMicrotasks();
+      clock += ms;
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+
+    it('a flapping reporter: five stops inside 2 s publish one now and one when the window closes', async () => {
+      for (let i = 0; i < 5; i++) {
+        captured.agent!(stampedStop({ customTurnEnd: { name: 'Tern', via: 'osc' } }));
+        await tick(300);
+      }
+      expect(pollLifecycle()).toHaveLength(1);
+      await tick(2_000);
+      expect(pollLifecycle()).toHaveLength(2);
+      // Nothing more was reported: nothing more is published.
+      await tick(10_000);
+      expect(pollLifecycle()).toHaveLength(2);
+    });
+
+    it('two real turns 1 s apart are both published, the second when the window closes', async () => {
+      captured.agent!(stampedStop());
+      await tick(1_000);
+      captured.agent!(stampedStop());
+      await tick(0);
+      expect(pollLifecycle()).toHaveLength(1);
+      await tick(1_000);
+      const events = pollLifecycle();
+      expect(events).toHaveLength(2);
+      expect(events[1]).toMatchObject({ source: 'program', customAgent: 'Tern', ptyId: 'pty-a' });
+    });
+
+    it('a stop after the window is published at once', async () => {
+      captured.agent!(stampedStop());
+      await tick(2_500);
+      captured.agent!(stampedStop());
+      await tick(0);
+      expect(pollLifecycle()).toHaveLength(2);
+    });
   });
 });

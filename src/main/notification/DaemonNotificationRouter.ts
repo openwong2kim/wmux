@@ -129,6 +129,30 @@ interface AgentEventPayload {
    * probe — so a bridge that reaches the daemon directly loses none of them.
    */
   signal?: AgentSignal;
+  /**
+   * Stamped by the daemon (DaemonPTYBridge.applyProgramState) on a custom
+   * agent's own report that closes a turn: the self-report RPC or in-band
+   * OSC 7501. Only these are published, as `agent.lifecycle` with
+   * `source:'program'`; `via` stays here and is never published. Absent from
+   * an older daemon, which then publishes no custom-agent turn end at all.
+   */
+  customTurnEnd?: { name?: unknown; via?: unknown };
+}
+
+/**
+ * A custom agent's turn ends publish at most once per pane in this window:
+ * in-band OSC 7501 has no rate limit of its own, and a reporter that flaps
+ * must not roll the 1024-event ring. Leading and trailing: a stop inside the
+ * window is held and published when it closes, so the last turn end of a
+ * burst (two short turns in a row) is never lost.
+ */
+const PROGRAM_STOP_THROTTLE_MS = 2_000;
+
+/** The custom agent's name from the daemon's turn-end stamp, or null. */
+function customTurnEndName(ev: AgentEventPayload): string | null {
+  const stamp = ev.customTurnEnd;
+  if (!stamp || typeof stamp !== 'object') return null;
+  return typeof stamp.name === 'string' && stamp.name.length > 0 ? stamp.name : null;
 }
 
 /**
@@ -360,6 +384,10 @@ export class DaemonNotificationRouter {
   }
   /** Rate limit for the vetoed-turn-end trace — see VETO_TRACE_THROTTLE_MS. */
   private vetoTraceThrottle = createLeadingEdgeThrottle(VETO_TRACE_THROTTLE_MS);
+  /** Per pane: when a program stop was last published, and the one held for
+   *  the end of the window (see PROGRAM_STOP_THROTTLE_MS). */
+  private readonly programStopAt = new Map<string, number>();
+  private readonly programStopHeld = new Map<string, { timer: ReturnType<typeof setTimeout>; workspaceId: string; customAgent: string }>();
 
   constructor(
     private daemonClient: DaemonClient,
@@ -477,10 +505,18 @@ export class DaemonNotificationRouter {
       /** The ingested envelope, for side effects keyed on the original kind. */
       signal?: AgentSignal | null;
     } | null = null,
+    /** The daemon's customTurnEnd stamp, read by customTurnEndName. */
+    customAgent: string | null = null,
   ): Promise<void> {
     try {
       const slug = agentDisplayToSlug(agentName);
-      if (!slug) return;
+      if (!slug) {
+        // No registry agent: only a custom agent's own turn end, stamped by
+        // the daemon, is published. Nothing unstamped (an older daemon, a
+        // settle with no turn behind it) and no other kind.
+        if (customAgent && kind === 'agent.stop') await this.emitProgramStop(ptyId, customAgent);
+        return;
+      }
       // Sync ledger write first — parity with PTYBridge local-mode timing.
       // recordDetector is cheap (in-memory Map ops); it must precede the
       // ~50-200ms workspace.list round-trip to match local-mode semantics.
@@ -522,6 +558,51 @@ export class DaemonNotificationRouter {
     } catch (err) {
       console.warn('[DaemonNotificationRouter] emitDetectorLifecycle error:', err);
     }
+  }
+
+  /**
+   * A custom agent's reported turn end, as `source:'program'`. It has no slug
+   * (`agent:null`) and no dedup ledger, so no HookSignalRouter write: the
+   * daemon already decided it is a turn end, and the throttle bounds repeats.
+   */
+  private async emitProgramStop(ptyId: string, customAgent: string): Promise<void> {
+    const workspaceId = await this.resolveWorkspaceIdForPty(ptyId);
+    // Only a stop that resolves takes the window: one whose pane did not
+    // resolve must not hold back the next one.
+    if (!workspaceId) return;
+    const held = this.programStopHeld.get(ptyId);
+    if (held) {
+      // One is already waiting for the window to close: it now carries the latest.
+      held.workspaceId = workspaceId;
+      held.customAgent = customAgent;
+      return;
+    }
+    const wait = (this.programStopAt.get(ptyId) ?? -Infinity) + PROGRAM_STOP_THROTTLE_MS - this.now();
+    if (wait <= 0) {
+      this.publishProgramStop(ptyId, workspaceId, customAgent);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const next = this.programStopHeld.get(ptyId);
+      this.programStopHeld.delete(ptyId);
+      if (next) this.publishProgramStop(ptyId, next.workspaceId, next.customAgent);
+    }, wait);
+    timer.unref?.();
+    this.programStopHeld.set(ptyId, { timer, workspaceId, customAgent });
+  }
+
+  private publishProgramStop(ptyId: string, workspaceId: string, customAgent: string): void {
+    this.programStopAt.set(ptyId, this.now());
+    eventBus.emit({
+      type: 'agent.lifecycle',
+      workspaceId,
+      ptyId,
+      kind: 'agent.stop',
+      source: 'program',
+      agent: null,
+      customAgent,
+      decision: 'emit',
+    });
   }
 
   /**
@@ -1271,6 +1352,7 @@ export class DaemonNotificationRouter {
                 signal: hookSignal,
               }
               : null,
+            customTurnEndName(ev),
           );
         }
       } catch (err) {
@@ -1850,6 +1932,9 @@ export class DaemonNotificationRouter {
       try { fn(); } catch (err) { console.warn('[DaemonNotificationRouter] cleanup error:', err); }
     }
     this.cleanups.length = 0;
+    for (const held of this.programStopHeld.values()) clearTimeout(held.timer);
+    this.programStopHeld.clear();
+    this.programStopAt.clear();
     this.lastAgentEventAt.clear();
     this.lastAgentNameByPty.clear();
     // #935 direction 3: no `lastBroadcastAgentStatus.clear()` here — that
