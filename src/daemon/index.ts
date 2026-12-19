@@ -304,6 +304,7 @@ import { toResumeCommand, resumeGrammarFor, resumeOfferForRecovered, mergeResume
 import type { ResumeBinding } from '../shared/agentResume';
 import { alignResumeCwd } from './alignResumeCwd';
 import { agentDisplayToSlug, agentRow, AGENT_SLUG_SET, isAgentSlug } from '../shared/agentIdentity';
+import { DETECT_EXPLAIN_CAPACITY, DETECT_EXPLAIN_RPC, type DetectExplainResponse } from '../shared/detectExplain';
 import { DAEMON_AGENT_REPORT_METHOD, SelfReportGate } from '../shared/agentSelfReport';
 import type { AgentEventStatus } from '../main/pty/AgentDetector';
 import { DIALOG_RECHECK_MS, HookIngest, identifiedAgentPid, shellAtPrompt, type HookArbitration } from './hooks/HookIngest';
@@ -5143,7 +5144,7 @@ function registerRpcHandlers(
         const bridge = sessionManager.getSession(id)?.bridge;
         if (!bridge) return;
         log('info', `[hooks] ${id}: lead turn woken by a teammate's message, read from the transcript`);
-        bridge.noteAgentStatus('running', true, undefined, false, at);
+        bridge.noteAgentStatus('running', true, undefined, false, at, { source: 'transcript' });
         const event: DaemonEvent = { type: 'agent.teammateWake', sessionId: id, data: { at } };
         pipeServer.broadcast(event);
       },
@@ -6128,12 +6129,12 @@ function registerRpcHandlers(
           // the running episode ends only once the rollout records that turn's
           // end (matching the hook's turn id when it names one); otherwise the
           // next running edge resumes the same episode.
-          hookBridge.noteAgentStatus(data.status, true, questionAt, true);
+          hookBridge.noteAgentStatus(data.status, true, questionAt, true, undefined, { source: 'hook', kind: data.signal.kind });
           const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, data.signal.payload?.['turn-id']);
           if (endedAt !== undefined) hookBridge.noteTranscriptTurnEnd(endedAt);
           codexStopUnconfirmed = endedAt === undefined;
         } else {
-          hookBridge?.noteAgentStatus(data.status, true, questionAt, false, data.signal.ts);
+          hookBridge?.noteAgentStatus(data.status, true, questionAt, false, data.signal.ts, { source: 'hook', kind: data.signal.kind });
         }
         detectionAgreementLog?.noteHook(sessionId, data, { provisionalStop: codexStopUnconfirmed });
         const event: DaemonEvent = { type: 'agent.event', sessionId, data };
@@ -6252,7 +6253,10 @@ function registerRpcHandlers(
         const screenSlug = agentDisplayToSlug(data.agent);
         // `false` also tells HookIngest not to record a terminal_prompt for it.
         const screenName = sessionManager.getSession(sessionId)?.bridge.getLastAgent();
-        if (detectorSuppressedBy(canonicalIdentityFor(agentProcessTracker, sessionId, screenName ? agentDisplayToSlug(screenName) : undefined), screenSlug)) return false;
+        if (detectorSuppressedBy(canonicalIdentityFor(agentProcessTracker, sessionId, screenName ? agentDisplayToSlug(screenName) : undefined), screenSlug)) {
+          sessionManager.getSession(sessionId)?.bridge.noteSuppressedHeldDetector(data.status as AgentEventStatus);
+          return false;
+        }
         sessionManager.getSession(sessionId)?.bridge.noteAgentStatus(data.status as AgentEventStatus);
         const event: DaemonEvent = { type: 'agent.event', sessionId, data };
         pipeServer.broadcast(event);
@@ -6779,6 +6783,23 @@ function registerRpcHandlers(
     }, params['probeProcess'] === true, async () => original
       ? agentProcessTracker.idleShellState(original.meta.pid, original.meta.env, true, { fresh: true })
       : 'error');
+  });
+  // #1904 — why a pane shows its agent state: the status branch and the
+  // recorded reports (rule ids and hook kinds only, never screen text).
+  // Daemon-only, read by `wmux doctor detect --explain`.
+  pipeServer.onRpc(DETECT_EXPLAIN_RPC, async (params): Promise<DetectExplainResponse> => {
+    const id = typeof params['id'] === 'string' ? params['id'] : '';
+    const bridge = sessionManager.getSession(id)?.bridge;
+    if (!bridge) return { error: 'no-session' };
+    const agentName = bridge.getLastAgent();
+    const canonical = canonicalIdentityFor(agentProcessTracker, id, agentName ? agentDisplayToSlug(agentName) : undefined);
+    return {
+      sessionId: id,
+      ...bridge.explainStatus(),
+      agentName,
+      identity: canonical ? { slug: canonical.slug, source: canonical.source } : null,
+      capacity: DETECT_EXPLAIN_CAPACITY,
+    };
   });
   // #2372 — `ids` reads several panes in one call (see agentStateBatch.ts).
   pipeServer.onRpc('daemon.getAgentState', async (params) => (params['ids'] !== undefined
@@ -9487,12 +9508,18 @@ function wireEvents(
     // expiry via `emitDetectorEvent`. Everything ABOVE this point already ran
     // and stays: lastDetectedAgent persistence, resume-chip arm, the
     // recovered-set deletes.
+    // #1904 — what arbitration did with a detector read, for `wmux doctor detect --explain`.
+    const decision = arbitration.decision;
+    if (decision === 'veto' || decision === 'pending' || decision === 'internal') managed?.bridge.markLastDetectorOutcome(decision);
     if (arbitration.decision === 'pending') return;
     // #919 — a detector event contradicted by a tier-1/2 canonical identity
     // is a false detection: suppress the broadcast entirely (data.agent is
     // NEVER rewritten — main keys notification dedup off it and the
     // arbitration stamp describes the raw detection).
-    if (detectorSuppressedBy(canonical, slug)) return;
+    if (detectorSuppressedBy(canonical, slug)) {
+      managed?.bridge.markLastDetectorOutcome('suppressed-identity');
+      return;
+    }
     const event: DaemonEvent = {
       type: 'agent.event',
       sessionId: payload.sessionId,

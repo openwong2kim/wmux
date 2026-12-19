@@ -19,11 +19,11 @@ import {
   SCAN_TAIL_GATE, type LineScanHandle,
 } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
-import { trustPattern } from '../../shared/screenRules/trustPrompt';
-import { promptPattern } from '../../shared/screenRules/promptReady';
-import { spinnerPattern } from '../../shared/screenRules/spinner';
-import { identityPattern } from '../../shared/screenRules/identity';
-import { approvalPattern } from '../../shared/screenRules/approval';
+import { trustPattern, type TrustPromptRuleId } from '../../shared/screenRules/trustPrompt';
+import { promptPattern, type PromptReadyRuleId } from '../../shared/screenRules/promptReady';
+import { spinnerPattern, type SpinnerRuleId } from '../../shared/screenRules/spinner';
+import { identityPattern, type IdentityRuleId } from '../../shared/screenRules/identity';
+import { approvalPattern, type ApprovalRuleId } from '../../shared/screenRules/approval';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -104,7 +104,20 @@ export interface CriticalEvent {
   matchedLine: string;
 }
 
+/**
+ * Which rule produced an event, for explaining a pane's state (#1904). Passed
+ * beside the event rather than on it, so the `agent.event` wire is unchanged.
+ * Both strings are fixed at compile time: never screen text.
+ */
+export interface AgentEventMeta {
+  /** A pattern row's `rule`, or a fixed `detector.*` id for an emit that is not a row match. */
+  rule: string;
+  /** The matched row's static message (never the emitted message, which may come from the match). */
+  label?: string;
+}
+
 type AgentEventCallback = (event: AgentEvent) => void;
+type AgentEventMetaCallback = (event: AgentEvent, meta?: AgentEventMeta) => void;
 type CriticalEventCallback = (event: CriticalEvent) => void;
 
 /** A usage-limit row on screen (shared/usageLimit). An update repeats the
@@ -184,6 +197,11 @@ interface AgentPattern {
     also?: readonly { question: RegExp; end: RegExp }[];
   };
   patterns: {
+    /**
+     * The row's stable id: its screenRules table key when the regex comes from
+     * a table, otherwise a `<slug>.detector.<name>` id of its own.
+     */
+    rule: DetectorRuleId;
     regex: RegExp;
     status: AgentEvent['status'];
     message: string;
@@ -194,6 +212,11 @@ interface AgentPattern {
     frameTail?: true;
   }[];
 }
+
+/** A detector row's id: a screenRules table key, or a detector-local id. */
+export type DetectorRuleId =
+  | ApprovalRuleId | PromptReadyRuleId | SpinnerRuleId | TrustPromptRuleId | IdentityRuleId
+  | `${AgentSlug}.detector.${string}`;
 
 /**
  * Map an `AgentEvent.status` to the canonical hook-signal kind that the
@@ -274,7 +297,7 @@ const SOURCE_LINE_RE = /[=;{}]|const |let |var |function |det\.feed|\/(?:bypass|
 // so the gate's replay can store the text that pass will produce. Derived below
 // from AGENT_PATTERNS rather than duplicated — a second hand-written copy is
 // exactly how the two drift apart again.
-let CLAUDE_WAITING_PATTERNS: RegExp[] = [];
+let CLAUDE_WAITING_PATTERNS: { regex: RegExp; rule: DetectorRuleId }[] = [];
 
 const AGENT_PATTERNS: AgentPattern[] = [
   // ── Claude Code ────────────────────────────────────────────────────────────
@@ -306,12 +329,12 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // appears while a response is in flight (hint that the user can ESC to
       // cancel), not when the agent is idle. Including it produced
       // false-positive "waiting" notifications mid-turn. Removed.
-      { regex: /bypass\s*permissions\s*on/,      status: 'waiting',          message: 'Ready for input' },
+      { rule: 'claude.detector.bypassFooter', regex: /bypass\s*permissions\s*on/,      status: 'waiting',          message: 'Ready for input' },
       // Not the mid-turn tip Claude Code 2.1.289 prints under a running tool
       // ("Tip: Hit shift+tab to cycle between manual mode, …"): read as idle,
       // it ended a turn that was still running, and woke Moa on a worker that
       // was about to ask for permission.
-      { regex: /(?<![Hh]it\s*)shift\+tab\s*to\s*cycle/, status: 'waiting',          message: 'Ready for input' },
+      { rule: 'claude.detector.shiftTabFooter', regex: /(?<![Hh]it\s*)shift\+tab\s*to\s*cycle/, status: 'waiting',          message: 'Ready for input' },
       // Approval prompts — Claude Code is paused mid-turn waiting for the user
       // to pick an option. Orchestrators can react to 'awaiting_input' to feed
       // pre-approved answers without waiting for the full turn to end.
@@ -360,8 +383,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
       //
       // #1494/#1506: processLine skips the `Do you want to …` entries on a
       // Claude pane; scanDialog judges those questions by the option row.
-      { regex: approvalPattern('claude.line.proceed'),                                                                                  status: 'awaiting_input',   message: 'Approval requested' },
-      { regex: approvalPattern('claude.line.allowTool'), status: 'awaiting_input',   message: 'Tool approval requested' },
+      { rule: 'claude.line.proceed', regex: approvalPattern('claude.line.proceed'),                                                                                  status: 'awaiting_input',   message: 'Approval requested' },
+      { rule: 'claude.line.allowTool', regex: approvalPattern('claude.line.allowTool'), status: 'awaiting_input',   message: 'Tool approval requested' },
       // File-edit approval prompts (`Do you want to create/overwrite/make this
       // edit to <file>?`). Live incident 2026-07-17: a worker pane sat on
       // `Do you want to overwrite calculator.html?` for 100 minutes because
@@ -381,8 +404,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // (`╌╍` — light/heavy double-dash horizontals — appear in the observed
       // buffer's separator rule but are missing from the frame class the
       // older patterns use, so the new class includes them.)
-      { regex: approvalPattern('claude.line.editQuestion'), status: 'awaiting_input',   message: 'Edit approval requested' },
-      { regex: approvalPattern('claude.line.editVerb'),             status: 'awaiting_input',   message: 'Edit approval requested' },
+      { rule: 'claude.line.editQuestion', regex: approvalPattern('claude.line.editQuestion'), status: 'awaiting_input',   message: 'Edit approval requested' },
+      { rule: 'claude.line.editVerb', regex: approvalPattern('claude.line.editVerb'),             status: 'awaiting_input',   message: 'Edit approval requested' },
     ],
   },
 
@@ -404,11 +427,11 @@ const AGENT_PATTERNS: AgentPattern[] = [
     patterns: [
       // Waiting — the bare ">" prompt after trim, optionally followed by a
       // spinner character (○) when the TUI is waiting for input.
-      { regex: /^>[\s○◌●]*$/,                                                                               status: 'waiting',          message: 'Ready for input' },
-      { regex: approvalPattern('claude.line.proceed'),                                                              status: 'awaiting_input',   message: 'Approval requested' },
-      { regex: approvalPattern('claude.line.allowTool'), status: 'awaiting_input',   message: 'Tool approval requested' },
-      { regex: approvalPattern('claude.line.editQuestion'), status: 'awaiting_input',   message: 'Edit approval requested' },
-      { regex: approvalPattern('claude.line.editVerb'),             status: 'awaiting_input',   message: 'Edit approval requested' },
+      { rule: 'openclaude.detector.prompt', regex: /^>[\s○◌●]*$/,                                                                               status: 'waiting',          message: 'Ready for input' },
+      { rule: 'claude.line.proceed', regex: approvalPattern('claude.line.proceed'),                                                              status: 'awaiting_input',   message: 'Approval requested' },
+      { rule: 'claude.line.allowTool', regex: approvalPattern('claude.line.allowTool'), status: 'awaiting_input',   message: 'Tool approval requested' },
+      { rule: 'claude.line.editQuestion', regex: approvalPattern('claude.line.editQuestion'), status: 'awaiting_input',   message: 'Edit approval requested' },
+      { rule: 'claude.line.editVerb', regex: approvalPattern('claude.line.editVerb'),             status: 'awaiting_input',   message: 'Edit approval requested' },
     ],
   },
 
@@ -421,8 +444,8 @@ const AGENT_PATTERNS: AgentPattern[] = [
     chrome: isAiderChrome,
     completeChromeRow: true,
     patterns: [
-      { regex: promptPattern('aider.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
-      { regex: /Applied edit to/,                status: 'complete',  message: 'Edit applied' },
+      { rule: 'aider.line.prompt', regex: promptPattern('aider.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
+      { rule: 'aider.detector.editApplied', regex: /Applied edit to/,                status: 'complete',  message: 'Edit applied' },
     ],
   },
 
@@ -452,7 +475,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // primary approval signal anyway.
     gate: identityPattern('codex.gate.banner'),
     patterns: [
-      { regex: promptPattern('codex.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
+      { rule: 'codex.line.prompt', regex: promptPattern('codex.line.prompt'),                    status: 'waiting',   message: 'Waiting for input' },
       // Approval prompts — clean-room transcribed from a live Codex CLI
       // 0.145.0 TUI session on 2026-07-17 (NOT copied from any third-party
       // detection ruleset; see plans/notification-overhaul-2026-07-15.md
@@ -471,19 +494,19 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // Anchored to the whole line: the question occupies its own line in
       // the TUI (two-space indent, no box-drawing frame in Codex), whereas
       // a conversational mention would sit inside surrounding sentence text.
-      { regex: approvalPattern('codex.line.runCommand'), status: 'awaiting_input', message: 'Command approval requested' },
-      { regex: approvalPattern('codex.line.makeEdits'),  status: 'awaiting_input', message: 'Edit approval requested' },
+      { rule: 'codex.line.runCommand', regex: approvalPattern('codex.line.runCommand'), status: 'awaiting_input', message: 'Command approval requested' },
+      { rule: 'codex.line.makeEdits', regex: approvalPattern('codex.line.makeEdits'),  status: 'awaiting_input', message: 'Edit approval requested' },
       // Startup trust prompt. Line continues with explanatory text after
       // the question mark ("Working with untrusted contents comes with
       // higher risk..."), so only the start is anchored.
-      { regex: trustPattern('codex.line.contents'),     status: 'awaiting_input', message: 'Directory trust prompt' },
+      { rule: 'codex.line.contents', regex: trustPattern('codex.line.contents'),     status: 'awaiting_input', message: 'Directory trust prompt' },
       // codex-cli 0.157's wording ("Folder access" / "Trust this folder?" /
       // "› 1. Trust and continue"): the question has its own row. 0.162.1
       // goes on with the explanation on the same row ("Trust this folder?
       // Codex can read, …", a narrow pane may wrap after `Codex`). Only that
       // sentence: Kimi Code CLI asks the bare question too, and this must
       // claim no more of it than before.
-      { regex: trustPattern('codex.line.folder'), status: 'awaiting_input', message: 'Directory trust prompt' },
+      { rule: 'codex.line.folder', regex: trustPattern('codex.line.folder'), status: 'awaiting_input', message: 'Directory trust prompt' },
     ],
   },
 
@@ -540,11 +563,11 @@ const AGENT_PATTERNS: AgentPattern[] = [
     frameEndsRow: true,
     takesOverFrom: ['gemini'],
     patterns: [
-      { regex: approvalPattern('qwen.line.waiting'),         status: 'awaiting_input', message: 'Approval requested', frameTail: true },
+      { rule: 'qwen.line.waiting', regex: approvalPattern('qwen.line.waiting'),         status: 'awaiting_input', message: 'Approval requested', frameTail: true },
       // Only the fixed tail, so the ticking counters do not re-emit each frame.
-      { regex: spinnerPattern('qwen.line.running'),                           status: 'running',        message: 'Working' },
+      { rule: 'qwen.line.running', regex: spinnerPattern('qwen.line.running'),                           status: 'running',        message: 'Working' },
       // The five approval modes' labels, each captured live.
-      { regex: /^(?:⏸ Ask permissions|Auto mode|auto-accept edits|plan mode|YOLO mode) \(shift \+ tab to cycle\)$/, status: 'waiting', message: 'Ready for input' },
+      { rule: 'qwen.detector.modeFooter', regex: /^(?:⏸ Ask permissions|Auto mode|auto-accept edits|plan mode|YOLO mode) \(shift \+ tab to cycle\)$/, status: 'waiting', message: 'Ready for input' },
     ],
   },
 
@@ -578,7 +601,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
       end: trustPattern('gemini.ready.end'),
     },
     patterns: [
-      { regex: promptPattern('gemini.line.prompt'),                   status: 'waiting',   message: 'Waiting for input' },
+      { rule: 'gemini.line.prompt', regex: promptPattern('gemini.line.prompt'),                   status: 'waiting',   message: 'Waiting for input' },
     ],
   },
 
@@ -602,13 +625,13 @@ const AGENT_PATTERNS: AgentPattern[] = [
     chrome: isAntigravityChrome,
     completeChromeRow: true,
     patterns: [
-      { regex: trustPattern('agy.line.question'), status: 'awaiting_input', message: 'Project trust prompt' },
-      { regex: spinnerPattern('agy.line.running'),                                        status: 'running',        message: 'Working' },
-      { regex: /^\s*\?\s*for\s*shortcuts/,                                     status: 'waiting',        message: 'Ready for input' },
+      { rule: 'agy.line.question', regex: trustPattern('agy.line.question'), status: 'awaiting_input', message: 'Project trust prompt' },
+      { rule: 'agy.line.running', regex: spinnerPattern('agy.line.running'),                                        status: 'running',        message: 'Working' },
+      { rule: 'agy.detector.shortcutsFooter', regex: /^\s*\?\s*for\s*shortcuts/,                                     status: 'waiting',        message: 'Ready for input' },
       // A request refused for quota. Error forms only: the model picker shows
       // "Quota available" / "Quota exhausted" labels in normal use. Pane status
       // only: account choice reads the quota sensor, never pane text.
-      { regex: /\bRESOURCE_EXHAUSTED\b|\bout\s+of\s+quota\b|\bquota\s+(?:has\s+been\s+)?exceeded\b|\bexhausted\s+your\s+(?:\w+\s+)?quota\b/i, status: 'error', message: 'Quota exhausted' },
+      { rule: 'agy.detector.quota', regex: /\bRESOURCE_EXHAUSTED\b|\bout\s+of\s+quota\b|\bquota\s+(?:has\s+been\s+)?exceeded\b|\bexhausted\s+your\s+(?:\w+\s+)?quota\b/i, status: 'error', message: 'Quota exhausted' },
     ],
   },
 
@@ -621,7 +644,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     hints: ['ask'],
     gate: KIRO_CHROME_LINE,
     patterns: [
-      { regex: KIRO_PROMPT_LINE, status: 'waiting', message: 'Ready for input' },
+      { rule: 'kiro.gate.prompt', regex: KIRO_PROMPT_LINE, status: 'waiting', message: 'Ready for input' },
     ],
   },
 
@@ -634,7 +657,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     gate: identityPattern('opencode.gate.banner'),
     chrome: isOpenCodeChrome,
     patterns: [
-      { regex: promptPattern('opencode.line.prompt'),                 status: 'waiting',   message: 'Waiting for input' },
+      { rule: 'opencode.line.prompt', regex: promptPattern('opencode.line.prompt'),                 status: 'waiting',   message: 'Waiting for input' },
     ],
   },
 
@@ -672,7 +695,7 @@ const AGENT_PATTERNS: AgentPattern[] = [
     chrome: isCopilotChrome,
     completeChromeRow: true,
     patterns: [
-      { regex: promptPattern('copilot.line.prompt'),                  status: 'waiting',   message: 'Waiting for input' },
+      { rule: 'copilot.line.prompt', regex: promptPattern('copilot.line.prompt'),                  status: 'waiting',   message: 'Waiting for input' },
     ],
   },
 
@@ -689,9 +712,9 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // branch is what actually opens the gate.
     gate: identityPattern('grok.gate.banner'),
     patterns: [
-      { regex: /Help improve Grok/,                    status: 'waiting', message: 'Ready for input' },
-      { regex: /Grok\s+\d+(?:\.\d+)?\s+is here/,       status: 'waiting', message: 'Ready for input' },
-      { regex: /Grok\s+\d+(?:\.\d+)?\s+\([^)]+\)\s*·\s*always-approve/, status: 'waiting', message: 'Ready for input' },
+      { rule: 'grok.detector.helpImprove', regex: /Help improve Grok/,                    status: 'waiting', message: 'Ready for input' },
+      { rule: 'grok.detector.versionBanner', regex: /Grok\s+\d+(?:\.\d+)?\s+is here/,       status: 'waiting', message: 'Ready for input' },
+      { rule: 'grok.detector.alwaysApprove', regex: /Grok\s+\d+(?:\.\d+)?\s+\([^)]+\)\s*·\s*always-approve/, status: 'waiting', message: 'Ready for input' },
     ],
   },
 ];
@@ -700,6 +723,11 @@ const AGENT_PATTERNS: AgentPattern[] = [
  *  (src/shared/agentIdentity.ts) must name exactly these; a test holds them
  *  together. */
 export const DETECTOR_PROFILE_SLUGS: readonly AgentSlug[] = AGENT_PATTERNS.map((ap) => ap.slug);
+/** Every pattern row's id, static message and regex, by profile (for tests and the explain read's closed sets). */
+export const DETECTOR_PATTERN_RULES: readonly { slug: AgentSlug; rule: DetectorRuleId; message: string; regex: RegExp }[] = AGENT_PATTERNS
+  .flatMap((ap) => ap.patterns.map((p) => ({ slug: ap.slug, rule: p.rule, message: p.message, regex: p.regex })));
+/** The ids of the emits that are not a row match: a gate opening, Claude's dialog scan, the approval-screen read. */
+export const DETECTOR_FIXED_RULES = ['detector.gateOpened', 'detector.dialogScan', 'detector.approvalScreen'] as const;
 /** The profile table by slug. */
 const PROFILE_BY_SLUG = new Map(AGENT_PATTERNS.map((ap) => [ap.slug, ap]));
 /**
@@ -819,7 +847,7 @@ function globalRegExp(re: RegExp): RegExp {
 // matches, so the replay must resolve the same way.
 CLAUDE_WAITING_PATTERNS = (AGENT_PATTERNS.find((ap) => ap.slug === 'claude')?.patterns ?? [])
   .filter((p) => p.status === 'waiting')
-  .map((p) => p.regex);
+  .map((p) => ({ regex: p.regex, rule: p.rule }));
 
 const MAX_BUFFER = 16 * 1024;
 /** Longest OSC the line buffer's cut keeps whole (a title fits many times over). */
@@ -1421,7 +1449,9 @@ export class AgentDetector {
     this.launchBoundaries = options.launchBoundaries === true;
   }
 
-  private callbacks: AgentEventCallback[] = [];
+  private callbacks: AgentEventMetaCallback[] = [];
+  /** The callbacks registered through onEventWithMeta. */
+  private readonly metaCallbacks = new WeakSet<AgentEventMetaCallback>();
   private criticalCallbacks: CriticalEventCallback[] = [];
   private usageLimitCallbacks: UsageLimitLineCallback[] = [];
   private providerWaitCallbacks: ProviderWaitCallback[] = [];
@@ -1485,7 +1515,7 @@ export class AgentDetector {
   // the banner AND a Claude-specific prompt pattern before confirming identity.
   private claudeBannerSeen = false;
   private claudePromptSeen = false;
-  private claudePromptEvidence: { text: string; status: AgentEventStatus; message: string } | null = null;
+  private claudePromptEvidence: { text: string; status: AgentEventStatus; message: string; rule: DetectorRuleId } | null = null;
   // An OSC 133 prompt/command mark arrived since lastAgent took the pane: the
   // shell is drawing its prompt again, so the owning agent has exited. Agent
   // TUIs do not emit these mid-session (none in any replayed Claude buffer
@@ -1498,7 +1528,7 @@ export class AgentDetector {
   // The whole-line pass already reported an approval in this feed() call.
   private approvalEmittedInFeed = false;
   // A `frameTail` match waiting for its frame to end with nothing drawn after it.
-  private frameTail: AgentEvent & { value: string } | null = null;
+  private frameTail: AgentEvent & { value: string; rule: DetectorRuleId; label: string } | null = null;
   // The native row scan, while it works (agentDetectorNative.ts).
   private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS, [...HINT_FINALS]);
   // Inside feedOutput's native row loop. A callback that resets the launch
@@ -1519,6 +1549,23 @@ export class AgentDetector {
       const idx = this.callbacks.indexOf(callback);
       if (idx >= 0) this.callbacks.splice(idx, 1);
     };
+  }
+
+  /** onEvent, with the rule that produced each event as a second argument. */
+  onEventWithMeta(callback: AgentEventMetaCallback): () => void {
+    this.metaCallbacks.add(callback);
+    const unsubscribe = this.onEvent(callback);
+    return () => {
+      unsubscribe();
+      this.metaCallbacks.delete(callback);
+    };
+  }
+
+  private emitEvent(event: AgentEvent, meta: AgentEventMeta): void {
+    for (const cb of this.callbacks) {
+      if (this.metaCallbacks.has(cb)) cb(event, meta);
+      else cb(event);
+    }
   }
 
   /**
@@ -1727,7 +1774,7 @@ export class AgentDetector {
       // Whitespace-insensitive, like emitDialog's stored value.
       if (this.lastEmittedFor.get(key)?.replace(/\s+/g, '') === approval.text.replace(/\s+/g, '')) return false;
       this.lastEmittedFor.set(key, approval.text);
-      for (const cb of this.callbacks) cb({ agent: profile.agent, status: 'awaiting_input', message: approval.message });
+      this.emitEvent({ agent: profile.agent, status: 'awaiting_input', message: approval.message }, { rule: 'detector.approvalScreen', label: approval.message });
       return true;
     }
     return false;
@@ -2215,13 +2262,8 @@ export class AgentDetector {
     const value = q.text.replace(/\s+/g, '');
     if (this.lastEmittedFor.get(key) === value) return;
     this.lastEmittedFor.set(key, value);
-    for (const cb of this.callbacks) {
-      cb({
-        agent: 'Claude Code',
-        status: 'awaiting_input',
-        message: q.proceed ? 'Approval requested' : 'Edit approval requested',
-      });
-    }
+    const message = q.proceed ? 'Approval requested' : 'Edit approval requested';
+    this.emitEvent({ agent: 'Claude Code', status: 'awaiting_input', message }, { rule: 'detector.dialogScan', label: message });
   }
 
   /**
@@ -2343,14 +2385,15 @@ export class AgentDetector {
             // 'waiting' events, because the dedup key is keyed on match text.
             // A footer no waiting pattern reads (the manual-mode one) opens the
             // gate without replaying a status.
-            const replayText = CLAUDE_WAITING_PATTERNS
-              .map((re) => stripped.match(re)?.[0])
-              .find((t): t is string => t !== undefined);
-            if (replayText === undefined) continue;
+            const replay = CLAUDE_WAITING_PATTERNS
+              .map((p) => ({ text: stripped.match(p.regex)?.[0], rule: p.rule }))
+              .find((r): r is { text: string; rule: DetectorRuleId } => r.text !== undefined);
+            if (replay === undefined) continue;
             this.claudePromptEvidence = {
-              text: replayText,
+              text: replay.text,
               status: 'waiting',
               message: 'Ready for input',
+              rule: replay.rule,
             };
           }
         }
@@ -2405,9 +2448,7 @@ export class AgentDetector {
       // The profile was already active from fresh external identity. Chrome
       // adds screen provenance, not another launch or a replayed prompt.
       if (trustedOwner) continue;
-      for (const cb of this.callbacks) {
-        cb({ agent: ap.agent, status: 'running', message: 'Agent started' });
-      }
+      this.emitEvent({ agent: ap.agent, status: 'running', message: 'Agent started' }, { rule: 'detector.gateOpened', label: 'Agent started' });
       // The two Kiro evidence lines may arrive in either order. If the
       // composer prompt arrived first, its normal pattern pass happened while
       // the gate was still closed. Replay the saved evidence once.
@@ -2416,9 +2457,7 @@ export class AgentDetector {
         const value = this.kiroPromptEvidence;
         if (this.lastEmittedFor.get(key) !== value) {
           this.lastEmittedFor.set(key, value);
-          for (const cb of this.callbacks) {
-            cb({ agent: ap.agent, status: 'waiting', message: 'Ready for input' });
-          }
+          this.emitEvent({ agent: ap.agent, status: 'waiting', message: 'Ready for input' }, { rule: 'kiro.gate.prompt', label: 'Ready for input' });
         }
       }
       // #850: same replay for Claude — if the prompt evidence arrived before
@@ -2428,9 +2467,7 @@ export class AgentDetector {
         const key = `${ap.agent}:${ev.status}`;
         if (this.lastEmittedFor.get(key) !== ev.text) {
           this.lastEmittedFor.set(key, ev.text);
-          for (const cb of this.callbacks) {
-            cb({ agent: ap.agent, status: ev.status, message: ev.message });
-          }
+          this.emitEvent({ agent: ap.agent, status: ev.status, message: ev.message }, { rule: ev.rule, label: ev.message });
         }
       }
     }
@@ -2445,7 +2482,7 @@ export class AgentDetector {
     if (this.lastEmittedFor.get(key) === tail.value) return;
     this.lastEmittedFor.set(key, tail.value);
     if (tail.status === 'awaiting_input') this.approvalEmittedInFeed = true;
-    for (const cb of this.callbacks) cb({ agent: tail.agent, status: tail.status, message: tail.message });
+    this.emitEvent({ agent: tail.agent, status: tail.status, message: tail.message }, { rule: tail.rule, label: tail.label });
   }
 
   private processLine(line: string): void {
@@ -2547,7 +2584,7 @@ export class AgentDetector {
         if (dialogScanned && p.status === 'awaiting_input' && p.message !== 'Tool approval requested') continue;
         const match = clean.match(p.regex);
         if (match && p.frameTail) {
-          this.frameTail = { agent: ap.agent, status: p.status, message: match[1] || p.message, value: match[0] };
+          this.frameTail = { agent: ap.agent, status: p.status, message: match[1] || p.message, value: match[0], rule: p.rule, label: p.message };
           return;
         }
         if (match) {
@@ -2558,9 +2595,7 @@ export class AgentDetector {
           this.lastAgent = ap.agent;
           if (p.status === 'awaiting_input') this.approvalEmittedInFeed = true;
 
-          for (const cb of this.callbacks) {
-            cb({ agent: ap.agent, status: p.status, message: match[1] || p.message });
-          }
+          this.emitEvent({ agent: ap.agent, status: p.status, message: match[1] || p.message }, { rule: p.rule, label: p.message });
           return;
         }
       }
