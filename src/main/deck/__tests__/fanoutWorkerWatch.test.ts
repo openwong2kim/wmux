@@ -51,6 +51,16 @@ async function settle(): Promise<void> {
   await ledger.flush();
 }
 
+/** A custom agent's reported turn end (`source:'program'`). Its `agent` is
+ *  null and counts every read: a consumer must decide without it. */
+type ProgramStop = { kind: 'agent.stop'; source: 'program'; customAgent: string; decision: 'emit'; agent: null };
+function programStop<T extends object>(base: T): { ev: T & ProgramStop; agentReads: () => number } {
+  let reads = 0;
+  const ev = { ...base, kind: 'agent.stop', source: 'program', customAgent: 'Tern', decision: 'emit' } as unknown as T & ProgramStop;
+  Object.defineProperty(ev, 'agent', { enumerable: true, get: () => { reads += 1; return null; } });
+  return { ev, agentReads: () => reads };
+}
+
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-fww-'));
   clock = 1_000_000;
@@ -270,6 +280,16 @@ describe('fan-out worker watch — idle', () => {
     clock += IDLE_MS;
     await watch!.tick();
     expect(ledger.get('wtask-1')!.status).toBe('input_required');
+  });
+
+  it('a custom agent turn end (source program) binds the worker and starts the clock without reading agent', async () => {
+    start();
+    const { ev, agentReads } = programStop({ workspaceId: 'ws-task1', ptyId: 'pty-w1' });
+    watch!.noteLifecycle(ev);
+    clock += IDLE_MS;
+    await watch!.tick();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', summary: WORKER_IDLE_SUMMARY });
+    expect(agentReads()).toBe(0);
   });
 
   it('a shell command end or a finished row starts no clock', async () => {

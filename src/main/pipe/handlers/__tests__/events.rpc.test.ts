@@ -1173,6 +1173,21 @@ describe('events.rpc — events.poll blocking', () => {
     expect(events.map((e) => e.kind)).toEqual(['agent.stop_failure']);
   });
 
+  it('passes a custom agent turn end (source program) through unchanged, and kinds still narrows it', async () => {
+    const programStop = {
+      type: 'agent.lifecycle' as const, workspaceId: 'ws-1', ptyId: 'pty-1', kind: 'agent.stop' as const,
+      source: 'program' as const, agent: null, customAgent: 'Tern', decision: 'emit' as const,
+    };
+    eventBus.emit(programStop);
+    eventBus.emit(lifecycle('pty-1', 'agent.awaiting_input'));
+
+    const router = setupRouter();
+    const all = await pollEvents(router, { workspaceId: 'ws-1', types: ['agent.lifecycle'] });
+    expect(all[0]).toMatchObject({ source: 'program', agent: null, customAgent: 'Tern', kind: 'agent.stop', decision: 'emit' });
+    expect(await pollEvents(router, { kinds: ['agent.stop'] })).toEqual([expect.objectContaining({ source: 'program', customAgent: 'Tern' })]);
+    expect((await pollEvents(router, { kinds: ['agent.awaiting_input'] })).map((e) => e.kind)).toEqual(['agent.awaiting_input']);
+  });
+
   it('drops events that carry no ptyId when a pane is named', async () => {
     eventBus.emit({ type: 'pane.created', workspaceId: 'ws-1', paneId: 'p1' });
     eventBus.emit(lifecycle('pty-1', 'agent.stop'));

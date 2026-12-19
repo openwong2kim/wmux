@@ -32,6 +32,16 @@ function setup(entry: LedgerEntry, over: Partial<ReportNudgePorts> = {}) {
   return { stop, flush, submit, update, note, set: (e: LedgerEntry | null) => { current = e; } };
 }
 
+/** A custom agent's reported turn end (`source:'program'`). Its `agent` is
+ *  null and counts every read: a consumer must decide without it. */
+type ProgramStop = { kind: 'agent.stop'; source: 'program'; customAgent: string; decision: 'emit'; agent: null };
+function programStop<T extends object>(base: T): { ev: T & ProgramStop; agentReads: () => number } {
+  let reads = 0;
+  const ev = { ...base, kind: 'agent.stop', source: 'program', customAgent: 'Tern', decision: 'emit' } as unknown as T & ProgramStop;
+  Object.defineProperty(ev, 'agent', { enumerable: true, get: () => { reads += 1; return null; } });
+  return { ev, agentReads: () => reads };
+}
+
 describe('report nudge', () => {
   it('reminds the worker once with its task id and rev, then moves an unreported task to input_required', async () => {
     const t = setup(row());
@@ -70,6 +80,22 @@ describe('report nudge', () => {
     shell.stop('agent.awaiting_input');
     await shell.flush();
     expect(shell.submit).not.toHaveBeenCalled();
+  });
+
+  it('a custom agent turn end (source program) schedules the same reminder and never reads agent', async () => {
+    const t = setup(row());
+    const nudger = installReportNudge({
+      ledger: { findOpenByTaskWorkspace: () => row(), get: () => row(), update: t.update },
+      isRunning: () => false,
+      submit: t.submit,
+      note: t.note,
+      setTimer: (fn) => { fn(); return 0; },
+    });
+    const { ev, agentReads } = programStop({ workspaceId: 'ws-task', ptyId: 'pty-1' });
+    nudger.noteLifecycle(ev);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.submit).toHaveBeenCalledWith('pty-1', reportNudgeText('wtask-abc-12345678', 1));
+    expect(agentReads()).toBe(0);
   });
 
   it('a held delivery (someone typing) is tried again at the next turn end and surfaces nothing yet', async () => {

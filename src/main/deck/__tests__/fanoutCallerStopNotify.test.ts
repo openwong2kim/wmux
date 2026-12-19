@@ -15,6 +15,16 @@ let sent: unknown[][];
 const stop = (over: Record<string, unknown> = {}) =>
   handler({ workspaceId: 'ws-task', kind: 'agent.stop', source: 'hook', decision: 'emit', seq: 9, ...over } as WorkerLifecycleEvent);
 
+/** A custom agent's reported turn end (`source:'program'`). Its `agent` is
+ *  null and counts every read: a consumer must decide without it. */
+type ProgramStop = { kind: 'agent.stop'; source: 'program'; customAgent: string; decision: 'emit'; agent: null };
+function programStop<T extends object>(base: T): { ev: T & ProgramStop; agentReads: () => number } {
+  let reads = 0;
+  const ev = { ...base, kind: 'agent.stop', source: 'program', customAgent: 'Tern', decision: 'emit' } as unknown as T & ProgramStop;
+  Object.defineProperty(ev, 'agent', { enumerable: true, get: () => { reads += 1; return null; } });
+  return { ev, agentReads: () => reads };
+}
+
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-csn-'));
   ledger = new TaskLedger({ dir });
@@ -42,6 +52,13 @@ describe('createFanoutCallerStopNotify', () => {
       ['ws-parent', 'ws-task', 'wtask-1', 'agent.stop', 9],
       ['ws-parent', 'ws-task', 'wtask-1', 'agent.stop_failure', 10],
     ]);
+  });
+
+  it('a custom agent worker turn end (source program) points the caller at the task and never reads agent', () => {
+    const { ev, agentReads } = programStop({ workspaceId: 'ws-task', seq: 11 });
+    handler(ev as unknown as WorkerLifecycleEvent);
+    expect(sent).toEqual([['ws-parent', 'ws-task', 'wtask-1', 'agent.stop', 11]]);
+    expect(agentReads()).toBe(0);
   });
 
   it('stands down while the deck runtime runs (it sends the pointer then)', () => {
