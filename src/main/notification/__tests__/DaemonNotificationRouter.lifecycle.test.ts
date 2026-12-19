@@ -1441,7 +1441,7 @@ describe('DaemonNotificationRouter — osc133 lifecycle tee', () => {
     // the just-completed command. PTYBridge local-mode snapshots
     // `agentDetector.getLastAgent()` synchronously before any await;
     // daemon-mode must match.
-    let resolveWorkspaceListRpc: (value: typeof FIXTURE_WORKSPACE_LIST) => void = () => {};
+    let resolveWorkspaceListRpc: (value: typeof FIXTURE_WORKSPACE_LIST) => void = () => undefined;
     sendToRendererMock.mockImplementationOnce(
       () => new Promise((res) => { resolveWorkspaceListRpc = res; }),
     );
