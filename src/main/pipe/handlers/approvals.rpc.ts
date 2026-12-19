@@ -58,6 +58,8 @@ export interface PendingApproval {
   createdAt?: number;
   question?: string;
   toolName?: string;
+  /** Set when the agent's own server holds the decision (`native-rpc`). */
+  native?: unknown;
 }
 
 /**
@@ -157,10 +159,16 @@ export function parsePressParams(params: Record<string, unknown>): PressTarget |
   };
 }
 
-/** What a caller refused at an approval prompt is told to do instead. */
-const HUMAN_ANSWERS_IT =
-  'A human answers it — in the pane, or from the approvals list in Fleet or a paired phone. ' +
-  'If you need it answered, tell your user; do not type at it.';
+/** What a caller refused at an approval prompt is told to do instead. A paired
+ *  phone lists every pending record; Fleet's approvals tab lists only Claude's
+ *  plan dialogs (its Plan cards, see `isPlanRecord`), so only those name it. */
+function humanAnswersIt(record: PendingApproval): string {
+  const where =
+    record.kind === 'terminal_prompt' && record.toolName === 'ExitPlanMode' && !record.native
+      ? "in the pane, from its Plan card in Fleet's approvals tab, or from a paired phone"
+      : 'in the pane or from a paired phone';
+  return `A human answers it — ${where}. If you need it answered, tell your user; do not type at it.`;
+}
 
 /**
  * Hints for the refusals a caller can actually do something about. A brain that
@@ -368,7 +376,7 @@ export function approvalBlockMessage(op: string, ptyId: string, record: PendingA
     return (
       `${op}: pane "${ptyId}" is showing the agent's own permission dialog` +
       `${tool ? ` for tool "${tool}"` : ''} — refusing to type at it. No tool presses it. ` +
-      HUMAN_ANSWERS_IT
+      humanAnswersIt(record)
     );
   }
   const toolName = safeRecordText(record.toolName ?? '', 40);
@@ -380,7 +388,7 @@ export function approvalBlockMessage(op: string, ptyId: string, record: PendingA
       : 'an approval prompt';
   return (
     `${op}: pane "${ptyId}" is waiting on ${what} — refusing to type at an approval prompt. ` +
-    HUMAN_ANSWERS_IT
+    humanAnswersIt(record)
   );
 }
 
