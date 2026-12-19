@@ -142,6 +142,45 @@ describe('customTurnEnd stamp', () => {
     expect(stamped()).toEqual([]);
   });
 
+  it('a worker launched on its prompt: working → done at launch is stamped, via rpc and via osc', () => {
+    for (const via of ['rpc', 'osc'] as const) {
+      start({ submitted: false });
+      // The shell starts the agent (OSC 133 C) on its prompt: no submit into the agent.
+      feed('\x1b]133;C\x07');
+      if (via === 'rpc') send({ state: 'working' }); else feed(osc('state=working'));
+      vi.advanceTimersByTime(20_000);
+      if (via === 'rpc') send({ state: 'done' }); else feed(osc('state=done'));
+      expect(events.at(-1)).toMatchObject({ status: 'complete', customTurnEnd: { name: 'Tern', via } });
+      bridge.cleanup();
+    }
+    start({ submitted: false });
+  });
+
+  it('working → idle at launch (the agent ready after loading) is not stamped, via rpc or via osc', () => {
+    for (const via of ['rpc', 'osc'] as const) {
+      start({ submitted: false });
+      feed('\x1b]133;C\x07');
+      if (via === 'rpc') send({ state: 'working' }); else feed(osc('state=working'));
+      vi.advanceTimersByTime(3_000);
+      if (via === 'rpc') send({ state: 'idle' }); else feed(osc('state=idle'));
+      expect(events.at(-1)).toMatchObject({ status: 'waiting' });
+      expect(stamped()).toEqual([]);
+      bridge.cleanup();
+    }
+    start({ submitted: false });
+  });
+
+  it('past the launch, working → idle is a turn end (an agent may end its turn with idle)', () => {
+    start();
+    send({ state: 'done' });
+    bridge.noteInput('second task\r');
+    feed('working on the second task\r\n');
+    send({ state: 'working' });
+    vi.advanceTimersByTime(3_000);
+    send({ state: 'idle' });
+    expect(events.at(-1)).toMatchObject({ status: 'waiting', customTurnEnd: { name: 'Tern', via: 'rpc' } });
+  });
+
   it('a program error after working is stamped and settles as complete, never as an API error', () => {
     start();
     send({ state: 'working' });

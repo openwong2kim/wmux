@@ -140,9 +140,11 @@ interface AgentEventPayload {
 }
 
 /**
- * A custom agent's turn end publishes at most once per pane in this window:
+ * A custom agent's turn ends publish at most once per pane in this window:
  * in-band OSC 7501 has no rate limit of its own, and a reporter that flaps
- * must not roll the 1024-event ring.
+ * must not roll the 1024-event ring. Leading and trailing: a stop inside the
+ * window is held and published when it closes, so the last turn end of a
+ * burst (two short turns in a row) is never lost.
  */
 const PROGRAM_STOP_THROTTLE_MS = 2_000;
 
@@ -382,8 +384,10 @@ export class DaemonNotificationRouter {
   }
   /** Rate limit for the vetoed-turn-end trace — see VETO_TRACE_THROTTLE_MS. */
   private vetoTraceThrottle = createLeadingEdgeThrottle(VETO_TRACE_THROTTLE_MS);
-  /** See PROGRAM_STOP_THROTTLE_MS. */
-  private programStopThrottle = createLeadingEdgeThrottle(PROGRAM_STOP_THROTTLE_MS, () => this.now());
+  /** Per pane: when a program stop was last published, and the one held for
+   *  the end of the window (see PROGRAM_STOP_THROTTLE_MS). */
+  private readonly programStopAt = new Map<string, number>();
+  private readonly programStopHeld = new Map<string, { timer: ReturnType<typeof setTimeout>; workspaceId: string; customAgent: string }>();
 
   constructor(
     private daemonClient: DaemonClient,
@@ -563,9 +567,32 @@ export class DaemonNotificationRouter {
    */
   private async emitProgramStop(ptyId: string, customAgent: string): Promise<void> {
     const workspaceId = await this.resolveWorkspaceIdForPty(ptyId);
-    // The window is taken only by a stop that is published: one whose pane
-    // did not resolve must not drop the next one.
-    if (!workspaceId || !this.programStopThrottle.allow(`${ptyId}:program-stop`)) return;
+    // Only a stop that resolves takes the window: one whose pane did not
+    // resolve must not hold back the next one.
+    if (!workspaceId) return;
+    const held = this.programStopHeld.get(ptyId);
+    if (held) {
+      // One is already waiting for the window to close: it now carries the latest.
+      held.workspaceId = workspaceId;
+      held.customAgent = customAgent;
+      return;
+    }
+    const wait = (this.programStopAt.get(ptyId) ?? -Infinity) + PROGRAM_STOP_THROTTLE_MS - this.now();
+    if (wait <= 0) {
+      this.publishProgramStop(ptyId, workspaceId, customAgent);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const next = this.programStopHeld.get(ptyId);
+      this.programStopHeld.delete(ptyId);
+      if (next) this.publishProgramStop(ptyId, next.workspaceId, next.customAgent);
+    }, wait);
+    timer.unref?.();
+    this.programStopHeld.set(ptyId, { timer, workspaceId, customAgent });
+  }
+
+  private publishProgramStop(ptyId: string, workspaceId: string, customAgent: string): void {
+    this.programStopAt.set(ptyId, this.now());
     eventBus.emit({
       type: 'agent.lifecycle',
       workspaceId,
@@ -1905,6 +1932,9 @@ export class DaemonNotificationRouter {
       try { fn(); } catch (err) { console.warn('[DaemonNotificationRouter] cleanup error:', err); }
     }
     this.cleanups.length = 0;
+    for (const held of this.programStopHeld.values()) clearTimeout(held.timer);
+    this.programStopHeld.clear();
+    this.programStopAt.clear();
     this.lastAgentEventAt.clear();
     this.lastAgentNameByPty.clear();
     // #935 direction 3: no `lastBroadcastAgentStatus.clear()` here — that

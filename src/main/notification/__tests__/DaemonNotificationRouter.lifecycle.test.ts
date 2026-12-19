@@ -1576,30 +1576,65 @@ describe('DaemonNotificationRouter — custom agent turn end (source:"program")'
     }
   });
 
-  it('five stamped stops on one pane inside 2 s publish one; the next window publishes again', async () => {
-    let clock = 1_000_000;
-    const captured: CapturedListeners = {};
-    const fakeDaemon = {
-      on: vi.fn((event: string, cb: (payload: never) => void) => {
-        if (event === 'session:agent') captured.agent = cb as CapturedListeners['agent'];
-      }),
-      off: vi.fn(),
-    } as unknown as DaemonClient;
-    const router = new DaemonNotificationRouter(fakeDaemon, () => null, () => stubHookRouter('emit'), () => clock);
-    router.start();
-    try {
+  describe('rate bound (leading and trailing, 2 s per pane)', () => {
+    let clock: number;
+    let captured: CapturedListeners;
+    let router: DaemonNotificationRouter;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      clock = 1_000_000;
+      captured = {};
+      const fakeDaemon = {
+        on: vi.fn((event: string, cb: (payload: never) => void) => {
+          if (event === 'session:agent') captured.agent = cb as CapturedListeners['agent'];
+        }),
+        off: vi.fn(),
+      } as unknown as DaemonClient;
+      router = new DaemonNotificationRouter(fakeDaemon, () => null, () => stubHookRouter('emit'), () => clock);
+      router.start();
+    });
+    afterEach(() => {
+      router.stop();
+      vi.useRealTimers();
+    });
+    /** Let the pending lookups settle at the current time, then move both clocks. */
+    const tick = async (ms: number) => {
+      await flushMicrotasks();
+      clock += ms;
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+
+    it('a flapping reporter: five stops inside 2 s publish one now and one when the window closes', async () => {
       for (let i = 0; i < 5; i++) {
         captured.agent!(stampedStop({ customTurnEnd: { name: 'Tern', via: 'osc' } }));
-        clock += 300;
+        await tick(300);
       }
-      await flushMicrotasks();
       expect(pollLifecycle()).toHaveLength(1);
-      clock += 2_000;
-      captured.agent!(stampedStop());
-      await flushMicrotasks();
+      await tick(2_000);
       expect(pollLifecycle()).toHaveLength(2);
-    } finally {
-      router.stop();
-    }
+      // Nothing more was reported: nothing more is published.
+      await tick(10_000);
+      expect(pollLifecycle()).toHaveLength(2);
+    });
+
+    it('two real turns 1 s apart are both published, the second when the window closes', async () => {
+      captured.agent!(stampedStop());
+      await tick(1_000);
+      captured.agent!(stampedStop());
+      await tick(0);
+      expect(pollLifecycle()).toHaveLength(1);
+      await tick(1_000);
+      const events = pollLifecycle();
+      expect(events).toHaveLength(2);
+      expect(events[1]).toMatchObject({ source: 'program', customAgent: 'Tern', ptyId: 'pty-a' });
+    });
+
+    it('a stop after the window is published at once', async () => {
+      captured.agent!(stampedStop());
+      await tick(2_500);
+      captured.agent!(stampedStop());
+      await tick(0);
+      expect(pollLifecycle()).toHaveLength(2);
+    });
   });
 });
