@@ -164,6 +164,8 @@ describe('fetchExplain', () => {
     const out = await fetchExplain('#w1-2', f);
     expect(out).toMatchObject({ ok: true, target: '#w1-2', ptyId: 'pty-7', ui: 'waiting' });
     expect(f.calls.map((c) => c.method)).toEqual(['pane.resolveName', DETECT_EXPLAIN_RPC, 'workspace.list', 'pane.list', 'pane.list']);
+    // Stashed panes are listed too: the app still holds their status.
+    expect(f.calls.filter((c) => c.method === 'pane.list').every((c) => c.params?.includeStashed === true)).toBe(true);
   });
 
   it('reads a listed pane with no agent as idle', async () => {

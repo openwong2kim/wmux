@@ -215,7 +215,8 @@ export async function uiStatusFor(ptyId: string, rpc: Rpc): Promise<string | nul
     const workspaces = listed.ok && Array.isArray(listed.result) ? listed.result as { id?: unknown }[] : [];
     for (const ws of workspaces) {
       if (typeof ws.id !== 'string') continue;
-      const res = await rpc('pane.list', { workspaceId: ws.id });
+      // A stashed pane still runs, and the app still holds its status.
+      const res = await rpc('pane.list', { workspaceId: ws.id, includeStashed: true });
       const panes = res.ok ? (res.result as { panes?: unknown } | null)?.panes : undefined;
       if (!Array.isArray(panes)) continue;
       for (const pane of panes as { surfacePtyIds?: unknown; agents?: unknown }[]) {
