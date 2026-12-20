@@ -19,30 +19,44 @@ const later = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeou
  * A Chrome that opens the probe tab after `tabMs` and whose request reaches
  * the proxy `probeMs` after the navigation starts (never, for Infinity). The
  * proxy answers 204, which Chrome reports as an aborted navigation. With
- * `elsewhereMs`, something other than the proxy answers the probe then.
+ * `elsewhereMs`, something other than the proxy answers the probe then. With
+ * `attach: 'never'`, Chrome answers nothing on the probe tab at all, nor
+ * the closing of it. Every
+ * command fails after the connection's own timeout, as on a real connection.
  */
-function rig(tabMs: number, probeMs: number, elsewhereMs?: number) {
+function rig(tabMs: number, probeMs: number, elsewhereMs?: number, opts: { attach?: 'never' } = {}) {
   let hitAt = Infinity;
+  let timeoutMs = Infinity;
   const never = new Promise<never>(() => undefined);
-  const socket = {
-    on: () => () => undefined,
-    close: () => undefined,
-    send: (method: string) => {
+  const answer = (method: string): Promise<unknown> => {
       if (method === 'Target.createTarget') return later(tabMs, { targetId: 'PROBE' });
-      if (method === 'Target.attachToTarget') return Promise.resolve({ sessionId: 'S' });
+      if (method === 'Target.attachToTarget') return opts.attach === 'never' ? never : Promise.resolve({ sessionId: 'S' });
+      if (method === 'Target.closeTarget' && opts.attach === 'never') return never;
       if (method === 'Page.navigate') {
         if (elsewhereMs !== undefined) return later(elsewhereMs, { frameId: 'F' });
         hitAt = Date.now() + probeMs;
         return Number.isFinite(probeMs) ? later(probeMs + 50, { frameId: 'F', errorText: 'net::ERR_ABORTED' }) : never;
       }
       return Promise.resolve({});
+  };
+  const socket = {
+    on: () => () => undefined,
+    close: () => undefined,
+    send: (method: string) => {
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        if (Number.isFinite(timeoutMs)) setTimeout(() => reject(new Error(`${method} timed out`)), timeoutMs);
+      });
+      return Promise.race([timedOut, answer(method)]);
     },
   };
   const transport = {
     kind: 'pipe',
     port: 0,
     browserEndpoint: async () => 'pipe:',
-    connect: () => socket,
+    connect: (_endpoint: string, o: { timeoutMs?: number }) => {
+      timeoutMs = o.timeoutMs ?? Infinity;
+      return socket;
+    },
   } as unknown as ChromeTransport;
   const proxy = {
     isRunning: () => true,
@@ -96,6 +110,24 @@ describe('verifyProxyRoute: the probe tab and the probe', () => {
     await vi.advanceTimersByTimeAsync(39_000);
     expect(result).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1_001);
+    await done;
+    expect(result).toBe('route-check: proxy route not proven (no-answer)');
+  });
+
+  // The probe connection's own command timeout is a backstop, not a second
+  // clock: it used to end within milliseconds of the check's allowance, and on
+  // a loaded runner it fired first and named the refusal cdp-error (CI,
+  // 2026-12-19). A command still waiting at the deadline is Chrome answering
+  // nothing, which is no-answer.
+  it('a Chrome that answers nothing on the probe tab is refused as no-answer, not as a connection error', async () => {
+    const verify = rig(0, Infinity, undefined, { attach: 'never' });
+    let result: string | null | undefined;
+    const done = outcome(verify(Date.now() + 30_000), 0).then((r) => { result = r; });
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(result).toBeUndefined();
+    // The tab's close is not answered either: it waits its own second, not
+    // the connection's whole command timeout.
+    await vi.advanceTimersByTimeAsync(1_002);
     await done;
     expect(result).toBe('route-check: proxy route not proven (no-answer)');
   });

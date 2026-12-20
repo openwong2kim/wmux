@@ -65,6 +65,8 @@ const READY_TIMEOUT_MS = 10_000;
  */
 const READY_STARTING_MS = CHROME_START_CEILING_MS;
 const READY_POLL_MS = 250;
+/** How far past the route check's deadline its connection's commands time out, and how long its cleanup waits to close the probe tab (verifyProxyRoute). */
+const PROBE_CONNECTION_SLACK_MS = 1_000;
 /** Chrome's stderr kept for a failed start's message (characters, the newest). */
 const STARTUP_STDERR_TAIL = 4096;
 /** How long a failed start waits for the rest of stderr after Chrome exited. */
@@ -2636,7 +2638,13 @@ export class ChromeLauncher implements ChromeBackendClient {
     const transport = this.reach();
     const url = await this.browserWsUrl(transport);
     const probeMs = this.proxyProbeTimeoutMs ?? READY_TIMEOUT_MS;
-    const socket = transport.connect(() => url, { label: 'ChromeLauncher proxy probe', timeoutMs: Math.max(1, tabBy - Date.now()) + probeMs });
+    // The connection's command timeout is only a backstop, so it ends after the
+    // check's own deadline. Ending at the deadline, it raced the no-answer clock
+    // and a loaded runner could report the same silence as cdp-error.
+    const socket = transport.connect(() => url, {
+      label: 'ChromeLauncher proxy probe',
+      timeoutMs: Math.max(1, tabBy - Date.now()) + probeMs + PROBE_CONNECTION_SLACK_MS,
+    });
     let targetId: string | undefined;
     let settle: ((why: ProbeOutcome) => void) | null = null;
     const outcome = new Promise<ProbeOutcome>((resolve) => { settle = resolve; });
@@ -2697,7 +2705,19 @@ export class ChromeLauncher implements ChromeBackendClient {
       clearTimeout(tabTimer);
       for (const off of unsubscribe) off();
       probe.dispose();
-      if (targetId) await socket.send('Target.closeTarget', { targetId }).catch(() => undefined);
+      if (targetId) {
+        // Its own short bound: a Chrome that answered nothing would otherwise
+        // hold the refusal for the connection's whole command timeout.
+        let closeTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          socket.send('Target.closeTarget', { targetId }).catch(() => undefined),
+          new Promise<void>((resolve) => {
+            closeTimer = setTimeout(resolve, PROBE_CONNECTION_SLACK_MS);
+            (closeTimer as { unref?: () => void }).unref?.();
+          }),
+        ]);
+        clearTimeout(closeTimer);
+      }
       socket.close();
     }
     if (why !== 'routed') {
