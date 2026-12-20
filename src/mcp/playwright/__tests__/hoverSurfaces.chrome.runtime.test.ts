@@ -164,21 +164,46 @@ for (const mode of MODES) {
   };
 
   /**
-   * Send this browser's first mouse event before a probe, and wait for Chrome
-   * to acknowledge it.
+   * Before a probe, move the pointer until the browser takes input at its
+   * steady pace: two moves in a row, each acknowledged by Chrome and seen by
+   * the page's own `mousemove` listener within STEADY_INPUT_MS.
    *
-   * On the Windows runner the first input event a fresh Chrome gets can take
-   * far longer to be acknowledged than any later one: 1.1 s in a diagnostic
-   * run, every later move there ~16 ms. The failing runs (#3841) spent the
-   * first trigger's whole 15 s slice on a round trip that did not answer, so
-   * the account menu, hovered first, came back unanswered while the nav
-   * submenu, hovered second, was listed; a first event held that long gives
-   * exactly that line. One move to the point the probe starts from pays it
-   * before the probe, not inside it. Unbounded on purpose: a browser that
-   * never takes input fails the test on the test's own timeout.
+   * A fresh Chrome on the Windows runner is slow to take its first input. In
+   * this test's own slot (the first Chrome of the runtime suite) the first
+   * `mouseMoved` took 0.6-1.4 s and every later one ~16 ms (six instrumented
+   * runs, 2026-12-21), and main runs of this test took up to 16 s longer than
+   * the tests after it. Paying for ONE acknowledged move first (#3853) did not
+   * cover the long tail: on 2026-12-19 the probe after it still went 30 s with
+   * no move answered (`probed=2, unanswered=2, revealed=[]`), and its retry,
+   * on a new page in the same browser, took 11 s where the steady state is
+   * 0.5 s. The slow spell outlasted the first acknowledgement and was still
+   * going ~40 s later, so the probe started inside it. Waiting for the steady
+   * pace, rather than for one answer, starts the probe after the spell.
+   *
+   * The moves stay on the body's margin, where no element opens anything, and
+   * end on the point the probe starts from. Unbounded on purpose: a browser
+   * that never takes input at its steady pace fails on the test's timeout.
    */
-  const deliverFirstInput = (snap: Snap): Promise<unknown> =>
-    snap.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 20, y: 20 });
+  const STEADY_INPUT_MS = 200;
+  const deliverFirstInput = async (snap: Snap): Promise<void> => {
+    let steady = 0;
+    for (let i = 0; steady < 2; i++) {
+      const at = i % 2 === 0 ? 21 : 20;
+      const started = Date.now();
+      await snap.client.send('Runtime.evaluate', {
+        expression: "window.__hoverTestMove = new Promise((r) => addEventListener('mousemove', () => r(true), { once: true })); 0",
+      });
+      await snap.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at, y: at });
+      const seen = (await snap.client.send('Runtime.evaluate', {
+        expression: `Promise.race([window.__hoverTestMove, new Promise((r) => setTimeout(() => r(false), ${STEADY_INPUT_MS}))])`,
+        awaitPromise: true,
+        returnByValue: true,
+      })) as { result?: { value?: unknown } };
+      steady = seen.result?.value === true && Date.now() - started < STEADY_INPUT_MS ? steady + 1 : 0;
+    }
+    // Back to the probe's start point if the last steady move was elsewhere.
+    await snap.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 20, y: 20 });
+  };
 
   describe(`phase 1 against real Chrome (${mode.name})`, () => {
     it('marks only the nav item that has a submenu, on its link', async (ctx) => {
