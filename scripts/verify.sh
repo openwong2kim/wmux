@@ -71,6 +71,62 @@ if [ "$changed" -eq 0 ]; then
   exit 0
 fi
 
+# The terminal core the tests will load must exist and be built from this
+# checkout's Rust sources. A core built from older sources (say, another
+# checkout's) can deadlock a test worker in its PTY kill path, and vitest then
+# never exits. WMUX_TERMINAL_CORE_MODULE names the core; when it is unset, the
+# core `npm run build:terminal-core` built in this checkout is used, and
+# exported for the test stages below. The check compares mtimes: the core's
+# binary against the newest Rust input. A named core that is missing or stale,
+# or a stale one found here, stops the gate. No core at all only warns: just
+# the real-PTY suites need one, and they fail on their own without it.
+echo "verify: terminal core"
+terminal_core="$(node -e '
+const fs = require("fs");
+const path = require("path");
+// --force: the build skips itself when the inputs hash the same (scripts/lib/build-stamp.mjs),
+// which leaves the binary older than a source whose bytes did not change.
+const fix = "build it from this checkout: npm run build:terminal-core -- --force, then " +
+  "WMUX_TERMINAL_CORE_MODULE=\"$PWD/dist/wmux-native/index.cjs\" bash scripts/verify.sh";
+// `??`, as nativeCorePath reads them: an empty WMUX_TERMINAL_CORE_MODULE counts as unset.
+const named = process.env.WMUX_TERMINAL_CORE_MODULE ?? process.env.WMUX_RUST_SNAPSHOT_MODULE;
+const candidates = named ? [named]
+  : ["dist/wmux-native/index.cjs", "core/wmux-term/dist/native-core/index.cjs"].map((p) => path.resolve(p));
+const core = candidates.find((p) => fs.existsSync(p));
+if (!core) {
+  if (named) {
+    console.error(`verify: no terminal core at ${named}; ${fix}`);
+    process.exit(1);
+  }
+  console.error(`verify: warning: no terminal core at ${candidates.join(" or ")}; ${fix}`);
+  process.exit(0);
+}
+// The binary for this platform (wmux-term.<platform>-<arch>[-abi].node), not the wrapper:
+// a rewritten index.cjs says nothing about the binary it loads.
+const dir = path.dirname(core);
+const prefix = `wmux-term.${process.platform}-${process.arch}`;
+const binaries = fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith(".node")).map((f) => path.join(dir, f));
+if (binaries.length === 0) {
+  console.error(`verify: no ${prefix}*.node beside the terminal core ${core}; ${fix}`);
+  process.exit(1);
+}
+const built = Math.min(...binaries.map((f) => fs.statSync(f).mtimeMs));
+let newest = { file: "", mtimeMs: 0 };
+const visit = (p) => {
+  const stat = fs.statSync(p, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (stat.isDirectory()) { for (const e of fs.readdirSync(p)) visit(path.join(p, e)); return; }
+  if (stat.mtimeMs > newest.mtimeMs) newest = { file: p, mtimeMs: stat.mtimeMs };
+};
+for (const p of ["src", "Cargo.toml", "Cargo.lock", "build.rs"]) visit(path.join("core/wmux-term", p));
+if (built < newest.mtimeMs) {
+  console.error(`verify: the terminal core ${core} is older than ${newest.file}; ${fix}`);
+  process.exit(1);
+}
+process.stdout.write(core);
+')"
+if [ -n "$terminal_core" ]; then export WMUX_TERMINAL_CORE_MODULE="$terminal_core"; fi
+
 if [ "${#ts_files[@]}" -gt 0 ]; then
   echo "verify: eslint"
   npx eslint "${ts_files[@]}"
