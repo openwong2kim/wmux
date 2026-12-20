@@ -223,7 +223,7 @@ The surface a server registers is chosen once, by a launch argument in the host 
 |---|---|---|
 | `full` | *(none)* | Every tool. **The default every registration writes.** |
 | `core` | `--core` | `full` minus `browser_*` (and any `company_*`), for agents that never touch the browser. Saves roughly 27 KB of `tools/list` schema per session. An optimization, not a permission boundary — a core-mode agent has exactly the authority an ordinary one does. |
-| `commander` | `--commander` | The orchestrator role surface. Set by the deck brain adapters at spawn time, not by host-config registration. |
+| `commander` | `--commander` | The orchestrator role surface. Set by wmux for its own brain and bot processes; not for host-config registration. |
 
 `wmux mcp register --profile core` opts a host into the smaller surface; `--profile full` moves it back. Registration without `--profile` **preserves** whatever profile the entry already carries, so an automatic re-registration (app boot, bundle-path refresh after an upgrade) never undoes the choice.
 

@@ -100,7 +100,6 @@ import { registerInputRpc, makeRoleBindingResolver } from './pipe/handlers/input
 import { gatedSubmitSenders, gatedSubmitTaskContext } from './pipe/handlers/a2aOpenTasks';
 import { registerGitHandoffHandlers } from './ipc/handlers/gitHandoff.handler';
 import { registerHandOutHandlers } from './ipc/handlers/handOut.handler';
-import { registerApprovalsRpc } from './pipe/handlers/approvals.rpc';
 import { registerAgentReportRpc } from './pipe/handlers/agentReport.rpc';
 import { registerDeckRpc } from './pipe/handlers/deck.rpc';
 import { registerNotifyRpc } from './pipe/handlers/notify.rpc';
@@ -1414,7 +1413,6 @@ ipcMain.handle(IPC.DECK_FANOUT_CALLER_SESSION, (event, ptyId: unknown) =>
   isTrustedMainFrameSender(event, () => mainWindow) ? fanoutCallerSubmit.session(ptyId) : Promise.resolve(null));
 ipcMain.handle(IPC.DECK_FANOUT_CALLER_SUBMIT, (event, payload: unknown) =>
   isTrustedMainFrameSender(event, () => mainWindow) ? fanoutCallerSubmit.submit(payload) : Promise.resolve({ result: 'unavailable' as const, pasted: false }));
-registerApprovalsRpc(rpcRouter, () => daemonClient);
 registerAgentReportRpc(rpcRouter, { getDaemonClient: () => daemonClient });
 registerDeckRpc(rpcRouter, () => mainWindow);
 registerNotifyRpc(rpcRouter, () => mainWindow);

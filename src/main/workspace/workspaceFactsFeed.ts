@@ -307,7 +307,7 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
   };
 }
 
-// ── Process registration (main/index.ts), read by approval.press ─────────────
+// ── Process registration (main/index.ts) ─────────────────────────────────────
 
 let registered: WorkspaceFactsPublisher | null = null;
 
