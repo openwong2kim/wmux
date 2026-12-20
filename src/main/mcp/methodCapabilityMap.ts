@@ -328,9 +328,6 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   //     capability gate here would be redundant.
   'deck.resolvePaneRoute': { capability: null },
   'deck.resolveCommanderWorkspace': { capability: null },
-  // Final-response barrier for a direct human request. Own commander-token auth
-  // plus server-side worker/A2A checks make a separate capability redundant.
-  'deck.completeWork': { capability: null },
   // Orphan Deck state prune (`wmux deck state --prune --yes`). Runs inside the
   // app so its writes share the stores' in-process locks and caches; it
   // deletes state, so it carries the same internal gate as workspace.close.
@@ -774,11 +771,6 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'task.git.status':  { capability: 'task.read',  riskClass: 'a2a' },
   'task.git.log':     { capability: 'task.read',  riskClass: 'a2a' },
   'task.gh.prView':   { capability: 'task.read',  riskClass: 'a2a' },
-
-  // Answering a worker's approval prompt. `task.write` because what it acts on
-  // is a delegated task pane, and the daemon's press scope refuses anything
-  // else; the bytes written are the approval record's own, never the caller's.
-  'approval.press':   { capability: 'task.write', riskClass: 'a2a' },
 
   // --- Scheduled runs (pipe/handlers/automation.rpc.ts) ---
   // propose stores a DISABLED, approval-mode draft and queues it for the

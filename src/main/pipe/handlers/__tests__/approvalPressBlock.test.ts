@@ -12,12 +12,11 @@ import { RpcRouter } from '../../RpcRouter';
 import { sendToRenderer } from '../_bridge';
 import { registerInputRpc } from '../input.rpc';
 import type { GatedSubmitResult } from '../../../../shared/ptyMessageDelivery';
-import { registerApprovalsRpc, PRESS_POLICY_REFUSALS, type AnswerPolicy } from '../approvals.rpc';
+import type { AnswerPolicy } from '../approvals.rpc';
 import { mintCommanderToken, revokeCommanderToken } from '../../../deck/commanderTrust';
 import { deliberateSleep } from '../../../../test-utils/waitFor';
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
-import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import type { FolderTrustState } from '../../../../daemon/folderTrustState';
 import { FOLDER_TRUST_DELIVERY_BUDGET_MS } from '../../../../shared/folderTrustWording';
 
@@ -35,14 +34,6 @@ interface Wiring {
   /** Main's gated paste + submit for non-operator deliveries. */
   gatedSubmit: (ptyId: string, text: string, agent?: string | null) => Promise<GatedSubmitResult>;
 }
-
-/** ws-task is a task workspace ws-brain delegated, so its presses are its own. */
-const LEDGER = {
-  list: (filter: { taskWorkspaceId?: string } = {}) =>
-    filter.taskWorkspaceId === undefined || filter.taskWorkspaceId === 'ws-task'
-      ? [{ taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-brain' }]
-      : [],
-} as unknown as TaskLedger;
 
 /**
  * The live facts the raw-input guard reads: the pane's workspace policy and
@@ -150,17 +141,8 @@ function wire(options: {
       now: () => live.clock,
     },
   );
-  registerApprovalsRpc(router, () => dc as never, {
-    getLedger: () => LEDGER,
-    modeOf: OWNER_DANGER,
-    factsSettled: () => true,
-  });
   return { router, token: mintCommanderToken('ws-brain'), writes, gatedSubmit: input.gatedSubmit };
 }
-
-/** The owner live in danger: these tests pin the daemon's refusals, which
- *  main's own pre-checks would otherwise shadow. */
-const OWNER_DANGER = (): 'danger' => 'danger';
 
 /** The pane the brain owns: a record in a task workspace it delegated. */
 const OWNED = { id: 'ap-1', sessionId: 'pty-w', workspaceId: 'ws-task' };
@@ -270,8 +252,8 @@ describe('terminal_send at a pane holding an approval', () => {
   });
 
   // Fan-out T5: a pane agent can now type at the task panes it owns, and its
-  // "1" misfires exactly as a brain's does. It cannot press (approval_press is
-  // commander-only), so the refusal says the human answers instead.
+  // "1" misfires exactly as a brain's does, so the refusal says the human
+  // answers instead.
   it('refuses a pane agent too, and says who can answer', async () => {
     w = wire({ pending: [OWNED] });
 
@@ -304,47 +286,6 @@ describe('terminal_send at a pane holding an approval', () => {
 });
 
 describe('a press the operator\'s POLICY refused', () => {
-  it.each(['autonomy-off', 'press-capability-off'])(
-    'on %s: tells the caller to hand it to its user, offers no typed path, and unlocks nothing',
-    async (pressRefusal) => {
-      w = wire({
-        pending: [{ ...OWNED, toolName: 'Bash' }],
-        // The shape the daemon really answers with: one bucketed wire reason
-        // plus the concrete condition.
-        reply: { ok: false, reason: 'out-of-scope', pressRefusal },
-      });
-
-      const press = (await asBrain('approval.press', { ptyId: 'pty-w', decision: 'approve' })) as {
-        ok: boolean;
-        result?: { reason: string; note?: string; escalate?: string; typedFallback?: string };
-      };
-      expect(press.ok).toBe(true);
-      expect(press.result?.reason).toBe(pressRefusal);
-      expect(press.result).not.toHaveProperty('escalate');
-      expect(press.result?.note).toContain('tell your user');
-      expect(press.result?.note).not.toContain('deck_ask_decision');
-      expect(press.result?.typedFallback).toBeUndefined();
-      expect(PRESS_POLICY_REFUSALS.has(pressRefusal)).toBe(true);
-      expect((await asBrain('input.send', { ptyId: 'pty-w', text: '1', submit: true })).ok).toBe(false);
-      expect(w.writes).toHaveLength(0);
-    },
-  );
-
-  it.each(['prompt-gone', 'not-a-task-workspace', 'workspace-unknown', 'scope-unavailable', 'detector-only'])(
-    'on %s: no escalate marker, no typed path, block stays',
-    async (pressRefusal) => {
-      w = wire({ pending: [OWNED], reply: { ok: false, reason: 'out-of-scope', pressRefusal } });
-
-      const press = (await asBrain('approval.press', { ptyId: 'pty-w', decision: 'approve' })) as {
-        result?: { reason: string; escalate?: string; typedFallback?: string };
-      };
-      expect(press.result?.reason).toBe(pressRefusal);
-      expect(press.result?.escalate).toBeUndefined();
-      expect(press.result?.typedFallback).toBeUndefined();
-      expect((await asBrain('input.send', { ptyId: 'pty-w', text: '1' })).ok).toBe(false);
-    },
-  );
-
   it('the block message tells the caller to hand it to its user, not to type again', async () => {
     w = wire({ pending: [OWNED] });
     const res = await asBrain('input.send', { ptyId: 'pty-w', text: '1' });
@@ -399,34 +340,13 @@ describe('no record, an approval dialog on screen', () => {
     expect(res.ok).toBe(true);
   });
 
-  it('a refused press unlocks nothing: the dialog still refuses raw keys after it', async () => {
-    live.screen = DIALOG_SCREEN;
-    w = wire({
-      pending: [{ ...OWNED, kind: 'awaiting_permission', toolName: 'Bash' }],
-      reply: { ok: false, reason: 'out-of-scope', pressRefusal: 'autonomy-off' },
-    });
-    await asBrain('approval.press', { ptyId: 'pty-w', decision: 'approve' });
-    // The gate defers: its record expires. Nothing the refusal did opens typing.
-    w = wire({ pending: [] });
-    expect((await asBrain('input.sendKey', { ptyId: 'pty-w', key: 'enter' })).ok).toBe(false);
-  });
-
-  it('a press that returns ok (defer included) unlocks nothing either', async () => {
-    live.screen = DIALOG_SCREEN;
-    w = wire({ pending: [OWNED], reply: { ok: true, durable: true } });
-    await asBrain('approval.press', { ptyId: 'pty-w', decision: 'approve' });
-    w = wire({ pending: [] });
-    expect((await asBrain('input.send', { ptyId: 'pty-w', text: '1' })).ok).toBe(false);
-  });
-
   it('when policy allows answering, the record-only behaviour is unchanged', async () => {
     live.policy = { allowed: true };
     live.screen = DIALOG_SCREEN;
     expect((await asBrain('input.send', { ptyId: 'pty-w', text: 'go on' })).ok).toBe(true);
-    // …and a pending record still refuses raw keys; approval_press is the path.
+    // …and a pending record still refuses raw keys.
     w = wire({ pending: [OWNED] });
     expect((await asBrain('input.sendKey', { ptyId: 'pty-w', key: 'enter' })).ok).toBe(false);
-    expect((await asBrain('approval.press', { ptyId: 'pty-w', decision: 'approve' })).ok).toBe(true);
   });
 
   it('a plain question with no dialog on screen is answered with terminal_send', async () => {
@@ -441,9 +361,8 @@ describe('no record, an approval dialog on screen', () => {
   });
 });
 
-// Finding 2 of the #1541 review: an AskUserQuestion is answered with
-// approval_press + choiceKey (an automated press, so autonomy governs it), not
-// by typing — the record blocks raw input exactly like a permission gate.
+// Finding 2 of the #1541 review: an AskUserQuestion is not answered by
+// typing — the record blocks raw input exactly like a permission gate.
 describe('an ordinary AskUserQuestion (awaiting_input record)', () => {
   const QUESTION = { ...OWNED, kind: 'awaiting_input', question: 'Which test runner?' };
 
@@ -453,49 +372,10 @@ describe('an ordinary AskUserQuestion (awaiting_input record)', () => {
     expect((await asBrain('input.sendKey', { ptyId: 'pty-w', key: 'enter' })).ok).toBe(false);
     expect(w.writes).toHaveLength(0);
   });
-
-  it('is answered through approval_press with the chosen option', async () => {
-    const seen: Array<Record<string, unknown>> = [];
-    w = wire({ pending: [QUESTION] });
-    const dc = {
-      isConnected: true,
-      rpc: async (method: string, params: Record<string, unknown>) => {
-        if (method === 'daemon.approvals.list') return { pending: [QUESTION] };
-        seen.push(params);
-        return { ok: true, durable: true };
-      },
-    };
-    const router = new RpcRouter();
-    registerApprovalsRpc(router, () => dc as never, { getLedger: () => LEDGER, modeOf: OWNER_DANGER, factsSettled: () => true });
-    const res = (await router.dispatch({
-      id: '1',
-      method: 'approval.press',
-      params: { ptyId: 'pty-w', decision: 'approve', choiceKey: '2' },
-      commanderToken: w.token,
-    } as never)) as Answer;
-    expect(res.ok).toBe(true);
-    expect(seen).toEqual([
-      expect.objectContaining({ id: 'ap-1', decision: 'approve', choiceKey: '2', resolver: 'automated' }),
-    ]);
-  });
 });
 
 describe('a terminal_prompt record (the agent\'s own dialog)', () => {
   const PROMPT = { ...OWNED, kind: 'terminal_prompt', toolName: 'Bash' };
-
-  it('approval_press is refused and does NOT lift the terminal_send block', async () => {
-    w = wire({ pending: [PROMPT], reply: { ok: false, reason: 'answer-in-terminal' } });
-
-    const press = (await asBrain('approval.press', { ptyId: 'pty-w', decision: 'approve' })) as {
-      result?: { reason: string; note?: string; typedFallback?: string };
-    };
-    expect(press.result?.reason).toBe('answer-in-terminal');
-    expect(press.result?.note).toContain('human');
-    expect(press.result?.typedFallback).toBeUndefined();
-    expect(PRESS_POLICY_REFUSALS.has('answer-in-terminal')).toBe(false);
-    expect((await asBrain('input.send', { ptyId: 'pty-w', text: '1' })).ok).toBe(false);
-    expect(w.writes).toHaveLength(0);
-  });
 
   it('the block says a human answers it in the pane, not "use approval_press"', async () => {
     w = wire({ pending: [PROMPT] });

@@ -544,7 +544,6 @@ export type RpcMethod =
   | 'computer.act'
   | 'deck.resolvePaneRoute'
   | 'deck.resolveCommanderWorkspace'
-  | 'deck.completeWork'
   | 'deck.state.prune'
   | 'browser.tabs'
   | 'browser.open'
@@ -904,10 +903,6 @@ export type RpcMethod =
   | 'task.git.status'
   | 'task.git.log'
   | 'task.gh.prView'
-  // Approval press (pipe/handlers/approvals.rpc.ts) — the brain answers a
-  // worker's prompt through the approval registry instead of typing a digit.
-  // Authorization is the daemon's press scope (decideApprovalPress).
-  | 'approval.press'
   // Scheduled runs on the pipe (pipe/handlers/automation.rpc.ts). An agent may
   // only DRAFT a schedule (stored disabled, approval mode, surfaced to the
   // human) and read a redacted list / run states; every other automation.*
@@ -972,7 +967,6 @@ export const ALL_RPC_METHODS = [
   'computer.act',
   'deck.resolvePaneRoute',
   'deck.resolveCommanderWorkspace',
-  'deck.completeWork',
   'deck.state.prune',
   'browser.tabs',
   'browser.open',
@@ -1261,7 +1255,6 @@ export const ALL_RPC_METHODS = [
   'task.git.status',
   'task.git.log',
   'task.gh.prView',
-  'approval.press',
   'automation.propose',
   'automation.list',
   'automation.runs',

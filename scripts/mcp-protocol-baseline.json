@@ -165,7 +165,7 @@
     },
     "commander": {
       "maxListBytes": 60000,
-      "wireResultSha256": "37ef08c468c5a8c4c9916bb29bd5e2d58df13a7adb7c76f837de93ed636b0db6",
+      "wireResultSha256": "5fecbebfb5c24689353523e517514beb3972028226fa1e90d5d44a38b8ef1e0b",
       "instructionSha256": "a6ca1e79b13dc33fb5d4ce6478ed5019a111254511cb3fe38c43ad7c4f9715f2",
       "toolNames": [
         "terminal_read",
@@ -213,8 +213,7 @@
         "task_pr",
         "git_status",
         "git_log",
-        "gh_pr_view",
-        "approval_press"
+        "gh_pr_view"
       ]
     }
   },

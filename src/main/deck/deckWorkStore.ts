@@ -421,31 +421,6 @@ export function recordDeckWorkA2aTask(
   return next;
 }
 
-export function completeActiveDeckWork(
-  workspaceId: string,
-  expected: ActiveDeckWork,
-  dir?: string,
-): ActiveDeckWork | null {
-  if (!WORKSPACE_ID_RE.test(workspaceId)) return null;
-  const file = loadFile(dir);
-  const current = file.active[workspaceId];
-  // Compare the full mutable revision, not only the stable id. A human follow-up
-  // keeps the same work id, and an A2A transition can arrive while completeWork
-  // is awaiting its canonical query; either change must make that older verdict
-  // retry instead of deleting newer ownership.
-  if (
-    !current ||
-    current.id !== expected.id ||
-    current.updatedAt !== expected.updatedAt ||
-    current.objective !== expected.objective ||
-    JSON.stringify(current.followUps) !== JSON.stringify(expected.followUps) ||
-    JSON.stringify(current.a2aTasks) !== JSON.stringify(expected.a2aTasks)
-  ) return null;
-  delete file.active[workspaceId];
-  saveFile(file, dir);
-  return current;
-}
-
 /** Drop the record unconditionally — the "New session" escape hatch.
  *
  * It NEVER refuses, unlike `deck_complete_work` (which rejects on

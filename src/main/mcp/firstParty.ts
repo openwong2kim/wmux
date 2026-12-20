@@ -206,8 +206,6 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   // commander-brain self-identity (token→home workspace) for A2A sender
   // resolution — same per-spawn-token auth, fails closed without a live token.
   'deck.resolveCommanderWorkspace',
-  // commander-only final-response barrier for the currently active human work.
-  'deck.completeWork',
   // events
   'events.poll',
   // browser (Playwright + packaged CDP/RPC fallbacks)
@@ -417,8 +415,6 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'task.git.status',
   'task.git.log',
   'task.gh.prView',
-  // Approval press — the commander-only approval_press tool.
-  'approval.press',
   // Scheduled runs — automation_propose (disabled draft only) and the
   // redacted automation_list / automation_runs reads.
   'automation.propose',

@@ -15,7 +15,6 @@ import path from 'node:path';
 import {
   beginOrContinueDeckWork,
   recordDeckWorkA2aTask,
-  completeActiveDeckWork,
   clearActiveDeckWork,
   loadActiveDeckWork,
   loadActiveDeckWorks,
@@ -148,53 +147,6 @@ describe('deckWorkStore — ownership lifecycle', () => {
 });
 
 describe('deckWorkStore — completion', () => {
-  it('completes with a matching revision and removes the record', () => {
-    const work = beginOrContinueDeckWork('ws-1', 'objective', dir)!.work;
-    expect(completeActiveDeckWork('ws-1', work, dir)).toMatchObject({ id: work.id });
-    expect(loadActiveDeckWork('ws-1', dir)).toBeNull();
-  });
-
-  it('REFUSES to close a newer request with an older verdict (compare-and-delete)', () => {
-    // The commander's completion check is async; a human prompt can land while
-    // it is in flight. Closing on the stale record would silently drop the new work.
-    const first = beginOrContinueDeckWork('ws-1', 'objective', dir)!.work;
-    completeActiveDeckWork('ws-1', first, dir);
-    const second = beginOrContinueDeckWork('ws-1', 'brand new request', dir)!.work;
-    expect(second.id).not.toBe(first.id);
-
-    expect(completeActiveDeckWork('ws-1', first, dir)).toBeNull();
-    expect(loadActiveDeckWork('ws-1', dir)!.id).toBe(second.id);
-  });
-
-  it('REFUSES when a human FOLLOW-UP landed mid-check (same id, new revision)', () => {
-    // The id alone is not enough: a follow-up keeps the work id, so an id-only
-    // comparison would delete ownership of instructions the brain never saw.
-    const before = beginOrContinueDeckWork('ws-1', 'objective', dir, 1_000)!.work;
-    beginOrContinueDeckWork('ws-1', 'also do this', dir, 2_000);
-
-    expect(completeActiveDeckWork('ws-1', before, dir)).toBeNull();
-    const surviving = loadActiveDeckWork('ws-1', dir)!;
-    expect(surviving.id).toBe(before.id);
-    expect(surviving.followUps).toEqual(['also do this']);
-  });
-
-  it('REFUSES when an A2A transition landed mid-check (same id, new tasks)', () => {
-    const before = beginOrContinueDeckWork('ws-1', 'objective', dir, 1_000)!.work;
-    recordDeckWorkA2aTask(
-      'ws-1',
-      { taskId: 'task-late', to: 'ws-worker', state: 'working', ts: 3_000 },
-      dir,
-    );
-    expect(completeActiveDeckWork('ws-1', before, dir)).toBeNull();
-    expect(loadActiveDeckWork('ws-1', dir)!.a2aTasks['task-late']).toBeDefined();
-  });
-
-  it('completing an absent record is a null no-op', () => {
-    const ghost = beginOrContinueDeckWork('ws-1', 'objective', dir)!.work;
-    clearActiveDeckWork('ws-1', dir);
-    expect(completeActiveDeckWork('ws-1', ghost, dir)).toBeNull();
-  });
-
   it('clearActiveDeckWork drops the record unconditionally (conversation clear)', () => {
     beginOrContinueDeckWork('ws-1', 'objective', dir);
     clearActiveDeckWork('ws-1', dir);
