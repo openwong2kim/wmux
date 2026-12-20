@@ -74,19 +74,22 @@ fi
 # The terminal core the tests will load must exist and be built from this
 # checkout's Rust sources. A core built from older sources (say, another
 # checkout's) can deadlock a test worker in its PTY kill path, and vitest then
-# never exits. Without WMUX_TERMINAL_CORE_MODULE, tests look where
-# nativeCoreCandidates (src/shared/nativeTerminalCore.ts) does from src/shared.
-# The check compares mtimes: the core's binary against the newest Rust input.
+# never exits. WMUX_TERMINAL_CORE_MODULE names the core; when it is unset, the
+# core `npm run build:terminal-core` built in this checkout is used, and
+# exported for the test stages below. The check compares mtimes: the core's
+# binary against the newest Rust input.
 echo "verify: terminal core"
-node -e '
+WMUX_TERMINAL_CORE_MODULE="$(node -e '
 const fs = require("fs");
 const path = require("path");
 // --force: the build skips itself when the inputs hash the same (scripts/lib/build-stamp.mjs),
 // which leaves the binary older than a source whose bytes did not change.
 const fix = "build it from this checkout: npm run build:terminal-core -- --force, then " +
   "WMUX_TERMINAL_CORE_MODULE=\"$PWD/dist/wmux-native/index.cjs\" bash scripts/verify.sh";
-const named = process.env.WMUX_TERMINAL_CORE_MODULE || process.env.WMUX_RUST_SNAPSHOT_MODULE;
-const candidates = named ? [named] : ["src/wmux-native/index.cjs", "src/shared/wmux-native/index.cjs"];
+// `??`, as nativeCorePath reads them: an empty WMUX_TERMINAL_CORE_MODULE counts as unset.
+const named = process.env.WMUX_TERMINAL_CORE_MODULE ?? process.env.WMUX_RUST_SNAPSHOT_MODULE;
+const candidates = named ? [named]
+  : ["dist/wmux-native/index.cjs", "core/wmux-term/dist/native-core/index.cjs"].map((p) => path.resolve(p));
 const core = candidates.find((p) => fs.existsSync(p));
 if (!core) {
   console.error(`verify: no terminal core at ${candidates.join(" or ")}; ${fix}`);
@@ -107,7 +110,9 @@ if (built < newest.mtimeMs) {
   console.error(`verify: the terminal core ${core} is older than ${newest.file}; ${fix}`);
   process.exit(1);
 }
-'
+process.stdout.write(core);
+')"
+export WMUX_TERMINAL_CORE_MODULE
 
 if [ "${#ts_files[@]}" -gt 0 ]; then
   echo "verify: eslint"
