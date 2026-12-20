@@ -1179,7 +1179,10 @@ describe('ChatV2View', () => {
     await flush();
     const request = (n: number) => [
       { type: 'tool.started', callId: `t${n}`, title: 'ls', kind: 'execute', status: 'pending', preview: { kind: 'shell', command: 'ls' } },
-      { type: 'approval.requested', requestId: `r${n}`, title: 'ls', callId: `t${n}` },
+      // Ids no other test shows: Cards keeps a module-wide first-seen time per
+      // request id, so an `r1` another test showed at a later clock would keep
+      // this card disarmed.
+      { type: 'approval.requested', requestId: `two-cards-r${n}`, title: 'ls', callId: `t${n}` },
     ] as const;
     await act(async () => { mock.emit('daemon-two-cards', [{ type: 'user.message', text: 'go', clientMessageId: 'c-00000001' }, ...request(1)]); });
     await act(async () => { vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS); });
@@ -1196,8 +1199,8 @@ describe('ChatV2View', () => {
     await act(async () => { composer!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })); });
     await flush();
     expect(mock.calls.filter((call) => call.method === 'answer').map((call) => call.params)).toEqual([
-      expect.objectContaining({ requestId: 'r1', decision: 'allow' }),
-      expect.objectContaining({ requestId: 'r2', decision: 'allow' }),
+      expect.objectContaining({ requestId: 'two-cards-r1', decision: 'allow' }),
+      expect.objectContaining({ requestId: 'two-cards-r2', decision: 'allow' }),
     ]);
     expect(document.activeElement).toBe(composer);
   });
