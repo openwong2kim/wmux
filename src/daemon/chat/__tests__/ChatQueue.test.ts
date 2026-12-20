@@ -13,7 +13,8 @@ const tmp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-queu
 const id = () => `${Date.now()}-${randomUUID()}`;
 /** The store's default write is durable: fsync, then two renames, each of
  *  which waits out antivirus holds on Windows. Tests about the queue's logic
- *  write plainly; the restart test below keeps the default and reads the file. */
+ *  write plainly; the restart test keeps the default for its reload's rewrite,
+ *  and the rollback test for every write. */
 const plainWrite = (file: string, data: unknown) => fs.writeFileSync(file, JSON.stringify(data));
 
 describe('ChatQueueStore', () => {
@@ -36,7 +37,8 @@ describe('ChatQueueStore', () => {
 
   it('never writes the prompt text, and a restart cancels queued and marks delivering uncertain', () => {
     const dir = tmp();
-    const store = new ChatQueueStore(dir);
+    // Six durable writes (five here, one on reload) outran 5 s on the loaded Windows shard.
+    const store = new ChatQueueStore(dir, { write: plainWrite });
     const [queued, delivering, delivered] = [id(), id(), id()];
     store.insert('device:a', 'pane', queued);
     store.insert('device:a', 'pane', delivering);

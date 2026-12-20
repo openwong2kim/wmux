@@ -112,10 +112,10 @@ const STUCK_IN_JS = `
 describe('hang watchdog', () => {
   it('a main thread stuck in JavaScript leaves its frames, and keeps running after the dump', async () => {
     const turnsFile = path.join(root, 'turns.txt');
-    const run = await runChild(STUCK_IN_JS + afterStart(`outerCaller('ARG-SECRET')`), {}, { TURNS_FILE: turnsFile });
+    const run = await runChild(EARLIER_STALL + STUCK_IN_JS + afterStart(`outerCaller('ARG-SECRET')`), KEEP_ALL, { TURNS_FILE: turnsFile });
     expect(run.code).toBe(0);
-    expect(run.dumps).toHaveLength(1);
-    const dump = run.dumps[0];
+    const dump = run.dumps.find((d) => d.includes('stuckInALoop'));
+    expect(dump, told(run)).toBeDefined();
     expect(dump).toContain('state: JavaScript');
     expect(dump).toContain('version: 9.9.9');
     expect(dump).toMatch(/^ {2}stuckInALoop \S+:\d+:\d+$/m);
