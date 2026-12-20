@@ -77,9 +77,11 @@ fi
 # never exits. WMUX_TERMINAL_CORE_MODULE names the core; when it is unset, the
 # core `npm run build:terminal-core` built in this checkout is used, and
 # exported for the test stages below. The check compares mtimes: the core's
-# binary against the newest Rust input.
+# binary against the newest Rust input. A named core that is missing or stale,
+# or a stale one found here, stops the gate. No core at all only warns: just
+# the real-PTY suites need one, and they fail on their own without it.
 echo "verify: terminal core"
-WMUX_TERMINAL_CORE_MODULE="$(node -e '
+terminal_core="$(node -e '
 const fs = require("fs");
 const path = require("path");
 // --force: the build skips itself when the inputs hash the same (scripts/lib/build-stamp.mjs),
@@ -92,8 +94,12 @@ const candidates = named ? [named]
   : ["dist/wmux-native/index.cjs", "core/wmux-term/dist/native-core/index.cjs"].map((p) => path.resolve(p));
 const core = candidates.find((p) => fs.existsSync(p));
 if (!core) {
-  console.error(`verify: no terminal core at ${candidates.join(" or ")}; ${fix}`);
-  process.exit(1);
+  if (named) {
+    console.error(`verify: no terminal core at ${named}; ${fix}`);
+    process.exit(1);
+  }
+  console.error(`verify: warning: no terminal core at ${candidates.join(" or ")}; ${fix}`);
+  process.exit(0);
 }
 // The binary for this platform (wmux-term.<platform>-<arch>[-abi].node), not the wrapper:
 // a rewritten index.cjs says nothing about the binary it loads.
@@ -119,7 +125,7 @@ if (built < newest.mtimeMs) {
 }
 process.stdout.write(core);
 ')"
-export WMUX_TERMINAL_CORE_MODULE
+if [ -n "$terminal_core" ]; then export WMUX_TERMINAL_CORE_MODULE="$terminal_core"; fi
 
 if [ "${#ts_files[@]}" -gt 0 ]; then
   echo "verify: eslint"
