@@ -71,6 +71,44 @@ if [ "$changed" -eq 0 ]; then
   exit 0
 fi
 
+# The terminal core the tests will load must exist and be built from this
+# checkout's Rust sources. A core built from older sources (say, another
+# checkout's) can deadlock a test worker in its PTY kill path, and vitest then
+# never exits. Without WMUX_TERMINAL_CORE_MODULE, tests look where
+# nativeCoreCandidates (src/shared/nativeTerminalCore.ts) does from src/shared.
+# The check compares mtimes: the core's binary against the newest Rust input.
+echo "verify: terminal core"
+node -e '
+const fs = require("fs");
+const path = require("path");
+// --force: the build skips itself when the inputs hash the same (scripts/lib/build-stamp.mjs),
+// which leaves the binary older than a source whose bytes did not change.
+const fix = "build it from this checkout: npm run build:terminal-core -- --force, then " +
+  "WMUX_TERMINAL_CORE_MODULE=\"$PWD/dist/wmux-native/index.cjs\" bash scripts/verify.sh";
+const named = process.env.WMUX_TERMINAL_CORE_MODULE || process.env.WMUX_RUST_SNAPSHOT_MODULE;
+const candidates = named ? [named] : ["src/wmux-native/index.cjs", "src/shared/wmux-native/index.cjs"];
+const core = candidates.find((p) => fs.existsSync(p));
+if (!core) {
+  console.error(`verify: no terminal core at ${candidates.join(" or ")}; ${fix}`);
+  process.exit(1);
+}
+const dir = path.dirname(core);
+const binaries = fs.readdirSync(dir).filter((f) => f.endsWith(".node")).map((f) => path.join(dir, f));
+const built = Math.max(...[core, ...binaries].map((f) => fs.statSync(f).mtimeMs));
+let newest = { file: "", mtimeMs: 0 };
+const visit = (p) => {
+  const stat = fs.statSync(p, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (stat.isDirectory()) { for (const e of fs.readdirSync(p)) visit(path.join(p, e)); return; }
+  if (stat.mtimeMs > newest.mtimeMs) newest = { file: p, mtimeMs: stat.mtimeMs };
+};
+for (const p of ["src", "Cargo.toml", "Cargo.lock", "build.rs"]) visit(path.join("core/wmux-term", p));
+if (built < newest.mtimeMs) {
+  console.error(`verify: the terminal core ${core} is older than ${newest.file}; ${fix}`);
+  process.exit(1);
+}
+'
+
 if [ "${#ts_files[@]}" -gt 0 ]; then
   echo "verify: eslint"
   npx eslint "${ts_files[@]}"
