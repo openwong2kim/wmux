@@ -190,13 +190,6 @@ export interface WorkspaceFactsPublisher {
   schedule: () => void;
   /** Publish now if the HQ lane policy differs from the one last sent. */
   publishIfLaneChanged: () => void;
-  /**
-   * True only when every requested publish has been ACKNOWLEDGED by the daemon:
-   * nothing debounced, nothing in flight, the last push did not fail. An
-   * automated approve waits for this — a fact main has changed but the daemon
-   * has not received is a fact the daemon would judge by its old value.
-   */
-  settled: () => boolean;
   /** The seq of the last acknowledged table (0 = none). */
   ackedSeq: () => number;
   /** The lane generation the daemon holds (last acknowledged). */
@@ -207,8 +200,7 @@ export interface WorkspaceFactsPublisher {
 
 /**
  * Build and send, stamping the next sequence number. Never throws — the
- * daemon keeps its previous table, and `settled()` stays false until a later
- * push lands, so automated approves wait rather than trust the old table.
+ * daemon keeps its previous table until a later push lands.
  *
  * The counter is per PROCESS and starts at 1. A daemon that outlives main
  * clears its table when main's pipe client disconnects, so a fresh main
@@ -223,9 +215,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
   // `seq` makes that survivable; not opening it is better.
   let inFlight: Promise<void> | null = null;
   let again = false;
-  // Requested vs acknowledged: `settled()` is their equality.
-  let wanted = 0;
-  let acked = 0;
   let ackedSeqValue = 0;
   // Lane policy: what was last sent, and the generation counter.
   let laneKey: string | null = null;
@@ -240,7 +229,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
   const send = async (): Promise<void> => {
     seq += 1;
     const mySeq = seq;
-    const myWant = wanted;
     const lane = currentLane();
     if (lane.key !== laneKey) {
       laneKey = lane.key;
@@ -249,7 +237,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
     const myGen = laneGeneration;
     try {
       await ports.push(buildWorkspaceFacts(ports), mySeq, { open: lane.open, generation: myGen });
-      acked = Math.max(acked, myWant);
       ackedSeqValue = mySeq;
       ackedLaneGen = myGen;
     } catch (err) {
@@ -277,7 +264,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
 
   return {
     publishNow: () => {
-      wanted += 1;
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -285,7 +271,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
       return pump();
     },
     schedule: () => {
-      wanted += 1;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
@@ -294,10 +279,8 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
     },
     publishIfLaneChanged: () => {
       if (currentLane().key === laneKey) return;
-      wanted += 1;
       void pump();
     },
-    settled: () => timer === null && inFlight === null && acked === wanted,
     ackedSeq: () => ackedSeqValue,
     ackedLaneGeneration: () => ackedLaneGen,
     dispose: () => {
@@ -305,18 +288,4 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
       timer = null;
     },
   };
-}
-
-// ── Process registration (main/index.ts) ─────────────────────────────────────
-
-let registered: WorkspaceFactsPublisher | null = null;
-
-export function registerWorkspaceFactsPublisher(p: WorkspaceFactsPublisher | null): void {
-  registered = p;
-}
-
-/** Whether the daemon holds main's current facts. False before main wires a
- *  publisher: an unknown is never permission. */
-export function workspaceFactsSettled(): boolean {
-  return registered?.settled() ?? false;
 }

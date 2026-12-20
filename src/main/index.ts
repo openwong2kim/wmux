@@ -202,7 +202,7 @@ import { TaskAdoptService } from './worktask/TaskAdoptService';
 import { TaskGateRunner, setSharedTaskGateRunner } from './worktask/TaskGateRunner';
 import { createHostedLedgerPort } from './worktask/ledgerPort';
 import { getProjectConfigStore } from './project/ProjectConfigStore';
-import { createWorkspaceFactsPublisher, invalidateAutonomyCache, registerWorkspaceFactsPublisher } from './workspace/workspaceFactsFeed';
+import { createWorkspaceFactsPublisher, invalidateAutonomyCache } from './workspace/workspaceFactsFeed';
 import { reconcileOwnerDowngrades } from './worktask/taskAutonomy';
 import { paneOwnCwdOf } from './workspace/paneCwd';
 import { getTaskLedger } from './deck/taskLedgerHost';
@@ -1818,7 +1818,6 @@ const workspaceFactsPublisher = createWorkspaceFactsPublisher({
     return result;
   },
 });
-registerWorkspaceFactsPublisher(workspaceFactsPublisher);
 // A bot's approval requests waiting on the owner, pushed to the phone by the
 // daemon (phone/BotApprovalPushFeed.ts). The whole table on every change, and
 // again on each daemon connect.
