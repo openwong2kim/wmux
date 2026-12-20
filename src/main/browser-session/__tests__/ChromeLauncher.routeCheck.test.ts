@@ -20,7 +20,8 @@ const later = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeou
  * the proxy `probeMs` after the navigation starts (never, for Infinity). The
  * proxy answers 204, which Chrome reports as an aborted navigation. With
  * `elsewhereMs`, something other than the proxy answers the probe then. With
- * `attach: 'never'`, Chrome answers nothing on the probe tab at all. Every
+ * `attach: 'never'`, Chrome answers nothing on the probe tab at all, nor
+ * the closing of it. Every
  * command fails after the connection's own timeout, as on a real connection.
  */
 function rig(tabMs: number, probeMs: number, elsewhereMs?: number, opts: { attach?: 'never' } = {}) {
@@ -30,6 +31,7 @@ function rig(tabMs: number, probeMs: number, elsewhereMs?: number, opts: { attac
   const answer = (method: string): Promise<unknown> => {
       if (method === 'Target.createTarget') return later(tabMs, { targetId: 'PROBE' });
       if (method === 'Target.attachToTarget') return opts.attach === 'never' ? never : Promise.resolve({ sessionId: 'S' });
+      if (method === 'Target.closeTarget' && opts.attach === 'never') return never;
       if (method === 'Page.navigate') {
         if (elsewhereMs !== undefined) return later(elsewhereMs, { frameId: 'F' });
         hitAt = Date.now() + probeMs;
@@ -123,7 +125,9 @@ describe('verifyProxyRoute: the probe tab and the probe', () => {
     const done = outcome(verify(Date.now() + 30_000), 0).then((r) => { result = r; });
     await vi.advanceTimersByTimeAsync(39_999);
     expect(result).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(2);
+    // The tab's close is not answered either: it waits its own second, not
+    // the connection's whole command timeout.
+    await vi.advanceTimersByTimeAsync(1_002);
     await done;
     expect(result).toBe('route-check: proxy route not proven (no-answer)');
   });

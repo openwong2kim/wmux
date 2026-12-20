@@ -65,7 +65,7 @@ const READY_TIMEOUT_MS = 10_000;
  */
 const READY_STARTING_MS = CHROME_START_CEILING_MS;
 const READY_POLL_MS = 250;
-/** How far past the route check's deadline its connection's commands time out (verifyProxyRoute). */
+/** How far past the route check's deadline its connection's commands time out, and how long its cleanup waits to close the probe tab (verifyProxyRoute). */
 const PROBE_CONNECTION_SLACK_MS = 1_000;
 /** Chrome's stderr kept for a failed start's message (characters, the newest). */
 const STARTUP_STDERR_TAIL = 4096;
@@ -2705,7 +2705,19 @@ export class ChromeLauncher implements ChromeBackendClient {
       clearTimeout(tabTimer);
       for (const off of unsubscribe) off();
       probe.dispose();
-      if (targetId) await socket.send('Target.closeTarget', { targetId }).catch(() => undefined);
+      if (targetId) {
+        // Its own short bound: a Chrome that answered nothing would otherwise
+        // hold the refusal for the connection's whole command timeout.
+        let closeTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          socket.send('Target.closeTarget', { targetId }).catch(() => undefined),
+          new Promise<void>((resolve) => {
+            closeTimer = setTimeout(resolve, PROBE_CONNECTION_SLACK_MS);
+            (closeTimer as { unref?: () => void }).unref?.();
+          }),
+        ]);
+        clearTimeout(closeTimer);
+      }
       socket.close();
     }
     if (why !== 'routed') {

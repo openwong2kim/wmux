@@ -182,12 +182,15 @@ for (const mode of MODES) {
    *
    * The moves stay on the body's margin, where no element opens anything, and
    * end on the point the probe starts from. Unbounded on purpose: a browser
-   * that never takes input at its steady pace fails on the test's timeout.
+   * that never takes input at its steady pace fails on the test's timeout,
+   * and `signal` (the test's own) ends the loop then, so the caller's cleanup
+   * still runs.
    */
   const STEADY_INPUT_MS = 200;
-  const deliverFirstInput = async (snap: Snap): Promise<void> => {
+  const deliverFirstInput = async (snap: Snap, signal: AbortSignal): Promise<void> => {
     let steady = 0;
     for (let i = 0; steady < 2; i++) {
+      signal.throwIfAborted();
       const at = i % 2 === 0 ? 21 : 20;
       const started = Date.now();
       await snap.client.send('Runtime.evaluate', {
@@ -250,7 +253,7 @@ for (const mode of MODES) {
       if (h.skipUnless(ctx)) return;
       const snap = await openAndScan();
       try {
-        await deliverFirstInput(snap);
+        await deliverFirstInput(snap, ctx.signal);
         let pointer = { x: 20, y: 20 };
         const outcome = await probeHoverSurfaces(snap.client, snap.candidates, {
           currentUrl: () => snap.url(),
@@ -349,7 +352,7 @@ for (const mode of MODES) {
       if (h.skipUnless(ctx)) return;
       const snap = await openAndScan();
       try {
-        await deliverFirstInput(snap);
+        await deliverFirstInput(snap, ctx.signal);
         let pointer = { x: 20, y: 20 };
         const outcome = await probeHoverSurfaces(snap.client, snap.candidates, {
           currentUrl: () => snap.url(),
@@ -432,7 +435,7 @@ for (const mode of MODES) {
       if (h.skipUnless(ctx)) return;
       const snap = await openAndScan();
       try {
-        await deliverFirstInput(snap);
+        await deliverFirstInput(snap, ctx.signal);
         const started = Date.now();
         const outcome = await probeHoverSurfaces(snap.client, snap.candidates, {
           currentUrl: () => snap.url(),
