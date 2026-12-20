@@ -95,9 +95,16 @@ if (!core) {
   console.error(`verify: no terminal core at ${candidates.join(" or ")}; ${fix}`);
   process.exit(1);
 }
+// The binary for this platform (wmux-term.<platform>-<arch>[-abi].node), not the wrapper:
+// a rewritten index.cjs says nothing about the binary it loads.
 const dir = path.dirname(core);
-const binaries = fs.readdirSync(dir).filter((f) => f.endsWith(".node")).map((f) => path.join(dir, f));
-const built = Math.max(...[core, ...binaries].map((f) => fs.statSync(f).mtimeMs));
+const prefix = `wmux-term.${process.platform}-${process.arch}`;
+const binaries = fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith(".node")).map((f) => path.join(dir, f));
+if (binaries.length === 0) {
+  console.error(`verify: no ${prefix}*.node beside the terminal core ${core}; ${fix}`);
+  process.exit(1);
+}
+const built = Math.min(...binaries.map((f) => fs.statSync(f).mtimeMs));
 let newest = { file: "", mtimeMs: 0 };
 const visit = (p) => {
   const stat = fs.statSync(p, { throwIfNoEntry: false });
