@@ -59,7 +59,7 @@ export const WORKSPACE_FACTS_DEBOUNCE_MS = 250;
 type AutonomyMap = Record<string, Partial<WorkspaceAutonomy>>;
 
 export interface WorkspaceFactsFeedPorts {
-  /** Send the table. A rejection leaves the publisher unsettled. */
+  /** Send the table. A rejection is not counted as acknowledged. */
   push: (rows: WorkspaceFactRow[], seq: number, lane: HqLanePolicyWire) => Promise<unknown>;
   /** The HQ lane's live policy inputs; absent = closed. */
   lanePolicy?: () => { open: boolean; hq: string | null };
