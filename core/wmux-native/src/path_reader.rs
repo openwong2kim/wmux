@@ -15,6 +15,11 @@
 //! opened in its `\\?\` form, a real path is given back without it, and
 //! "missing" is said only for the errors libuv calls ENOENT or ENOTDIR,
 //! because the watcher takes it as proof there is no repository.
+//!
+//! Two answers differ on Windows, neither of them "missing" on either side
+//! (pinned in pathReaderNative.parity.os.test.ts): a device (`\\.\NUL`) is
+//! "error" here and "other" in Node, and a folder right under a drive's root
+//! that refuses to be opened is "dir" here and "error" in Node.
 
 use crate::js::{self, Json};
 use std::fs;
@@ -199,10 +204,14 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 fn native_path(path: &str) -> String {
-    if cfg!(windows) {
-        namespaced(path)
-    } else {
-        path.into()
+    if !cfg!(windows) {
+        return path.into();
+    }
+    // Node resolves a relative path first, so `NUL` is a file name in it.
+    let relative = !path.is_empty() && !path.starts_with(['\\', '/']) && path.as_bytes().get(1) != Some(&b':');
+    match std::env::current_dir() {
+        Ok(cwd) if relative => namespaced(&format!("{}\\{path}", cwd.to_string_lossy())),
+        _ => namespaced(path),
     }
 }
 

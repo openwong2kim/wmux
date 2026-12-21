@@ -155,15 +155,36 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
       dir.replace(/\\/g, '/'), dir.toUpperCase(), dir.toLowerCase(), `\\\\?\\${dir}`, `\\\\?\\${dir}\\nope`,
       drive, `${drive}\\`, `${drive}/`, `${drive}\\..\\..`, `${drive}nope`, '\\', '\\nope',
       unused, `${unused}x`,
-      at('HEAD.'), at('HEAD '), at('d.'), at('nope.'), at('NUL'), at('CON'), at('HEAD:stream'), 'NUL', '\\\\.\\NUL',
+      at('HEAD.'), at('HEAD '), at('d.'), at('nope.'), at('NUL'), at('CON'), at('HEAD:stream'), 'NUL', 'CON',
       ...['a<b', 'a>b', 'a|b', 'a"b', 'a*b', 'a?b', 'a:b:c', 'a\tb'].map((n) => at(n)),
       `${drive}\\Program Files`, `${drive}\\PROGRA~1`, `${drive}\\Documents and Settings`, `${drive}\\Documents and Settings\\x`,
-      `${drive}\\System Volume Information`, `${drive}\\System Volume Information\\x`, `${drive}\\pagefile.sys`,
+      `${drive}\\System Volume Information\\x`, `${drive}\\pagefile.sys`,
       `${drive}\\Windows\\System32\\config\\SAM`,
     ]);
     expect(await both({ op: 'realpath', path: dir.toLowerCase() })).toBe(dir);
     expect(await both({ op: 'realpath', path: `\\\\?\\${dir}` })).toBe(dir);
   }, 120_000);
+
+  it.runIf(isWin)('for a folder and a file that refuse to be opened', async () => {
+    fs.mkdirSync(at('denied'));
+    fs.writeFileSync(at('denied', 'x'), 'x');
+    fs.writeFileSync(at('denied-file'), 'x');
+    const targets = [at('denied'), at('denied-file')];
+    for (const t of targets) execFileSync('icacls', [t, '/deny', '*S-1-1-0:(F)'], { windowsHide: true });
+    try {
+      await everyOp([...targets, at('denied', 'x'), at('denied', 'nope')]);
+    } finally {
+      for (const t of targets) execFileSync('icacls', [t, '/remove:d', '*S-1-1-0'], { windowsHide: true });
+    }
+  }, 60_000);
+
+  // The known differences (path_reader.rs). Neither is ever "missing", which
+  // the watcher would take as proof that there is no repository.
+  it.runIf(isWin)('except for a device and a refused folder under the drive root', async () => {
+    const ask = async (p: string) => Promise.all([native, script].map((r) => r.read({ op: 'stat', path: p })));
+    expect(await ask('\\\\.\\NUL')).toEqual(['error', 'other']);
+    expect(await ask(`${dir.slice(0, 2)}\\System Volume Information`)).toEqual(['dir', 'error']);
+  }, 60_000);
 
   it.runIf(isWin)('for UNC paths, a share or a server that is not there included', async () => {
     const share = `\\\\localhost\\${dir[0]}$`;
