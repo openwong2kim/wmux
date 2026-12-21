@@ -838,6 +838,7 @@ fn connect_and_disconnect_cycles_return_to_baseline() {
     let workers = worker_count();
     let handles = process_handle_count();
     for _ in 0..200 {
+        std::mem::forget(std::fs::File::open(std::env::current_exe().unwrap()).unwrap()); // TEMP leak
         let client = Client::open(&name);
         let conn = accept(&listener);
         drop(client);
@@ -896,6 +897,7 @@ fn finished_conns_release_their_handles_while_still_referenced() {
     let handles = process_handle_count();
     let mut owners = Vec::new();
     for round in 0..100 {
+        std::mem::forget(std::fs::File::open(std::env::current_exe().unwrap()).unwrap()); // TEMP leak
         let client = Client::open(&name);
         let conn = accept(&listener);
         if round % 2 == 0 {
@@ -1283,6 +1285,7 @@ fn shutdown_during_a_delayed_token_read_waits_for_it() {
     }
     let handles = process_handle_count();
     for _ in 0..20 {
+        std::mem::forget(std::fs::File::open(std::env::current_exe().unwrap()).unwrap()); // TEMP leak
         let name = pipe_name();
         let (notify, _rx) = notifier();
         let listener = Listener::bind(&name, 4, notify).unwrap();
