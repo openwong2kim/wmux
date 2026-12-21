@@ -898,12 +898,14 @@ export default function NotificationPanel() {
     selection.setPickable(groups.news.filter((e) => !e.gone).map((e) => e.key));
   }, [groups, selection]);
 
-  // Inbox or Catch up; every visit starts on the Inbox. Catch up is read
-  // the first time the visit shows it, and held until the panel closes.
+  // Inbox or Catch up; a visit starts on the Inbox unless the launch open
+  // asked for Catch up. Catch up is read the first time the visit shows it,
+  // and held until the panel closes.
   const [mode, setMode] = useState<'inbox' | 'catchUp'>('inbox');
   const [catchUpWanted, setCatchUpWanted] = useState(false);
   useEffect(() => {
-    if (!notificationPanelVisible) { setMode('inbox'); setCatchUpWanted(false); }
+    if (!notificationPanelVisible) { setMode('inbox'); setCatchUpWanted(false); return; }
+    if (useStore.getState().takeNotificationPanelStartView() === 'catchUp') setMode('catchUp');
   }, [notificationPanelVisible]);
   useEffect(() => { if (mode === 'catchUp') setCatchUpWanted(true); }, [mode]);
   const catchUpLoad = useCatchUp(notificationPanelVisible && catchUpWanted);

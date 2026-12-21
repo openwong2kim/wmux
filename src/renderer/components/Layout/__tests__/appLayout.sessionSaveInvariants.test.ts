@@ -174,6 +174,10 @@ describe('AppLayout — axis A session-save invariants', () => {
     expect(source).toMatch(/claudeResumeOnStart:\s*state\.claudeResumeOnStart/);
   });
 
+  it('persists Open the Inbox on launch explicitly, including false', () => {
+    expect(source).toMatch(/inboxOnLaunch:\s*state\.inboxOnLaunch/);
+  });
+
   it('persists the Fleet layout (list or board)', () => {
     expect(source).toMatch(/fleetLayout:\s*state\.fleetLayout/);
   });

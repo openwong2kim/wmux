@@ -235,6 +235,11 @@ export interface UISlice {
   notificationPanelVisible: boolean;
   toggleNotificationPanel: () => void;
   setNotificationPanelVisible: (visible: boolean) => void;
+  /** The view the panel opens on next (one-shot, taken by the panel); null: Inbox. */
+  notificationPanelStartView: 'catchUp' | null;
+  /** Opens the panel on `view` (Settings › Notifications "Open the Inbox on launch"). */
+  openNotificationPanelOn: (view: 'inbox' | 'catchUp') => void;
+  takeNotificationPanelStartView: () => 'catchUp' | null;
 
   commandPaletteVisible: boolean;
   toggleCommandPalette: () => void;
@@ -961,6 +966,10 @@ export interface UISlice {
   // Resume pill. Off by default.
   claudeResumeOnStart: boolean;
   setClaudeResumeOnStart: (enabled: boolean) => void;
+  // Settings › Notifications "Open the Inbox on launch": the panel opens once
+  // when the main window first shows. Saved with the session; off by default.
+  inboxOnLaunch: boolean;
+  setInboxOnLaunch: (enabled: boolean) => void;
   anthropicUsage: {
     status:
       | 'idle'
@@ -1427,6 +1436,20 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
     state.notificationPanelVisible = visible;
     if (visible && state.inspectModeActive) resetInspectState(state);
   }),
+
+  notificationPanelStartView: null,
+
+  openNotificationPanelOn: (view) => set((state) => {
+    state.notificationPanelStartView = view === 'catchUp' ? 'catchUp' : null;
+    state.notificationPanelVisible = true;
+    if (state.inspectModeActive) resetInspectState(state);
+  }),
+
+  takeNotificationPanelStartView: () => {
+    const view = get().notificationPanelStartView;
+    if (view !== null) set((state) => { state.notificationPanelStartView = null; });
+    return view;
+  },
 
   // ─── J3 태스크 정리 목록 ──────────────────────────────────────────────────
   worktaskCleanupVisible: false,
@@ -2377,6 +2400,10 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   claudeResumeOnStart: false,
   setClaudeResumeOnStart: (enabled) => set((state) => {
     state.claudeResumeOnStart = enabled;
+  }),
+  inboxOnLaunch: false,
+  setInboxOnLaunch: (enabled) => set((state) => {
+    state.inboxOnLaunch = enabled;
   }),
   anthropicUsageEnabled: false,
   setAnthropicUsageEnabled: (enabled) => {

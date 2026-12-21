@@ -401,6 +401,17 @@ describe('WorkspaceSlice.loadSession — Fix 0 contract', () => {
     } as unknown as SessionData);
     expect(store.getState().taskbarBadgeEnabled).toBe(false);
   });
+
+  it('restores Open the Inbox on launch even when data.workspaces is empty', () => {
+    const store = createTestStore();
+    store.getState().loadSession({
+      workspaces: [],
+      activeWorkspaceId: '',
+      sidebarVisible: true,
+      inboxOnLaunch: true,
+    } as unknown as SessionData);
+    expect(store.getState().inboxOnLaunch).toBe(true);
+  });
 });
 
 describe('loadSession — companies', () => {

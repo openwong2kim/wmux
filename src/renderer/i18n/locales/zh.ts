@@ -4474,6 +4474,8 @@ export const zh = {
   'settings.taskbarFlashDesc.linux': '收到通知且 wmux 被隐藏时，在任务栏中将 wmux 标记为需要注意。',
   'settings.taskbarBadge': '在任务栏按钮上显示未读数量',
   'settings.taskbarBadgeDesc': '在 wmux 任务栏按钮上显示未读通知数量，并在任何智能体运行时显示进度状态。',
+  'settings.inboxOnLaunch': '启动时打开收件箱',
+  'settings.inboxOnLaunchDesc': 'wmux 启动时打开一次收件箱：如果自你上次查看后有智能体完成了轮次，则打开回顾，否则打开收件箱列表。',
   'settings.notificationSoundChoice': '通知声音',
   'settings.notificationSoundChoiceDesc': '默认 = 播放系统通知声音。无 = 静音。',
   'settings.notificationSoundChoiceDefault': '默认',

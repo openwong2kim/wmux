@@ -28,6 +28,7 @@ import { resolveReconcileRebind } from '../../hooks/resolveReconcileRebind';
 import { getLeafPanes, getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { sessionLayoutWithoutPrivate, stashedPanesWithoutPrivate } from '../../../shared/privateBrowser';
 import NotificationPanel from '../Notification/NotificationPanel';
+import { useInboxOnLaunch } from '../Notification/inboxLaunch';
 import RailPage from './RailPage';
 import AutoUpdatePrompt from './AutoUpdatePrompt';
 // TASK-2: the always-mounted overlays are lazy-loaded + render-gated below so
@@ -523,6 +524,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     anthropicUsageEnabled: state.anthropicUsageEnabled,
     usageLimitAutoResume: state.usageLimitAutoResume,
     claudeResumeOnStart: state.claudeResumeOnStart,
+    inboxOnLaunch: state.inboxOnLaunch,
     fleetLayout: state.fleetLayout,
     fleetGroupBy: state.fleetGroupBy,
     promptCacheTtlMinutes: state.promptCacheTtlMinutes,
@@ -1138,6 +1140,9 @@ export default function AppLayout() {
   // Company seat worktrees nothing uses any more: swept once the saved
   // session is in the store (its folders are kept), and after a workspace goes.
   useCompanySeatSweep(sessionLoaded);
+  // Settings › Notifications "Open the Inbox on launch": checked once the
+  // saved setting is in the store.
+  useInboxOnLaunch(sessionLoaded);
   // Fix 0: monotonic startup generation counter. Each mount-effect run
   // bumps it; the startup catch only applies its fallback if its own
   // gen still matches the current ref. Prevents a stale startup from
