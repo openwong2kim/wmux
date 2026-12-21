@@ -26,6 +26,15 @@ describe('foldCut', () => {
     expect(foldCut(600, [...lines(8), ...lines(9, 204)], [block])).toBe(200);
   });
 
+  it('a heading left last above the cut goes under it', () => {
+    const text = [...lines(9), ...lines(1, 240), ...lines(8, 274)];
+    const heading = { top: 240, bottom: 264 };
+    expect(foldCut(600, text, [])).toBe(277);
+    expect(foldCut(600, text, [], [heading])).toBe(240);
+    // One with a line of its section above the cut stays.
+    expect(foldCut(600, text, [], [{ top: 192, bottom: 216 }])).toBe(277);
+  });
+
   it('one that starts at the top is cut between two of its lines', () => {
     const rows = lines(20, 10);
     const cut = foldCut(500, rows, [{ top: 0, bottom: 500 }])!;

@@ -1021,7 +1021,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   The fold is measured: a message those lines already show, or all but one
   line of it, is not folded, and the cut falls between lines, before a code
   block or table it would run through (one that starts in the first third is
-  cut between its own lines). What is under the cut takes no focus.
+  cut between its own lines), and before a heading it would leave last.
+  What is under the cut takes no focus.
   A card that waits on the owner never folds. A 1:1
   shows no name for its own bot (the pill names it); another bot speaking
   in it (work its 1:1 started) is named as in a room. The full date and time is the

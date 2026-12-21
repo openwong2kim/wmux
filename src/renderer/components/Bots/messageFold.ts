@@ -18,8 +18,9 @@ export interface FoldBox { top: number; bottom: number }
 
 /** The height to fold at, or null when the message is not worth folding (at
  *  most one more line than the fold shows). `blocks` are the code blocks and
- *  tables, kept whole when they start below the first third. Pure. */
-export function foldCut(height: number, lines: readonly FoldBox[], blocks: readonly FoldBox[]): number | null {
+ *  tables, kept whole when they start below the first third. A heading with
+ *  nothing of its section left above the cut goes under it too. Pure. */
+export function foldCut(height: number, lines: readonly FoldBox[], blocks: readonly FoldBox[], headings: readonly FoldBox[] = []): number | null {
   if (height <= FOLD_PX + FOLD_LINE_PX) return null;
   const crosses = (b: FoldBox, at: number): boolean => b.top < at - 0.5 && b.bottom > at + 0.5;
   let cut = FOLD_PX;
@@ -27,6 +28,10 @@ export function foldCut(height: number, lines: readonly FoldBox[], blocks: reado
   for (let moved = true; moved;) {
     moved = false;
     for (const l of lines) if (crosses(l, cut)) { cut = l.top; moved = true; }
+  }
+  for (const h of [...headings].reverse()) {
+    const last = h.bottom <= cut + 0.5 && !lines.some((l) => l.top >= h.bottom - 0.5 && l.bottom <= cut + 0.5);
+    if (last && h.top >= FOLD_PX / 3) cut = h.top;
   }
   return cut > 0 ? cut : FOLD_PX;
 }
@@ -44,8 +49,8 @@ function measure(el: HTMLElement): number | null {
     lines.push(...rects);
     if (rects.length > 0 && rects[0].top > FOLD_PX) break;
   }
-  const blocks = [...el.querySelectorAll('[data-brain-md-code], [data-brain-md-table]')].map((b) => box(b.getBoundingClientRect()));
-  return foldCut(height, lines, blocks);
+  const boxes = (selector: string): FoldBox[] => [...el.querySelectorAll(selector)].map((b) => box(b.getBoundingClientRect()));
+  return foldCut(height, lines, boxes('[data-brain-md-code], [data-brain-md-table]'), boxes('[data-brain-md-heading]'));
 }
 
 /** Marks what starts under the cut inert; returns the undo. */
