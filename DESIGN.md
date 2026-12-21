@@ -447,7 +447,7 @@ navigates through it.
   - **Open on launch** (2026-12-21): Settings › Notifications "Open the
     Inbox on launch" (off by default, saved with the session). When on,
     the panel opens once when the main window first shows, after the saved
-    session is restored and once no first-boot surface or dialog (the
+    session is restored, the window is visible, and no first-boot surface or dialog (the
     wizard, the hooks prompt, the tour), Settings or the command palette is
     up or queued, so no press in a dialog closes it: on Catch up when it has
     new turns, else on the Inbox list. A screen that clears more than a

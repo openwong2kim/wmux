@@ -1214,8 +1214,11 @@ export default function NotificationPanel() {
   useEffect(() => {
     if (!notificationPanelVisible) return;
     const raf = requestAnimationFrame(() => {
-      if (firstUnreadRef.current?.isConnected) {
-        firstUnreadRef.current.focus();
+      // Opened on Catch up (the launch open), the list is hidden: its rows
+      // cannot take focus, and Catch up focuses its own first row.
+      const row = firstUnreadRef.current;
+      if (row?.isConnected && !row.closest('[hidden]')) {
+        row.focus();
       } else if (markAllReadBtnRef.current) {
         markAllReadBtnRef.current.focus();
       } else {

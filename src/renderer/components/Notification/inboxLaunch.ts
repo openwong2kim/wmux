@@ -7,8 +7,9 @@
 // window, so a refused (or absent) bridge means another window, which does
 // nothing. A once-per-window flag keeps a renderer reload from opening it
 // again, and a panel the person opened or closed meanwhile is left alone.
-// A dialog, Settings or the command palette on screen holds it (a press in a
-// dialog would close the panel after Catch up had moved its marker), and past
+// A hidden window, a dialog, Settings or the command palette holds it (a
+// press in a dialog would close the panel after Catch up had moved its
+// marker; a hidden window would have it move over rows nobody saw), and past
 // LAUNCH_WINDOW_MS from the restore it gives up rather than open mid-work.
 import { useEffect, useRef } from 'react';
 import { useStore } from '../../stores';
@@ -103,7 +104,8 @@ export function useInboxOnLaunch(restored: boolean, ready: boolean): void {
     const since = restoredAt.current;
     let cancelled = false;
     const list = (globalThis as { electronAPI?: { factory?: PeekBridge } }).electronAPI?.factory?.catchUpList;
-    void runInboxLaunch({
+    // The window may show later than the gate opens: try again when it does.
+    const attempt = () => void runInboxLaunch({
       enabled: () => useStore.getState().inboxOnLaunch,
       peek: list ? () => list() : null,
       panelVisible: () => useStore.getState().notificationPanelVisible,
@@ -115,11 +117,19 @@ export function useInboxOnLaunch(restored: boolean, ready: boolean): void {
       release: releaseClaim,
       blocked: () => {
         const s = useStore.getState();
-        return openModalLayerCount() > 0 || s.settingsPanelVisible || s.commandPaletteVisible;
+        // A hidden or minimized window has not shown anything yet: Catch up
+        // would move its marker over rows nobody saw.
+        return document.visibilityState !== 'visible'
+          || openModalLayerCount() > 0 || s.settingsPanelVisible || s.commandPaletteVisible;
       },
       expired: () => Date.now() - since > LAUNCH_WINDOW_MS,
       cancelled: () => cancelled,
     });
-    return () => { cancelled = true; };
+    attempt();
+    document.addEventListener('visibilitychange', attempt);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', attempt);
+    };
   }, [ready]);
 }
