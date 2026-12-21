@@ -7,9 +7,10 @@
 // window, so a refused (or absent) bridge means another window, which does
 // nothing. A once-per-window flag keeps a renderer reload from opening it
 // again, and a panel the person opened or closed meanwhile is left alone.
-// A dialog on screen holds it: a press in that dialog would close the panel
-// (an outside press) after Catch up had moved its marker.
-import { useEffect } from 'react';
+// A dialog, Settings or the command palette on screen holds it (a press in a
+// dialog would close the panel after Catch up had moved its marker), and past
+// LAUNCH_WINDOW_MS from the restore it gives up rather than open mid-work.
+import { useEffect, useRef } from 'react';
 import { useStore } from '../../stores';
 import { openModalLayerCount } from '../ui/modalLayer';
 import type { CatchUpListResult } from '../../../shared/inboxCatchUp';
@@ -37,13 +38,22 @@ export interface InboxLaunchDeps {
   claim: () => boolean;
   /** Gives the claim back, so the next clear screen checks again. */
   release: () => void;
-  /** A dialog is on screen now (read live: one may have mounted this commit). */
+  /** A dialog, Settings or the palette is on screen now (read live: a dialog
+   *  may have mounted in this same commit). */
   blocked: () => boolean;
+  /** The launch moment has passed: the screen cleared too late to open. */
+  expired: () => boolean;
+  /** The caller stopped wanting this run (unmounted, or the gate closed). */
+  cancelled: () => boolean;
 }
+
+/** How long after the saved session is restored the launch open may still happen. */
+export const LAUNCH_WINDOW_MS = 60_000;
 
 /** Runs the launch check once per window. Resolves with what it opened. */
 export async function runInboxLaunch(deps: InboxLaunchDeps): Promise<InboxLaunchView> {
-  if (deps.blocked() || !deps.claim() || !deps.enabled()) return null;
+  if (deps.blocked()) return null;
+  if (!deps.claim() || !deps.enabled() || deps.expired()) return null;
   if (!deps.peek) return null;
   let touched = deps.panelVisible();
   const stop = deps.onPanelChange(() => { touched = true; });
@@ -53,11 +63,11 @@ export async function runInboxLaunch(deps: InboxLaunchDeps): Promise<InboxLaunch
   } finally {
     stop();
   }
-  // A read that failed outright still opens the Inbox list in the main window.
-  const view = inboxLaunchView(deps.enabled(), peek ?? { ok: false, code: 'unavailable', message: '' });
+  // A rejected call is not known to be the main window: nothing opens.
+  const view = inboxLaunchView(deps.enabled(), peek);
   if (view === null || touched) return null;
-  // A dialog came up during the read: wait for the next clear screen.
-  if (deps.blocked()) { deps.release(); return null; }
+  // Something came up during the read: wait for the next clear screen.
+  if (deps.cancelled() || deps.blocked()) { deps.release(); return null; }
   deps.open(view);
   return view;
 }
@@ -80,10 +90,18 @@ function releaseClaim(): void {
 
 type PeekBridge = { catchUpList?: () => Promise<CatchUpListResult> };
 
-/** Wires the launch check to the store; `ready` turns on once the session is restored. */
-export function useInboxOnLaunch(ready: boolean): void {
+/**
+ * Wires the launch check to the store. `restored`: the saved session is in
+ * the store (the launch window starts then); `ready`: nothing else holds the
+ * screen.
+ */
+export function useInboxOnLaunch(restored: boolean, ready: boolean): void {
+  const restoredAt = useRef<number | null>(null);
+  if (restored && restoredAt.current === null) restoredAt.current = Date.now();
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || restoredAt.current === null) return undefined;
+    const since = restoredAt.current;
+    let cancelled = false;
     const list = (globalThis as { electronAPI?: { factory?: PeekBridge } }).electronAPI?.factory?.catchUpList;
     void runInboxLaunch({
       enabled: () => useStore.getState().inboxOnLaunch,
@@ -95,7 +113,13 @@ export function useInboxOnLaunch(ready: boolean): void {
       open: (view) => useStore.getState().openNotificationPanelOn(view),
       claim: claimOnce,
       release: releaseClaim,
-      blocked: () => openModalLayerCount() > 0,
+      blocked: () => {
+        const s = useStore.getState();
+        return openModalLayerCount() > 0 || s.settingsPanelVisible || s.commandPaletteVisible;
+      },
+      expired: () => Date.now() - since > LAUNCH_WINDOW_MS,
+      cancelled: () => cancelled,
     });
+    return () => { cancelled = true; };
   }, [ready]);
 }

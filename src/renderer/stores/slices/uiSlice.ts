@@ -1442,6 +1442,7 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   openNotificationPanelOn: (view) => set((state) => {
     state.notificationPanelStartView = view === 'catchUp' ? 'catchUp' : null;
     state.notificationPanelVisible = true;
+    state.commandPaletteVisible = false;
     if (state.inspectModeActive) resetInspectState(state);
   }),
 

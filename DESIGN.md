@@ -448,9 +448,10 @@ navigates through it.
     Inbox on launch" (off by default, saved with the session). When on,
     the panel opens once when the main window first shows, after the saved
     session is restored and once no first-boot surface or dialog (the
-    wizard, the hooks prompt, Settings, the tour) is up or queued, so no
-    press in a dialog closes it: on Catch up when it has new turns, else on
-    the Inbox list. Checking reads only; the seen marker moves when Catch up is
+    wizard, the hooks prompt, the tour), Settings or the command palette is
+    up or queued, so no press in a dialog closes it: on Catch up when it has
+    new turns, else on the Inbox list. A screen that clears more than a
+    minute after the restore gets no launch open. Checking reads only; the seen marker moves when Catch up is
     shown, as always. It never reopens on its own after the person closes
     it (a renderer reload included), stays out of the way if the person
     opened or closed the panel meanwhile, and does nothing in any other

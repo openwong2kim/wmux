@@ -37,6 +37,8 @@ function deps(over: Partial<InboxLaunchDeps> = {}): InboxLaunchDeps & { open: Re
     claim: () => true,
     release: () => undefined,
     blocked: () => false,
+    expired: () => false,
+    cancelled: () => false,
     ...over,
     open,
   };
@@ -82,6 +84,26 @@ describe('runInboxLaunch', () => {
     const d = deps({ blocked: () => up, release, peek: async () => { up = true; return withRows; } });
     await expect(runInboxLaunch(d)).resolves.toBeNull();
     expect(release).toHaveBeenCalledTimes(1);
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it('gives up once the launch moment has passed, and never runs again', async () => {
+    let claimed = false;
+    const d = deps({ expired: () => true, claim: () => { if (claimed) return false; claimed = true; return true; } });
+    await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(claimed).toBe(true);
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it('opens nothing when the run was cancelled during the read, and gives the claim back', async () => {
+    let gone = false;
+    const release = vi.fn();
+    const d = deps({ cancelled: () => gone, release, peek: async () => { gone = true; return withRows; } });
+    await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it('a rejected read opens nothing: it is not known to be the main window', async () => {
+    const d = deps({ peek: () => Promise.reject(new Error('no handler')) });
+    await expect(runInboxLaunch(d)).resolves.toBeNull();
     expect(d.open).not.toHaveBeenCalled();
   });
   it('a secondary window opens nothing', async () => {

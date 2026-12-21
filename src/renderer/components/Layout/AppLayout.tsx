@@ -1859,7 +1859,7 @@ export default function AppLayout() {
   // Settings › Notifications "Open the Inbox on launch": once the saved
   // setting is in the store and the first-boot surfaces are done (the toast
   // aside), so no dialog sits over the panel it opens.
-  useInboxOnLaunch(sessionLoaded && inboxLaunchReady({
+  useInboxOnLaunch(sessionLoaded, sessionLoaded && inboxLaunchReady({
     ...firstBootQueue,
     surfaceShowing: autoUpdatePromptOpen || onboardingActive || cheatSheetForceShown,
   }));
