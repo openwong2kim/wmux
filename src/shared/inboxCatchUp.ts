@@ -49,7 +49,7 @@ export type CatchUpListResult =
     seen: CatchUpSeen | null;
     /** When the owner last opened Catch up (epoch ms; null: never). */
     lookedAt: number | null;
-    /** The newest entry in the store, the marker to save once shown (null: none). */
+    /** The marker to save once shown: the newest new entry, else the saved one (null: none). */
     newest: CatchUpSeen | null;
   }
   | { ok: false; code: 'refused' | 'unavailable'; message: string };
@@ -133,11 +133,13 @@ export function selectCatchUp(
     });
   }
   const all = [...byPane.values()];
-  const last = entries[entries.length - 1];
+  // The marker only moves forward: with nothing new it stays where it was,
+  // so an older backup read while the file is torn cannot move it back.
+  const last = fresh.length > 0 ? fresh[fresh.length - 1] : seen ? null : entries[entries.length - 1];
   return {
     turns: all.slice(0, CATCH_UP_LIMITS.ROWS),
     more: Math.max(0, all.length - CATCH_UP_LIMITS.ROWS),
-    newest: last ? { id: last.id, at: last.at } : null,
+    newest: last ? { id: last.id, at: last.at } : seen,
   };
 }
 

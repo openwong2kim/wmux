@@ -147,7 +147,8 @@ export function CatchUpList({ load, rows, labels, onOpen, onClose, now = Date.no
     else if (e.code === 'KeyK' || e.key === 'ArrowUp') next = Math.max(at - 1, 0);
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = rowEls.length - 1;
-    else if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    // Handled here only: the panel's own Esc must not toggle it a second time.
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return; }
     if (next === null || rowEls.length === 0) return;
     e.preventDefault();
     rowEls[next]?.focus();

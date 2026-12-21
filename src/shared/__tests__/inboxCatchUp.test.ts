@@ -19,6 +19,11 @@ describe('selectCatchUp', () => {
     expect(rotated.turns[0].earlier).toBe(1);
 
     expect(selectCatchUp(entries, { id: 'e4', at: 40 }, 50, 600).turns).toEqual([]);
+
+    // An older backup (no e4, nothing newer than the marker) keeps the marker where it was.
+    const older = selectCatchUp(entries.slice(0, 2), { id: 'e4', at: 40 }, 50, 600);
+    expect(older.turns).toEqual([]);
+    expect(older.newest).toEqual({ id: 'e4', at: 40 });
   });
 
   it('looks back one day on the first open and cuts at the row cap', () => {
