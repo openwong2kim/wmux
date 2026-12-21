@@ -411,22 +411,22 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-column { width: 100%; max-width: 44rem; margin: 0 auto; }
 /* With a side panel open the chat is narrow already: the column fills it. */
 .wmux-bots-chat-area[data-worker-open] .wmux-bots-column { max-width: none; }
-/* A question or greeting card reads in the bubbles' type. */
-.wmux-bots-msg [data-card-body] { font-size: 14px; line-height: 1.45; }
+/* A question or greeting card reads in the messages' type. */
+.wmux-bots-msg [data-card-body] { font-size: 15px; line-height: 1.6; }
 .wmux-bots-scroll-wrap { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .wmux-bots-foot { flex-shrink: 0; }
 
-/* Messages are bubbles in runs (owner decision 2026-10-14, the reference
-   messenger's look): a bot's on the left — its name above the run's first
-   bubble, its avatar once, beside the run's last — the owner's on the
-   right. A bubble is a soft fill with no border; runs sit 10px apart, a
-   run's bubbles 2px. */
+/* Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14
+   bubbles on the bot's side): a bot's text sits on the page with no fill,
+   across the column, its avatar once at the run's start and, in a room, its
+   name above; the owner's are bubbles on the right. Runs sit 18px apart, a
+   run's messages 4px. */
 .wmux-bots-msg {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
   min-width: 0;
-  padding-top: 12px;
+  padding-top: 18px;
 }
 .wmux-bots-msg.is-continuation { padding-top: 4px; }
 .wmux-bots-msg.is-owner { justify-content: flex-end; }
@@ -434,34 +434,50 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-msg-gutter:empty { height: 1px; }
 .wmux-bots-msg-main {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  max-width: 78%;
 }
-.wmux-bots-msg.is-owner .wmux-bots-msg-main { align-items: flex-end; }
+.wmux-bots-msg.is-owner .wmux-bots-msg-main { flex: 0 1 auto; align-items: flex-end; max-width: 75%; }
 .wmux-bots-msg-head {
   display: flex;
   min-width: 0;
   max-width: 100%;
-  padding: 0 12px 2px;
+  padding: 4px 0 2px;
   font-size: 12px;
   font-weight: var(--title-weight, 500);
 }
 .wmux-bots-bubble {
   max-width: 100%;
   min-width: 0;
-  padding: 8px 12px;
-  border-radius: 18px;
+  padding: 10px 14px;
+  border-radius: 20px;
 }
-.wmux-bots-bubble-bot { background: var(--selection-subtle); }
+/* A bot's text needs no bubble: it reads like a page, beside its avatar. */
+.wmux-bots-bubble-bot { padding: 2px 0 0; border-radius: 0; }
 .wmux-bots-bubble-owner { background: color-mix(in srgb, var(--text-main) 10%, transparent); }
 .wmux-bots-prose {
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.6;
   color: var(--text-main);
   overflow-wrap: anywhere;
 }
+/* One leading for paragraphs and list lines, and room between paragraphs. */
+.wmux-bots-prose [data-brain-md-p],
+.wmux-bots-prose > .leading-relaxed { line-height: inherit; }
+.wmux-bots-prose > .h-1\.5 { height: 10px; }
+/* A long message folds to its first 12 lines at most (the height is
+   measured, messageFold.ts); Show more opens it in place. `clip`: a focus
+   inside never scrolls it. */
+.wmux-bots-fold.is-folded { overflow: clip; }
+.wmux-bots-fold-toggle {
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.wmux-bots-fold-toggle:hover { text-decoration: underline; }
 .wmux-bots-prose > :first-child { margin-top: 0; }
 .wmux-bots-prose > :last-child { margin-bottom: 0; }
 /* A card that waits on the owner stays a distinct card inside the run: the
@@ -559,6 +575,10 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   color: var(--accent);
 }
 .wmux-bots-work-link:hover { text-decoration: underline; }
+/* A bot's work item in its 1:1 (botsItems.ts) wears the work card; its
+   links (See the question, Open in Work) sit at the foot's right end. */
+.wmux-bots-item-foot { flex-wrap: wrap; row-gap: 2px; }
+.wmux-bots-item-links { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 /* A bot's saved workflow (botsWorkflow.ts) wears the work card: why it
    stopped and its last verified result in 12px, the summary two lines at
    most, Cancel workflow at its foot. */
@@ -738,7 +758,8 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   outline: none;
   background: transparent;
   color: var(--text-main);
-  line-height: 1.4;
+  font-size: 15px;
+  line-height: 1.5;
   field-sizing: content;
 }
 .wmux-bots-composer-input::placeholder { color: var(--text-muted); }
@@ -986,3 +1007,49 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 /* Preview / Code, in the file panel's 44px header and above a chat's html
    block: the segmented track, compact. */
 .wmux-html-view-toggle .ui-segment { min-height: 20px; padding: 0 8px; font-size: 11px; }
+
+/* The Needs you home (botsNeedsYou.ts): one row pinned above the folders,
+   a 32px muted icon in the avatar's place; in the chat's place, one summary
+   line, then a section per bot — its name row, its waiting cards as in its
+   chat with where each was asked under it, its workers waiting on input. */
+.wmux-bots-needs-row { margin-bottom: 6px; }
+.wmux-bots-needs-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--selection-subtle);
+  color: var(--text-sub);
+}
+.wmux-bots-needs-summary { margin: 16px 0 4px; font-size: 14px; line-height: 1.45; color: var(--text-main); }
+.wmux-bots-needs-empty { margin: 48px 0 4px; text-align: center; font-size: 14px; color: var(--text-main); }
+.wmux-bots-needs-hint { text-align: center; font-size: 12px; color: var(--text-muted); }
+.wmux-bots-needs-bot { margin-top: 20px; }
+.wmux-bots-needs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: var(--title-weight, 500);
+}
+.wmux-bots-needs-where {
+  display: block;
+  margin: 2px 0 10px 38px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.wmux-bots-needs-where:hover { color: var(--text-main); text-decoration: underline; }
+.wmux-bots-needs-worker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 4px 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--attention-hairline);
+  border-radius: 14px;
+}

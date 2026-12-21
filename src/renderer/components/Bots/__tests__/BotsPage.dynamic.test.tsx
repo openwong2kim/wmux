@@ -20,7 +20,7 @@ import BotsPage, { isStillStarting } from '../BotsPage';
 import type { EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
-import { chatCards, composerHint, fitSideSplit, oneToOneRefusal } from '../BotsChat';
+import { chatCards, composerHint, fitSideSplit, isOwnJump, oneToOneRefusal } from '../BotsChat';
 import type { Conversation } from '../botsModel';
 import { refreshApprovals, setApprovalsApiForTests, type ApprovalsApi } from '../../Room/approvalsStore';
 import { setBotGroupPort, type BotGroupPort } from '../../Room/botGroups';
@@ -2607,7 +2607,26 @@ describe('Bots page', () => {
     expect(q('[data-sidebar-nav="bots"]')).toBeNull();
   });
 
-  it('messages are bubbles in runs: in a room the name tops the run, the avatar sits beside its last bubble', async () => {
+  it('a long bot message folds to its first lines with Show more, opened in place', async () => {
+    const long = Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the migration plan`).join('\n');
+    cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: long, at: 205 }), seq: 2.5 });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    const row = q(`[data-room-card-id="${cards[2].id}"]`)!;
+    expect(row.querySelector('[data-bots-folded]')!.getAttribute('data-bots-folded')).toBe('true');
+    expect(row.querySelector('.wmux-bots-fold.is-folded')).not.toBeNull();
+    const toggle = row.querySelector<HTMLButtonElement>('[data-bots-fold-toggle]')!;
+    expect(toggle.textContent).toBe('Show more');
+    act(() => toggle.click());
+    expect(row.querySelector('[data-bots-folded]')!.getAttribute('data-bots-folded')).toBe('false');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.textContent).toBe('Show less');
+    // A short message never folds.
+    expect(q('[data-room-card-id="c2"] [data-bots-fold-toggle]')).toBeNull();
+  });
+
+  it('messages in runs: in a room the name tops the run, the avatar sits beside its first message', async () => {
     // Right after c2 (seq 2), before the owner's reply.
     cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: 'And the second part, @Verifier please check', at: 205 }), seq: 2.5 });
     seedRooms();
@@ -2620,11 +2639,11 @@ describe('Bots page', () => {
     expect((first.querySelector('[data-bots-msg-head] span') as HTMLElement).style.color).toContain('color-mix');
     expect(first.querySelector('.wmux-bots-bubble-bot')).not.toBeNull();
     expect(first.getAttribute('data-run-end')).toBeNull();
-    expect(first.querySelector('[data-bot-avatar]')).toBeNull();
+    expect(first.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).not.toBeNull();
     expect(next.getAttribute('data-continuation')).toBe('true');
     expect(next.querySelector('[data-bots-msg-head]')).toBeNull();
     expect(next.getAttribute('data-run-end')).toBe('true');
-    expect(next.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).not.toBeNull();
+    expect(next.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).toBeNull();
     const mention = next.querySelector(`[data-bots-mention="${VERIFIER}"]`)!;
     expect(mention.textContent).toBe('Verifier');
     expect(mention.querySelector('[data-bot-avatar]')).not.toBeNull();
@@ -2822,6 +2841,182 @@ describe('Bots page', () => {
     await act(async () => q('[data-bots-row="group:grp-000000c1"]')!.click());
     expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe('group:grp-000000c1');
     expect(q('[data-bots-thread-panel]')).toBeNull();
+  });
+
+  it('the Needs you home gathers every bot\'s waiting cards, answered in place, and leads to where each was asked', async () => {
+    const G = 'group:grp-000000c1' as const;
+    groups = [{ id: 'grp-000000c1', workspaceId: 'w1', name: 'Ship it', memberIds: [LEAD, VERIFIER], threadId: G, createdAt: 3_000, updatedAt: 3_000 }];
+    const ask = card({ workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: G, refs: { botIds: [LEAD] }, title: 'Plan the release', at: 3_100 });
+    const open = card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', threadId: 'handoff:h-1', refs: { handoffId: 'h-1', requestCardId: ask.id }, at: 3_120 });
+    const question = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', threadId: 'handoff:h-1', title: 'Which branch?', at: 3_200 });
+    cards = [cards[0], ask, open, question];
+    seedRooms();
+    await render(<BotsPage groupPort={groupPort} />);
+    const homeRow = q('[data-bots-home]')!;
+    expect(homeRow.querySelector('[data-bots-needs]')?.textContent).toBe('1');
+    await act(async () => homeRow.click());
+    expect(homeRow.getAttribute('aria-current')).toBe('true');
+    expect(q('[data-bots-chat]')).toBeNull();
+    const home = q('[data-bots-needs-you]')!;
+    expect(home.querySelector('[data-bots-needs-summary]')!.textContent).toBe('1 thing waits on you, from Lead.');
+    const section = home.querySelector(`[data-bots-needs-bot="${LEAD}"]`)!;
+    expect(section.querySelector(`[data-bots-needs-card="${question.id}"]`)!.textContent).toContain('Which branch?');
+    expect(home.querySelector(`[data-bots-needs-bot="${VERIFIER}"]`)).toBeNull();
+    // "Asked in" opens the group with the question's thread beside it.
+    await act(async () => (home.querySelector('[data-bots-needs-where]') as HTMLElement).click());
+    expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe('group:grp-000000c1');
+    expect(q('[data-bots-thread-panel="handoff:h-1"]')).not.toBeNull();
+  });
+
+  it('a plan answered in the home leaves it, the counts drop, and the chat shows it answered', async () => {
+    const plan = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'plan', state: 'open', threadId: `dm:${LEAD}`, title: 'Release plan', body: 'Ship it', at: 3_200 });
+    const other = card({ workspaceId: 'w1', actor: by('w1', VERIFIER), kind: 'proposal', state: 'open', threadId: `dm:${VERIFIER}`, title: 'Bump deps', at: 3_300 });
+    cards = [cards[0], plan, other];
+    seedRooms();
+    const resolve = vi.fn<RoomsApi['resolve']>(async (req) => {
+      const done = { ...plan, state: 'resolved', resolution: 'approve' } as RoomCard;
+      useStore.getState().applyRoomEvent({ workspaceId: req.workspaceId, card: done, threadSummary: { threadId: done.threadId, title: '', lastAt: done.at, lastSeq: done.seq, cardCount: 1, openQuestions: 0, lastKind: 'plan', status: 'open', unread: null } });
+      return { ok: true, card: done } as never;
+    });
+    await render(<BotsPage api={{ ...api, resolve } as unknown as RoomsApi} />);
+    expect(q('[data-bots-home] [data-bots-needs]')?.textContent).toBe('2');
+    await act(async () => q('[data-bots-home]')!.click());
+    const mine = q(`[data-bots-needs-card="${plan.id}"]`)!;
+    await act(async () => { mine.querySelector<HTMLButtonElement>('[data-testid="hq-plan-approve"]')!.click(); });
+    expect(resolve).toHaveBeenCalledWith({ workspaceId: 'w1', cardId: plan.id, resolution: 'approve' });
+    expect(q(`[data-bots-needs-card="${plan.id}"]`)).toBeNull();
+    expect(q(`[data-bots-needs-card="${other.id}"]`)).not.toBeNull();
+    expect(q('[data-bots-home] [data-bots-needs]')?.textContent).toBe('1');
+    expect(q('[data-bots-needs-summary]')!.textContent).toBe('1 thing waits on you, from Verifier.');
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const inChat = q(`[data-room-card-id="${plan.id}"]`)!;
+    expect(inChat.textContent).toContain('Release plan');
+    expect(inChat.getAttribute('data-waits-on-owner')).toBeNull();
+    expect(inChat.querySelector('[data-testid="hq-plan-approve"]')).toBeNull();
+  });
+
+  it('a waiting card in the home keeps its file, its pull request chip and its @names; the file opens beside the home', async () => {
+    const proposal = card({
+      workspaceId: 'w1', actor: by('w1', LEAD), kind: 'proposal', state: 'open', threadId: `dm:${LEAD}`, title: 'Merge https://github.com/acme/api/pull/7',
+      body: '@Verifier checked it', at: 3_200, files: [{ id: 'file-1', name: 'report.md', mediaType: 'text/markdown', bytes: 12 }] as never,
+    });
+    cards = [cards[0], proposal];
+    seedRooms();
+    await render(<BotsPage />);
+    await act(async () => q('[data-bots-home]')!.click());
+    const mine = q(`[data-bots-needs-card="${proposal.id}"]`)!;
+    expect(mine.querySelector('[data-bots-ref-chip="pr:github.com/acme/api#7"]')).not.toBeNull();
+    expect(mine.querySelector(`[data-bots-mention="${VERIFIER}"]`)).not.toBeNull();
+    await act(async () => mine.querySelector<HTMLButtonElement>('[data-bots-file="file-1"]')!.click());
+    expect(q('[data-bots-file-panel]')!.textContent).toContain('report.md');
+    expect(q('[data-bots-needs-you]')).not.toBeNull();
+  });
+
+  describe('a chat at its end', () => {
+    it('knows its own jump by the exact place, once', () => {
+      expect(isOwnJump(800, 800)).toBe(true);
+      expect(isOwnJump(801, 800)).toBe(false);
+      expect(isOwnJump(799, 800)).toBe(false);
+      expect(isOwnJump(800, null)).toBe(false);
+    });
+
+    let height: number;
+    let top: number;
+    const scrolled = () => act(() => { q('[data-bots-messages]')!.dispatchEvent(new Event('scroll')); });
+    const pin = () => act(() => { window.dispatchEvent(new Event('focus')); });
+    /** Lead's 1:1, 700px high and drawn `h` tall, pinned to its end. */
+    const openChat = async (h: number) => {
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      const log = q('[data-bots-messages]')!;
+      height = h;
+      top = 0;
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 700 });
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+      Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(v, height - 700); } });
+      pin();
+      expect(top).toBe(h - 700);
+    };
+
+    it('stays there when cards are drawn before the scroll event of its jump', async () => {
+      await openChat(1500);
+      height = 1900;
+      scrolled();
+      expect(top).toBe(1200);
+      // That jump's own event, then the reader scrolls up and stays there.
+      scrolled();
+      top = 600;
+      scrolled();
+      height = 2300;
+      pin();
+      expect(top).toBe(600);
+    });
+
+    it('a reader scrolling down into what grew in place is never moved', async () => {
+      await openChat(1500);
+      scrolled();
+      // A picture, a code block: taller, with no scroll event.
+      height = 2100;
+      for (const step of [801, 802, 860]) {
+        top = step;
+        scrolled();
+        expect(top).toBe(step);
+      }
+      pin();
+      expect(top).toBe(860);
+    });
+
+    it('Show more on the last reply leaves the reader where they are; Show less at the end follows again', async () => {
+      const long = Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the plan`).join('\n');
+      const last = card({ workspaceId: 'w1', actor: by('w1', LEAD), threadId: `dm:${LEAD}`, title: 'Plan', body: long, at: 9_000 });
+      cards = [cards[0], last];
+      await openChat(1500);
+      scrolled();
+      const toggle = q<HTMLButtonElement>(`[data-room-card-id="${last.id}"] [data-bots-fold-toggle]`)!;
+      height = 2000;
+      act(() => toggle.click());
+      // A bot event or a window focus pulls nobody to the end.
+      pin();
+      expect(top).toBe(800);
+      top = 801;
+      scrolled();
+      expect(top).toBe(801);
+      height = 1500;
+      top = 800;
+      act(() => toggle.click());
+      height = 1600;
+      pin();
+      expect(top).toBe(900);
+    });
+  });
+
+  it('a worker stopped with an error says so in red in the home', async () => {
+    cards = [cards[0]];
+    bots[1] = { ...bots[1], tasks: [
+      { taskId: 'a', botId: LEAD, workspaceId: 'w1', title: 'Fix login', status: 'input_required', stage: 'needs_input', summary: 'Which cookie?', taskWorkspaceId: 't1', updatedAt: 1 },
+    ] } as never;
+    seedRooms();
+    await render(<BotsPage />);
+    await act(async () => q('[data-bots-home]')!.click());
+    expect(q('[data-bots-needs-worker="t1"]')!.textContent).toContain('Which cookie?');
+    expect(q('[data-bots-needs-worker="t1"] .text-\\[var\\(--accent-red\\)\\]')).toBeNull();
+    act(() => useStore.setState({
+      workspaces: useStore.getState().workspaces.map((w) => (w.id === 't1' ? { ...w, rootPane: { ...w.rootPane, surfaces: [{ id: 's-t1', ptyId: 'pty-t1' }], activeSurfaceId: 's-t1' } } : w)),
+      surfaceAgent: { 'pty-t1': { name: 'Claude Code', status: 'error' } },
+      surfaceAgentStatus: { 'pty-t1': 'error' },
+    } as never));
+    expect(q('[data-bots-needs-worker="t1"] .text-\\[var\\(--accent-red\\)\\]')?.textContent).toBe('Stopped with an error');
+  });
+
+  it('with nothing waiting the home says so in one quiet line', async () => {
+    cards = [cards[0]];
+    seedRooms();
+    await render(<BotsPage />);
+    expect(q('[data-bots-home] [data-bots-needs]')).toBeNull();
+    await act(async () => q('[data-bots-home]')!.click());
+    expect(q('[data-bots-needs-summary]')!.textContent).toBe('Nothing waits on you right now.');
+    expect(q('[data-bots-needs-bot]')).toBeNull();
   });
 
   it('a notification jump to a bot worker keeps the Bots page and shows the worker beside its bot\'s chat', async () => {

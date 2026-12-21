@@ -53,7 +53,7 @@
 // or an `@Name` of a group bot anywhere in the text (resolved here at send;
 // main reads only the field). The picks reset after each send. Typing `@`
 // in a group suggests its bots.
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
@@ -94,10 +94,16 @@ import type { BotTaskView, FactoryTaskApplyResult } from '../../../shared/botTas
 import { stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import BotsWorkerPanel from './BotsWorkerPanel';
-import BotsWorkPanel from './BotsWorkPanel';
+import BotsWorkPanel, { useHeldItems } from './BotsWorkPanel';
+import BotsItemCard from './BotsItemCard';
+import { chatWorkItems, countNewItems, oldestShown, withWorkItems, type ChatTimelineItem, type ItemPr, type ItemTimelineItem } from './botsItems';
+import type { PaneWait } from './botWorkModel';
+import { useBotWorkItems } from './useBotWorkItems';
+import { needsYouSummary, type NeedsYouHome } from './botsNeedsYou';
+import { useMessageFold } from './messageFold';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
-import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
+import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
 import BotsWorkflowCard from './BotsWorkflowCard';
@@ -376,14 +382,24 @@ interface RowCtx {
   /** What a work card reads (absent: no work cards): which cards wait on
    *  the owner, the bots' tasks, and the pull request a task opened. */
   work?: { waits: (card: RoomCardData) => boolean; tasks: readonly BotTaskView[]; prUrl: (taskId: string) => string | null };
+  /** What a work item's card reads and opens (absent: no item cards):
+   *  the items its worker's pane holds, its pull request's chip, its
+   *  detail in the Work panel and the question it waits on. */
+  items?: { held: ReadonlyMap<number, PaneWait>; prChip: (pr: ItemPr) => React.ReactNode | null; open: (n: number) => void; openAsk: (cardId: string, n: number) => void };
   /** Opens a file a bot attached to its card in the side panel. */
   onOpenFile?: (open: OpenRoomFile) => void;
   /** The file the side panel shows now. */
   shownFileId?: string | null;
+  /** A long message was opened or folded by the reader, once drawn. */
+  onFold?: () => void;
 }
 
+/** The long messages unfolded this session (by card id). */
+const unfoldedCards = new Set<string>();
+
 /** A bot message's prose: the title and the body as one text in one colour,
- *  then the answers it waits for (a plan's Approve / Edit / Decline…), and a
+ *  then the answers it waits for (a plan's Approve / Edit / Decline…) under
+ *  them, and a
  *  `job_changed` card's Undo. */
 function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers: boolean; waiting: boolean; ctx: RowCtx }) {
   const { t } = ctx;
@@ -396,9 +412,28 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   const rawTitle = isPlan ? planTextWithNames(shown.title, ctx.nameOf, t) : shown.title;
   const rawBody = (isPlan ? planTextWithNames(shown.body, ctx.nameOf, t) : shown.body).trim();
   // A body that repeats the title is printed once (a card with answers keeps
-  // its body below them, where an edit replaces it).
+  // its body above them, hidden while an edit replaces it).
   const { title, body } = answers ? { title: rawTitle, body: rawBody } : onceText(rawTitle, rawBody);
   const tone = cardTone(card);
+  // A long message that waits on nothing folds to its first lines, unless
+  // they already show it whole (messageFold.ts).
+  const foldable = !answers && !waiting && isLongMessage(`${title}\n${body}`);
+  const [unfolded, setUnfolded] = useState(() => unfoldedCards.has(card.id));
+  const toggled = useRef(false);
+  useLayoutEffect(() => {
+    if (toggled.current) ctx.onFold?.();
+    toggled.current = false;
+  }, [unfolded]);
+  const fold = (open: boolean) => {
+    toggled.current = true;
+    if (open) unfoldedCards.add(card.id);
+    else unfoldedCards.delete(card.id);
+    setUnfolded(open);
+  };
+  const proseRef = useRef<HTMLDivElement>(null);
+  const foldAt = useMessageFold(proseRef, foldable, !unfolded, `${title}\n${body}`);
+  const folds = foldAt !== null;
+  const folded = folds && !unfolded;
   return (
     <>
       {(hasKindWord(card) || (tone && tone.word !== 'done')) && (
@@ -413,14 +448,23 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
           )}
         </div>
       )}
+      <div ref={proseRef} className={folded ? 'wmux-bots-fold is-folded' : undefined} style={folded ? { maxHeight: foldAt } : undefined} data-bots-folded={folds ? String(folded) : undefined}>
       <div className="wmux-bots-prose break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
-      {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
-      {/* An access request's body is the phone's line; here its rows say it. */}
+      {/* What it asks comes before the answers: the owner reads what a yes
+          does, then answers (an edit replaces the body while it is open).
+          An access request's body is the phone's line; here its rows say it. */}
       {body && !editing && card.kind !== 'access_request' && (
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
       )}
+      </div>
+      {folds && (
+        <button type="button" data-bots-fold-toggle aria-expanded={!folded} onClick={() => fold(folded)} className={`wmux-bots-fold-toggle ${FOCUS_RING}`}>
+          {t(folded ? 'room.showMore' : 'room.showLess')}
+        </button>
+      )}
+      {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
       {card.kind === 'job_changed' && ctx.jobPort && <JobChangeUndo card={card} t={t} jobPort={ctx.jobPort} />}
     </>
   );
@@ -528,7 +572,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
       data-run-end={runEnd ? 'true' : undefined}
       data-waits-on-owner={waiting && !question ? 'true' : undefined}
     >
-      <div className="wmux-bots-msg-gutter">{runEnd && face ? <BotAvatar bot={face} size={28} /> : null}</div>
+      <div className="wmux-bots-msg-gutter">{!continuation && face ? <BotAvatar bot={face} size={28} /> : null}</div>
       <div className="wmux-bots-msg-main">
         {!continuation && showName && (
           <div className="wmux-bots-msg-head" data-bots-msg-head>
@@ -641,7 +685,7 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
       data-continuation={continuation ? 'true' : undefined}
       data-run-end={runEnd ? 'true' : undefined}
     >
-      <div className="wmux-bots-msg-gutter">{runEnd && face ? <BotAvatar bot={face} size={28} /> : null}</div>
+      <div className="wmux-bots-msg-gutter">{!continuation && face ? <BotAvatar bot={face} size={28} /> : null}</div>
       <div className="wmux-bots-msg-main">
         {!continuation && showName && (
           <div className="wmux-bots-msg-head" data-bots-msg-head>
@@ -765,7 +809,28 @@ function WorkflowRow({ item, ctx, group, onCancel }: { item: Extract<WorkflowTim
   );
 }
 
-function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: readonly WorkflowTimelineItem[]; ctx: RowCtx; group?: boolean; onCancelWorkflow?: React.ComponentProps<typeof BotsWorkflowCard>['onCancel'] }) {
+/** A bot's work item as one card at the time the bot added it, the bot's
+ *  avatar beside it (botsItems.ts). */
+function ItemRow({ item, ctx }: { item: ItemTimelineItem; ctx: RowCtx }) {
+  const face = botFace(item.botId, ctx);
+  const opts = ctx.items;
+  return (
+    <div className="wmux-bots-msg" data-bots-bubble="item" data-run-end="true">
+      <div className="wmux-bots-msg-gutter">{face ? <BotAvatar bot={face} size={28} /> : null}</div>
+      <div className="wmux-bots-msg-main">
+        <BotsItemCard
+          item={item.item}
+          t={ctx.t}
+          {...(opts?.held.has(item.item.n) ? { held: opts.held.get(item.item.n) } : {})}
+          {...(opts ? { prChip: opts.prChip, onOpenAsk: opts.openAsk } : {})}
+          onOpen={(n) => opts?.open(n)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: readonly ChatTimelineItem[]; ctx: RowCtx; group?: boolean; onCancelWorkflow?: React.ComponentProps<typeof BotsWorkflowCard>['onCancel'] }) {
   return (
     <>
       {items.map((item) => {
@@ -776,6 +841,7 @@ function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: 
           case 'message': return <MessageRow key={item.key} item={item} ctx={ctx} group={group} />;
           case 'work': return <WorkRow key={item.key} item={item} ctx={ctx} group={group} />;
           case 'workflow': return <WorkflowRow key={item.key} item={item} ctx={ctx} group={group} onCancel={onCancelWorkflow} />;
+          case 'item': return <ItemRow key={item.key} item={item} ctx={ctx} />;
         }
       })}
     </>
@@ -2142,6 +2208,17 @@ export function waitsOnOwner(card: RoomCardData, livePlans: ReadonlySet<string>)
   return card.kind === 'question' || awaitsApproval(card, livePlans);
 }
 
+/** Whether a scroll position is the end of what is drawn (24px of slack). */
+const atEnd = (el: HTMLElement): boolean => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+
+/** Whether a scroll event that finds the chat short of its end is the late
+ *  one of the chat's own jump there: exactly where that jump put it
+ *  (`jumpTop`; null once its event came). Anything else is the reader's
+ *  scroll, up or down. Pure. */
+export function isOwnJump(scrollTop: number, jumpTop: number | null): boolean {
+  return jumpTop !== null && Math.abs(scrollTop - jumpTop) < 0.5;
+}
+
 /** The narrow layout's way to a bot's workers without going back to the
  *  list (#2231): a round button right of the name pill, mirroring the back
  *  button, that opens the bot's worker tree as a popover. Shown only in the
@@ -2190,6 +2267,49 @@ function HeadWorkers({ rows, name, shownId, t, onOpen }: {
       )}
     </span>
   );
+}
+
+/** How a message's text renders, in a chat and in the Needs you home: rich
+ *  code, @names as the bots they name, and PR and issue links as chips that
+ *  open their thread when `cards` holds it. */
+function useChatMarkdown(
+  bots: readonly FactoryBotRow[],
+  cards: readonly RoomCardData[],
+  roomThreads: Readonly<Record<string, readonly ThreadSummary[] | undefined>>,
+  onThread: (workspaceId: string, threadId: ThreadId) => void,
+): MarkdownOptions {
+  const pattern = useMemo(() => mentionPattern(bots.map((b) => b.bot.name)), [bots]);
+  return useMemo((): MarkdownOptions => ({
+    links: true,
+    richCode: true,
+    htmlPreview: true,
+    // Worker and bot text carries code-like runs (2**31): `*` between
+    // letters or digits is never emphasis here.
+    strictEmphasis: true,
+    ...(pattern ? {
+      mention: {
+        pattern,
+        render: (name: string) => {
+          const row = bots.find((b) => b.bot.name.trim() === name);
+          if (!row) return `@${name}`;
+          return (
+            <span data-bots-mention={row.bot.id} className="wmux-bots-mention" style={{ color: botIdentityColor(row.bot.id) }}>
+              <BotAvatar bot={row.bot} size={14} />
+              {name}
+            </span>
+          );
+        },
+      },
+    } : {}),
+    linkChip: (url, label) => {
+      const ref = githubRef(url);
+      if (!ref) return null;
+      const threadId = `${ref.kind}:${ref.repoKey}#${ref.number}` as ThreadId;
+      const holder = cards.find((c) => c.threadId === threadId);
+      const summary = holder ? roomThreads[holder.workspaceId]?.find((th) => th.threadId === threadId) : undefined;
+      return <RefChip url={url} label={label} title={summary?.title ?? null} onOpen={holder ? () => onThread(holder.workspaceId, threadId) : null} />;
+    },
+  }), [cards, roomThreads, onThread, pattern, bots]);
 }
 
 export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onWorkAskTaken, onClearArchived }: {
@@ -2266,6 +2386,20 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const nameOf = useWorkspaceNames();
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  // Where the chat's own jump to its end put it, until that jump's scroll
+  // event comes (isOwnJump).
+  const jumpTop = useRef<number | null>(null);
+  const pinToBottom = (el: HTMLElement) => {
+    const before = el.scrollTop;
+    el.scrollTop = el.scrollHeight;
+    // A jump that moves nothing sends no event.
+    if (el.scrollTop !== before) jumpTop.current = el.scrollTop;
+  };
+  // A message opened in place grows the chat with no scroll event: a reader
+  // who was at the end is not any more, and nothing pulls them down there.
+  const onFold = useCallback(() => {
+    if (scrollRef.current) atBottom.current = atEnd(scrollRef.current);
+  }, []);
   // A 1:1 spans rooms, whose seqs are separate: the newest card's id says
   // something new arrived.
   const lastId = cards[cards.length - 1]?.id ?? '';
@@ -2296,7 +2430,15 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return buildTimeline(entries, { waits, threads, surfaced, newAfter, work, ...(workAuthor ? { workAuthor } : coordinators ? { workCandidates: coordinators } : {}) });
   }, [main, threads, surfaced, waits, newAfter, work, workAuthor, coordinators]);
   const flows = useConversationWorkflows(conversation, cards);
-  const shownItems = useMemo(() => withWorkflows(items, flows.workflows), [items, flows.workflows]);
+  // A 1:1 also shows what its bot took on, each item as one card.
+  const itemBot = conversation.kind === 'bot' && !removedBot ? conversation.row.bot : null;
+  const workItems = useBotWorkItems(itemBot?.id ?? null, itemBot?.workspaceId ?? null);
+  const chatItems = useMemo(() => (itemBot ? chatWorkItems(workItems, oldestShown(items)) : []), [itemBot, workItems, items]);
+  const heldItems = useHeldItems(chatItems, conversation.kind === 'bot' ? conversation.row.tasks : undefined);
+  const shownItems = useMemo((): ChatTimelineItem[] => {
+    const withFlows = withWorkflows(items, flows.workflows);
+    return itemBot ? withWorkItems(withFlows, chatItems, itemBot.id, itemBot.workspaceId) : withFlows;
+  }, [items, flows.workflows, itemBot, chatItems]);
   // A long chat mounts its recent items; earlier ones are read in on the way up.
   const timelineWindow = useTranscriptWindow({
     resetKey: conversation.id,
@@ -2344,15 +2486,16 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [conversationId, newestAt, inView]);
   // "N new" while scrolled up: the cards from others newer than any seen
   // before (older history read in later is not new), and the workflows saved
-  // since the chat opened.
+  // and work items added since the chat opened.
   const [newCount, setNewCount] = useState(0);
   const newestSeen = useRef(cards.reduce((m, c) => Math.max(m, c.at), 0));
   const openedAt = useRef(Date.now());
   const countedFlows = useRef(new Set<string>());
+  const countedItems = useRef(new Set<number>());
   useEffect(() => {
     const before = newestSeen.current;
     const added = cards.filter((c) => c.actor.kind !== 'human' && c.at > before).length;
-    const addedFlows = countNewWorkflows(flows.workflows, countedFlows.current, openedAt.current);
+    const addedFlows = countNewWorkflows(flows.workflows, countedFlows.current, openedAt.current) + countNewItems(chatItems, countedItems.current, openedAt.current);
     newestSeen.current = cards.reduce((m, c) => Math.max(m, c.at), before);
     if (added > 0) {
       const visible = inView();
@@ -2364,14 +2507,14 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (el && atBottom.current) {
       // A hidden window draws no frames, and Blink keeps a scroll event (with
       // the whole chat, once it unmounts) until the next one: pin on return.
-      if (document.visibilityState !== 'hidden') el.scrollTop = el.scrollHeight;
+      if (document.visibilityState !== 'hidden') pinToBottom(el);
     } else if (added + addedFlows > 0) setNewCount((n) => n + added + addedFlows);
     markSeen();
-  }, [lastId, workers.length, markSeen, cards, inView, flows.workflows]);
+  }, [lastId, workers.length, markSeen, cards, inView, flows.workflows, chatItems]);
   useEffect(() => {
     const onVisible = () => {
       const el = scrollRef.current;
-      if (el && atBottom.current && document.visibilityState !== 'hidden') el.scrollTop = el.scrollHeight;
+      if (el && atBottom.current && document.visibilityState !== 'hidden') pinToBottom(el);
       markSeen();
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -2383,7 +2526,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     const el = scrollRef.current;
     const ro = el && typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(() => {
-        if (atBottom.current) el.scrollTop = el.scrollHeight;
+        if (atBottom.current) pinToBottom(el);
         markSeen();
       })
       : null;
@@ -2396,7 +2539,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [markSeen]);
   const toBottom = () => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) pinToBottom(el);
     atBottom.current = true;
     setNewCount(0);
     markSeen();
@@ -2523,38 +2666,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [tasks, openWorkspaceIds]);
   // PR and issue links become chips: titled from a thread this conversation
   // holds, which they open beside the chat.
-  const pattern = useMemo(() => mentionPattern(bots.map((b) => b.bot.name)), [bots]);
-  const markdown = useMemo((): MarkdownOptions => ({
-    links: true,
-    richCode: true,
-    htmlPreview: true,
-    // Worker and bot text carries code-like runs (2**31): `*` between
-    // letters or digits is never emphasis here.
-    strictEmphasis: true,
-    ...(pattern ? {
-      mention: {
-        pattern,
-        render: (name: string) => {
-          const row = bots.find((b) => b.bot.name.trim() === name);
-          if (!row) return `@${name}`;
-          return (
-            <span data-bots-mention={row.bot.id} className="wmux-bots-mention" style={{ color: botIdentityColor(row.bot.id) }}>
-              <BotAvatar bot={row.bot} size={14} />
-              {name}
-            </span>
-          );
-        },
-      },
-    } : {}),
-    linkChip: (url, label) => {
-      const ref = githubRef(url);
-      if (!ref) return null;
-      const threadId = `${ref.kind}:${ref.repoKey}#${ref.number}` as ThreadId;
-      const holder = cards.find((c) => c.threadId === threadId);
-      const summary = holder ? roomThreads[holder.workspaceId]?.find((th) => th.threadId === threadId) : undefined;
-      return <RefChip url={url} label={label} title={summary?.title ?? null} onOpen={holder ? () => onThread(holder.workspaceId, threadId) : null} />;
-    },
-  }), [cards, roomThreads, onThread, pattern, bots]);
+  const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);
   // The Resume on a system card saying a stopped worker can resume: the
   // same resume as the panel's menu.
   // Every task the bots list, not only the few the rail shows.
@@ -2574,7 +2686,31 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     run: applyTask,
     folded: foldedTasks,
   }), [readOnly, applyTask, bots, foldedTasks]);
-  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, markdown, ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  // A work item's card: its detail opens in the Work panel, its question
+  // goes where Work's own link goes (openAsk, defined below).
+  const openAskRef = useRef<(cardId: string) => void>(() => undefined);
+  const openItem = useCallback((n: number) => {
+    useStore.getState().setBotsWorkerPanel(null);
+    setOpenThread(null);
+    setOpenFile(null);
+    setItemAsk({ n, nonce: Date.now() });
+    setWorkOpen(true);
+  }, []);
+  const itemsCtx = useMemo((): RowCtx['items'] => (itemBot ? {
+    held: heldItems,
+    prChip: (pr) => {
+      const url = workCtx.prUrl(pr.taskId);
+      return url ? markdown.linkChip?.(url, null) ?? null : null;
+    },
+    open: openItem,
+    // A question whose card is not read yet opens the item's detail, whose
+    // link finds it once read, rather than doing nothing.
+    openAsk: (cardId, n) => {
+      if (roomCards.some((c) => c.id === cardId)) openAskRef.current(cardId);
+      else openItem(n);
+    },
+  } : undefined), [itemBot, heldItems, workCtx, markdown, roomCards]);
+  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -2603,6 +2739,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     pendingAsk.current = cardId;
     revealRow(at);
   }, [roomCards, onThread, shownItems, revealRow]);
+  openAskRef.current = openAsk;
   useEffect(() => {
     const id = pendingAsk.current;
     if (id && scrollToCard(id)) pendingAsk.current = null;
@@ -2661,7 +2798,15 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
           className="wmux-bots-messages"
           onScroll={(e) => {
             const el = e.currentTarget;
-            const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            let bottom = atEnd(el);
+            // The event of a jump to the end can come after more was drawn
+            // (the work items are read once the chat is open): it stays there.
+            const own = isOwnJump(el.scrollTop, jumpTop.current);
+            jumpTop.current = null;
+            if (!bottom && own && atBottom.current) {
+              pinToBottom(el);
+              bottom = true;
+            }
             atBottom.current = bottom;
             timelineWindow.onScroll(bottom);
             if (bottom) {
@@ -2776,6 +2921,144 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}
         stop={shownStopTaskId && stopPort.stopTask ? { taskId: shownStopTaskId, stopTask: stopPort.stopTask } : undefined}
         style={sideStyle}
+      />
+    )}
+    </div>
+  );
+}
+
+const NO_SENT: Readonly<Record<string, SentTo[] | null>> = {};
+const NO_STARTED: ReadonlySet<string> = new Set();
+
+/** The Needs you home (botsNeedsYou.ts) in the chat's place: one summary
+ *  line, then each bot that waits on the owner — its waiting cards drawn as
+ *  in its chat and answered right here, each with where it was asked, and
+ *  its workers waiting on input. Nothing waiting: one quiet line. */
+export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = false, jobPort, titleOf, onOpen, onOpenWorker, onBack }: {
+  home: NeedsYouHome;
+  /** Every card read, across rooms: they name threads as the chat does. */
+  roomCards: readonly RoomCardData[];
+  bots: readonly FactoryBotRow[];
+  t: T;
+  api?: RoomsApi | null;
+  now?: number;
+  readOnly?: boolean;
+  jobPort?: Pick<FactoryBotPort, 'update'>;
+  /** A conversation's name as the list shows it. */
+  titleOf: (conversationId: string) => string;
+  /** Opens a conversation, with a thread beside it when the card lives in one. */
+  onOpen: (conversationId: string, thread?: { workspaceId: string; threadId: ThreadId }) => void;
+  onOpenWorker: (botId: string, workspaceId: string) => void;
+  onBack: () => void;
+}): React.ReactElement {
+  const actors = useStore((s) => s.roomActors);
+  const nameOf = useWorkspaceNames();
+  const idLabels = useIdLabels(bots, t);
+  const roomThreads = useStore((s) => s.roomThreads);
+  // A waiting card's thread opens in the conversation that shows the card.
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
+  const waitingAll = useMemo(() => home.bots.flatMap((b) => b.waiting), [home]);
+  const waitingCards = useMemo(() => waitingAll.map((w) => w.card), [waitingAll]);
+  const onCardThread = useCallback((workspaceId: string, threadId: ThreadId) => {
+    const at = waitingAll.find((w) => w.card.workspaceId === workspaceId && w.card.threadId === threadId);
+    if (at) openRef.current(at.conversationId, { workspaceId, threadId });
+  }, [waitingAll]);
+  const markdown = useChatMarkdown(bots, waitingCards, roomThreads, onCardThread);
+  // A file a waiting card carries opens beside the home, as in a chat.
+  const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [split, setSplit] = useState(readSideSplit);
+  const requestTitle = useMemo(() => {
+    const byThread = requestTitles(roomCards);
+    return (threadId: ThreadId) => byThread.get(threadId) ?? null;
+  }, [roomCards]);
+  const taskTitle = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const r of bots) for (const task of r.tasks ?? []) byId.set(task.taskId, task.title);
+    return (id: string) => byId.get(id) ?? null;
+  }, [bots]);
+  const botNames = useMemo(() => bots.map((b) => b.bot.name), [bots]);
+  const title = t('botsPage.needsYou.title');
+  const summary = needsYouSummary(home, (c) => titleOf(c.id), t);
+  return (
+    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={openFile ? 'true' : undefined}>
+    <section className="wmux-bots-chat" data-bots-needs-you aria-label={title}>
+      <div className="wmux-bots-chat-head">
+        <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9,2.5 4.5,7 9,11.5" /></svg>
+        </button>
+        <span className="wmux-bots-pill" data-bots-needs-title>
+          <span className="min-w-0 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{title}</span>
+        </span>
+      </div>
+      <div className="wmux-bots-scroll-wrap">
+        <div className="wmux-bots-messages" data-bots-messages>
+          <div className="wmux-bots-column">
+            <p className={home.total === 0 ? 'wmux-bots-needs-empty' : 'wmux-bots-needs-summary'} data-bots-needs-summary role="status">{summary}</p>
+            {home.total === 0 && <p className="wmux-bots-needs-hint">{t('botsPage.needsYou.noneHint')}</p>}
+            {home.bots.map((b) => {
+              const bot = b.conversation.row.bot;
+              const ctx: RowCtx = {
+                t, bots, actors, api, now, readOnly, ...(readOnly || !jobPort ? {} : { jobPort }), nameOf, botNames, taskTitle, requestTitle, idLabels,
+                sent: NO_SENT, started: NO_STARTED, selfBot: bot.id, markdown, onOpenFile: setOpenFile, shownFileId: openFile?.file.id ?? null,
+                onThread: (workspaceId, threadId) => onOpen(b.waiting.find((w) => w.card.threadId === threadId)?.conversationId ?? b.conversation.id, { workspaceId, threadId }),
+              };
+              return (
+                <section key={b.conversation.id} className="wmux-bots-needs-bot" data-bots-needs-bot={bot.id} aria-label={titleOf(b.conversation.id)}>
+                  <div className="wmux-bots-needs-head">
+                    <BotAvatar bot={bot} size={20} />
+                    <span className="min-w-0 truncate" style={botNameStyle(bot.id)}>{titleOf(b.conversation.id)}</span>
+                    <span className="shrink-0 text-[var(--attention-text)]">{t('sidebar.fleetNeedsYou', { count: b.count })}</span>
+                    <button type="button" data-bots-needs-open={b.conversation.id} onClick={() => onOpen(b.conversation.id)} className={`wmux-bots-work-link ml-auto ${FOCUS_RING}`}>
+                      {t('botsPage.needsYou.openChat')}
+                    </button>
+                  </div>
+                  {/* An access request reads as a message with its answers, as in the 1:1. */}
+                  {b.waiting.map(({ card, conversationId }) => (
+                    <div key={card.id} data-bots-needs-card={card.id}>
+                      <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: card.kind !== 'access_request' }} ctx={ctx} group={false} />
+                      <button
+                        type="button"
+                        data-bots-needs-where={conversationId}
+                        onClick={() => onOpen(conversationId, isConversationThread(card.threadId) ? undefined : { workspaceId: card.workspaceId, threadId: card.threadId })}
+                        title={fullTime(card.at)}
+                        className={`wmux-bots-needs-where ${FOCUS_RING}`}
+                      >
+                        {t('botsPage.needsYou.askedIn', { where: titleOf(conversationId), time: clockTime(card.at) })}
+                      </button>
+                    </div>
+                  ))}
+                  {b.workers.map((r) => (
+                    <div key={r.workspaceId} className="wmux-bots-needs-worker" data-bots-needs-worker={r.workspaceId}>
+                      <span aria-hidden="true" className="wmux-bots-work-dot" style={{ background: r.cls === 'error' ? 'var(--accent-red)' : 'var(--attention)' }} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] text-[var(--text-main)]">{r.name}</span>
+                        <span className={`block truncate text-[12px] ${r.cls === 'error' ? 'text-[var(--accent-red)]' : 'text-[var(--attention-text)]'}`}>
+                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
+                        </span>
+                      </span>
+                      <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
+                        {t('botsPage.needsYou.openWorker')}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
+    {openFile && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={(next, done) => { setSplit(next); if (done) writeSideSplit(next); }} />}
+    {openFile && (
+      <BotsFilePanel
+        key={`${openFile.workspaceId}:${openFile.file.id}`}
+        open={openFile}
+        api={api}
+        t={t}
+        onClose={() => setOpenFile(null)}
+        style={{ width: `${(split * 100).toFixed(2)}%` }}
       />
     )}
     </div>

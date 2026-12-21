@@ -221,6 +221,16 @@ export function separatorLabel(at: number, now: number, t: T, locale?: string): 
   return t('botsPage.chat.dateTime', { date, time });
 }
 
+/** A message longer than this folds to its first lines (Show more), when
+ *  they do not already show it whole (messageFold.ts). */
+export const LONG_MESSAGE = { chars: 900, lines: 14 } as const;
+
+/** Whether a message's text is long enough to fold. Pure. */
+export function isLongMessage(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > LONG_MESSAGE.chars || trimmed.split('\n').length > LONG_MESSAGE.lines;
+}
+
 /** Elapsed time as m:ss (h:mm:ss past an hour). */
 export function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

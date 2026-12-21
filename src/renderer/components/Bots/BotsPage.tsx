@@ -50,7 +50,7 @@ import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
 import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
-import { BotsChat } from './BotsChat';
+import { BotsChat, BotsNeedsYou } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
@@ -77,6 +77,7 @@ import { InlineConfirm } from './InlineConfirm';
 import GuestBotsDialog, { type GuestConversationOption } from './GuestBotsDialog';
 import { getGuestBotPort, type GuestBotPort } from './guestBots';
 import { lastBotsConversation, rememberBotsConversation } from './botsSelection';
+import { NEEDS_YOU_ID, needsYouHome } from './botsNeedsYou';
 import './bots.css';
 
 type T = ReturnType<typeof useT>;
@@ -887,7 +888,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     select(botConversationId(bot.id));
   };
   const starting = pending && pendingStarting && selectedId === pendingId ? pending.bot : null;
-  const selected = starting ? null : rows.find((r) => r.c.id === selectedId) ?? rows[0] ?? null;
+  // The Needs you home takes the chat's place while chosen (botsNeedsYou.ts).
+  const homeOpen = !starting && selectedId === NEEDS_YOU_ID;
+  const home = useMemo(() => needsYouHome(model.conversations), [model.conversations]);
+  const selected = starting || homeOpen ? null : rows.find((r) => r.c.id === selectedId) ?? rows[0] ?? null;
 
   // The selected bots, as in a file picker (DESIGN.md › Bots › Folders): the
   // open bot plus any picked with Ctrl/Shift.
@@ -927,7 +931,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     return () => reads.abort();
   }, [removedOpen?.id, removedOpen?.workspaceId]);
 
-  const selectedKey = starting ? pendingId : selected?.c.id ?? null;
+  const selectedKey = starting ? pendingId : homeOpen ? NEEDS_YOU_ID : selected?.c.id ?? null;
   useEffect(() => {
     if (selectedKey) rememberBotsConversation(selectedKey);
   }, [selectedKey]);
@@ -1231,6 +1235,25 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             {shown.length === 0 && rows.length > 0 && !chatSearch.pending && <p className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noMatch')}</p>}
             {rows.length === 0 && !starting && <p data-bots-empty className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noConversations')}</p>}
             {folderError !== null && <p data-bots-folder-error role="alert" className="px-4 py-2 text-[12px] text-[var(--accent-red)]">{t('botsPage.folders.failed', { reason: folderError })}</p>}
+            {!q && rows.length > 0 && (
+              <button
+                type="button"
+                data-bots-home
+                aria-current={homeOpen ? 'true' : undefined}
+                aria-label={[t('botsPage.needsYou.title'), home.total > 0 ? t('sidebar.fleetNeedsYou', { count: home.total }) : t('botsPage.needsYou.rowNone')].join(', ')}
+                onClick={() => select(NEEDS_YOU_ID)}
+                className={`wmux-bots-row-button wmux-bots-needs-row ${homeOpen ? 'is-selected' : ''} ${FOCUS_RING}`}
+              >
+                <span aria-hidden="true" className="wmux-bots-needs-icon">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 9.5h3l1 2h3l1-2h3" /><path d="M3.5 4.5 2.5 9.5v3h11v-3l-1-5z" /></svg>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{t('botsPage.needsYou.title')}</span>
+                  <span className="block truncate text-[12px] text-[var(--text-muted)]">{home.total > 0 ? t('botsPage.needsYou.rowSome', { count: home.total }) : t('botsPage.needsYou.rowNone')}</span>
+                </span>
+                <NeedsBadge count={home.total} />
+              </button>
+            )}
             {naming && (
               <div className="wmux-bots-folder-head" data-bots-folder-draft>
                 <FolderNameInput initial="" label={t('botsPage.folders.nameLabel')} testId="bots-folder-new" onCommit={(name) => createFolder(name, naming.botIds)} onCancel={() => setNaming(null)} />
@@ -1333,6 +1356,24 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               onDiscard: () => { settingsDirty.current = false; setLeaveAsk(null); leaveAsk.go(); },
               onKeep: () => setLeaveAsk(null),
             } : null}
+          />
+        ) : homeOpen ? (
+          <BotsNeedsYou
+            home={home}
+            roomCards={everyCard}
+            bots={bots}
+            t={t}
+            api={api}
+            now={now}
+            readOnly={paused}
+            jobPort={botPort}
+            titleOf={(id) => rows.find((r) => r.c.id === id)?.title ?? id}
+            onOpen={(conversationId, thread) => {
+              select(conversationId);
+              if (thread) setThreadAsk({ conversationId, ...thread, nonce: Date.now() });
+            }}
+            onOpenWorker={openWorker}
+            onBack={() => setView('list')}
           />
         ) : selected ? (
           <BotsChat

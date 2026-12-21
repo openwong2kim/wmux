@@ -61,7 +61,7 @@ function StatusWord({ status, t }: { status: WorkItemStatus; t: T }) {
 
 /** The items whose worker's pane waits on a usage limit or its provider,
  *  from the panes' state the renderer already holds (no read of its own). */
-function useHeldItems(items: readonly WorkItemView[] | null, tasks: readonly BotTaskView[] | undefined): ReadonlyMap<number, PaneWait> {
+export function useHeldItems(items: readonly WorkItemView[] | null, tasks: readonly BotTaskView[] | undefined): ReadonlyMap<number, PaneWait> {
   const workspaces = useStore((s) => s.workspaces);
   const allLimits = useStore((s) => s.usageLimits);
   const allWaits = useStore((s) => s.providerWaits);
@@ -83,7 +83,7 @@ function useHeldItems(items: readonly WorkItemView[] | null, tasks: readonly Bot
 
 /** A held worker's reason: "usage limit until 14:00", "usage limit" (no
  *  reset known yet) or "provider". */
-function paneWaitText(wait: PaneWait, t: T): string {
+export function paneWaitText(wait: PaneWait, t: T): string {
   if (wait.kind === 'provider') return t('botsPage.items.waitProvider');
   return wait.resetsAt !== undefined
     ? t('botsPage.items.waitLimitUntil', { clock: formatResetClock(wait.resetsAt, Date.now(), getLocale()) })

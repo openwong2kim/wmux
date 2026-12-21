@@ -742,6 +742,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   rail badge is the sum of the bot rows — one count, read from one model.
   While the bots are paused nothing on the page can be answered, so
   nothing is counted (rows and rail alike).
+- **Needs you home (owner decision 2026-12-22):** one row pinned at the
+  top of the list, above the folders (the second exception to "nothing is
+  pinned"; hidden while searching): a 32px round `--selection-subtle` icon in
+  the avatar's place, "Needs you", one muted line ("3 waiting on you" or
+  "Nothing waiting") and the orange needs-you count — the sum of the bot
+  rows' counts, the rail badge's own number. Chosen, it takes the chat's
+  place (the 44px header band with "Needs you"; the narrow layout's back
+  button): one 14px summary line, "3 things wait on you, from Lead, Dev.",
+  then one section per bot that waits, the newest first — a 12px/500 name
+  row (its 20px avatar, its name in its identity colour, the count in the
+  needs-you text, a muted **Open chat** at the end), its waiting cards
+  newest first drawn exactly as in its chat and answered right there, each
+  with its files (a file opens in the side panel beside the home) and
+  one 11px muted "Asked in <conversation> · <clock>" under it that opens
+  that conversation (the card's thread beside it), then its workers
+  waiting on it, one needs-you-hairline row each (the needs-you dot, the
+  title, what it waits for in the needs-you text, **Open**; one stopped
+  with an error has the danger dot and "Stopped with an error" in red). A
+  section holds exactly what its row counts. With nothing
+  waiting: "Nothing waits on you right now." centred, and one muted hint.
+  While the bots are paused nothing waits (nothing can be answered).
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot
   count) in the chat's 44px header row, the messages under it with no rule
   between. A group's pill opens its settings (Group chats, above); a bot's
@@ -984,21 +1005,31 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   Bots, "Review unlisted bot commands" (on by default).
   Last, Your rules, one mono line each with a muted Remove that acts at
   once; empty lists are one muted line. No fills, no chips.
-- **Messages are bubbles in runs (owner decision 2026-10-14, the reference
-  messenger's look; replaces the same day's flat rows):** a bot's messages
-  on the left in soft `--selection-subtle` bubbles (18px radius, fill only,
-  no border), the owner's on the right in the user bubble's content-10%
-  fill. A **run** — one author's messages, each less than ten minutes after
-  the last, nothing between them — shows, in a room, the bot's name in
-  12px above its first bubble, and the bot's 28px avatar once, beside its
-  last bubble (bottom-left); bubbles of a run sit 4px apart, runs 12px, a
-  bubble at most 78% of the column (density, owner decision 2026-10-14). A 1:1
+- **Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14
+  bubbles on the bot's side):** a bot's messages read as text on the page —
+  no fill, no border — across the column beside its avatar, the owner's on
+  the right in the user bubble's content-10% fill (20px radius, 10px 14px
+  padding, at most 75% of the column). A **run** — one author's messages,
+  each less than ten minutes after the last, nothing between them — shows,
+  in a room, the bot's name in 12px above its first message, and the bot's
+  28px avatar once, beside its first message (top-left, 10px from the
+  text); messages of a run sit 4px apart, runs 18px. Message text is 15px
+  with a 1.6 line height, paragraphs 10px apart; the composer's text is
+  15px/1.5. A bot's message longer than 900 characters or 14 lines folds to
+  its first 12 lines with a text-only **Show more** under it (no fade: the
+  cut is the fold), **Show less** once open; open is kept for the session.
+  The fold is measured: a message those lines already show, or all but one
+  line of it, is not folded, and the cut falls between lines, before a code
+  block or table it would run through (one that starts in the first third is
+  cut between its own lines), and before a heading it would leave last.
+  What is under the cut takes no focus.
+  A card that waits on the owner never folds. A 1:1
   shows no name for its own bot (the pill names it); another bot speaking
   in it (work its 1:1 started) is named as in a room. The full date and time is the
   bubble's tooltip. A bot's kind word (Verdict, Report; a refusal's red, a
   budget's yellow, a waiting card's needs-you text) and a verdict's word
-  sit in 11px muted at the top of its bubble; the title and body read as one
-  14px/1.45 `--text-main` text, in full (no Show more) — a question or
+  sit in 11px muted at the top of its message; the title and body read as one
+  15px/1.6 `--text-main` text (folded past the limit above) — a question or
   greeting card's body too; the owner's text is
   markdown too. A GitHub pull request or issue link in a message is a
   compact chip — its line mark, `#N` in mono and the title when a thread of
@@ -1014,7 +1045,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   request waiting on the owner sits in a 14px-radius card whose only
   boundary is the needs-you hairline, with its answers (one shared
   component: a plan's Approve — the primary — Edit and Decline, a
-  proposal's Approve / Decline) under the title. A plan names each
+  proposal's Approve / Decline) under the title and the body (owner
+  decision 2026-12-22: what a yes does is read before the answers; an Edit
+  hides the body while it is open). A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
   message sent from here; once the bot has taken the message up it stays
@@ -1215,6 +1248,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (waiting or stale); a snoozed one shows Unsnooze. A move refused because
   the item changed meanwhile reads the list again and says so in one
   muted line. Read on open and on every bot event.
+- **Work items in the chat (owner decision 2026-12-22):** each item also
+  shows in the bot's 1:1 as one card at the time the bot added it, drawn as
+  the item stands now, so a change updates the same card in place and adds
+  no line. It wears the work card's look (14px radius, a `--line` hairline,
+  no fill, the bot's 28px avatar beside it, never inside a run): first, in
+  11px muted, "Work item · <state>" with the state's mark (a steady muted
+  dot for Planned, In progress and Waiting, the needs-you dot and text, a
+  success check and Done, no mark for Cancelled) and, for a held worker,
+  "· usage limit until <clock>" or "· provider"; then the title in
+  14px/500; one 13px `--text-sub` line, two lines at most — what a
+  Waiting item waits on, else the bot's note; and a foot: its tasks' pull
+  requests (the PR chip with its state in words beside it, "· merged",
+  where the repository is known, else "PR #12 · merged"), "Updated
+  <clock>", and at the right end the links (the foot wraps, so they stay
+  in view) **See the question** (while it needs the owner and its question
+  is raised: the card in the chat, or its thread in the side panel; a card
+  not read yet opens the item's detail instead) and
+  **Open in Work** (its detail in the Work panel). Every open item shows;
+  a closed one only when it was added within the history the chat has
+  read (older ones stay in Closed). An item added while the chat is open
+  counts in the "N new" pill. A group chat shows none.
 - **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
   job in one muted line, and three first messages as chips (the composer's
   chip style) that fill the composer (they never send by themselves).
@@ -3156,6 +3210,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-19 | A local pane whose agent waits on a terminal prompt (a permission or "Do you want to proceed?" dialog, an AskUserQuestion, a PreToolUse gate) is a Needs you to-do: `<workspace> · <agent> · Prompt` over the fixed line "Waiting on you in its terminal.", a muted terminal icon, no countdown, no colour, and no screen or command text. Enter goes to the pane; nothing is answered in the Inbox. It leaves when the pane stops waiting, wherever the prompt was answered. One row per pane: a plan to-do, else a prompt to-do, else the notification row. The pane's newest Needs-you notification row is hidden while a to-do lists it (the bell still counts it while unread). A turn that ended on a question and a shell command waiting on stdin stay as they are. Remote panes and bot workers are not listed. Like Fleet, notification mutes do not hide it, and it cannot be snoozed. Replaces "A pane's ordinary terminal prompt stays its Needs-you notification row" | A prompt is the commonest thing that waits on the person, and the Inbox showed it only as news that stayed after the pane moved on. The renderer already holds the pane's waiting state, so the row lives and leaves with no new IPC. A fixed phrase keeps command lines and secrets on screen out of a floating list |
 | 2026-12-21 | Orchestrator decision (roadmap #1904): the Inbox gains a Catch up view, one row per pane whose agent finished a turn since the person last opened it, quoting the agent's own last message from the daemon's run history, with the outcome, the time and the pane, Enter going to the pane, and closed panes' runs listed but not jumpable. Amends Components › Inbox. On the 2026-12-19 rule ("a fixed phrase keeps command lines and secrets on screen out of a floating list"): Catch up quotes only the agent's own final prose, the hook's `last_assistant_message` (on a failed turn, the provider's error text), never screen text, a command line or tool input. It shows only after the person opens Catch up, clamped to 4 lines. The phone's run history already shows the same text. A turn with no such words shows a fixed line, never the daemon's placeholder as if the agent said it | After time away, the person had no single place to read what each agent ended on: the record existed for the phone but not on the desktop. Quoting, not summarising, keeps the agent's own words. A seen marker keeps the view to what is new |
 | 2026-12-21 | Orchestrator decision (roadmap #1904, "the attention inbox as the first screen"): Settings › Notifications gains "Open the Inbox on launch", off by default. When on, the main window opens the Inbox once at launch, on Catch up when there are new turns, else on the Inbox list; the check does not move the seen marker, and it never reopens on its own. Catch up's Show all label now starts on the words' left edge. Amends Components › Inbox | A person who wants the Inbox as the first screen had to press Ctrl+I every launch. Opt-in keeps the default launch unchanged; opening once and never again respects a closed panel |
+| 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 
 ### Desktop conversation view
 

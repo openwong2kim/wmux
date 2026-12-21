@@ -111,6 +111,14 @@ export interface BotConversation extends ConversationBase {
   /** Its newest post in a group chat, when newer than its 1:1's newest
    *  message (the row's preview says where it spoke). */
   elsewhere?: { card: RoomCard; conversationId: string };
+  /** The cards it waits on the owner for (its open questions, its live plan
+   *  and open proposals, approvals, the access requests main wrote in its
+   *  1:1), each with the conversation that shows it, newest first: the
+   *  Needs you home lists them. Absent: none (and always while read-only). */
+  waiting?: Array<{ card: RoomCard; conversationId: string }>;
+  /** Its workers waiting on the owner that `needsYou` counts by themselves
+   *  (no open question of its asks about their task). Absent: none. */
+  waitingWorkers?: BotWorker[];
   /** The bot was deleted: its 1:1 stays to read (its messages stay), at the
    *  bottom of the list, with nothing to send or change. `row` then holds
    *  only what its tombstone kept. */
@@ -618,7 +626,16 @@ export function buildBots(input: BotsInput): BotsModel {
       ? undefined
       : newestOf(inGroups.filter((g) => waits(g.card)));
     const lastGroupPost = newestOf(inGroups);
+    const ownId = botConversationId(row.bot.id);
+    const waitsHere = (c: RoomCard): boolean => (c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
+      || (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id);
+    const waiting = input.readOnly ? [] : [
+      ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
+      ...inGroups.filter((g) => waitsHere(g.card)),
+    ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
     const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
+    // A waiting worker whose question the bot already asked counts once.
+    const held = input.readOnly ? [] : waitingWorkers(workers, openQuestionTasks(asked, row.bot.id, input.threads));
     return {
       kind: 'bot',
       id: botConversationId(row.bot.id),
@@ -633,8 +650,9 @@ export function buildBots(input: BotsInput): BotsModel {
       lone,
       ...(groupWait ? { needsAt: { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId } } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
-      // A waiting worker whose question the bot already asked counts once.
-      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + waitingWorkers(workers, openQuestionTasks(asked, row.bot.id, input.threads)),
+      ...(waiting.length > 0 ? { waiting } : {}),
+      ...(held.length > 0 ? { waitingWorkers: held } : {}),
+      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + held.length,
     };
   });
 
@@ -702,8 +720,8 @@ function newestOf<E extends { card: RoomCard }>(list: readonly E[]): E | undefin
 
 /** The workers waiting on the owner that no open question already asks
  *  about (by task). Pure. */
-export function waitingWorkers(workers: readonly BotWorker[], askedTasks: ReadonlySet<string>): number {
-  return workers.filter((w) => w.waiting && !(w.taskId && askedTasks.has(w.taskId))).length;
+export function waitingWorkers(workers: readonly BotWorker[], askedTasks: ReadonlySet<string>): BotWorker[] {
+  return workers.filter((w) => w.waiting && !(w.taskId && askedTasks.has(w.taskId)));
 }
 
 /** The rail badge: every 1:1 row's needs-you, summed. */
