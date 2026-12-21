@@ -21,7 +21,7 @@
  * Elsewhere, and with a core that predates the contract, all are no-ops.
  */
 import fs from 'node:fs';
-import path from 'node:path';
+import { nativeHelperCandidates } from '../shared/nativeHelper';
 import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 
 export const PANE_STOP_CAPABILITY = 'pane-stop-v1';
@@ -47,10 +47,7 @@ export interface NativePaneStop {
  * finds the core.
  */
 export function reaperExeCandidates(dirname: string, resources: string | undefined): string[] {
-  return [
-    ...(resources ? [path.join(resources, 'native-hooks', 'wmux-native.exe')] : []),
-    path.join(dirname, '..', 'native-hooks', 'wmux-native.exe'),
-  ];
+  return nativeHelperCandidates(dirname, resources, 'win32');
 }
 
 /** The packaged `wmux-native.exe`, or null in a build that ships none. */

@@ -206,7 +206,8 @@ process.stdin.on('data', (chunk) => {
     answer(req.op, req.path, req.from).then((a) => process.stdout.write(JSON.stringify({ id: req.id, answer: a }) + '\\n'));
   }
 });
-process.stdin.on('end', () => process.exit(0));
+// Not process.exit, which waits for a read that is stuck.
+process.stdin.on('end', () => process.kill(process.pid, 'SIGKILL'));
 process.stdout.on('error', () => process.exit(0));
 `;
 
@@ -228,6 +229,13 @@ function readerCommand(): { command: string; env: NodeJS.ProcessEnv } {
  * runtime from then on. Shared by every reader, so each is found out once.
  */
 const unusableHelpers = new Set<string>();
+const helperKey = (helper: readonly string[]): string => helper.join('\0');
+
+/** The packaged native reader's command line, or null in a build that ships none. */
+function nativeReaderCommand(): string[] | null {
+  const exe = packagedNativeHelper();
+  return exe ? [exe, 'path-reader'] : null;
+}
 
 /**
  * A reader process for one share, started on first use (see ProbeReader). It
@@ -249,19 +257,19 @@ export class ChildProbeReader extends QueuedProbeReader {
 
   private idleTimer: NodeJS.Timeout | null = null;
   /** The helper the live process runs, until it says it is ready; else null. */
-  private onTrial: string | null = null;
+  private onTrial: readonly string[] | null = null;
 
   /**
    * @param idleMs Lets the process go after this long with nothing to read
    *   (the next read starts a new one). Omitted, it lives until closed or killed.
-   * @param helper The native helper to run, or null for the script. Defaults
-   *   to the packaged one, except when a test brings its own script.
+   * @param helper The native helper's command line, or null for the script.
+   *   Defaults to the packaged one, except when a test brings its own script.
    */
   constructor(
     deadlineMs = SHARE_READ_DEADLINE_MS,
     private readonly source = SHARE_READER_SOURCE,
     private readonly idleMs?: number,
-    private readonly helper: string | null = source === SHARE_READER_SOURCE ? packagedNativeHelper() : null,
+    private readonly helper: readonly string[] | null = source === SHARE_READER_SOURCE ? nativeReaderCommand() : null,
   ) {
     super(deadlineMs);
   }
@@ -291,7 +299,7 @@ export class ChildProbeReader extends QueuedProbeReader {
     if (!this.child) return;
     this.kills++;
     // Not even its first line in all that time: do not try this helper again.
-    if (this.onTrial) unusableHelpers.add(this.onTrial);
+    if (this.onTrial) unusableHelpers.add(helperKey(this.onTrial));
     this.retire(new Error('reader replaced after a missed deadline'));
   }
 
@@ -318,8 +326,18 @@ export class ChildProbeReader extends QueuedProbeReader {
   private start(): ChildProcess {
     const generation = ++this.generation;
     const { command, env } = readerCommand();
-    const helper = this.helper && !unusableHelpers.has(this.helper) ? this.helper : null;
-    const child = spawn(helper ?? command, helper ? ['path-reader'] : ['-e', this.source], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const helper = this.helper && !unusableHelpers.has(helperKey(this.helper)) ? this.helper : null;
+    const [file, ...args] = helper ?? [command, '-e', this.source];
+    let child: ChildProcess;
+    try {
+      child = spawn(file, args, { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    } catch (err) {
+      // Some refusals (a file of the wrong format, a Windows policy) throw here
+      // instead of raising 'error'.
+      if (!helper) throw err;
+      unusableHelpers.add(helperKey(helper));
+      return this.start();
+    }
     this.child = child;
     this.onTrial = helper;
     this.starts++;
@@ -358,8 +376,8 @@ export class ChildProbeReader extends QueuedProbeReader {
   }
 
   /** The helper ended before it was ready: the script takes over the read it was given. */
-  private giveUpHelper(helper: string): void {
-    unusableHelpers.add(helper);
+  private giveUpHelper(helper: readonly string[]): void {
+    unusableHelpers.add(helperKey(helper));
     const waiting = this.waiting;
     this.waiting = null;
     this.retire(new Error('reader exited'));
