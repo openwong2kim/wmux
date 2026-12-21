@@ -757,8 +757,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   with its files (a file opens in the side panel beside the home) and
   one 11px muted "Asked in <conversation> · <clock>" under it that opens
   that conversation (the card's thread beside it), then its workers
-  waiting on input, one needs-you-hairline row each (the needs-you dot, the
-  title, what it waits for in the needs-you text, **Open**). With nothing
+  waiting on it, one needs-you-hairline row each (the needs-you dot, the
+  title, what it waits for in the needs-you text, **Open**; one stopped
+  with an error has the danger dot and "Stopped with an error" in red). A
+  section holds exactly what its row counts. With nothing
   waiting: "Nothing waits on you right now." centred, and one muted hint.
   While the bots are paused nothing waits (nothing can be answered).
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot

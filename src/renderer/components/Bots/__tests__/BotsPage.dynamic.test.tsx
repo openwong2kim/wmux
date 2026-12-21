@@ -2936,6 +2936,24 @@ describe('Bots page', () => {
     expect(top).toBe(600);
   });
 
+  it('a worker stopped with an error says so in red in the home', async () => {
+    cards = [cards[0]];
+    bots[1] = { ...bots[1], tasks: [
+      { taskId: 'a', botId: LEAD, workspaceId: 'w1', title: 'Fix login', status: 'input_required', stage: 'needs_input', summary: 'Which cookie?', taskWorkspaceId: 't1', updatedAt: 1 },
+    ] } as never;
+    seedRooms();
+    await render(<BotsPage />);
+    await act(async () => q('[data-bots-home]')!.click());
+    expect(q('[data-bots-needs-worker="t1"]')!.textContent).toContain('Which cookie?');
+    expect(q('[data-bots-needs-worker="t1"] .text-\\[var\\(--accent-red\\)\\]')).toBeNull();
+    act(() => useStore.setState({
+      workspaces: useStore.getState().workspaces.map((w) => (w.id === 't1' ? { ...w, rootPane: { ...w.rootPane, surfaces: [{ id: 's-t1', ptyId: 'pty-t1' }], activeSurfaceId: 's-t1' } } : w)),
+      surfaceAgent: { 'pty-t1': { name: 'Claude Code', status: 'error' } },
+      surfaceAgentStatus: { 'pty-t1': 'error' },
+    } as never));
+    expect(q('[data-bots-needs-worker="t1"] .text-\\[var\\(--accent-red\\)\\]')?.textContent).toBe('Stopped with an error');
+  });
+
   it('with nothing waiting the home says so in one quiet line', async () => {
     cards = [cards[0]];
     seedRooms();
