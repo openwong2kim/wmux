@@ -189,8 +189,8 @@ describe('ChildProbeReader', () => {
   }, 20_000);
 
   describe('with a native helper that does not work out', () => {
-    // Stand-ins for the helper, each its own command line: one that failed is
-    // not tried again by any reader in this process.
+    // Stand-ins for the helper, each its own command line: failures are
+    // counted per command line, for every reader in this process.
     const helper = (code: string) => [process.execPath, '-e', `${code} // ${Math.random()}`];
     const withHelper = (command: string[], deadlineMs: number) => {
       const r = new ChildProbeReader(deadlineMs, SHARE_READER_SOURCE, undefined, command);
@@ -207,9 +207,26 @@ describe('ChildProbeReader', () => {
       const first = withHelper(line, 10_000);
       expect(await first.read({ op: 'stat', path: dir })).toBe('dir');
       expect([first.starts, first.kills]).toEqual([2, 0]);
-      const second = withHelper(line, 10_000);
-      expect(await second.read({ op: 'stat', path: dir })).toBe('dir');
-      expect(second.starts).toBe(1);
+      // Three failures in a row, and no reader starts it any more.
+      for (const starts of [2, 2, 1]) {
+        const next = withHelper(line, 10_000);
+        expect(await next.read({ op: 'stat', path: dir })).toBe('dir');
+        expect(next.starts).toBe(starts);
+      }
+    }, 30_000);
+
+    it('when the script cannot start either, the read fails and nothing is thrown', async () => {
+      const line = helper('');
+      const dir = tmp();
+      const file = path.join(dir, 'no-program.exe');
+      fs.writeFileSync(file, Buffer.from([0, 1, 2, 3]), { mode: 0o755 });
+      const r = withHelper(line, 10_000);
+      const real = process.execPath;
+      try {
+        process.execPath = file;
+        await expect(r.read({ op: 'stat', path: dir })).rejects.toThrow(/spawn|exited/);
+      } finally { process.execPath = real; }
+      expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
     }, 30_000);
 
     it('one that is no program: the script answers that same read', async () => {
@@ -232,6 +249,22 @@ describe('ChildProbeReader', () => {
       expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
       expect([r.starts, r.kills]).toEqual([2, 1]);
     }, 30_000);
+
+    it('one that failed and then works is used again, its failures forgotten', async () => {
+      const dir = tmp();
+      const works = path.join(dir, 'works');
+      const line = helper(`if (!require('fs').existsSync(${JSON.stringify(works)})) process.exit(0); console.log('{"ready":1}'); ${SHARE_READER_SOURCE}`);
+      const startsOfNewReader = async () => {
+        const r = withHelper(line, 10_000);
+        expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
+        return r.starts;
+      };
+      expect([await startsOfNewReader(), await startsOfNewReader()]).toEqual([2, 2]);
+      fs.writeFileSync(works, '');
+      expect(await startsOfNewReader()).toBe(1);
+      fs.rmSync(works);
+      expect([await startsOfNewReader(), await startsOfNewReader()]).toEqual([2, 2]);
+    }, 60_000);
 
     it('one that is ready and then misses a deadline is still used', async () => {
       const line = helper(`console.log('{"ready":1}'); ${HANGING_SOURCE}`);

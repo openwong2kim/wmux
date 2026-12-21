@@ -224,11 +224,14 @@ function readerCommand(): { command: string; env: NodeJS.ProcessEnv } {
 }
 
 /**
- * Helpers that did not run as a path reader (missing, not startable, or older
- * than the subcommand, which exits 0 at once): this process reads with its own
- * runtime from then on. Shared by every reader, so each is found out once.
+ * How often in a row each helper ended, failed to start or stayed silent
+ * before it was ready, for every reader in this process. After such a failure
+ * the reader's next process is the script; one ready line clears the count,
+ * so a passing shortage or a sleep costs one start, while a helper that never
+ * works (missing, or older than the subcommand) is left alone after a few.
  */
-const unusableHelpers = new Set<string>();
+const helperFailures = new Map<string, number>();
+const HELPER_MAX_FAILURES = 3;
 const helperKey = (helper: readonly string[]): string => helper.join('\0');
 
 /** The packaged native reader's command line, or null in a build that ships none. */
@@ -258,6 +261,8 @@ export class ChildProbeReader extends QueuedProbeReader {
   private idleTimer: NodeJS.Timeout | null = null;
   /** The helper the live process runs, until it says it is ready; else null. */
   private onTrial: readonly string[] | null = null;
+  /** The helper just failed: the next process is the script. */
+  private scriptNext = false;
 
   /**
    * @param idleMs Lets the process go after this long with nothing to read
@@ -298,8 +303,8 @@ export class ChildProbeReader extends QueuedProbeReader {
   protected abandon(): void {
     if (!this.child) return;
     this.kills++;
-    // Not even its first line in all that time: do not try this helper again.
-    if (this.onTrial) unusableHelpers.add(helperKey(this.onTrial));
+    // Not even its first line in all that time.
+    if (this.onTrial) this.helperFailed(this.onTrial);
     this.retire(new Error('reader replaced after a missed deadline'));
   }
 
@@ -326,7 +331,9 @@ export class ChildProbeReader extends QueuedProbeReader {
   private start(): ChildProcess {
     const generation = ++this.generation;
     const { command, env } = readerCommand();
-    const helper = this.helper && !unusableHelpers.has(helperKey(this.helper)) ? this.helper : null;
+    const helper = this.helper && !this.scriptNext && (helperFailures.get(helperKey(this.helper)) ?? 0) < HELPER_MAX_FAILURES
+      ? this.helper : null;
+    this.scriptNext = false;
     const [file, ...args] = helper ?? [command, '-e', this.source];
     let child: ChildProcess;
     try {
@@ -335,7 +342,7 @@ export class ChildProbeReader extends QueuedProbeReader {
       // Some refusals (a file of the wrong format, a Windows policy) throw here
       // instead of raising 'error'.
       if (!helper) throw err;
-      unusableHelpers.add(helperKey(helper));
+      this.helperFailed(helper);
       return this.start();
     }
     this.child = child;
@@ -351,7 +358,8 @@ export class ChildProbeReader extends QueuedProbeReader {
         buffered = buffered.slice(i + 1);
         let reply: { id?: unknown; answer?: unknown };
         try { reply = JSON.parse(line) as typeof reply; } catch { continue; }
-        this.onTrial = null; // it speaks the protocol
+        if (this.onTrial) helperFailures.delete(helperKey(this.onTrial)); // it speaks the protocol
+        this.onTrial = null;
         const waiting = this.waiting;
         if (waiting && reply.id === waiting.id) {
           this.waiting = null;
@@ -377,13 +385,25 @@ export class ChildProbeReader extends QueuedProbeReader {
 
   /** The helper ended before it was ready: the script takes over the read it was given. */
   private giveUpHelper(helper: readonly string[]): void {
-    unusableHelpers.add(helperKey(helper));
+    this.helperFailed(helper);
     const waiting = this.waiting;
     this.waiting = null;
     this.retire(new Error('reader exited'));
     if (!waiting) return;
     this.waiting = waiting;
-    this.start().stdin?.write(waiting.line);
+    try {
+      this.start().stdin?.write(waiting.line);
+    } catch (err) {
+      // From an event handler: nobody above to catch it.
+      this.waiting = null;
+      waiting.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  private helperFailed(helper: readonly string[]): void {
+    const key = helperKey(helper);
+    helperFailures.set(key, (helperFailures.get(key) ?? 0) + 1);
+    this.scriptNext = true;
   }
 
   /** Lets the process go (killing only this one, by its handle) and fails its read. */
