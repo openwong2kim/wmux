@@ -10,7 +10,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { maxGlibcRequirement, mergeFragments, serverArtifactName, stageNativeCore } from '../build-server-artifact.mjs';
+import { maxGlibcRequirement, mergeFragments, serverArtifactName, stageNativeCore, stageNativeHelper } from '../build-server-artifact.mjs';
+import { nativeHooksSourceHash } from '../build-native-hooks.mjs';
+import { nativeHelperCandidates } from '../../src/shared/nativeHelper';
 import { serverArtifactName as contractName } from '../../src/shared/sshPcContract';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -96,6 +98,45 @@ describe('staging the native terminal core', () => {
   });
 });
 
+describe('staging the wmux-native helper', () => {
+  let src;
+  let dest;
+  const manifest = (over = {}) => fs.writeFileSync(path.join(src, 'manifest.json'), JSON.stringify({
+    platform: 'linux', arch: 'arm64', binary: 'wmux-native', sourceHash: nativeHooksSourceHash(ROOT), ...over,
+  }));
+  beforeEach(() => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-server-helper-'));
+    src = path.join(parent, 'native-hooks');
+    dest = path.join(parent, 'resources', 'native-hooks');
+    fs.mkdirSync(src);
+    fs.writeFileSync(path.join(src, 'wmux-native'), 'fixture helper', { mode: 0o644 });
+    manifest();
+  });
+  afterEach(() => fs.rmSync(path.dirname(src), { recursive: true, force: true }));
+
+  it('puts an executable copy where the daemon and the CLI look for it', () => {
+    stageNativeHelper(src, dest, 'arm64');
+    expect(fs.readdirSync(dest)).toEqual(['wmux-native']);
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dest, 'wmux-native')).mode & 0o777).toBe(0o755);
+    const daemonBundle = path.join(path.dirname(dest), 'daemon-bundle');
+    expect(nativeHelperCandidates(daemonBundle, undefined, 'linux')).toEqual([path.join(dest, 'wmux-native')]);
+  });
+
+  it('refuses a missing stage or binary, another target\'s, and one from other sources', () => {
+    expect(() => stageNativeHelper(src, dest, 'x64')).toThrow(/linux-arm64, not linux-x64/);
+    manifest({ platform: 'darwin' });
+    expect(() => stageNativeHelper(src, dest, 'arm64')).toThrow(/darwin-arm64/);
+    manifest({ sourceHash: 'other' });
+    expect(() => stageNativeHelper(src, dest, 'arm64')).toThrow(/other sources/);
+    manifest();
+    fs.rmSync(path.join(src, 'wmux-native'));
+    expect(() => stageNativeHelper(src, dest, 'arm64')).toThrow(/is missing/);
+    fs.rmSync(path.join(src, 'manifest.json'));
+    expect(() => stageNativeHelper(src, dest, 'arm64')).toThrow(/build-native-hooks/);
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+});
+
 describe('release.yml server artifacts', () => {
   function job(name, text = RELEASE) {
     const start = text.indexOf(`\n  ${name}:\n`);
@@ -110,6 +151,10 @@ describe('release.yml server artifacts', () => {
     expect(SERVER_WORKFLOW).toMatch(/\non:\n {2}workflow_call:\n {2}pull_request:\n/);
     for (const file of ['build-server-artifact.mjs', 'build-server-artifact-container.sh', 'prove-server-artifact.mjs', 'prove-server-artifact.sh', 'build-native-terminal.mjs', 'verify-native-terminal-package.cjs']) {
       expect(SERVER_WORKFLOW).toContain(`- 'scripts/${file}'\n`);
+    }
+    // The helper it ships, how it is built, and the code that finds and runs it.
+    for (const file of ['scripts/build-native-hooks.mjs', 'core/wmux-native/**', 'src/shared/nativeHelper.ts', 'src/main/pty/shareReader.ts']) {
+      expect(SERVER_WORKFLOW).toContain(`- '${file}'\n`);
     }
     const server = job('server', SERVER_WORKFLOW);
     expect(server).toMatch(/arch: x64\n\s+runner: ubuntu-22\.04\n/);
@@ -178,6 +223,26 @@ describe('release.yml server artifacts', () => {
     expect(install).toBeGreaterThan(check);
     expect(core).toBeGreaterThan(Math.max(install, ci));
     expect(core).toBeLessThan(wrapper.indexOf('node scripts/build-server-artifact.mjs build'));
+  });
+
+  it('builds the helper in the image, runs it before the tarball, and proves both git readers', () => {
+    const wrapper = read('scripts', 'build-server-artifact-container.sh');
+    const helper = wrapper.indexOf('node scripts/build-native-hooks.mjs');
+    expect(helper).toBeGreaterThan(wrapper.indexOf('/tmp/rustup-init -y'));
+    expect(helper).toBeLessThan(wrapper.indexOf('node scripts/build-server-artifact.mjs build'));
+
+    const build = read('scripts', 'build-server-artifact.mjs');
+    const smoke = build.slice(build.indexOf('function smokeStaged('), build.indexOf('async function build('));
+    expect(smoke).toContain("path.join(root, 'resources', 'native-hooks', nativeHooksBinary('linux'))");
+    expect(smoke).toContain('if (!version.includes(NATIVE_HOOKS_MARKER)) throw');
+
+    const proof = read('scripts', 'prove-server-artifact.sh');
+    const native = proof.indexOf("await proveReader(shipped, 'native');");
+    const removed = proof.indexOf("fs.rmSync(path.join(runtime, 'resources', 'native-hooks'), { recursive: true });");
+    const script = proof.indexOf("await proveReader(without, 'script');");
+    expect(native).toBeGreaterThan(0);
+    expect(removed).toBeGreaterThan(native);
+    expect(script).toBeGreaterThan(removed);
   });
 
   it('writes the manifest before every app is packaged, and checks it shipped', () => {
