@@ -16,10 +16,8 @@
 //! "missing" is said only for the errors libuv calls ENOENT or ENOTDIR,
 //! because the watcher takes it as proof there is no repository.
 //!
-//! Two answers differ on Windows, neither of them "missing" on either side
-//! (pinned in pathReaderNative.parity.os.test.ts): a device (`\\.\NUL`) is
-//! "error" here and "other" in Node, and a folder right under a drive's root
-//! that refuses to be opened is "dir" here and "error" in Node.
+//! One answer differs on Windows (pinned in pathReaderNative.parity.os.test.ts):
+//! a device (`\\.\NUL`) is "error" here and "other" in Node, and has no tail.
 
 use crate::js::{self, Json};
 use std::fs;
@@ -107,6 +105,10 @@ fn answer(op: &str, path: &str, from: Option<f64>) -> Option<String> {
 }
 
 fn stat(path: &str) -> &'static str {
+    #[cfg(windows)]
+    if refused_under_drive_root(path) {
+        return "error";
+    }
     match fs::metadata(path) {
         Ok(m) if m.is_dir() => "dir",
         Ok(m) if m.is_file() => "file",
@@ -114,6 +116,29 @@ fn stat(path: &str) -> &'static str {
         Err(e) if e.raw_os_error().is_some_and(is_missing) => "missing",
         Err(_) => "error",
     }
+}
+
+/// What cannot be opened (access denied, or held by another process) is looked
+/// up in its folder by std and by libuv, but libuv's lookup fails for what is
+/// right under a drive's root.
+#[cfg(windows)]
+fn refused_under_drive_root(path: &str) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let Some(rest) = path.strip_prefix("\\\\?\\") else {
+        return false;
+    };
+    if rest.as_bytes().get(1..3) != Some(b":\\") || rest[3..].contains('\\') {
+        return false;
+    }
+    let opened = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path);
+    let code = opened.err().and_then(|e| e.raw_os_error());
+    matches!(code, Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION))
 }
 
 /// ENOENT and ENOTDIR.

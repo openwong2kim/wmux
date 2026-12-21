@@ -158,7 +158,7 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
       at('HEAD.'), at('HEAD '), at('d.'), at('nope.'), at('NUL'), at('CON'), at('HEAD:stream'), 'NUL', 'CON',
       ...['a<b', 'a>b', 'a|b', 'a"b', 'a*b', 'a?b', 'a:b:c', 'a\tb'].map((n) => at(n)),
       `${drive}\\Program Files`, `${drive}\\PROGRA~1`, `${drive}\\Documents and Settings`, `${drive}\\Documents and Settings\\x`,
-      `${drive}\\System Volume Information\\x`, `${drive}\\pagefile.sys`,
+      `${drive}\\System Volume Information`, `${drive}\\System Volume Information\\x`, `${drive}\\pagefile.sys`,
       `${drive}\\Windows\\System32\\config\\SAM`,
     ]);
     expect(await both({ op: 'realpath', path: dir.toLowerCase() })).toBe(dir);
@@ -178,12 +178,12 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
     }
   }, 60_000);
 
-  // The known differences (path_reader.rs). Neither is ever "missing", which
-  // the watcher would take as proof that there is no repository.
-  it.runIf(isWin)('except for a device and a refused folder under the drive root', async () => {
-    const ask = async (p: string) => Promise.all([native, script].map((r) => r.read({ op: 'stat', path: p })));
-    expect(await ask('\\\\.\\NUL')).toEqual(['error', 'other']);
-    expect(await ask(`${dir.slice(0, 2)}\\System Volume Information`)).toEqual(['dir', 'error']);
+  // The known difference (path_reader.rs). Neither is "missing", which the
+  // watcher would take as proof that there is no repository.
+  it.runIf(isWin)('except for a device', async () => {
+    const ask = async (probe: Probe) => Promise.all([native, script].map((r) => r.read(probe)));
+    expect(await ask({ op: 'stat', path: '\\\\.\\NUL' })).toEqual(['error', 'other']);
+    expect(await ask({ op: 'tail', path: '\\\\.\\NUL' })).toEqual([null, '{"size":0,"ino":0,"bytes":""}']);
   }, 60_000);
 
   it.runIf(isWin)('for UNC paths, a share or a server that is not there included', async () => {
