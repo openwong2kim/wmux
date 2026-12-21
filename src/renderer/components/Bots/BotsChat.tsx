@@ -102,7 +102,7 @@ import { useBotWorkItems } from './useBotWorkItems';
 import { needsYouSummary, type NeedsYouHome } from './botsNeedsYou';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
-import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
+import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
 import BotsWorkflowCard from './BotsWorkflowCard';
@@ -391,6 +391,9 @@ interface RowCtx {
   shownFileId?: string | null;
 }
 
+/** The long messages unfolded this session (by card id). */
+const unfoldedCards = new Set<string>();
+
 /** A bot message's prose: the title and the body as one text in one colour,
  *  then the answers it waits for (a plan's Approve / Edit / Decline…) under
  *  them, and a
@@ -409,6 +412,15 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   // its body above them, hidden while an edit replaces it).
   const { title, body } = answers ? { title: rawTitle, body: rawBody } : onceText(rawTitle, rawBody);
   const tone = cardTone(card);
+  // A long message that waits on nothing folds to its first lines.
+  const foldable = !answers && !waiting && isLongMessage(`${title}\n${body}`);
+  const [unfolded, setUnfolded] = useState(() => unfoldedCards.has(card.id));
+  const fold = (open: boolean) => {
+    if (open) unfoldedCards.add(card.id);
+    else unfoldedCards.delete(card.id);
+    setUnfolded(open);
+  };
+  const folded = foldable && !unfolded;
   return (
     <>
       {(hasKindWord(card) || (tone && tone.word !== 'done')) && (
@@ -423,6 +435,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
           )}
         </div>
       )}
+      <div className={folded ? 'wmux-bots-fold is-folded' : undefined} data-bots-folded={foldable ? String(folded) : undefined}>
       <div className="wmux-bots-prose break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
       {/* What it asks comes before the answers: the owner reads what a yes
           does, then answers (an edit replaces the body while it is open).
@@ -431,6 +444,12 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
+      )}
+      </div>
+      {foldable && (
+        <button type="button" data-bots-fold-toggle aria-expanded={!folded} onClick={() => fold(folded)} className={`wmux-bots-fold-toggle ${FOCUS_RING}`}>
+          {t(folded ? 'room.showMore' : 'room.showLess')}
+        </button>
       )}
       {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
       {card.kind === 'job_changed' && ctx.jobPort && <JobChangeUndo card={card} t={t} jobPort={ctx.jobPort} />}
@@ -540,7 +559,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
       data-run-end={runEnd ? 'true' : undefined}
       data-waits-on-owner={waiting && !question ? 'true' : undefined}
     >
-      <div className="wmux-bots-msg-gutter">{runEnd && face ? <BotAvatar bot={face} size={28} /> : null}</div>
+      <div className="wmux-bots-msg-gutter">{!continuation && face ? <BotAvatar bot={face} size={28} /> : null}</div>
       <div className="wmux-bots-msg-main">
         {!continuation && showName && (
           <div className="wmux-bots-msg-head" data-bots-msg-head>
@@ -653,7 +672,7 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
       data-continuation={continuation ? 'true' : undefined}
       data-run-end={runEnd ? 'true' : undefined}
     >
-      <div className="wmux-bots-msg-gutter">{runEnd && face ? <BotAvatar bot={face} size={28} /> : null}</div>
+      <div className="wmux-bots-msg-gutter">{!continuation && face ? <BotAvatar bot={face} size={28} /> : null}</div>
       <div className="wmux-bots-msg-main">
         {!continuation && showName && (
           <div className="wmux-bots-msg-head" data-bots-msg-head>

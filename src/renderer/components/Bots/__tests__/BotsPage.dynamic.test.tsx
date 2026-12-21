@@ -2607,7 +2607,26 @@ describe('Bots page', () => {
     expect(q('[data-sidebar-nav="bots"]')).toBeNull();
   });
 
-  it('messages are bubbles in runs: in a room the name tops the run, the avatar sits beside its last bubble', async () => {
+  it('a long bot message folds to its first lines with Show more, opened in place', async () => {
+    const long = Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the migration plan`).join('\n');
+    cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: long, at: 205 }), seq: 2.5 });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    const row = q(`[data-room-card-id="${cards[2].id}"]`)!;
+    expect(row.querySelector('[data-bots-folded]')!.getAttribute('data-bots-folded')).toBe('true');
+    expect(row.querySelector('.wmux-bots-fold.is-folded')).not.toBeNull();
+    const toggle = row.querySelector<HTMLButtonElement>('[data-bots-fold-toggle]')!;
+    expect(toggle.textContent).toBe('Show more');
+    act(() => toggle.click());
+    expect(row.querySelector('[data-bots-folded]')!.getAttribute('data-bots-folded')).toBe('false');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.textContent).toBe('Show less');
+    // A short message never folds.
+    expect(q('[data-room-card-id="c2"] [data-bots-fold-toggle]')).toBeNull();
+  });
+
+  it('messages in runs: in a room the name tops the run, the avatar sits beside its first message', async () => {
     // Right after c2 (seq 2), before the owner's reply.
     cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: 'And the second part, @Verifier please check', at: 205 }), seq: 2.5 });
     seedRooms();
@@ -2620,11 +2639,11 @@ describe('Bots page', () => {
     expect((first.querySelector('[data-bots-msg-head] span') as HTMLElement).style.color).toContain('color-mix');
     expect(first.querySelector('.wmux-bots-bubble-bot')).not.toBeNull();
     expect(first.getAttribute('data-run-end')).toBeNull();
-    expect(first.querySelector('[data-bot-avatar]')).toBeNull();
+    expect(first.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).not.toBeNull();
     expect(next.getAttribute('data-continuation')).toBe('true');
     expect(next.querySelector('[data-bots-msg-head]')).toBeNull();
     expect(next.getAttribute('data-run-end')).toBe('true');
-    expect(next.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).not.toBeNull();
+    expect(next.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).toBeNull();
     const mention = next.querySelector(`[data-bots-mention="${VERIFIER}"]`)!;
     expect(mention.textContent).toBe('Verifier');
     expect(mention.querySelector('[data-bot-avatar]')).not.toBeNull();

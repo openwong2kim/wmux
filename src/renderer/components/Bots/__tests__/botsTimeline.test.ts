@@ -171,3 +171,13 @@ describe('time and counts', () => {
     expect(unreadCount(cards, T0 + 5)).toBe(1);
   });
 });
+
+describe('isLongMessage', () => {
+  it('folds past 900 characters or 14 lines, never a short one', async () => {
+    const { isLongMessage } = await import('../botsTimeline');
+    expect(isLongMessage('Done. The PR is up.')).toBe(false);
+    expect(isLongMessage('a'.repeat(901))).toBe(true);
+    expect(isLongMessage(Array.from({ length: 15 }, (_, i) => `line ${i}`).join('\n'))).toBe(true);
+    expect(isLongMessage(`${'a'.repeat(900)}\n\n`)).toBe(false);
+  });
+});
