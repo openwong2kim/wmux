@@ -347,6 +347,16 @@ describe('brokerReachable agrees with what the registrar registers', () => {
     expect(brokerReachable()).toBe(true);
   });
 
+  it.each(['timeout', 'unstartable'] as const)('an update whose self-test ended in %s over an approved copy: that copy stays registered, reachable', async (verdict) => {
+    ship('good v1');
+    await boot();
+    ship('good v2');
+    await boot(async () => verdict);
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(fs.readFileSync(nativeCopy(), 'utf8')).toContain('good v1');
+    expect(brokerReachable()).toBe(true);
+  });
+
   it('a later re-registration does not change the answer within the run', async () => {
     ship('good');
     await boot(async () => 'timeout');
@@ -355,10 +365,10 @@ describe('brokerReachable agrees with what the registrar registers', () => {
     expect(brokerReachable()).toBe(false);
   });
 
-  it('an isolated instance without the launcher follows the copy the installed app approved', async () => {
+  it.each([true, false])('an isolated instance (ships the launcher: %s) follows the copy the installed app approved', async (ships) => {
     ship('good');
     await boot();
-    fs.rmSync(nativeSource());
+    if (!ships) fs.rmSync(nativeSource());
     process.env.WMUX_DATA_SUFFIX = '-isolated';
     resetBootLauncherForTests();
     expect(brokerReachable()).toBe(true);

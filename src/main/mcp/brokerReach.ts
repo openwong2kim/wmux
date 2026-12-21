@@ -54,14 +54,18 @@ export function resetBootLauncherForTests(): void {
  * usable.
  *
  * An isolated instance registers nothing: its agents run whatever the
- * installed app registered, so an approved copy of that app counts too.
+ * installed app registered, so only an approved copy of that app counts.
+ *
+ * A launcher already running needs no broker kept for it: it never reconnects,
+ * and hands its session to the full server when the broker goes away
+ * (core/wmux-native/src/mcp_shim.rs).
  */
 export function brokerReachable(inputs: BrokerReachInputs = inputsHere()): boolean {
   const { packaged, shippedNative, stableDir, isolated } = inputs;
   if (!packaged) return true;
   if (bootNative !== null) return bootNative;
-  if (!fs.existsSync(shippedNative)) return isolated && approvedInstalledNative(stableDir) !== null;
-  return isolated
-    || recordedVerdictOf(shippedNative, stableDir, NATIVE_SELF_TEST_LINE) !== 'fail'
+  if (isolated) return approvedInstalledNative(stableDir) !== null;
+  if (!fs.existsSync(shippedNative)) return false;
+  return recordedVerdictOf(shippedNative, stableDir, NATIVE_SELF_TEST_LINE) !== 'fail'
     || approvedInstalledNative(stableDir) !== null;
 }
