@@ -2200,6 +2200,13 @@ export function waitsOnOwner(card: RoomCardData, livePlans: ReadonlySet<string>)
   return card.kind === 'question' || awaitsApproval(card, livePlans);
 }
 
+/** Whether a chat at its end stays there on a scroll event that finds it
+ *  short of it: only a chat that moved up from `pinnedTop` was scrolled
+ *  away. Pure. */
+export function keepsBottom(pinned: boolean, scrollTop: number, pinnedTop: number): boolean {
+  return pinned && pinnedTop > 0 && scrollTop >= pinnedTop - 1;
+}
+
 /** The narrow layout's way to a bot's workers without going back to the
  *  list (#2231): a round button right of the name pill, mirroring the back
  *  button, that opens the bot's worker tree as a popover. Shown only in the
@@ -2367,6 +2374,12 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const nameOf = useWorkspaceNames();
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  // Where the chat was last known at its end: keepsBottom.
+  const bottomTop = useRef(0);
+  const pinToBottom = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    bottomTop.current = el.scrollTop;
+  };
   // A 1:1 spans rooms, whose seqs are separate: the newest card's id says
   // something new arrived.
   const lastId = cards[cards.length - 1]?.id ?? '';
@@ -2474,14 +2487,14 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (el && atBottom.current) {
       // A hidden window draws no frames, and Blink keeps a scroll event (with
       // the whole chat, once it unmounts) until the next one: pin on return.
-      if (document.visibilityState !== 'hidden') el.scrollTop = el.scrollHeight;
+      if (document.visibilityState !== 'hidden') pinToBottom(el);
     } else if (added + addedFlows > 0) setNewCount((n) => n + added + addedFlows);
     markSeen();
   }, [lastId, workers.length, markSeen, cards, inView, flows.workflows, chatItems]);
   useEffect(() => {
     const onVisible = () => {
       const el = scrollRef.current;
-      if (el && atBottom.current && document.visibilityState !== 'hidden') el.scrollTop = el.scrollHeight;
+      if (el && atBottom.current && document.visibilityState !== 'hidden') pinToBottom(el);
       markSeen();
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -2493,7 +2506,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     const el = scrollRef.current;
     const ro = el && typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(() => {
-        if (atBottom.current) el.scrollTop = el.scrollHeight;
+        if (atBottom.current) pinToBottom(el);
         markSeen();
       })
       : null;
@@ -2506,7 +2519,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [markSeen]);
   const toBottom = () => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) pinToBottom(el);
     atBottom.current = true;
     setNewCount(0);
     markSeen();
@@ -2765,8 +2778,16 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
           className="wmux-bots-messages"
           onScroll={(e) => {
             const el = e.currentTarget;
-            const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            let bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            // The event of a jump to the end can come after more was drawn
+            // (the work items are read once the chat is open): the chat did
+            // not move up, so it stays at the end.
+            if (!bottom && keepsBottom(atBottom.current, el.scrollTop, bottomTop.current)) {
+              pinToBottom(el);
+              bottom = true;
+            }
             atBottom.current = bottom;
+            if (bottom) bottomTop.current = el.scrollTop;
             timelineWindow.onScroll(bottom);
             if (bottom) {
               setNewCount(0);

@@ -2912,6 +2912,30 @@ describe('Bots page', () => {
     expect(q('[data-bots-needs-you]')).not.toBeNull();
   });
 
+  it('a chat stays at its end when cards are drawn before the scroll event of its jump there', async () => {
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const log = q('[data-bots-messages]')!;
+    let height = 1500;
+    let top = 0;
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 700 });
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(v, height - 700); } });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(top).toBe(800);
+    // The work items land, then the event of that jump.
+    height = 1900;
+    act(() => { log.dispatchEvent(new Event('scroll')); });
+    expect(top).toBe(1200);
+    // Scrolled up by the owner, it stays where it was put.
+    top = 600;
+    act(() => { log.dispatchEvent(new Event('scroll')); });
+    height = 2300;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(top).toBe(600);
+  });
+
   it('with nothing waiting the home says so in one quiet line', async () => {
     cards = [cards[0]];
     seedRooms();
