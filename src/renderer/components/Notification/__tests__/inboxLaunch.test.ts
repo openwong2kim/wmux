@@ -39,6 +39,7 @@ function deps(over: Partial<InboxLaunchDeps> = {}): InboxLaunchDeps & { open: Re
     blocked: () => false,
     expired: () => false,
     cancelled: () => false,
+    displayed: async () => true,
     ...over,
     open,
   };
@@ -104,6 +105,13 @@ describe('runInboxLaunch', () => {
   it('a rejected read opens nothing: it is not known to be the main window', async () => {
     const d = deps({ peek: () => Promise.reject(new Error('no handler')) });
     await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it('a window main reports not displayed (minimized, locked) waits, giving the claim back', async () => {
+    const release = vi.fn();
+    const d = deps({ displayed: async () => false, release });
+    await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(release).toHaveBeenCalledTimes(1);
     expect(d.open).not.toHaveBeenCalled();
   });
   it('a secondary window opens nothing', async () => {

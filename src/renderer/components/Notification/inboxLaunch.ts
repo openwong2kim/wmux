@@ -47,6 +47,9 @@ export interface InboxLaunchDeps {
   expired: () => boolean;
   /** The caller stopped wanting this run (unmounted, or the gate closed). */
   cancelled: () => boolean;
+  /** Main's answer now: is the window on screen (not minimized, hidden or
+   *  locked)? Asked fresh, since the shared store starts optimistic. */
+  displayed: () => Promise<boolean>;
 }
 
 /** How long after the saved session is restored the launch open may still happen. */
@@ -60,16 +63,18 @@ export async function runInboxLaunch(deps: InboxLaunchDeps): Promise<InboxLaunch
   let touched = deps.panelVisible();
   const stop = deps.onPanelChange(() => { touched = true; });
   let peek: CatchUpListResult | null;
+  let shown: boolean;
   try {
-    peek = await deps.peek().catch(() => null);
+    [peek, shown] = await Promise.all([deps.peek().catch(() => null), deps.displayed().catch(() => true)]);
   } finally {
     stop();
   }
   // A rejected call is not known to be the main window: nothing opens.
   const view = inboxLaunchView(deps.enabled(), peek);
   if (view === null || touched) return null;
-  // Something came up during the read: wait for the next clear screen.
-  if (deps.cancelled() || deps.blocked()) { deps.release(); return null; }
+  // Something came up during the read, or the window is not on screen:
+  // wait for the next clear screen.
+  if (deps.cancelled() || deps.blocked() || !shown) { deps.release(); return null; }
   deps.open(view);
   return view;
 }
@@ -91,6 +96,7 @@ function releaseClaim(): void {
 }
 
 type PeekBridge = { catchUpList?: () => Promise<CatchUpListResult> };
+type DisplayedBridge = { isDisplayed?: () => Promise<boolean> };
 
 /**
  * Wires the launch check to the store. `restored`: the saved session is in
@@ -126,12 +132,23 @@ export function useInboxOnLaunch(restored: boolean, ready: boolean): void {
       },
       expired: () => Date.now() - since > LAUNCH_WINDOW_MS,
       cancelled: () => cancelled,
+      displayed: async () => {
+        const api = (globalThis as { electronAPI?: { window?: DisplayedBridge } }).electronAPI?.window;
+        return api?.isDisplayed ? (await api.isDisplayed()) === true : windowDisplayedStore.get();
+      },
     });
     attempt();
-    const unsubscribe = windowDisplayedStore.subscribe(attempt);
+    // Try again when the window shows, or when the palette or Settings
+    // closes (neither is a modal layer, so `ready` does not see them).
+    const offDisplayed = windowDisplayedStore.subscribe(attempt);
+    const offStore = useStore.subscribe((s, prev) => {
+      if ((prev.commandPaletteVisible && !s.commandPaletteVisible)
+        || (prev.settingsPanelVisible && !s.settingsPanelVisible)) attempt();
+    });
     return () => {
       cancelled = true;
-      unsubscribe();
+      offDisplayed();
+      offStore();
     };
   }, [ready]);
 }
