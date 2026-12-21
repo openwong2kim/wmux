@@ -62,6 +62,21 @@ export function nextFirstBootSurface(s: FirstBootQueueState): FirstBootSurface |
   return null;
 }
 
+/**
+ * Whether "Open the Inbox on launch" may open the panel now: the saved
+ * session and the launch checks have answered, and no first-boot surface or
+ * other dialog is up or queued. A press in a dialog over the panel closes the
+ * panel (an outside press), after Catch up had already moved its seen marker
+ * under the scrim, so the launch open waits for the screen to clear. The
+ * caller leaves the announcement toast out of `surfaceShowing`: it is not
+ * modal and may stay beside the panel.
+ */
+export function inboxLaunchReady(s: FirstBootQueueState): boolean {
+  if (!s.firstRunSettled || !s.sessionSettled || !s.launchChecksSettled) return false;
+  if (s.wizardOpen || s.surfaceShowing || s.otherSurfaceOpen) return false;
+  return nextFirstBootSurface(s) === null;
+}
+
 export type HooksLaunchCheck = 'wait' | 'check' | 'skip';
 
 export interface HooksLaunchCheckGate {

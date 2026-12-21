@@ -19,7 +19,7 @@ import { selectGlassCornerSides, selectProjectCwdSignature } from '../../stores/
 import { selectInboxOwnsApprovals } from '../../stores/selectors/approvalInbox';
 import { selectPcRailPersisted } from '../../stores/selectors/pcRail';
 import { shouldShowInstallError, shouldReannounceAfterError, isSmartAppControlHold, refusedInstallNotice } from './updateNoticePolicy';
-import { hooksLaunchCheck, nextFirstBootSurface } from './firstBootSequence';
+import { hooksLaunchCheck, inboxLaunchReady, nextFirstBootSurface } from './firstBootSequence';
 import { markPrWakeNoticeSeen, prWakeNoticePending, showPrWakeNoticeOnce } from '../../hooks/prWakeNotice';
 import { openModalLayerCount, subscribeModalLayers } from '../ui/modalLayer';
 import { registerSessionSaver, saveSessionNow } from '../../utils/sessionSaveBridge';
@@ -1140,9 +1140,6 @@ export default function AppLayout() {
   // Company seat worktrees nothing uses any more: swept once the saved
   // session is in the store (its folders are kept), and after a workspace goes.
   useCompanySeatSweep(sessionLoaded);
-  // Settings › Notifications "Open the Inbox on launch": checked once the
-  // saved setting is in the store.
-  useInboxOnLaunch(sessionLoaded);
   // Fix 0: monotonic startup generation counter. Each mount-effect run
   // bumps it; the startup catch only applies its fallback if its own
   // gen still matches the current ref. Prevents a stale startup from
@@ -1846,7 +1843,7 @@ export default function AppLayout() {
   // panel, no other queued surface, no tour or cheat sheet the user opened.
   // Each start is latched here: the surface's own modal layer must not count
   // against itself.
-  const firstBootNext = nextFirstBootSurface({
+  const firstBootQueue = {
     firstRunSettled: firstRunProbeSettled,
     sessionSettled: sessionLoaded || sessionLoadFailed,
     launchChecksSettled: hooksLaunchCheckDone
@@ -1857,7 +1854,15 @@ export default function AppLayout() {
     surfaceShowing: autoUpdatePromptOpen || onboardingActive || cheatSheetForceShown || featureNoticeShowing,
     autoUpdatePromptPending: showAutoUpdatePrompt,
     featureNoticePending,
-  });
+  };
+  const firstBootNext = nextFirstBootSurface(firstBootQueue);
+  // Settings › Notifications "Open the Inbox on launch": once the saved
+  // setting is in the store and the first-boot surfaces are done (the toast
+  // aside), so no dialog sits over the panel it opens.
+  useInboxOnLaunch(sessionLoaded && inboxLaunchReady({
+    ...firstBootQueue,
+    surfaceShowing: autoUpdatePromptOpen || onboardingActive || cheatSheetForceShown,
+  }));
   useEffect(() => {
     // A dialog that mounted in this same commit has registered its layer
     // already (child effects run first) but not yet re-rendered us.

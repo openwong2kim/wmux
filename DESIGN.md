@@ -447,8 +447,10 @@ navigates through it.
   - **Open on launch** (2026-12-21): Settings › Notifications "Open the
     Inbox on launch" (off by default, saved with the session). When on,
     the panel opens once when the main window first shows, after the saved
-    session is restored: on Catch up when it has new turns, else on the
-    Inbox list. Checking reads only; the seen marker moves when Catch up is
+    session is restored and once no first-boot surface or dialog (the
+    wizard, the hooks prompt, Settings, the tour) is up or queued, so no
+    press in a dialog closes it: on Catch up when it has new turns, else on
+    the Inbox list. Checking reads only; the seen marker moves when Catch up is
     shown, as always. It never reopens on its own after the person closes
     it (a renderer reload included), stays out of the way if the person
     opened or closed the panel meanwhile, and does nothing in any other
