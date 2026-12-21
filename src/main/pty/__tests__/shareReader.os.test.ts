@@ -200,6 +200,7 @@ describe('ChildProbeReader', () => {
 
     it.each([
       ['exits before it is ready, as one that predates the subcommand does', () => helper('')],
+      ['prints something else and exits', () => helper("console.log('{}\\nnull\\n{\"id\":1,\"answer\":\"file\"}')")],
       ['cannot be started', () => [path.join(tmp(), 'wmux-native'), 'path-reader']],
     ])('one that %s: the script answers that same read', async (_, command) => {
       const line = command();

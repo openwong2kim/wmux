@@ -356,10 +356,14 @@ export class ChildProbeReader extends QueuedProbeReader {
       for (let i = buffered.indexOf('\n'); i >= 0; i = buffered.indexOf('\n')) {
         const line = buffered.slice(0, i);
         buffered = buffered.slice(i + 1);
-        let reply: { id?: unknown; answer?: unknown };
+        let reply: { id?: unknown; answer?: unknown; ready?: unknown };
         try { reply = JSON.parse(line) as typeof reply; } catch { continue; }
-        if (this.onTrial) helperFailures.delete(helperKey(this.onTrial)); // it speaks the protocol
-        this.onTrial = null;
+        if (this.onTrial) {
+          // Only the ready line ends the trial: other output proves nothing.
+          if (reply?.ready !== 1) continue;
+          helperFailures.delete(helperKey(this.onTrial));
+          this.onTrial = null;
+        }
         const waiting = this.waiting;
         if (waiting && reply.id === waiting.id) {
           this.waiting = null;

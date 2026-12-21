@@ -110,6 +110,18 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
     expect(await both({ op: 'realpath', path: at('link-dir') })).toBe(at('d'));
   }, 60_000);
 
+  // Sparse where the file system has holes; NTFS would set the space aside.
+  it.skipIf(isWin)('refuses to read a file too large for a string, and still reads its tail', async () => {
+    fs.writeFileSync(at('huge'), '');
+    fs.truncateSync(at('huge'), 3 * 1024 ** 3);
+    try {
+      expect(await both({ op: 'read', path: at('huge') })).toBeNull();
+      await both({ op: 'tail', path: at('huge'), from: 3 * 1024 ** 3 - 5 });
+    } finally {
+      fs.rmSync(at('huge'));
+    }
+  }, 60_000);
+
   it('tail gives the file index Node gives', async () => {
     for (const name of ['HEAD', 'big', 'empty']) {
       const answer = JSON.parse(await both({ op: 'tail', path: at(name), from: 0 }) as string) as { size: number; ino: number };

@@ -25,6 +25,8 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 
 /// TAIL_MAX_BYTES in shareReader.ts.
 const TAIL_MAX_BYTES: u64 = 64 * 1024;
+/// The longest string V8 holds: Node cannot answer a `read` past it either.
+const READ_MAX_BYTES: u64 = 0x1fff_ffe8;
 /// Number.MAX_SAFE_INTEGER.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
@@ -89,7 +91,7 @@ fn answer(op: &str, path: &str, from: Option<f64>) -> Option<String> {
     let target = native_path(path);
     match op {
         "tail" => tail(&target, from).ok(),
-        "read" => fs::read(&target).ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
+        "read" => read(&target).map(|b| String::from_utf8_lossy(&b).into_owned()),
         "realpath" => fs::canonicalize(&target)
             .ok()
             .and_then(|p| shown_path(&p.to_string_lossy())),
@@ -152,6 +154,19 @@ fn is_missing(code: i32) -> bool {
 #[cfg(windows)]
 fn is_missing(code: i32) -> bool {
     matches!(code, 2 | 3 | 15 | 123 | 126 | 161 | 203 | 267 | 4392)
+}
+
+/// The whole file, or None when it cannot be read or is too large. The size is
+/// looked at first; the limit also holds for what reports none (a device).
+fn read(path: &str) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > READ_MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(READ_MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= READ_MAX_BYTES).then_some(bytes)
 }
 
 fn tail(path: &str, from: Option<f64>) -> io::Result<String> {
