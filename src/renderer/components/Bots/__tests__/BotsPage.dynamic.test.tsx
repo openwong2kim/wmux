@@ -5,7 +5,7 @@
 // sum of the page's own rows) and the Toggle Bots shortcut.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { useStore } from '../../../stores';
 import { loadLocale } from '../../../i18n';
 import { en } from '../../../i18n/locales/en';
@@ -2607,9 +2607,29 @@ describe('Bots page', () => {
     expect(q('[data-sidebar-nav="bots"]')).toBeNull();
   });
 
-  it('a long bot message folds to its first lines with Show more, opened in place', async () => {
+  it('a long bot message whose text fits its first 12 lines gets no Show more', async () => {
+    // jsdom lays nothing out: the clamped text measures as not overflowing.
     const long = Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the migration plan`).join('\n');
     cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: long, at: 205 }), seq: 2.5 });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    const row = q(`[data-room-card-id="${cards[2].id}"]`)!;
+    expect(row.querySelector('[data-bots-fold-toggle]')).toBeNull();
+    expect(row.querySelector('[data-bots-folded]')).toBeNull();
+  });
+
+  it('a long bot message that runs past its first 12 lines folds with Show more, opened in place', async () => {
+    const long = Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the migration plan`).join('\n');
+    cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: long, at: 205 }), seq: 2.5 });
+    // The clamped text is taller than its box.
+    const heights = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('wmux-bots-fold') ? 600 : 0;
+    });
+    const boxes = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('wmux-bots-fold') ? 288 : 0;
+    });
+    onTestFinished(() => { heights.mockRestore(); boxes.mockRestore(); });
     seedRooms();
     await render(<BotsPage />);
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
@@ -2848,7 +2868,7 @@ describe('Bots page', () => {
     groups = [{ id: 'grp-000000c1', workspaceId: 'w1', name: 'Ship it', memberIds: [LEAD, VERIFIER], threadId: G, createdAt: 3_000, updatedAt: 3_000 }];
     const ask = card({ workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: G, refs: { botIds: [LEAD] }, title: 'Plan the release', at: 3_100 });
     const open = card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', threadId: 'handoff:h-1', refs: { handoffId: 'h-1', requestCardId: ask.id }, at: 3_120 });
-    const question = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', threadId: 'handoff:h-1', title: 'Which branch?', at: 3_200 });
+    const question = { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', threadId: 'handoff:h-1', title: 'Which branch?', at: 3_200 }), files: [{ id: 'f'.repeat(32), name: 'plan.md', mediaType: 'text/markdown', bytes: 12 }] };
     cards = [cards[0], ask, open, question];
     seedRooms();
     await render(<BotsPage groupPort={groupPort} />);
@@ -2862,8 +2882,13 @@ describe('Bots page', () => {
     const section = home.querySelector(`[data-bots-needs-bot="${LEAD}"]`)!;
     expect(section.querySelector(`[data-bots-needs-card="${question.id}"]`)!.textContent).toContain('Which branch?');
     expect(home.querySelector(`[data-bots-needs-bot="${VERIFIER}"]`)).toBeNull();
+    // Its file opens beside the chat where it was asked.
+    await act(async () => (section.querySelector(`[data-bots-file="${'f'.repeat(32)}"]`) as HTMLElement).click());
+    expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe('group:grp-000000c1');
+    expect(q('[data-bots-file-panel]')).not.toBeNull();
+    await act(async () => homeRow.click());
     // "Asked in" opens the group with the question's thread beside it.
-    await act(async () => (home.querySelector('[data-bots-needs-where]') as HTMLElement).click());
+    await act(async () => (q('[data-bots-needs-where]') as HTMLElement).click());
     expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe('group:grp-000000c1');
     expect(q('[data-bots-thread-panel="handoff:h-1"]')).not.toBeNull();
   });

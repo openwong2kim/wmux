@@ -4,20 +4,20 @@
 // owner for, so nothing has to be hunted for across conversations: each
 // bot's waiting cards (its open questions, its live plan and open
 // proposals, approvals and access requests), answered right there, and its
-// workers waiting on input. Bots come in the order of their newest waiting
-// thing; inside a bot, newest first. The summary line says how many things
-// wait and from whom. BotsChat.tsx's BotsNeedsYou draws it.
-import type { BotConversation, BotTreeRow, Conversation } from './botsModel';
+// workers waiting on it (on input, or stopped with an error) — the very
+// things its row's needs-you count adds, so the home's total, its sections
+// and the rail badge are one number. Bots come in the order of their
+// newest waiting thing; inside a bot, newest first. BotsChat.tsx's
+// BotsNeedsYou draws it.
+import type { BotConversation, BotWorker, Conversation } from './botsModel';
 
 export const NEEDS_YOU_ID = 'needs-you';
 
 export interface NeedsYouBot {
   conversation: BotConversation;
   waiting: NonNullable<BotConversation['waiting']>;
-  /** Its workers waiting on the owner that no open question of its asks
-   *  about (by task). */
-  workers: BotTreeRow[];
-  /** What the row counts (the list badge's own number). */
+  workers: BotWorker[];
+  /** Its row's needs-you count: the cards and workers above. */
   count: number;
 }
 
@@ -27,16 +27,14 @@ export interface NeedsYouHome {
   total: number;
 }
 
-/** The home from the conversations the list holds. Pure. */
+/** The home from the conversations the list holds. Every bot whose row
+ *  counts something has a section, even one whose cards are not read here
+ *  yet (its section leads to its chat). Pure. */
 export function needsYouHome(conversations: readonly Conversation[]): NeedsYouHome {
   const bots: NeedsYouBot[] = [];
   for (const c of conversations) {
     if (c.kind !== 'bot' || c.removed || c.needsYou <= 0) continue;
-    const waiting = c.waiting ?? [];
-    const asked = new Set(waiting.map((w) => w.card.refs?.taskId).filter((id): id is string => !!id));
-    const workers = c.tree.filter((r) => (r.state === 'needsYou' || r.state === 'error') && !(r.taskId && asked.has(r.taskId)));
-    if (waiting.length === 0 && workers.length === 0) continue;
-    bots.push({ conversation: c, waiting, workers, count: c.needsYou });
+    bots.push({ conversation: c, waiting: c.waiting ?? [], workers: c.waitingWorkers ?? [], count: c.needsYou });
   }
   const newest = (b: NeedsYouBot): number => b.waiting[0]?.card.at ?? 0;
   bots.sort((a, b) => newest(b) - newest(a) || a.conversation.id.localeCompare(b.conversation.id));

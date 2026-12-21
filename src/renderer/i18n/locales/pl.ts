@@ -6861,6 +6861,7 @@ export const pl = {
   'botsPage.needsYou.summaryOne': "Czeka na ciebie 1 sprawa, od: {from}.",
   'botsPage.needsYou.summary': "Czeka na ciebie spraw: {count}, od: {from}.",
   'botsPage.needsYou.fromMore': "{names} i {count} innych",
+  'botsPage.needsYou.inChat': "Jeszcze {count} czeka w tym czacie",
   'botsPage.needsYou.openChat': "Otwórz czat",
   'botsPage.needsYou.askedIn': "Zapytano w: {where} · {time}",
   'botsPage.needsYou.openWorker': "Otwórz",

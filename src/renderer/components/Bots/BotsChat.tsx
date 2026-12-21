@@ -53,7 +53,7 @@
 // or an `@Name` of a group bot anywhere in the text (resolved here at send;
 // main reads only the field). The picks reset after each send. Typing `@`
 // in a group suggests its bots.
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
@@ -412,15 +412,33 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   // its body above them, hidden while an edit replaces it).
   const { title, body } = answers ? { title: rawTitle, body: rawBody } : onceText(rawTitle, rawBody);
   const tone = cardTone(card);
-  // A long message that waits on nothing folds to its first lines.
-  const foldable = !answers && !waiting && isLongMessage(`${title}\n${body}`);
+  // A long message that waits on nothing folds to its first 12 lines, but
+  // only when its text really runs past them at the column's width now
+  // (measured with the fold on): a long paragraph that fits stays whole.
+  const mayFold = !answers && !waiting && isLongMessage(`${title}\n${body}`);
   const [unfolded, setUnfolded] = useState(() => unfoldedCards.has(card.id));
+  const [overflows, setOverflows] = useState(false);
+  const foldRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = foldRef.current;
+    if (!mayFold || unfolded || !el) return undefined;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mayFold, unfolded, title, body]);
   const fold = (open: boolean) => {
     if (open) unfoldedCards.add(card.id);
     else unfoldedCards.delete(card.id);
     setUnfolded(open);
   };
-  const folded = foldable && !unfolded;
+  // Clamped while it may fold and is not opened; the toggle only once the
+  // clamp has cut something (or after the owner opened it).
+  const clamped = mayFold && !unfolded;
+  const foldable = mayFold && (unfolded || overflows);
+  const folded = clamped && overflows;
   return (
     <>
       {(hasKindWord(card) || (tone && tone.word !== 'done')) && (
@@ -435,7 +453,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
           )}
         </div>
       )}
-      <div className={folded ? 'wmux-bots-fold is-folded' : undefined} data-bots-folded={foldable ? String(folded) : undefined}>
+      <div ref={foldRef} className={clamped ? 'wmux-bots-fold is-folded' : undefined} data-bots-folded={foldable ? String(folded) : undefined}>
       <div className="wmux-bots-prose break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
       {/* What it asks comes before the answers: the owner reads what a yes
           does, then answers (an edit replaces the body while it is open).
@@ -2245,7 +2263,7 @@ function HeadWorkers({ rows, name, shownId, t, onOpen }: {
   );
 }
 
-export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onWorkAskTaken, onClearArchived }: {
+export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, fileAsk, workAsk, onWorkAskTaken, onClearArchived }: {
   conversation: Conversation;
   roomCards: readonly RoomCardData[];
   /** Every bot (names for senders and the addressee check). */
@@ -2276,6 +2294,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** A thread to open beside the chat (a bot row led here to what it asks);
    *  a new nonce opens it again. */
   threadAsk?: { workspaceId: string; threadId: ThreadId; nonce: number };
+  /** A file to open beside the chat (the Needs you home asked); a new nonce
+   *  opens it again. */
+  fileAsk?: { open: OpenRoomFile; nonce: number };
   /** A work item to open in the Work panel (the Inbox's Enter); a new
    *  nonce asks again. */
   workAsk?: { n: number; nonce: number };
@@ -2540,6 +2561,11 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       }
     }).catch((err: unknown) => useStore.getState().pushToast({ message: String(err), level: 'error' }));
   }, [resumePort, conversationId, t, locale]);
+  const fileNonce = fileAsk?.nonce;
+  useEffect(() => {
+    if (fileAsk) onOpenFile(fileAsk.open);
+    // Only a new ask opens it.
+  }, [fileNonce]);
   const askedNonce = threadAsk?.nonce;
   useEffect(() => {
     if (threadAsk) onThread(threadAsk.workspaceId, threadAsk.threadId);
@@ -2877,7 +2903,7 @@ const NO_STARTED: ReadonlySet<string> = new Set();
  *  line, then each bot that waits on the owner — its waiting cards drawn as
  *  in its chat and answered right here, each with where it was asked, and
  *  its workers waiting on input. Nothing waiting: one quiet line. */
-export function BotsNeedsYou({ home, bots, t, api, now, readOnly = false, jobPort, titleOf, onOpen, onOpenWorker, onBack }: {
+export function BotsNeedsYou({ home, bots, t, api, now, readOnly = false, jobPort, titleOf, onOpen, onOpenFile, onOpenWorker, onBack }: {
   home: NeedsYouHome;
   bots: readonly FactoryBotRow[];
   t: T;
@@ -2889,6 +2915,8 @@ export function BotsNeedsYou({ home, bots, t, api, now, readOnly = false, jobPor
   titleOf: (conversationId: string) => string;
   /** Opens a conversation, with a thread beside it when the card lives in one. */
   onOpen: (conversationId: string, thread?: { workspaceId: string; threadId: ThreadId }) => void;
+  /** Opens a file a waiting card carries beside the chat where it was asked. */
+  onOpenFile?: (conversationId: string, open: OpenRoomFile) => void;
   onOpenWorker: (botId: string, workspaceId: string) => void;
   onBack: () => void;
 }): React.ReactElement {
@@ -2929,7 +2957,11 @@ export function BotsNeedsYou({ home, bots, t, api, now, readOnly = false, jobPor
                 t, bots, actors, api, now, readOnly, ...(readOnly || !jobPort ? {} : { jobPort }), nameOf, botNames, taskTitle, requestTitle, idLabels,
                 sent: NO_SENT, started: NO_STARTED, selfBot: bot.id, markdown: HOME_MARKDOWN,
                 onThread: (workspaceId, threadId) => onOpen(b.waiting.find((w) => w.card.threadId === threadId)?.conversationId ?? b.conversation.id, { workspaceId, threadId }),
+                ...(onOpenFile ? {
+                  onOpenFile: (open: OpenRoomFile) => onOpenFile(b.waiting.find((w) => (w.card.files ?? []).some((f) => f.id === open.file.id))?.conversationId ?? b.conversation.id, open),
+                } : {}),
               };
+              const unread = b.count - b.waiting.length - b.workers.length;
               return (
                 <section key={b.conversation.id} className="wmux-bots-needs-bot" data-bots-needs-bot={bot.id} aria-label={titleOf(b.conversation.id)}>
                   <div className="wmux-bots-needs-head">
@@ -2956,16 +2988,23 @@ export function BotsNeedsYou({ home, bots, t, api, now, readOnly = false, jobPor
                   ))}
                   {b.workers.map((r) => (
                     <div key={r.workspaceId} className="wmux-bots-needs-worker" data-bots-needs-worker={r.workspaceId}>
-                      <span aria-hidden="true" className="wmux-bots-work-dot" style={{ background: r.state === 'error' ? 'var(--accent-red)' : 'var(--attention)' }} />
+                      <span aria-hidden="true" className="wmux-bots-work-dot" style={{ background: r.cls === 'error' ? 'var(--accent-red)' : 'var(--attention)' }} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] text-[var(--text-main)]">{r.title}</span>
-                        <span className="block truncate text-[12px] text-[var(--attention-text)]">{r.summary ?? t(r.state === 'error' ? 'botsPage.needsYou.workerError' : 'botsPage.needsYou.workerWaits')}</span>
+                        <span className="block truncate text-[13px] text-[var(--text-main)]">{r.name}</span>
+                        <span className={`block truncate text-[12px] ${r.cls === 'error' ? 'text-[var(--accent-red)]' : 'text-[var(--attention-text)]'}`}>
+                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : r.summary ?? t('botsPage.needsYou.workerWaits')}
+                        </span>
                       </span>
                       <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
                         {t('botsPage.needsYou.openWorker')}
                       </button>
                     </div>
                   ))}
+                  {/* Counted on its row, but not read here yet (an older
+                      card): its chat holds it. */}
+                  {unread > 0 && (
+                    <p className="wmux-bots-needs-where" data-bots-needs-unread>{t('botsPage.needsYou.inChat', { count: unread })}</p>
+                  )}
                 </section>
               );
             })}

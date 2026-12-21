@@ -6933,6 +6933,7 @@ export const en = {
   'botsPage.needsYou.summaryOne': "1 thing waits on you, from {from}.",
   'botsPage.needsYou.summary': "{count} things wait on you, from {from}.",
   'botsPage.needsYou.fromMore': "{names} and {count} more",
+  'botsPage.needsYou.inChat': "{count} more waiting in this chat",
   'botsPage.needsYou.openChat': "Open chat",
   'botsPage.needsYou.askedIn': "Asked in {where} · {time}",
   'botsPage.needsYou.openWorker': "Open",

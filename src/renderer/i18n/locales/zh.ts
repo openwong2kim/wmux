@@ -6034,6 +6034,7 @@ export const zh = {
   'botsPage.needsYou.summaryOne': "有 1 项等你处理，来自 {from}。",
   'botsPage.needsYou.summary': "有 {count} 项等你处理，来自 {from}。",
   'botsPage.needsYou.fromMore': "{names} 等 {count} 个",
+  'botsPage.needsYou.inChat': "此对话中还有 {count} 项在等待",
   'botsPage.needsYou.openChat': "打开对话",
   'botsPage.needsYou.askedIn': "在 {where} 中提问 · {time}",
   'botsPage.needsYou.openWorker': "打开",

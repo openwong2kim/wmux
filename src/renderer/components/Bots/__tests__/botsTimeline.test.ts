@@ -173,11 +173,11 @@ describe('time and counts', () => {
 });
 
 describe('isLongMessage', () => {
-  it('folds past 900 characters or 14 lines, never a short one', async () => {
+  it('may fold past 400 characters or 12 lines, never a short one', async () => {
     const { isLongMessage } = await import('../botsTimeline');
     expect(isLongMessage('Done. The PR is up.')).toBe(false);
-    expect(isLongMessage('a'.repeat(901))).toBe(true);
-    expect(isLongMessage(Array.from({ length: 15 }, (_, i) => `line ${i}`).join('\n'))).toBe(true);
-    expect(isLongMessage(`${'a'.repeat(900)}\n\n`)).toBe(false);
+    expect(isLongMessage('a'.repeat(401))).toBe(true);
+    expect(isLongMessage(Array.from({ length: 13 }, (_, i) => `line ${i}`).join('\n'))).toBe(true);
+    expect(isLongMessage(`${'a'.repeat(400)}\n\n`)).toBe(false);
   });
 });

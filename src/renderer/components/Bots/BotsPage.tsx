@@ -78,6 +78,7 @@ import GuestBotsDialog, { type GuestConversationOption } from './GuestBotsDialog
 import { getGuestBotPort, type GuestBotPort } from './guestBots';
 import { lastBotsConversation, rememberBotsConversation } from './botsSelection';
 import { NEEDS_YOU_ID, needsYouHome } from './botsNeedsYou';
+import type { OpenRoomFile } from './BotsFiles';
 import './bots.css';
 
 type T = ReturnType<typeof useT>;
@@ -756,6 +757,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
 
 
   const [threadAsk, setThreadAsk] = useState<{ conversationId: string; workspaceId: string; threadId: ThreadId; nonce: number } | null>(null);
+  // A file the Needs you home asked to open beside its chat, once.
+  const [fileAsk, setFileAsk] = useState<{ conversationId: string; open: OpenRoomFile; nonce: number } | null>(null);
   // A work item the Inbox asked to open in its bot's Work panel, once.
   const [workAsk, setWorkAsk] = useState<{ conversationId: string; n: number; nonce: number } | null>(null);
   // A bot's settings page, shown in place of its chat (BotSettingsPage).
@@ -788,6 +791,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     // A thread a bot row asked to open is opened once, never on a later visit.
     setThreadAsk(null);
     setWorkAsk(null);
+    setFileAsk(null);
   };
   const select = (id: string) => guard(() => selectNow(id));
   const openSettingsOf = (botId: string) => () => openSettings(botId);
@@ -1371,6 +1375,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               select(conversationId);
               if (thread) setThreadAsk({ conversationId, ...thread, nonce: Date.now() });
             }}
+            onOpenFile={(conversationId, open) => {
+              select(conversationId);
+              setFileAsk({ conversationId, open, nonce: Date.now() });
+            }}
             onOpenWorker={openWorker}
             onBack={() => setView('list')}
           />
@@ -1393,6 +1401,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             {...(selected.c.kind === 'bot' && !selected.c.removed ? { onOpenSettings: openSettingsOf(selected.c.row.bot.id) } : {})}
             {...(botPort.clearRemoved && selected.c.kind === 'bot' && selected.c.removed ? { onClearArchived: clearArchived(selected.c.row.bot.id) } : {})}
             {...(threadAsk && threadAsk.conversationId === selected.c.id ? { threadAsk } : {})}
+            {...(fileAsk && fileAsk.conversationId === selected.c.id ? { fileAsk } : {})}
             {...(workAsk && workAsk.conversationId === selected.c.id ? { workAsk, onWorkAskTaken: () => setWorkAsk(null) } : {})}
             {...(shownGroup && groupsPort.available ? { onEditGroup: () => setGroupDialog({ kind: 'edit', group: shownGroup }) } : {})}
           />

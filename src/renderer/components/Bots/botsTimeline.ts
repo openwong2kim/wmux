@@ -221,10 +221,11 @@ export function separatorLabel(at: number, now: number, t: T, locale?: string): 
   return t('botsPage.chat.dateTime', { date, time });
 }
 
-/** A message longer than this folds to its first lines (Show more). */
-export const LONG_MESSAGE = { chars: 900, lines: 14 } as const;
+/** A message longer than this may fold to its first 12 lines (Show more):
+ *  the chat measures whether its text really runs past them. */
+export const LONG_MESSAGE = { chars: 400, lines: 12 } as const;
 
-/** Whether a message's text is long enough to fold. Pure. */
+/** Whether a message's text is long enough that it may fold. Pure. */
 export function isLongMessage(text: string): boolean {
   const trimmed = text.trim();
   return trimmed.length > LONG_MESSAGE.chars || trimmed.split('\n').length > LONG_MESSAGE.lines;

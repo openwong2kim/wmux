@@ -742,9 +742,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   needs-you text, a muted **Open chat** at the end), its waiting cards
   newest first drawn exactly as in its chat and answered right there, each
   with one 11px muted "Asked in <conversation> · <clock>" under it that opens
-  that conversation (the card's thread beside it), then its workers
-  waiting on input, one needs-you-hairline row each (the needs-you dot, the
-  title, what it waits for in the needs-you text, **Open**). With nothing
+  that conversation (the card's thread beside it; a file chip on a card
+  opens that file beside that conversation), then its workers waiting on
+  it, one needs-you-hairline row each (the needs-you dot and what it waits
+  for in the needs-you text, or for one stopped with an error the danger
+  dot and "Stopped with an error" in red; the title; **Open**). A section
+  holds exactly what its row counts, so the sections add up to the row
+  badges and the rail badge; anything counted whose card the page has not
+  read yet is one muted line, "N more waiting in this chat". With nothing
   waiting: "Nothing waits on you right now." centred, and one muted hint.
   While the bots are paused nothing waits (nothing can be answered).
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot
@@ -999,9 +1004,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   28px avatar once, beside its first message (top-left, 10px from the
   text); messages of a run sit 4px apart, runs 18px. Message text is 15px
   with a 1.6 line height, paragraphs 10px apart; the composer's text is
-  15px/1.5. A bot's message longer than 900 characters or 14 lines folds to
-  its first 12 lines with a text-only **Show more** under it (no fade: the
-  cut is the fold), **Show less** once open; open is kept for the session.
+  15px/1.5. A bot's message whose text runs past 12 lines at the column's
+  width now (measured; only a message past 400 characters or 12 source
+  lines is measured) folds to its first 12 lines with a text-only **Show
+  more** under it (no fade: the cut is the fold), **Show less** once open;
+  open is kept for the session. One that fits gets no Show more.
   A card that waits on the owner never folds. A 1:1
   shows no name for its own bot (the pill names it); another bot speaking
   in it (work its 1:1 started) is named as in a room. The full date and time is the
@@ -3188,7 +3195,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-19 | The Inbox lists Claude plan dialogs and browser help requests as Needs you to-dos: `<workspace> · <agent> · Plan` or `<workspace> · Browser help` over one plain line, a muted icon, no countdown, no colour. Enter opens Fleet › Approvals on that item; nothing is answered in the Inbox. While a plan to-do lists a pane, that pane's newest Needs-you notification row is hidden (the bell still counts it while unread). MCP permission prompts and A2A run requests are not listed: their modal dialog is already on screen over the panel. A pane's ordinary terminal prompt stays its Needs-you notification row. Amends Components › Inbox | One list of what waits on the person. These two were listed only in Fleet. Jump-only keeps one resolve path per source and the dialog plus Fleet as the two renditions |
 | 2026-12-19 | A local pane whose agent waits on a terminal prompt (a permission or "Do you want to proceed?" dialog, an AskUserQuestion, a PreToolUse gate) is a Needs you to-do: `<workspace> · <agent> · Prompt` over the fixed line "Waiting on you in its terminal.", a muted terminal icon, no countdown, no colour, and no screen or command text. Enter goes to the pane; nothing is answered in the Inbox. It leaves when the pane stops waiting, wherever the prompt was answered. One row per pane: a plan to-do, else a prompt to-do, else the notification row. The pane's newest Needs-you notification row is hidden while a to-do lists it (the bell still counts it while unread). A turn that ended on a question and a shell command waiting on stdin stay as they are. Remote panes and bot workers are not listed. Like Fleet, notification mutes do not hide it, and it cannot be snoozed. Replaces "A pane's ordinary terminal prompt stays its Needs-you notification row" | A prompt is the commonest thing that waits on the person, and the Inbox showed it only as news that stayed after the pane moved on. The renderer already holds the pane's waiting state, so the row lives and leaves with no new IPC. A fixed phrase keeps command lines and secrets on screen out of a floating list |
 | 2026-12-21 | Orchestrator decision (roadmap #1904): the Inbox gains a Catch up view, one row per pane whose agent finished a turn since the person last opened it, quoting the agent's own last message from the daemon's run history, with the outcome, the time and the pane, Enter going to the pane, and closed panes' runs listed but not jumpable. Amends Components › Inbox. On the 2026-12-19 rule ("a fixed phrase keeps command lines and secrets on screen out of a floating list"): Catch up quotes only the agent's own final prose, the hook's `last_assistant_message` (on a failed turn, the provider's error text), never screen text, a command line or tool input. It shows only after the person opens Catch up, clamped to 4 lines. The phone's run history already shows the same text. A turn with no such words shows a fixed line, never the daemon's placeholder as if the agent said it | After time away, the person had no single place to read what each agent ended on: the record existed for the phone but not on the desktop. Quoting, not summarising, keeps the agent's own words. A seen marker keeps the view to what is new |
-| 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines with Show more. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
+| 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message whose text runs past 12 lines at the column's width folds to 12 lines with Show more. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 
 ### Desktop conversation view
 

@@ -116,6 +116,9 @@ export interface BotConversation extends ConversationBase {
    *  1:1), each with the conversation that shows it, newest first: the
    *  Needs you home lists them. Absent: none (and always while read-only). */
   waiting?: Array<{ card: RoomCard; conversationId: string }>;
+  /** Its workers waiting on the owner that no open question of its asks
+   *  about (by task) — exactly those its needs-you count adds. Absent: none. */
+  waitingWorkers?: BotWorker[];
   /** The bot was deleted: its 1:1 stays to read (its messages stay), at the
    *  bottom of the list, with nothing to send or change. `row` then holds
    *  only what its tombstone kept. */
@@ -630,7 +633,9 @@ export function buildBots(input: BotsInput): BotsModel {
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
+    const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
     const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
+    const waitingList = input.readOnly ? [] : waitingWorkerList(workers, askedTasks);
     return {
       kind: 'bot',
       id: botConversationId(row.bot.id),
@@ -646,8 +651,9 @@ export function buildBots(input: BotsInput): BotsModel {
       ...(groupWait ? { needsAt: { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId } } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
       ...(waiting.length > 0 ? { waiting } : {}),
+      ...(waitingList.length > 0 ? { waitingWorkers: waitingList } : {}),
       // A waiting worker whose question the bot already asked counts once.
-      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + waitingWorkers(workers, openQuestionTasks(asked, row.bot.id, input.threads)),
+      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + waitingList.length,
     };
   });
 
@@ -716,7 +722,12 @@ function newestOf<E extends { card: RoomCard }>(list: readonly E[]): E | undefin
 /** The workers waiting on the owner that no open question already asks
  *  about (by task). Pure. */
 export function waitingWorkers(workers: readonly BotWorker[], askedTasks: ReadonlySet<string>): number {
-  return workers.filter((w) => w.waiting && !(w.taskId && askedTasks.has(w.taskId))).length;
+  return waitingWorkerList(workers, askedTasks).length;
+}
+
+/** Those workers themselves. Pure. */
+export function waitingWorkerList(workers: readonly BotWorker[], askedTasks: ReadonlySet<string>): BotWorker[] {
+  return workers.filter((w) => w.waiting && !(w.taskId && askedTasks.has(w.taskId)));
 }
 
 /** The rail badge: every 1:1 row's needs-you, summed. */

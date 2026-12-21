@@ -6515,6 +6515,7 @@ export const ko = {
   'botsPage.needsYou.summaryOne': "{from}에게서 1건이 기다리고 있어요.",
   'botsPage.needsYou.summary': "{from}에게서 {count}건이 기다리고 있어요.",
   'botsPage.needsYou.fromMore': "{names} 외 {count}명",
+  'botsPage.needsYou.inChat': "이 대화에서 {count}건이 더 기다려요",
   'botsPage.needsYou.openChat': "대화 열기",
   'botsPage.needsYou.askedIn': "{where}에서 물음 · {time}",
   'botsPage.needsYou.openWorker': "열기",
