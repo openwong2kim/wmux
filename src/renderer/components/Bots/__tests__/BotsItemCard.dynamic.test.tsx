@@ -51,13 +51,15 @@ describe('BotsItemCard', () => {
     expect(host.querySelectorAll('[data-bots-item]')).toHaveLength(1);
     expect(q('[data-bots-item-state]')?.className).toContain('--attention-text');
     act(() => q('[data-bots-item-ask]')!.click());
-    expect(onOpenAsk).toHaveBeenCalledWith('card-9');
+    expect(onOpenAsk).toHaveBeenCalledWith('card-9', 4);
   });
 
   it('a pull request: the chip when one can be drawn, else its number and state in words', () => {
     const links: WorkItemView['links'] = [{ kind: 'task', id: 'wtask-1', pr: { number: 12, state: 'merged' } }];
     act(() => root.render(<BotsItemCard item={item({ status: 'done', closedAt: 5_000, links })} t={t} onOpen={() => undefined} prChip={() => <a data-chip>#12</a>} />));
     expect(q('[data-bots-item-pr="12"] [data-chip]')).not.toBeNull();
+    // The chip keeps the PR's state beside it.
+    expect(q('[data-bots-item-pr="12"] [data-bots-item-pr-state]')?.textContent).toBe('· botsPage.items.pr.merged');
     act(() => root.render(<BotsItemCard item={item({ status: 'done', closedAt: 5_000, links })} t={t} onOpen={() => undefined} prChip={() => null} />));
     expect(q('[data-bots-item-pr="12"]')?.textContent).toBe('botsPage.items.link.pr(12|botsPage.items.pr.merged)');
   });

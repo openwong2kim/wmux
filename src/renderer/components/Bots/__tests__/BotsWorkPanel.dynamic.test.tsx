@@ -453,3 +453,11 @@ it('the 1:1 shows each open item as a card in the chat; Open in Work opens its d
   expect(q('[data-bots-work-back]')).not.toBeNull();
   expect(q('[data-bots-work-panel] .wmux-bots-worker-head')!.textContent).toContain('#4');
 });
+
+it('See the question on an item whose question card is not read yet opens the item in Work instead', async () => {
+  items = [item(5, 'needs_you', { createdAt: 50, links: [{ kind: 'ask', id: 'h-9', cardId: 'card-not-read' }] })];
+  await openChat();
+  expect(q('[data-bots-work-panel]')).toBeNull();
+  await click('[data-bots-messages] [data-bots-item="5"] [data-bots-item-ask]');
+  expect(q('[data-bots-work-panel] .wmux-bots-worker-head')!.textContent).toContain('#5');
+});

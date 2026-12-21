@@ -384,7 +384,7 @@ interface RowCtx {
   /** What a work item's card reads and opens (absent: no item cards):
    *  the items its worker's pane holds, its pull request's chip, its
    *  detail in the Work panel and the question it waits on. */
-  items?: { held: ReadonlyMap<number, PaneWait>; prChip: (pr: ItemPr) => React.ReactNode | null; open: (n: number) => void; openAsk: (cardId: string) => void };
+  items?: { held: ReadonlyMap<number, PaneWait>; prChip: (pr: ItemPr) => React.ReactNode | null; open: (n: number) => void; openAsk: (cardId: string, n: number) => void };
   /** Opens a file a bot attached to its card in the side panel. */
   onOpenFile?: (open: OpenRoomFile) => void;
   /** The file the side panel shows now. */
@@ -2639,21 +2639,27 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // A work item's card: its detail opens in the Work panel, its question
   // goes where Work's own link goes (openAsk, defined below).
   const openAskRef = useRef<(cardId: string) => void>(() => undefined);
+  const openItem = useCallback((n: number) => {
+    useStore.getState().setBotsWorkerPanel(null);
+    setOpenThread(null);
+    setOpenFile(null);
+    setItemAsk({ n, nonce: Date.now() });
+    setWorkOpen(true);
+  }, []);
   const itemsCtx = useMemo((): RowCtx['items'] => (itemBot ? {
     held: heldItems,
     prChip: (pr) => {
       const url = workCtx.prUrl(pr.taskId);
       return url ? markdown.linkChip?.(url, null) ?? null : null;
     },
-    open: (n) => {
-      useStore.getState().setBotsWorkerPanel(null);
-      setOpenThread(null);
-      setOpenFile(null);
-      setItemAsk({ n, nonce: Date.now() });
-      setWorkOpen(true);
+    open: openItem,
+    // A question whose card is not read yet opens the item's detail, whose
+    // link finds it once read, rather than doing nothing.
+    openAsk: (cardId, n) => {
+      if (roomCards.some((c) => c.id === cardId)) openAskRef.current(cardId);
+      else openItem(n);
     },
-    openAsk: (cardId) => openAskRef.current(cardId),
-  } : undefined), [itemBot, heldItems, workCtx, markdown]);
+  } : undefined), [itemBot, heldItems, workCtx, markdown, roomCards]);
   const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read

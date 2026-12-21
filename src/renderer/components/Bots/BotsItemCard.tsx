@@ -34,8 +34,9 @@ export interface BotsItemCardProps {
   prChip?: (pr: ItemPr) => React.ReactNode | null;
   /** Opens the item's detail in the Work panel. */
   onOpen: (n: number) => void;
-  /** Goes to the question it waits on (absent: no link). */
-  onOpenAsk?: (cardId: string) => void;
+  /** Goes to the question it waits on (absent: no link); `n` is the item,
+   *  whose detail opens when the question's card is not read yet. */
+  onOpenAsk?: (cardId: string, n: number) => void;
 }
 
 export default function BotsItemCard({ item, t, held, prChip, onOpen, onOpenAsk }: BotsItemCardProps): React.ReactElement {
@@ -58,16 +59,22 @@ export default function BotsItemCard({ item, t, held, prChip, onOpen, onOpenAsk 
       </div>
       <div className="wmux-bots-work-title" data-bots-item-title>{item.title}</div>
       {view.line && <div className="wmux-bots-work-latest" data-bots-item-line>{view.line}</div>}
-      <div className="wmux-bots-work-foot">
+      <div className="wmux-bots-work-foot wmux-bots-item-foot">
         {view.prs.map((pr) => (
-          <span key={`${pr.taskId}:${pr.number}`} className="inline-flex shrink-0 items-center gap-1" data-bots-item-pr={pr.number}>
-            {prChip?.(pr) ?? <span>{t('botsPage.items.link.pr', { number: pr.number, state: t(`botsPage.items.pr.${pr.state}`) })}</span>}
+          <span key={`${pr.taskId}:${pr.number}`} className="inline-flex min-w-0 max-w-full items-center gap-1" data-bots-item-pr={pr.number}>
+            {(() => {
+              const chip = prChip?.(pr);
+              // The chip names the PR; its state stays in words beside it.
+              return chip
+                ? <>{chip}<span data-bots-item-pr-state>{`· ${t(`botsPage.items.pr.${pr.state}`)}`}</span></>
+                : <span>{t('botsPage.items.link.pr', { number: pr.number, state: t(`botsPage.items.pr.${pr.state}`) })}</span>;
+            })()}
           </span>
         ))}
         {updated && <span className="min-w-0 truncate tabular-nums" title={fullTime(view.lastAt)} data-bots-item-updated>{t('botsPage.itemCard.updated', { time: updated })}</span>}
         <span className="wmux-bots-item-links">
           {view.askCardId && onOpenAsk && (
-            <button type="button" data-bots-item-ask onClick={() => onOpenAsk(view.askCardId!)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
+            <button type="button" data-bots-item-ask onClick={() => onOpenAsk(view.askCardId!, item.n)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
               {t('botsPage.itemCard.toQuestion')}
             </button>
           )}

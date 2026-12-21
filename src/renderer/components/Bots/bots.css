@@ -575,6 +575,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-work-link:hover { text-decoration: underline; }
 /* A bot's work item in its 1:1 (botsItems.ts) wears the work card; its
    links (See the question, Open in Work) sit at the foot's right end. */
+.wmux-bots-item-foot { flex-wrap: wrap; row-gap: 2px; }
 .wmux-bots-item-links { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 /* A bot's saved workflow (botsWorkflow.ts) wears the work card: why it
    stopped and its last verified result in 12px, the summary two lines at

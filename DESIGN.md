@@ -1238,10 +1238,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   "· usage limit until <clock>" or "· provider"; then the title in
   14px/500; one 13px `--text-sub` line, two lines at most — what a
   Waiting item waits on, else the bot's note; and a foot: its tasks' pull
-  requests (the PR chip where the repository is known, else "PR #12 ·
-  merged" in words), "Updated <clock>", and at the right end the links
-  **See the question** (while it needs the owner and its question is
-  raised: the card in the chat, or its thread in the side panel) and
+  requests (the PR chip with its state in words beside it, "· merged",
+  where the repository is known, else "PR #12 · merged"), "Updated
+  <clock>", and at the right end the links (the foot wraps, so they stay
+  in view) **See the question** (while it needs the owner and its question
+  is raised: the card in the chat, or its thread in the side panel; a card
+  not read yet opens the item's detail instead) and
   **Open in Work** (its detail in the Work panel). Every open item shows;
   a closed one only when it was added within the history the chat has
   read (older ones stay in Closed). An item added while the chat is open
