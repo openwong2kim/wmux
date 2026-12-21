@@ -1360,6 +1360,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
         ) : homeOpen ? (
           <BotsNeedsYou
             home={home}
+            roomCards={everyCard}
             bots={bots}
             t={t}
             api={api}

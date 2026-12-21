@@ -467,8 +467,10 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-prose [data-brain-md-p],
 .wmux-bots-prose > .leading-relaxed { line-height: inherit; }
 .wmux-bots-prose > .h-1\.5 { height: 10px; }
-/* A long message folds to its first 12 lines; Show more opens it in place. */
-.wmux-bots-fold.is-folded { max-height: 19.2em; overflow: hidden; font-size: 15px; }
+/* A long message folds to its first 12 lines at most (the height is
+   measured, messageFold.ts); Show more opens it in place. `clip`: a focus
+   inside never scrolls it. */
+.wmux-bots-fold.is-folded { overflow: clip; }
 .wmux-bots-fold-toggle {
   align-self: flex-start;
   margin-top: 4px;

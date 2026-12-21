@@ -754,7 +754,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   row (its 20px avatar, its name in its identity colour, the count in the
   needs-you text, a muted **Open chat** at the end), its waiting cards
   newest first drawn exactly as in its chat and answered right there, each
-  with one 11px muted "Asked in <conversation> · <clock>" under it that opens
+  with its files (a file opens in the side panel beside the home) and
+  one 11px muted "Asked in <conversation> · <clock>" under it that opens
   that conversation (the card's thread beside it), then its workers
   waiting on input, one needs-you-hairline row each (the needs-you dot, the
   title, what it waits for in the needs-you text, **Open**). With nothing
@@ -1015,6 +1016,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   15px/1.5. A bot's message longer than 900 characters or 14 lines folds to
   its first 12 lines with a text-only **Show more** under it (no fade: the
   cut is the fold), **Show less** once open; open is kept for the session.
+  The fold is measured: a message those lines already show, or all but one
+  line of it, is not folded, and the cut falls between lines, before a code
+  block or table it would run through (one that starts in the first third is
+  cut between its own lines). What is under the cut takes no focus.
   A card that waits on the owner never folds. A 1:1
   shows no name for its own bot (the pill names it); another bot speaking
   in it (work its 1:1 started) is named as in a room. The full date and time is the

@@ -2868,6 +2868,50 @@ describe('Bots page', () => {
     expect(q('[data-bots-thread-panel="handoff:h-1"]')).not.toBeNull();
   });
 
+  it('a plan answered in the home leaves it, the counts drop, and the chat shows it answered', async () => {
+    const plan = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'plan', state: 'open', threadId: `dm:${LEAD}`, title: 'Release plan', body: 'Ship it', at: 3_200 });
+    const other = card({ workspaceId: 'w1', actor: by('w1', VERIFIER), kind: 'proposal', state: 'open', threadId: `dm:${VERIFIER}`, title: 'Bump deps', at: 3_300 });
+    cards = [cards[0], plan, other];
+    seedRooms();
+    const resolve = vi.fn<RoomsApi['resolve']>(async (req) => {
+      const done = { ...plan, state: 'resolved', resolution: 'approve' } as RoomCard;
+      useStore.getState().applyRoomEvent({ workspaceId: req.workspaceId, card: done, threadSummary: { threadId: done.threadId, title: '', lastAt: done.at, lastSeq: done.seq, cardCount: 1, openQuestions: 0, lastKind: 'plan', status: 'open', unread: null } });
+      return { ok: true, card: done } as never;
+    });
+    await render(<BotsPage api={{ ...api, resolve } as unknown as RoomsApi} />);
+    expect(q('[data-bots-home] [data-bots-needs]')?.textContent).toBe('2');
+    await act(async () => q('[data-bots-home]')!.click());
+    const mine = q(`[data-bots-needs-card="${plan.id}"]`)!;
+    await act(async () => { mine.querySelector<HTMLButtonElement>('[data-testid="hq-plan-approve"]')!.click(); });
+    expect(resolve).toHaveBeenCalledWith({ workspaceId: 'w1', cardId: plan.id, resolution: 'approve' });
+    expect(q(`[data-bots-needs-card="${plan.id}"]`)).toBeNull();
+    expect(q(`[data-bots-needs-card="${other.id}"]`)).not.toBeNull();
+    expect(q('[data-bots-home] [data-bots-needs]')?.textContent).toBe('1');
+    expect(q('[data-bots-needs-summary]')!.textContent).toBe('1 thing waits on you, from Verifier.');
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const inChat = q(`[data-room-card-id="${plan.id}"]`)!;
+    expect(inChat.textContent).toContain('Release plan');
+    expect(inChat.getAttribute('data-waits-on-owner')).toBeNull();
+    expect(inChat.querySelector('[data-testid="hq-plan-approve"]')).toBeNull();
+  });
+
+  it('a waiting card in the home keeps its file, its pull request chip and its @names; the file opens beside the home', async () => {
+    const proposal = card({
+      workspaceId: 'w1', actor: by('w1', LEAD), kind: 'proposal', state: 'open', threadId: `dm:${LEAD}`, title: 'Merge https://github.com/acme/api/pull/7',
+      body: '@Verifier checked it', at: 3_200, files: [{ id: 'file-1', name: 'report.md', mediaType: 'text/markdown', bytes: 12 }] as never,
+    });
+    cards = [cards[0], proposal];
+    seedRooms();
+    await render(<BotsPage />);
+    await act(async () => q('[data-bots-home]')!.click());
+    const mine = q(`[data-bots-needs-card="${proposal.id}"]`)!;
+    expect(mine.querySelector('[data-bots-ref-chip="pr:github.com/acme/api#7"]')).not.toBeNull();
+    expect(mine.querySelector(`[data-bots-mention="${VERIFIER}"]`)).not.toBeNull();
+    await act(async () => mine.querySelector<HTMLButtonElement>('[data-bots-file="file-1"]')!.click());
+    expect(q('[data-bots-file-panel]')!.textContent).toContain('report.md');
+    expect(q('[data-bots-needs-you]')).not.toBeNull();
+  });
+
   it('with nothing waiting the home says so in one quiet line', async () => {
     cards = [cards[0]];
     seedRooms();
