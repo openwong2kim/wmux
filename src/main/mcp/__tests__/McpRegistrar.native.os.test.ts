@@ -39,7 +39,7 @@ import { nativeLauncherPath, type SelfTestVerdict } from '../../../shared/mcpLau
 import { getMcpServerEntry, parseConfig } from '../../../shared/configIO';
 import { BROKER_DEFAULT_ON } from '../../../shared/mcpBroker';
 import { resetBrokerSettingForTests } from '../BrokerSupervisor';
-import { brokerReachable } from '../brokerReach';
+import { brokerReachable, resetBootLauncherForTests } from '../brokerReach';
 
 const stableDir = () => path.join(tmpHome, '.wmux', 'mcp');
 const nativeCopy = () => nativeLauncherPath(stableDir());
@@ -56,6 +56,7 @@ beforeEach(() => {
   saved = { suffix: process.env.WMUX_DATA_SUFFIX, broker: process.env.WMUX_MCP_BROKER, resourcesPath: process.resourcesPath };
   delete process.env.WMUX_DATA_SUFFIX;
   process.env.WMUX_MCP_BROKER = '1';
+  resetBootLauncherForTests();
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-mcp-native-'));
   resources = path.join(tmpHome, 'app', 'resources');
   fs.mkdirSync(path.join(resources, 'mcp-bundle'), { recursive: true });
@@ -290,7 +291,11 @@ describe('McpRegistrar — upgrade and rollback across several agent CLIs', () =
 });
 
 describe('brokerReachable agrees with what the registrar registers', () => {
-  const boot = (selfTest = runsIfGood) => new McpRegistrar({ nativeSelfTest: selfTest }).register('tok');
+  const register = (selfTest = runsIfGood) => new McpRegistrar({ nativeSelfTest: selfTest }).register('tok');
+  const boot = (selfTest = runsIfGood) => {
+    resetBootLauncherForTests();
+    return register(selfTest);
+  };
   const dev = { packaged: false, shippedNative: '', stableDir: '', isolated: false };
 
   it('packaged with the launcher: reachable before and after it is registered', async () => {
@@ -319,6 +324,9 @@ describe('brokerReachable agrees with what the registrar registers', () => {
     await boot();
     expect(claudeEntry()?.command).toBe('node');
     expect(brokerReachable()).toBe(false);
+    // The next start knows it before registering.
+    resetBootLauncherForTests();
+    expect(brokerReachable()).toBe(false);
   });
 
   it('a failing launcher over an earlier copy that passed: still native, still reachable', async () => {
@@ -330,10 +338,21 @@ describe('brokerReachable agrees with what the registrar registers', () => {
     expect(brokerReachable()).toBe(true);
   });
 
-  it('a self-test that timed out decides nothing', async () => {
+  it.each(['timeout', 'unstartable'] as const)('a self-test that ended in %s: not reachable this run, tried again at the next start', async (verdict) => {
+    ship('good');
+    await boot(async () => verdict);
+    expect(claudeEntry()?.command).toBe('node');
+    expect(brokerReachable()).toBe(false);
+    resetBootLauncherForTests();
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it('a later re-registration does not change the answer within the run', async () => {
     ship('good');
     await boot(async () => 'timeout');
-    expect(brokerReachable()).toBe(true);
+    await register();
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(brokerReachable()).toBe(false);
   });
 
   it('an isolated instance without the launcher follows the copy the installed app approved', async () => {
@@ -341,6 +360,7 @@ describe('brokerReachable agrees with what the registrar registers', () => {
     await boot();
     fs.rmSync(nativeSource());
     process.env.WMUX_DATA_SUFFIX = '-isolated';
+    resetBootLauncherForTests();
     expect(brokerReachable()).toBe(true);
     fs.rmSync(nativeCopy());
     expect(brokerReachable()).toBe(false);

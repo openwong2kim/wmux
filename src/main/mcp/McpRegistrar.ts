@@ -9,6 +9,7 @@ import { formatMacosError, MACOS_ERRORS } from '../../shared/errors/macos';
 import { MCP_TARGETS, externalRegistrationSkipReason } from '../../shared/mcpTargets';
 import { isMcpBrokerEnabled } from './BrokerSupervisor';
 import { canConnectBrokerPipe } from './brokerProbe';
+import { noteBootLauncher } from './brokerReach';
 import { stabilizeMcpBundle, type StabilizeResult } from './stabilizeBundle';
 import { prepareNativeLauncher } from './nativeLauncher';
 import { chooseLauncher, nativeLauncherPath, runNativeSelfTest, type LauncherChoice, type SelfTestVerdict } from '../../shared/mcpLauncher';
@@ -454,6 +455,7 @@ export class McpRegistrar {
     // every script resolved from the same directory below.
     const memo: StabilizeMemo = new Map();
     const nativeBinary = brokerEnabled && app.isPackaged ? await this.prepareNative(memo) : null;
+    if (brokerEnabled && app.isPackaged) noteBootLauncher(nativeBinary !== null);
     return chooseLauncher({
       packaged: app.isPackaged,
       // In a dev build an explicit `useShim: true` still selects the shim with

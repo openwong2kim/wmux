@@ -27,7 +27,7 @@ export async function startBrokerAndRegister(deps: BrokerBootDeps): Promise<void
   deps.supervisor.start();
   if (deps.packaged) {
     await deps.register();
-    // A new native launcher gets its first self-test in there and may fail it.
+    // Only now is it known whether the native launcher was usable.
     deps.supervisor.stopIfUnreachable();
     return;
   }
