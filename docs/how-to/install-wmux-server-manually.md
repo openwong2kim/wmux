@@ -99,8 +99,7 @@ copy of it under `~/.wmux/hooks` and need no Node on the host's `PATH`. An
 artifact without the helper wrote `node <script>` entries; run `setup-hooks`
 again after an upgrade to move them. The copy does not live in
 `~/.wmux/runtime`, so going back to an older version leaves the entries
-working. A permission gate and the entries of some other agents still use the
-host's own `node`.
+working. The entries of some other agents still use the host's own `node`.
 
 ## Pair the host with a desktop for agent-to-agent work
 
