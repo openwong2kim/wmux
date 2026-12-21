@@ -12,6 +12,7 @@ use super::token::{
 };
 use super::{worker_count, Notify};
 use std::ffi::c_void;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -75,6 +76,56 @@ extern "system" {
 fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Set in the child process that [`ran_in_own_process`] starts.
+const OWN_PROCESS_ENV: &str = "WMUX_PIPE_LISTENER_TEST_OWN_PROCESS";
+/// The start of the line a handle count test prints in its own process.
+const HANDLE_COUNT_MARKER: &str = "handle count";
+
+/// Handle count tests compare the process-wide count before and after many
+/// rounds, but cargo runs the crate's other tests on parallel threads of the
+/// same process, and their handles land in that count. So such a test runs
+/// again in a child process of this test binary that runs it alone.
+///
+/// Returns true in the parent once the child passed (the test is done), and
+/// false in the child, which then runs the test body.
+fn ran_in_own_process(test: &str) -> bool {
+    if std::env::var_os(OWN_PROCESS_ENV).is_some() {
+        return false;
+    }
+    // libtest names a test by its module path without the crate name.
+    let module = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, path)| path);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            &format!("{module}::{test}"),
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(OWN_PROCESS_ENV, "1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("start the test binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // A filter that matches no test exits 0: the marker proves the test ran.
+    let prefix = format!("{HANDLE_COUNT_MARKER} {test}:");
+    let marker = stdout.lines().find(|line| line.starts_with(&prefix));
+    assert!(
+        output.status.success() && marker.is_some(),
+        "{test} in its own process: {}\n{stdout}\n{stderr}",
+        output.status
+    );
+    println!("{}", marker.unwrap());
+    true
+}
+
+/// Prints the counts in the child, for the parent and the CI log.
+fn report_handle_counts(test: &str, before: u32, after: u32) {
+    println!("{HANDLE_COUNT_MARKER} {test}: {before} -> {after}");
 }
 
 fn pipe_name() -> String {
@@ -770,6 +821,10 @@ fn a_new_listener_binds_the_name_while_an_old_client_handle_is_open() {
 
 #[test]
 fn connect_and_disconnect_cycles_return_to_baseline() {
+    let test = "connect_and_disconnect_cycles_return_to_baseline";
+    if ran_in_own_process(test) {
+        return;
+    }
     let _serial = serial();
     let name = pipe_name();
     let (notify, _rx) = notifier();
@@ -790,8 +845,8 @@ fn connect_and_disconnect_cycles_return_to_baseline() {
     }
     assert_eq!(worker_count(), workers);
     let after = process_handle_count();
-    // Process-wide: other tests' handles come and go; a leak over 200
-    // cycles would exceed this.
+    report_handle_counts(test, handles, after);
+    // A leak over 200 cycles would exceed this.
     assert!(after <= handles + 50, "handles {handles} -> {after}");
     listener.close_and_join();
 }
@@ -822,6 +877,10 @@ fn close_without_join_destroys_untaken_conns_and_ends_every_worker() {
 /// are still alive: destroy() and end() + EOF both release everything.
 #[test]
 fn finished_conns_release_their_handles_while_still_referenced() {
+    let test = "finished_conns_release_their_handles_while_still_referenced";
+    if ran_in_own_process(test) {
+        return;
+    }
     let _serial = serial();
     wait_until("idle workers", || worker_count() == 0);
     let name = pipe_name();
@@ -854,6 +913,7 @@ fn finished_conns_release_their_handles_while_still_referenced() {
         assert!(conn.closed());
     }
     let after = process_handle_count();
+    report_handle_counts(test, handles, after);
     // 100 conns that each kept one handle would exceed this.
     assert!(
         after <= handles + 20,
@@ -1202,6 +1262,10 @@ fn a_token_read_outlives_the_client_and_the_conn() {
 /// rounds the handle count stays at its baseline.
 #[test]
 fn shutdown_during_a_delayed_token_read_waits_for_it() {
+    let test = "shutdown_during_a_delayed_token_read_waits_for_it";
+    if ran_in_own_process(test) {
+        return;
+    }
     let _serial = serial();
     wait_until("idle workers", || worker_count() == 0);
     // Warm up lazily created process state before taking the baseline.
@@ -1238,6 +1302,7 @@ fn shutdown_during_a_delayed_token_read_waits_for_it() {
         drop(client);
     }
     let after = process_handle_count();
+    report_handle_counts(test, handles, after);
     // 20 rounds that each kept the pipe instance (or a thread) would exceed
     // this.
     assert!(after <= handles + 10, "handles {handles} -> {after}");
