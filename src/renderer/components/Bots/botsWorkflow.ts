@@ -128,48 +128,52 @@ export function countNewWorkflows(workflows: readonly WorkflowView[], counted: S
 
 export type WorkflowTimelineItem = TimelineItem | { kind: 'workflow'; key: string; workflow: WorkflowView; at: number };
 
-function itemAt(item: TimelineItem): number | null {
+/** A card the chat places by its own time, outside the room's cards (a
+ *  workflow's, a work item's). */
+export interface TimedCard { kind: string; key: string; at: number }
+
+function itemAt(item: TimelineItem | TimedCard): number | null {
   switch (item.kind) {
-    case 'day': return item.at;
     case 'new': return null;
-    case 'system': return item.cards[0]?.at ?? null;
-    case 'message': return item.card.at;
-    case 'work': return item.at;
+    case 'system': return (item as Extract<TimelineItem, { kind: 'system' }>).cards[0]?.at ?? null;
+    case 'message': return (item as Extract<TimelineItem, { kind: 'message' }>).card.at;
+    default: return (item as { at: number }).at;
   }
 }
 
-/** The timeline with each workflow's card at the time it was saved: after
- *  the last item at or before then, and never inside a run of bubbles. A
- *  card on another day than the item before it brings its own date
- *  separator (and takes the place of a same-day one right after it). */
-export function withWorkflows(items: readonly TimelineItem[], workflows: readonly WorkflowView[]): WorkflowTimelineItem[] {
-  const out: WorkflowTimelineItem[] = [...items];
-  for (const workflow of [...workflows].sort((a, b) => a.createdAt - b.createdAt)) {
+function continuesRun(item: TimelineItem | TimedCard): boolean {
+  return (item.kind === 'message' || item.kind === 'work') && (item as { continuation?: boolean }).continuation === true;
+}
+
+/** The timeline with each card at its time: after the last item at or
+ *  before then, and never inside a run of bubbles. A card on another day
+ *  than the item before it brings its own date separator (and takes the
+ *  place of a same-day one right after it). Pure. */
+export function placeByTime<C extends TimedCard>(items: readonly (TimelineItem | C)[], cards: readonly C[]): Array<TimelineItem | C> {
+  const out: Array<TimelineItem | C> = [...items];
+  for (const card of [...cards].sort((a, b) => a.at - b.at)) {
     let at = 0;
     for (let i = 0; i < out.length; i++) {
-      const item = out[i];
-      const time = item.kind === 'workflow' ? item.at : itemAt(item);
-      if (time !== null && time <= workflow.createdAt) at = i + 1;
+      const time = itemAt(out[i]);
+      if (time !== null && time <= card.at) at = i + 1;
     }
-    while (at < out.length) {
-      const next = out[at];
-      if ((next.kind === 'message' || next.kind === 'work') && next.continuation) at++;
-      else break;
-    }
+    while (at < out.length && continuesRun(out[at])) at++;
     let before: number | null = null;
-    for (let i = at - 1; i >= 0 && before === null; i--) {
-      const item = out[i];
-      before = item.kind === 'workflow' ? item.at : itemAt(item);
-    }
-    const day = dayKey(workflow.createdAt);
-    const card: WorkflowTimelineItem = { kind: 'workflow', key: `workflow:${workflow.id}`, workflow, at: workflow.createdAt };
+    for (let i = at - 1; i >= 0 && before === null; i--) before = itemAt(out[i]);
+    const day = dayKey(card.at);
     if (before !== null && dayKey(before) === day) {
       out.splice(at, 0, card);
       continue;
     }
     const next = out[at];
-    const sameDayNext = next?.kind === 'day' && dayKey(next.at) === day;
-    out.splice(at, sameDayNext ? 1 : 0, { kind: 'day', key: `day:workflow:${workflow.id}`, at: workflow.createdAt }, card);
+    const sameDayNext = next?.kind === 'day' && dayKey((next as { at: number }).at) === day;
+    out.splice(at, sameDayNext ? 1 : 0, { kind: 'day', key: `day:${card.key}`, at: card.at }, card);
   }
   return out;
+}
+
+/** The timeline with each workflow's card at the time it was saved
+ *  (placeByTime). */
+export function withWorkflows(items: readonly TimelineItem[], workflows: readonly WorkflowView[]): WorkflowTimelineItem[] {
+  return placeByTime(items, workflows.map((workflow) => ({ kind: 'workflow' as const, key: `workflow:${workflow.id}`, workflow, at: workflow.createdAt })));
 }

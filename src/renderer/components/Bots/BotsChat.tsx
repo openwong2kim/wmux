@@ -94,7 +94,11 @@ import type { BotTaskView, FactoryTaskApplyResult } from '../../../shared/botTas
 import { stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import BotsWorkerPanel from './BotsWorkerPanel';
-import BotsWorkPanel from './BotsWorkPanel';
+import BotsWorkPanel, { useHeldItems } from './BotsWorkPanel';
+import BotsItemCard from './BotsItemCard';
+import { chatWorkItems, countNewItems, oldestShown, withWorkItems, type ChatTimelineItem, type ItemPr, type ItemTimelineItem } from './botsItems';
+import type { PaneWait } from './botWorkModel';
+import { useBotWorkItems } from './useBotWorkItems';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
@@ -376,6 +380,10 @@ interface RowCtx {
   /** What a work card reads (absent: no work cards): which cards wait on
    *  the owner, the bots' tasks, and the pull request a task opened. */
   work?: { waits: (card: RoomCardData) => boolean; tasks: readonly BotTaskView[]; prUrl: (taskId: string) => string | null };
+  /** What a work item's card reads and opens (absent: no item cards):
+   *  the items its worker's pane holds, its pull request's chip, its
+   *  detail in the Work panel and the question it waits on. */
+  items?: { held: ReadonlyMap<number, PaneWait>; prChip: (pr: ItemPr) => React.ReactNode | null; open: (n: number) => void; openAsk: (cardId: string) => void };
   /** Opens a file a bot attached to its card in the side panel. */
   onOpenFile?: (open: OpenRoomFile) => void;
   /** The file the side panel shows now. */
@@ -765,7 +773,28 @@ function WorkflowRow({ item, ctx, group, onCancel }: { item: Extract<WorkflowTim
   );
 }
 
-function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: readonly WorkflowTimelineItem[]; ctx: RowCtx; group?: boolean; onCancelWorkflow?: React.ComponentProps<typeof BotsWorkflowCard>['onCancel'] }) {
+/** A bot's work item as one card at the time the bot added it, the bot's
+ *  avatar beside it (botsItems.ts). */
+function ItemRow({ item, ctx }: { item: ItemTimelineItem; ctx: RowCtx }) {
+  const face = botFace(item.botId, ctx);
+  const opts = ctx.items;
+  return (
+    <div className="wmux-bots-msg" data-bots-bubble="item" data-run-end="true">
+      <div className="wmux-bots-msg-gutter">{face ? <BotAvatar bot={face} size={28} /> : null}</div>
+      <div className="wmux-bots-msg-main">
+        <BotsItemCard
+          item={item.item}
+          t={ctx.t}
+          {...(opts?.held.has(item.item.n) ? { held: opts.held.get(item.item.n) } : {})}
+          {...(opts ? { prChip: opts.prChip, onOpenAsk: opts.openAsk } : {})}
+          onOpen={(n) => opts?.open(n)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: readonly ChatTimelineItem[]; ctx: RowCtx; group?: boolean; onCancelWorkflow?: React.ComponentProps<typeof BotsWorkflowCard>['onCancel'] }) {
   return (
     <>
       {items.map((item) => {
@@ -776,6 +805,7 @@ function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: 
           case 'message': return <MessageRow key={item.key} item={item} ctx={ctx} group={group} />;
           case 'work': return <WorkRow key={item.key} item={item} ctx={ctx} group={group} />;
           case 'workflow': return <WorkflowRow key={item.key} item={item} ctx={ctx} group={group} onCancel={onCancelWorkflow} />;
+          case 'item': return <ItemRow key={item.key} item={item} ctx={ctx} />;
         }
       })}
     </>
@@ -2296,7 +2326,15 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return buildTimeline(entries, { waits, threads, surfaced, newAfter, work, ...(workAuthor ? { workAuthor } : coordinators ? { workCandidates: coordinators } : {}) });
   }, [main, threads, surfaced, waits, newAfter, work, workAuthor, coordinators]);
   const flows = useConversationWorkflows(conversation, cards);
-  const shownItems = useMemo(() => withWorkflows(items, flows.workflows), [items, flows.workflows]);
+  // A 1:1 also shows what its bot took on, each item as one card.
+  const itemBot = conversation.kind === 'bot' && !removedBot ? conversation.row.bot : null;
+  const workItems = useBotWorkItems(itemBot?.id ?? null, itemBot?.workspaceId ?? null);
+  const chatItems = useMemo(() => (itemBot ? chatWorkItems(workItems, oldestShown(items)) : []), [itemBot, workItems, items]);
+  const heldItems = useHeldItems(chatItems, conversation.kind === 'bot' ? conversation.row.tasks : undefined);
+  const shownItems = useMemo((): ChatTimelineItem[] => {
+    const withFlows = withWorkflows(items, flows.workflows);
+    return itemBot ? withWorkItems(withFlows, chatItems, itemBot.id, itemBot.workspaceId) : withFlows;
+  }, [items, flows.workflows, itemBot, chatItems]);
   // A long chat mounts its recent items; earlier ones are read in on the way up.
   const timelineWindow = useTranscriptWindow({
     resetKey: conversation.id,
@@ -2344,15 +2382,16 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [conversationId, newestAt, inView]);
   // "N new" while scrolled up: the cards from others newer than any seen
   // before (older history read in later is not new), and the workflows saved
-  // since the chat opened.
+  // and work items added since the chat opened.
   const [newCount, setNewCount] = useState(0);
   const newestSeen = useRef(cards.reduce((m, c) => Math.max(m, c.at), 0));
   const openedAt = useRef(Date.now());
   const countedFlows = useRef(new Set<string>());
+  const countedItems = useRef(new Set<number>());
   useEffect(() => {
     const before = newestSeen.current;
     const added = cards.filter((c) => c.actor.kind !== 'human' && c.at > before).length;
-    const addedFlows = countNewWorkflows(flows.workflows, countedFlows.current, openedAt.current);
+    const addedFlows = countNewWorkflows(flows.workflows, countedFlows.current, openedAt.current) + countNewItems(chatItems, countedItems.current, openedAt.current);
     newestSeen.current = cards.reduce((m, c) => Math.max(m, c.at), before);
     if (added > 0) {
       const visible = inView();
@@ -2367,7 +2406,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       if (document.visibilityState !== 'hidden') el.scrollTop = el.scrollHeight;
     } else if (added + addedFlows > 0) setNewCount((n) => n + added + addedFlows);
     markSeen();
-  }, [lastId, workers.length, markSeen, cards, inView, flows.workflows]);
+  }, [lastId, workers.length, markSeen, cards, inView, flows.workflows, chatItems]);
   useEffect(() => {
     const onVisible = () => {
       const el = scrollRef.current;
@@ -2574,7 +2613,25 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     run: applyTask,
     folded: foldedTasks,
   }), [readOnly, applyTask, bots, foldedTasks]);
-  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, markdown, ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  // A work item's card: its detail opens in the Work panel, its question
+  // goes where Work's own link goes (openAsk, defined below).
+  const openAskRef = useRef<(cardId: string) => void>(() => undefined);
+  const itemsCtx = useMemo((): RowCtx['items'] => (itemBot ? {
+    held: heldItems,
+    prChip: (pr) => {
+      const url = workCtx.prUrl(pr.taskId);
+      return url ? markdown.linkChip?.(url, null) ?? null : null;
+    },
+    open: (n) => {
+      useStore.getState().setBotsWorkerPanel(null);
+      setOpenThread(null);
+      setOpenFile(null);
+      setItemAsk({ n, nonce: Date.now() });
+      setWorkOpen(true);
+    },
+    openAsk: (cardId) => openAskRef.current(cardId),
+  } : undefined), [itemBot, heldItems, workCtx, markdown]);
+  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -2603,6 +2660,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     pendingAsk.current = cardId;
     revealRow(at);
   }, [roomCards, onThread, shownItems, revealRow]);
+  openAskRef.current = openAsk;
   useEffect(() => {
     const id = pendingAsk.current;
     if (id && scrollToCard(id)) pendingAsk.current = null;

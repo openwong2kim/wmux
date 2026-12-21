@@ -1202,6 +1202,25 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (waiting or stale); a snoozed one shows Unsnooze. A move refused because
   the item changed meanwhile reads the list again and says so in one
   muted line. Read on open and on every bot event.
+- **Work items in the chat (owner decision 2026-12-22):** each item also
+  shows in the bot's 1:1 as one card at the time the bot added it, drawn as
+  the item stands now, so a change updates the same card in place and adds
+  no line. It wears the work card's look (14px radius, a `--line` hairline,
+  no fill, the bot's 28px avatar beside it, never inside a run): first, in
+  11px muted, "Work item · <state>" with the state's mark (a steady muted
+  dot for Planned, In progress and Waiting, the needs-you dot and text, a
+  success check and Done, no mark for Cancelled) and, for a held worker,
+  "· usage limit until <clock>" or "· provider"; then the title in
+  14px/500; one 13px `--text-sub` line, two lines at most — what a
+  Waiting item waits on, else the bot's note; and a foot: its tasks' pull
+  requests (the PR chip where the repository is known, else "PR #12 ·
+  merged" in words), "Updated <clock>", and at the right end the links
+  **See the question** (while it needs the owner and its question is
+  raised: the card in the chat, or its thread in the side panel) and
+  **Open in Work** (its detail in the Work panel). Every open item shows;
+  a closed one only when it was added within the history the chat has
+  read (older ones stay in Closed). An item added while the chat is open
+  counts in the "N new" pill. A group chat shows none.
 - **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
   job in one muted line, and three first messages as chips (the composer's
   chip style) that fill the composer (they never send by themselves).

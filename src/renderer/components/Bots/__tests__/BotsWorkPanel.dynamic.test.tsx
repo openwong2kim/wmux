@@ -439,3 +439,17 @@ it('a snoozed item whose worker is held stays in Snoozed with its status word', 
   expect(q('[data-bots-work-group="snoozed"] [data-bots-work-item="1"] [data-bots-work-status="working"]')).not.toBeNull();
   expect(q('[data-bots-work-group="snoozed"] [data-bots-work-stale]')).not.toBeNull();
 });
+
+it('the 1:1 shows each open item as a card in the chat; Open in Work opens its detail beside it', async () => {
+  items = [item(3, 'working', { createdAt: 50 }), item(4, 'needs_you', { createdAt: 60 }), item(9, 'done', { createdAt: 70 })];
+  await openChat();
+  // No history read: the closed item stays in the panel only.
+  const cards = [...container!.querySelectorAll<HTMLElement>('[data-bots-messages] [data-bots-item]')].map((c) => [c.dataset.botsItem, c.dataset.itemStatus]);
+  expect(cards).toEqual([['3', 'working'], ['4', 'needs_you']]);
+  expect(q('[data-bots-messages] [data-bots-item="4"] [data-bots-item-title]')!.textContent).toBe('Item 4');
+  expect(q('[data-bots-work-panel]')).toBeNull();
+  await click('[data-bots-messages] [data-bots-item-open="4"]');
+  expect(q('[data-bots-work-panel]')).not.toBeNull();
+  expect(q('[data-bots-work-back]')).not.toBeNull();
+  expect(q('[data-bots-work-panel] .wmux-bots-worker-head')!.textContent).toContain('#4');
+});
