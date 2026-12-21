@@ -38,6 +38,7 @@ type TestState = WorkspaceSlice & {
   anthropicUsageEnabled: boolean;
   usageLimitAutoResume: boolean;
   claudeResumeOnStart: boolean;
+  inboxOnLaunch: boolean;
   fleetLayout: 'list' | 'board';
   fleetGroupBy: 'status' | 'device';
   customKeybindings: unknown[];
@@ -99,6 +100,7 @@ function createTestStore() {
       anthropicUsageEnabled: false,
       usageLimitAutoResume: false,
       claudeResumeOnStart: false,
+      inboxOnLaunch: false,
       fleetLayout: 'list',
       fleetGroupBy: 'status',
       customKeybindings: [],
