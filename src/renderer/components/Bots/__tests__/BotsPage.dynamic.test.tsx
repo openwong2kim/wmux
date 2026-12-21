@@ -2824,6 +2824,41 @@ describe('Bots page', () => {
     expect(q('[data-bots-thread-panel]')).toBeNull();
   });
 
+  it('the Needs you home gathers every bot\'s waiting cards, answered in place, and leads to where each was asked', async () => {
+    const G = 'group:grp-000000c1' as const;
+    groups = [{ id: 'grp-000000c1', workspaceId: 'w1', name: 'Ship it', memberIds: [LEAD, VERIFIER], threadId: G, createdAt: 3_000, updatedAt: 3_000 }];
+    const ask = card({ workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: G, refs: { botIds: [LEAD] }, title: 'Plan the release', at: 3_100 });
+    const open = card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', threadId: 'handoff:h-1', refs: { handoffId: 'h-1', requestCardId: ask.id }, at: 3_120 });
+    const question = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', threadId: 'handoff:h-1', title: 'Which branch?', at: 3_200 });
+    cards = [cards[0], ask, open, question];
+    seedRooms();
+    await render(<BotsPage groupPort={groupPort} />);
+    const homeRow = q('[data-bots-home]')!;
+    expect(homeRow.querySelector('[data-bots-needs]')?.textContent).toBe('1');
+    await act(async () => homeRow.click());
+    expect(homeRow.getAttribute('aria-current')).toBe('true');
+    expect(q('[data-bots-chat]')).toBeNull();
+    const home = q('[data-bots-needs-you]')!;
+    expect(home.querySelector('[data-bots-needs-summary]')!.textContent).toBe('1 thing waits on you, from Lead.');
+    const section = home.querySelector(`[data-bots-needs-bot="${LEAD}"]`)!;
+    expect(section.querySelector(`[data-bots-needs-card="${question.id}"]`)!.textContent).toContain('Which branch?');
+    expect(home.querySelector(`[data-bots-needs-bot="${VERIFIER}"]`)).toBeNull();
+    // "Asked in" opens the group with the question's thread beside it.
+    await act(async () => (home.querySelector('[data-bots-needs-where]') as HTMLElement).click());
+    expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe('group:grp-000000c1');
+    expect(q('[data-bots-thread-panel="handoff:h-1"]')).not.toBeNull();
+  });
+
+  it('with nothing waiting the home says so in one quiet line', async () => {
+    cards = [cards[0]];
+    seedRooms();
+    await render(<BotsPage />);
+    expect(q('[data-bots-home] [data-bots-needs]')).toBeNull();
+    await act(async () => q('[data-bots-home]')!.click());
+    expect(q('[data-bots-needs-summary]')!.textContent).toBe('Nothing waits on you right now.');
+    expect(q('[data-bots-needs-bot]')).toBeNull();
+  });
+
   it('a notification jump to a bot worker keeps the Bots page and shows the worker beside its bot\'s chat', async () => {
     seedRooms();
     await render(<BotsPage />);

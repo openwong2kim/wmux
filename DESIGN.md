@@ -729,6 +729,24 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   rail badge is the sum of the bot rows — one count, read from one model.
   While the bots are paused nothing on the page can be answered, so
   nothing is counted (rows and rail alike).
+- **Needs you home (owner decision 2026-12-22):** one row pinned at the
+  top of the list, above the folders (the second exception to "nothing is
+  pinned"; hidden while searching): a 32px round `--selection-subtle` icon in
+  the avatar's place, "Needs you", one muted line ("3 waiting on you" or
+  "Nothing waiting") and the orange needs-you count — the sum of the bot
+  rows' counts, the rail badge's own number. Chosen, it takes the chat's
+  place (the 44px header band with "Needs you"; the narrow layout's back
+  button): one 14px summary line, "3 things wait on you, from Lead, Dev.",
+  then one section per bot that waits, the newest first — a 12px/500 name
+  row (its 20px avatar, its name in its identity colour, the count in the
+  needs-you text, a muted **Open chat** at the end), its waiting cards
+  newest first drawn exactly as in its chat and answered right there, each
+  with one 11px muted "Asked in <conversation> · <clock>" under it that opens
+  that conversation (the card's thread beside it), then its workers
+  waiting on input, one needs-you-hairline row each (the needs-you dot, the
+  title, what it waits for in the needs-you text, **Open**). With nothing
+  waiting: "Nothing waits on you right now." centred, and one muted hint.
+  While the bots are paused nothing waits (nothing can be answered).
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot
   count) in the chat's 44px header row, the messages under it with no rule
   between. A group's pill opens its settings (Group chats, above); a bot's
@@ -1001,7 +1019,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   request waiting on the owner sits in a 14px-radius card whose only
   boundary is the needs-you hairline, with its answers (one shared
   component: a plan's Approve — the primary — Edit and Decline, a
-  proposal's Approve / Decline) under the title. A plan names each
+  proposal's Approve / Decline) under the title and the body (owner
+  decision 2026-12-22: what a yes does is read before the answers; an Edit
+  hides the body while it is open). A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
   message sent from here; once the bot has taken the message up it stays

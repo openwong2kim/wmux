@@ -99,6 +99,7 @@ import BotsItemCard from './BotsItemCard';
 import { chatWorkItems, countNewItems, oldestShown, withWorkItems, type ChatTimelineItem, type ItemPr, type ItemTimelineItem } from './botsItems';
 import type { PaneWait } from './botWorkModel';
 import { useBotWorkItems } from './useBotWorkItems';
+import { needsYouSummary, type NeedsYouHome } from './botsNeedsYou';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
@@ -391,7 +392,8 @@ interface RowCtx {
 }
 
 /** A bot message's prose: the title and the body as one text in one colour,
- *  then the answers it waits for (a plan's Approve / Edit / Decline…), and a
+ *  then the answers it waits for (a plan's Approve / Edit / Decline…) under
+ *  them, and a
  *  `job_changed` card's Undo. */
 function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers: boolean; waiting: boolean; ctx: RowCtx }) {
   const { t } = ctx;
@@ -404,7 +406,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   const rawTitle = isPlan ? planTextWithNames(shown.title, ctx.nameOf, t) : shown.title;
   const rawBody = (isPlan ? planTextWithNames(shown.body, ctx.nameOf, t) : shown.body).trim();
   // A body that repeats the title is printed once (a card with answers keeps
-  // its body below them, where an edit replaces it).
+  // its body above them, hidden while an edit replaces it).
   const { title, body } = answers ? { title: rawTitle, body: rawBody } : onceText(rawTitle, rawBody);
   const tone = cardTone(card);
   return (
@@ -422,13 +424,15 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
         </div>
       )}
       <div className="wmux-bots-prose break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
-      {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
-      {/* An access request's body is the phone's line; here its rows say it. */}
+      {/* What it asks comes before the answers: the owner reads what a yes
+          does, then answers (an edit replaces the body while it is open).
+          An access request's body is the phone's line; here its rows say it. */}
       {body && !editing && card.kind !== 'access_request' && (
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
       )}
+      {answers && <CardAnswers card={card} workspaceId={card.workspaceId} t={t} api={ctx.api === undefined ? roomsApi() : ctx.api} onEditingChange={setEditing} readOnly={ctx.readOnly} />}
       {card.kind === 'job_changed' && ctx.jobPort && <JobChangeUndo card={card} t={t} jobPort={ctx.jobPort} />}
     </>
   );
@@ -2837,5 +2841,112 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       />
     )}
     </div>
+  );
+}
+
+const HOME_MARKDOWN: MarkdownOptions = { links: true, richCode: true, htmlPreview: true, strictEmphasis: true };
+const NO_SENT: Readonly<Record<string, SentTo[] | null>> = {};
+const NO_STARTED: ReadonlySet<string> = new Set();
+
+/** The Needs you home (botsNeedsYou.ts) in the chat's place: one summary
+ *  line, then each bot that waits on the owner — its waiting cards drawn as
+ *  in its chat and answered right here, each with where it was asked, and
+ *  its workers waiting on input. Nothing waiting: one quiet line. */
+export function BotsNeedsYou({ home, bots, t, api, now, readOnly = false, jobPort, titleOf, onOpen, onOpenWorker, onBack }: {
+  home: NeedsYouHome;
+  bots: readonly FactoryBotRow[];
+  t: T;
+  api?: RoomsApi | null;
+  now?: number;
+  readOnly?: boolean;
+  jobPort?: Pick<FactoryBotPort, 'update'>;
+  /** A conversation's name as the list shows it. */
+  titleOf: (conversationId: string) => string;
+  /** Opens a conversation, with a thread beside it when the card lives in one. */
+  onOpen: (conversationId: string, thread?: { workspaceId: string; threadId: ThreadId }) => void;
+  onOpenWorker: (botId: string, workspaceId: string) => void;
+  onBack: () => void;
+}): React.ReactElement {
+  const actors = useStore((s) => s.roomActors);
+  const nameOf = useWorkspaceNames();
+  const idLabels = useIdLabels(bots, t);
+  const cards = useMemo(() => home.bots.flatMap((b) => b.waiting.map((w) => w.card)), [home]);
+  const requestTitle = useMemo(() => {
+    const byThread = requestTitles(cards);
+    return (threadId: ThreadId) => byThread.get(threadId) ?? null;
+  }, [cards]);
+  const taskTitle = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const r of bots) for (const task of r.tasks ?? []) byId.set(task.taskId, task.title);
+    return (id: string) => byId.get(id) ?? null;
+  }, [bots]);
+  const botNames = useMemo(() => bots.map((b) => b.bot.name), [bots]);
+  const title = t('botsPage.needsYou.title');
+  const summary = needsYouSummary(home, (c) => titleOf(c.id), t);
+  return (
+    <section className="wmux-bots-chat" data-bots-needs-you aria-label={title}>
+      <div className="wmux-bots-chat-head">
+        <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9,2.5 4.5,7 9,11.5" /></svg>
+        </button>
+        <span className="wmux-bots-pill" data-bots-needs-title>
+          <span className="min-w-0 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{title}</span>
+        </span>
+      </div>
+      <div className="wmux-bots-scroll-wrap">
+        <div className="wmux-bots-messages" data-bots-messages>
+          <div className="wmux-bots-column">
+            <p className={home.total === 0 ? 'wmux-bots-needs-empty' : 'wmux-bots-needs-summary'} data-bots-needs-summary role="status">{summary}</p>
+            {home.total === 0 && <p className="wmux-bots-needs-hint">{t('botsPage.needsYou.noneHint')}</p>}
+            {home.bots.map((b) => {
+              const bot = b.conversation.row.bot;
+              const ctx: RowCtx = {
+                t, bots, actors, api, now, readOnly, ...(readOnly || !jobPort ? {} : { jobPort }), nameOf, botNames, taskTitle, requestTitle, idLabels,
+                sent: NO_SENT, started: NO_STARTED, selfBot: bot.id, markdown: HOME_MARKDOWN,
+                onThread: (workspaceId, threadId) => onOpen(b.waiting.find((w) => w.card.threadId === threadId)?.conversationId ?? b.conversation.id, { workspaceId, threadId }),
+              };
+              return (
+                <section key={b.conversation.id} className="wmux-bots-needs-bot" data-bots-needs-bot={bot.id} aria-label={titleOf(b.conversation.id)}>
+                  <div className="wmux-bots-needs-head">
+                    <BotAvatar bot={bot} size={20} />
+                    <span className="min-w-0 truncate" style={botNameStyle(bot.id)}>{titleOf(b.conversation.id)}</span>
+                    <span className="shrink-0 text-[var(--attention-text)]">{t('sidebar.fleetNeedsYou', { count: b.count })}</span>
+                    <button type="button" data-bots-needs-open={b.conversation.id} onClick={() => onOpen(b.conversation.id)} className={`wmux-bots-work-link ml-auto ${FOCUS_RING}`}>
+                      {t('botsPage.needsYou.openChat')}
+                    </button>
+                  </div>
+                  {b.waiting.map(({ card, conversationId }) => (
+                    <div key={card.id} data-bots-needs-card={card.id}>
+                      <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: true }} ctx={ctx} group={false} />
+                      <button
+                        type="button"
+                        data-bots-needs-where={conversationId}
+                        onClick={() => onOpen(conversationId, isConversationThread(card.threadId) ? undefined : { workspaceId: card.workspaceId, threadId: card.threadId })}
+                        title={fullTime(card.at)}
+                        className={`wmux-bots-needs-where ${FOCUS_RING}`}
+                      >
+                        {t('botsPage.needsYou.askedIn', { where: titleOf(conversationId), time: clockTime(card.at) })}
+                      </button>
+                    </div>
+                  ))}
+                  {b.workers.map((r) => (
+                    <div key={r.workspaceId} className="wmux-bots-needs-worker" data-bots-needs-worker={r.workspaceId}>
+                      <span aria-hidden="true" className="wmux-bots-work-dot" style={{ background: r.state === 'error' ? 'var(--accent-red)' : 'var(--attention)' }} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] text-[var(--text-main)]">{r.title}</span>
+                        <span className="block truncate text-[12px] text-[var(--attention-text)]">{r.summary ?? t(r.state === 'error' ? 'botsPage.needsYou.workerError' : 'botsPage.needsYou.workerWaits')}</span>
+                      </span>
+                      <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>
+                        {t('botsPage.needsYou.openWorker')}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }

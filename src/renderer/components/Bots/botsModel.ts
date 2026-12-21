@@ -111,6 +111,11 @@ export interface BotConversation extends ConversationBase {
   /** Its newest post in a group chat, when newer than its 1:1's newest
    *  message (the row's preview says where it spoke). */
   elsewhere?: { card: RoomCard; conversationId: string };
+  /** The cards it waits on the owner for (its open questions, its live plan
+   *  and open proposals, approvals, the access requests main wrote in its
+   *  1:1), each with the conversation that shows it, newest first: the
+   *  Needs you home lists them. Absent: none (and always while read-only). */
+  waiting?: Array<{ card: RoomCard; conversationId: string }>;
   /** The bot was deleted: its 1:1 stays to read (its messages stay), at the
    *  bottom of the list, with nothing to send or change. `row` then holds
    *  only what its tombstone kept. */
@@ -618,6 +623,13 @@ export function buildBots(input: BotsInput): BotsModel {
       ? undefined
       : newestOf(inGroups.filter((g) => waits(g.card)));
     const lastGroupPost = newestOf(inGroups);
+    const ownId = botConversationId(row.bot.id);
+    const waitsHere = (c: RoomCard): boolean => (c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
+      || (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id);
+    const waiting = input.readOnly ? [] : [
+      ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
+      ...inGroups.filter((g) => waitsHere(g.card)),
+    ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
     const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
     return {
       kind: 'bot',
@@ -633,6 +645,7 @@ export function buildBots(input: BotsInput): BotsModel {
       lone,
       ...(groupWait ? { needsAt: { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId } } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
+      ...(waiting.length > 0 ? { waiting } : {}),
       // A waiting worker whose question the bot already asked counts once.
       needsYou: input.readOnly ? 0 : openQuestions + openApprovals + waitingWorkers(workers, openQuestionTasks(asked, row.bot.id, input.threads)),
     };
