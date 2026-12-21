@@ -137,6 +137,17 @@ describe('staging the wmux-native helper', () => {
   });
 });
 
+// A pin file the hash misses lets a helper built from older pins be shipped.
+it('hashes every file the helper compiles in', () => {
+  const hash = read('scripts', 'build-native-hooks.mjs');
+  const src = path.join(ROOT, 'core', 'wmux-native', 'src');
+  const included = fs.readdirSync(src, { recursive: true }).filter((f) => f.endsWith('.rs'))
+    .flatMap((f) => [...fs.readFileSync(path.join(src, f), 'utf8').matchAll(/include_(?:str|bytes)!\("([^"]+)"\)/g)].map((m) => path.basename(m[1])))
+    .filter((f) => f.endsWith('.sha256') || f === 'flavours.json');
+  expect(included).toContain('codex.ported-from.sha256');
+  for (const file of included) expect(hash, file).toContain(`'${file}'`);
+});
+
 describe('release.yml server artifacts', () => {
   function job(name, text = RELEASE) {
     const start = text.indexOf(`\n  ${name}:\n`);
@@ -152,8 +163,15 @@ describe('release.yml server artifacts', () => {
     for (const file of ['build-server-artifact.mjs', 'build-server-artifact-container.sh', 'prove-server-artifact.mjs', 'prove-server-artifact.sh', 'build-native-terminal.mjs', 'verify-native-terminal-package.cjs']) {
       expect(SERVER_WORKFLOW).toContain(`- 'scripts/${file}'\n`);
     }
-    // The helper it ships, how it is built, and the code that finds and runs it.
-    for (const file of ['scripts/build-native-hooks.mjs', 'core/wmux-native/**', 'src/shared/nativeHelper.ts', 'src/main/pty/shareReader.ts']) {
+    // The helper it ships, how it is built, and the code that finds and runs it,
+    // the hook installers the proof runs included.
+    for (const file of [
+      'scripts/build-native-hooks.mjs', 'core/wmux-native/**', 'src/shared/nativeHelper.ts',
+      'src/main/pty/shareReader.ts', 'src/main/pty/gitContextWatch.ts',
+      'src/cli/commands/setupHooks.ts', 'src/cli/commands/setupStatusline.ts',
+      'src/shared/hooks/**', 'src/shared/lifecycleIntegrations.ts', 'src/shared/probedNative.ts',
+      'integrations/claude/bin/**', 'integrations/codex/bin/**', 'integrations/shared/bin/**',
+    ]) {
       expect(SERVER_WORKFLOW).toContain(`- '${file}'\n`);
     }
     const server = job('server', SERVER_WORKFLOW);
@@ -237,7 +255,7 @@ describe('release.yml server artifacts', () => {
     expect(smoke).toContain('if (!version.includes(NATIVE_HOOKS_MARKER)) throw');
 
     const proof = read('scripts', 'prove-server-artifact.sh');
-    const native = proof.indexOf("await proveReader(shipped, 'native');");
+    const native = proof.indexOf("await proveReader(withHelper, 'native');");
     const removed = proof.indexOf("fs.rmSync(path.join(runtime, 'resources', 'native-hooks'), { recursive: true });");
     const script = proof.indexOf("await proveReader(without, 'script');");
     expect(native).toBeGreaterThan(0);

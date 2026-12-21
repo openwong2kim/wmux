@@ -50,7 +50,7 @@ docker run --rm --platform "$PLATFORM" \
 # With the helper:
 #   - the daemon reads a pane's branch through `wmux-native path-reader`;
 #   - setup-hooks and setup-statusline write entries that run native copies
-#     under ~/.wmux/hooks, and a Claude hook entry runs.
+#     under ~/.wmux/hooks (Claude Code, Codex, Copilot), and a Claude hook runs.
 # With resources/native-hooks removed (an artifact from before it shipped, or a
 # rollback to one):
 #   - the daemon reads the branch through SHARE_READER_SOURCE on its own Node;
@@ -159,7 +159,10 @@ async function proveReader(home, kind) {
   }
   // Gone before the next daemon starts, and its reader with it.
   const deadline = Date.now() + 15_000;
-  while (fs.existsSync(`/proc/${started.pid}`) && !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${started.pid}/status`, 'utf8'))) {
+  const running = () => {
+    try { return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${started.pid}/status`, 'utf8')); } catch { return false; }
+  };
+  while (running()) {
     check(Date.now() < deadline, `daemon ${started.pid} still runs after \`wmux daemon stop\``);
     await sleep(100);
   }
@@ -168,18 +171,31 @@ async function proveReader(home, kind) {
 const settingsOf = (home) => JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
 const claudeCommands = (home) => Object.values(settingsOf(home).hooks).flat().flatMap((g) => g.hooks.map((h) => h.command));
 
-/** Install the hooks and the statusline, and check which program each entry runs. */
-function proveEntries(home, { claude, statusline }) {
+/** Install the hooks and the statusline, and check which program each entry
+ * runs. `pinned`: Claude Code's hooks and Codex's notify, whose installed copy
+ * is kept while it passes for this build's bridge. `shipped`: Claude Code's
+ * statusline and Copilot (for the CLIs `--agent` sets up), native only from a
+ * build that ships the helper. */
+function proveEntries(home, { pinned, shipped }) {
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  // Codex is set up only where it has a config file.
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  const codexConfig = path.join(home, '.codex', 'config.toml');
+  fs.closeSync(fs.openSync(codexConfig, 'a'));
   wmux(home, 'setup-hooks', '--json');
+  wmux(home, 'setup-hooks', '--agent', 'copilot', '--json');
   wmux(home, 'setup-statusline', '--json');
   const hooks = path.join(home, '.wmux', 'hooks');
   const starts = (native, name) => (native ? `"${path.join(hooks, name)}" ` : 'node "');
   const commands = claudeCommands(home);
-  check(commands.length > 0 && commands.every((c) => c.startsWith(starts(claude, 'wmux-claude-hook'))), `Claude entries: ${JSON.stringify(commands)}`);
+  check(commands.length > 0 && commands.every((c) => c.startsWith(starts(pinned, 'wmux-claude-hook'))), `Claude entries: ${JSON.stringify(commands)}`);
   const line = settingsOf(home).statusLine.command;
-  check(line.startsWith(starts(statusline, 'wmux-statusline-native')), `statusline entry: ${line}`);
-  console.log(JSON.stringify({ helperProof: 'entries', claude: commands[0], statusline: line }));
+  check(line.startsWith(starts(shipped, 'wmux-statusline-native')), `statusline entry: ${line}`);
+  const notify = /^notify\s*=.*$/m.exec(fs.readFileSync(codexConfig, 'utf8'))?.[0] ?? '';
+  check(notify.includes('wmux-codex') && notify.includes(path.join(hooks, 'wmux-codex-native')) === pinned, `Codex notify: ${notify}`);
+  const copilot = Object.values(JSON.parse(fs.readFileSync(path.join(home, '.copilot', 'hooks', 'wmux.json'), 'utf8')).hooks).flat().map((h) => h.exec);
+  check(copilot.length > 0 && copilot.every((e) => e === (shipped ? path.join(hooks, 'wmux-native') : 'node')), `Copilot entries: ${JSON.stringify(copilot)}`);
+  console.log(JSON.stringify({ helperProof: 'entries', claude: commands[0], statusline: line, codex: notify, copilot: copilot[0] }));
 }
 
 /** Run the Stop entry as Claude Code does, through a shell. */
@@ -189,22 +205,22 @@ function runStopHook(home) {
   return spawnSync('/bin/sh', ['-c', command], { env: envOf(home), input, encoding: 'utf8', timeout: 30_000 }).status;
 }
 
-const shipped = path.join(root, 'shipped');
+const withHelper = path.join(root, 'with-helper');
 const without = path.join(root, 'without');
-fs.mkdirSync(shipped, { recursive: true });
+fs.mkdirSync(withHelper, { recursive: true });
 fs.mkdirSync(without, { recursive: true });
 
-await proveReader(shipped, 'native');
-proveEntries(shipped, { claude: true, statusline: true });
-check(runStopHook(shipped) === 0, 'the native Stop hook did not run');
+await proveReader(withHelper, 'native');
+proveEntries(withHelper, { pinned: true, shipped: true });
+check(runStopHook(withHelper) === 0, 'the native Stop hook did not run');
 
 fs.rmSync(path.join(runtime, 'resources', 'native-hooks'), { recursive: true });
 
 await proveReader(without, 'script');
-check(runStopHook(shipped) === 0, 'the native Stop hook stopped working after a rollback');
-// A re-install there keeps the copy that passed for this same bridge.
-proveEntries(shipped, { claude: true, statusline: false });
-proveEntries(without, { claude: false, statusline: false });
+check(runStopHook(withHelper) === 0, 'the native Stop hook stopped working after a rollback');
+// A re-install there keeps the copies that pass for this same bridge.
+proveEntries(withHelper, { pinned: true, shipped: false });
+proveEntries(without, { pinned: false, shipped: false });
 // 127, command not found: the node form needs a node the host may not have.
 check(runStopHook(without) === 127, 'the node Stop hook ran on a host with no node');
 console.log(JSON.stringify({ helperProof: 'ok', arch: process.arch }));

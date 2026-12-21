@@ -101,6 +101,10 @@ again after an upgrade to move them. The copy does not live in
 `~/.wmux/runtime`, so going back to an older version leaves the entries
 working. The entries of some other agents still use the host's own `node`.
 
+To turn the hooks off, run `setup-hooks --remove`. The `native-disabled` file
+hands each run over to the host's `node`, so it has no effect on a host
+without one.
+
 ## Pair the host with a desktop for agent-to-agent work
 
 The host can join a desktop's pairing invite from the command line, with no
