@@ -90,6 +90,8 @@ fn answer(op: &str, path: &str, from: Option<f64>) -> Option<String> {
         "realpath" => fs::canonicalize(&target)
             .ok()
             .and_then(|p| shown_path(&p.to_string_lossy())),
+        // libuv lists the current directory for "" on Windows.
+        "open" if cfg!(windows) && path.is_empty() => Some("opened".into()),
         "open" => fs::read_dir(&target).ok().map(|_| "opened".into()),
         "stat" => Some(stat(&target).into()),
         // The script answers an op it does not know as a stat, or null.
@@ -132,7 +134,9 @@ fn tail(path: &str, from: Option<f64>) -> io::Result<String> {
         std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, FILE_FLAG_BACKUP_SEMANTICS);
     }
     let mut file = options.open(path)?;
-    let size = file.metadata()?.len();
+    let meta = file.metadata()?;
+    // libuv gives a directory no size on Windows, where it has nothing to read.
+    let size = if cfg!(windows) && meta.is_dir() { 0 } else { meta.len() };
     let start = tail_start(from, size);
     let mut bytes = vec![0; (size - start).min(TAIL_MAX_BYTES) as usize];
     if !bytes.is_empty() {

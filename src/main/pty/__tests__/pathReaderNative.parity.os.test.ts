@@ -73,18 +73,29 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
     return a;
   }
 
-  async function everyOp(p: string): Promise<void> {
-    for (const op of ['stat', 'read', 'realpath', 'open', 'unknown'] as Probe['op'][]) await both({ op, path: p });
-    for (const from of [undefined, 0, 5, -1, 1.5, 1e300, 199_999, 200_001, Number.MAX_SAFE_INTEGER]) await both({ op: 'tail', path: p, from });
+  /** Every probe of every path, all differences in one failure. */
+  async function everyOp(paths: string[]): Promise<void> {
+    const differences: string[] = [];
+    for (const p of paths) {
+      const probes: Probe[] = [
+        ...(['stat', 'read', 'realpath', 'open', 'unknown'] as Probe['op'][]).map((op) => ({ op, path: p })),
+        ...[undefined, 0, 5, -1, 1.5, 1e300, 199_999, 200_001, Number.MAX_SAFE_INTEGER].map((from) => ({ op: 'tail' as const, path: p, from })),
+      ];
+      for (const probe of probes) {
+        const [a, b] = await Promise.all([native.read(probe), script.read(probe)]);
+        if (a !== b) differences.push([JSON.stringify(probe), `native ${JSON.stringify(a)}`, `node ${JSON.stringify(b)}`].map((t) => t.slice(0, 300)).join(' | '));
+      }
+    }
+    expect(differences).toEqual([]);
   }
 
   it('for files, directories, links and paths that are not there', async () => {
-    for (const p of [
+    await everyOp([
       '', '.', 'package.json', path.parse(dir).root, dir, dir + path.sep, `${at('d')}/../HEAD`, `${at('d')}//.//..`,
       at('d'), at('HEAD'), at('HEAD', 'x'), at('nope'), at('nope', 'x'), at('empty'), at('bad-utf8'), at('big'),
       at('한글 é 😀'), at('link-dir'), at('link-dir', '..', 'HEAD'), at('link-dangling'), at('x'.repeat(300)),
       `${dir}/a\0b`, `${dir}/\ud800`,
-    ]) await everyOp(p);
+    ]);
     // The answers the watcher's walk depends on, not only that the two agree.
     expect(await both({ op: 'stat', path: at('d') })).toBe('dir');
     expect(await both({ op: 'stat', path: at('HEAD') })).toBe('file');
@@ -115,10 +126,10 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
     fs.writeFileSync(at('no-enter', 'x'), 'x');
     fs.chmodSync(at('no-enter'), 0);
     try {
-      for (const p of [
+      await everyOp([
         at('link-relative'), at('loop'), at('back\\slash "q"\nline'), at('no-read'), at('no-enter'), at('no-enter', 'x'),
         '/dev/null', `/${'y/'.repeat(1_000)}`, '/tmp', dir.toUpperCase(),
-      ]) await everyOp(p);
+      ]);
       expect(await both({ op: 'stat', path: at('loop') })).toBe('error');
       if (process.getuid?.() !== 0) expect(await both({ op: 'stat', path: at('no-enter', 'x') })).toBe('error');
     } finally {
@@ -131,7 +142,7 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
     fs.mkdirSync(deep, { recursive: true });
     fs.writeFileSync(path.join(deep, 'HEAD'), 'ref: refs/heads/deep\n');
     expect(deep.length).toBeGreaterThan(400);
-    for (const p of [deep, path.join(deep, 'HEAD'), path.join(deep, 'nope'), deep.replace(/\\/g, '/')]) await everyOp(p);
+    await everyOp([deep, path.join(deep, 'HEAD'), path.join(deep, 'nope'), deep.replace(/\\/g, '/')]);
     expect(await both({ op: 'realpath', path: deep })).toBe(deep);
     expect(await both({ op: 'read', path: path.join(deep, 'HEAD') })).toBe('ref: refs/heads/deep\n');
     expect(await both({ op: 'stat', path: path.join(deep, 'nope') })).toBe('missing');
@@ -140,7 +151,7 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
   it.runIf(isWin)('for Windows spellings, reserved names and names it refuses', async () => {
     const drive = dir.slice(0, 2);
     const unused = [...'QXYWVU'].map((c) => `${c}:\\`).find((d) => !fs.existsSync(d)) as string;
-    for (const p of [
+    await everyOp([
       dir.replace(/\\/g, '/'), dir.toUpperCase(), dir.toLowerCase(), `\\\\?\\${dir}`, `\\\\?\\${dir}\\nope`,
       drive, `${drive}\\`, `${drive}/`, `${drive}\\..\\..`, `${drive}nope`, '\\', '\\nope',
       unused, `${unused}x`,
@@ -149,7 +160,7 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
       `${drive}\\Program Files`, `${drive}\\PROGRA~1`, `${drive}\\Documents and Settings`, `${drive}\\Documents and Settings\\x`,
       `${drive}\\System Volume Information`, `${drive}\\System Volume Information\\x`, `${drive}\\pagefile.sys`,
       `${drive}\\Windows\\System32\\config\\SAM`,
-    ]) await everyOp(p);
+    ]);
     expect(await both({ op: 'realpath', path: dir.toLowerCase() })).toBe(dir);
     expect(await both({ op: 'realpath', path: `\\\\?\\${dir}` })).toBe(dir);
   }, 120_000);
@@ -157,10 +168,10 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
   it.runIf(isWin)('for UNC paths, a share or a server that is not there included', async () => {
     const share = `\\\\localhost\\${dir[0]}$`;
     const unc = share + dir.slice(2);
-    for (const p of [
+    await everyOp([
       share, `${share}\\`, unc, path.join(unc, 'HEAD'), path.join(unc, 'nope'), path.join(unc, 'HEAD', 'x'), unc.replace(/\\/g, '/'),
       `\\\\?\\UNC\\${unc.slice(2)}`, '\\\\localhost', '\\\\localhost\\wmux-no-such-share\\x',
-    ]) await everyOp(p);
+    ]);
     for (const op of ['stat', 'realpath'] as const) await both({ op, path: '\\\\wmux-no-such-host.invalid\\share\\x' });
     // The runner's own administrative share; not every machine serves it.
     if (fs.existsSync(unc)) expect(await both({ op: 'realpath', path: unc })).toBe(unc);
