@@ -53,7 +53,7 @@
 // or an `@Name` of a group bot anywhere in the text (resolved here at send;
 // main reads only the field). The picks reset after each send. Typing `@`
 // in a group suggests its bots.
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
@@ -390,6 +390,8 @@ interface RowCtx {
   onOpenFile?: (open: OpenRoomFile) => void;
   /** The file the side panel shows now. */
   shownFileId?: string | null;
+  /** A long message was opened or folded by the reader, once drawn. */
+  onFold?: () => void;
 }
 
 /** The long messages unfolded this session (by card id). */
@@ -417,7 +419,13 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   // they already show it whole (messageFold.ts).
   const foldable = !answers && !waiting && isLongMessage(`${title}\n${body}`);
   const [unfolded, setUnfolded] = useState(() => unfoldedCards.has(card.id));
+  const toggled = useRef(false);
+  useLayoutEffect(() => {
+    if (toggled.current) ctx.onFold?.();
+    toggled.current = false;
+  }, [unfolded]);
   const fold = (open: boolean) => {
+    toggled.current = true;
     if (open) unfoldedCards.add(card.id);
     else unfoldedCards.delete(card.id);
     setUnfolded(open);
@@ -2200,11 +2208,15 @@ export function waitsOnOwner(card: RoomCardData, livePlans: ReadonlySet<string>)
   return card.kind === 'question' || awaitsApproval(card, livePlans);
 }
 
-/** Whether a chat at its end stays there on a scroll event that finds it
- *  short of it: only a chat that moved up from `pinnedTop` was scrolled
- *  away. Pure. */
-export function keepsBottom(pinned: boolean, scrollTop: number, pinnedTop: number): boolean {
-  return pinned && pinnedTop > 0 && scrollTop >= pinnedTop - 1;
+/** Whether a scroll position is the end of what is drawn (24px of slack). */
+const atEnd = (el: HTMLElement): boolean => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+
+/** Whether a scroll event that finds the chat short of its end is the late
+ *  one of the chat's own jump there: exactly where that jump put it
+ *  (`jumpTop`; null once its event came). Anything else is the reader's
+ *  scroll, up or down. Pure. */
+export function isOwnJump(scrollTop: number, jumpTop: number | null): boolean {
+  return jumpTop !== null && Math.abs(scrollTop - jumpTop) < 0.5;
 }
 
 /** The narrow layout's way to a bot's workers without going back to the
@@ -2374,12 +2386,20 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const nameOf = useWorkspaceNames();
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
-  // Where the chat was last known at its end: keepsBottom.
-  const bottomTop = useRef(0);
+  // Where the chat's own jump to its end put it, until that jump's scroll
+  // event comes (isOwnJump).
+  const jumpTop = useRef<number | null>(null);
   const pinToBottom = (el: HTMLElement) => {
+    const before = el.scrollTop;
     el.scrollTop = el.scrollHeight;
-    bottomTop.current = el.scrollTop;
+    // A jump that moves nothing sends no event.
+    if (el.scrollTop !== before) jumpTop.current = el.scrollTop;
   };
+  // A message opened in place grows the chat with no scroll event: a reader
+  // who was at the end is not any more, and nothing pulls them down there.
+  const onFold = useCallback(() => {
+    if (scrollRef.current) atBottom.current = atEnd(scrollRef.current);
+  }, []);
   // A 1:1 spans rooms, whose seqs are separate: the newest card's id says
   // something new arrived.
   const lastId = cards[cards.length - 1]?.id ?? '';
@@ -2690,7 +2710,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       else openItem(n);
     },
   } : undefined), [itemBot, heldItems, workCtx, markdown, roomCards]);
-  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -2778,16 +2798,16 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
           className="wmux-bots-messages"
           onScroll={(e) => {
             const el = e.currentTarget;
-            let bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            let bottom = atEnd(el);
             // The event of a jump to the end can come after more was drawn
-            // (the work items are read once the chat is open): the chat did
-            // not move up, so it stays at the end.
-            if (!bottom && keepsBottom(atBottom.current, el.scrollTop, bottomTop.current)) {
+            // (the work items are read once the chat is open): it stays there.
+            const own = isOwnJump(el.scrollTop, jumpTop.current);
+            jumpTop.current = null;
+            if (!bottom && own && atBottom.current) {
               pinToBottom(el);
               bottom = true;
             }
             atBottom.current = bottom;
-            if (bottom) bottomTop.current = el.scrollTop;
             timelineWindow.onScroll(bottom);
             if (bottom) {
               setNewCount(0);

@@ -20,7 +20,7 @@ import BotsPage, { isStillStarting } from '../BotsPage';
 import type { EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
-import { chatCards, composerHint, fitSideSplit, oneToOneRefusal } from '../BotsChat';
+import { chatCards, composerHint, fitSideSplit, isOwnJump, oneToOneRefusal } from '../BotsChat';
 import type { Conversation } from '../botsModel';
 import { refreshApprovals, setApprovalsApiForTests, type ApprovalsApi } from '../../Room/approvalsStore';
 import { setBotGroupPort, type BotGroupPort } from '../../Room/botGroups';
@@ -2912,28 +2912,83 @@ describe('Bots page', () => {
     expect(q('[data-bots-needs-you]')).not.toBeNull();
   });
 
-  it('a chat stays at its end when cards are drawn before the scroll event of its jump there', async () => {
-    seedRooms();
-    await render(<BotsPage />);
-    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    const log = q('[data-bots-messages]')!;
-    let height = 1500;
-    let top = 0;
-    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 700 });
-    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
-    Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(v, height - 700); } });
-    act(() => { window.dispatchEvent(new Event('focus')); });
-    expect(top).toBe(800);
-    // The work items land, then the event of that jump.
-    height = 1900;
-    act(() => { log.dispatchEvent(new Event('scroll')); });
-    expect(top).toBe(1200);
-    // Scrolled up by the owner, it stays where it was put.
-    top = 600;
-    act(() => { log.dispatchEvent(new Event('scroll')); });
-    height = 2300;
-    act(() => { window.dispatchEvent(new Event('focus')); });
-    expect(top).toBe(600);
+  describe('a chat at its end', () => {
+    it('knows its own jump by the exact place, once', () => {
+      expect(isOwnJump(800, 800)).toBe(true);
+      expect(isOwnJump(801, 800)).toBe(false);
+      expect(isOwnJump(799, 800)).toBe(false);
+      expect(isOwnJump(800, null)).toBe(false);
+    });
+
+    let height: number;
+    let top: number;
+    const scrolled = () => act(() => { q('[data-bots-messages]')!.dispatchEvent(new Event('scroll')); });
+    const pin = () => act(() => { window.dispatchEvent(new Event('focus')); });
+    /** Lead's 1:1, 700px high and drawn `h` tall, pinned to its end. */
+    const openChat = async (h: number) => {
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      const log = q('[data-bots-messages]')!;
+      height = h;
+      top = 0;
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 700 });
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+      Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(v, height - 700); } });
+      pin();
+      expect(top).toBe(h - 700);
+    };
+
+    it('stays there when cards are drawn before the scroll event of its jump', async () => {
+      await openChat(1500);
+      height = 1900;
+      scrolled();
+      expect(top).toBe(1200);
+      // That jump's own event, then the reader scrolls up and stays there.
+      scrolled();
+      top = 600;
+      scrolled();
+      height = 2300;
+      pin();
+      expect(top).toBe(600);
+    });
+
+    it('a reader scrolling down into what grew in place is never moved', async () => {
+      await openChat(1500);
+      scrolled();
+      // A picture, a code block: taller, with no scroll event.
+      height = 2100;
+      for (const step of [801, 802, 860]) {
+        top = step;
+        scrolled();
+        expect(top).toBe(step);
+      }
+      pin();
+      expect(top).toBe(860);
+    });
+
+    it('Show more on the last reply leaves the reader where they are; Show less at the end follows again', async () => {
+      const long = Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the plan`).join('\n');
+      const last = card({ workspaceId: 'w1', actor: by('w1', LEAD), threadId: `dm:${LEAD}`, title: 'Plan', body: long, at: 9_000 });
+      cards = [cards[0], last];
+      await openChat(1500);
+      scrolled();
+      const toggle = q<HTMLButtonElement>(`[data-room-card-id="${last.id}"] [data-bots-fold-toggle]`)!;
+      height = 2000;
+      act(() => toggle.click());
+      // A bot event or a window focus pulls nobody to the end.
+      pin();
+      expect(top).toBe(800);
+      top = 801;
+      scrolled();
+      expect(top).toBe(801);
+      height = 1500;
+      top = 800;
+      act(() => toggle.click());
+      height = 1600;
+      pin();
+      expect(top).toBe(900);
+    });
   });
 
   it('a worker stopped with an error says so in red in the home', async () => {
