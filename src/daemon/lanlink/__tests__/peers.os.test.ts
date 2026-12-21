@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PeerStore, isPeerFile, PEER_BURN_THRESHOLD, PEER_CAP, type PeerStoreOptions } from '../peers';
+import { PeerStore, isPeerFile, PEER_BURN_THRESHOLD, PEER_CAP, type PeerRecord, type PeerStoreOptions } from '../peers';
 import type { PairResult } from '../pairing';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 
@@ -249,33 +250,66 @@ describe('peers — per-peer store', () => {
     expect(store().get('u1')).toBeNull(); // HMAC failed -> fresh empty store
   });
 
-  // Both cap-loop tests below drive PEER_CAP (64) real pairings, and every
-  // upsertPaired persists the whole store: an atomic temp-write + rename with
-  // rotation, followed by an fsync. That is ~64 forced disk flushes per test —
-  // legitimately slow I/O, not a hang. They run in ~0.3-0.4s on a warm dev box
-  // but have timed out at vitest's 5s default on loaded CI runners (three times
-  // in one day, on Windows where AV scanning taxes every write). Raised here,
-  // per-test, rather than globally: the other nine tests in this file finish in
-  // under 30ms and should keep the strict default.
-  const CAP_LOOP_TIMEOUT_MS = 30_000;
-
-  it('rejects a new pairing when the store is full and nothing is evictable (fail-closed)', () => {
-    const live = new Set<string>();
-    const s = new PeerStore(dir, { ...seam, isLive: (u) => live.has(u) });
-    for (let i = 0; i < PEER_CAP; i++) {
-      s.upsertPaired(mkResult('u' + i, (i % 250) + 1));
-      live.add('u' + i); // every paired peer holds a live connection
+  // Every upsertPaired rewrites the whole store durably (temp write, rotation,
+  // rename, fsync). Reaching the cap through PEER_CAP (64) real pairings cost
+  // 64-75 of those per test and outran the lane's 30 s limit on a loaded
+  // Windows runner. The two cap tests start from a store file already at the
+  // boundary instead, so only the operations under test write durably.
+  describe('at the cap', () => {
+    /** Write a signed store file holding `peers`, as an earlier run left it. */
+    function plantPeers(peers: PeerRecord[]): void {
+      const lanlinkDir = path.join(dir, 'lanlink');
+      const key = 'ab'.repeat(32);
+      fs.mkdirSync(lanlinkDir, { recursive: true });
+      fs.writeFileSync(path.join(lanlinkDir, 'peer-hmac-key'), key);
+      // The MAC covers the records in PeerRecord key order, which mkRecord follows.
+      const mac = crypto.createHmac('sha256', Buffer.from(key, 'hex')).update(JSON.stringify(peers)).digest('hex');
+      fs.writeFileSync(path.join(lanlinkDir, 'lanlink-peers.json'), JSON.stringify({ version: 1, mac, peers }));
     }
-    expect(() => s.upsertPaired(mkResult('uNEW'))).toThrow(/full/i);
-  }, CAP_LOOP_TIMEOUT_MS);
 
-  it('LRU eviction at cap never drops a burned peer', () => {
-    const s = store();
-    s.upsertPaired(mkResult('u0'));
-    for (let i = 0; i < PEER_BURN_THRESHOLD; i++) s.noteSteadyStateAuthFail('u0');
-    for (let i = 1; i <= PEER_CAP + 5; i++) s.upsertPaired(mkResult('u' + i, (i % 250) + 1));
-    expect(store().list().some((p) => p.peerUuid === 'u0')).toBe(true);
-  }, CAP_LOOP_TIMEOUT_MS);
+    /** Peer `u<i>`; a lower `i` was seen longer ago. */
+    function mkRecord(i: number): PeerRecord {
+      return {
+        peerUuid: 'u' + i,
+        peerName: 'P-u' + i,
+        longTermSecret: Buffer.alloc(32, i + 1).toString('base64'),
+        pairedAt: 1_000 + i,
+        lastSeenAt: 1_000 + i,
+        pinFailCount: 0,
+        burned: false,
+        recvHighWater: 0,
+        sendSeq: 0,
+      };
+    }
+
+    const uuids = (s: PeerStore) => s.list().map((p) => p.peerUuid);
+
+    it('rejects a new pairing when the store is full and nothing is evictable (fail-closed)', () => {
+      plantPeers(Array.from({ length: PEER_CAP - 1 }, (_, i) => mkRecord(i)));
+      const s = new PeerStore(dir, { ...seam, isLive: () => true }); // every peer holds a live connection
+      expect(s.list()).toHaveLength(PEER_CAP - 1); // the planted file was accepted
+      s.upsertPaired(mkResult('uLAST')); // the last free slot is still usable
+      const full = uuids(s);
+      expect(full).toHaveLength(PEER_CAP);
+      expect(() => s.upsertPaired(mkResult('uNEW'))).toThrow(/full/i);
+      expect(uuids(s)).toEqual(full);
+      expect(uuids(store())).toEqual(full);
+    });
+
+    it('LRU eviction at cap never drops a burned peer', () => {
+      const peers = Array.from({ length: PEER_CAP }, (_, i) => mkRecord(i));
+      peers[0].pinFailCount = PEER_BURN_THRESHOLD - 1;
+      plantPeers(peers);
+      const s = store();
+      expect(s.list()).toHaveLength(PEER_CAP); // the planted file was accepted
+      s.noteSteadyStateAuthFail('u0'); // burned, and the least recently seen
+      s.upsertPaired(mkResult('uNEW'));
+      // Re-read from disk: the eviction took u1, the oldest peer not burned.
+      const reloaded = store();
+      expect(uuids(reloaded)).toEqual(['u0', ...peers.slice(2).map((p) => p.peerUuid), 'uNEW']);
+      expect(reloaded.list()[0].burned).toBe(true);
+    });
+  });
 
   it('list() never leaks the long-term secret', () => {
     const s = store();
