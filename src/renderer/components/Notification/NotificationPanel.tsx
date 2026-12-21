@@ -898,12 +898,14 @@ export default function NotificationPanel() {
     selection.setPickable(groups.news.filter((e) => !e.gone).map((e) => e.key));
   }, [groups, selection]);
 
-  // Inbox or Catch up; every visit starts on the Inbox. Catch up is read
-  // the first time the visit shows it, and held until the panel closes.
+  // Inbox or Catch up; a visit starts on the Inbox unless the launch open
+  // asked for Catch up. Catch up is read the first time the visit shows it,
+  // and held until the panel closes.
   const [mode, setMode] = useState<'inbox' | 'catchUp'>('inbox');
   const [catchUpWanted, setCatchUpWanted] = useState(false);
   useEffect(() => {
-    if (!notificationPanelVisible) { setMode('inbox'); setCatchUpWanted(false); }
+    if (!notificationPanelVisible) { setMode('inbox'); setCatchUpWanted(false); return; }
+    if (useStore.getState().takeNotificationPanelStartView() === 'catchUp') setMode('catchUp');
   }, [notificationPanelVisible]);
   useEffect(() => { if (mode === 'catchUp') setCatchUpWanted(true); }, [mode]);
   const catchUpLoad = useCatchUp(notificationPanelVisible && catchUpWanted);
@@ -1212,8 +1214,13 @@ export default function NotificationPanel() {
   useEffect(() => {
     if (!notificationPanelVisible) return;
     const raf = requestAnimationFrame(() => {
-      if (firstUnreadRef.current?.isConnected) {
-        firstUnreadRef.current.focus();
+      // Opened on Catch up (the launch open), the list is hidden: its rows
+      // cannot take focus, and Catch up focuses its own first row.
+      const row = firstUnreadRef.current;
+      if (row?.isConnected && !row.closest('[hidden]')) {
+        row.focus();
+      } else if (panelRef.current?.contains(document.activeElement)) {
+        // Catch up already focused its first row: leave it there.
       } else if (markAllReadBtnRef.current) {
         markAllReadBtnRef.current.focus();
       } else {

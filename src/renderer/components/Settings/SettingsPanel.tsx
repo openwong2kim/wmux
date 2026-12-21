@@ -4581,6 +4581,9 @@ export interface NotificationsViewProps {
   /** Windows taskbar overlay count + running progress; the row shows on win32 only. */
   taskbarBadgeEnabled: boolean;
   onChangeTaskbarBadgeEnabled: (v: boolean) => void;
+  /** Open the Inbox once when the main window first shows. */
+  inboxOnLaunch: boolean;
+  onChangeInboxOnLaunch: (v: boolean) => void;
   /** Names the taskbar row in the OS's words (the Dock on macOS). */
   platform?: string;
   notificationSoundChoice: 'default' | 'none';
@@ -4639,6 +4642,7 @@ export function NotificationsView(props: NotificationsViewProps) {
     paneFlashEnabled, onChangePaneFlashEnabled,
     taskbarFlashEnabled, onChangeTaskbarFlashEnabled,
     taskbarBadgeEnabled, onChangeTaskbarBadgeEnabled,
+    inboxOnLaunch, onChangeInboxOnLaunch,
     platform,
     notificationSoundChoice,
     mutedNotificationCategories, onChangeCategoryMuted,
@@ -4737,6 +4741,15 @@ export function NotificationsView(props: NotificationsViewProps) {
             />
           </SettingRow>
         )}
+
+        {/* The Inbox opens once at launch: on Catch up when there are new turns. */}
+        <SettingRow id="inboxonlaunch" label={t('settings.inboxOnLaunch')} description={t('settings.inboxOnLaunchDesc')}>
+          <Toggle
+            checked={inboxOnLaunch}
+            onChange={onChangeInboxOnLaunch}
+            label={t('settings.inboxOnLaunch')}
+          />
+        </SettingRow>
       </SettingsSection>
 
       {/* #516 — Per-category mute. Muted categories still reach the
@@ -4881,6 +4894,8 @@ function TabNotifications() {
   const setTaskbarFlashEnabled   = useStore((s) => s.setTaskbarFlashEnabled);
   const taskbarBadgeEnabled      = useStore((s) => s.taskbarBadgeEnabled);
   const setTaskbarBadgeEnabled   = useStore((s) => s.setTaskbarBadgeEnabled);
+  const inboxOnLaunch            = useStore((s) => s.inboxOnLaunch);
+  const setInboxOnLaunch         = useStore((s) => s.setInboxOnLaunch);
   const notificationSoundChoice  = useStore((s) => s.notificationSoundChoice);
   const setNotificationSoundChoice = useStore((s) => s.setNotificationSoundChoice);
 
@@ -4923,6 +4938,8 @@ function TabNotifications() {
       onChangeTaskbarFlashEnabled={setTaskbarFlashEnabled}
       taskbarBadgeEnabled={taskbarBadgeEnabled}
       onChangeTaskbarBadgeEnabled={setTaskbarBadgeEnabled}
+      inboxOnLaunch={inboxOnLaunch}
+      onChangeInboxOnLaunch={setInboxOnLaunch}
       platform={window.electronAPI?.platform}
       notificationSoundChoice={notificationSoundChoice}
       mutedNotificationCategories={mutedNotificationCategories}

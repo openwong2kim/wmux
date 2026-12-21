@@ -67,6 +67,8 @@ function makeProps(overrides: Partial<NotificationsViewProps> = {}): Notificatio
     onChangeTaskbarFlashEnabled: noopBool,
     taskbarBadgeEnabled: true,
     onChangeTaskbarBadgeEnabled: noopBool,
+    inboxOnLaunch: false,
+    onChangeInboxOnLaunch: noopBool,
     notificationSoundChoice: 'default',
     workspaces: [],
     onChangeWorkspaceMuted: noopMute,
@@ -174,6 +176,16 @@ describe('NotificationsView — child rows follow the pane ring', () => {
     const win = renderToStaticMarkup(createElement(NotificationsView, makeProps({ platform: 'win32', taskbarBadgeEnabled: false })));
     expect(switchTag(win, 'settings.taskbarBadge')).toMatch(/aria-checked="false"/);
     expect(win).toContain('data-setting-id="taskbarbadge"');
+  });
+
+  it('shows Open the Inbox on launch, off by default, on every platform', () => {
+    for (const platform of ['darwin', 'linux', 'win32', undefined]) {
+      const html = renderToStaticMarkup(createElement(NotificationsView, makeProps({ platform })));
+      expect(switchTag(html, 'settings.inboxOnLaunch')).toMatch(/aria-checked="false"/);
+      expect(html).toContain('data-setting-id="inboxonlaunch"');
+    }
+    const on = renderToStaticMarkup(createElement(NotificationsView, makeProps({ inboxOnLaunch: true })));
+    expect(switchTag(on, 'settings.inboxOnLaunch')).toMatch(/aria-checked="true"/);
   });
 });
 

@@ -3,7 +3,7 @@
  * and nothing a fresh install does not need (#1164, #1276).
  */
 import { describe, it, expect } from 'vitest';
-import { hooksLaunchCheck, nextFirstBootSurface } from '../firstBootSequence';
+import { hooksLaunchCheck, inboxLaunchReady, nextFirstBootSurface } from '../firstBootSequence';
 import type { FirstBootQueueState } from '../firstBootSequence';
 
 /** A settled boot with nothing open and nothing pending. */
@@ -80,5 +80,24 @@ describe('hooksLaunchCheck — the Welcome dialog already offers hooks', () => {
 
   it('checks on a later boot (marker already written)', () => {
     expect(hooksLaunchCheck({ firstRunSettled: true, firstRunWizardRanThisBoot: false })).toBe('check');
+  });
+});
+
+describe('inboxLaunchReady — the launch open waits for a clear screen', () => {
+  it('opens on a settled boot with nothing up or queued', () => {
+    expect(inboxLaunchReady(idle)).toBe(true);
+  });
+  it('waits for the session, the first-run probe and the hooks check', () => {
+    expect(inboxLaunchReady({ ...idle, sessionSettled: false })).toBe(false);
+    expect(inboxLaunchReady({ ...idle, firstRunSettled: false })).toBe(false);
+    expect(inboxLaunchReady({ ...idle, launchChecksSettled: false })).toBe(false);
+  });
+  it('waits while a dialog (the hooks prompt), Settings, the wizard or a tour is up', () => {
+    expect(inboxLaunchReady({ ...idle, otherSurfaceOpen: true })).toBe(false);
+    expect(inboxLaunchReady({ ...idle, wizardOpen: true })).toBe(false);
+    expect(inboxLaunchReady({ ...idle, surfaceShowing: true })).toBe(false);
+  });
+  it('waits for a queued surface to take its turn first', () => {
+    expect(inboxLaunchReady({ ...idle, autoUpdatePromptPending: true })).toBe(false);
   });
 });

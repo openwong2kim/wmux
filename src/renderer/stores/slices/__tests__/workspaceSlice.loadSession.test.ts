@@ -38,6 +38,7 @@ type TestState = WorkspaceSlice & {
   anthropicUsageEnabled: boolean;
   usageLimitAutoResume: boolean;
   claudeResumeOnStart: boolean;
+  inboxOnLaunch: boolean;
   fleetLayout: 'list' | 'board';
   fleetGroupBy: 'status' | 'device';
   customKeybindings: unknown[];
@@ -99,6 +100,7 @@ function createTestStore() {
       anthropicUsageEnabled: false,
       usageLimitAutoResume: false,
       claudeResumeOnStart: false,
+      inboxOnLaunch: false,
       fleetLayout: 'list',
       fleetGroupBy: 'status',
       customKeybindings: [],
@@ -400,6 +402,17 @@ describe('WorkspaceSlice.loadSession — Fix 0 contract', () => {
       taskbarBadgeEnabled: false,
     } as unknown as SessionData);
     expect(store.getState().taskbarBadgeEnabled).toBe(false);
+  });
+
+  it('restores Open the Inbox on launch even when data.workspaces is empty', () => {
+    const store = createTestStore();
+    store.getState().loadSession({
+      workspaces: [],
+      activeWorkspaceId: '',
+      sidebarVisible: true,
+      inboxOnLaunch: true,
+    } as unknown as SessionData);
+    expect(store.getState().inboxOnLaunch).toBe(true);
   });
 });
 
