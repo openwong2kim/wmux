@@ -629,6 +629,10 @@ export const IPC = {
   // owner's read, archive and snooze marks; main window only.
   INBOX_LIST: 'inbox:list',
   INBOX_MARK: 'inbox:mark',
+  // The Inbox's Catch up view (shared/inboxCatchUp.ts): finished turns since
+  // the owner last looked, and the "seen up to" marker; main window only.
+  CATCHUP_LIST: 'inbox:catchUp:list',
+  CATCHUP_MARK_SEEN: 'inbox:catchUp:markSeen',
   // Bring over from OpenClaw or Hermes (shared/botImportApps.ts): list = the
   // bots found, pick = one read as a bot file (then FACTORY_BOT_IMPORT).
   FACTORY_BOT_IMPORT_APPS_LIST: 'factory:bot:importAppsList',

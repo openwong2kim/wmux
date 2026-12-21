@@ -413,6 +413,32 @@ navigates through it.
     ended on a question and a shell command waiting on stdin stay as they
     are. Remote panes and bot workers are not listed. Like Fleet,
     notification mutes do not hide it, and it cannot be snoozed.
+  - **Catch up** (2026-12-21): a `SegmentedControl` (Inbox | Catch up)
+    under the title switches the list. Each visit starts on Inbox. Catch
+    up replaces the list and the header's actions; pinned security notices
+    stay. It lists one row per pane whose agent finished a turn since the
+    person last opened Catch up, newest first, from the daemon's run
+    history (the record the phone's history reads). Each row reads
+    `<workspace> · <pane name>` (13px, 500) with the turn's time, then the
+    agent's own last message as plain sans 13px text, never a link or
+    markup, clamped to 4 lines with Show all (ghost) past 240 characters.
+    Then one 11px muted line: the outcome word ("Done", "Failed", "Ended",
+    or "Needs you" in `--attention-text`), "Closed pane", and "+N earlier
+    turns". The status mark is the sidebar's (`StatusMarkView`, quiet):
+    a muted check, a red ✕, or an attention ring. Ended draws none.
+    Needs you means the open pane waits on the person now (a prompt, or a
+    turn that ended on a question). A turn without the agent's words (an
+    agent whose hook carries none, a failure without provider text, an
+    ended run) reads "No message came with this turn." in muted 11px. A
+    closed pane's row names its workspace and agent, is dimmed, and
+    Enter says in one polite line that there is nothing to go to. Enter
+    or a click on any other row goes to the pane. Opening Catch up moves
+    the seen marker to the newest run. The rows stay for the visit; the
+    next visit shows only newer turns. The first visit ever looks back
+    one day. Empty: one muted line, "Nothing new since you looked <time
+    ago>." At most 100 panes, then a `ui-note` "N more panes not shown".
+    J/K, the arrows, Home/End and Esc work as in the list. No colour
+    beyond the marks and the Needs you word, and no wash.
   - **Task supervisor record:** news, one per supervisor call
     that canceled anything, kept by main apart from notifications, so no
     workspace or category mute and no agent action hides it. The bot row's
@@ -3111,6 +3137,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-18 | Fleet's Ready to review row adds "Waiting on checks" / "Checks failed: <names>" from main's grade of the PR the task's report named, as plain meta text; the row is never hidden for it. The "ready for review" line to the pane that started the fan-out waits for those checks, up to Settings › Git safety "Wait for checks before ready for review" (30 min; 0 = at once) | Done means green (#1904): a task whose PR is still red or running read as done. Text, not a colour or a hidden row, keeps close, merge and Create PR one step away while saying why it is not done yet |
 | 2026-12-19 | The Inbox lists Claude plan dialogs and browser help requests as Needs you to-dos: `<workspace> · <agent> · Plan` or `<workspace> · Browser help` over one plain line, a muted icon, no countdown, no colour. Enter opens Fleet › Approvals on that item; nothing is answered in the Inbox. While a plan to-do lists a pane, that pane's newest Needs-you notification row is hidden (the bell still counts it while unread). MCP permission prompts and A2A run requests are not listed: their modal dialog is already on screen over the panel. A pane's ordinary terminal prompt stays its Needs-you notification row. Amends Components › Inbox | One list of what waits on the person. These two were listed only in Fleet. Jump-only keeps one resolve path per source and the dialog plus Fleet as the two renditions |
 | 2026-12-19 | A local pane whose agent waits on a terminal prompt (a permission or "Do you want to proceed?" dialog, an AskUserQuestion, a PreToolUse gate) is a Needs you to-do: `<workspace> · <agent> · Prompt` over the fixed line "Waiting on you in its terminal.", a muted terminal icon, no countdown, no colour, and no screen or command text. Enter goes to the pane; nothing is answered in the Inbox. It leaves when the pane stops waiting, wherever the prompt was answered. One row per pane: a plan to-do, else a prompt to-do, else the notification row. The pane's newest Needs-you notification row is hidden while a to-do lists it (the bell still counts it while unread). A turn that ended on a question and a shell command waiting on stdin stay as they are. Remote panes and bot workers are not listed. Like Fleet, notification mutes do not hide it, and it cannot be snoozed. Replaces "A pane's ordinary terminal prompt stays its Needs-you notification row" | A prompt is the commonest thing that waits on the person, and the Inbox showed it only as news that stayed after the pane moved on. The renderer already holds the pane's waiting state, so the row lives and leaves with no new IPC. A fixed phrase keeps command lines and secrets on screen out of a floating list |
+| 2026-12-21 | Orchestrator decision (roadmap #1904): the Inbox gains a Catch up view, one row per pane whose agent finished a turn since the person last opened it, quoting the agent's own last message from the daemon's run history, with the outcome, the time and the pane, Enter going to the pane, and closed panes' runs listed but not jumpable. Amends Components › Inbox. On the 2026-12-19 rule ("a fixed phrase keeps command lines and secrets on screen out of a floating list"): Catch up quotes only the agent's own final prose, the hook's `last_assistant_message`, never screen text, a command line or tool input. It shows only after the person opens Catch up, clamped to 4 lines. The phone's run history already shows the same text. A turn with no such words shows a fixed line, never the daemon's placeholder as if the agent said it | After time away, the person had no single place to read what each agent ended on: the record existed for the phone but not on the desktop. Quoting, not summarising, keeps the agent's own words. A seen marker keeps the view to what is new |
 
 ### Desktop conversation view
 

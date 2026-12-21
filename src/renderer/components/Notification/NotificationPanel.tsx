@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { useShortcutLabel } from '../../utils/shortcutLabel';
@@ -15,6 +15,8 @@ import { isChannelMentionTask } from '../../hooks/channelMentionFlush';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
+import SegmentedControl from '../ui/SegmentedControl';
+import { CatchUpPane } from './CatchUpView';
 import { IconBell, IconCheck, IconChevron, IconLock, IconOrgChart, IconRobot, IconTerminal, IconUsers, IconWarning, IconX } from '../icons';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '../Git/worktreeRows';
 import {
@@ -403,6 +405,10 @@ export interface NotificationPanelViewProps {
   listRef?: React.Ref<HTMLDivElement>;
   onListScroll?: React.UIEventHandler<HTMLDivElement>;
   panelRef?: React.Ref<HTMLDivElement>;
+  /** The Inbox | Catch up switch, under the title. */
+  modeControl?: ReactNode;
+  /** While set (Catch up), it takes the list's place and the header's actions. */
+  altBody?: ReactNode;
 }
 
 const ROW_CLASS = 'wmux-notification-row px-4 py-3 cursor-pointer hover:bg-[var(--surface-fill)] transition-colors';
@@ -424,7 +430,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
     onSecurityGoToPane, onSecurityAcknowledge,
     inboxDisplay, inboxLabels, picks, note, onEntryOpen, onPick, onBulk, onListKeyDown,
     snoozedOpen = false, onToggleSnoozed, snoozingKey = null, onSnoozeChoice, onSnoozeCancel, onBulkSnooze, onUnsnooze, onCiAction,
-    firstUnreadRef, markAllReadBtnRef, closeBtnRef, listRef, onListScroll, panelRef,
+    firstUnreadRef, markAllReadBtnRef, closeBtnRef, listRef, onListScroll, panelRef, modeControl, altBody,
   } = props;
 
   const todos = props.todos ?? [];
@@ -451,7 +457,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
       <Button variant="ghost" size="sm" onClick={() => onSnoozeCancel?.()}>{inboxLabels.snoozeCancel}</Button>
     </div>
   ) : null;
-  const picking = !!picks && picks.size > 0 && !!inboxLabels;
+  const picking = !altBody && !!picks && picks.size > 0 && !!inboxLabels;
 
   const renderEntry = (entry: InboxEntry): ReactElement => {
     const pickable = !entry.todo && !entry.gone && !entry.snoozed && !!onPick && !!inboxLabels;
@@ -638,7 +644,8 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
             <IconX size={12} />
           </Button>
         </div>
-        {picking ? (
+        {modeControl}
+        {altBody ? null : picking ? (
           // While anything is picked the header acts on the picks.
           <div className="-ml-2.5 flex flex-wrap items-center gap-1" data-inbox-bulk>
             {/* The count on its own line: the actions stay together on the next. */}
@@ -695,7 +702,9 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
         />
       )}
 
-      {/* List */}
+      {altBody ? (
+        <div data-catchup-body className="flex-1 overflow-y-auto">{altBody}</div>
+      ) : (
       <div ref={listRef} onScroll={onListScroll} onKeyDown={onListKeyDown} data-notification-list className="flex-1 overflow-y-auto">
         {!hasRows ? (
           // A pinned notice above is not "no notifications".
@@ -735,6 +744,7 @@ export function NotificationPanelView(props: NotificationPanelViewProps): ReactE
           </>
         )}
       </div>
+      )}
 
       {/* Footer */}
       {toggleHintLabel && (
@@ -890,6 +900,9 @@ export default function NotificationPanel() {
     selection.setPickable(groups.news.filter((e) => !e.gone).map((e) => e.key));
   }, [groups, selection]);
 
+  // Inbox or Catch up; every visit starts on the Inbox.
+  const [mode, setMode] = useState<'inbox' | 'catchUp'>('inbox');
+  useEffect(() => { if (!notificationPanelVisible) setMode('inbox'); }, [notificationPanelVisible]);
   const [note, setNote] = useState<string | null>(null);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const say = useCallback((text: string) => {
@@ -1462,6 +1475,19 @@ export default function NotificationPanel() {
       listRef={listRef}
       onListScroll={handleListScroll}
       panelRef={panelRef}
+      modeControl={(
+        <SegmentedControl
+          value={mode}
+          onValueChange={setMode}
+          ariaLabel={t('inbox.catchUp.modeLabel')}
+          data-testid="inbox-mode"
+          options={[
+            { value: 'inbox', label: t('inbox.catchUp.modeInbox') },
+            { value: 'catchUp', label: t('inbox.catchUp.modeCatchUp') },
+          ]}
+        />
+      )}
+      altBody={mode === 'catchUp' ? <CatchUpPane active={notificationPanelVisible} onClose={toggleNotificationPanel} say={say} /> : undefined}
     />
   );
 }
