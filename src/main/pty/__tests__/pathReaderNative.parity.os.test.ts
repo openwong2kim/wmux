@@ -91,7 +91,8 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
 
   it('for files, directories, links and paths that are not there', async () => {
     await everyOp([
-      '', '.', 'package.json', path.parse(dir).root, dir, dir + path.sep, `${at('d')}/../HEAD`, `${at('d')}//.//..`,
+      // Nothing another process adds entries to: a tail gives a folder's size.
+      '', 'src', 'package.json', path.parse(dir).root, dir, dir + path.sep, `${at('d')}/../HEAD`, `${at('d')}//.//..`,
       at('d'), at('HEAD'), at('HEAD', 'x'), at('nope'), at('nope', 'x'), at('empty'), at('bad-utf8'), at('big'),
       at('한글 é 😀'), at('link-dir'), at('link-dir', '..', 'HEAD'), at('link-dangling'), at('x'.repeat(300)),
       `${dir}/a\0b`, `${dir}/\ud800`,
@@ -128,7 +129,7 @@ describe.skipIf(!NATIVE)('wmux-native path-reader answers as the script does', (
     try {
       await everyOp([
         at('link-relative'), at('loop'), at('back\\slash "q"\nline'), at('no-read'), at('no-enter'), at('no-enter', 'x'),
-        '/dev/null', `/${'y/'.repeat(1_000)}`, '/tmp', dir.toUpperCase(),
+        '/dev/null', `/${'y/'.repeat(1_000)}`, '/etc', dir.toUpperCase(),
       ]);
       expect(await both({ op: 'stat', path: at('loop') })).toBe('error');
       if (process.getuid?.() !== 0) expect(await both({ op: 'stat', path: at('no-enter', 'x') })).toBe('error');
