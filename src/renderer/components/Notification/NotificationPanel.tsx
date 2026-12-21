@@ -1219,6 +1219,8 @@ export default function NotificationPanel() {
       const row = firstUnreadRef.current;
       if (row?.isConnected && !row.closest('[hidden]')) {
         row.focus();
+      } else if (panelRef.current?.contains(document.activeElement)) {
+        // Catch up already focused its first row: leave it there.
       } else if (markAllReadBtnRef.current) {
         markAllReadBtnRef.current.focus();
       } else {
