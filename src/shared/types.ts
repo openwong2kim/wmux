@@ -1196,6 +1196,8 @@ export interface SessionData {
   usageLimitAutoResume?: boolean;
   /** #1826 — type the resume line into Claude Code panes recovered at app start. Opt-in. */
   claudeResumeOnStart?: boolean;
+  /** Open the Inbox once when the main window first shows. Opt-in. */
+  inboxOnLaunch?: boolean;
   /** How the Fleet page lays out its agents: one list (default) or a four-column board. */
   fleetLayout?: FleetLayout;
   /** How the Fleet list groups its rows: by status (default) or by device. */

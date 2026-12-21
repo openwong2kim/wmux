@@ -4455,6 +4455,8 @@ export const pl = {
   'settings.taskbarFlashDesc.linux': 'Oznacza wmux na pasku zadań jako wymagający uwagi, gdy przychodzi powiadomienie, a wmux jest ukryty.',
   'settings.taskbarBadge': 'Pokazuj liczbę nieprzeczytanych na przycisku paska zadań',
   'settings.taskbarBadgeDesc': 'Wyświetla na przycisku wmux na pasku zadań liczbę nieprzeczytanych powiadomień i pokazuje stan postępu, gdy działa dowolny agent.',
+  'settings.inboxOnLaunch': 'Otwieraj Skrzynkę przy uruchomieniu',
+  'settings.inboxOnLaunchDesc': 'Otwiera Skrzynkę raz przy starcie wmux: w widoku Nadrób, gdy agenci zakończyli tury od Twojego ostatniego spojrzenia, a w przeciwnym razie na liście Skrzynki.',
   'settings.notificationSoundChoice': 'Dźwięk powiadomienia',
   'settings.notificationSoundChoiceDesc': 'domyślny = odtwórz systemowy dźwięk powiadomienia. brak = cisza.',
   'settings.notificationSoundChoiceDefault': 'Domyślny',

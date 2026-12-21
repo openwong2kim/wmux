@@ -218,8 +218,11 @@ export function CatchUpList({ load, rows, labels, onOpen, onClose, now = Date.no
               </div>
             </div>
             {long && (
-              <div className="px-4 pb-2 pl-[38px]">
-                <Button variant="ghost" size="sm" data-catchup-expand aria-expanded={open} onClick={() => toggle(row.key)}>
+              // The words start at 36px (16px padding, the 10px mark, a 10px
+              // gap); -ml-2.5 takes back the button's own 10px padding, so its
+              // label starts on that line too.
+              <div className="px-4 pb-2 pl-[36px]">
+                <Button variant="ghost" size="sm" className="-ml-2.5" data-catchup-expand aria-expanded={open} onClick={() => toggle(row.key)}>
                   {open ? labels.showLess : labels.showAll}
                 </Button>
               </div>

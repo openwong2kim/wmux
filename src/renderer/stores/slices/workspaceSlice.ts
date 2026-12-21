@@ -1304,6 +1304,9 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // sessionSettingsLoaded is already true, so a skipped restore would let
       // the StatusBar send the default "on" for someone who turned it off.
       if (typeof data.taskbarBadgeEnabled === 'boolean') state.taskbarBadgeEnabled = data.taskbarBadgeEnabled;
+      // Open the Inbox on launch, ahead of the empty-workspace return: the
+      // launch check reads it right after this restore.
+      if (typeof data.inboxOnLaunch === 'boolean') state.inboxOnLaunch = data.inboxOnLaunch;
 
       // Prompt-cache lifetimes, ahead of the empty-workspace return: a skipped
       // restore would let the next save write the defaults over them.

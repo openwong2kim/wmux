@@ -176,6 +176,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'sound', tab: 'notifications', labelKey: 'settings.sound', descKey: 'settings.soundDesc', synonyms: 'sound audio beep alarm 소리' },
   { id: 'toast', tab: 'notifications', labelKey: 'settings.toast', descKey: 'settings.toastDesc', synonyms: 'toast popup banner' },
   { id: 'osnotify', tab: 'notifications', labelKey: 'settings.ring', descKey: 'settings.ringDesc', synonyms: 'system toast windows macos banner' },
+  { id: 'inboxonlaunch', tab: 'notifications', labelKey: 'settings.inboxOnLaunch', descKey: 'settings.inboxOnLaunchDesc', synonyms: 'inbox catch up launch start startup first screen open 시작 수신함 따라잡기' },
   { id: 'catmute', tab: 'notifications', labelKey: 'settings.notificationCategories', descKey: 'settings.notificationCategoriesDesc', synonyms: 'mute category subagent approval' },
   { id: 'taskbarbadge', tab: 'notifications', labelKey: 'settings.taskbarBadge', descKey: 'settings.taskbarBadgeDesc', synonyms: 'taskbar overlay badge unread count progress windows 작업 표시줄 배지 읽지 않은 진행', platform: 'win32' },
   { id: 'wsmute', tab: 'notifications', labelKey: 'settings.perWorkspaceNotifications', descKey: 'settings.perWorkspaceNotificationsDesc', synonyms: 'mute workspace quiet' },

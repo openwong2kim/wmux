@@ -19,7 +19,7 @@ import { selectGlassCornerSides, selectProjectCwdSignature } from '../../stores/
 import { selectInboxOwnsApprovals } from '../../stores/selectors/approvalInbox';
 import { selectPcRailPersisted } from '../../stores/selectors/pcRail';
 import { shouldShowInstallError, shouldReannounceAfterError, isSmartAppControlHold, refusedInstallNotice } from './updateNoticePolicy';
-import { hooksLaunchCheck, nextFirstBootSurface } from './firstBootSequence';
+import { hooksLaunchCheck, inboxLaunchReady, nextFirstBootSurface } from './firstBootSequence';
 import { markPrWakeNoticeSeen, prWakeNoticePending, showPrWakeNoticeOnce } from '../../hooks/prWakeNotice';
 import { openModalLayerCount, subscribeModalLayers } from '../ui/modalLayer';
 import { registerSessionSaver, saveSessionNow } from '../../utils/sessionSaveBridge';
@@ -28,6 +28,7 @@ import { resolveReconcileRebind } from '../../hooks/resolveReconcileRebind';
 import { getLeafPanes, getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { sessionLayoutWithoutPrivate, stashedPanesWithoutPrivate } from '../../../shared/privateBrowser';
 import NotificationPanel from '../Notification/NotificationPanel';
+import { useInboxOnLaunch } from '../Notification/inboxLaunch';
 import RailPage from './RailPage';
 import AutoUpdatePrompt from './AutoUpdatePrompt';
 // TASK-2: the always-mounted overlays are lazy-loaded + render-gated below so
@@ -523,6 +524,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     anthropicUsageEnabled: state.anthropicUsageEnabled,
     usageLimitAutoResume: state.usageLimitAutoResume,
     claudeResumeOnStart: state.claudeResumeOnStart,
+    inboxOnLaunch: state.inboxOnLaunch,
     fleetLayout: state.fleetLayout,
     fleetGroupBy: state.fleetGroupBy,
     promptCacheTtlMinutes: state.promptCacheTtlMinutes,
@@ -1841,7 +1843,7 @@ export default function AppLayout() {
   // panel, no other queued surface, no tour or cheat sheet the user opened.
   // Each start is latched here: the surface's own modal layer must not count
   // against itself.
-  const firstBootNext = nextFirstBootSurface({
+  const firstBootQueue = {
     firstRunSettled: firstRunProbeSettled,
     sessionSettled: sessionLoaded || sessionLoadFailed,
     launchChecksSettled: hooksLaunchCheckDone
@@ -1852,7 +1854,15 @@ export default function AppLayout() {
     surfaceShowing: autoUpdatePromptOpen || onboardingActive || cheatSheetForceShown || featureNoticeShowing,
     autoUpdatePromptPending: showAutoUpdatePrompt,
     featureNoticePending,
-  });
+  };
+  const firstBootNext = nextFirstBootSurface(firstBootQueue);
+  // Settings › Notifications "Open the Inbox on launch": once the saved
+  // setting is in the store and the first-boot surfaces are done (the toast
+  // aside), so no dialog sits over the panel it opens.
+  useInboxOnLaunch(sessionLoaded, sessionLoaded && inboxLaunchReady({
+    ...firstBootQueue,
+    surfaceShowing: autoUpdatePromptOpen || onboardingActive || cheatSheetForceShown,
+  }));
   useEffect(() => {
     // A dialog that mounted in this same commit has registered its layer
     // already (child effects run first) but not yet re-rendered us.
