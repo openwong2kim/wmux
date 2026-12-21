@@ -16,7 +16,8 @@ interface BrokerSettingApi {
  * Settings › Claude Code › MCP servers: the shared MCP process (broker).
  * Default follows the platform, On and Off decide it; WMUX_MCP_BROKER in the
  * app's environment still wins and the row says so. A change applies from the
- * next wmux start, and the row says that too while the two differ.
+ * next wmux start, and the row says that too while the two differ. Where no
+ * agent can connect to the process, it says only that: On changes nothing.
  */
 export function BrokerSettingRow({ api }: { api?: BrokerSettingApi }) {
   const t = useT();
@@ -79,10 +80,9 @@ export function BrokerSettingRow({ api }: { api?: BrokerSettingApi }) {
       {state.pathOccupied && (
         <SettingNote tone="warning" data-testid="settings-mcp-broker-occupied">{t('settings.mcpBrokerPathOccupied')}</SettingNote>
       )}
-      {state.hostsSessions === false && (
-        <SettingNote data-testid="settings-mcp-broker-idle">{t('settings.mcpBrokerIdleHere')}</SettingNote>
-      )}
-      {state.env !== 'unset' ? (
+      {state.hostsSessions === false ? (
+        <SettingNote data-testid="settings-mcp-broker-unreachable">{t('settings.mcpBrokerUnreachable')}</SettingNote>
+      ) : state.env !== 'unset' ? (
         <SettingNote data-testid="settings-mcp-broker-env">
           {/* The value as set: false, off or no decide just as 0 does. An app
               that sends no value set 0 or 1. */}

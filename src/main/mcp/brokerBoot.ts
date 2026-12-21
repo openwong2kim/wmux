@@ -15,7 +15,7 @@ export const DEV_BROKER_READY_TIMEOUT_MS = 4000;
 export interface BrokerBootDeps {
   brokerEnabled: boolean;
   packaged: boolean;
-  supervisor: { start(): void; whenReady(timeoutMs: number): Promise<boolean> };
+  supervisor: { start(): void; stopIfUnreachable(): void; whenReady(timeoutMs: number): Promise<boolean> };
   register(opts?: { useShim?: boolean }): Promise<unknown>;
 }
 
@@ -27,6 +27,8 @@ export async function startBrokerAndRegister(deps: BrokerBootDeps): Promise<void
   deps.supervisor.start();
   if (deps.packaged) {
     await deps.register();
+    // A new native launcher gets its first self-test in there and may fail it.
+    deps.supervisor.stopIfUnreachable();
     return;
   }
   // whenReady never rejects and caps the wait at the timeout.

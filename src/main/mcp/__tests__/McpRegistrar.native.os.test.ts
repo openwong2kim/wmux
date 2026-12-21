@@ -39,6 +39,7 @@ import { nativeLauncherPath, type SelfTestVerdict } from '../../../shared/mcpLau
 import { getMcpServerEntry, parseConfig } from '../../../shared/configIO';
 import { BROKER_DEFAULT_ON } from '../../../shared/mcpBroker';
 import { resetBrokerSettingForTests } from '../BrokerSupervisor';
+import { brokerReachable } from '../brokerReach';
 
 const stableDir = () => path.join(tmpHome, '.wmux', 'mcp');
 const nativeCopy = () => nativeLauncherPath(stableDir());
@@ -285,5 +286,67 @@ describe('McpRegistrar — upgrade and rollback across several agent CLIs', () =
     }
     expect(fs.readFileSync(f.qwen, 'utf8')).toBe(handEdited);
     expect(JSON.parse(fs.readFileSync(f.claude, 'utf8')).mcpServers.mine).toEqual({ command: 'uvx', args: ['mine'] });
+  });
+});
+
+describe('brokerReachable agrees with what the registrar registers', () => {
+  const boot = (selfTest = runsIfGood) => new McpRegistrar({ nativeSelfTest: selfTest }).register('tok');
+  const dev = { packaged: false, shippedNative: '', stableDir: '', isolated: false };
+
+  it('packaged with the launcher: reachable before and after it is registered', async () => {
+    ship('good');
+    expect(brokerReachable()).toBe(true);
+    await boot();
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it('packaged without it: the bundle, not reachable, even beside a copy an earlier build left', async () => {
+    expect(brokerReachable()).toBe(false);
+    await boot();
+    expect(claudeEntry()?.command).toBe('node');
+    ship('good');
+    await boot();
+    fs.rmSync(nativeSource());
+    await boot();
+    expect(fs.existsSync(nativeCopy())).toBe(true);
+    expect(claudeEntry()?.command).toBe('node');
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it('a launcher that fails its self-test: the bundle, not reachable once that is recorded', async () => {
+    ship('broken');
+    await boot();
+    expect(claudeEntry()?.command).toBe('node');
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it('a failing launcher over an earlier copy that passed: still native, still reachable', async () => {
+    ship('good v1');
+    await boot();
+    ship('broken v2');
+    await boot();
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it('a self-test that timed out decides nothing', async () => {
+    ship('good');
+    await boot(async () => 'timeout');
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it('an isolated instance without the launcher follows the copy the installed app approved', async () => {
+    ship('good');
+    await boot();
+    fs.rmSync(nativeSource());
+    process.env.WMUX_DATA_SUFFIX = '-isolated';
+    expect(brokerReachable()).toBe(true);
+    fs.rmSync(nativeCopy());
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it('unpackaged: always reachable, through the node shim', () => {
+    expect(brokerReachable(dev)).toBe(true);
   });
 });

@@ -106,6 +106,31 @@ describe('BrokerSupervisor.whenReady', () => {
   });
 });
 
+describe('BrokerSupervisor: no launcher in this build reaches the broker', () => {
+  it('never spawns it, not after an aborted install quit either', () => {
+    const sup = new BrokerSupervisor({ reachable: () => false });
+    sup.start();
+    sup.stop();
+    sup.resume();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(sup.status().running).toBe(false);
+  });
+
+  it('ends a broker once the launcher failed its first self-test, and leaves a reachable one running', () => {
+    let reachable = true;
+    const child = makeChild();
+    vi.mocked(spawn).mockReturnValue(child as never);
+    const sup = new BrokerSupervisor({ reachable: () => reachable });
+    sup.start();
+    sup.stopIfUnreachable();
+    expect(child.kill).not.toHaveBeenCalled();
+    reachable = false;
+    sup.stopIfUnreachable();
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(sup.status().running).toBe(false);
+  });
+});
+
 describe('BrokerSupervisor: something that is not a socket at the broker path', () => {
   it('does not restart a broker that exited for it (78), and reports the broker down', async () => {
     vi.useFakeTimers();
