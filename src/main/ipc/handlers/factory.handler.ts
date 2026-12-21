@@ -38,6 +38,7 @@ import { isMainWindowSender } from '../mainWindowSender';
 import { createBotPackageHandlers } from './botPackage.handler';
 import { createLookAroundHandlers } from './lookAround.handler';
 import { createInboxHandlers } from './inbox.handler';
+import { createCatchUpHandlers } from './catchUp.handler';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import { applyTaskToCheckout, getTaskApplyPorts, type TaskApplyPorts } from '../../factory/taskApply';
 import { cleanTaskFolders, getTaskFolderPorts, taskFolderUsage } from '../../factory/taskFolderCleanup';
@@ -702,6 +703,8 @@ export function registerFactoryHandlers(
     IPC.FACTORY_LOOK_CLEAR_DRAFT,
     IPC.INBOX_LIST,
     IPC.INBOX_MARK,
+    IPC.CATCHUP_LIST,
+    IPC.CATCHUP_MARK_SEEN,
     IPC.FACTORY_BOT_IMPORT_APPS_LIST,
     IPC.FACTORY_BOT_IMPORT_APPS_PICK,
     IPC.FACTORY_BOT_PICK_AVATAR,
@@ -775,6 +778,9 @@ export function registerFactoryHandlers(
   const inbox = createInboxHandlers(getWindow);
   ipcMain.handle(IPC.INBOX_LIST, wrapHandler(IPC.INBOX_LIST, inbox.list));
   ipcMain.handle(IPC.INBOX_MARK, wrapHandler(IPC.INBOX_MARK, inbox.mark));
+  const catchUp = createCatchUpHandlers(getWindow);
+  ipcMain.handle(IPC.CATCHUP_LIST, wrapHandler(IPC.CATCHUP_LIST, catchUp.list));
+  ipcMain.handle(IPC.CATCHUP_MARK_SEEN, wrapHandler(IPC.CATCHUP_MARK_SEEN, catchUp.markSeen));
 
   ipcMain.handle(IPC.FACTORY_BOT_PICK_AVATAR, wrapHandler(IPC.FACTORY_BOT_PICK_AVATAR, factoryBotPickAvatarHandler(getWindow)));
 

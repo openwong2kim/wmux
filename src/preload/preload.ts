@@ -1730,6 +1730,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.INBOX_LIST) as Promise<import('../shared/inbox').InboxListResult>,
     inboxMark: (patches: import('../shared/inbox').InboxMarkPatch[]) =>
       ipcRenderer.invoke(IPC.INBOX_MARK, { patches }) as Promise<import('../shared/inbox').InboxMarkResult>,
+    // The Inbox's Catch up view (shared/inboxCatchUp.ts).
+    catchUpList: () =>
+      ipcRenderer.invoke(IPC.CATCHUP_LIST) as Promise<import('../shared/inboxCatchUp').CatchUpListResult>,
+    catchUpMarkSeen: (seen: import('../shared/inboxCatchUp').CatchUpSeen) =>
+      ipcRenderer.invoke(IPC.CATCHUP_MARK_SEEN, seen) as Promise<import('../shared/inboxCatchUp').CatchUpMarkResult>,
     listImportApps: () =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_IMPORT_APPS_LIST) as Promise<import('../shared/botImportApps').BotImportAppsListResult>,
     pickImportApp: (req: import('../shared/botImportApps').BotImportAppsPickRequest) =>

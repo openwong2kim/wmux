@@ -7,23 +7,16 @@ import type { HookAgentEventData } from '../hooks/HookIngest';
 import type { StoredHandoffFrom } from '../../shared/phonePaneAccount';
 import { storedHandoffOf } from '../phone/paneAccount';
 import { storedTurnFailureOf, type TurnFailure } from '../../shared/phoneTurnFailure';
+import {
+  isRunHistoryEntry, RUN_HISTORY_CAP, RUN_HISTORY_FILE, RUN_HISTORY_MAX_BYTES, RUN_HISTORY_SUMMARY_MAX,
+  type RunHistoryEntry,
+} from './runHistoryFile';
 
-export interface RunHistoryEntry {
-  id: string;
-  sessionId: string;
-  workspace: string;
-  agent: string;
-  outcome: 'completed' | 'failed' | 'interrupted';
-  at: number;
-  summary: string;
-  /** The pane's phone handoff lineage, when it was created with one. Optional so older files and loaders agree. */
-  handoffFrom?: StoredHandoffFrom;
-  /** Contract v-next item 1: the typed failure, on `outcome: 'failed'` only. */
-  failure?: TurnFailure;
-}
+export type { RunHistoryEntry };
+
 interface ActiveRun { sessionId: string; workspace: string; agent: string; startedAt: number; handoffFrom?: StoredHandoffFrom }
 interface HistoryFile { version: 1; entries: RunHistoryEntry[]; active: ActiveRun[] }
-const CAP = 1000;
+const CAP = RUN_HISTORY_CAP;
 // eslint-disable-next-line no-control-regex
 const clean = (s: string, max: number) => s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 
@@ -36,13 +29,13 @@ export class RunHistoryStore {
   /** `sessionId\0nativeTurnId` of Codex turns recorded as failed (bounded). */
   private readonly failedCodexTurns = new Set<string>();
   constructor(directory: string) {
-    this.file = path.join(directory, 'phone-run-history.json');
+    this.file = path.join(directory, RUN_HISTORY_FILE);
     let value: HistoryFile | undefined;
     let failure: unknown;
     for (const candidate of [this.file, this.file + '.bak']) {
       if (!fs.existsSync(candidate)) continue;
       try {
-        if (fs.statSync(candidate).size > 4 * 1024 * 1024) throw new Error('run history exceeds size limit');
+        if (fs.statSync(candidate).size > RUN_HISTORY_MAX_BYTES) throw new Error('run history exceeds size limit');
         const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as HistoryFile;
         if (parsed.version !== 1 || !Array.isArray(parsed.entries) || !Array.isArray(parsed.active)) throw new Error('invalid run history');
         value = parsed;
@@ -54,9 +47,7 @@ export class RunHistoryStore {
       if (failure) throw failure;
       return;
     }
-    this.entries = value.entries.filter(e => e && typeof e.id === 'string' && typeof e.sessionId === 'string' &&
-      typeof e.workspace === 'string' && typeof e.agent === 'string' && typeof e.summary === 'string' &&
-      Number.isFinite(e.at) && ['completed','failed','interrupted'].includes(e.outcome)).slice(-CAP);
+    this.entries = value.entries.filter(isRunHistoryEntry).slice(-CAP);
     // A malformed lineage is dropped; the entry itself is kept.
     for (const e of this.entries) if (e.handoffFrom !== undefined && !storedHandoffOf(e.handoffFrom)) delete e.handoffFrom;
     // Same rule for the failure: re-validated, and only a failed entry keeps one.
@@ -110,7 +101,7 @@ export class RunHistoryStore {
     this.active.delete(sessionId);
     const reported = data.signal.payload.last_assistant_message;
     const summary = outcome === 'completed' && typeof reported === 'string' && reported.trim() ? reported : data.message;
-    this.append({id,sessionId,workspace,agent,outcome,at,summary:clean(summary,600),...(handoffFrom ? {handoffFrom} : {}),
+    this.append({id,sessionId,workspace,agent,outcome,at,summary:clean(summary,RUN_HISTORY_SUMMARY_MAX),...(handoffFrom ? {handoffFrom} : {}),
       ...(outcome === 'failed' && failure ? {failure} : {})});
   }
 
