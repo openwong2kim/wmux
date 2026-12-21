@@ -16,6 +16,8 @@
 //!   wmux-native pane-reaper <protocol> <daemon pid>   holds each Windows
 //!       pane's job for the daemon that started it, and stops its panes as
 //!       a close does if that daemon ends abruptly (pane_reaper.rs)
+//!   wmux-native path-reader   answers the git watcher's reads, one JSON
+//!       object per line, until stdin closes (path_reader.rs)
 //!   wmux-native --version | --help
 //!
 //! Each subcommand owns its own contract; `hook` never writes stdout and
@@ -57,6 +59,7 @@ mod pane_stop_plan;
 #[rustfmt::skip]
 #[path = "../../wmux-term/src/pane_stop_win.rs"]
 mod pane_stop_win;
+mod path_reader;
 mod paths;
 mod rpc;
 mod sha1;
@@ -124,6 +127,7 @@ fn main() {
         }
         Some("mcp-shim") => mcp_shim::run(&args.collect::<Vec<_>>()),
         Some("pane-reaper") => std::process::exit(pane_reaper::run(&args.collect::<Vec<_>>())),
+        Some("path-reader") => path_reader::run(),
         Some("--version") => {
             println!("wmux-native {} ({MARKER})", env!("CARGO_PKG_VERSION"));
         }

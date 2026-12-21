@@ -188,6 +188,96 @@ describe('ChildProbeReader', () => {
     await expect(r.read({ op: 'stat', path: dir })).rejects.toThrow(/closed/);
   }, 20_000);
 
+  describe('with a native helper that does not work out', () => {
+    // Stand-ins for the helper, each its own command line: failures are
+    // counted per command line, for every reader in this process.
+    const helper = (code: string) => [process.execPath, '-e', `${code} // ${Math.random()}`];
+    const withHelper = (command: string[], deadlineMs: number) => {
+      const r = new ChildProbeReader(deadlineMs, SHARE_READER_SOURCE, undefined, command);
+      readers.push(r);
+      return r;
+    };
+
+    it.each([
+      ['exits before it is ready, as one that predates the subcommand does', () => helper('')],
+      ['prints something else and exits', () => helper("console.log('{}\\nnull\\n{\"id\":1,\"answer\":\"file\"}')")],
+      ['cannot be started', () => [path.join(tmp(), 'wmux-native'), 'path-reader']],
+    ])('one that %s: the script answers that same read', async (_, command) => {
+      const line = command();
+      const dir = tmp();
+      const first = withHelper(line, 10_000);
+      expect(await first.read({ op: 'stat', path: dir })).toBe('dir');
+      expect([first.starts, first.kills]).toEqual([2, 0]);
+      // Three failures in a row, and no reader starts it any more.
+      for (const starts of [2, 2, 1]) {
+        const next = withHelper(line, 10_000);
+        expect(await next.read({ op: 'stat', path: dir })).toBe('dir');
+        expect(next.starts).toBe(starts);
+      }
+    }, 30_000);
+
+    it('when the script cannot start either, the read fails and nothing is thrown', async () => {
+      const line = helper('');
+      const dir = tmp();
+      const file = path.join(dir, 'no-program.exe');
+      fs.writeFileSync(file, Buffer.from([0, 1, 2, 3]), { mode: 0o755 });
+      const r = withHelper(line, 10_000);
+      const real = process.execPath;
+      try {
+        process.execPath = file;
+        await expect(r.read({ op: 'stat', path: dir })).rejects.toThrow(/spawn|exited/);
+      } finally { process.execPath = real; }
+      expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
+    }, 30_000);
+
+    it('one that is no program: the script answers that same read', async () => {
+      const dir = tmp();
+      const file = path.join(dir, 'wmux-native.exe');
+      fs.writeFileSync(file, Buffer.from([0, 1, 2, 3]), { mode: 0o755 });
+      const r = withHelper([file, 'path-reader'], 10_000);
+      expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
+      expect(r.kills).toBe(0);
+    }, 30_000);
+
+    it('one that hangs before it is ready: killed at the deadline, and the script takes the next read', async () => {
+      const line = helper('setInterval(() => {}, 1000)');
+      const dir = tmp();
+      const r = withHelper(line, 3_000);
+      const hung = r.read({ op: 'stat', path: dir });
+      const pid = r.pid as number;
+      await expect(hung).rejects.toThrow(/no answer within 3000 ms/);
+      expect(await gone(pid)).toBe(true);
+      expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
+      expect([r.starts, r.kills]).toEqual([2, 1]);
+    }, 30_000);
+
+    it('one that failed and then works is used again, its failures forgotten', async () => {
+      const dir = tmp();
+      const works = path.join(dir, 'works');
+      const line = helper(`if (!require('fs').existsSync(${JSON.stringify(works)})) process.exit(0); console.log('{"ready":1}'); ${SHARE_READER_SOURCE}`);
+      const startsOfNewReader = async () => {
+        const r = withHelper(line, 10_000);
+        expect(await r.read({ op: 'stat', path: dir })).toBe('dir');
+        return r.starts;
+      };
+      expect([await startsOfNewReader(), await startsOfNewReader()]).toEqual([2, 2]);
+      fs.writeFileSync(works, '');
+      expect(await startsOfNewReader()).toBe(1);
+      fs.rmSync(works);
+      expect([await startsOfNewReader(), await startsOfNewReader()]).toEqual([2, 2]);
+    }, 60_000);
+
+    it('one that is ready and then misses a deadline is still used', async () => {
+      const line = helper(`console.log('{"ready":1}'); ${HANGING_SOURCE}`);
+      const dir = tmp();
+      const r = withHelper(line, 3_000);
+      await expect(r.read({ op: 'stat', path: path.join(dir, 'hang') })).rejects.toThrow(/no answer/);
+      // The script would answer this one; the helper hangs on it.
+      await expect(r.read({ op: 'stat', path: path.join(dir, 'hang') })).rejects.toThrow(/no answer/);
+      expect([r.starts, r.kills]).toEqual([2, 2]);
+    }, 30_000);
+  });
+
   it('the reader script runs under Electron\'s node too (the daemon\'s and main\'s runtime)', async () => {
     // Since Electron 42, `require('electron')` downloads a missing binary.
     // Look up the installed one without that side effect and skip when there
