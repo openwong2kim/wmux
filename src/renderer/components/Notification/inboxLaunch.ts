@@ -14,6 +14,7 @@
 import { useEffect, useRef } from 'react';
 import { useStore } from '../../stores';
 import { openModalLayerCount } from '../ui/modalLayer';
+import { windowDisplayedStore } from '../../hooks/useWindowDisplayed';
 import type { CatchUpListResult } from '../../../shared/inboxCatchUp';
 
 export type InboxLaunchView = 'inbox' | 'catchUp' | null;
@@ -117,19 +118,20 @@ export function useInboxOnLaunch(restored: boolean, ready: boolean): void {
       release: releaseClaim,
       blocked: () => {
         const s = useStore.getState();
-        // A hidden or minimized window has not shown anything yet: Catch up
-        // would move its marker over rows nobody saw.
-        return document.visibilityState !== 'visible'
+        // A minimized, hidden-to-tray or locked window has not shown anything
+        // yet: Catch up would move its marker over rows nobody saw. Main's
+        // displayed bit, not visibilityState (occlusion-driven on Windows).
+        return !windowDisplayedStore.get()
           || openModalLayerCount() > 0 || s.settingsPanelVisible || s.commandPaletteVisible;
       },
       expired: () => Date.now() - since > LAUNCH_WINDOW_MS,
       cancelled: () => cancelled,
     });
     attempt();
-    document.addEventListener('visibilitychange', attempt);
+    const unsubscribe = windowDisplayedStore.subscribe(attempt);
     return () => {
       cancelled = true;
-      document.removeEventListener('visibilitychange', attempt);
+      unsubscribe();
     };
   }, [ready]);
 }
