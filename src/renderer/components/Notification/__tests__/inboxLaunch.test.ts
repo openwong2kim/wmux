@@ -35,6 +35,8 @@ function deps(over: Partial<InboxLaunchDeps> = {}): InboxLaunchDeps & { open: Re
     panelVisible: () => false,
     onPanelChange: () => () => undefined,
     claim: () => true,
+    release: () => undefined,
+    blocked: () => false,
     ...over,
     open,
   };
@@ -65,6 +67,21 @@ describe('runInboxLaunch', () => {
       peek: async () => { changed?.(); return withRows; },
     });
     await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it('waits while a dialog is on screen, without claiming the check', async () => {
+    const claim = vi.fn(() => true);
+    const d = deps({ blocked: () => true, claim });
+    await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(claim).not.toHaveBeenCalled();
+    expect(d.open).not.toHaveBeenCalled();
+  });
+  it('gives the claim back when a dialog came up during the read', async () => {
+    let up = false;
+    const release = vi.fn();
+    const d = deps({ blocked: () => up, release, peek: async () => { up = true; return withRows; } });
+    await expect(runInboxLaunch(d)).resolves.toBeNull();
+    expect(release).toHaveBeenCalledTimes(1);
     expect(d.open).not.toHaveBeenCalled();
   });
   it('a secondary window opens nothing', async () => {

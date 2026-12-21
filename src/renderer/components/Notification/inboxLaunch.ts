@@ -7,8 +7,11 @@
 // window, so a refused (or absent) bridge means another window, which does
 // nothing. A once-per-window flag keeps a renderer reload from opening it
 // again, and a panel the person opened or closed meanwhile is left alone.
+// A dialog on screen holds it: a press in that dialog would close the panel
+// (an outside press) after Catch up had moved its marker.
 import { useEffect } from 'react';
 import { useStore } from '../../stores';
+import { openModalLayerCount } from '../ui/modalLayer';
 import type { CatchUpListResult } from '../../../shared/inboxCatchUp';
 
 export type InboxLaunchView = 'inbox' | 'catchUp' | null;
@@ -32,11 +35,15 @@ export interface InboxLaunchDeps {
   open: (view: 'inbox' | 'catchUp') => void;
   /** Claims this window's one launch check; false when it already ran. */
   claim: () => boolean;
+  /** Gives the claim back, so the next clear screen checks again. */
+  release: () => void;
+  /** A dialog is on screen now (read live: one may have mounted this commit). */
+  blocked: () => boolean;
 }
 
 /** Runs the launch check once per window. Resolves with what it opened. */
 export async function runInboxLaunch(deps: InboxLaunchDeps): Promise<InboxLaunchView> {
-  if (!deps.claim() || !deps.enabled()) return null;
+  if (deps.blocked() || !deps.claim() || !deps.enabled()) return null;
   if (!deps.peek) return null;
   let touched = deps.panelVisible();
   const stop = deps.onPanelChange(() => { touched = true; });
@@ -49,6 +56,8 @@ export async function runInboxLaunch(deps: InboxLaunchDeps): Promise<InboxLaunch
   // A read that failed outright still opens the Inbox list in the main window.
   const view = inboxLaunchView(deps.enabled(), peek ?? { ok: false, code: 'unavailable', message: '' });
   if (view === null || touched) return null;
+  // A dialog came up during the read: wait for the next clear screen.
+  if (deps.blocked()) { deps.release(); return null; }
   deps.open(view);
   return view;
 }
@@ -63,6 +72,10 @@ function claimOnce(): boolean {
     // No storage: the check still runs once per mount of the layout.
   }
   return true;
+}
+
+function releaseClaim(): void {
+  try { window.sessionStorage.removeItem(LAUNCH_FLAG); } catch { /* nothing claimed */ }
 }
 
 type PeekBridge = { catchUpList?: () => Promise<CatchUpListResult> };
@@ -81,6 +94,8 @@ export function useInboxOnLaunch(ready: boolean): void {
       }),
       open: (view) => useStore.getState().openNotificationPanelOn(view),
       claim: claimOnce,
+      release: releaseClaim,
+      blocked: () => openModalLayerCount() > 0,
     });
   }, [ready]);
 }
