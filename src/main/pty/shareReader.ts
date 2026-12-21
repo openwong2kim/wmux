@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { packagedNativeHelper } from '../../shared/nativeHelper';
 import type { Probe, ProbeAnswer, ProbeIo } from './gitContextWatch';
 
 /**
@@ -221,28 +222,46 @@ function readerCommand(): { command: string; env: NodeJS.ProcessEnv } {
   return { command: process.execPath, env };
 }
 
-/** A reader process for one share, started on first use (see ProbeReader). */
+/**
+ * Helpers that did not run as a path reader (missing, not startable, or older
+ * than the subcommand, which exits 0 at once): this process reads with its own
+ * runtime from then on. Shared by every reader, so each is found out once.
+ */
+const unusableHelpers = new Set<string>();
+
+/**
+ * A reader process for one share, started on first use (see ProbeReader). It
+ * is the packaged `wmux-native path-reader` (core/wmux-native/src/path_reader.rs)
+ * where the build ships one, else SHARE_READER_SOURCE under this process's own
+ * runtime. The native one first writes `{"ready":1}`; until it has, the
+ * helper is on trial (see giveUpHelper).
+ */
 export class ChildProbeReader extends QueuedProbeReader {
   private child: ChildProcess | null = null;
   /** Bumped whenever the process is let go: a retired one is never listened to. */
   private generation = 0;
   private nextId = 0;
-  private waiting: { id: number; resolve(answer: ProbeAnswer): void; reject(error: Error): void } | null = null;
+  private waiting: { id: number; line: string; resolve(answer: ProbeAnswer): void; reject(error: Error): void } | null = null;
   /** Processes started so far — observability/testing only. */
   starts = 0;
   /** Processes killed for a missed deadline — observability/testing only. */
   kills = 0;
 
   private idleTimer: NodeJS.Timeout | null = null;
+  /** The helper the live process runs, until it says it is ready; else null. */
+  private onTrial: string | null = null;
 
   /**
    * @param idleMs Lets the process go after this long with nothing to read
    *   (the next read starts a new one). Omitted, it lives until closed or killed.
+   * @param helper The native helper to run, or null for the script. Defaults
+   *   to the packaged one, except when a test brings its own script.
    */
   constructor(
     deadlineMs = SHARE_READ_DEADLINE_MS,
     private readonly source = SHARE_READER_SOURCE,
     private readonly idleMs?: number,
+    private readonly helper: string | null = source === SHARE_READER_SOURCE ? packagedNativeHelper() : null,
   ) {
     super(deadlineMs);
   }
@@ -257,8 +276,9 @@ export class ChildProbeReader extends QueuedProbeReader {
     const child = this.child ?? this.start();
     const id = ++this.nextId;
     return new Promise<ProbeAnswer>((resolve, reject) => {
-      this.waiting = { id, resolve, reject };
-      child.stdin?.write(`${JSON.stringify({ id, op: probe.op, path: probe.path, ...(probe.from !== undefined ? { from: probe.from } : {}) })}\n`);
+      const line = `${JSON.stringify({ id, op: probe.op, path: probe.path, ...(probe.from !== undefined ? { from: probe.from } : {}) })}\n`;
+      this.waiting = { id, line, resolve, reject };
+      child.stdin?.write(line);
     });
   }
 
@@ -270,6 +290,8 @@ export class ChildProbeReader extends QueuedProbeReader {
   protected abandon(): void {
     if (!this.child) return;
     this.kills++;
+    // Not even its first line in all that time: do not try this helper again.
+    if (this.onTrial) unusableHelpers.add(this.onTrial);
     this.retire(new Error('reader replaced after a missed deadline'));
   }
 
@@ -296,8 +318,10 @@ export class ChildProbeReader extends QueuedProbeReader {
   private start(): ChildProcess {
     const generation = ++this.generation;
     const { command, env } = readerCommand();
-    const child = spawn(command, ['-e', this.source], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const helper = this.helper && !unusableHelpers.has(this.helper) ? this.helper : null;
+    const child = spawn(helper ?? command, helper ? ['path-reader'] : ['-e', this.source], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     this.child = child;
+    this.onTrial = helper;
     this.starts++;
     let buffered = '';
     child.stdout?.setEncoding('utf8');
@@ -309,6 +333,7 @@ export class ChildProbeReader extends QueuedProbeReader {
         buffered = buffered.slice(i + 1);
         let reply: { id?: unknown; answer?: unknown };
         try { reply = JSON.parse(line) as typeof reply; } catch { continue; }
+        this.onTrial = null; // it speaks the protocol
         const waiting = this.waiting;
         if (waiting && reply.id === waiting.id) {
           this.waiting = null;
@@ -320,7 +345,8 @@ export class ChildProbeReader extends QueuedProbeReader {
     child.stdin?.on('error', () => undefined);
     const gone = () => {
       if (generation !== this.generation) return;
-      this.retire(new Error('reader exited'));
+      if (this.onTrial) this.giveUpHelper(this.onTrial);
+      else this.retire(new Error('reader exited'));
     };
     child.on('exit', gone);
     child.on('error', gone);
@@ -331,12 +357,24 @@ export class ChildProbeReader extends QueuedProbeReader {
     return child;
   }
 
+  /** The helper ended before it was ready: the script takes over the read it was given. */
+  private giveUpHelper(helper: string): void {
+    unusableHelpers.add(helper);
+    const waiting = this.waiting;
+    this.waiting = null;
+    this.retire(new Error('reader exited'));
+    if (!waiting) return;
+    this.waiting = waiting;
+    this.start().stdin?.write(waiting.line);
+  }
+
   /** Lets the process go (killing only this one, by its handle) and fails its read. */
   private retire(reason: Error): void {
     const child = this.child;
     const waiting = this.waiting;
     this.child = null;
     this.waiting = null;
+    this.onTrial = null;
     this.generation++;
     waiting?.reject(reason);
     try { child?.kill(); } catch { /* already gone */ }
