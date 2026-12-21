@@ -932,6 +932,7 @@ export const ko = {
   'inbox.catchUp.noMessage': '이 턴에는 메시지가 오지 않았어요.',
   'inbox.catchUp.closed': '닫힌 판',
   'inbox.catchUp.closedNote': '닫힌 판이라 이동할 곳이 없어요.',
+  'inbox.catchUp.earlierOne': '+이전 턴 1개',
   'inbox.catchUp.earlier': '+이전 턴 {count}개',
   'inbox.catchUp.state.done': '완료',
   'inbox.catchUp.state.failed': '실패',

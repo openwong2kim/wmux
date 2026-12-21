@@ -52,6 +52,3 @@ export function catchUpTitle(row: CatchUpRow): string {
   if (row.location) return row.location;
   return [row.turn.workspace.trim(), row.turn.agent.trim()].filter(Boolean).join(' · ');
 }
-
-/** Past this many characters the words are clamped and offer Show all. */
-export const CATCH_UP_CLAMP_CHARS = 240;

@@ -786,6 +786,7 @@ export const zh = {
   'inbox.catchUp.noMessage': '这个回合没有带来消息。',
   'inbox.catchUp.closed': '已关闭的窗格',
   'inbox.catchUp.closedNote': '该窗格已关闭，无处可跳转。',
+  'inbox.catchUp.earlierOne': '+之前 1 个回合',
   'inbox.catchUp.earlier': '+之前 {count} 个回合',
   'inbox.catchUp.state.done': '完成',
   'inbox.catchUp.state.failed': '失败',

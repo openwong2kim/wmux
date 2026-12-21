@@ -32,7 +32,7 @@ export function createCatchUpHandlers(getWindow: () => BrowserWindow | null, ove
       const seen = parseCatchUpSeen(req);
       if (!seen) return { ok: false, code: 'invalid_argument', message: 'A marker is an entry id and its time.' };
       try {
-        writeSeen(deps.wmuxDir(), seen);
+        writeSeen(deps.wmuxDir(), seen, deps.now());
         return { ok: true };
       } catch (err) {
         return { ok: false, code: 'unavailable', message: `The marker could not be saved (${(err as Error).message}).` };

@@ -1221,6 +1221,7 @@ export const en = {
   'inbox.catchUp.noMessage': 'No message came with this turn.',
   'inbox.catchUp.closed': 'Closed pane',
   'inbox.catchUp.closedNote': 'That pane is closed, so there is nothing to go to.',
+  'inbox.catchUp.earlierOne': '+1 earlier turn',
   'inbox.catchUp.earlier': '+{count} earlier turns',
   'inbox.catchUp.state.done': 'Done',
   'inbox.catchUp.state.failed': 'Failed',

@@ -45,9 +45,11 @@ describe('main reads the run history read-only', () => {
     const first = await listCatchUp(dir, 3000);
     expect(first.ok && first.turns.map((t) => t.id)).toEqual(['b', 'a']);
     expect(first.ok && first.seen).toBeNull();
-    writeSeen(dir, first.ok && first.newest ? first.newest : { id: 'x', at: 0 });
-    expect(JSON.parse(fs.readFileSync(path.join(dir, CATCH_UP_FILE), 'utf8'))).toEqual({ version: 1, seen: { id: 'b', at: 2000 } });
+    writeSeen(dir, first.ok && first.newest ? first.newest : { id: 'x', at: 0 }, 3500);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, CATCH_UP_FILE), 'utf8'))).toEqual({ version: 1, seen: { id: 'b', at: 2000 }, lookedAt: 3500 });
     const second = await listCatchUp(dir, 4000);
     expect(second.ok && second.turns).toEqual([]);
+    // The empty line says when the owner looked, not when the last run ended.
+    expect(second.ok && second.lookedAt).toBe(3500);
   });
 });

@@ -53,24 +53,29 @@ export async function readRunHistory(wmuxDir: string): Promise<CatchUpSourceEntr
   return missing === 2 ? [] : null;
 }
 
-export function readSeen(wmuxDir: string): CatchUpSeen | null {
+/** The saved marker and when it was saved; nulls when never opened or unreadable. */
+export function readSeen(wmuxDir: string): { seen: CatchUpSeen | null; lookedAt: number | null } {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(wmuxDir, CATCH_UP_FILE), 'utf8')) as { version?: unknown; seen?: unknown };
-    return raw.version === CATCH_UP_FILE_VERSION ? parseCatchUpSeen(raw.seen) : null;
+    const raw = JSON.parse(fs.readFileSync(path.join(wmuxDir, CATCH_UP_FILE), 'utf8')) as { version?: unknown; seen?: unknown; lookedAt?: unknown };
+    if (raw.version !== CATCH_UP_FILE_VERSION) return { seen: null, lookedAt: null };
+    const seen = parseCatchUpSeen(raw.seen);
+    const lookedAt = seen && typeof raw.lookedAt === 'number' && Number.isFinite(raw.lookedAt) ? raw.lookedAt : null;
+    return { seen, lookedAt };
   } catch {
-    return null;
+    return { seen: null, lookedAt: null };
   }
 }
 
-export function writeSeen(wmuxDir: string, seen: CatchUpSeen): void {
-  writeFileAtomic(path.join(wmuxDir, CATCH_UP_FILE), JSON.stringify({ version: CATCH_UP_FILE_VERSION, seen }));
+/** Saves the marker: the newest entry shown, and `lookedAt`, when the owner looked. */
+export function writeSeen(wmuxDir: string, seen: CatchUpSeen, lookedAt: number): void {
+  writeFileAtomic(path.join(wmuxDir, CATCH_UP_FILE), JSON.stringify({ version: CATCH_UP_FILE_VERSION, seen, lookedAt }));
 }
 
 /** What Catch up shows now: the new turns since the saved marker. */
 export async function listCatchUp(wmuxDir: string, now: number): Promise<CatchUpListResult> {
   const entries = await readRunHistory(wmuxDir);
   if (!entries) return { ok: false, code: 'unavailable', message: 'The run history could not be read.' };
-  const seen = readSeen(wmuxDir);
+  const { seen, lookedAt } = readSeen(wmuxDir);
   const { turns, more, newest } = selectCatchUp(entries, seen, now, RUN_HISTORY_SUMMARY_MAX);
-  return { ok: true, turns, more, seen, newest };
+  return { ok: true, turns, more, seen, lookedAt, newest };
 }

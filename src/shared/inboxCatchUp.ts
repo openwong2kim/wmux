@@ -2,8 +2,8 @@
 //
 // The source is the daemon's run history (daemon/history/RunHistoryStore.ts),
 // which main reads read-only (main/history/catchUp.ts). Main keeps one thing
-// of its own: the "seen up to" marker, the newest entry the owner was shown
-// (<wmuxDir>/inbox-catch-up.json). Main window only (CATCHUP_LIST,
+// of its own: the "seen up to" marker, the newest entry the owner was shown,
+// and when they last looked (<wmuxDir>/inbox-catch-up.json). Main window only (CATCHUP_LIST,
 // CATCHUP_MARK_SEEN): no pipe method, MCP tool or phone route reaches it.
 //
 // What a row quotes is the agent's own last message as the store kept it
@@ -47,6 +47,8 @@ export type CatchUpListResult =
     more: number;
     /** The marker before this read (null: never opened). */
     seen: CatchUpSeen | null;
+    /** When the owner last opened Catch up (epoch ms; null: never). */
+    lookedAt: number | null;
     /** The newest entry in the store, the marker to save once shown (null: none). */
     newest: CatchUpSeen | null;
   }

@@ -1181,6 +1181,7 @@ export const pl = {
   'inbox.catchUp.noMessage': 'Ta tura nie przyniosła wiadomości.',
   'inbox.catchUp.closed': 'Zamknięty panel',
   'inbox.catchUp.closedNote': 'Ten panel jest zamknięty, więc nie ma dokąd przejść.',
+  'inbox.catchUp.earlierOne': '+1 wcześniejsza tura',
   'inbox.catchUp.earlier': '+wcześniejsze tury: {count}',
   'inbox.catchUp.state.done': 'Gotowe',
   'inbox.catchUp.state.failed': 'Niepowodzenie',
