@@ -267,6 +267,25 @@ describe('ChildProbeReader', () => {
       expect([await startsOfNewReader(), await startsOfNewReader()]).toEqual([2, 2]);
     }, 60_000);
 
+    it('readers that miss the deadline in one slow moment count once, so the helper is tried again later', async () => {
+      const dir = tmp();
+      const works = path.join(dir, 'works');
+      const used = path.join(dir, 'used');
+      // Silent until `works` exists; then ready, and it marks that it ran.
+      const line = helper(`const fs0 = require('fs'); if (fs0.existsSync(${JSON.stringify(works)})) { fs0.writeFileSync(${JSON.stringify(used)}, ''); console.log('{"ready":1}'); } ${SHARE_READER_SOURCE}`);
+      // Three readers (a host and two WSL distros) in one slow moment: more
+      // than the cap of failures had each counted.
+      const moment = [0, 1, 2].map(() => withHelper(line, 3_000));
+      const reads = await Promise.allSettled(moment.map((r) => r.read({ op: 'stat', path: dir })));
+      expect(reads.map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected']);
+      expect(moment.map((r) => r.kills)).toEqual([1, 1, 1]);
+      fs.writeFileSync(works, '');
+      const later = withHelper(line, 10_000);
+      expect(await later.read({ op: 'stat', path: dir })).toBe('dir');
+      expect(later.starts).toBe(1);
+      expect(fs.existsSync(used)).toBe(true);
+    }, 30_000);
+
     it('one that is ready and then misses a deadline is still used', async () => {
       const line = helper(`console.log('{"ready":1}'); ${HANGING_SOURCE}`);
       const dir = tmp();
