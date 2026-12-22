@@ -6,6 +6,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import {
   installFanoutWorkerWatch,
+  WORKER_CONTINUED_SUMMARY,
   WORKER_EXIT_SUMMARY,
   WORKER_IDLE_SUMMARY,
   WORKER_PROMPT_SUMMARY,
@@ -427,6 +428,49 @@ describe('fan-out worker watch — a stop with a known reason', () => {
     clock += IDLE_MS;
     await watch!.tick();
     expect(ledger.get('wtask-1')!.summary).toBe(WORKER_IDLE_SUMMARY);
+  });
+
+  it('goes back to working when the worker ends a turn again, and names a second loss', async () => {
+    start();
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    clock += 60_000;
+    lifecycle('agent.stop');
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY, rev: 3 });
+    clock += 1_000;
+    authLost();
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', summary: SIGNED_OUT, rev: 4 });
+  });
+
+  it('goes back to working on a tick while the continued turn runs, not while the failed one settles', async () => {
+    let limited = true;
+    const limit = { ptyId: 'pty-w1', provider: 'claude' as const, detectedAt: clock, source: 'hook' as const };
+    start({ usageLimit: () => (limited ? limit : undefined) });
+    lifecycle('agent.stop_failure');
+    await settle();
+    running.add('pty-w1');
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.summary).toBe(workerUsageLimitSummary('claude'));
+    limited = false;
+    clock += 60_000;
+    await watch!.tick();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY });
+  });
+
+  it('leaves a row someone else moved, or an idle flag, alone', async () => {
+    start();
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    await ledger.update({ id: 'wtask-1', status: 'working', actor: { kind: 'worker', workspaceId: 'ws-task1' }, expectedRev: 2 });
+    await ledger.update({ id: 'wtask-1', status: 'input_required', actor: { kind: 'worker', workspaceId: 'ws-task1' }, expectedRev: 3 });
+    clock += 60_000;
+    lifecycle('agent.stop');
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', rev: 4 });
   });
 
   it('names a usage limit while its hold lasts', async () => {

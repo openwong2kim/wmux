@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { authConfigEnvKey, type AuthLostEntry } from '../../shared/agentAuthLost';
 import { parseWslAuthRef } from '../../shared/wslAccountMark';
 import { loginInitialCommand, openTerminalTab } from '../utils/accountLogin';
+import { handedOffPtyIds, updateUsageLimit } from './useUsageLimitBridge';
 import { paneWslSession } from '../terminal/paneForegroundProbe';
 
 // ─── Lost sign-in bridge (N4) ────────────────────────────────────────────────
@@ -160,9 +161,32 @@ export function useAgentAuthBridge(): void {
       changed = true;
       applyAuthLostEntries(entries);
     });
+    // "Continue after ... you sign in again": the daemon asks per pane, so the
+    // setting is sent for each pane an entry names, again at every new report
+    // (a pane can stop twice), and taken back when it is turned off.
+    const told = new Map<string, boolean>();
+    const arm = (state: ReturnType<typeof useStore.getState>, reported: boolean) => {
+      if (!state.sessionSettingsLoaded) return;
+      const handedOff = handedOffPtyIds(state.workspaces);
+      const on = state.usageLimitAutoResume;
+      const listed = new Set(state.agentAuthLost.flatMap((e) => e.ptyIds));
+      for (const ptyId of new Set([...listed, ...told.keys()])) {
+        const want = on && !handedOff.has(ptyId);
+        if (told.get(ptyId) === want && !(reported && listed.has(ptyId))) continue;
+        told.set(ptyId, want);
+        void updateUsageLimit(ptyId, { autoResume: want });
+      }
+    };
+    arm(useStore.getState(), true);
+    const offStore = useStore.subscribe((state, prev) => {
+      const reported = state.agentAuthLost !== prev.agentAuthLost;
+      if (reported || state.usageLimitAutoResume !== prev.usageLimitAutoResume
+        || state.sessionSettingsLoaded !== prev.sessionSettingsLoaded) arm(state, reported);
+    });
     return () => {
       alive = false;
       off();
+      offStore();
     };
   }, []);
 }

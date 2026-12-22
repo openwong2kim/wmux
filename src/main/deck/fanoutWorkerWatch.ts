@@ -21,6 +21,9 @@
 //     most once per task. Like the idle flag it is the record only: the caller
 //     already got "stopped on an error" for that turn (held by the daemon while
 //     the caller's own agent is signed out),
+//     When that worker goes on (it takes a turn again, by wmux's continue or a
+//     person's prompt), its row goes back to `working`, only while it still
+//     holds that flag; a second stop is then named again,
 //   - only a row that is `working` right now, compare-and-swap on its rev
 //     (a row that moved meanwhile is skipped, never retried),
 //   - at most ONE exit/PTY-end wake and ONE idle wake per task, ever (this
@@ -56,12 +59,16 @@ export const WORKER_PROMPT_SUMMARY = `worker waiting on a prompt in its pane ${F
 const WORKER_STOPPED_PREFIX = 'worker stopped: ';
 export const workerSignedOutSummary = (agent: AgentSlug): string => `${WORKER_STOPPED_PREFIX}${agentSlugToDisplay(agent)} is signed out`;
 export const workerUsageLimitSummary = (agent: AgentSlug): string => `${WORKER_STOPPED_PREFIX}${agentSlugToDisplay(agent)} reached its usage limit`;
+/** What a flagged row says once its worker takes turns again. */
+export const WORKER_CONTINUED_SUMMARY = 'worker continued';
 /** A flag that is the ledger's record only: the caller heard of that turn end when it happened. */
 export function isRecordOnlyWorkerFlag(summary: string | undefined): boolean {
   return summary === WORKER_IDLE_SUMMARY || summary?.startsWith(WORKER_STOPPED_PREFIX) === true;
 }
 /** A failed turn's end is reported right after its sign-in loss; a failure later than this is another one. */
 const SAME_TURN_MS = 60_000;
+/** A pane still settling after the failed turn can read as running for a moment. */
+const SETTLE_MS = 10_000;
 
 type SessionListener = (payload: { sessionId: string }) => void;
 type WatchedEvent = 'session:agentProcessExit' | 'session:died' | 'session:destroyed' | 'session:restarted';
@@ -223,6 +230,29 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     }
   };
 
+  /** The flagged worker takes turns again: its row goes back to working. */
+  const unflagStopped = async (taskId: string): Promise<void> => {
+    const entry = ledger().get(taskId);
+    // Only wmux's own stop flag, still in place: a row anyone moved is theirs.
+    if (disposed || !entry || entry.status !== 'input_required' || entry.updatedBy.kind !== 'system'
+      || !entry.summary?.startsWith(WORKER_STOPPED_PREFIX) || inFlight.has(taskId)) return;
+    inFlight.add(taskId);
+    try {
+      const res = await ledger().update({
+        id: taskId,
+        status: 'working',
+        actor: { kind: 'system', workspaceId: entry.ownerWorkspaceId },
+        expectedRev: entry.rev,
+        summary: WORKER_CONTINUED_SUMMARY,
+      });
+      if (res.ok && !res.noop) stopFlagged.delete(taskId);
+    } catch {
+      // The row stays flagged; the next turn end or tick asks again.
+    } finally {
+      inFlight.delete(taskId);
+    }
+  };
+
   const wait = (ms: number): Promise<void> =>
     new Promise<void>((resolve) => {
       const t = setTimeout(() => {
@@ -344,6 +374,10 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     for (const [taskId, t] of [...tracked]) {
       // A stop whose flag had to wait (another pane of the task was at work).
       if (!working(t.ptyId)) await flagStopped(t.ptyId);
+      else if (at - (ledger().get(taskId)?.updatedAt ?? at) >= SETTLE_MS) {
+        signedOut.delete(t.ptyId);
+        await unflagStopped(taskId);
+      }
       if (idleWoken.has(taskId) || inFlight.has(taskId) || at - t.lastStopAt < idleMs) continue;
       const entry = ledger().get(taskId);
       if (!entry) {
@@ -388,7 +422,8 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
         if (prev && prev.ptyId !== ev.ptyId) return;
         tracked.set(entry.id, { ptyId: ev.ptyId, lastStopAt: now() });
         workerPty.set(ev.ptyId, entry.id);
-        void flagStopped(ev.ptyId);
+        if (ev.kind === 'agent.stop' && !stopReason(ev.ptyId)) void unflagStopped(entry.id);
+        else void flagStopped(ev.ptyId);
       } catch {
         // best effort
       }

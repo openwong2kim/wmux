@@ -7,9 +7,11 @@ vi.mock('../../utils/accountLogin', async (importOriginal) => ({
   openTerminalTab,
 }));
 
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { useStore } from '../../stores';
 import { workspaceHasAuthLost } from '../../stores/slices/agentAuthSlice';
-import { applyAuthLostEntries, resetAgentAuthBridgeForTests, signInAgain } from '../useAgentAuthBridge';
+import { applyAuthLostEntries, resetAgentAuthBridgeForTests, signInAgain, useAgentAuthBridge } from '../useAgentAuthBridge';
 import type { AuthLostEntry } from '../../../shared/agentAuthLost';
 import type { SessionData, Workspace } from '../../../shared/types';
 
@@ -27,6 +29,34 @@ beforeEach(() => {
   vi.stubGlobal('electronAPI', { agentAuth: { loginState } });
 });
 afterEach(() => { vi.unstubAllGlobals(); loginState.mockReset(); openTerminalTab.mockClear(); });
+
+describe('the continue setting for a signed-out pane', () => {
+  it('is sent for each listed pane, again at a new report, and taken back when turned off', async () => {
+    const update = vi.fn(async () => ({ ok: true }));
+    let push: (entries: AuthLostEntry[]) => void = () => undefined;
+    vi.stubGlobal('electronAPI', {
+      agentAuth: { loginState, list: async () => [], onChanged: (cb: typeof push) => { push = cb; return () => undefined; } },
+      usageLimit: { update },
+    });
+    useStore.getState().setUsageLimitAutoResume(true);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    const Host = () => { useAgentAuthBridge(); return null; };
+    act(() => root.render(createElement(Host)));
+    push([entry()]);
+    expect(update.mock.calls).toEqual([['pty-1', { autoResume: true }]]);
+    push([entry()]);
+    expect(update).toHaveBeenCalledTimes(2);
+    // The entry goes with the sign-in; the daemon may still be about to continue the pane.
+    push([]);
+    expect(update).toHaveBeenCalledTimes(2);
+    useStore.getState().setUsageLimitAutoResume(false);
+    expect(update).toHaveBeenLastCalledWith('pty-1', { autoResume: false });
+    act(() => root.unmount());
+    useStore.getState().setUsageLimitAutoResume(true);
+    expect(update).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('lost sign-in bridge', () => {
   it('shows one [Sign in again] toast per agent and account and takes it and the sidebar mark away when the entry goes', () => {

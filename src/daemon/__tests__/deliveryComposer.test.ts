@@ -11,8 +11,8 @@ describe('Claude Code', () => {
     expect(readComposer(f([RULE, '❯\u00a0', RULE, '  ? for shortcuts']), 'claude', 'paste').verdict).toBe('plain');
   });
 
-  it('a dimmed suggestion in an empty prompt is still empty', () => {
-    expect(readComposer(f([RULE, '❯\u00a0Try "fix lint"', RULE], [RULE, '❯', RULE]), 'claude', 'paste').verdict).toBe('plain');
+  it.each(['Try "fix lint"', 'Once fixed, send a message'])('a dimmed suggestion in an empty prompt is still empty: %s', (hint) => {
+    expect(readComposer(f([RULE, `❯\u00a0${hint}`, RULE], [RULE, '❯', RULE]), 'claude', 'paste').verdict).toBe('plain');
   });
 
   it('`!` shell mode and `#` mode are named refusals, empty or not', () => {
