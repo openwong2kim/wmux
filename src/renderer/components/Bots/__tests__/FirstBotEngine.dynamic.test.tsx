@@ -36,8 +36,9 @@ describe('applyClaudeKey', () => {
     const { auth, settings } = ports();
     expect(await applyClaudeKey(KEY, auth, settings, t)).toBeNull();
     expect(settings.set).toHaveBeenCalledWith({ claudeAuth: 'apiKey' });
-    expect(auth.setKey.mock.invocationCallOrder[0]).toBeLessThan(auth.check.mock.invocationCallOrder[0]);
-    expect(auth.check.mock.invocationCallOrder[0]).toBeLessThan(settings.set.mock.invocationCallOrder[0]);
+    const at = (fn: unknown) => vi.mocked(fn as () => void).mock.invocationCallOrder[0];
+    expect(at(auth.setKey)).toBeLessThan(at(auth.check));
+    expect(at(auth.check)).toBeLessThan(at(settings.set));
   });
 
   it('a store that fails switches nothing', async () => {
