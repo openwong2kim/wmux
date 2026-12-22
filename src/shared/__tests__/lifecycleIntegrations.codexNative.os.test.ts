@@ -20,7 +20,7 @@ import {
   type LifecycleIntegrationPaths,
 } from '../lifecycleIntegrations';
 import { findCodexHooksBlock, getNotify, parseConfig, renderCodexHooksBlockToml } from '../configIO';
-import { registerCodexNotify } from '../mcpRegistration';
+import { cachedCodexSelfTest, registerCodexNotify } from '../mcpRegistration';
 import { getMcpTarget } from '../mcpTargets';
 import { getWmuxHomeDir } from '../constants';
 
@@ -56,6 +56,7 @@ try {
   if (at >= 0) {
     const spec = JSON.parse(text.slice(at + 10, text.indexOf('\\n', at + 1)));
     if (spec.touch) fs.writeFileSync(spec.touch, '');
+    if (spec.hangsWhile && fs.existsSync(spec.hangsWhile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
     if (spec.line) fs.writeSync(1, spec.line + '\\n');
     process.exit(0);
   }
@@ -64,15 +65,17 @@ try {
 const fakeCache = new Map<string, string>();
 afterAll(() => fs.rmSync(FAKES, { recursive: true, force: true }));
 
-/** An executable that, when run, touches `touch` and prints `line`. `owned`
+/** An executable that, when run, touches `touch` and prints `line`; it hangs
+ *  instead while the file `hangsWhile` exists. `owned`
  *  adds the native-hooks ownership marker the real binary carries. */
-function fakeExecutable(dir: string, spec: { line?: string; touch?: string; owned: boolean }): string {
+function fakeExecutable(dir: string, spec: { line?: string; touch?: string; hangsWhile?: string; owned: boolean }): string {
   if (!isWin) {
     const file = path.join(dir, `fake-${Math.random().toString(36).slice(2)}`);
     const body = [
       '#!/bin/sh',
       ...(spec.owned ? ['# wmux-managed: native-hooks'] : []),
       ...(spec.touch ? [`touch "${spec.touch}"`] : []),
+      ...(spec.hangsWhile ? [`[ -e "${spec.hangsWhile}" ] && exec sleep 30`] : []),
       ...(spec.line ? [`echo "${spec.line}"`] : []),
     ];
     fs.writeFileSync(file, `${body.join('\n')}\n`, { mode: 0o755 });
@@ -83,7 +86,7 @@ function fakeExecutable(dir: string, spec: { line?: string; touch?: string; owne
   if (!file) {
     file = path.join(FAKES, `fake-${fakeCache.size}.exe`);
     fs.copyFileSync(process.execPath, file);
-    fs.appendFileSync(file, `\n${spec.owned ? '# wmux-managed: native-hooks\n' : ''}WMUXFAKE ${JSON.stringify({ line: spec.line, touch: spec.touch })}\n`);
+    fs.appendFileSync(file, `\n${spec.owned ? '# wmux-managed: native-hooks\n' : ''}WMUXFAKE ${JSON.stringify({ line: spec.line, touch: spec.touch, hangsWhile: spec.hangsWhile })}\n`);
     fakeCache.set(key, file);
   }
   return file;
@@ -92,13 +95,13 @@ function fakeExecutable(dir: string, spec: { line?: string; touch?: string; owne
 /** A stand-in for wmux-native: answers the Codex self-test with the given pins
  *  (the shipped bridges' unless told otherwise), carrying the native-hooks
  *  ownership marker as the real binary does. */
-function fakeNative(dir: string, pins?: { hooks?: string; notify?: string; thread?: string }): string {
+function fakeNative(dir: string, pins?: { hooks?: string; notify?: string; thread?: string }, hangsWhile?: string): string {
   const p = {
     hooks: pins?.hooks ?? lfSha(path.join(BIN, 'wmux-codex-hooks-bridge.mjs')),
     notify: pins?.notify ?? lfSha(path.join(BIN, 'wmux-codex-notify.mjs')),
     thread: pins?.thread ?? lfSha(path.join(BIN, 'wmux-codex-thread.mjs')),
   };
-  return fakeExecutable(dir, { owned: true, line: `wmux-codex protocol 1 hooks ${p.hooks} notify ${p.notify} thread ${p.thread}` });
+  return fakeExecutable(dir, { owned: true, hangsWhile, line: `wmux-codex protocol 1 hooks ${p.hooks} notify ${p.notify} thread ${p.thread}` });
 }
 
 /**
@@ -312,6 +315,48 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(hookBlock().native).toBe(out.codexNative.hooks);
   });
 
+  it('an install whose self-test times out leaves an entry on the copy, and a first one writes node; each says so', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const slow = path.join(home, 'slow');
+    fs.writeFileSync(slow, '');
+    const native = fakeNative(home, undefined, slow);
+    const install = (selfTestTimeoutMs?: number) => installLifecycleIntegrations(pathsWith(native), { codexVersionOutput: VERSION_OK, selfTestTimeoutMs });
+    const first = install(300);
+    expect(first.codexNative).toMatchObject({ hooks: null, notify: null, selfTestTimedOut: true });
+    expect(first.codexNative.reason).toBe('self-test gave no answer in 300 ms; notify runs on node until `wmux setup-hooks` runs again');
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    // It answers: the same command moves both entries to the copy.
+    fs.unlinkSync(slow);
+    const copy = install().codexNative.notify!;
+    expect(copy).toContain('wmux-codex-native');
+    const text = readConfig();
+    // The next release's build, slow again on its first run.
+    fs.writeFileSync(slow, '');
+    fs.appendFileSync(native, '\n');
+    const again = install(300);
+    expect(again.codexNative).toMatchObject({ copy: { action: 'refreshed' }, hooks: copy, notify: copy, selfTestTimedOut: true });
+    expect(again.codexNative.reason).toBe('self-test gave no answer in 300 ms; notify stays on the native copy, and the next wmux start tests it again');
+    expect(readConfig()).toBe(text);
+    fs.unlinkSync(slow);
+    expect(await refreshCodexNativeAtBoot(pathsWith(native))).toMatchObject({ native: true, reason: null, notify: { wrote: false } });
+  });
+
+  it('an install whose self-test times out says so when notify stays on another native binary', () => {
+    writeCodexConfig('model = "o3"\n');
+    const slow = path.join(home, 'slow');
+    fs.writeFileSync(slow, '');
+    const paths = pathsWith(fakeNative(home, undefined, slow));
+    // As an older wmux registered it.
+    const shared = path.join(home, '.wmux', 'hooks', isWin ? 'wmux-native.exe' : 'wmux-native');
+    fs.mkdirSync(path.dirname(shared), { recursive: true });
+    fs.writeFileSync(shared, 'wmux-managed: native-hooks', { mode: 0o755 });
+    registerCodexNotify(home, paths.codex.destinationPath, shared);
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK, selfTestTimeoutMs: 300 });
+    const written = getNotify(parseConfig(readConfig(), 'toml'))?.[0];
+    expect(written).toContain('wmux-native');
+    expect(out.codexNative).toMatchObject({ notify: written, selfTestTimedOut: true, reason: `self-test gave no answer in 300 ms; notify stays on ${written}` });
+  });
+
   it('never runs a destination wmux does not own', () => {
     writeCodexConfig('model = "o3"\n');
     const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());
@@ -423,6 +468,36 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(readConfig()).toBe(text);
     expect(await refreshCodexNativeAtBoot(pathsWith(shipped))).toMatchObject({ copy: { action: 'refreshed' }, reason: null });
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
+  });
+
+  // A new file's first run is when an antivirus scan is slowest.
+  it('boot keeps notify on a refreshed copy whose self-test times out, records nothing, and the next start tests it again', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const copy = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK }).codexNative.notify!;
+    fs.appendFileSync(paths.codex.destinationPath, '\n// the next release\n');
+    const slow = path.join(home, 'slow');
+    fs.writeFileSync(slow, '');
+    const shipped = fakeNative(home, { notify: lfSha(paths.codex.destinationPath) }, slow);
+    const text = readConfig();
+    const out = await refreshCodexNativeAtBoot(pathsWith(shipped), 300);
+    expect(out).toMatchObject({ state: 'checked', copy: { action: 'refreshed' }, native: true, notify: { wrote: false }, reason: expect.stringContaining('no answer in 300 ms') });
+    expect(readConfig()).toBe(text);
+    expect(cachedCodexSelfTest(copy)).toBeNull();
+    fs.unlinkSync(slow);
+    expect(await refreshCodexNativeAtBoot(pathsWith(shipped))).toMatchObject({ copy: { action: 'none' }, notify: { wrote: false }, reason: null });
+    expect(cachedCodexSelfTest(copy)).toContain('wmux-codex protocol 1');
+  });
+
+  it('boot moves notify to node when the refreshed copy cannot start', async () => {
+    writeCodexConfig('model = "o3"\n');
+    installLifecycleIntegrations(pathsWith(fakeNative(home)), { codexVersionOutput: VERSION_OK });
+    const broken = path.join(home, 'broken');
+    // NUL bytes: no shell falls back to reading it as a script.
+    fs.writeFileSync(broken, Buffer.from('\0\0wmux-managed: native-hooks\0'));
+    const out = await refreshCodexNativeAtBoot(pathsWith(broken));
+    expect(out).toMatchObject({ state: 'checked', native: false, notify: { wrote: true }, reason: 'self-test did not run' });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
   });
 
   it('boot moves notify to node when the shipped binary does not match the refreshed bridge', async () => {

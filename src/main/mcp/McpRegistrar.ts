@@ -644,7 +644,7 @@ export class McpRegistrar {
         },
       }).then((outcome) => {
         if (outcome.state !== 'checked') return;
-        const runs = outcome.reason ? `node (${outcome.reason})` : 'the native bridge';
+        const runs = `${outcome.native ? 'the native bridge' : 'node'}${outcome.reason ? ` (${outcome.reason})` : ''}`;
         if (outcome.copy.action !== 'none' || outcome.notify.wrote) {
           console.log(`[McpRegistrar] Codex native copy ${outcome.copy.action}; notify runs ${runs}`);
         }
