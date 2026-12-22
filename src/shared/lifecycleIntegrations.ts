@@ -72,6 +72,33 @@ export function sweepAsides(destinationPath: string, prefix = `${path.basename(d
   }
 }
 
+/**
+ * Move a staged copy that passed into place.
+ *   unix: one rename, which replaces atomically; a running copy keeps its
+ *         inode.
+ *   Windows: a running exe cannot be replaced, only renamed: it goes aside,
+ *         the staged copy takes its name, and only if that second rename
+ *         fails is the aside renamed back (a filesystem undo; nothing failed
+ *         a probe). An aside still running is swept on a later run (sweepAsides).
+ */
+export function swapIn(staged: string, dest: string, hasCurrent: boolean, platform: NodeJS.Platform): void {
+  if (platform !== 'win32' || !hasCurrent) {
+    fs.renameSync(staged, dest);
+    return;
+  }
+  const aside = `${dest}.previous-${process.pid}-${randomBytes(4).toString('hex')}`;
+  fs.renameSync(dest, aside);
+  try {
+    fs.renameSync(staged, dest);
+  } catch (error) {
+    // Undo; if that fails too the name stays empty and the aside is kept
+    // (see sweep). Either way the first failure is the one reported.
+    try { fs.renameSync(aside, dest); } catch { /* the aside is kept */ }
+    throw error;
+  }
+  try { fs.unlinkSync(aside); } catch { /* still running: swept next time */ }
+}
+
 function isMissingError(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
 }
@@ -144,7 +171,13 @@ export function installLifecycleAsset(spec: LifecycleAssetSpec): LifecycleAssetI
     const tempPath = `${spec.destinationPath}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tempPath, source, { mode: spec.mode ?? 0o600 });
     try {
-      fs.renameSync(tempPath, spec.destinationPath);
+      try {
+        fs.renameSync(tempPath, spec.destinationPath);
+      } catch (error) {
+        // Windows refuses to replace a running exe, but lets it be renamed.
+        if (process.platform !== 'win32' || before.state !== 'stale') throw error;
+        swapIn(tempPath, spec.destinationPath, true, 'win32');
+      }
     } catch (error) {
       try { fs.unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
       throw error;
@@ -488,6 +521,10 @@ export function codexNativeCopyInUse(home: string, copy: string): boolean {
  * the notify entry names is refreshed (an install chose native); an isolated
  * instance leaves it to the installed wmux. The self-test runs off the
  * caller's thread, and its answer is cached by size and mtime.
+ *
+ * When the refresh fails, the entry stays on the copy in place, so the next
+ * start tries again: on node, no later start would. The copy hands a run to
+ * node itself when it was ported from another bridge than the one beside it.
  */
 export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths): Promise<CodexNativeBootOutcome> {
   // Anything else registers as a caller that does not check.
@@ -497,9 +534,16 @@ export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths)
   const spec = paths.codexNative;
   if (!spec?.sourcePath || !fs.existsSync(spec.sourcePath)) return plain('no-source');
   if (!codexNativeCopyInUse(paths.home, spec.destinationPath)) return plain('not-in-use');
+  // Asides an earlier refresh left while they ran. With the name empty (a swap
+  // whose undo failed) an aside is the only copy left, so it stays.
+  if (fs.existsSync(spec.destinationPath)) sweepAsides(spec.destinationPath);
   const copy = installLifecycleAsset(spec);
   const binary = spec.destinationPath;
   const owned = copy.state !== 'foreign' && ownedByWmux(spec);
+  if (copy.state === 'error' && owned) {
+    const notify = registerCodexNotify(paths.home, paths.codex.destinationPath, binary);
+    return { state: 'checked', copy, notify, reason: `could not refresh the copy: ${copy.error}` };
+  }
   let line = owned ? cachedCodexSelfTest(binary) : null;
   if (line === null && owned) {
     line = await execFileAsync(binary, ['codex', '--self-test'], 5000);

@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -378,6 +379,49 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(out).toMatchObject({ state: 'checked', reason: null, notify: { wrote: false } });
     // Buffer.equals: a deep toEqual over a stand-in the size of node.exe runs out of heap.
     expect(fs.readFileSync(copy).equals(fs.readFileSync(shipped))).toBe(true);
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
+  });
+
+  // Windows refuses to replace a running exe by a rename over it.
+  it.runIf(isWin)('boot refreshes the copy while Codex runs it, and sweeps the old one once it has ended', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const copy = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK }).codexNative.notify!;
+    fs.appendFileSync(paths.codex.destinationPath, '\n// the next release\n');
+    const shipped = fakeNative(home, { notify: lfSha(paths.codex.destinationPath) });
+    // The stand-in is node.exe: without the preload it stays up.
+    const running = spawn(copy, ['-e', 'setInterval(() => {}, 1000)'], { env: { ...process.env, NODE_OPTIONS: '' }, stdio: 'ignore', windowsHide: true });
+    const ended = new Promise((resolve) => { running.once('exit', resolve); });
+    try {
+      await new Promise((resolve, reject) => { running.once('spawn', resolve); running.once('error', reject); });
+      const out = await refreshCodexNativeAtBoot(pathsWith(shipped));
+      expect(out).toMatchObject({ state: 'checked', copy: { action: 'refreshed' }, reason: null });
+      expect(running.exitCode).toBeNull();
+      expect(fs.readFileSync(copy).equals(fs.readFileSync(shipped))).toBe(true);
+      expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
+    } finally {
+      running.kill();
+      await ended;
+    }
+    const asides = () => fs.readdirSync(path.dirname(copy)).filter((f) => f.includes('.previous-'));
+    await refreshCodexNativeAtBoot(pathsWith(shipped));
+    expect(asides()).toEqual([]);
+  });
+
+  it('boot keeps notify on the copy when the refresh fails, and the next start refreshes it', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const copy = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK }).codexNative.notify!;
+    // The older copy no longer matches the bridge beside it.
+    fs.appendFileSync(paths.codex.destinationPath, '\n// the next release\n');
+    const shipped = fakeNative(home, { notify: lfSha(paths.codex.destinationPath) });
+    const text = readConfig();
+    const unreadable = path.join(home, 'unreadable');
+    fs.mkdirSync(unreadable);
+    const out = await refreshCodexNativeAtBoot(pathsWith(unreadable));
+    expect(out).toMatchObject({ state: 'checked', copy: { state: 'error' }, notify: { wrote: false }, reason: expect.stringContaining('could not refresh the copy') });
+    expect(readConfig()).toBe(text);
+    expect(await refreshCodexNativeAtBoot(pathsWith(shipped))).toMatchObject({ copy: { action: 'refreshed' }, reason: null });
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
   });
 

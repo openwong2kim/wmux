@@ -20,6 +20,7 @@ import {
   adoptDaemon,
   agentRanInPane,
   appEnvExtras,
+  claudeHookLeaves,
   fakeAgentShims,
   FIRST_TASK_REPO_ORIGIN,
   firstTaskRepoFixture,
@@ -32,6 +33,7 @@ import {
   paneCdCommand,
   paneProbeCommand,
   paneProbeRefusal,
+  paneReaperPid,
   parseRunArgs,
   removableLeftovers,
   runProcessTree,
@@ -332,6 +334,22 @@ describe('teardown on Ctrl+C / SIGTERM', () => {
     expect(src).toMatch(/for \(const \[signal, exitCode\] of Object\.entries\(INTERRUPT_EXIT_CODES\)\) \{\s*process\.once\(signal,/);
     expect(src).toMatch(/await runTeardown\(\)/);
     expect(src).not.toMatch(/await teardown\(\)/);
+  });
+});
+
+describe('the native helper steps', () => {
+  it('counts only a pane reaper that outlives the daemon', () => {
+    const line = (text) => `2026-12-22T00:00:00.000Z [info] ${text}\r\n`;
+    expect(paneReaperPid(line('boot') + line('[pane-stop] pane reaper 4242 started') + line('later'))).toBe(4242);
+    expect(paneReaperPid(line("[pane-stop] pane reaper 4242 started inside the daemon's job, which refuses breakaway: it ends with the daemon"))).toBeNull();
+    expect(paneReaperPid(line('[pane-stop] no wmux-native in this build: pane programs end with a crashed daemon'))).toBeNull();
+  });
+
+  it('lists every hook entry of a settings.json, and none of an empty one', () => {
+    const hook = { type: 'command', command: 'a.exe', args: ['b', 'Stop'] };
+    expect(claudeHookLeaves({ hooks: { Stop: [{ matcher: '', hooks: [hook] }], Start: [{ hooks: [{ command: 'c' }] }] } }))
+      .toEqual([{ event: 'Stop', command: 'a.exe', args: ['b', 'Stop'] }, { event: 'Start', command: 'c', args: undefined }]);
+    expect(claudeHookLeaves({})).toEqual([]);
   });
 });
 

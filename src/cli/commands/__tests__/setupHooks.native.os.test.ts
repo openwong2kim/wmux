@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import {
   applyRuntimeFlag,
   claudeHookRuntimeReport,
@@ -268,6 +268,36 @@ describe.skipIf(process.platform === 'win32')('refreshClaudeNativeAtBoot', () =>
     fs.writeFileSync(copy, 'someone else\'s program');
     expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('not-installed');
     expect(fs.readFileSync(copy, 'utf8')).toBe('someone else\'s program');
+  });
+
+  // Every entry fails without it, and nothing else brings it back.
+  it('puts back a copy the entries name that is gone, after a fresh pass, and writes no settings', async () => {
+    vi.stubEnv('WMUX_DATA_SUFFIX', '');
+    shipNative(goodLine());
+    await installHooksWithNative(paths, undefined, { suffixed: false });
+    const before = settingsSnapshot();
+    fs.unlinkSync(copy);
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('restored');
+    expect(fs.readFileSync(copy).equals(fs.readFileSync(paths.nativeSource as string))).toBe(true);
+    expect(settingsSnapshot()).toEqual(before);
+    // Nothing names it: a copy that is gone stays gone.
+    installHooks(paths);
+    fs.unlinkSync(copy);
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('not-installed');
+    expect(fs.existsSync(copy)).toBe(false);
+  });
+
+  it('says so when a copy the entries name is gone and cannot be put back', async () => {
+    vi.stubEnv('WMUX_DATA_SUFFIX', '');
+    shipNative(goodLine());
+    await installHooksWithNative(paths, undefined, { suffixed: false });
+    fs.unlinkSync(copy);
+    for (const bridge of ['failed', 'no-source'] as const) expect(await refreshClaudeNativeAtBoot(paths, bridge)).toBe('missing');
+    shipNative('wmux-claude-hook protocol 2 pin x');
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('missing');
+    fs.unlinkSync(paths.nativeSource as string);
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('missing');
+    expect(fs.existsSync(copy)).toBe(false);
   });
 
   // A new copy pins this build's bridge: with that bridge not in place, or
@@ -628,6 +658,49 @@ describe.runIf(process.platform === 'win32' && !!REAL_NATIVE_WIN)('Windows entri
     const run = spawnSync(stop.command, stop.args as string[], { input: payload, env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
     expect(run.error).toBeUndefined();
     expect(run.status).toBe(0);
+  });
+
+  const runEntry = () => {
+    const stop = settings().hooks.Stop[0].hooks[0] as Leaf;
+    const home = path.join(root, 'home');
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+    for (const key of Object.keys(env)) if (key.startsWith('WMUX_')) delete env[key];
+    const payload = JSON.stringify({ session_id: 's1', transcript_path: path.join(home, 'none.jsonl'), cwd: home, hook_event_name: 'Stop' });
+    return spawnSync(stop.command, stop.args as string[], { input: payload, env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  };
+
+  it('boot puts back a copy that is gone, and the entries run again', async () => {
+    await installHooksWithNative(paths, undefined, { suffixed: false, claudeVersions: CURRENT_CLAUDE });
+    const before = fs.readFileSync(paths.settingsPath, 'utf8');
+    fs.unlinkSync(copy);
+    expect(runEntry().error).toBeDefined();
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('restored');
+    expect(runEntry()).toMatchObject({ status: 0 });
+    expect(fs.readFileSync(paths.settingsPath, 'utf8')).toBe(before);
+    // The shipped build no longer starts: nothing unproven takes the name.
+    fs.unlinkSync(copy);
+    fs.writeFileSync(paths.nativeSource as string, 'wmux-managed: native-hooks, not a program');
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('missing');
+    expect(fs.existsSync(copy)).toBe(false);
+  });
+
+  it('boot replaces the copy while it runs, and sweeps the old one once it has ended', async () => {
+    await installHooksWithNative(paths, undefined, { suffixed: false, claudeVersions: CURRENT_CLAUDE });
+    // Any subcommand that stays up until its stdin closes.
+    const running = spawn(copy, ['path-reader'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    const ended = new Promise((resolve) => { running.once('exit', resolve); });
+    try {
+      await new Promise((resolve, reject) => { running.once('spawn', resolve); running.once('error', reject); });
+      fs.appendFileSync(paths.nativeSource as string, '\nthe next release\n');
+      expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('refreshed');
+      expect(running.exitCode).toBeNull();
+      expect(runEntry()).toMatchObject({ status: 0 });
+    } finally {
+      running.kill();
+      await ended;
+    }
+    expect(await refreshClaudeNativeAtBoot(paths, 'up-to-date')).toBe('up-to-date');
+    expect(fs.readdirSync(path.dirname(copy)).filter((f) => f.includes('.previous-'))).toEqual([]);
   });
 
   it('with an older Claude Code installed, stays on node', async () => {

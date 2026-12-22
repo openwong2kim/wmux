@@ -80,7 +80,7 @@ describe('prepareProbedNative — a Windows swap whose undo fails too', () => {
     expect(realFs.existsSync(dest)).toBe(false);
     expect(asides()).toHaveLength(1);
     // The next run sweeps first, but never the only good copy while the name
-    // is empty; v2's recorded pass then installs it without a probe.
+    // is empty; v2 is then installed on a fresh pass.
     vi.mocked(fs.renameSync).mockImplementation(realFs.renameSync as never);
     expect(await prepare()).toEqual({ binary: dest });
     expect(realFs.readFileSync(dest, 'utf8')).toBe('good v2 wmux-managed: native-hooks');
