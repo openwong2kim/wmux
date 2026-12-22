@@ -20,6 +20,13 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
   const iframe = (host: string, top: number) =>
     `<iframe src="http://${host}:${port}/frame" style="position:absolute;left:10px;top:${top}px;width:300px;height:80px;border:5px solid;padding:3px"></iframe>`;
   res.setHeader('content-type', 'text/html');
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (url.pathname === '/case') {
+    const other = url.searchParams.has('cross') === ((req.headers.host ?? '').startsWith('localhost')) ? '127.0.0.1' : 'localhost';
+    const next = url.searchParams.getAll('html');
+    const inner = new URLSearchParams([...next.slice(1).map((html) => ['html', html]), ...(url.searchParams.has('cross') ? [['cross', '']] : [])]);
+    return void res.end(doc((next[0] ?? '').replace('FRAME', `http://${other}:${port}/case?${inner}`)));
+  }
   res.end(
     req.url === '/frame'
       ? doc(FRAME)
@@ -33,6 +40,30 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
         ),
   );
 }
+
+const TARGET = button('target', 'position:absolute;left:200px;top:120px');
+const framed = (style: string) => `<iframe src="FRAME" style="border:4px solid;padding:3px;width:600px;height:400px;${style}"></iframe>`;
+const boxed = (style: string, inner = TARGET) => `<div style="width:100px;height:100px;${style}">${inner}</div>`;
+
+/** One document per entry, each inside the iframe of the one before. */
+const CASES: { name: string; html: string[]; cross?: boolean; shown: boolean }[] = [
+  ...[false, true].flatMap((cross) => [
+    { name: 'an iframe', html: [framed(''), TARGET], cross, shown: true },
+    { name: 'a scaled iframe', html: [framed('transform:scale(.5);transform-origin:0 0'), TARGET], cross, shown: true },
+    { name: 'an iframe with the scale property', html: [framed('scale:.5 .8'), TARGET], cross, shown: true },
+    { name: 'an iframe in a scaled box', html: [boxed('transform:scale(.6);transform-origin:0 0', framed('')), TARGET], cross, shown: true },
+    { name: 'nested scaled iframes', html: [framed('transform:scale(.8);transform-origin:0 0'), framed('transform:scale(.5);transform-origin:0 0'), TARGET], cross, shown: true },
+    { name: 'a zoomed iframe', html: [framed('zoom:.5'), TARGET], cross, shown: true },
+    { name: 'a scaled iframe that clips it', html: [framed('transform:scale(.5);width:150px'), TARGET], cross, shown: false },
+  ]),
+  ...['paint', 'strict', 'content'].map((contain) => (
+    { name: `contain: ${contain}`, html: [boxed(`contain:${contain};position:relative`)], shown: false })),
+  { name: 'contain: layout, which does not clip', html: [boxed('contain:layout')], shown: true },
+  { name: 'contain: paint around it', html: [boxed('contain:paint;width:400px;height:300px')], shown: true },
+  ...['transform:translateX(10px)', 'translate:10px 0', 'rotate:1deg', 'scale:1.1', 'backdrop-filter:blur(1px)', 'will-change:translate'].map((style) => (
+    { name: `a clipping ancestor with ${style}`, html: [boxed(`${style};overflow:hidden`)], shown: false })),
+  { name: 'a clipping ancestor that does not hold it', html: [boxed('overflow:hidden')], shown: true },
+];
 
 for (const mode of MODES) {
   const h = harnessFor(mode, { suiteName: 'refBoxClipping', serve });
@@ -66,6 +97,36 @@ for (const mode of MODES) {
       const fullPage = await table({ x: 0, y: 0, width: 1_280, height: 4_000 });
       expect(fullPage).toContain('far below 0,3000,100,40');
       expect(fullPage).toHaveLength(viewport.length + 1);
+      await page.close();
+    });
+
+    it('prints boxes whose centre presses the target, and no box that would miss', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      // Follow the window, as wmux's pages do: a forced viewport also forces a
+      // pixel ratio of 1, and Chrome then misplaces cross-site frames on a 2x display.
+      const newPage = h.browser().newPage as (options: { viewport: null }) => Promise<unknown>;
+      const page = (await newPage.call(h.browser(), { viewport: null })) as Page;
+      const wrong: string[] = [];
+      for (const { name, html, cross, shown } of CASES) {
+        const query = new URLSearchParams([...html.map((part) => ['html', part]), ...(cross ? [['cross', '']] : [])]);
+        await page.goto(`${h.origin()}case?${query}`);
+        const frame = page.frames()[html.length - 1];
+        const target = await frame.waitForSelector('button', { state: 'attached' });
+        await target.evaluate((node) => node.addEventListener('click', () => node.setAttribute('data-hit', '')));
+        await generateSnapshot(page);
+        const text = await formatRefBoxTable(
+          refBoxCandidates(page), { x: 0, y: 0, width: 1_280, height: 720 }, { basis: 'viewport CSS px', budgetMs: 10_000 });
+        const row = text.match(/"target" (-?\d+),(-?\d+),(\d+),(\d+)/)?.slice(1).map(Number);
+        // A cross-site frame takes input a moment after it has loaded.
+        for (let attempt = 0; row && attempt < 20; attempt++) {
+          await page.mouse.click(row[0] + row[2] / 2, row[1] + row[3] / 2);
+          if ((await target.getAttribute('data-hit')) !== null) break;
+          await page.waitForTimeout(100);
+        }
+        const result = !row ? 'not listed' : (await target.getAttribute('data-hit')) === null ? `missed at ${row}` : 'pressed';
+        if (result !== (shown ? 'pressed' : 'not listed')) wrong.push(`${name}${cross ? ' (cross-site)' : ''}: ${result}`);
+      }
+      expect(wrong).toEqual([]);
       await page.close();
     });
   });

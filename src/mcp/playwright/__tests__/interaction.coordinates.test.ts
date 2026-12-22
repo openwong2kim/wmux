@@ -175,7 +175,7 @@ function boxed(box: { x: number; y: number; width: number; height: number }) {
   return {
     boundingBox: async () => box,
     // What the ref table reads: the box, clipped by nothing.
-    evaluate: async () => ({ origin: box, visible: box, framed: false }),
+    evaluate: async () => ({ origin: box, scale: { x: 1, y: 1 }, visible: box, framed: false }),
     dispose: async () => undefined,
   };
 }

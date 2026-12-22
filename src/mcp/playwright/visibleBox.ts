@@ -7,9 +7,13 @@
 import type { ElementHandle, Frame } from 'playwright-core';
 import type { Box } from './pointer-path';
 
-/** An iframe's content box in main-frame viewport CSS px: where it starts, and what shows of it. */
+/**
+ * An iframe's content box in main-frame viewport CSS px: where it starts, what
+ * shows of it, and how large one CSS px of its document is there.
+ */
 interface FrameArea {
   origin: { x: number; y: number };
+  scale: { x: number; y: number };
   visible: Box;
 }
 
@@ -19,6 +23,8 @@ export type FrameClips = Map<Frame, Promise<FrameArea | null>>;
 interface Clipped {
   /** Where the measured box starts, and its visible part, in its own frame. */
   origin: { x: number; y: number };
+  /** Drawn size over layout size, from transforms in its own frame. */
+  scale: { x: number; y: number };
   visible: Box | null;
   framed: boolean;
 }
@@ -50,9 +56,11 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
       top: rect.top + (el.clientTop + pad('top')) * sy,
       right: rect.left + (el.clientLeft + el.clientWidth - pad('right')) * sx,
       bottom: rect.top + (el.clientTop + el.clientHeight - pad('bottom')) * sy,
+      scale: { x: sx, y: sy },
     };
   };
-  const rect = content ? inner(node, true) : node.getBoundingClientRect();
+  const own = inner(node, true);
+  const rect = content ? own : node.getBoundingClientRect();
   let { left, top, right, bottom } = rect;
 
   let position = getComputedStyle(node).position;
@@ -63,39 +71,44 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
   for (let el = up(node); el && el !== document.documentElement; el = up(el)) {
     const style = getComputedStyle(el);
     if (style.display === 'contents') continue;
+    // Paint containment clips like overflow does, whatever overflow says.
+    const paint = /paint|strict|content/.test(style.contain) || style.contentVisibility !== 'visible';
     // A fixed or absolute box is clipped only from its containing block up.
     const holdsFixed =
-      style.transform !== 'none' || style.perspective !== 'none' || style.filter !== 'none' ||
-      /transform|perspective|filter/.test(style.willChange) || /paint|layout|strict|content/.test(style.contain);
+      paint || style.contain.includes('layout') ||
+      [style.transform, style.translate, style.rotate, style.scale, style.perspective, style.filter, style.backdropFilter]
+        .some((value) => value !== 'none') ||
+      /transform|translate|rotate|scale|perspective|filter|contain/.test(style.willChange);
     if (position === 'fixed' && !holdsFixed) continue;
     if (position === 'absolute' && style.position === 'static' && !holdsFixed) continue;
     position = style.position;
     if (style.display === 'inline') continue;
     // The body's overflow belongs to the viewport unless <html> sets its own.
-    if (el === document.body && getComputedStyle(document.documentElement).overflowX === 'visible') continue;
+    const toViewport = el === document.body && getComputedStyle(document.documentElement).overflowX === 'visible';
     const clip = inner(el, false);
-    if (style.overflowX !== 'visible') {
+    if (paint || (style.overflowX !== 'visible' && !toViewport)) {
       left = Math.max(left, clip.left);
       right = Math.min(right, clip.right);
     }
-    if (style.overflowY !== 'visible') {
+    if (paint || (style.overflowY !== 'visible' && !toViewport)) {
       top = Math.max(top, clip.top);
       bottom = Math.min(bottom, clip.bottom);
     }
   }
   return {
     origin: { x: rect.left, y: rect.top },
+    scale: own.scale,
     visible: right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null,
     framed: window !== window.top,
   };
 }
 
 async function measure(handle: ElementHandle, clips: FrameClips, content: boolean): Promise<FrameArea | null> {
-  const { origin, visible, framed } = await handle.evaluate(
+  const { origin, scale, visible, framed } = await handle.evaluate(
     clipToAncestors as (node: Node, content: boolean) => Clipped,
     content,
   );
-  if (!visible || !framed) return visible && { origin, visible };
+  if (!visible || !framed) return visible && { origin, scale, visible };
   const frame = await handle.ownerFrame();
   if (!frame) return null;
   let area = clips.get(frame);
@@ -112,12 +125,22 @@ async function measure(handle: ElementHandle, clips: FrameClips, content: boolea
   }
   const outer = await area;
   // Not boundingBox(): for a cross-site iframe Playwright leaves out the
-  // iframe's border and padding.
-  const shown = outer && intersect(
-    { ...visible, x: visible.x + outer.origin.x, y: visible.y + outer.origin.y },
+  // iframe's border, padding and scale.
+  if (!outer) return null;
+  const shown = intersect(
+    {
+      x: outer.origin.x + visible.x * outer.scale.x,
+      y: outer.origin.y + visible.y * outer.scale.y,
+      width: visible.width * outer.scale.x,
+      height: visible.height * outer.scale.y,
+    },
     outer.visible,
   );
-  return shown && { origin: { x: origin.x + outer.origin.x, y: origin.y + outer.origin.y }, visible: shown };
+  return shown && {
+    origin: { x: outer.origin.x + origin.x * outer.scale.x, y: outer.origin.y + origin.y * outer.scale.y },
+    scale: { x: scale.x * outer.scale.x, y: scale.y * outer.scale.y },
+    visible: shown,
+  };
 }
 
 /**

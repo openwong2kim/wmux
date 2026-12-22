@@ -179,7 +179,7 @@ describe('refBoxCandidates measurement', () => {
     const handle = (ref: number) => {
       created.push(ref);
       return {
-        evaluate: async () => ({ origin: { x: ref, y: ref }, visible: { x: ref, y: ref, width: 10, height: 10 }, framed: false }),
+        evaluate: async () => ({ origin: { x: ref, y: ref }, scale: { x: 1, y: 1 }, visible: { x: ref, y: ref, width: 10, height: 10 }, framed: false }),
         dispose: async () => { disposed.push(ref); },
       };
     };
