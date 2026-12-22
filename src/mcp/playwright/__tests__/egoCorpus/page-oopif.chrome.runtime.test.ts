@@ -45,7 +45,7 @@ for (const mode of MODES) {
   describe(`page-oopif (${mode.name})`, { timeout: CASE_TIMEOUT_MS }, () => {
     it('clicks and fills inside a cross-site iframe below the viewport', async (ctx) => {
       if (h.skipUnless(ctx)) return;
-      const page = await openPage(h, '/');
+      const page = await openPage(h, '/', { viewport: null });
       try {
         await frameReady(page);
         // Out of process, or this is not the scenario it claims to be.

@@ -161,9 +161,15 @@ export function serveCorpus(req: IncomingMessage, res: ServerResponse): void {
   }
 }
 
-/** Open a fresh page on `path` with every Playwright wait capped. */
-export async function openPage(h: Harness, path: string): Promise<Page> {
-  const page = (await h.browser().newPage()) as Page;
+/**
+ * Open a fresh page on `path` with every Playwright wait capped.
+ *
+ * `viewport: null` lets the page follow its window, as every page wmux drives
+ * does. Playwright's default viewport also forces a pixel ratio of 1, which on
+ * a 2x display gives a cross-site iframe a viewport twice its size.
+ */
+export async function openPage(h: Harness, path: string, options?: { viewport: null }): Promise<Page> {
+  const page = (await h.browser().newPage(options)) as Page;
   page.setDefaultTimeout(ACTION_TIMEOUT_MS);
   await page.goto(new URL(path, h.origin()).href, { waitUntil: 'load', timeout: 10_000 });
   return page;

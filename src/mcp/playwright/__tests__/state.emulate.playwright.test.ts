@@ -69,6 +69,7 @@ const setExtraHTTPHeaders = vi.fn(async () => undefined);
 
 function fakePage(): unknown {
   const context = {
+    pages: () => [],
     setOffline: vi.fn(async () => undefined),
     setExtraHTTPHeaders,
     setHTTPCredentials: vi.fn(async () => undefined),

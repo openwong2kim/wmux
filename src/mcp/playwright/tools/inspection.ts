@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
+import { scrollFrameTarget } from '../frameScroll';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { withAutomationLease } from '../automationLease';
@@ -923,6 +924,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
             if (!el) {
               throw new Error(`Could not resolve ref="${ref}" to an element.`);
             }
+            await scrollFrameTarget(el);
             const buffer = (await el.screenshot({ ...FROZEN_CAPTURE })) as Buffer;
             const fitted = await fitScreenshot(
               buffer.toString('base64'),
