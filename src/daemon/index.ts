@@ -11874,7 +11874,8 @@ async function main(): Promise<void> {
     }
     if (!state.alive) automationEngine?.onAgentProcessExit(sessionId);
     // The agent that hit the limit is gone; a relaunch is a new agent.
-    if (!state.alive || state.replacedLive) { usageLimits?.drop(sessionId); signedOutPanes.drop(sessionId); }
+    if (!state.alive || state.replacedLive) usageLimits?.drop(sessionId);
+    if (!state.alive || state.replacedLive) signedOutPanes.drop(sessionId);
     // A lease belongs to the agent that claimed it: an exit or a relaunch ends it.
     leaseService?.agentState(sessionId, state);
     // A question its agent can no longer be waiting on stops holding the pane.
