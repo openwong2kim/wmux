@@ -30,32 +30,45 @@ concurrency:
   # A push to main gets a group per commit (as ci.yml does) and is never
   # cancelled: with one group per branch, almost every main run was cancelled
   # by the next merge, so a macOS-only regression showed up only on PRs (#2095).
+  # The macOS leg has a group of its own on top of this one, see baseline-macos.
   group: baseline-${{ github.event_name == 'pull_request' && github.ref || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Two jobs with one list of steps (`&baseline-steps`), told apart by their env:
+# TEST_COMMAND is what the leg tests, REPORT names its artifacts.
 jobs:
-  baseline:
-    name: Baseline (${{ matrix.os }})
+  # Linux, in three parts that together run what `npm test` runs, each file
+  # once: the parallel lanes in two shards (cut by recorded duration,
+  # scripts/lib/duration-sequencer.mjs) and the serial runtime suite on its
+  # own. On one runner they took 24-30 min against a 30 min limit (test:parallel
+  # 1355 s and test:runtime 364 s on 2026-12-22), and a run whose tests had all
+  # passed was cut off there.
+  baseline-linux:
+    name: Baseline (ubuntu-22.04, ${{ matrix.part }})
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ${{ matrix.os }}
-    # The macos leg takes 26-29 min, the ubuntu leg less; a hung test must
-    # not hold a runner for the 6 h default.
-    timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 45 || 30 }}
+    runs-on: ubuntu-22.04
+    # Each part takes under 15 min; a hung test must not hold a runner for the
+    # 6 h default.
+    timeout-minutes: 30
+    strategy:
+      # Every part reports, so one red part does not hide another's failures.
+      fail-fast: false
+      matrix:
+        include:
+          - part: tests 1/2
+            report: ubuntu-22.04-tests-1
+            command: npm run test:parallel -- --shard=1/2
+          - part: tests 2/2
+            report: ubuntu-22.04-tests-2
+            command: npm run test:parallel -- --shard=2/2
+          - part: runtime
+            report: ubuntu-22.04-runtime
+            command: npm run test:runtime
     env:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
-    strategy:
-      # Per DX/Eng review T1 (per-OS independent publish policy): keep all
-      # matrix legs running so we can see the full cross-platform picture
-      # even if one OS regresses.
-      fail-fast: false
-      # No windows leg: it ran `npm test` serially, the same suites ci.yml
-      # already runs on windows-latest, and was the slowest job on every PR.
-      matrix:
-        os:
-          - macos-15         # Apple Silicon
-          - ubuntu-22.04     # Linux baseline
-
-    steps:
+      TEST_COMMAND: ${{ matrix.command }}
+      REPORT: ${{ matrix.report }}
+    steps: &baseline-steps
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -170,9 +183,9 @@ jobs:
         uses: ./.github/actions/terminal-core
 
       - name: Test (cross-platform)
-        run: npm test
+        run: ${{ env.TEST_COMMAND }}
 
-      # Retried tests from both suites `npm test` runs; see the same two steps
+      # Retried tests from every suite this leg ran; see the same two steps
       # in ci.yml.
       - name: Flaky test report
         id: flaky
@@ -183,7 +196,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-report-baseline-${{ matrix.os }}
+          name: test-report-baseline-${{ env.REPORT }}
           path: test-results/
           if-no-files-found: ignore
 
@@ -194,6 +207,33 @@ jobs:
         if: ${{ !cancelled() && steps.flaky.outputs.retried == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-report-retries-baseline-${{ matrix.os }}
+          name: test-report-retries-baseline-${{ env.REPORT }}
           path: test-results/retries-*.json
           if-no-files-found: ignore
+
+  # macOS (Apple Silicon), on one runner: hosted macOS runners are few, so the
+  # leg is not split. rerun-abandoned-macos.yml matches this name.
+  # No windows leg: it ran `npm test` serially, the same suites ci.yml already
+  # runs on windows-latest, and was the slowest job on every PR.
+  baseline-macos:
+    name: Baseline (macos-15)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # On main at most one leg runs and one waits: GitHub keeps one waiting job
+    # per group and cancels it when a newer one arrives, so the newest commit
+    # has the waiting place, and a running leg is never cancelled. A burst of
+    # merges then costs two legs instead of one per commit. A commit whose leg
+    # lost its place shows it as cancelled; the newer commit's leg covers its
+    # change too. rerun-abandoned-macos.yml does not rerun such a leg. A pull
+    # request's run and one started by hand have a group of their own.
+    concurrency:
+      group: baseline-macos-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
+    runs-on: macos-15
+    # The leg takes 26-36 min; a hung test must not hold a runner for the 6 h
+    # default.
+    timeout-minutes: 45
+    env:
+      WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
+      TEST_COMMAND: npm test
+      REPORT: macos-15
+    steps: *baseline-steps

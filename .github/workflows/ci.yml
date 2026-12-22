@@ -128,10 +128,10 @@ jobs:
   # for packaging). wmux has no other terminal engine: the test lanes start
   # real terminals on it and `npm run package` refuses to run without it.
   #
-  # macOS builds in its own job (same steps): a job that `needs` a matrix waits
-  # for every leg, so the Linux and Windows lanes (validate, integration, the
-  # Windows first-run e2e) would otherwise wait for a macOS runner too, and
-  # their required checks would not exist until one was found.
+  # No macOS leg: a job that `needs` a matrix waits for every leg, so the Linux
+  # and Windows lanes (validate, integration, the Windows first-run e2e) would
+  # wait for a macOS runner too, and their required checks would not exist until
+  # one was found. The one macOS job here, first-run-e2e-macos, builds its own.
   native-core:
     name: native core (${{ matrix.os }})
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -141,7 +141,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    steps: &native-core-steps
+    steps:
       # Same pins and toolchain as validate; see the comments there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -179,13 +179,6 @@ jobs:
             dist/wmux-native/
           retention-days: 3
           if-no-files-found: error
-
-  native-core-macos:
-    name: native core (macos-15)
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps: *native-core-steps
 
   validate:
     name: validate (${{ matrix.shard }}/2)
@@ -479,13 +472,6 @@ jobs:
           - os: windows-latest
             app: out/wmux-win32-x64/wmux.exe
     steps: &first-run-steps
-      # Only the macOS job sets MACOS_CORE (see first-run-e2e-macos).
-      - name: Require the macOS terminal core
-        if: env.MACOS_CORE != '' && env.MACOS_CORE != 'success'
-        run: |
-          echo "::error::native core (macos-15) did not succeed (result: $MACOS_CORE), so the macOS first-run e2e cannot run."
-          exit 1
-
       # Same pins and toolchain as validate; see the comments there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -514,8 +500,14 @@ jobs:
         if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
-      # dist/wmux-native, which `npm run package` ships and requires.
+      # dist/wmux-native, which `npm run package` ships and requires. On macOS
+      # it is built here (see first-run-e2e-macos), elsewhere by native-core.
+      - name: Build the terminal core
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/terminal-core
+
       - name: Download the terminal core
+        if: runner.os != 'macOS'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: terminal-core-${{ runner.os }}
@@ -550,15 +542,15 @@ jobs:
 
   first-run-e2e-macos:
     name: first-run e2e (${{ matrix.os }})
-    # Runs when native-core-macos failed or was cancelled too (GitHub cancels a
-    # job no hosted runner picked up), and then fails at its first step, on a
-    # Linux runner so a missing core does not wait for a macOS runner to fail:
-    # a skipped job reads as passed in a required check.
-    needs: native-core-macos
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    runs-on: ${{ needs.native-core-macos.result == 'success' && 'macos-15' || 'ubuntu-latest' }}
-    env:
-      MACOS_CORE: ${{ needs.native-core-macos.result }}
+    # Builds the terminal core itself instead of needing a job for it: hosted
+    # macOS runners are few, and each macOS job waits for one of its own (on
+    # 2026-12-22 a run waited 20 min for the 1.3 min core job, then 73 min more
+    # for this one). Not passed when the core does not build (a failed step) nor
+    # when no runner picks the job up (GitHub cancels it; a required check
+    # passes only as success, neutral or skipped).
+    # rerun-abandoned-macos.yml reruns the latter and matches this name.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-15
     # `npm ci` and `npm run package` run installed code: give it a read-only
     # token, and keep the token out of the checkout.
     permissions:
