@@ -334,8 +334,9 @@ function openRequestCard(writer: RoomWriter, workspaceId: unknown, cardId: unkno
 /** Close a request card and wake the bot that asked, with the owner's
  *  words (a name and a service, never a value). `done`: the fact card's
  *  title, or the whole system card. False when the card did not close:
- *  nothing is posted and nobody is woken. */
-function settleRequest(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, card: RoomCard, done: string | Pick<RoomCardInput, 'title' | 'body' | 'notice'>, wakeText: string): boolean {
+ *  nothing is posted and nobody is woken. `overCap`: the wake is queued like
+ *  an owner's message, past a full queue. */
+function settleRequest(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, card: RoomCard, done: string | Pick<RoomCardInput, 'title' | 'body' | 'notice'>, wakeText: string, overCap?: true): boolean {
   if (!writer.setState(card.workspaceId, card.id, 'resolved')) return false;
   writer.append({
     workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact',
@@ -348,6 +349,7 @@ function settleRequest(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, car
       workspaceId: card.actor.workspaceId,
       reason: { kind: 'human', text: wakeText, source: 'desktop', clientMessageId: `settle:${card.id}` },
       priority: 0,
+      ...(overCap ? { overCap } : {}),
       ...(card.threadId !== GENERAL_THREAD ? { threadId: card.threadId } : {}),
     });
   } catch (err) {
@@ -412,10 +414,11 @@ export function ownerDeclineSecret(raw: unknown, deps: OwnerSecretDeps): { ok: t
     card,
     {
       title: `Key not available: ${name}`,
-      body: 'The owner does not have this key. The bot goes on without it and does not ask for it again unless the owner brings it up.',
+      body: 'The owner does not have this key. The bot is to go on without it, and not ask again unless the owner brings it up.',
       notice: { code: 'secret.declined', args: { name } },
     },
     `The owner does not have the key ${name} you asked for. Do not ask for it again unless the owner brings it up. Go on without it, or say what cannot be done without it.`,
+    true,
   );
   if (!closed) return { ok: false, code: 'not_saved', message: 'The request could not be closed. Try again.' };
   const others = writer.ownerCards(card.workspaceId, (c) => c.kind === 'secret_request' && c.state === 'open'
@@ -516,14 +519,16 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
         const connections = lib.filter((c) => c.secrets.some((s) => s.secret === e.name)).map((c) => c.name);
         return { ...e, usable: store.has(e.name), ...(connections.length > 0 ? { connections } : {}) };
       }),
-      connectionKeys: [...new Set([
-        ...lib.flatMap((c) => c.secrets.map((s) => s.secret)),
-        ...store.list().filter((e) => store.isConnectorKey(e.name)).map((e) => e.name),
-      ])],
       ...(refusalNow ? { cannotStore: { code: refusalNow.code, message: refusalNow.message } } : {}),
     };
   }));
   ipcMain.handle(BOT_SECRET_IPC.set, guard((req) => ownerSetSecret(req, deps)));
+  ipcMain.handle(BOT_SECRET_IPC.state, guard((req) => {
+    const store = deps.store();
+    const name = params(req).name;
+    if (!store || typeof name !== 'string') return { ok: false as const, code: 'invalid', message: 'name is required' };
+    return { ok: true as const, stored: store.has(name), connection: (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(name) };
+  }));
   ipcMain.handle(BOT_SECRET_IPC.decline, guard((req) => ownerDeclineSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.delete, guard((req) => ownerDeleteSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.login, guard((req) => ownerLogin(req, deps, checks)));

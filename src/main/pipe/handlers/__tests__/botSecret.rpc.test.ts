@@ -225,6 +225,13 @@ describe('the owner stores a value', () => {
     expect(store.list()).toEqual([]);
     expect(await ipcHandlers.get(BOT_SECRET_IPC.set)!({ sender: wc, senderFrame: mainFrame }, { name: 'NPM_TOKEN', value: 'abcdefgh12345678' })).toMatchObject({ ok: true });
     expect(await ipcHandlers.get(BOT_SECRET_IPC.list)!({ sender: wc, senderFrame: mainFrame }, {})).toMatchObject({ ok: true, secrets: [{ name: 'NPM_TOKEN' }] });
+    // A card's own read answers for one name and never asks the keychain.
+    const keychain = vi.spyOn(store, 'storeRefusal');
+    const state = (name: unknown) => ipcHandlers.get(BOT_SECRET_IPC.state)!({ sender: wc, senderFrame: mainFrame }, { name });
+    expect(await state('NPM_TOKEN')).toEqual({ ok: true, stored: true, connection: false });
+    expect(await state('GH_TOKEN')).toEqual({ ok: true, stored: false, connection: false });
+    expect(await state(7)).toMatchObject({ ok: false });
+    expect(keychain).not.toHaveBeenCalled();
     off();
     expect(ipcHandlers.size).toBe(0);
   });
@@ -343,7 +350,7 @@ describe('the owner deletes a key a bot used', () => {
       expect(keys).toEqual([{ name: 'NPM_TOKEN' }]);
       const item = { id: 'w-1', botId: id, workspaceId: 'ws-1', reason: { kind: 'human' }, priority: 1, attempts: 1 } as never;
       expect(buildWakePrompt({ item, profile: profile(id), deletedKeys: keys }))
-        .toContain('The owner deleted the key NPM_TOKEN; ask with secret_request if you still need it.');
+        .toContain('The owner deleted the key NPM_TOKEN; ask with secret_request if you still need it, unless the owner said they do not have it.');
     }
     expect(wakeDeletedKeys({ secrets: () => store } as never, profile('bot-00000000'))).toEqual([]);
 

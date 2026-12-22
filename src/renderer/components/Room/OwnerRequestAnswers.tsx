@@ -68,8 +68,8 @@ function useAskedKey(card: RoomCard, port: BotSecretPort): { stored: boolean | n
     if (!name || !port.available) return undefined;
     let live = true;
     const read = () => {
-      port.list().then((r) => {
-        if (live && r.ok) setKey({ stored: r.secrets.some((s) => s.name === name && s.usable), connection: !!r.connectionKeys?.includes(name) });
+      port.state(name).then((r) => {
+        if (live && r.ok) setKey({ stored: r.stored, connection: r.connection });
       }, () => undefined);
     };
     read();

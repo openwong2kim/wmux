@@ -3192,7 +3192,7 @@ export const en = {
   'room.notice.secret.deleted': "Key deleted: {name}",
   'room.notice.secret.deleted.body': "The owner deleted it from the keys in Settings. Workers already running keep it until they stop, and the bot's next wake is told it is gone.",
   'room.notice.secret.declined': "Key not available: {name}",
-  'room.notice.secret.declined.body': "The owner does not have this key. The bot goes on without it and does not ask for it again unless the owner brings it up.",
+  'room.notice.secret.declined.body': "The owner does not have this key. The bot is to go on without it, and not ask again unless the owner brings it up.",
   'room.notice.bot.error': "{bot} hit an error",
   'room.notice.bot.signedOut': "{bot} is signed out of Claude",
   'room.signIn': "Sign in",

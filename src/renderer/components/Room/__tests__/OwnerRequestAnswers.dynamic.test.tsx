@@ -60,6 +60,7 @@ const secretPort: BotSecretPort = {
     replies.push(r);
     return r;
   },
+  state: async (name) => ({ ok: true, stored: name === 'NPM_TOKEN', connection: false }),
   decline: async (req) => { declined.push(req); return declineAnswer; },
   delete: async () => ({ ok: true }),
   login: async () => ({ ok: true as const, service: 'github' as const, signedIn: false }),
@@ -125,7 +126,7 @@ describe('OwnerRequestAnswers', () => {
   });
 
   it('a connection\'s key is entered in its connection: no Enter key, the card says where', async () => {
-    setBotSecretPort({ ...secretPort, list: async () => ({ ok: true, secrets: [], connectionKeys: ['NPM_TOKEN'] }) });
+    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: false, connection: true }) });
     act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
     await flush();
     expect(container.querySelector('[data-testid="secret-request-connection"]')).not.toBeNull();

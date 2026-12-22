@@ -1867,6 +1867,7 @@ const electronAPI = {
       list: () => ipcRenderer.invoke(BOT_SECRET_IPC.list) as Promise<import('../renderer/components/Room/botSecrets').SecretListResult>,
       set: (req: { name: string; value: string; workspaceId?: string; cardId?: string }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.set, req) as Promise<import('../renderer/components/Room/botSecrets').SecretSetResult>,
+      state: (name: string) => ipcRenderer.invoke(BOT_SECRET_IPC.state, { name }) as Promise<import('../renderer/components/Room/botSecrets').SecretStateResult>,
       decline: (req: { workspaceId: string; cardId: string }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.decline, req) as Promise<import('../renderer/components/Room/botSecrets').SecretDeclineResult>,
       delete: (name: string) => ipcRenderer.invoke(BOT_SECRET_IPC.delete, { name }) as Promise<{ ok: boolean }>,

@@ -1062,8 +1062,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   hides the body while it is open). A key request takes Enter key (the
   primary) and, while no such key is stored, **I don't have this key**
   (secondary, also in the dialog): it acts at once, closes the bot's open
-  requests for that key, and one notice in the chat says the bot goes on
-  without it. A connection's key has no Enter key; one muted-sub line says to
+  requests for that key, and one notice in the chat says the bot is to
+  go on without it. A connection's key has no Enter key; one muted-sub line says to
   enter it in Settings › Bots › Connections. The dialog says what the key is
   and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
