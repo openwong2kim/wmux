@@ -161,7 +161,7 @@ describe('a skill the owner asked for in a tainted conversation', () => {
     expect(await r.teach({ references })).toMatchObject({ ok: true, duplicate: true, approvalId: res.approvalId });
     expect(await r.teach({ content: skillMd('1.0.0', 'Other.\n') })).toMatchObject({ ok: false, code: 'too_many' });
     expect(r.approvalCards()).toHaveLength(1);
-    expect((await r.svc.decide({ requestId: res.approvalId as string, decision: 'approve' })).ok).toBe(true);
+    expect((await r.svc.decide({ requestId: res.approvalId as string, decision: 'approve' }, 'desktop')).ok).toBe(true);
     expect(r.skills.read(A, 'report')).toMatchObject({ ok: true, content: SKILL });
     // An update is not proposed from here, even on the owner's words.
     r.ownerSays('and update it');
