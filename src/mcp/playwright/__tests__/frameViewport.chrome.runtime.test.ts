@@ -1,7 +1,7 @@
 // A target in a cross-site iframe, through the real tool handlers, on a 2x
 // display (forced, so a 1x CI runner tests the same thing).
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Page } from 'playwright-core';
+import type { Browser as BrowserFull, Page } from 'playwright-core';
 import { describe, expect, it, vi } from 'vitest';
 import { MODES, harnessFor } from '../../../test-utils/realBrowserHarness';
 
@@ -112,6 +112,50 @@ for (const mode of MODES) {
       await call('browser_click', { imageX: (box.x + box.width / 2) * 2, imageY: (box.y + box.height / 2) * 2 });
       expect(await button.getAttribute('data-clicks')).toBe('2');
       await page.close();
+    });
+
+    it('keeps the size browser_resize gave through a device reset', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      // Its own context, so that a second tab can share it like in wmux's Chrome.
+      const browser = h.browser() as unknown as BrowserFull;
+      const context = await browser.newContext({ viewport: null });
+      const page = await context.newPage();
+      await page.goto(h.origin());
+      current.page = page;
+      const size = () => page.evaluate(() => `${innerWidth}x${innerHeight}`);
+      await call('browser_resize', { width: 1_100, height: 700 });
+      // A reset with no preset before it.
+      await call('browser_emulate', { device: null });
+      expect(await size()).toBe('1100x700');
+      await page.reload();
+      expect(await size()).toBe('1100x700');
+      // A preset reaches every tab of the context, and so does its reset.
+      const other = await context.newPage();
+      await other.goto(h.origin());
+      current.page = other;
+      await call('browser_emulate', { device: 'Desktop Chrome' });
+      expect(await size()).toBe('1280x720');
+      await call('browser_emulate', { device: null });
+      await other.close();
+      current.page = page;
+      expect(await size()).toBe('1100x700');
+      await page.reload();
+      expect(await size()).toBe('1100x700');
+      // A resize while a preset is on.
+      await call('browser_emulate', { device: 'Desktop Chrome' });
+      await call('browser_resize', { width: 800, height: 500 });
+      expect(await size()).toBe('800x500');
+      const reset = await call('browser_emulate', { device: null });
+      expect(reset.content[0].text).toContain('viewport 1100x700 restored');
+      expect(await size()).toBe('1100x700');
+      expect(page.viewportSize()).toEqual({ width: 1_100, height: 700 });
+      await call('browser_resize', { width: 900, height: 600 });
+      expect(await size()).toBe('900x600');
+      // A size that was replaced must not come back with the next document.
+      await page.reload();
+      await page.waitForTimeout(300);
+      expect(await size()).toBe('900x600');
+      await context.close();
     });
   });
 }

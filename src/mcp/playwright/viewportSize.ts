@@ -3,8 +3,11 @@ import type { CDPSession, Page } from 'playwright-core';
 type Size = { width: number; height: number };
 type LooseSession = { send(method: string, params?: unknown): Promise<unknown> };
 
-/** browser_resize's size per page. The session is kept: the override ends with it. */
-const resized = new WeakMap<Page, { session: CDPSession; size: Size }>();
+/**
+ * browser_resize's size per page, and the session that holds it: the override
+ * ends with its session. No session while something else sets the size.
+ */
+const resized = new WeakMap<Page, { size: Size; session: CDPSession | null }>();
 
 async function send(session: CDPSession, size: Size): Promise<void> {
   await (session as unknown as LooseSession).send('Emulation.setDeviceMetricsOverride', {
@@ -27,16 +30,15 @@ async function send(session: CDPSession, size: Size): Promise<void> {
  * beside this one: it puts its factor back for every element screenshot.
  */
 export async function resizeWindowPage(page: Page, size: Size): Promise<void> {
-  const held = resized.get(page);
+  const held = resized.get(page)?.session;
   if (held) {
     try {
-      await send(held.session, size);
-      held.size = size;
+      await send(held, size);
+      resized.set(page, { size, session: held });
       return;
     } catch {
       // The session is gone (detached, or the page re-attached): open another.
-      resized.delete(page);
-      await held.session.detach().catch(() => undefined);
+      await releaseResizedPage(page);
     }
   }
   const session = await page.context().newCDPSession(page);
@@ -46,12 +48,29 @@ export async function resizeWindowPage(page: Page, size: Size): Promise<void> {
     await session.detach().catch(() => undefined);
     throw error;
   }
-  resized.set(page, { session, size });
+  resized.set(page, { size, session });
 }
 
-/** After a device preset is cleared: put back the size it replaced, if any. */
+/**
+ * Stop holding the size, but remember it. For whoever sets the size next, a
+ * device preset or Playwright: Chrome applies every session's override again
+ * to a new document, so a held one would come back with the next reload.
+ */
+export async function releaseResizedPage(page: Page): Promise<void> {
+  const entry = resized.get(page);
+  if (!entry?.session) return;
+  resized.set(page, { size: entry.size, session: null });
+  await entry.session.detach().catch(() => undefined);
+}
+
+/** The size browser_resize last gave this page through `resizeWindowPage`, if any. */
+export function resizedSize(page: Page): Size | undefined {
+  return resized.get(page)?.size;
+}
+
+/** Put that size back after something else replaced it. */
 export async function restoreResizedPage(page: Page): Promise<Size | null> {
-  const size = resized.get(page)?.size;
+  const size = resizedSize(page);
   if (!size) return null;
   await resizeWindowPage(page, size);
   return size;
