@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
+import { resizeWindowPage, restoreResizedPage } from '../viewportSize';
 import { z } from 'zod';
 import { loadPlaywright } from '../lazyPlaywright';
 import { PlaywrightEngine } from '../PlaywrightEngine';
@@ -748,7 +749,7 @@ export function registerStateTools(server: McpServer, deps: BrowserToolDeps): vo
               });
               applied.push(timezone ? `timezone=${timezone}` : 'timezone=reset');
             } finally {
-              await client.detach().catch(() => {});
+              await client.detach().catch(() => undefined);
             }
           }
 
@@ -761,7 +762,7 @@ export function registerStateTools(server: McpServer, deps: BrowserToolDeps): vo
               });
               applied.push(locale ? `locale=${locale}` : 'locale=reset');
             } finally {
-              await client.detach().catch(() => {});
+              await client.detach().catch(() => undefined);
             }
           }
 
@@ -882,7 +883,8 @@ export function registerStateTools(server: McpServer, deps: BrowserToolDeps): vo
                 // Window-sized page: the preset only ever lived in the metrics
                 // override, and clearUserAgentEmulation above has already
                 // dropped it. Setting any viewport now would pin the page again.
-                summary = 'window size restored';
+                const size = await restoreResizedPage(page);
+                summary = size ? `viewport ${size.width}x${size.height} restored` : 'window size restored';
               } else {
                 const current = page.viewportSize();
                 const target = remembered ?? current ?? DEFAULT_RESET_VIEWPORT;
@@ -994,7 +996,13 @@ export function registerStateTools(server: McpServer, deps: BrowserToolDeps): vo
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
 
         if (page) {
-          await page.setViewportSize({ width, height });
+          // A page with a Playwright viewport or a device preset keeps that lane:
+          // its pixel ratio was chosen, not the display's.
+          if (page.viewportSize() || hasUserAgentEmulation(page.context())) {
+            await page.setViewportSize({ width, height });
+          } else {
+            await resizeWindowPage(page, { width, height });
+          }
         } else {
           // Packaged RPC fallback (#111): CDP Emulation.setDeviceMetricsOverride.
           await sendScopedBrowserRpc('browser.resize', scope, {

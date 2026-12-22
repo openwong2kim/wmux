@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { leasedMutation } from '../automationLease';
+import { scrollFrameTarget } from '../frameScroll';
 import {
   browserScopeKey,
   frameRefFallbackMessage,
@@ -595,6 +596,7 @@ interface ApproachTarget {
   click(options?: { position?: { x: number; y: number }; trial?: boolean }): Promise<void>;
   dblclick(options?: { position?: { x: number; y: number } }): Promise<void>;
   scrollIntoViewIfNeeded?(): Promise<void>;
+  evaluate?(fn: (node: Element) => void): Promise<unknown>;
 }
 
 interface ApproachPage {
@@ -647,6 +649,7 @@ export async function clickWithApproach(
   // element was, so the approach would walk to a point outside the viewport and
   // leave the tracker pointing there.
   if (el.scrollIntoViewIfNeeded) {
+    await scrollFrameTarget(el);
     await el.scrollIntoViewIfNeeded().catch(() => undefined);
   }
 
@@ -2232,7 +2235,10 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
-          await effect.dispatch(() => el.scrollIntoViewIfNeeded());
+          await effect.dispatch(async () => {
+            await scrollFrameTarget(el);
+            await el.scrollIntoViewIfNeeded();
+          });
         } else {
           const safeRef = sanitizeRef(ref, scope);
           const val = await effect.dispatch(() => rpcEval(`(() => {

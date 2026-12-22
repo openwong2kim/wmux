@@ -48,7 +48,7 @@ interface CdpSession {
   send: (method: string, params?: unknown) => Promise<unknown>;
 }
 
-export type Browser = { newPage: () => Promise<unknown>; close: () => Promise<void> };
+export type Browser = { newPage: (options?: { viewport?: null }) => Promise<unknown>; close: () => Promise<void> };
 type BrowserWithCdp = { newBrowserCDPSession: () => Promise<CdpSession> };
 
 /**
@@ -100,6 +100,8 @@ export interface HarnessOptions {
   suiteName: string;
   /** Serves every fixture request, on both origins below. */
   serve: (req: IncomingMessage, res: ServerResponse) => void;
+  /** Extra Chrome flags. */
+  args?: string[];
 }
 
 export interface Harness {
@@ -167,6 +169,7 @@ export function harnessFor(mode: Mode, options: HarnessOptions): Harness {
       channel: 'chrome',
       headless: mode.headless,
       timeout: bound,
+      ...(options.args && { args: options.args }),
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
