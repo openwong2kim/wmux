@@ -1484,8 +1484,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   one line and offers Log in to Claude (and Check again); Start waits until
   it can. With Bots set to a Claude API key (Settings › Bots) no sign-in is
   asked for: a usable saved key is enough, and without one the line says so
-  and offers Use an API key and Open settings (Settings › Bots). Use an API
-  key, also beside Log in to Claude, opens a password field in the panel: the
+  over the key field, with Open settings (Settings › Bots) second. Beside Log
+  in to Claude, Use an API key opens the same password field in the panel: the
   key is saved, checked, then bots switch to it; one line says the usage is
   billed to it and that workers still use this computer's Claude Code
   sign-in, so with that signed out Log in to Claude stays as a link. A saved
@@ -3223,7 +3223,6 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-21 | Orchestrator decision (roadmap #1904, "the attention inbox as the first screen"): Settings › Notifications gains "Open the Inbox on launch", off by default. When on, the main window opens the Inbox once at launch, on Catch up when there are new turns, else on the Inbox list; the check does not move the seen marker, and it never reopens on its own. Catch up's Show all label now starts on the words' left edge. Amends Components › Inbox | A person who wants the Inbox as the first screen had to press Ctrl+I every launch. Opt-in keeps the default launch unchanged; opening once and never again respects a closed panel |
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 | 2026-12-23 | Owner-approved plan: the Bots first run follows how bots sign in. With Bots set to a Claude API key, a usable saved key is enough and no Claude sign-in is asked for; with no usable key the panel says so in one line and offers Open settings (Settings › Bots), and Start waits. Subscription mode is unchanged. Amends Bots › First run | A person who had saved an API key was still told to log in to Claude and could not start a bot that would have run |
-| 2026-12-23 | Owner-approved plan: the Bots first run is finished in place. The panel takes a Claude API key in a password field (saved, checked, then used; a saved key can be switched to) and holds the first-run wizard's install card when Claude Code is missing; the notice over the install or sign-in tab leads back to Bots and the typed name is kept. Amends Bots › First run | Each missing piece sent a new user to another page or a website, with no way back to the bot they were naming |
 
 ### Desktop conversation view
 

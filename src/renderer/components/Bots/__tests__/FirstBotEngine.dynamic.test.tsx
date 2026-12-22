@@ -134,6 +134,17 @@ describe('FirstBotEngine', () => {
     expect(q('[data-bots-engine-login]')).not.toBeNull();
   });
 
+  it('no readable key: the field is there at once, with Open settings second and no sign-in', async () => {
+    await render(ports({ had: true }), { readiness: { ready: false, reason: 'claude-key-missing' } });
+    expect(q('[data-bots-key-input]')).not.toBeNull();
+    expect(q('[data-bots-key-save]')?.className).toContain('ui-btn-primary');
+    expect(q('[data-bots-engine-settings]')?.className).not.toContain('ui-btn-primary');
+    expect(q('[data-bots-engine-key]')).toBeNull();
+    expect(q('[data-bots-engine-login]')).toBeNull();
+    // The saved one is the one that cannot be read.
+    expect(q('[data-bots-key-saved]')).toBeNull();
+  });
+
   it('no encrypted storage: the field is off and says why; a saved key is offered by its last characters', async () => {
     const p = ports({ auth: { status: vi.fn(async () => ({ set: false, cannotStore: { code: 'basic_text', message: 'm' } })) } });
     await render(p);

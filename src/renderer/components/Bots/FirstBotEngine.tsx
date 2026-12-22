@@ -151,16 +151,49 @@ export function FirstBotEngine({ t, text, readiness, checking, recheck, onLogin,
   const saved = !needsKey && status?.set === true && !cannotStore;
   const installing = runs.claude?.kind === 'install' && runs.claude.phase === 'running';
 
+  // With no readable key the field is the first way on, so it is there at once.
+  const keyForm = canKey && (open || needsKey) && (
+    <form data-bots-key-form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (draft.trim() && !busy && !cannotStore) void useKey(draft); }}>
+      <div className="flex items-center gap-2">
+        <Input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus={open}
+          data-bots-key-input
+          aria-label={t('settings.factory.claudeAuth.key')}
+          placeholder={t('settings.factory.claudeAuth.keyPlaceholder')}
+          value={draft}
+          disabled={busy || !!cannotStore}
+          onChange={(e) => setDraft(e.target.value)}
+          className="min-w-0 flex-1 text-[13px]"
+        />
+        <Button type="submit" size="sm" variant="primary" data-bots-key-save disabled={busy || !draft.trim() || !!cannotStore}>
+          {t(busy ? 'botsPage.onboarding.keyChecking' : 'botsPage.onboarding.keySubmit')}
+        </Button>
+      </div>
+      {saved && (
+        <Button size="sm" variant="secondary" className="self-start" data-bots-key-saved disabled={busy} onClick={() => void useKey(null)}>
+          {t('botsPage.onboarding.keySaved', { last4: status?.last4 ?? '····' })}
+        </Button>
+      )}
+      {cannotStore && <p data-bots-key-cannot className="text-[11px] leading-snug text-[var(--text-sub)]">{cannotStore}</p>}
+      <p className="text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.onboarding.keyBilling')}</p>
+    </form>
+  );
+
   return (
     <>
       {text && (
         <div data-bots-engine={reason} role="status" className="flex flex-col gap-2 rounded-[10px] bg-[var(--selection-subtle)] px-3 py-2">
           <p className="text-[12px] leading-snug text-[var(--text-sub)]">{text}</p>
           {canInstall && (!found || installing) && (
-            <div className="ui-group">
+            // On the sentence's left edge: no inset, and no circle for a lone row.
+            <div className="[&_.ui-row]:px-0 [&_.ui-row[data-status=todo]_.ui-row-icon]:hidden">
               <AgentCard agent="claude" status={claude} loaded={statuses !== null} run={runs.claude} primary onShowPane={() => pushAwayToast(t('botsPage.onboarding.installOpened'), t)} />
             </div>
           )}
+          {needsKey && keyForm}
           <div className="flex flex-wrap items-center gap-2">
             {missing && !canInstall && (
               <Button size="sm" variant="primary" data-bots-engine-install onClick={openClaudeInstallPage}>{t('botsPage.onboarding.install')}</Button>
@@ -168,43 +201,15 @@ export function FirstBotEngine({ t, text, readiness, checking, recheck, onLogin,
             {reason === 'claude-not-logged-in' && onLogin && (
               <Button size="sm" variant={open ? 'secondary' : 'primary'} data-bots-engine-login onClick={onLogin}>{t('botsPage.onboarding.login')}</Button>
             )}
-            {canKey && !open && (
-              <Button size="sm" variant={needsKey ? 'primary' : 'secondary'} data-bots-engine-key onClick={() => setOpen(true)}>{t('botsPage.onboarding.useKey')}</Button>
+            {canKey && !needsKey && !open && (
+              <Button size="sm" variant="secondary" data-bots-engine-key onClick={() => setOpen(true)}>{t('botsPage.onboarding.useKey')}</Button>
             )}
             {needsKey && (
               <Button size="sm" variant={canKey ? 'secondary' : 'primary'} data-bots-engine-settings onClick={openFactorySettings}>{t('botsPage.openSettings')}</Button>
             )}
-            <Button size="sm" variant="ghost" data-bots-engine-recheck disabled={checking} onClick={() => { recheck(); if (canInstall) void refreshAgentStatus({ fresh: true }); }}>{t('botsPage.onboarding.checkAgain')}</Button>
+            <Button size="sm" variant="ghost" data-bots-engine-recheck className={canInstall ? '-ml-2.5' : undefined} disabled={checking} onClick={() => { recheck(); if (canInstall) void refreshAgentStatus({ fresh: true }); }}>{t('botsPage.onboarding.checkAgain')}</Button>
           </div>
-          {canKey && open && (
-            <form data-bots-key-form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (draft.trim() && !busy && !cannotStore) void useKey(draft); }}>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  autoFocus
-                  data-bots-key-input
-                  aria-label={t('settings.factory.claudeAuth.key')}
-                  placeholder={t('settings.factory.claudeAuth.keyPlaceholder')}
-                  value={draft}
-                  disabled={busy || !!cannotStore}
-                  onChange={(e) => setDraft(e.target.value)}
-                  className="min-w-0 flex-1 text-[13px]"
-                />
-                <Button type="submit" size="sm" variant="primary" data-bots-key-save disabled={busy || !draft.trim() || !!cannotStore}>
-                  {t(busy ? 'botsPage.onboarding.keyChecking' : 'botsPage.onboarding.keySubmit')}
-                </Button>
-              </div>
-              {saved && (
-                <Button size="sm" variant="secondary" className="self-start" data-bots-key-saved disabled={busy} onClick={() => void useKey(null)}>
-                  {t('botsPage.onboarding.keySaved', { last4: status?.last4 ?? '····' })}
-                </Button>
-              )}
-              {cannotStore && <p data-bots-key-cannot className="text-[11px] leading-snug text-[var(--text-sub)]">{cannotStore}</p>}
-              <p className="text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.onboarding.keyBilling')}</p>
-            </form>
-          )}
+          {!needsKey && keyForm}
         </div>
       )}
       {!text && readiness?.claudeSignedOut && workersHere && (
