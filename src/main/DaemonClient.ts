@@ -1,6 +1,6 @@
 import net from 'node:net';
 import fs from 'node:fs';
-import type { AuthAccount, ContinueAfterSignIn } from '../shared/agentAuthLost';
+import { parseSignedOutAccounts, type AuthAccount, type ContinueAfterSignIn, type SignedOutAccount } from '../shared/agentAuthLost';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
@@ -1500,6 +1500,23 @@ export class DaemonClient extends EventEmitter {
   /** Whether panes stopped by an expired sign-in are continued, and which never are. False: not applied, send it again. */
   async setContinueAfterSignIn(state: ContinueAfterSignIn): Promise<boolean> {
     return this.agentAuthTaken('daemon.agentAuth.setContinue', { ...state });
+  }
+
+  /** The accounts the daemon still knows as signed out, with their panes. Empty
+   *  from a daemon that predates the list, or when it could not be read (not
+   *  connected, or three failed tries): nothing is restored then. */
+  async listSignedOutAccounts(): Promise<SignedOutAccount[]> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.isConnected) return [];
+      try {
+        const response = await this.rpc('daemon.agentAuth.list', {}) as { accounts?: unknown };
+        return parseSignedOutAccounts(response.accounts);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Unknown method')) return [];
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, 250 * (attempt + 1)).unref?.(); });
+    }
+    return [];
   }
 
   /** Edit one pane's usage-limit hold (auto-resume, dismiss, resume now, reset fill). */

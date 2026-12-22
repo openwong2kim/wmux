@@ -6,9 +6,13 @@ vi.mock('../../notification/dispatchNotification', () => ({ dispatchNotification
 import { EventEmitter } from 'node:events';
 import { AuthLostBoard, answerLoginState, loginProbeEnv, noteWslHomeAuth, registerAgentAuthHandlers } from '../agentAuthLost';
 import { ipcMain } from 'electron';
+import { dispatchNotification } from '../../notification/dispatchNotification';
 import { IPC } from '../../../shared/constants';
 import type { DaemonClient } from '../../DaemonClient';
-import { authLostKey, parseAgentAuthLost, type AgentAuthLost } from '../../../shared/agentAuthLost';
+import { authLostKey, parseAgentAuthLost, type AgentAuthLost, type SignedOutAccount } from '../../../shared/agentAuthLost';
+
+/** What every client answers here unless a test says otherwise: nobody signed out from before. */
+const listSignedOutAccounts = async (): Promise<SignedOutAccount[]> => [];
 
 const lost = (over: Partial<AgentAuthLost> = {}): AgentAuthLost => ({ agent: 'claude', configDir: null, origin: 'turn', at: 1, ...over });
 
@@ -110,13 +114,13 @@ describe('registerAgentAuthHandlers across a daemon reconnect', () => {
   it('keeps a loss seen before the reconnect and hands it to the renderer again', () => {
     const send = vi.fn();
     const win = { isDestroyed: () => false, webContents: { send } } as unknown as import('electron').BrowserWindow;
-    const first = new EventEmitter();
+    const first = Object.assign(new EventEmitter(), { listSignedOutAccounts });
     const cleanup = registerAgentAuthHandlers(first as unknown as DaemonClient, () => win);
     first.emit('agent:authLost', { sessionId: 'pty-1', lost: lost() });
     cleanup();
     send.mockClear();
     // registerAllHandlers runs again with the reconnected client.
-    const second = new EventEmitter();
+    const second = Object.assign(new EventEmitter(), { listSignedOutAccounts });
     const cleanupAgain = registerAgentAuthHandlers(second as unknown as DaemonClient, () => win);
     expect(send).toHaveBeenCalledWith('agentAuth:lostChanged', [expect.objectContaining({ key: authLostKey('claude', null), ptyIds: ['pty-1'] })]);
     // The account works again on the new connection: the same entry goes.
@@ -126,12 +130,73 @@ describe('registerAgentAuthHandlers across a daemon reconnect', () => {
   });
 });
 
+describe('the panes still signed out when the app starts', () => {
+  const work: SignedOutAccount = { agent: 'claude', configDir: '/acc/work', sessionIds: ['pty-1', 'pty-2'] };
+  const other: SignedOutAccount = { agent: 'codex', configDir: null, sessionIds: ['pty-3'] };
+  /** The app on a fresh board, its question to the daemon out until `answer`. */
+  const start = () => {
+    vi.mocked(dispatchNotification).mockClear();
+    const send = vi.fn();
+    const win = { isDestroyed: () => false, webContents: { send } } as unknown as import('electron').BrowserWindow;
+    let answer: (accounts: SignedOutAccount[]) => void = () => undefined;
+    const listSignedOutAccounts = vi.fn(() => new Promise<SignedOutAccount[]>((resolve) => { answer = resolve; }));
+    const client = Object.assign(new EventEmitter(), { listSignedOutAccounts });
+    const board = new AuthLostBoard();
+    const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => win, { board });
+    send.mockClear();
+    return {
+      client, board, send, cleanup, listSignedOutAccounts,
+      answer: async (accounts: SignedOutAccount[]) => { answer(accounts); for (let i = 0; i < 5; i++) await Promise.resolve(); },
+    };
+  };
+
+  it('come back to the board and the window, with no second notification', async () => {
+    const { board, send, answer, cleanup, listSignedOutAccounts } = start();
+    await answer([work, other]);
+    expect(listSignedOutAccounts).toHaveBeenCalledTimes(1);
+    expect(board.list().map((e) => [e.key, e.ptyIds])).toEqual([['claude:/acc/work', ['pty-1', 'pty-2']], ['codex:', ['pty-3']]]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(IPC.AGENT_AUTH_LOST_CHANGED, board.list());
+    expect(dispatchNotification).not.toHaveBeenCalled();
+    // [Sign in again] can be asked about a restored account.
+    expect(board.account('claude:/acc/work')).toBeDefined();
+    cleanup();
+  });
+
+  it('an account that works again while the question is out stays cleared', async () => {
+    const { client, board, answer, cleanup } = start();
+    client.emit('agent:authLost', { sessionId: '', works: { agent: 'claude', configDir: '/acc/work' } });
+    await answer([work, other]);
+    expect(board.list().map((e) => e.key)).toEqual(['codex:']);
+    cleanup();
+  });
+
+  it('a pane that closes or is lost meanwhile counts too', async () => {
+    const { client, board, answer, cleanup } = start();
+    client.emit('session:destroyed', { sessionId: 'pty-3' });
+    client.emit('session:died', { sessionId: 'pty-1' });
+    client.emit('agent:authLost', { sessionId: 'pty-9', lost: lost({ configDir: '/acc/work' }) });
+    await answer([work, other]);
+    expect(board.list().map((e) => [e.key, e.ptyIds])).toEqual([['claude:/acc/work', ['pty-9', 'pty-2']]]);
+    expect(dispatchNotification).toHaveBeenCalledTimes(1); // the live loss, not the restored one
+    cleanup();
+  });
+
+  it('a daemon with nothing to tell changes nothing', async () => {
+    const { board, send, answer, cleanup } = start();
+    await answer([]);
+    expect(board.list()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    cleanup();
+  });
+});
+
 describe('[Sign in again] seen signed in', () => {
   const setup = (board: AuthLostBoard) => {
     const handle = vi.mocked(ipcMain.handle);
     handle.mockClear();
     const noteAgentSignedIn = vi.fn(async () => true);
-    const client = Object.assign(new EventEmitter(), { noteAgentSignedIn });
+    const client = Object.assign(new EventEmitter(), { listSignedOutAccounts, noteAgentSignedIn });
     const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board, loginState: async () => true });
     const handler = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_LOGIN_STATE)?.[1];
     return { client, noteAgentSignedIn, cleanup, ask: (key: string) => handler?.({} as Electron.IpcMainInvokeEvent, key) };
@@ -177,7 +242,7 @@ describe('the continue setting', () => {
     handle.mockClear();
     const setContinueAfterSignIn = vi.fn(async () => true);
     const updateUsageLimit = vi.fn(async () => true);
-    const client = Object.assign(new EventEmitter(), { setContinueAfterSignIn, updateUsageLimit });
+    const client = Object.assign(new EventEmitter(), { listSignedOutAccounts, setContinueAfterSignIn, updateUsageLimit });
     const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board: new AuthLostBoard() });
     const set = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_SET_CONTINUE)?.[1];
     const event = {} as Electron.IpcMainInvokeEvent;

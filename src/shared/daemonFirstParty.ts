@@ -43,9 +43,9 @@ export const HISTORY_SEARCH_METHODS: ReadonlySet<string> = new Set([
  */
 export const PANE_TREE_ACTION_METHODS: ReadonlySet<string> = new Set(Object.values(PANE_TREE_RPC));
 
-/** An account's sign-in, as the app's own status check saw it (it releases what waits for that sign-in), and
- *  whether the panes it stopped are continued then. */
-export const AGENT_AUTH_METHODS: ReadonlySet<string> = new Set(['daemon.agentAuth.signedIn', 'daemon.agentAuth.setContinue']);
+/** An account's sign-in, as the app's own status check saw it (it releases what waits for that sign-in),
+ *  whether the panes it stopped are continued then, and which accounts are signed out in which panes. */
+export const AGENT_AUTH_METHODS: ReadonlySet<string> = new Set(['daemon.agentAuth.signedIn', 'daemon.agentAuth.setContinue', 'daemon.agentAuth.list']);
 
 /**
  * Daemon methods the daemon answers only on the app's own connection: A2A

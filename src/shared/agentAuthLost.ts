@@ -36,6 +36,11 @@ export interface AuthAccount {
   configDir: string | null;
 }
 
+/** One signed-out account and its panes, as the daemon still knows them (`daemon.agentAuth.list`). */
+export interface SignedOutAccount extends AuthAccount {
+  sessionIds: string[];
+}
+
 /** One signed-out agent and account, with the panes that reported it (main → renderer). */
 export interface AuthLostEntry {
   key: string;
@@ -120,6 +125,17 @@ export function parseAuthAccount(value: unknown): AuthAccount | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   return isAuthLostAgent(v.agent) && validConfigDir(v.configDir) ? { agent: v.agent, configDir: v.configDir } : null;
+}
+
+/** Validate the daemon's signed-out accounts; a malformed row, or one without a pane, is left out. */
+export function parseSignedOutAccounts(value: unknown): SignedOutAccount[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw: unknown) => {
+    const account = parseAuthAccount(raw);
+    const ids = account ? (raw as Record<string, unknown>).sessionIds : null;
+    const sessionIds = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && id !== '') : [];
+    return account && sessionIds.length > 0 ? [{ ...account, sessionIds }] : [];
+  });
 }
 
 /** Validate a report that crossed the daemon pipe; anything malformed is null. */
