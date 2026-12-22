@@ -906,7 +906,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   <version>?" or "Update the skill …", its body the bot's one line, what
   Approve and Deny do, then the change as a `diff` code block (removed
   lines `- `, added `+ `), always whole: a proposal whose change would not
-  fit the card is refused to the bot, never cut.
+  fit the card is refused to the bot, never cut. In a conversation that has
+  read outside text, only a new skill the owner's own message asked for gets
+  a card: it starts with why it is asked and the owner's message, then shows
+  SKILL.md and each reference whole in fences of their own.
 - **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
   keeps for its later sessions in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title
@@ -3231,6 +3234,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 | 2026-12-23 | Owner-approved plan (Bots, wave 1): on a bot's settings page a skill's name opens its approved text, and the proposed text when one waits, as plain text in a dialog; Teach a skill opens the bot's chat with a starting sentence in the composer. A 1:1's unsent text now survives closing its chat. Amends Bots › Skills ("With none, one muted line says when a bot proposes one") | Once its card was gone, an approved skill could not be read anywhere, and nothing said how to start one. Plain text shows exactly what the bot loads |
 | 2026-12-23 | Owner-approved plan (Bots, wave 1): a key request card gains "I don't have this key", secondary beside Enter key and in the dialog, offered only while the key is not stored. The dialog leads with what the key is and what it is for; the environment variable's name comes after | The only answer was to enter a key, so a request for one the owner did not have waited forever and the bot kept asking |
+| 2026-12-23 | Owner-approved plan (Bots, wave 1): a new skill the owner asks for in a conversation that has read outside text goes to an approval card with the owner's message and the whole skill, as routines and notes do; an update is still asked for in a new conversation | The bot answered such a request with a refusal and sent the owner to start over |
 
 ### Desktop conversation view
 

@@ -7,7 +7,11 @@
 //                  wake: the store checks the proposal, the approval store
 //                  posts its `skill` card with the diff, and only then is
 //                  the proposed version written. A proposal that gets no
-//                  card writes nothing.
+//                  card writes nothing. From a conversation that took in
+//                  outside text only a new skill the owner's own message
+//                  asked for (their stored card, factory/ownerAsked.ts) is
+//                  proposed, on an owner-asked card that shows it whole
+//                  (approvals.ts proposeOwnerAsked).
 //   skill.read     a bot: one of its own approved skills, or the list of
 //                  them (no name). Reading a skill's body records its use.
 //   IPC list / view / archive   the main window only.
@@ -30,7 +34,10 @@ import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted } from '../../factory/conversationMarks';
+import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
+import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
+import type { BotBinding } from '../../../shared/bot';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { botRecipe } from '../../../shared/botRecipes';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
@@ -49,7 +56,7 @@ const NOT_STARTED = refuse('not_started', 'skills are not running yet');
 
 export interface SkillHandlerDeps {
   store: () => BotSkillStore | null;
-  approvals: () => Pick<ApprovalService, 'proposeSkill' | 'withdraw' | 'get'> | null;
+  approvals: () => Pick<ApprovalService, 'proposeSkill' | 'proposeOwnerAsked' | 'withdraw' | 'get'> | null;
   emit: (payload: BotEventPayload) => void;
   /** The owner archived a skill: one system card in the bot's conversation.
    *  Best effort. */
@@ -57,7 +64,27 @@ export interface SkillHandlerDeps {
   /** Whether the bot's live conversation took in outside text (none: yes).
    *  Missing: conversationMarks.ts. */
   conversationTainted?: (botId: string) => boolean;
+  /** For an owner-asked skill: whether the conversation holds data from a
+   *  signed-in task, the running wake's guest provenance and whether it came
+   *  from outside text, and the owner's card it runs on. Missing:
+   *  conversationMarks.ts, wakeTaint.ts, ownerAsked.ts. */
+  conversationSignedIn?: (botId: string) => boolean;
+  guestWake?: (botId: string) => GuestProvenance;
+  wakeTainted?: (botId: string) => boolean;
+  ownerCard?: (botId: string) => OwnerCardProof | null;
 }
+
+/** What a bot is told when its skill waits on an owner-asked card. */
+export const SKILL_PENDING = 'Waiting for the owner: this conversation has read outside text, so the skill is on an approval card that shows it whole, and only their Approve loads it. Tell them it is there.';
+
+/** Why an approved skill is not updated from such a conversation. */
+export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text, so it changes no skill you have, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
+
+/** Claude Code's inline command syntax: a command it runs as it loads a
+ *  skill, before any tool call. */
+const SKILL_COMMAND_RE = /!`|(?:`{3,}|~{3,})[^\S\n]*!/;
+
+const SKILL_COMMAND_REFUSED = 'a skill proposed from a conversation that has read outside text holds no inline command (an exclamation mark before a backtick, or a code block opened with one); write the command as plain text or in an ordinary code block';
 
 /** The card an Archive posts in the bot's conversation thread: worded from
  *  its notice code (`skill.archived`) in the reader's language. */
@@ -82,10 +109,11 @@ export function registerSkillHandlers(router: Pick<FactoryRouter, 'register'>, d
     const approvals = deps.approvals();
     if (!store || !approvals) return NOT_STARTED;
     const bot = ctx.bot;
-    // A skill loads in every later wake and in the bot's workers: none is
-    // proposed from a conversation that took in outside text.
-    if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
     const p = obj(raw);
+    // A skill loads in every later wake and in the bot's workers: from a
+    // conversation that took in outside text only the owner's own message
+    // there may have a new one proposed, on their card.
+    if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeOwnerAskedSkill(bot, store, approvals, p, deps);
     const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
     if (!prep.ok) return prep;
     // The same proposal with its card still open: that one.
@@ -134,6 +162,58 @@ export function registerSkillHandlers(router: Pick<FactoryRouter, 'register'>, d
     }
     return res;
   });
+}
+
+/** skill.propose from a conversation that took in outside text: a new skill
+ *  the owner's own card asked for goes to their approval card; anything else
+ *  is refused as before. The checks and their order are routine.set's
+ *  (routine.rpc.ts proposeRoutine). Fails closed. */
+function proposeOwnerAskedSkill(
+  bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'proposeOwnerAsked' | 'withdraw' | 'get'>, p: Record<string, unknown>, deps: SkillHandlerDeps,
+): unknown {
+  const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+  try {
+    if ((deps.guestWake ?? guestOfRunningWake)(bot.botId) !== false) return refused;
+    if ((deps.wakeTainted ?? runningWakeTainted)(bot.botId) !== false) return refused;
+    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return refused;
+    const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
+    if (!proof) return refused;
+    const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
+    if (!prep.ok) return prep;
+    if (prep.update) return refuse('not_authorized', SKILL_CHANGE_REFUSED);
+    const files = prep.prepared.files;
+    if ([files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t))) return refuse('invalid', SKILL_COMMAND_REFUSED);
+    const name = prep.prepared.name;
+    const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
+    if (!asked.ok) return asked;
+    const approvalId = asked.request.requestId;
+    const pending = { ok: true, pending: true, approvalId, message: SKILL_PENDING };
+    // The same skill again while its card waits: already written.
+    if (asked.duplicate && prep.duplicate) return { ...pending, duplicate: true };
+    let failed: unknown;
+    try {
+      const res = store.writeProposal(bot.botId, prep);
+      if (res.ok) {
+        if (res.replacedApprovalId && res.replacedApprovalId !== approvalId) approvals.withdraw(res.replacedApprovalId);
+        store.attachApproval(bot.botId, name, res.hash, approvalId);
+      } else failed = res;
+    } catch (err) {
+      failed = refuse('invalid', `skill ${name} could not be written: ${String(err)}`);
+    }
+    if (failed) {
+      // Not the owner's answer: the same message may ask again.
+      approvals.withdraw(approvalId, { unwritten: true });
+      return failed;
+    }
+    try {
+      deps.emit({ type: 'skills-changed', botId: bot.botId });
+    } catch {
+      /* the profile re-reads on its next event */
+    }
+    return pending;
+  } catch {
+    return refused;
+  }
 }
 
 /** The skills module's start: a waiting proposal whose card was denied or

@@ -353,6 +353,8 @@ export interface ApprovalRoutineHost {
  *  text (proposeOwnerAsked). */
 export type OwnerAsk =
   | { action: 'routine'; routine: ApprovalRoutine }
+  /** A new skill (never an update): its content hash and its files, whole. */
+  | { action: 'skill'; skill: { name: string; hash: string; version: string }; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }
   | { action: 'bot_memory' | 'owner_profile'; change: MemoryChange };
 
 /** What `proposeSkill` takes (the store has written the proposal). */
@@ -619,6 +621,18 @@ export function ownerAskedLines(excerpt: string): string[] {
     '',
     'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
     ...textBlock(excerpt),
+  ];
+}
+
+/** An owner-asked skill card's lines after the owner-asked ones: what
+ *  Approve does, then every file of the skill, each whole in a fence of its
+ *  own. Pure. */
+export function ownerAskedSkillLines(files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }): string[] {
+  return [
+    '',
+    'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+    ...[{ name: 'SKILL.md', content: files.content }, ...files.references.map((r) => ({ name: `references/${r.name}`, content: r.content }))]
+      .flatMap((f) => ['', `${f.name}:`, ...textBlock(f.content)]),
   ];
 }
 
@@ -1518,14 +1532,14 @@ export class ApprovalService {
   }
 
   /** What the owner asked the bot for in a conversation that took in
-   *  outside text (routine_set, memory_update): one card-only request, asked
+   *  outside text (routine_set, memory_update, skill_propose): one card-only request, asked
    *  in the wake that runs on the owner's card (`proof`), whose card shows
    *  that message and the whole change. One per action and owner message:
    *  the same change again while it waits is that request, another one, or
    *  any once the owner answered, is refused. The caller has
    *  refused a guest's wake, a tainted wake and a signed-in conversation. */
   proposeOwnerAsked(bot: BotBinding, ask: OwnerAsk, proof: OwnerCardProof): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
-    const tool = ask.action === 'routine' ? 'routine_set' : 'memory_update';
+    const tool = ask.action === 'routine' ? 'routine_set' : ask.action === 'skill' ? 'skill_propose' : 'memory_update';
     const wake = this.ports.runningWake(bot.botId);
     if (!wake || wake.wakeId !== proof.wakeId) return refuse('not_running', `${tool}: the turn the owner's message started has ended`);
     if (guestSourcedWake(wake)) return refuse('not_now', `${tool}: ${GUEST_TURN_STARTS_NO_WORKERS}`);
@@ -1537,14 +1551,15 @@ export class ApprovalService {
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // A replace or remove shows the entry it changes too.
-    const texts = ask.action === 'routine' ? [ask.routine.title, ask.routine.prompt] : [ask.change.text ?? '', ask.change.old ?? ''];
+    const texts = ask.action === 'routine' ? [ask.routine.title, ask.routine.prompt]
+      : ask.action === 'skill' ? [ask.files.content, ...ask.files.references.map((r) => r.content)] : [ask.change.text ?? '', ask.change.old ?? ''];
     for (const t of texts) {
       const problem = ownerAskedTextProblem(t);
       if (problem) return refuse('invalid', `${tool}: this cannot go on the owner's card as it is: ${problem}`);
     }
     // The owner's words on the card are held to the same: shown as stored.
     if (ownerAskedTextProblem(proof.excerpt)) return refuse('invalid', `${tool}: the owner's message cannot be quoted on a card as it is; tell the owner what you would save`);
-    const payload = ask.action === 'routine' ? ask.routine : ask.change;
+    const payload = ask.action === 'routine' ? ask.routine : ask.action === 'skill' ? ask.skill : ask.change;
     const contentKey = createHash('sha256').update(JSON.stringify([ask.action, payload])).digest('hex').slice(0, 32);
     // One per action and owner message, whichever wake runs on it, so
     // outside text cannot fill the owner's inbox.
@@ -1559,13 +1574,15 @@ export class ApprovalService {
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
     const reason = ask.action === 'routine' ? 'Set up this routine you asked for.'
+      : ask.action === 'skill' ? 'Learn this skill, as you asked.'
       : ask.action === 'bot_memory' ? 'Keep this in my notes, as you asked.'
         : 'Remember this about you, for every bot.';
     const lines = [
       ...ownerAskedLines(proof.excerpt),
       ...(ask.action === 'routine'
         ? routineCardLines(ask.routine, { botId: bot.botId, botName: profile.name || 'the bot', now: this.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-        : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? 'This bot reads its notes when its session starts.' : undefined)),
+        : ask.action === 'skill' ? ownerAskedSkillLines(ask.files)
+          : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? 'This bot reads its notes when its session starts.' : undefined)),
     ];
     // Measured as posted, and never cut: the owner reads all of what they
     // approve.
@@ -1578,7 +1595,7 @@ export class ApprovalService {
       action: ask.action,
       repoKey: '',
       repoPath: '',
-      ...(ask.action === 'routine' ? { routine: { ...ask.routine } } : ask.action === 'bot_memory' ? { botMemory: { ...ask.change } } : { ownerProfile: { ...ask.change } }),
+      ...(ask.action === 'routine' ? { routine: { ...ask.routine } } : ask.action === 'skill' ? { skill: { ...ask.skill, update: false } } : ask.action === 'bot_memory' ? { botMemory: { ...ask.change } } : { ownerProfile: { ...ask.change } }),
       ownerCardId: proof.cardId,
       botId: bot.botId,
       workspaceId: bot.workspaceId,
@@ -1650,11 +1667,16 @@ export class ApprovalService {
   }
 
   /** A pending request whose subject went away (a skill proposal replaced
-   *  or archived): it expires, its card closes, nobody is told. */
-  withdraw(requestId: string): boolean {
+   *  or archived): it expires, its card closes, nobody is told.
+   *  `unwritten`: what it would approve could not be written, so its key is
+   *  given up and the same ask may be made again. */
+  withdraw(requestId: string, opts: { unwritten?: boolean } = {}): boolean {
     const r = this.requests.get(requestId);
     if (!r || r.state !== 'pending') return false;
-    const next: StoredApproval = { ...r, state: 'expired', updatedAt: this.now() };
+    const next: StoredApproval = {
+      ...r, state: 'expired', updatedAt: this.now(),
+      ...(opts.unwritten ? { clientRequestId: `unwritten:${r.requestId}` } : {}),
+    };
     if (!this.put(next)) return false;
     this.closeCard(next);
     this.answerNativeTool(next, false);
